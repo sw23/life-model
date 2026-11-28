@@ -198,7 +198,10 @@ class StudentLoan(Loan):
             if cfg.forgiveness_taxable:
                 self.person.income.add(IncomeType.ORDINARY, self.forgiven_amount, source="debt_forgiveness")
             self.model.event_log.add(
-                Event(f"{self.person.name}'s student loan forgiven: ${self.forgiven_amount:,.0f} after RAP payments")
+                Event(
+                    f"{self.person.name}'s student loan forgiven: "
+                    f"{self.model.format_money(self.forgiven_amount)} after RAP payments"
+                )
             )
         return payment
 

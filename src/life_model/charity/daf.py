@@ -115,7 +115,7 @@ class DonorAdvisedFund(Investment):
             self.stat_contributions_this_year += amount_withdrawn
             self.stat_total_contributions += amount_withdrawn
             model = cast(LifeModel, self.person.model)
-            event = f"{self.person.name} contributed ${amount_withdrawn:,.0f} to {self.fund_name} DAF"
+            event = f"{self.person.name} contributed {model.format_money(amount_withdrawn)} to {self.fund_name} DAF"
             model.event_log.add(Event(event))
 
         return amount_withdrawn
@@ -139,7 +139,9 @@ class DonorAdvisedFund(Investment):
 
         # Log distribution event
         model = cast(LifeModel, self.person.model)
-        model.event_log.add(Event(f"{self.fund_name} DAF distributed ${actual_distribution:,.0f} to charity"))
+        model.event_log.add(
+            Event(f"{self.fund_name} DAF distributed {model.format_money(actual_distribution)} to charity")
+        )
 
         return actual_distribution
 

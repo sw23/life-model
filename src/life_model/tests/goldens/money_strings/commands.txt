@@ -1,0 +1,132 @@
+## compare
+changes (seed 1): set people[john].retirement_age=50
+final net worth: $1,381,316 -> $1,188,221 (-$193,095)
+total taxes: $206,221 -> $153,349 (-$52,871)
+final 401k Balance: -$62,264
+final Bank Balance: -$130,831
+shortfall years: 0 -> 0 (+0)
+net worth peak (nominal): $1,381,316 in 2035 -> $1,188,221 in 2035 (-$193,095)
+net worth peak (start-year dollars): $1,058,664 in 2035 -> $910,672 in 2035 (-$147,991)
+lowest cash (nominal): $81,117 in 2026 -> $29,612 in 2035 (-$51,504)
+lowest cash (start-year dollars): $81,117 in 2026 -> $22,695 in 2035 (-$58,421)
+
+## montecarlo
+3 trials, 2026-2072, nominal dollars
+success rate: 100.0% (share of trials in which the household never carried unpaid bills as new debt)
+final net worth: p10 $6,474,458, p50 $6,605,250, p90 $6,956,518
+
+## reconcile
+# Reconciliation: Married homeowners, 2026
+
+17 green, 15 yellow, 13 red, 15 not modeled (seed None).
+
+## Lines to look at
+
+- **RED** 1040 line 2a Tax-exempt interest: simulated $0.00, actual $123.45 (missing_income_source)
+- **RED** 1040 line 3b Ordinary dividends: simulated $0.00, actual $123.45 (missing_income_source)
+- **RED** 1040 line 5a Pensions and annuities: simulated $0.00, actual $123.45 (missing_income_source)
+- **RED** 1040 line 6b Social security benefits, taxable amount: simulated $0.00, actual $123.45 (propagated): follows 1040 line 2a
+- **RED** 1040 line 7a Capital gain or (loss): simulated $0.00, actual $123.45 (missing_income_source)
+- **RED** 1040 line 10 Adjustments to income from Schedule 1, line 26: simulated $0.00, actual $123.45 (unmodeled_deduction)
+- **RED** 1040 line 13b Qualified business income deduction: simulated $0.00, actual $123.45 (unmodeled_deduction)
+- **RED** 1040 line 17 Amount from Schedule 2, line 3: simulated $0.00, actual $123.45 (unexplained)
+- **RED** 1040 line 20 Amount from Schedule 3, line 8: simulated $0.00, actual $123.45 (unmodeled_credit)
+- **RED** 1040 line 23 Other taxes from Schedule 2, line 21: simulated $0.00, actual $123.45 (unexplained)
+- **RED** 1040 line 24c Add lines 24a and 24b: simulated $5,053.08, actual $5,176.45 (propagated): follows 1040 line 23
+- **RED** 1040 line 30 Refundable adoption credit (Form 8839): simulated $0.00, actual $123.45 (unmodeled_credit)
+- **RED** 1040 line 31 Amount from Schedule 3, line 15: simulated $0.00, actual $123.45 (unmodeled_credit)
+- **YELLOW** 1040 line 1a Wages from Form(s) W-2, box 1: simulated $96,550.00, actual $96,673.45 (input_difference)
+- **YELLOW** 1040 line 1e Taxable dependent care benefits (Form 2441): simulated $0.00, actual -$67.89 (unexplained)
+- **YELLOW** 1040 line 2b Taxable interest: simulated $225.69, actual $158.11 (input_difference)
+- **YELLOW** 1040 line 4a IRA distributions: simulated $0.00, actual -$67.89 (missing_income_source)
+- **YELLOW** 1040 line 5b Pensions and annuities, taxable amount: simulated $0.00, actual -$67.89 (missing_income_source)
+- **YELLOW** 1040 line 8 Additional income from Schedule 1, line 10: simulated $0.00, actual -$67.89 (missing_income_source)
+- **YELLOW** 1040 line 11a Adjusted gross income: simulated $96,775.69, actual $96,708.11 (propagated): follows 1040 line 10
+- **YELLOW** 1040 line 12e Standard deduction or itemized deductions: simulated $32,200.00, actual $32,323.45 (unmodeled_deduction)
+- **YELLOW** 1040 line 12f Charitable contribution deduction for non-itemizers: simulated $0.00, actual -$67.89 (unexplained)
+- **YELLOW** 1040 line 14 Add lines 12e, 12f, 13a and 13b: simulated $32,200.00, actual $32,132.11 (propagated): follows 1040 line 12e
+- **YELLOW** 1040 line 15 Taxable income: simulated $64,575.69, actual $64,508.11 (propagated): follows 1040 line 12e
+- **YELLOW** 1040 line 18 Add lines 16 and 17: simulated $7,253.08, actual $7,185.11 (propagated): follows 1040 line 17
+- **YELLOW** 1040 line 21 Add lines 19 and 20: simulated $2,200.00, actual $2,132.11 (propagated): follows 1040 line 20
+- **YELLOW** 1040 line 24a Total tax: simulated $5,053.08, actual $4,985.11 (propagated): follows 1040 line 23
+- **YELLOW** 1040 line 28 Additional child tax credit (Schedule 8812): simulated $0.00, actual -$67.89 (unexplained)
+
+## 1040
+
+| Line | Label | Simulated | Actual | Difference | Status | Cause / note |
+|---|---|---:|---:|---:|---|---|
+| 1a | Wages from Form(s) W-2, box 1 | $96,550.00 | $96,673.45 | -$123.45 | yellow | input_difference |
+| 1e | Taxable dependent care benefits (Form 2441) | $0.00 | -$67.89 | $67.89 | yellow | unexplained |
+| 1z | Total of lines 1a-1h | $96,550.00 | $96,550.00 | $0.00 | green |  |
+| 2a | Tax-exempt interest | $0.00 | $123.45 | -$123.45 | red | missing_income_source |
+| 2b | Taxable interest | $225.69 | $158.11 | $67.58 | yellow | input_difference |
+| 3a | Qualified dividends | $0.00 | $0.00 | $0.00 | green |  |
+| 3b | Ordinary dividends | $0.00 | $123.45 | -$123.45 | red | missing_income_source |
+| 4a | IRA distributions | $0.00 | -$67.89 | $67.89 | yellow | missing_income_source |
+| 4b | IRA distributions, taxable amount | $0.00 | $0.00 | $0.00 | green |  |
+| 5a | Pensions and annuities | $0.00 | $123.45 | -$123.45 | red | missing_income_source |
+| 5b | Pensions and annuities, taxable amount | $0.00 | -$67.89 | $67.89 | yellow | missing_income_source |
+| 6a | Social security benefits | $0.00 | $0.00 | $0.00 | green |  |
+| 6b | Social security benefits, taxable amount | $0.00 | $123.45 | -$123.45 | red | propagated follows 1040 line 2a |
+| 7a | Capital gain or (loss) | $0.00 | $123.45 | -$123.45 | red | missing_income_source |
+| 8 | Additional income from Schedule 1, line 10 | $0.00 | -$67.89 | $67.89 | yellow | missing_income_source |
+| 9 | Total income | $96,775.69 | $96,776.00 | -$0.31 | green |  |
+| 10 | Adjustments to income from Schedule 1, line 26 | $0.00 | $123.45 | -$123.45 | red | unmodeled_deduction |
+| 11a | Adjusted gross income | $96,775.69 | $96,708.11 | $67.58 | yellow | propagated follows 1040 line 10 |
+| 11b | Adjusted gross income (amount from line 11a) | $96,775.69 | $96,776.00 | -$0.31 | green |  |
+| 12e | Standard deduction or itemized deductions | $32,200.00 | $32,323.45 | -$123.45 | yellow | unmodeled_deduction |
+| 12f | Charitable contribution deduction for non-itemizers | $0.00 | -$67.89 | $67.89 | yellow | unexplained |
+| 13a | Additional deductions from Schedule 1-A, line 44 | $0.00 | $0.00 | $0.00 | green |  |
+| 13b | Qualified business income deduction | $0.00 | $123.45 | -$123.45 | red | unmodeled_deduction |
+| 14 | Add lines 12e, 12f, 13a and 13b | $32,200.00 | $32,132.11 | $67.89 | yellow | propagated follows 1040 line 12e |
+| 15 | Taxable income | $64,575.69 | $64,508.11 | $67.58 | yellow | propagated follows 1040 line 12e |
+| 16 | Tax | $7,253.08 | $7,253.00 | $0.08 | green |  |
+| 17 | Amount from Schedule 2, line 3 | $0.00 | $123.45 | -$123.45 | red | unexplained |
+| 18 | Add lines 16 and 17 | $7,253.08 | $7,185.11 | $67.97 | yellow | propagated follows 1040 line 17 |
+| 19 | Child tax credit or credit for other dependents (Schedule 8812) | $2,200.00 | $2,200.00 | $0.00 | green |  |
+| 20 | Amount from Schedule 3, line 8 | $0.00 | $123.45 | -$123.45 | red | unmodeled_credit |
+| 21 | Add lines 19 and 20 | $2,200.00 | $2,132.11 | $67.89 | yellow | propagated follows 1040 line 20 |
+| 22 | Subtract line 21 from line 18 | $5,053.08 | $5,053.00 | $0.08 | green |  |
+| 23 | Other taxes from Schedule 2, line 21 | $0.00 | $123.45 | -$123.45 | red | unexplained |
+| 24a | Total tax | $5,053.08 | $4,985.11 | $67.97 | yellow | propagated follows 1040 line 23 |
+| 24b | Form 1062, line 15 | $0.00 | $0.00 | $0.00 | green |  |
+| 24c | Add lines 24a and 24b | $5,053.08 | $5,176.45 | -$123.37 | red | propagated follows 1040 line 23 |
+| 25a | Federal income tax withheld: Form(s) W-2 | -- | -$67.89 | -- | not_modeled | timing taxes settle as a December lump: set payroll.withholding (and estimated_payments) to model the payments and the April settlement |
+| 25b | Federal income tax withheld: Form(s) 1099 | -- | $0.00 | -- | not_modeled | timing taxes settle as a December lump: set payroll.withholding (and estimated_payments) to model the payments and the April settlement |
+| 25c | Federal income tax withheld: other forms | -- | $123.45 | -- | not_modeled | timing taxes settle as a December lump: set payroll.withholding (and estimated_payments) to model the payments and the April settlement |
+| 25d | Total federal income tax withheld | -- | -$67.89 | -- | not_modeled | timing taxes settle as a December lump: set payroll.withholding (and estimated_payments) to model the payments and the April settlement |
+| 26 | Estimated tax payments and amount applied from the prior year | -- | $0.00 | -- | not_modeled | timing taxes settle as a December lump: set payroll.withholding (and estimated_payments) to model the payments and the April settlement |
+| 27a | Earned income credit | $0.00 | $0.00 | $0.00 | green |  |
+| 28 | Additional child tax credit (Schedule 8812) | $0.00 | -$67.89 | $67.89 | yellow | unexplained |
+| 29 | American opportunity credit (Form 8863) | $0.00 | $0.00 | $0.00 | green |  |
+| 30 | Refundable adoption credit (Form 8839) | $0.00 | $123.45 | -$123.45 | red | unmodeled_credit |
+| 31 | Amount from Schedule 3, line 15 | $0.00 | $123.45 | -$123.45 | red | unmodeled_credit |
+| 32a | Total other payments and refundable credits | -- | -$67.89 | -- | not_modeled | timing taxes settle as a December lump: set payroll.withholding (and estimated_payments) to model the payments and the April settlement |
+| 32b | Amount from Schedule 3-A | -- | $0.00 | -- | not_modeled | timing taxes settle as a December lump: set payroll.withholding (and estimated_payments) to model the payments and the April settlement |
+| 32c | Subtract line 32b from line 32a | -- | $123.45 | -- | not_modeled | timing taxes settle as a December lump: set payroll.withholding (and estimated_payments) to model the payments and the April settlement |
+| 33 | Total payments | -- | $123.45 | -- | not_modeled | timing taxes settle as a December lump: set payroll.withholding (and estimated_payments) to model the payments and the April settlement |
+| 34 | Amount overpaid | -- | -$67.89 | -- | not_modeled | timing taxes settle as a December lump: set payroll.withholding (and estimated_payments) to model the payments and the April settlement |
+| 35a | Amount refunded | -- | $0.00 | -- | not_modeled | timing taxes settle as a December lump: set payroll.withholding (and estimated_payments) to model the payments and the April settlement |
+| 36 | Amount applied to next year's estimated tax | -- | $123.45 | -- | not_modeled | timing taxes settle as a December lump: set payroll.withholding (and estimated_payments) to model the payments and the April settlement |
+| 37 | Amount you owe | -- | $4,985.11 | -- | not_modeled | timing taxes settle as a December lump: set payroll.withholding (and estimated_payments) to model the payments and the April settlement |
+| 38 | Estimated tax penalty | -- | $0.00 | -- | not_modeled | timing taxes settle as a December lump: set payroll.withholding (and estimated_payments) to model the payments and the April settlement |
+
+## W-2
+
+| Line | Label | Simulated | Actual | Difference | Status | Cause / note |
+|---|---|---:|---:|---:|---|---|
+| box 1 (Pizza Papa / john) | Wages, tips, other compensation | $43,000.00 | $43,000.00 | -$0.00 | green |  |
+| box 2 (Pizza Papa / john) | Federal income tax withheld | -- | $4,000.00 | -- | not_modeled | timing |
+| box 3 (Pizza Papa / john) | Social security wages | $50,500.00 | $50,500.00 | -$0.00 | green |  |
+| box 5 (Pizza Papa / john) | Medicare wages and tips | $50,500.00 | $50,500.00 | -$0.00 | green |  |
+
+## spending
+
+| Line | Label | Simulated | Actual | Difference | Status | Cause / note |
+|---|---|---:|---:|---:|---|---|
+| living_annual | Living spending | $24,000.00 | $24,000.00 | $0.00 | green | assumed by: people[].spending.amount_annual (categories are separate lines, by name) |
+
+## Notes
+
+- Withholding, estimated payments and the refund have nothing to match: without payroll.withholding or estimated_payments the model settles the year's taxes as a December lump.
+

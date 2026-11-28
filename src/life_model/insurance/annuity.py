@@ -491,12 +491,14 @@ class Annuity(LifeModelAgent):
         if surrender_charge > 0:
             self.model.event_log.add(
                 Event(
-                    f"{self.person.name} withdrew ${net_withdrawal:,.0f} from annuity "
-                    f"(${surrender_charge:,.0f} surrender charge)"
+                    f"{self.person.name} withdrew {self.model.format_money(net_withdrawal)} from annuity "
+                    f"({self.model.format_money(surrender_charge)} surrender charge)"
                 )
             )
         else:
-            self.model.event_log.add(Event(f"{self.person.name} withdrew ${net_withdrawal:,.0f} from annuity"))
+            self.model.event_log.add(
+                Event(f"{self.person.name} withdrew {self.model.format_money(net_withdrawal)} from annuity")
+            )
 
         return net_withdrawal
 
@@ -593,7 +595,8 @@ class Annuity(LifeModelAgent):
                 person=self.person,
                 amount=self.annuitized_reserve,
                 account=self,
-                message=f"{self.person.name} annuitized with ${self.monthly_payout:,.0f}/month payments",
+                message=f"{self.person.name} annuitized with "
+                f"{self.model.format_money(self.monthly_payout)}/month payments",
                 monthly_payout=self.monthly_payout,
             )
         )
@@ -700,7 +703,10 @@ class Annuity(LifeModelAgent):
         )
 
         self.model.event_log.add(
-            Event(f"{self.person.name} surrendered annuity for ${net_value:,.0f} (${surrender_charge:,.0f} charge)")
+            Event(
+                f"{self.person.name} surrendered annuity for {self.model.format_money(net_value)} "
+                f"({self.model.format_money(surrender_charge)} charge)"
+            )
         )
 
         self.balance = 0.0

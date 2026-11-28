@@ -255,7 +255,10 @@ class Job401kAccount(RetirementAccount):
                 agent=self.person,
             )
             self.model.event_log.add(
-                Event(f"{self.person.name} forfeited ${forfeited:,.0f} of unvested 401k match on leaving")
+                Event(
+                    f"{self.person.name} forfeited {self.model.format_money(forfeited)} of unvested 401k match "
+                    "on leaving"
+                )
             )
         return forfeited
 

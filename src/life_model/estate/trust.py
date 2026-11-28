@@ -198,7 +198,8 @@ class Trust(LifeModelAgent):
                         amount=share,
                         account=self,
                         cause=f"{self.grantor.name}'s death",
-                        message=f"{self.name} paid ${share:,.0f} to {beneficiary.name} at {self.grantor.name}'s death",
+                        message=f"{self.name} paid {self.model.format_money(share)} to {beneficiary.name} at "
+                        f"{self.grantor.name}'s death",
                     )
                 )
             self.balance = 0.0
@@ -214,7 +215,7 @@ class Trust(LifeModelAgent):
                 self.model.event_log.add(
                     Event(
                         f"{self.name} had no surviving beneficiaries; "
-                        f"${self.balance:,.0f} escheated to {residual_inheritor.name}"
+                        f"{self.model.format_money(self.balance)} escheated to {residual_inheritor.name}"
                     )
                 )
                 self.balance = 0.0

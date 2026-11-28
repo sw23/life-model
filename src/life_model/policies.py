@@ -486,7 +486,7 @@ def convert_to_roth(
             person.income.add(IncomeType.PRETAX_DISTRIBUTION, taxable, source="roth_conversion")
         target.receive_conversion(converted, taxable)
     person.roth_conversions_ytd = getattr(person, "roth_conversions_ytd", 0.0) + converted
-    model.event_log.add(Event(f"{person.name} converted ${converted:,.0f} to Roth"))
+    model.event_log.add(Event(f"{person.name} converted {model.format_money(converted)} to Roth"))
     return converted
 
 
@@ -733,5 +733,5 @@ def sweep(person: "Person", policy: SavingsPolicy) -> float:
         return 0.0
     moved = move_from_bank(person, policy.sweep_to, surplus, cause="savings sweep", source_bank=bank)
     if moved > 0:
-        person.model.event_log.add(Event(f"{person.name} swept ${moved:,.0f} of surplus cash"))
+        person.model.event_log.add(Event(f"{person.name} swept {person.model.format_money(moved)} of surplus cash"))
     return moved

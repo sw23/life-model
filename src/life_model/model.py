@@ -3,6 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
+import functools
 from collections.abc import Callable
 from datetime import datetime
 from enum import Enum
@@ -15,7 +16,7 @@ from pandas.io.formats.style import Styler
 
 from .config.financial_config import FinancialConfig
 from .countries import DEFAULT_COUNTRY, get_country
-from .currency import get_currency
+from .currency import format_money, get_currency
 from .ledger import LEDGER_COLUMNS, CashFlowLedger
 from .registry import ModelRegistries
 
@@ -32,7 +33,9 @@ def continous_interest(principal: float, rate: float, elapsed_time_periods: int 
     return principal * pow(const_e, (rate / 100) * elapsed_time_periods) - principal
 
 
-FMT_MONEY = "${:,.0f}"
+#: The format of a :class:`MoneyStat` column: :func:`~life_model.currency.format_money` (whole units). The
+#: model's styled tables show it in the model's reporting currency.
+FMT_MONEY = format_money
 
 
 def round_money(amount: float) -> float:
@@ -71,7 +74,7 @@ class Stat:
         self,
         name: str,
         title: str | None = None,
-        fmt: str | None = None,
+        fmt: str | Callable[[float], str] | None = None,
         aggregator: Callable | None = None,
         *,
         description: str = "",
@@ -83,7 +86,7 @@ class Stat:
         Args:
             name (str): Name of stat.
             title (str, optional): Title of stat.
-            fmt (str, optional): Format string for printing.
+            fmt (str | Callable, optional): Format string (or formatter callable) for printing.
             aggregator (Callable, optional): Function to aggregate stat values. Default is sum().
             description (str, optional): What the stat measures (rendered into docs/outputs.md).
             default (optional): Model-level value when no agent owns the stat (an aggregator such as
@@ -245,6 +248,8 @@ class Event:
         self.month: int | None = None
         self.person_name: str | None = getattr(person, "name", person)
         self.person_id: int | None = getattr(person, "unique_id", None)
+        #: The currency of :attr:`amount` in the generated message (the person's model's reporting currency).
+        self._currency: str | None = getattr(getattr(person, "model", None), "reporting_currency", None)
         self.amount = amount
         from .ledger import account_label, describe_account
 
@@ -258,14 +263,14 @@ class Event:
 
     def _auto_message(self) -> str:
         who = self.person_name or "Someone"
-        amount = f"${self.amount:,.0f}" if self.amount is not None else ""
+        amount = format_money(self.amount, self._currency) if self.amount is not None else ""
         account = self.account_name or "an account"
         because = f" to {self.cause}" if self.cause else ""
         target = self.details.get("target")
         if self.kind == EventKind.FORCED_SALE:
             return f"{who} sold {amount} of {account}{because}"
         if self.kind == EventKind.PRETAX_WITHDRAWAL:
-            sized = f" (solver target ${target:,.0f})" if target is not None else ""
+            sized = f" (solver target {format_money(target, self._currency)})" if target is not None else ""
             return f"{who} withdrew {amount} pre-tax from {account}{sized}{because}"
         if self.kind == EventKind.WITHDRAWAL:
             return f"{who} withdrew {amount} from {account}{because}"
@@ -1039,6 +1044,10 @@ class LifeModel(mesa.Model):
             if values:
                 agent.pre_post_values = values
 
+    def format_money(self, value: float, *, cents: bool = False, signed: bool = False) -> str:
+        """``value`` formatted by :func:`~life_model.currency.format_money` in the model's reporting currency."""
+        return format_money(value, self.reporting_currency, cents=cents, signed=signed)
+
     def get_year_range(self) -> range:
         """Get the inclusive range of simulated years ``[start_year, end_year]``."""
         return range(self.start_year, self.end_year + 1)
@@ -1250,7 +1259,7 @@ class LifeModel(mesa.Model):
             df = df.drop(df.index[0])
         if not styled:
             return df
-        formats = {x.title: x.fmt for x in stats if x.fmt is not None}
+        formats = self._stat_formats(stats)
         if column_formats is not None:
             formats.update(column_formats)
         return df.style.format(precision=0, na_rep="MISSING", formatter=formats).hide()
@@ -1274,6 +1283,11 @@ class LifeModel(mesa.Model):
                 df[col] = [value / deflators[i] for i, value in enumerate(df[col].tolist())]
         return df
 
+    def _stat_formats(self, stats: list[Stat]) -> dict[str, "str | Callable[[float], str]"]:
+        """The Styler formatter of each stat column (money in the model's reporting currency)."""
+        money = functools.partial(format_money, currency=self.reporting_currency)
+        return {x.title: money if x.fmt is FMT_MONEY else x.fmt for x in stats if x.fmt is not None}
+
     def format_dataframe(self, df: pd.DataFrame, extra_formats: dict[str, str] | None = None) -> Styler:
         """Format a dataframe
 
@@ -1286,7 +1300,7 @@ class LifeModel(mesa.Model):
         """
         stats = [self.get_stat_by_title(str(x)) for x in df.columns]
         stats = [x for x in stats if x is not None]
-        formats = {x.title: x.fmt for x in stats if x.fmt is not None}
+        formats = self._stat_formats(stats)
         formats = {**formats, **extra_formats} if extra_formats is not None else formats
         return df.style.format(precision=0, na_rep="MISSING", formatter=formats).hide()
 

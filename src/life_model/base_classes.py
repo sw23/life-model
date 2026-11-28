@@ -351,8 +351,9 @@ class Loan(LifeModelAgent, ABC):
                 amount=new_principal,
                 account=self,
                 cause=cause,
-                message=f"{self.person.name} refinanced {name}: ${new_principal:,.0f} at {quoted_rate_pct:g}% for "
-                f"{term_months} months (${self.monthly_payment:,.2f}/month)",
+                message=f"{self.person.name} refinanced {name}: {self.model.format_money(new_principal)} at "
+                f"{quoted_rate_pct:g}% for "
+                f"{term_months} months ({self.model.format_money(self.monthly_payment, cents=True)}/month)",
             )
         )
         return new_principal

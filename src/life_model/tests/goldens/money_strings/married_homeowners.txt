@@ -1,0 +1,382 @@
+## life-model run --example married_homeowners --seed 1
+Year    Income    Taxes  Spending  Housing  Bank Balance      Debt   Net Worth
+2026  $116,800  $17,633   $36,140  $22,848       $81,117  $241,170    $544,171
+2027  $124,445  $19,239   $37,580  $23,154       $95,463  $228,339    $632,676
+2028  $127,158  $19,591   $39,087  $23,473      $104,794  $214,842    $726,009
+2029  $129,943  $19,940   $40,665  $23,806      $124,234  $205,439    $823,883
+2030  $132,800  $20,410   $42,316  $24,153      $145,661  $197,687    $926,073
+2031  $135,733  $20,789   $44,045  $24,516      $167,200  $189,660  $1,032,851
+2032  $138,744  $23,286   $45,855  $24,895      $186,703  $181,347  $1,142,304
+2033  $141,834  $21,283   $87,347  $25,291      $198,903  $172,738  $1,218,487
+2034  $145,006  $21,776   $90,068  $25,704      $180,229  $163,823  $1,297,782
+2035  $148,263  $22,273   $92,906  $26,136      $160,443  $154,592  $1,381,316
+2036  $151,606  $22,764  $127,863  $26,587      $107,401  $145,031  $1,437,224
+2037  $155,038  $26,289   $45,188  $27,058      $135,875  $135,131  $1,580,573
+2038  $158,563  $26,862   $47,241  $27,551      $164,352  $124,879  $1,730,163
+2039  $162,182  $27,447   $49,396  $28,066      $192,775  $114,262  $1,886,262
+2040  $157,086  $26,032   $51,658  $28,604      $215,607  $103,267  $2,042,351
+2041   $29,605   $1,116   $51,851  $29,166      $156,744   $91,882  $2,101,730
+2042        $0       $0   $52,600  $29,755       $74,977   $80,091  $2,137,095
+2043        $0       $0   $55,023  $30,370            $0   $67,881  $2,174,763
+2044        $0   $1,049   $57,567  $31,013            $0   $55,237  $2,210,451
+2045        $0   $3,152   $60,238  $31,685            $0   $42,143  $2,240,918
+2046        $0   $5,810   $62,263  $32,389            $0   $28,584  $2,267,172
+2047        $0   $5,901   $65,208  $33,125            $0   $14,542  $2,299,671
+2048        $0       $0   $68,301  $33,895        $2,360        $1  $2,411,265
+2049        $0       $0   $71,548  $19,882       $16,929        $0  $2,547,321
+2050        $0       $0   $74,957  $20,724       $30,495        $0  $2,688,380
+2051        $0       $0   $78,537  $21,606       $42,938        $0  $2,834,621
+2052        $0       $0   $82,296  $22,529       $54,130        $0  $2,986,227
+2053        $0       $0   $86,243  $23,495       $63,934        $0  $3,143,392
+2054        $0       $0   $90,387  $24,506       $72,206        $0  $3,306,314
+2055        $0       $0   $94,738  $25,564       $91,879        $0  $3,474,878
+2056        $0   $4,915   $99,307  $26,671      $141,484        $0  $3,643,217
+2057        $0   $5,495  $104,104  $27,831      $190,955        $0  $3,814,967
+2058        $0   $6,087  $109,142  $29,045      $240,088        $0  $3,990,112
+2059        $0   $6,734  $114,431  $30,317      $288,906        $0  $4,168,583
+2060        $0   $7,429  $119,984  $31,648      $337,267        $0  $4,350,307
+2061        $0   $8,106  $125,816  $33,042      $384,994        $0  $4,535,267
+2062        $0   $8,770  $131,938  $34,502      $431,828        $0  $4,723,440
+2063        $0   $9,497  $138,367  $36,031      $477,703        $0  $4,914,714
+2064        $0  $10,212  $145,118  $37,633      $522,303        $0  $5,109,043
+2065        $0  $10,966  $152,205  $39,311      $565,582        $0  $5,306,316
+2066        $0  $11,665  $159,648  $41,069      $607,062        $0  $5,506,511
+2067        $0  $12,373  $167,462  $42,910      $646,480        $0  $5,709,539
+2068        $0  $13,039  $175,667  $44,840      $683,431        $0  $5,915,350
+2069        $0  $13,607  $184,283  $46,861      $717,415        $0  $6,123,953
+2070        $0  $14,272  $193,329  $48,979      $748,236        $0  $6,335,153
+2071        $0  $14,744  $202,827  $51,199      $775,149        $0  $6,549,041
+2072        $0  $15,183  $212,801  $53,525      $797,685        $0  $6,765,552
+
+Married homeowners: 2026-2072, seed 1, nominal dollars
+final net worth (2072): $6,765,552
+totals: income $2,154,806, taxes $525,735, spending $4,465,541, housing $1,446,957, interest paid $109,308
+net worth peak: $6,765,552 in 2072 (nominal); $1,736,964 in 2072 (start-year dollars)
+lowest cash (year-end bank balance): $0 in 2043 (nominal); $0 in 2043 (start-year dollars)
+lowest cash after everyone retires: $0 in 2043 (nominal); $0 in 2043 (start-year dollars)
+shortfall years (bills carried as debt): none
+conservation check: passed in every year (checked in nominal dollars)
+
+## explain 2026
+# 2026
+
+All amounts in nominal dollars.
+
+## Income
+- wage from Pizza Papa (John): $50,000
+- match from Pizza Papa (John): $1,500
+- wage from Bargain Ben (Jane): $65,000
+- interest from Bank (John): $203
+- interest from Credit Union (Jane): $23
+- bonus from Pizza Papa (John): $500
+- bonus from Bargain Ben (Jane): $1,300
+
+## Growth and other inflows
+- premium (insurer: cash value credited from the premium): $1,008
+- growth (market): $16,431
+- growth (insurer: cash value growth): $35
+- growth (housing market): $17,500
+
+## Bills
+- premium: Pizza Papa health plan: $3,000
+- spending: living expenses: $24,000
+- spending: dependents: $8,000
+- premium: life insurance premium: $4,140
+- housing: property tax: John and Jane's House: $3,080
+- housing: home insurance: John and Jane's House: $1,750
+- housing: maintenance: John and Jane's House: $700
+- housing: improvements: John and Jane's House: $700
+- housing: hoa: John and Jane's House: $1,800
+- housing: interest: mortgage on John and Jane's House: $8,078
+- debt service: interest: Hatchback: $1,175
+- housing: principal: mortgage on John and Jane's House: $6,740
+- debt service: principal: Hatchback: $5,462
+- taxes: $17,633 (see the returns below)
+
+## How they were paid
+- from cash on hand (income and bank balances): $86,259
+
+## Savings moves
+- contribution: pre-tax 401k deferral → John's Job401kAccount: $7,500
+- contribution: Roth 401k deferral → John's Job401kAccount: $2,500
+- contribution: pre-tax 401k deferral → Jane's Job401kAccount: $9,750
+
+## Tax returns
+### John, Jane (married filing jointly, DEFAULT)
+- total income $96,776, adjustments $0, AGI $96,776
+- standard deduction $32,200 → taxable income $64,576
+- federal: ordinary $7,253 + preferential $0 + NIIT $0 − credits (child tax credit $2,200) + penalties (none) = $5,053
+- state $3,875, Social Security $7,056, Medicare $1,650; total $17,633
+- marginal rate 12%, effective federal rate 5.2%
+
+## Net worth
+- $464,727 → $544,171 ($79,444): inflows $153,500, outflows $74,056
+
+## Events
+- none
+
+## explain 2030
+# 2030
+
+All amounts in nominal dollars.
+
+## Income
+- wage from Pizza Papa (John): $52,030
+- match from Pizza Papa (John): $1,561
+- wage from Bargain Ben (Jane): $78,676
+- interest from Bank (John): $712
+- interest from Credit Union (Jane): $1
+- bonus from Pizza Papa (John): $520
+- bonus from Bargain Ben (Jane): $1,574
+
+## Growth and other inflows
+- premium (insurer: cash value credited from the premium): $2,016
+- growth (market): $25,619
+- growth (insurer: cash value growth): $338
+- growth (housing market): $21,271
+
+## Bills
+- premium: Pizza Papa health plan: $3,000
+- spending: living expenses: $29,172
+- spending: dependents: $9,004
+- premium: life insurance premium: $4,140
+- housing: property tax: John and Jane's House: $3,744
+- housing: home insurance: John and Jane's House: $2,127
+- housing: maintenance: John and Jane's House: $758
+- housing: improvements: John and Jane's House: $758
+- housing: hoa: John and Jane's House: $1,948
+- housing: interest: mortgage on John and Jane's House: $7,067
+- housing: principal: mortgage on John and Jane's House: $7,752
+- taxes: $20,410 (see the returns below)
+
+## How they were paid
+- from cash on hand (income and bank balances): $89,879
+
+## Savings moves
+- contribution: pre-tax 401k deferral → John's Job401kAccount: $7,805
+- contribution: Roth 401k deferral → John's Job401kAccount: $2,602
+- contribution: pre-tax 401k deferral → Jane's Job401kAccount: $11,801
+
+## Tax returns
+### John, Jane (married filing jointly, DEFAULT)
+- total income $110,908, adjustments $0, AGI $110,908
+- standard deduction $36,250 → taxable income $74,658
+- federal: ordinary $8,401 + preferential $0 + NIIT $0 − credits (child tax credit $2,400) + penalties (none) = $6,001
+- state $4,479, Social Security $8,048, Medicare $1,882; total $20,410
+- marginal rate 12%, effective federal rate 5.4%
+
+## Net worth
+- $823,883 → $926,073 ($102,191): inflows $184,318, outflows $82,128
+
+## Events
+- none
+
+## explain 2040
+# 2040
+
+All amounts in nominal dollars.
+
+## Income
+- wage from Pizza Papa (John): $57,474
+- match from Pizza Papa (John): $1,724
+- wage from Bargain Ben (Jane): $96,923
+- interest from Bank (John): $1,071
+- interest from Credit Union (Jane): $1
+- bonus from Pizza Papa (John): $575
+- bonus from Bargain Ben (Jane): $2,115
+
+## Growth and other inflows
+- premium (insurer: cash value credited from the premium): $2,016
+- growth (market): $56,536
+- growth (insurer: cash value growth): $1,304
+- growth (housing market): $34,649
+
+## Bills
+- premium: Pizza Papa health plan: $3,000
+- spending: living expenses: $47,518
+- premium: life insurance premium: $4,140
+- housing: property tax: John and Jane's House: $6,098
+- housing: home insurance: John and Jane's House: $3,465
+- housing: maintenance: John and Jane's House: $924
+- housing: improvements: John and Jane's House: $924
+- housing: hoa: John and Jane's House: $2,375
+- housing: interest: mortgage on John and Jane's House: $3,824
+- housing: principal: mortgage on John and Jane's House: $10,995
+- taxes: $26,032 (see the returns below)
+
+## How they were paid
+- from cash on hand (income and bank balances): $109,294
+
+## Savings moves
+- contribution: pre-tax 401k deferral → John's Job401kAccount: $8,621
+- contribution: Roth 401k deferral → John's Job401kAccount: $2,874
+- contribution: pre-tax 401k deferral → Jane's Job401kAccount: $14,538
+
+## Tax returns
+### John, Jane (married filing jointly, DEFAULT)
+- total income $132,000, adjustments $0, AGI $132,000
+- standard deduction $48,700 → taxable income $83,300
+- federal: ordinary $9,246 + preferential $0 + NIIT $0 − credits (none) + penalties (none) = $9,246
+- state $4,998, Social Security $9,553, Medicare $2,234; total $26,032
+- marginal rate 12%, effective federal rate 7.0%
+
+## Net worth
+- $1,886,262 → $2,042,351 ($156,089): inflows $254,389, outflows $98,299
+
+## Events
+- [retirement_age] Jane reached retirement age (age 59.5)
+- [retired] Jane retired from Bargain Ben
+- [retirement_age] John reached retirement age (age 59.5)
+
+## explain 2050
+# 2050
+
+All amounts in nominal dollars.
+
+## Income
+- benefit from Social Security (John): $49,949
+- benefit from Social Security (Jane): $59,170
+- interest from Bank (John): $129
+- interest from Credit Union (Jane): $0
+
+## Growth and other inflows
+- premium (insurer: cash value credited from the premium): $2,016
+- growth (market): $66,370
+- growth (insurer: cash value growth): $2,668
+- growth (housing market): $56,439
+
+## Bills
+- spending: living expenses: $71,597
+- premium: life insurance premium: $3,360
+- housing: property tax: John and Jane's House: $9,933
+- housing: home insurance: John and Jane's House: $5,644
+- housing: maintenance: John and Jane's House: $1,126
+- housing: improvements: John and Jane's House: $1,126
+- housing: hoa: John and Jane's House: $2,895
+
+## How they were paid
+- from cash on hand (income and bank balances): $95,681
+
+## Tax returns
+### John, Jane (married filing jointly, DEFAULT)
+- total income $15,215, adjustments $0, AGI $15,215
+- standard deduction $72,150 → taxable income $0
+- federal: ordinary $0 + preferential $0 + NIIT $0 − credits (none) + penalties (none) = $0
+- state $0, Social Security $0, Medicare $0; total $0
+- marginal rate 0%, effective federal rate 0.0%
+
+## Net worth
+- $2,547,321 → $2,688,380 ($141,059): inflows $236,741, outflows $95,681
+
+## Events
+- none
+
+## events
+2027-01 Life event: Jane is promoted
+2028-01 Life event: Jane invests a bonus
+2033-01 Life event: Junior's college room and board
+2034-01 Life event: Junior's college room and board
+2035-01 Life event: Junior's college room and board
+2036-01 Life event: Junior's college room and board
+2036-06 Life event: John buys a new car for $32k
+2040-05 Jane reached retirement age (age 59.5)
+2040-11 Jane retired from Bargain Ben
+2040-12 John reached retirement age (age 59.5)
+2041-06 Life event: Spending falls once John retires
+2041-06 John retired from Pizza Papa
+2043-11 Jane sold $3,473 of Jane's BrokerageAccount (Brokerage) to pay 2043-11 bills
+2043-12 Jane sold $6,771 of Jane's BrokerageAccount (Brokerage) to pay 2043-12 bills
+2044-01 Jane sold $11,177 of Jane's BrokerageAccount (Brokerage) to pay 2044-01 bills
+2044-02 Jane sold $7,037 of Jane's BrokerageAccount (Brokerage) to pay 2044-02 bills
+2044-03 Jane sold $7,037 of Jane's BrokerageAccount (Brokerage) to pay 2044-03 bills
+2044-04 Jane sold $7,037 of Jane's BrokerageAccount (Brokerage) to pay 2044-04 bills
+2044-05 Jane sold $7,037 of Jane's BrokerageAccount (Brokerage) to pay 2044-05 bills
+2044-06 Jane sold $7,037 of Jane's BrokerageAccount (Brokerage) to pay 2044-06 bills
+2044-07 Jane sold $7,037 of Jane's BrokerageAccount (Brokerage) to pay 2044-07 bills
+2044-08 Jane sold $7,037 of Jane's BrokerageAccount (Brokerage) to pay 2044-08 bills
+2044-09 Jane sold $7,037 of Jane's BrokerageAccount (Brokerage) to pay 2044-09 bills
+2044-10 Jane sold $7,037 of Jane's BrokerageAccount (Brokerage) to pay 2044-10 bills
+2044-11 Jane sold $7,037 of Jane's BrokerageAccount (Brokerage) to pay 2044-11 bills
+2044-12 Jane sold $7,037 of Jane's BrokerageAccount (Brokerage) to pay 2044-12 bills
+2044-12 Jane sold $1,049 of Jane's BrokerageAccount (Brokerage) to fund 2044 taxes
+2045-01 Jane sold $11,455 of Jane's BrokerageAccount (Brokerage) to pay 2045-01 bills
+2045-02 Jane sold $7,315 of Jane's BrokerageAccount (Brokerage) to pay 2045-02 bills
+2045-03 Jane sold $2,963 of Jane's BrokerageAccount (Brokerage) to pay 2045-03 bills
+2045-03 Jane withdrew $4,352 pre-tax from Jane's Job401kAccount to pay 2045-03 bills
+2045-04 Jane withdrew $7,315 pre-tax from Jane's Job401kAccount to pay 2045-04 bills
+2045-05 Jane withdrew $7,315 pre-tax from Jane's Job401kAccount to pay 2045-05 bills
+2045-06 Jane withdrew $7,315 pre-tax from Jane's Job401kAccount to pay 2045-06 bills
+2045-07 Jane withdrew $7,315 pre-tax from Jane's Job401kAccount to pay 2045-07 bills
+2045-08 Jane withdrew $7,315 pre-tax from Jane's Job401kAccount to pay 2045-08 bills
+2045-09 Jane withdrew $7,315 pre-tax from Jane's Job401kAccount to pay 2045-09 bills
+2045-10 Jane withdrew $7,315 pre-tax from Jane's Job401kAccount to pay 2045-10 bills
+2045-11 Jane withdrew $7,315 pre-tax from Jane's Job401kAccount to pay 2045-11 bills
+2045-12 Jane withdrew $7,315 pre-tax from Jane's Job401kAccount to pay 2045-12 bills
+2045-12 Jane withdrew $3,152 pre-tax from Jane's Job401kAccount (solver target $3,152) to fund 2045 taxes
+2046-01 Jane withdrew $10,968 pre-tax from Jane's Job401kAccount to pay 2046-01 bills
+2046-02 Jane withdrew $7,608 pre-tax from Jane's Job401kAccount to pay 2046-02 bills
+2046-03 Jane withdrew $7,608 pre-tax from Jane's Job401kAccount to pay 2046-03 bills
+2046-04 Jane withdrew $7,608 pre-tax from Jane's Job401kAccount to pay 2046-04 bills
+2046-05 Jane withdrew $7,608 pre-tax from Jane's Job401kAccount to pay 2046-05 bills
+2046-06 Jane withdrew $7,608 pre-tax from Jane's Job401kAccount to pay 2046-06 bills
+2046-07 Jane withdrew $7,608 pre-tax from Jane's Job401kAccount to pay 2046-07 bills
+2046-08 Jane withdrew $7,608 pre-tax from Jane's Job401kAccount to pay 2046-08 bills
+2046-09 Jane withdrew $7,608 pre-tax from Jane's Job401kAccount to pay 2046-09 bills
+2046-10 Jane withdrew $7,608 pre-tax from Jane's Job401kAccount to pay 2046-10 bills
+2046-11 Jane withdrew $7,608 pre-tax from Jane's Job401kAccount to pay 2046-11 bills
+2046-12 Jane withdrew $7,608 pre-tax from Jane's Job401kAccount to pay 2046-12 bills
+2046-12 John's term life insurance policy expired
+2046-12 Jane withdrew $5,810 pre-tax from Jane's Job401kAccount (solver target $5,810) to fund 2046 taxes
+2047-01 Jane withdrew $11,274 pre-tax from Jane's Job401kAccount to pay 2047-01 bills
+2047-02 Jane withdrew $7,914 pre-tax from Jane's Job401kAccount to pay 2047-02 bills
+2047-03 Jane withdrew $7,914 pre-tax from Jane's Job401kAccount to pay 2047-03 bills
+2047-04 Jane withdrew $7,914 pre-tax from Jane's Job401kAccount to pay 2047-04 bills
+2047-05 Jane withdrew $7,914 pre-tax from Jane's Job401kAccount to pay 2047-05 bills
+2047-06 Jane withdrew $7,914 pre-tax from Jane's Job401kAccount to pay 2047-06 bills
+2047-07 Jane withdrew $7,914 pre-tax from Jane's Job401kAccount to pay 2047-07 bills
+2047-08 Jane withdrew $7,914 pre-tax from Jane's Job401kAccount to pay 2047-08 bills
+2047-09 Jane withdrew $7,914 pre-tax from Jane's Job401kAccount to pay 2047-09 bills
+2047-10 Jane withdrew $7,914 pre-tax from Jane's Job401kAccount to pay 2047-10 bills
+2047-11 Jane withdrew $3,402 pre-tax from Jane's Job401kAccount to pay 2047-11 bills
+2047-12 Jane withdrew $3,402 pre-tax from Jane's Job401kAccount to pay 2047-12 bills
+2047-12 Jane withdrew $5,901 pre-tax from Jane's Job401kAccount (solver target $5,901) to fund 2047 taxes
+2048-01 Jane withdrew $6,948 pre-tax from Jane's Job401kAccount to pay 2048-01 bills
+2048-02 Jane withdrew $3,588 pre-tax from Jane's Job401kAccount to pay 2048-02 bills
+2048-03 Jane withdrew $3,588 pre-tax from Jane's Job401kAccount to pay 2048-03 bills
+2048-04 Jane withdrew $3,588 pre-tax from Jane's Job401kAccount to pay 2048-04 bills
+2048-05 Jane withdrew $3,588 pre-tax from Jane's Job401kAccount to pay 2048-05 bills
+2055-12 Jane took a $13,059 required minimum distribution from Jane's Job401kAccount
+2056-12 John took a $35,930 required minimum distribution from John's Job401kAccount
+2056-12 Jane took a $13,667 required minimum distribution from Jane's Job401kAccount
+2057-12 John took a $37,602 required minimum distribution from John's Job401kAccount
+2057-12 Jane took a $14,239 required minimum distribution from Jane's Job401kAccount
+2058-12 John took a $39,175 required minimum distribution from John's Job401kAccount
+2058-12 Jane took a $14,898 required minimum distribution from Jane's Job401kAccount
+2059-12 John took a $40,988 required minimum distribution from John's Job401kAccount
+2059-12 Jane took a $15,585 required minimum distribution from Jane's Job401kAccount
+2060-12 John took a $42,879 required minimum distribution from John's Job401kAccount
+2060-12 Jane took a $16,301 required minimum distribution from Jane's Job401kAccount
+2061-12 John took a $44,849 required minimum distribution from John's Job401kAccount
+2061-12 Jane took a $16,959 required minimum distribution from Jane's Job401kAccount
+2062-12 John took a $46,659 required minimum distribution from John's Job401kAccount
+2062-12 Jane took a $17,732 required minimum distribution from Jane's Job401kAccount
+2063-12 John took a $48,786 required minimum distribution from John's Job401kAccount
+2063-12 Jane took a $18,431 required minimum distribution from Jane's Job401kAccount
+2064-12 John took a $50,710 required minimum distribution from John's Job401kAccount
+2064-12 Jane took a $19,263 required minimum distribution from Jane's Job401kAccount
+2065-12 John took a $52,998 required minimum distribution from John's Job401kAccount
+2065-12 Jane took a $20,001 required minimum distribution from Jane's Job401kAccount
+2066-12 John took a $55,029 required minimum distribution from John's Job401kAccount
+2066-12 Jane took a $20,755 required minimum distribution from Jane's Job401kAccount
+2067-12 John took a $57,104 required minimum distribution from John's Job401kAccount
+2067-12 Jane took a $21,523 required minimum distribution from Jane's Job401kAccount
+2068-12 John took a $59,218 required minimum distribution from John's Job401kAccount
+2068-12 Jane took a $22,141 required minimum distribution from Jane's Job401kAccount
+2069-12 John took a $60,917 required minimum distribution from John's Job401kAccount
+2069-12 Jane took a $22,927 required minimum distribution from Jane's Job401kAccount
+2070-12 John took a $63,081 required minimum distribution from John's Job401kAccount
+2070-12 Jane took a $23,525 required minimum distribution from Jane's Job401kAccount
+2071-12 John took a $64,725 required minimum distribution from John's Job401kAccount
+2071-12 Jane took a $24,104 required minimum distribution from Jane's Job401kAccount
+2072-12 John took a $66,319 required minimum distribution from John's Job401kAccount
+2072-12 Jane took a $24,658 required minimum distribution from Jane's Job401kAccount

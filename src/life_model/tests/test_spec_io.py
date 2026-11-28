@@ -96,14 +96,14 @@ class TestSchema(unittest.TestCase):
             for name, info in model.model_fields.items():
                 extra = info.json_schema_extra if isinstance(info.json_schema_extra, dict) else {}
                 unit = extra.get("x-unit")
-                if unit == "USD/year":
+                if unit == "money/year":
                     self.assertTrue(name.endswith("_annual") or name == "earnings_history", f"{model.__name__}.{name}")
-                if unit == "USD/month":
+                if unit == "money/month":
                     self.assertTrue(name.endswith("_monthly"), f"{model.__name__}.{name}")
                 if name.endswith("_annual"):
-                    self.assertEqual(unit, "USD/year", f"{model.__name__}.{name}")
+                    self.assertEqual(unit, "money/year", f"{model.__name__}.{name}")
                 if name.endswith("_monthly"):
-                    self.assertEqual(unit, "USD/month", f"{model.__name__}.{name}")
+                    self.assertEqual(unit, "money/month", f"{model.__name__}.{name}")
 
 
 def _all_models():

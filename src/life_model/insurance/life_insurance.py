@@ -361,7 +361,10 @@ class LifeInsurance(LifeModelAgent):
                 if taxable_gain > 0:
                     self.person.income.add(IncomeType.ORDINARY, taxable_gain, source="life_insurance")
                 self.model.event_log.add(
-                    Event(f"{self.person.name} surrendered life insurance policy for ${surrender_value:,.0f}")
+                    Event(
+                        f"{self.person.name} surrendered life insurance policy for "
+                        f"{self.model.format_money(surrender_value)}"
+                    )
                 )
                 self.cash_value -= surrender_value
         self.close("life insurance policy dropped (surrender charge)")
@@ -384,7 +387,9 @@ class LifeInsurance(LifeModelAgent):
             self.person.deposit_into_bank_account(
                 actual_loan, kind=FlowKind.BORROW, from_account=self, cause="loan against life insurance cash value"
             )
-            self.model.event_log.add(Event(f"{self.person.name} took ${actual_loan:,.0f} loan against life insurance"))
+            self.model.event_log.add(
+                Event(f"{self.person.name} took {self.model.format_money(actual_loan)} loan against life insurance")
+            )
 
         return actual_loan
 
@@ -434,7 +439,7 @@ class LifeInsurance(LifeModelAgent):
 
             self.stat_death_benefit_paid = benefit_amount
             self.model.event_log.add(
-                Event(f"Life insurance death benefit of ${benefit_amount:,.0f} paid to {recipient}")
+                Event(f"Life insurance death benefit of {self.model.format_money(benefit_amount)} paid to {recipient}")
             )
 
         return benefit_amount
@@ -514,7 +519,8 @@ class LifeInsurance(LifeModelAgent):
                         account=self,
                         cause="policy loan exceeded the cash value",
                         message=f"{self.person.name}'s life insurance lapsed: loan balance "
-                        f"${self.outstanding_loan_balance:,.0f} exceeded cash value ${self.cash_value:,.0f}",
+                        f"{self.model.format_money(self.outstanding_loan_balance)} exceeded cash value "
+                        f"{self.model.format_money(self.cash_value)}",
                     )
                 )
                 self.lapse_policy()

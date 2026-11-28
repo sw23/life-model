@@ -242,7 +242,8 @@ class Insurance(LifeModelAgent):
         self.disability_claim = (month_index(self.model.year, self.model.month) + self.elimination_months, benefit)
         self.model.event_log.add(
             Event(
-                f"{self.person.name} filed a disability claim with {self.company}: ${benefit:,.0f}/month after "
+                f"{self.person.name} filed a disability claim with {self.company}: "
+                f"{self.model.format_money(benefit)}/month after "
                 f"{self.elimination_months} months"
             )
         )
@@ -322,7 +323,10 @@ class Insurance(LifeModelAgent):
         self.process_claim(claim, charge_loss=charge_loss)
 
         self.model.event_log.add(
-            Event(f"{self.person.name} filed {self.insurance_type.value} claim for ${claim_amount:,.0f}")
+            Event(
+                f"{self.person.name} filed {self.insurance_type.value} claim for "
+                f"{self.model.format_money(claim_amount)}"
+            )
         )
         return claim
 
@@ -364,7 +368,9 @@ class Insurance(LifeModelAgent):
             self.stat_deductibles_paid += claim.deductible
             self.stat_claims_paid_out += claim.payout_amount
 
-            self.model.event_log.add(Event(f"{self.person.name} received ${claim.payout_amount:,.0f} insurance payout"))
+            self.model.event_log.add(
+                Event(f"{self.person.name} received {self.model.format_money(claim.payout_amount)} insurance payout")
+            )
             return True
         else:
             claim.status = ClaimStatus.DENIED
@@ -392,7 +398,10 @@ class Insurance(LifeModelAgent):
         self.base_annual_premium *= coverage_ratio
 
         self.model.event_log.add(
-            Event(f"{self.person.name} updated {self.insurance_type.value} coverage to ${new_coverage_amount:,.0f}")
+            Event(
+                f"{self.person.name} updated {self.insurance_type.value} coverage to "
+                f"{self.model.format_money(new_coverage_amount)}"
+            )
         )
 
     def get_claim_history(self, year: int | None = None) -> list[InsuranceClaim]:

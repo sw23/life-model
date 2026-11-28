@@ -291,8 +291,9 @@ class Home(LifeModelAgent):
                 amount=self.purchase_price,
                 account=self,
                 cause=cause,
-                message=f"{self.person.name} bought {self.name} for ${self.purchase_price:,.0f} (down + closing "
-                f"${cash_needed:,.0f})",
+                message=f"{self.person.name} bought {self.name} for "
+                f"{self.model.format_money(self.purchase_price)} (down + closing "
+                f"{self.model.format_money(cash_needed)})",
             )
         )
 
@@ -1008,7 +1009,7 @@ class Mortgage(Loan):
                 amortization_months=remaining,
                 monthly_payment=self.monthly_payment,
                 message=f"{self.person.name} renewed the mortgage at {rate_pct:g}% for {remaining} payments "
-                f"(${self.monthly_payment:,.2f}/month)",
+                f"({self.model.format_money(self.monthly_payment, cents=True)}/month)",
             )
         )
 

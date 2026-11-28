@@ -268,7 +268,9 @@ class FixedIncomeHolding(FinancialAccount):
             self.person.receive_cash(
                 amount, kind=FlowKind.TRANSFER, from_account=self, cause=f"{self.name} matured", source=self.name
             )
-            self.model.event_log.add(Event(f"{self.person.name}'s {self.name} matured: ${amount:,.0f} to the bank"))
+            self.model.event_log.add(
+                Event(f"{self.person.name}'s {self.name} matured: {self.model.format_money(amount)} to the bank")
+            )
 
     # --- redemption ---
 

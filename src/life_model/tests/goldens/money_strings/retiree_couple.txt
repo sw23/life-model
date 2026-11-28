@@ -1,0 +1,286 @@
+## life-model run --example retiree_couple --seed 1
+Year  Income   Taxes  Spending  Housing  Bank Balance  Debt   Net Worth
+2026      $0      $0   $84,098   $7,800       $29,185    $0  $1,503,272
+2027      $0      $0   $86,314   $8,051            $0    $0  $1,589,017
+2028      $0      $0   $88,816   $8,301            $0    $0  $1,529,931
+2029      $0  $1,445   $93,076   $8,474        $6,927    $0  $1,661,973
+2030      $0  $5,285   $97,862   $9,000       $26,068    $0  $1,646,836
+2031      $0  $5,361  $100,880   $9,028       $45,023    $0  $1,221,837
+2032      $0  $7,167  $103,919  $28,800      $458,894    $0  $1,124,528
+2033      $0  $6,814  $109,466  $30,228      $460,490    $0  $1,069,190
+2034      $0  $6,573  $112,828  $31,015      $459,708    $0  $1,072,542
+2035      $0  $6,686  $119,614  $32,810      $456,785    $0    $980,677
+2036      $0  $6,160  $124,211  $33,994      $450,243    $0  $1,074,214
+2037      $0      $0  $242,981  $34,314      $335,160    $0    $992,445
+2038      $0  $5,263  $241,464  $34,908      $192,015    $0    $867,562
+2039      $0  $5,275   $78,592  $36,390      $167,896    $0    $780,627
+2040      $0  $4,838   $79,028  $36,447      $141,780    $0    $738,632
+2041      $0  $4,715   $83,511  $38,484      $111,689    $0    $697,331
+2042      $0  $4,665   $85,662  $39,145       $79,700    $0    $595,727
+2043      $0  $4,064   $91,475  $41,084       $41,031    $0    $462,488
+2044      $0  $3,326   $95,321  $42,716            $0    $0    $500,236
+2045      $0      $0        $0       $0            $0    $0          $0
+2046      $0      $0        $0       $0            $0    $0          $0
+2047      $0      $0        $0       $0            $0    $0          $0
+2048      $0      $0        $0       $0            $0    $0          $0
+2049      $0      $0        $0       $0            $0    $0          $0
+2050      $0      $0        $0       $0            $0    $0          $0
+2051      $0      $0        $0       $0            $0    $0          $0
+2052      $0      $0        $0       $0            $0    $0          $0
+2053      $0      $0        $0       $0            $0    $0          $0
+2054      $0      $0        $0       $0            $0    $0          $0
+2055      $0      $0        $0       $0            $0    $0          $0
+2056      $0      $0        $0       $0            $0    $0          $0
+
+Retiree couple: 2026-2056, seed 1, nominal dollars
+final net worth (2056): $0
+totals: income $0, taxes $77,637, spending $2,119,116, housing $510,990, interest paid $0
+net worth peak: $1,661,973 in 2029 (nominal); $1,549,971 in 2027 (start-year dollars)
+lowest cash (year-end bank balance): $0 in 2027 (nominal); $0 in 2027 (start-year dollars)
+shortfall years (bills carried as debt): none
+conservation check: passed in every year (checked in nominal dollars)
+
+## explain 2026
+# 2026
+
+All amounts in nominal dollars.
+
+## Income
+- benefit from Example County pension (Lee): $25,920
+- benefit from Social Security (Pat): $36,434
+- interest from Community Bank (Pat): $667
+- interest from Community Bank (Lee): $61
+
+## Growth and other inflows
+- growth (market): $76,025
+- growth (housing market): $13,063
+
+## Bills
+- gift: Food Bank: $2,000
+- spending: living expenses: $72,000
+- premium: insurance premium: $3,200
+- spending: medical: $3,200
+- premium: medicare premium: $5,698
+- housing: property tax: Family house: $2,280
+- housing: home insurance: Family house: $1,520
+- housing: maintenance: Family house: $4,000
+
+## How they were paid
+- from cash on hand (income and bank balances): $93,898
+
+## Tax returns
+### Pat, Lee (married filing jointly, FL)
+- total income $33,384, adjustments $0, AGI $33,384
+- standard deduction $49,500 → taxable income $0
+- federal: ordinary $0 + preferential $0 + NIIT $0 − credits (none) + penalties (none) = $0
+- state $0, Social Security $0, Medicare $0; total $0
+- marginal rate 0%, effective federal rate 0.0%
+
+## Net worth
+- $1,445,000 → $1,503,272 ($58,272): inflows $152,170, outflows $93,898
+
+## Events
+- [note] Pat enrolled in Medicare at age 68
+- [note] Lee enrolled in Medicare at age 66
+- [note] Pat donated $2,000 to Food Bank
+- [retirement_age] Pat reached retirement age (age 59.5)
+- [retirement_age] Lee reached retirement age (age 59.5)
+
+## explain 2030
+# 2030
+
+All amounts in nominal dollars.
+
+## Income
+- benefit from Example County pension (Lee): $26,972
+- benefit from Social Security (Pat): $42,129
+- benefit from Social Security (Lee): $44,404
+- interest from Community Bank (Pat): $308
+- interest from Community Bank (Lee): $89
+
+## Growth and other inflows
+- growth (market): -$4,217
+- growth (housing market): -$10,676
+
+## Bills
+- gift: Food Bank: $2,000
+- spending: living expenses: $83,259
+- premium: insurance premium: $3,497
+- spending: medical: $3,994
+- premium: medicare premium: $7,112
+- housing: property tax: Family house: $2,699
+- housing: home insurance: Family house: $1,799
+- housing: maintenance: Family house: $4,502
+- taxes: $5,285 (see the returns below)
+
+## How they were paid
+- from cash on hand (income and bank balances): $114,147
+
+## Savings moves
+- rmd: 2030 required minimum distribution → Pat's BankAccount (Community Bank): $19,385
+
+## Tax returns
+### Pat, Lee (married filing jointly, FL)
+- total income $91,872, adjustments $0, AGI $91,872
+- standard deduction $43,050 → taxable income $48,822
+- federal: ordinary $5,285 + preferential $0 + NIIT $0 − credits (none) + penalties (none) = $5,285
+- state $0, Social Security $0, Medicare $0; total $5,285
+- marginal rate 12%, effective federal rate 5.8%
+
+## Net worth
+- $1,661,973 → $1,646,836 (-$15,138): inflows $99,009, outflows $114,147
+
+## Events
+- [note] Pat donated $2,000 to Food Bank
+- [rmd] Pat took a $19,385 required minimum distribution from Pat's TraditionalIRA
+
+## explain 2040
+# 2040
+
+All amounts in nominal dollars.
+
+## Income
+- benefit from Example County pension (Pat): $14,897
+- benefit from Social Security (Pat): $56,847
+- interest from Community Bank (Pat): $2,441
+
+## Growth and other inflows
+- growth (market): $6,132
+
+## Bills
+- gift: Food Bank: $2,000
+- spending: living expenses: $64,925
+- premium: insurance premium: $4,699
+- spending: medical: $3,641
+- premium: medicare premium: $5,762
+- housing: rent: Two-bedroom rental: $36,447
+- taxes: $4,838 (see the returns below)
+
+## How they were paid
+- from cash on hand (income and bank balances): $122,313
+
+## Savings moves
+- rmd: 2040 required minimum distribution → Pat's BankAccount (Community Bank): $22,012
+
+## Tax returns
+### Pat (single, FL)
+- total income $72,558, adjustments $0, AGI $72,558
+- standard deduction $29,050 → taxable income $43,508
+- federal: ordinary $4,838 + preferential $0 + NIIT $0 − credits (none) + penalties (none) = $4,838
+- state $0, Social Security $0, Medicare $0; total $4,838
+- marginal rate 12%, effective federal rate 6.7%
+
+## Net worth
+- $780,627 → $738,632 (-$41,996): inflows $80,317, outflows $122,313
+
+## Events
+- [note] Pat donated $2,000 to Food Bank
+- [rmd] Pat took a $12,285 required minimum distribution from Pat's TraditionalIRA
+- [rmd] Pat took a $9,728 required minimum distribution from Pat's TraditionalIRA
+
+## explain 2050
+# 2050
+
+All amounts in nominal dollars.
+
+## Income
+- none
+
+## Bills
+- none
+
+## How they were paid
+- from cash on hand (income and bank balances): $0
+
+## Tax returns
+- none
+
+## Net worth
+- $0 → $0 ($0): inflows $0, outflows $0
+
+## Events
+- none
+
+## events
+2026-01 Pat enrolled in Medicare at age 68
+2026-01 Lee enrolled in Medicare at age 66
+2026-01 Pat donated $2,000 to Food Bank
+2026-01 Pat reached retirement age (age 59.5)
+2026-01 Lee reached retirement age (age 59.5)
+2027-01 Pat donated $2,000 to Food Bank
+2027-11 Pat sold $1,096 of Pat's BrokerageAccount (Example Brokerage) to pay 2027-11 bills
+2027-12 Pat sold $2,296 of Pat's BrokerageAccount (Example Brokerage) to pay 2027-12 bills
+2028-01 Pat donated $2,000 to Food Bank
+2028-01 Pat sold $7,711 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-01 bills
+2028-02 Pat sold $2,412 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-02 bills
+2028-03 Pat sold $2,412 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-03 bills
+2028-04 Pat sold $2,412 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-04 bills
+2028-05 Pat sold $2,412 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-05 bills
+2028-06 Pat sold $2,412 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-06 bills
+2028-07 Pat sold $2,412 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-07 bills
+2028-08 Pat sold $2,412 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-08 bills
+2028-09 Pat sold $2,412 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-09 bills
+2028-10 Pat sold $2,412 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-10 bills
+2028-11 Pat sold $2,412 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-11 bills
+2028-12 Pat sold $2,412 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-12 bills
+2029-01 Pat donated $2,000 to Food Bank
+2029-01 Pat sold $8,001 of Pat's BrokerageAccount (Example Brokerage) to pay 2029-01 bills
+2029-02 Pat sold $2,603 of Pat's BrokerageAccount (Example Brokerage) to pay 2029-02 bills
+2029-03 Pat sold $2,603 of Pat's BrokerageAccount (Example Brokerage) to pay 2029-03 bills
+2030-01 Pat donated $2,000 to Food Bank
+2030-12 Pat took a $19,385 required minimum distribution from Pat's TraditionalIRA
+2031-01 Pat donated $2,000 to Food Bank
+2031-12 Pat took a $19,297 required minimum distribution from Pat's TraditionalIRA
+2032-01 Pat donated $2,000 to Food Bank
+2032-01 Pat sold Family house for $434,948 (net $408,851, taxable gain $0)
+2032-01 Life event: Sell the house and rent
+2032-12 Pat took a $12,210 required minimum distribution from Pat's TraditionalIRA
+2032-12 Lee took a $8,753 required minimum distribution from Lee's TraditionalIRA
+2033-01 Pat donated $2,000 to Food Bank
+2033-12 Pat took a $11,222 required minimum distribution from Pat's TraditionalIRA
+2033-12 Lee took a $8,080 required minimum distribution from Lee's TraditionalIRA
+2034-01 Pat donated $2,000 to Food Bank
+2034-12 Pat took a $10,472 required minimum distribution from Pat's TraditionalIRA
+2034-12 Lee took a $7,576 required minimum distribution from Lee's TraditionalIRA
+2035-01 Pat donated $2,000 to Food Bank
+2035-12 Pat took a $10,818 required minimum distribution from Pat's TraditionalIRA
+2035-12 Lee took a $7,829 required minimum distribution from Lee's TraditionalIRA
+2036-01 Pat donated $2,000 to Food Bank
+2036-12 Pat took a $9,479 required minimum distribution from Pat's TraditionalIRA
+2036-12 Lee took a $6,834 required minimum distribution from Lee's TraditionalIRA
+2037-01 Pat donated $2,000 to Food Bank
+2037-05 Lee entered long-term care (nursing home) at age 78 (22 month(s) expected; living spending cut 70.5% while there)
+2037-12 Pat took a $11,612 required minimum distribution from Pat's TraditionalIRA
+2037-12 Lee took a $8,373 required minimum distribution from Lee's TraditionalIRA
+2038-01 Pat donated $2,000 to Food Bank
+2038-09 Lee died at age 79
+2038-09 Lee's estate paid $7,928 in end-of-life costs (funeral + final medical)
+2038-09 Pat continues Example County pension at $14,604/yr after Lee's death
+2038-09 Lee's estate transferred to Pat
+2038-09 Pat pays $8,834 of Lee's end-of-life costs from the estate
+2038-12 Pat took a $12,523 required minimum distribution from Pat's TraditionalIRA
+2038-12 Lee took a $6,808 required minimum distribution from Pat's TraditionalIRA
+2038-12 Pat took a $2,269 required minimum distribution from Pat's TraditionalIRA
+2039-01 Pat donated $2,000 to Food Bank
+2039-12 Pat took a $13,237 required minimum distribution from Pat's TraditionalIRA
+2039-12 Pat took a $10,482 required minimum distribution from Pat's TraditionalIRA
+2040-01 Pat donated $2,000 to Food Bank
+2040-12 Pat took a $12,285 required minimum distribution from Pat's TraditionalIRA
+2040-12 Pat took a $9,728 required minimum distribution from Pat's TraditionalIRA
+2041-01 Pat donated $2,000 to Food Bank
+2041-12 Pat took a $12,328 required minimum distribution from Pat's TraditionalIRA
+2041-12 Pat took a $9,762 required minimum distribution from Pat's TraditionalIRA
+2042-01 Pat donated $2,000 to Food Bank
+2042-12 Pat took a $12,415 required minimum distribution from Pat's TraditionalIRA
+2042-12 Pat took a $9,830 required minimum distribution from Pat's TraditionalIRA
+2043-01 Pat donated $2,000 to Food Bank
+2043-12 Pat took a $11,218 required minimum distribution from Pat's TraditionalIRA
+2043-12 Pat took a $8,883 required minimum distribution from Pat's TraditionalIRA
+2044-01 Pat donated $2,000 to Food Bank
+2044-12 Pat sold $314 of Pat's BrokerageAccount (Example Brokerage) to pay 2044-12 bills
+2044-12 Pat sold $3,326 of Pat's BrokerageAccount (Example Brokerage) to fund 2044 taxes
+2044-12 Pat took a $9,372 required minimum distribution from Pat's TraditionalIRA
+2044-12 Pat took a $7,421 required minimum distribution from Pat's TraditionalIRA
+2045-01 Pat died at age 87
+2045-01 Pat's estate paid $8,659 in end-of-life costs (funeral + final medical)
+2045-01 Pat's estate had no beneficiary; assets dissolved

@@ -787,7 +787,7 @@ class SocialSecurity(LifeModelAgent):
             self.model.event_log.add(
                 Event(
                     f"{self.person.name}'s {self.model.year} earnings exceed the Social Security earnings test: "
-                    f"${withholding:,.0f} of benefits withheld from the next checks"
+                    f"{self.model.format_money(withholding)} of benefits withheld from the next checks"
                 )
             )
 

@@ -124,7 +124,9 @@ class Donation(LifeModelAgent):
 
             # Log the donation event
             model = cast(LifeModel, self.person.model)
-            model.event_log.add(Event(f"{self.person.name} donated ${amount_withdrawn:,.0f} to {self.charity_name}"))
+            model.event_log.add(
+                Event(f"{self.person.name} donated {model.format_money(amount_withdrawn)} to {self.charity_name}")
+            )
 
         return amount_withdrawn
 

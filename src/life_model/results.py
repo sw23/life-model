@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
+from .currency import format_money
 from .ledger import LEDGER_COLUMNS
 from .tax.return_record import TaxReturn, TaxReturns
 
@@ -93,11 +94,6 @@ def _require_parquet() -> None:
             "Parquet export needs pyarrow, an optional dependency: pip install 'life-model[parquet]' "
             "(or pip install pyarrow). JSON and CSV exports need nothing extra."
         ) from exc
-
-
-def _money(value: float) -> str:
-    sign = "-" if value < 0 else ""
-    return f"{sign}${abs(value):,.0f}"
 
 
 @functools.cache
@@ -561,6 +557,19 @@ class RunResult:
     # Explain
     # ------------------------------------------------------------------
 
+    def _reporting_currency(self) -> str | None:
+        """The ISO 4217 code the run reports in: the model's, else the spec's (None when unknown: the default)."""
+        if self._model is not None:
+            return self._model.reporting_currency
+        meta = self.spec.get("meta") if isinstance(self.spec, dict) else getattr(self.spec, "meta", None)
+        if isinstance(meta, dict):
+            return meta.get("reporting_currency")
+        if meta is not None:
+            from .spec.builder import reporting_currency_of
+
+            return reporting_currency_of(meta)
+        return None
+
     def explain(self, year: int) -> str:
         """A markdown account of ``year``: income by source, bills by category, how they were paid
         (the waterfall, with every forced sale and pre-tax withdrawal and its cause), each tax
@@ -569,6 +578,10 @@ class RunResult:
         rows = ledger[ledger["year"] == year]
         dollars = "start-year dollars" if self.real else "nominal dollars"
         lines = [f"# {year}", "", f"All amounts in {dollars}.", ""]
+        currency = self._reporting_currency()
+
+        def money(value: float) -> str:
+            return format_money(value, currency)
 
         inflows = rows[rows["from_account"].isna() & rows["to_account"].notna()]
         outflows = rows[rows["from_account"].notna() & rows["to_account"].isna()]
@@ -597,27 +610,27 @@ class RunResult:
         lines.append("## Income")
         income = inflows[inflows["kind"].isin(_INCOME_KINDS)]
         for kind, source, agent_id, amount in grouped(income, ["kind", "source", "agent_id"]):
-            lines.append(f"- {kind.replace('_', ' ')} from {source}{who(agent_id)}: {_money(amount)}")
+            lines.append(f"- {kind.replace('_', ' ')} from {source}{who(agent_id)}: {money(amount)}")
         if income.empty:
             lines.append("- none")
         growth = inflows[~inflows["kind"].isin(_INCOME_KINDS)]
         if not growth.empty:
             lines += ["", "## Growth and other inflows"]
             for kind, source, amount in grouped(growth, ["kind", "source"]):
-                lines.append(f"- {kind.replace('_', ' ')} ({source}): {_money(amount)}")
+                lines.append(f"- {kind.replace('_', ' ')} ({source}): {money(amount)}")
 
         lines += ["", "## Bills"]
         bills = outflows[~outflows["kind"].isin(["tax", "penalty"])]
         for kind, sink, amount in grouped(bills, ["kind", "sink"]):
-            lines.append(f"- {kind.replace('_', ' ')}: {sink}: {_money(amount)}")
+            lines.append(f"- {kind.replace('_', ' ')}: {sink}: {money(amount)}")
         principal = transfers[transfers["kind"].isin(["debt_service", "housing"])]
         for kind, cause, amount in grouped(principal, ["kind", "cause"]):
-            lines.append(f"- {kind.replace('_', ' ')}: {cause}: {_money(amount)}")
+            lines.append(f"- {kind.replace('_', ' ')}: {cause}: {money(amount)}")
         if bills.empty and principal.empty:
             lines.append("- none")
         taxes = outflows[outflows["kind"].isin(["tax", "penalty"])]
         if not taxes.empty:
-            lines.append(f"- taxes: {_money(taxes['amount'].sum())} (see the returns below)")
+            lines.append(f"- taxes: {money(taxes['amount'].sum())} (see the returns below)")
 
         def name_of(frame: pd.DataFrame, column: str) -> pd.Series:
             names = frame[column] if column in frame.columns else pd.Series([None] * len(frame), index=frame.index)
@@ -643,7 +656,7 @@ class RunResult:
             for source, cause, amount in grouped(funded, ["_from", "cause"]):
                 why = f" ({cause})" if cause else ""
                 drawn += amount
-                lines.append(f"- from {source}{why}: {_money(amount)}")
+                lines.append(f"- from {source}{why}: {money(amount)}")
         borrowed = rows[(rows["kind"] == "borrow") & rows["from_account"].fillna("").str.startswith("Debt:")]
         # A return's balance due (or refund) accrued in December is settled in April of the next year.
         accrued = taxes[taxes["from_account"].fillna("").str.startswith(("TaxDue:", "TaxRefund:"))]["amount"].sum()
@@ -655,66 +668,65 @@ class RunResult:
         paid_total = bills["amount"].sum() + taxes["amount"].sum() + principal["amount"].sum() - accrued + settled
         new_debt = borrowed["amount"].sum()
         cash = paid_total - drawn - new_debt
-        lines.append(f"- from cash on hand (income and bank balances): {_money(cash)}")
+        lines.append(f"- from cash on hand (income and bank balances): {money(cash)}")
         if new_debt:
-            lines.append(f"- carried as new debt: {_money(new_debt)}")
+            lines.append(f"- carried as new debt: {money(new_debt)}")
         refunded = transfers[
             (transfers["kind"] == "tax") & transfers["from_account"].fillna("").str.startswith("TaxRefund:")
         ]["amount"].sum()
         if settled:
-            lines.append(f"- last year's balance due, paid in April: {_money(settled)}")
+            lines.append(f"- last year's balance due, paid in April: {money(settled)}")
         if refunded:
-            lines.append(f"- last year's refund, received in April: {_money(refunded)}")
+            lines.append(f"- last year's refund, received in April: {money(refunded)}")
         if accrued > 0:
-            lines.append(f"- this year's balance due, payable next April: {_money(accrued)}")
+            lines.append(f"- this year's balance due, payable next April: {money(accrued)}")
         elif accrued < 0:
-            lines.append(f"- this year's refund, due next April: {_money(-accrued)}")
+            lines.append(f"- this year's refund, due next April: {money(-accrued)}")
         contributions = transfers[transfers["kind"].isin(["contribution", "rmd"])]
         if not contributions.empty:
             lines += ["", "## Savings moves"]
             contributions = contributions.assign(_to=name_of(contributions, "to_name"))
             for kind, cause, target, amount in grouped(contributions, ["kind", "cause", "_to"]):
                 label = cause or ("required minimum distribution" if kind == "rmd" else "contribution")
-                lines.append(f"- {kind}: {label} → {target}: {_money(amount)}")
+                lines.append(f"- {kind}: {label} → {target}: {money(amount)}")
 
         returns = [r for (y, _), r in sorted(self.tax_returns.items()) if y == year]
         lines += ["", "## Tax returns"]
         for r in returns:
             lines.append(f"### {', '.join(r.member_names)} ({r.filing_status.replace('_', ' ').lower()}, {r.state})")
             lines.append(
-                f"- total income {_money(r.total_income)}, adjustments {_money(r.total_adjustments)}, "
-                f"AGI {_money(r.agi)}"
+                f"- total income {money(r.total_income)}, adjustments {money(r.total_adjustments)}, AGI {money(r.agi)}"
             )
             lines.append(
-                f"- {r.deduction_taken} deduction {_money(r.deduction)} → taxable income {_money(r.taxable_income)}"
+                f"- {r.deduction_taken} deduction {money(r.deduction)} → taxable income {money(r.taxable_income)}"
             )
-            credits = ", ".join(f"{k.replace('_', ' ')} {_money(v)}" for k, v in r.credits.items()) or "none"
-            penalties = ", ".join(f"{k.replace('_', ' ')} {_money(v)}" for k, v in r.penalties.items()) or "none"
+            credits = ", ".join(f"{k.replace('_', ' ')} {money(v)}" for k, v in r.credits.items()) or "none"
+            penalties = ", ".join(f"{k.replace('_', ' ')} {money(v)}" for k, v in r.penalties.items()) or "none"
             lines.append(
-                f"- federal: ordinary {_money(r.ordinary_tax)} + preferential {_money(r.preferential_tax)} + NIIT "
-                f"{_money(r.niit)} − credits ({credits}) + penalties ({penalties}) = {_money(r.federal_tax)}"
+                f"- federal: ordinary {money(r.ordinary_tax)} + preferential {money(r.preferential_tax)} + NIIT "
+                f"{money(r.niit)} − credits ({credits}) + penalties ({penalties}) = {money(r.federal_tax)}"
             )
             lines.append(
-                f"- state {_money(r.state_tax)}, Social Security {_money(r.social_security_tax)}, Medicare "
-                f"{_money(r.medicare_tax)}; total {_money(r.total_tax)}"
+                f"- state {money(r.state_tax)}, Social Security {money(r.social_security_tax)}, Medicare "
+                f"{money(r.medicare_tax)}; total {money(r.total_tax)}"
             )
             lines.append(f"- marginal rate {r.marginal_rate:.0f}%, effective federal rate {r.effective_rate:.1f}%")
             if getattr(r, "settled_in_april", False):
                 due = (
-                    f"balance due {_money(r.amount_owed)}"
+                    f"balance due {money(r.amount_owed)}"
                     if r.amount_owed
-                    else f"refund {_money(r.overpayment)}"
+                    else f"refund {money(r.overpayment)}"
                     if r.overpayment
                     else "nothing due"
                 )
                 penalty = (
-                    f" (with a {_money(r.estimated_tax_penalty)} estimated tax penalty)"
+                    f" (with a {money(r.estimated_tax_penalty)} estimated tax penalty)"
                     if r.estimated_tax_penalty
                     else ""
                 )
                 lines.append(
-                    f"- paid during the year: federal withholding {_money(r.federal_income_tax_withheld)}, estimated "
-                    f"payments {_money(r.estimated_tax_payments)}; {due}{penalty}, settled in April {r.year + 1}"
+                    f"- paid during the year: federal withholding {money(r.federal_income_tax_withheld)}, estimated "
+                    f"payments {money(r.estimated_tax_payments)}; {due}{penalty}, settled in April {r.year + 1}"
                 )
         if not returns:
             lines.append("- none")
@@ -728,8 +740,8 @@ class RunResult:
                 "",
                 "## Net worth",
                 (
-                    f"- {_money(row['opening_net_worth'])} → {_money(row['closing_net_worth'])} ({_money(change)}): "
-                    f"inflows {_money(row['inflows'])}, outflows {_money(row['outflows'])}"
+                    f"- {money(row['opening_net_worth'])} → {money(row['closing_net_worth'])} ({money(change)}): "
+                    f"inflows {money(row['inflows'])}, outflows {money(row['outflows'])}"
                 ),
             ]
 

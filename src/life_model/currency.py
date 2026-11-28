@@ -9,6 +9,9 @@ A :class:`Currency` is plain metadata. Amounts stay plain floats in their holder
 currency code (``"USD"``) travels with the agent or entry that holds the amount. The table holds the
 currencies the model supports (USD, CAD). Tests register stub currencies (``ZZD``) with
 :func:`register_currency` and remove them with :func:`unregister_currency`.
+
+:func:`format_money` is the one money formatter: every rendered amount (``explain()``, the CLI,
+reconciliation reports, event messages, the notebook tables) goes through it.
 """
 
 from dataclasses import dataclass
@@ -17,6 +20,7 @@ from typing import Final
 __all__ = [
     "Currency",
     "UnknownCurrencyError",
+    "format_money",
     "get_currency",
     "known_currencies",
     "register_currency",
@@ -108,3 +112,32 @@ def unregister_currency(code: str) -> None:
         raise ValueError(f"only a test-only currency can be unregistered, not {code!r}")
     _TEST_ONLY.discard(code)
     del _CURRENCIES[code]
+
+
+def _default_currency() -> Currency:
+    """The default country's currency (USD): what an amount with no currency of its own is shown in."""
+    from .countries import DEFAULT_COUNTRY, get_country  # (countries imports this module)
+
+    return get_country(DEFAULT_COUNTRY).currency
+
+
+def format_money(
+    value: float, currency: "str | Currency | None" = None, *, cents: bool = False, signed: bool = False
+) -> str:
+    """``value`` as money in ``currency``: ``format_money(-1234.5)`` is ``"-$1,234"``.
+
+    Args:
+        value: The amount, in ``currency``.
+        currency: An ISO 4217 code or a :class:`Currency`. None is the default country's currency
+            (USD); a caller with a model passes ``model.reporting_currency``.
+        cents: Show the currency's minor units (``"$1,234.50"``); otherwise round to a whole unit.
+        signed: Prefix a positive amount with ``+`` (a delta: ``"+$12"``). Zero has no sign.
+
+    The sign precedes the symbol (``"-$5"``), thousands are comma-separated, and rounding is
+    Python's (round half to even on the binary value). A currency whose symbol follows the amount
+    renders ``"-1,234 kr"``.
+    """
+    unit = _default_currency() if currency is None else get_currency(currency)
+    sign = "-" if value < 0 else "+" if signed and value > 0 else ""
+    amount = f"{abs(value):,.{unit.decimals if cents else 0}f}"
+    return f"{sign}{unit.symbol}{amount}" if unit.symbol_first else f"{sign}{amount} {unit.symbol}"

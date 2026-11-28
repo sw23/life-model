@@ -1389,7 +1389,10 @@ class Person(LifeModelAgent):
             self.cash += amount
             if not self._warned_no_bank_account:
                 self.model.event_log.add(
-                    Event(f"{self.name} received ${amount:,.0f} from {source} but has no bank account; holding as cash")
+                    Event(
+                        f"{self.name} received {self.model.format_money(amount)} from {source} but has no bank "
+                        "account; holding as cash"
+                    )
                 )
                 self._warned_no_bank_account = True
 
@@ -1779,7 +1782,10 @@ class Person(LifeModelAgent):
         )
         self._unpaid_final_expenses = unpaid
         self.model.event_log.add(
-            Event(f"{self.name}'s estate paid ${cost - unpaid:,.0f} in end-of-life costs (funeral + final medical)")
+            Event(
+                f"{self.name}'s estate paid {self.model.format_money(cost - unpaid)} in end-of-life costs "
+                "(funeral + final medical)"
+            )
         )
 
         # Retire the healthcare agents with their owner.
@@ -1797,7 +1803,10 @@ class Person(LifeModelAgent):
         self._unpaid_final_expenses = 0.0
         inheritor.spending.add_expense(unpaid, category="end_of_life")
         self.model.event_log.add(
-            Event(f"{inheritor.name} pays ${unpaid:,.0f} of {self.name}'s end-of-life costs from the estate")
+            Event(
+                f"{inheritor.name} pays {self.model.format_money(unpaid)} of {self.name}'s end-of-life costs "
+                "from the estate"
+            )
         )
 
     def _settle_pensions_on_death(self, spouse: Optional["Person"]):
@@ -1831,7 +1840,7 @@ class Person(LifeModelAgent):
                 self.model.event_log.add(
                     Event(
                         f"{spouse.name} continues {pension.company} pension at "
-                        f"${pension.benefit_amount:,.0f}/yr after {self.name}'s death"
+                        f"{self.model.format_money(pension.benefit_amount)}/yr after {self.name}'s death"
                     )
                 )
             else:
@@ -2177,7 +2186,9 @@ class Person(LifeModelAgent):
                 estate_tax, kind=FlowKind.TAX, sink="IRS: estate tax", cause=cause
             )
             inheritor.add_debt(unpaid, kind=FlowKind.TAX, sink="IRS: estate tax", cause=cause)
-            self.model.event_log.add(Event(f"Estate tax of ${estate_tax:,.0f} paid on {self.name}'s estate"))
+            self.model.event_log.add(
+                Event(f"Estate tax of {self.model.format_money(estate_tax)} paid on {self.name}'s estate")
+            )
 
     def _apply_survivor_adjustments(self, spouse: "Person"):
         """Update the surviving spouse: unlink marriage, schedule the filing-status change, and

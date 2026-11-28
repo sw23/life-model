@@ -254,12 +254,15 @@ def _compile_one(builder: "_Builder", timing: EventTiming, event, year: int) -> 
         ]
 
     if action == "one_time_expense":
-        name = _name(event, f"{person.name}: one-time expense ${event.amount:,.0f}")
+        name = _name(event, f"{person.name}: one-time expense {person.model.format_money(event.amount)}")
         return [_life_event(year, name, event, person.spending.add_expense, event.amount)]
 
     if action == "recurring_expense":
         last = builder.model.end_year if event.until is None else timing.resolve(event.until, event.person)
-        name = _name(event, f"{person.name}: recurring expense ${event.amount_annual:,.0f}/yr")
+        name = _name(
+            event,
+            f"{person.name}: recurring expense {person.model.format_money(event.amount_annual)}/yr",
+        )
         return [
             _life_event(y, name, event, person.spending.add_expense, event.amount_annual)
             for y in range(year, min(last, builder.model.end_year) + 1)
@@ -278,7 +281,7 @@ def _compile_one(builder: "_Builder", timing: EventTiming, event, year: int) -> 
         return [_life_event(year, name, event, _reserve_cash, builder, person, event, name)]
 
     if action == "contribute":
-        name = _name(event, f"{person.name} contributes ${event.amount:,.0f}")
+        name = _name(event, f"{person.name} contributes {person.model.format_money(event.amount)}")
         return [_life_event(year, name, event, _contribute, builder, person, event.account, event.amount)]
 
     if action == "stop_contribution":
@@ -310,7 +313,10 @@ def _compile_one(builder: "_Builder", timing: EventTiming, event, year: int) -> 
         return [_life_event(year, name, event, _prepay_mortgage, builder, person, event, stage=ACTION_STAGES[action])]
 
     if action == "heloc_draw":
-        name = _name(event, f"{person.name} draws ${event.amount:,.0f} on a home equity line")
+        name = _name(
+            event,
+            f"{person.name} draws {person.model.format_money(event.amount)} on a home equity line",
+        )
         return [_life_event(year, name, event, _heloc_draw, builder, event)]
 
     if action in ("draw_bridge", "repay_bridge"):
@@ -319,7 +325,7 @@ def _compile_one(builder: "_Builder", timing: EventTiming, event, year: int) -> 
 
     if action == "convert_to_roth":
         what = (
-            f"${event.amount:,.0f}"
+            f"{person.model.format_money(event.amount)}"
             if event.amount is not None
             else f"to the top of the {event.fill_bracket_pct:g}% bracket"
         )

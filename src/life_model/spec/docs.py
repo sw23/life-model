@@ -17,6 +17,7 @@ from typing import Any, Literal, get_args, get_origin
 from pydantic import BaseModel
 from pydantic_core import PydanticUndefined
 
+from ..countries import DEFAULT_COUNTRY, get_country
 from . import schema as s
 
 _INTRO = """# Household spec reference
@@ -131,6 +132,12 @@ def _models_in_order() -> list[type[BaseModel]]:
     return seen
 
 
+def _unit_label(unit: str, currency: str) -> str:
+    """A field's unit as the docs show it: a money unit in ``currency`` (``money/year`` -> ``USD/year``)."""
+    head, sep, period = unit.partition("/")
+    return f"{currency}{sep}{period}" if head == "money" else unit
+
+
 def _cell(text: str) -> str:
     return " ".join(text.replace("|", "\\|").split())
 
@@ -193,6 +200,7 @@ _EXTRA_SECTIONS = {"Child": _child_bands_section}
 
 def render_markdown() -> str:
     """The full ``docs/household-spec.md`` text."""
+    currency = get_country(DEFAULT_COUNTRY).currency.code
     lines = [_INTRO]
     lines.append("## Event actions\n")
     lines.append(", ".join(f"`{a}`" for a in s.EVENT_ACTIONS) + ".\n")
@@ -211,7 +219,7 @@ def render_markdown() -> str:
         lines.append("|---|---|---|---|---|---|")
         for name, info in model.model_fields.items():
             extra = info.json_schema_extra if isinstance(info.json_schema_extra, dict) else {}
-            unit = str(extra.get(s.UNIT_KEY, ""))
+            unit = _unit_label(str(extra.get(s.UNIT_KEY, "")), currency)
             if extra.get(s.ABOVE_ONE_KEY):
                 unit = f"{unit} (typically > 1)"
             core_arg = str(extra.get(s.CORE_KEY, ""))

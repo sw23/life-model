@@ -46,6 +46,7 @@ from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from .currency import format_money
 from .ledger import FlowKind, account_label
 
 if TYPE_CHECKING:
@@ -159,6 +160,8 @@ class ReconciliationReport:
     seed: int | None
     lines: list[ReconciliationLine] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    #: ISO 4217 code the amounts are in (the model's reporting currency; None is the default country's).
+    currency: str | None = None
 
     def by_status(self, status: str) -> list[ReconciliationLine]:
         return [line for line in self.lines if line.status == status]
@@ -192,6 +195,10 @@ class ReconciliationReport:
 
     def to_markdown(self) -> str:
         counts = self.counts
+
+        def _money(value: float | None) -> str:
+            return "--" if value is None else format_money(value, self.currency, cents=True)
+
         out = [
             f"# Reconciliation: {self.household}, {self.year}",
             "",
@@ -236,12 +243,6 @@ class ReconciliationReport:
 
 def _where(item: ReconciliationLine) -> str:
     return f"{item.section} line {item.line}" + (f" ({item.source})" if item.source else "")
-
-
-def _money(value: float | None) -> str:
-    if value is None:
-        return "--"
-    return f"{'-' if value < 0 else ''}${abs(value):,.2f}"
 
 
 # --------------------------------------------------------------------------------------------------
@@ -873,7 +874,9 @@ def reconcile(
     if actuals is None:
         raise ValueError(f"No actual records for {year}: add actuals.{year} to the spec or pass actuals=")
     sim = run_for_reconciliation(spec, year, seed=seed, config=config, checks=checks)
-    report = ReconciliationReport(household=spec.meta.name, year=year, seed=sim.model.initial_seed)
+    report = ReconciliationReport(
+        household=spec.meta.name, year=year, seed=sim.model.initial_seed, currency=sim.model.reporting_currency
+    )
     months = sim.model.months_in_year(year)
     if months < 12:
         first = f"{year}-{13 - months:02d}"
