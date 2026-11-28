@@ -20,6 +20,7 @@ Real household data belongs in the git-ignored `my-models/` directory; never com
 - [Constructor cheat sheet](docs/constructor-cheatsheet.md): silent defaults and core constructor signatures (generated)
 - [Outputs glossary](docs/outputs.md): model and agent frame columns, tax return fields, ledger and event kinds (generated)
 - [Configuration](docs/configuration.md): financial constants, scenarios, the economy, Monte Carlo
+- [Upgrading](docs/upgrading.md): removed constructor names and the global config, with their replacements
 
 ## Examples
 

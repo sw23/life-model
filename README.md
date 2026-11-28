@@ -27,6 +27,9 @@ Check out the example simulation notebook:
 python -m pip install life-model
 ```
 
+Upgrading from an earlier release? [docs/upgrading.md](docs/upgrading.md) lists what each release
+removed and what to use instead.
+
 ### Command line
 `life-model` runs a household spec from the shell (`python -m life_model` is the same program):
 ```bash

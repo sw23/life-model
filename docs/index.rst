@@ -27,6 +27,7 @@ see `AGENTS.md <https://github.com/sw23/life-model/blob/main/AGENTS.md>`_.
    Checking the model: reconciliation, goldens, invariants, backtests <reconciliation.md>
    Backtest example 2020-2025 <backtest-2020-2025.md>
    Configuration <configuration.md>
+   Upgrading <upgrading.md>
    API documentation <apidoc.rst>
    License <license.rst>
 
