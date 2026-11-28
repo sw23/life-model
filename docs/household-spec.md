@@ -70,6 +70,8 @@ Builds: `LifeModel`.
 | `seed` | integer (optional) |  | — | `LifeModel.seed` | Random seed (stochastic economy and mortality draws). |
 | `scenario` | string (optional) |  | — | `LifeModel.scenario` | Named economic/regulatory scenario from life_model.config.scenarios (e.g. 'recession'). |
 | `default_state` | string (optional) |  | — | `config.tax.state.default_state` | Two-letter state of residence for people without their own 'state'. Must have a state tax pack (unknown codes are errors, never a silent flat 6%). |
+| `default_country` | string (optional) |  | — |  | ISO 3166-1 alpha-2 code of the country that supplies the household's defaults (today: the reporting currency). Defaults to US. An unknown code is an error. A residence without a 'country' is still in the U.S., so 'state' keeps meaning a U.S. state. |
+| `reporting_currency` | string (optional) |  | — | `LifeModel.reporting_currency` | ISO 4217 code of the currency the results are reported in. Defaults to the default country's currency (USD). An unknown code is an error. |
 | `accepted_warnings` | list[string] (optional) |  | — |  | Validator warning codes the household keeps on purpose (e.g. [default_child_costs, cash_not_invested]): the validator drops them, so they do not fail --checks strict. Record why with the assumptions you report. Errors cannot be accepted. |
 
 ## Economy

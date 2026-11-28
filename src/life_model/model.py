@@ -14,6 +14,8 @@ import pandas as pd
 from pandas.io.formats.style import Styler
 
 from .config.financial_config import FinancialConfig
+from .countries import DEFAULT_COUNTRY, get_country
+from .currency import get_currency
 from .ledger import LEDGER_COLUMNS, CashFlowLedger
 from .registry import ModelRegistries
 
@@ -609,6 +611,7 @@ class LifeModel(mesa.Model):
         collect: str = "year",
         checks: str = "off",
         collect_positions: bool = False,
+        reporting_currency: str | None = None,
     ):
         """LifeModel Helper Class
 
@@ -645,6 +648,9 @@ class LifeModel(mesa.Model):
                 end of every simulated year: ``"strict"`` raises ``InvariantError`` on a violation,
                 ``"warn"`` emits ``InvariantWarning``, ``"off"`` (default) skips it. Violations are
                 kept on ``invariant_violations``. Keyword-only.
+            reporting_currency (str, optional): ISO 4217 code of the currency the model reports in
+                (``"USD"``). Defaults to the default country's currency. An unknown code raises
+                :class:`~life_model.currency.UnknownCurrencyError`. Keyword-only.
         """
         # Mesa 3.5 deprecates ``seed=`` in favor of ``rng=``; both seed ``self.random`` identically.
         super().__init__(rng=seed)
@@ -693,6 +699,10 @@ class LifeModel(mesa.Model):
         #: ``"year"`` or ``"month"`` (see the ``collect`` argument).
         self.collect = collect
         self.collect_positions = collect_positions
+        if reporting_currency is None:
+            reporting_currency = get_country(DEFAULT_COUNTRY).currency.code
+        #: ISO 4217 code of the currency the model reports in (``"USD"`` unless set).
+        self.reporting_currency: str = get_currency(reporting_currency).code
         self.event_log = EventLog(self)
         #: Every settled return, keyed ``(year, unit_id)``; ``tax_returns[year]`` works when the year
         #: has one return (see :class:`~life_model.tax.return_record.TaxReturns`).

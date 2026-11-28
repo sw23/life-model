@@ -31,6 +31,7 @@ from typing import Any, Literal, cast
 
 from ..account.bank import COMPOUNDING_PERIODS
 from ..config.financial_config import FinancialConfig
+from ..countries import DEFAULT_COUNTRY, get_country
 from . import schema as s
 from .builder import (
     ACCOUNT_KIND_ORDER,
@@ -178,8 +179,18 @@ class _Extractor:
             seed=src.seed if src is not None else None,
             scenario=self.config.scenario,
             default_state=src.default_state if src is not None else None,
+            default_country=src.default_country if src is not None else None,
+            reporting_currency=self.reporting_currency(),
             accepted_warnings=src.accepted_warnings if src is not None else None,
         )
+
+    def reporting_currency(self) -> str | None:
+        """``meta.reporting_currency``: the model's, unless it is the default the meta would give anyway."""
+        src = self.source_meta
+        if src is not None and src.reporting_currency is not None:
+            return self.model.reporting_currency
+        implied = get_country((src.default_country if src is not None else None) or DEFAULT_COUNTRY).currency.code
+        return None if self.model.reporting_currency == implied else self.model.reporting_currency
 
     def economy(self) -> s.Economy | None:
         from .builder import _ECONOMY_FIELDS

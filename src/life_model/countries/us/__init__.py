@@ -1,0 +1,27 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""The United States pack.
+
+Its region field is ``state``. The regions are the two-letter state codes of the state tax table
+(:data:`~life_model.config.models.US_STATE_CODES`) plus ``DEFAULT``, the deliberate flat-rate pack,
+so there is one list of states. A code being a known region does not mean it has a state tax pack:
+the config still raises :class:`~life_model.config.models.UnknownStateError` for a state it cannot tax.
+"""
+
+from ...config.models import DEFAULT_STATE_KEY, US_STATE_CODES
+from ...currency import get_currency
+from .. import Country, register_country
+
+#: The United States pack's registry entry.
+US = register_country(
+    Country(
+        code="US",
+        name="United States",
+        currency=get_currency("USD"),
+        region_field="state",
+        regions=US_STATE_CODES | {DEFAULT_STATE_KEY},
+    )
+)

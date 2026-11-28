@@ -35,6 +35,8 @@ from pydantic import BaseModel, ValidationError
 
 from ..config.financial_config import FinancialConfig, default_financial_config
 from ..config.models import DEFAULT_STATE_KEY
+from ..countries import UnknownCountryError, get_country, known_countries
+from ..currency import UnknownCurrencyError, get_currency, known_currencies
 from . import schema as s
 
 Level = Literal["error", "warning"]
@@ -250,6 +252,7 @@ class _SpecChecker:
     def run(self) -> list[Finding]:
         self.check_ids()
         self.check_start()
+        self.check_countries()
         self.check_states()
         self.check_births()
         self.check_people()
@@ -660,6 +663,30 @@ class _SpecChecker:
             claim(event.id, f"events[{i}].id")
             for collection, item in _event_items(event):
                 claim(item.id, f"events[{i}].{collection}.id")
+
+    def check_countries(self) -> None:
+        meta = self.spec.meta
+        if meta.default_country is not None:
+            try:
+                get_country(meta.default_country)
+            except UnknownCountryError as exc:
+                self.error(
+                    "meta.default_country",
+                    str(exc),
+                    f"use one of {[c.code for c in known_countries()]} (ISO 3166-1 alpha-2), or leave it out for US.",
+                    "unknown_country",
+                )
+        if meta.reporting_currency is not None:
+            try:
+                get_currency(meta.reporting_currency)
+            except UnknownCurrencyError as exc:
+                self.error(
+                    "meta.reporting_currency",
+                    str(exc),
+                    f"use one of {[c.code for c in known_currencies()]} (ISO 4217), or leave it out for the "
+                    "default country's currency.",
+                    "unknown_currency",
+                )
 
     def check_states(self) -> None:
         packs = set(self.config.tax.state.packs)

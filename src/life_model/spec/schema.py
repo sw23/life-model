@@ -33,7 +33,15 @@ from datetime import date
 from decimal import Decimal
 from typing import Annotated, Any, ClassVar, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 #: Version of the spec format written by :func:`life_model.spec.io.dump`.
 SPEC_VERSION = 1
@@ -166,6 +174,18 @@ class Meta(SpecModel):
         "tax pack (unknown codes are errors, never a silent flat 6%).",
         core="config.tax.state.default_state",
     )
+    default_country: str | None = spec_field(
+        None,
+        description="ISO 3166-1 alpha-2 code of the country that supplies the household's defaults (today: "
+        "the reporting currency). Defaults to US. An unknown code is an error. A residence without a "
+        "'country' is still in the U.S., so 'state' keeps meaning a U.S. state.",
+    )
+    reporting_currency: str | None = spec_field(
+        None,
+        description="ISO 4217 code of the currency the results are reported in. Defaults to the default "
+        "country's currency (USD). An unknown code is an error.",
+        core="LifeModel.reporting_currency",
+    )
     accepted_warnings: list[Annotated[str, Field(pattern=r"^[a-z_.]+$")]] | None = spec_field(
         None,
         description="Validator warning codes the household keeps on purpose (e.g. [default_child_costs, "
@@ -177,6 +197,19 @@ class Meta(SpecModel):
     @classmethod
     def _sorted_codes(cls, value: list[str] | None) -> list[str] | None:
         return None if value is None else sorted(set(value))
+
+    #: Fields serialized only when set (the output-shape rule: a U.S.-only spec dumps as it did before
+    #: these fields existed, so ``RunResult.to_json`` is unchanged).
+    _OMIT_WHEN_NONE: ClassVar[tuple[str, ...]] = ("default_country", "reporting_currency")
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_country_fields(self, handler: SerializerFunctionWrapHandler) -> Any:
+        data = handler(self)
+        if isinstance(data, dict):
+            for name in self._OMIT_WHEN_NONE:
+                if data.get(name, "") is None:
+                    del data[name]
+        return data
 
 
 class StochasticEconomy(SpecModel):

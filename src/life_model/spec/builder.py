@@ -50,6 +50,8 @@ from datetime import date
 from typing import Any, cast
 
 from ..config.financial_config import FinancialConfig
+from ..countries import DEFAULT_COUNTRY, get_country
+from ..currency import get_currency
 from ..model import LifeModel, LifeModelAgent
 from ..people.family import Family
 from . import schema as s
@@ -292,10 +294,22 @@ def create_model(
         collect_data=collect_data,
         start_month=start_month,
         collect=collect,
+        reporting_currency=reporting_currency_of(meta),
     )
     if collect_positions:
         model.collect_positions = True
     return model
+
+
+def reporting_currency_of(meta: s.Meta) -> str:
+    """The ISO 4217 code ``meta`` reports in: ``meta.reporting_currency``, else the default country's currency.
+
+    Raises :class:`~life_model.countries.UnknownCountryError` or
+    :class:`~life_model.currency.UnknownCurrencyError` for an unknown code.
+    """
+    if meta.reporting_currency is not None:
+        return get_currency(meta.reporting_currency).code
+    return get_country(meta.default_country or DEFAULT_COUNTRY).currency.code
 
 
 def build_household(
