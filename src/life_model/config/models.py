@@ -3,8 +3,11 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-from typing import Literal
+import math
+from importlib.resources import files
+from typing import Any, ClassVar, Literal, Self
 
+import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
@@ -972,9 +975,16 @@ class Plan529Config(StrictModel):
     qualified_expense_penalty: float = Field(ge=0, le=100)
 
 
-class AccountsConfig(StrictModel):
+class BaseAccountsConfig(StrictModel):
+    """The country-neutral account sections (:class:`BaseFinancialConfigModel`): bank and brokerage."""
+
     bank: BankAccountConfig
     brokerage: BrokerageAccountConfig
+
+
+class AccountsConfig(BaseAccountsConfig):
+    """The U.S. ``accounts`` section: the neutral bank and brokerage sections plus the HSA and 529."""
+
     hsa: HSAAccountConfig
     plan_529: Plan529Config
 
@@ -1138,7 +1148,17 @@ class EstateConfig(StrictModel):
     inherited_pretax_mode: Literal["ten_year", "lump_sum"] = "ten_year"
 
 
-class HousingConfig(StrictModel):
+class BaseHousingConfig(StrictModel):
+    """The country-neutral housing keys (:class:`BaseFinancialConfigModel`): transaction costs.
+
+    Home appreciation defaults live in the economy section.
+    """
+
+    closing_cost_percent: float = Field(default=2.0, ge=0)  # percent of purchase price at buy
+    selling_cost_percent: float = Field(default=6.0, ge=0)  # percent of sale price at sell
+
+
+class HousingConfig(BaseHousingConfig):
     """Housing parameters (PMI, transaction costs, capital-gains exclusion).
 
     All fields have defaults so existing configs without a ``housing`` section still load.
@@ -1151,8 +1171,6 @@ class HousingConfig(StrictModel):
     # Automatic termination once the original schedule reaches this LTV (and final termination at
     # the term's midpoint). vintage: statutory, source: 12 U.S.C. 4901(18), 4902(b)-(c).
     pmi_termination_ltv: float = Field(default=78.0, ge=0, le=100)  # percent LTV
-    closing_cost_percent: float = Field(default=2.0, ge=0)  # percent of purchase price at buy
-    selling_cost_percent: float = Field(default=6.0, ge=0)  # percent of sale price at sell
     # vintage: IRC §121 primary-residence capital-gains exclusion (statutory, unindexed).
     section_121_exclusion: Section121ExclusionConfig = Field(default_factory=Section121ExclusionConfig)
 
@@ -1580,9 +1598,204 @@ class PayrollConfig(StrictModel):
     bonus_month: int = Field(default=3, ge=1, le=12)
 
 
-class FinancialConfigModel(StrictModel):
-    """Complete financial configuration model with validation"""
+def deep_merge(base: dict[str, Any], overrides: dict[str, Any]) -> dict[str, Any]:
+    """Recursively merge ``overrides`` into a copy of ``base`` (dicts only; anything else replaces)."""
+    result = dict(base)
+    for key, value in overrides.items():
+        if key in result and isinstance(result[key], dict) and isinstance(value, dict):
+            result[key] = deep_merge(result[key], value)
+        else:
+            result[key] = value
+    return result
 
+
+class BaseFinancialConfigModel(StrictModel):
+    """The country-neutral config sections (Plan 36-D8): what neutral code may read.
+
+    The economy (home appreciation defaults included), the bank and brokerage account sections, debt,
+    the neutral housing keys and payroll timing. There is no money-rounding section yet: amounts round
+    by their currency's decimals. Every model has one base, carried by the U.S. tree
+    (:class:`USConfigModel` extends this class and the packaged ``financial_defaults.yaml`` holds both),
+    so ``model.config.economy`` and the other neutral paths are unchanged. Other countries' configs
+    (:class:`CountryConfigModel`) hold only their own sections.
+    """
+
+    accounts: BaseAccountsConfig
+    debt: DebtConfig
+    housing: BaseHousingConfig = Field(default_factory=BaseHousingConfig)
+    economy: EconomyConfig = Field(default_factory=EconomyConfig)
+    payroll: PayrollConfig = Field(default_factory=PayrollConfig)
+
+
+class CountryConfigModel(StrictModel):
+    """Base for a country pack's config model (``Country.config_model``, Plan 36-D8).
+
+    A country config holds the country's own sections and year-keyed table, and says how a simulated
+    year is projected: which years are published, whether the years after the last one are indexed by
+    the country's own inflation, and how a year's view is built (each country rounds the way its own
+    statutes do). The defaults describe a config without a year table: every year is the config itself.
+    ``LifeModel.year_config_for(code, year)`` drives these hooks and caches the result.
+    """
+
+    #: The package whose ``data/*.yaml`` files hold the pack's packaged defaults (merged in file-name
+    #: order, as ``countries/<cc>/data/``), or None when every field has a default.
+    data_package: ClassVar[str | None] = None
+
+    @classmethod
+    def load_defaults(cls) -> Self:
+        """The pack's packaged defaults, validated."""
+        data: dict[str, Any] = {}
+        if cls.data_package is not None:
+            directory = files(cls.data_package) / "data"
+            for entry in sorted(directory.iterdir(), key=lambda e: e.name):
+                if entry.name.endswith(".yaml"):
+                    data = deep_merge(data, yaml.safe_load(entry.read_text(encoding="utf-8")) or {})
+        return cls(**data)
+
+    def published_years(self) -> tuple[int, ...]:
+        """The years the config's table publishes, ascending (none by default)."""
+        return ()
+
+    def indexes_unpublished_years(self) -> bool:
+        """Whether years after the last published one are indexed by inflation (else frozen)."""
+        return False
+
+    def for_year(self, year: int, inflation_factor: float = 1.0) -> Self:
+        """The config in effect in ``year``. ``inflation_factor`` is the cumulative price growth of the
+        country's currency from the last published year to ``year`` (1.0 inside the table)."""
+        return self
+
+
+#: ``YearlyTaxParameters`` fields that live only in ``tax_years`` and are copied onto
+#: ``tax.federal`` by :meth:`USConfigModel.year_model`.
+YEAR_ONLY_FEDERAL_FIELDS = (
+    "additional_standard_deduction",
+    "eitc",
+    "dependent_care",
+    "savers_credit",
+    "ira_phaseouts",
+    "student_loan_phaseout",
+    "amt",
+    "qbi",
+    "kiddie_tax",
+    "qcd_limit",
+    "ltc_premium_limits",
+    "compensation_limit",
+    "withholding",
+    "premium_tax_credit",
+    "qualifying_relative_income_limit",
+)
+
+
+def _project_credit_params(data: dict, factor: float, round_to) -> None:
+    """Index a year's credit, deduction and regime parameters past the table (in place, on ``model_dump()`` data).
+
+    A projection, not law: each amount is scaled by ``factor`` and rounded the way its statute rounds
+    the yearly adjustment (cited per line); statutory, unindexed amounts (the dependent care credit, the
+    §25A phase-outs, phase-out widths) are kept.
+    """
+
+    def down(value: float, base: int) -> int:
+        return int(math.floor(value * factor / base) * base)
+
+    def near(value: float, base: int) -> int:
+        return round_to(value * factor, base)
+
+    eitc = data.get("eitc")
+    if eitc is not None:
+        # §32(j)(2): earned income and phase-out amounts rounded to the nearest $10; the investment
+        # income limit to the nearest $50. The maximum credit is the rate times the earned income amount.
+        eitc["earned_income_amount"] = [near(v, 10) for v in eitc["earned_income_amount"]]
+        eitc["phaseout_start"] = [near(v, 10) for v in eitc["phaseout_start"]]
+        eitc["phaseout_start_joint"] = [near(v, 10) for v in eitc["phaseout_start_joint"]]
+        eitc["max_credit"] = [
+            round(amount * rate / 100) for amount, rate in zip(eitc["earned_income_amount"], eitc["credit_percent"])
+        ]
+        eitc["investment_income_limit"] = near(eitc["investment_income_limit"], 50)
+    savers = data.get("savers_credit")
+    if savers is not None:
+        # §25B(b)(3): joint amounts rounded down to $500; head of household 3/4 and others 1/2 of joint.
+        joint = [down(v, 500) for v in savers["joint"]]
+        savers.update(joint=joint, head_of_household=[v * 0.75 for v in joint], other=[v * 0.5 for v in joint])
+
+    def shift(phaseout: dict, base: int) -> None:
+        width = phaseout["end"] - phaseout["start"]
+        phaseout["start"] = down(phaseout["start"], base)
+        phaseout["end"] = phaseout["start"] + width
+
+    ira = data.get("ira_phaseouts")
+    if ira is not None:
+        # §219(g)(8) and §408A(c)(3)(D): rounded down to $1,000; the separate-return range is statutory.
+        for name in (
+            "traditional_single",
+            "traditional_joint",
+            "traditional_spouse_covered",
+            "roth_single",
+            "roth_joint",
+        ):
+            shift(ira[name], 1000)
+    student = data.get("student_loan_phaseout")
+    if student is not None:
+        # §221(f)(2): rounded down to $5,000.
+        for name in ("single", "joint"):
+            shift(student[name], 5000)
+    amt = data.get("amt")
+    if amt is not None:
+        # §55(d)(4)(B): exemption and phase-out amounts, and the §55(b)(1) breakpoint, rounded to $100.
+        for name in (
+            "exemption_single",
+            "exemption_joint",
+            "exemption_separate",
+            "phaseout_start_single",
+            "phaseout_start_joint",
+            "phaseout_start_separate",
+            "breakpoint",
+            "breakpoint_separate",
+        ):
+            amt[name] = near(amt[name], 100)
+    qbi = data.get("qbi")
+    if qbi is not None:
+        # §199A(e)(2)(B): thresholds indexed (nearest $50 here); the phase-in widths are statutory; the
+        # §199A(i) minimum deduction and its QBI floor are indexed after 2026 (nearest $5 here).
+        for name in ("threshold_single", "threshold_joint", "threshold_separate"):
+            qbi[name] = near(qbi[name], 50)
+        if qbi.get("minimum_deduction"):
+            qbi["minimum_deduction"] = near(qbi["minimum_deduction"], 5)
+            qbi["minimum_qbi"] = near(qbi["minimum_qbi"], 5)
+    kiddie = data.get("kiddie_tax")
+    if kiddie is not None:
+        kiddie["base_amount"] = near(kiddie["base_amount"], 50)  # §63(c)(4): nearest $50
+    if data.get("qcd_limit") is not None:
+        data["qcd_limit"] = down(data["qcd_limit"], 1000)  # §408(d)(8)(G): rounded down to $1,000
+    if data.get("ltc_premium_limits") is not None:
+        for row in data["ltc_premium_limits"]:
+            row["limit"] = near(row["limit"], 10)  # §213(d)(10)(B): nearest $10
+    if data.get("compensation_limit") is not None:
+        data["compensation_limit"] = down(data["compensation_limit"], 5000)  # §401(a)(17)(B): down to $5,000
+    # Withholding tables are derived from the projected brackets and standard deduction
+    # (``tax.payments.withholding_table``); the Step 1g amounts and supplemental rates are fixed.
+    if data.get("withholding") is not None:
+        data["withholding"]["standard"] = None
+        data["withholding"]["checkbox"] = None
+    if data.get("qualifying_relative_income_limit") is not None:
+        # §151(d)(4)(B): the exemption amount is rounded down to a multiple of $50.
+        data["qualifying_relative_income_limit"] = down(data["qualifying_relative_income_limit"], 50)
+    ptc = data.get("premium_tax_credit")
+    if ptc is not None:
+        # The poverty guideline grows with prices (HHS rounds to dollars); the applicable percentages (indexed
+        # by Rev. Proc. each year, §36B(b)(3)(A)(ii)) are kept at the last published table.
+        ptc["poverty_line"] = {k: near(v, 10) for k, v in ptc["poverty_line"].items()}
+
+
+class USConfigModel(BaseFinancialConfigModel, CountryConfigModel):
+    """The U.S. config tree: the neutral base plus every U.S. section and the ``tax_years`` table.
+
+    This is the packaged ``financial_defaults.yaml``; :data:`FinancialConfigModel` is the same class
+    under its earlier name. The year projection (the IRC rounding of :meth:`project_tax_params`) and
+    the year view (:meth:`year_model`) live here.
+    """
+
+    # The tree in its YAML order; ``accounts`` and ``housing`` narrow the base's sections to the U.S. ones.
     tax: TaxConfig
     retirement: RetirementConfig
     social_security: SocialSecurityConfig
@@ -1600,3 +1813,232 @@ class FinancialConfigModel(StrictModel):
     # How simulated years after the last published ``tax_years`` entry are treated: indexed by the
     # economy's realized inflation (IRS-style rounding), or frozen at the last published values.
     tax_years_projection: Literal["inflation_indexed", "frozen"] = "inflation_indexed"
+
+    @classmethod
+    def load_defaults(cls) -> Self:
+        """The packaged U.S. defaults (``config/data/financial_defaults.yaml``), validated."""
+        data_file = files("life_model.config") / "data" / "financial_defaults.yaml"
+        return cls(**yaml.safe_load(data_file.read_text(encoding="utf-8")))
+
+    def published_years(self) -> tuple[int, ...]:
+        return tuple(sorted(self.tax_years))
+
+    def indexes_unpublished_years(self) -> bool:
+        return self.tax_years_projection == "inflation_indexed"
+
+    def for_year(self, year: int, inflation_factor: float = 1.0) -> Self:
+        return self.year_model(self.tax_year(year, inflation_factor=inflation_factor), inflation_factor)
+
+    def tax_year(self, year: int, inflation_factor: float = 1.0) -> YearlyTaxParameters:
+        """The tax parameters of calendar ``year`` (see :meth:`FinancialConfig.tax_year
+        <life_model.config.financial_config.FinancialConfig.tax_year>` for the projection rule)."""
+        table = self.tax_years
+        published_years = sorted(table)
+        if not published_years:
+            raise ValueError("No tax_years table is configured")
+
+        if year in table:
+            chosen = year
+        elif year < published_years[0]:
+            chosen = published_years[0]
+        elif year > published_years[-1]:
+            chosen = published_years[-1]
+        else:
+            chosen = max(y for y in published_years if y <= year)
+
+        params = table[chosen].model_copy(update={"year": year})
+        if year > published_years[-1] and inflation_factor and inflation_factor != 1.0:
+            params = self.project_tax_params(params, inflation_factor)
+        if year > published_years[-1] and params.salt is not None:
+            params = params.model_copy(update={"salt": self._statutory_salt(params.salt, published_years[-1], year)})
+        return params
+
+    def _statutory_salt(self, last: SaltCapYear, last_year: int, year: int) -> SaltCapYear:
+        """The SALT cap of a year after the table: the statute's schedule, not inflation
+        (:class:`SaltCapStatuteConfig`). The statute states no rounding for
+        the yearly increase, so the amounts are not rounded (TODO(verify) against IRS guidance)."""
+        rule = self.tax.federal.salt_cap_statute
+        if year >= rule.reversion_year:
+            return SaltCapYear(cap=rule.reversion_cap, phaseout_threshold=None)
+        steps = min(year, rule.increase_through_year) - last_year
+        if steps <= 0:
+            return last
+        growth = (1 + rule.annual_increase_percent / 100) ** steps
+        threshold = None if last.phaseout_threshold is None else round(last.phaseout_threshold * growth, 2)
+        return SaltCapYear(cap=round(last.cap * growth, 2), phaseout_threshold=threshold)
+
+    def year_model(self, params: YearlyTaxParameters, inflation_factor: float = 1.0) -> Self:
+        """This tree with ``params``' values swapped in (the model behind :meth:`FinancialConfig.year_view
+        <life_model.config.financial_config.FinancialConfig.year_view>`).
+
+        The year-table values replace the static ones everywhere the model reads them: the federal
+        standard deduction and brackets, the Social Security wage base (FICA and AIME share it), and
+        the 401k (402(g) and, when the table has it, 415(c)), IRA and HSA contribution limits. Preferential capital-gains brackets are not in the
+        year table; past the last published year they are scaled by ``inflation_factor`` (the same
+        factor the table values were projected with), otherwise left as configured.
+
+        The copy is shallow and shares every other sub-model with this tree, so it must be treated as
+        read-only.
+        """
+        model = self
+        federal = model.tax.federal
+        capital_gains = federal.capital_gains
+        if params.capital_gains is not None:
+            # The year's own table (already projected by ``tax_year`` past the last published year).
+            capital_gains = params.capital_gains
+        elif inflation_factor and inflation_factor != 1.0:
+            capital_gains = TaxBracketsConfig(
+                **{
+                    status: [self.scale_bracket(b, inflation_factor) for b in rows]
+                    for status, rows in capital_gains.model_dump().items()
+                    if rows is not None
+                }
+            )
+        federal_updates: dict[str, Any] = {
+            "standard_deduction": params.standard_deduction,
+            "tax_brackets": params.tax_brackets,
+            "capital_gains": capital_gains,
+        }
+        if params.salt is not None:
+            federal_updates["salt_deduction_cap"] = params.salt.cap
+            federal_updates["salt_phaseout_threshold"] = params.salt.phaseout_threshold
+        if params.niit is not None:
+            federal_updates["niit"] = params.niit
+        for name in YEAR_ONLY_FEDERAL_FIELDS:
+            value = getattr(params, name)
+            if value is not None:
+                federal_updates[name] = value
+        if params.senior_deduction_amount is not None:
+            federal_updates["senior_deduction"] = federal.senior_deduction.model_copy(
+                update={"amount": params.senior_deduction_amount}
+            )
+        dependents = model.dependents
+        ctc = {
+            name: getattr(params, name)
+            for name in ("ctc_per_child", "ctc_refundable_max")
+            if getattr(params, name) is not None
+        }
+        if ctc:
+            dependents = dependents.model_copy(update=ctc)
+        # State packs with a year table resolve to the year's entry.
+        state = model.tax.state
+        if any(pack.years is not None for pack in state.packs.values()):
+            state = state.model_copy(
+                update={"packs": {code: pack.for_year(params.year) for code, pack in state.packs.items()}}
+            )
+        tax = model.tax.model_copy(
+            update={
+                "federal": federal.model_copy(update=federal_updates),
+                "fica": model.tax.fica.model_copy(update={"social_security_max_income": params.ss_wage_base}),
+                "state": state,
+            }
+        )
+        retirement = model.retirement.model_copy(
+            update={
+                "job_401k_contrib_limit": model.retirement.job_401k_contrib_limit.model_copy(
+                    update={
+                        "base": params.limit_401k_base,
+                        "catch_up_amount": params.limit_401k_catch_up,
+                        "super_catch_up_amount": params.limit_401k_catch_up_60_63,
+                        **({"annual_additions_limit": params.limit_415c} if params.limit_415c is not None else {}),
+                    }
+                ),
+                "ira": model.retirement.ira.model_copy(update={"contribution_limit": params.limit_ira}),
+            }
+        )
+        accounts = model.accounts.model_copy(
+            update={
+                "hsa": model.accounts.hsa.model_copy(
+                    update={
+                        "contribution_limit": params.limit_hsa_self,
+                        "contribution_limit_family": params.limit_hsa_family,
+                    }
+                )
+            }
+        )
+        return model.model_copy(
+            update={"tax": tax, "retirement": retirement, "accounts": accounts, "dependents": dependents}
+        )
+
+    @staticmethod
+    def scale_bracket(bracket, factor: float) -> list:
+        """Scale a ``[lower, upper, rate]`` bracket's thresholds by ``factor`` (nearest $50)."""
+        low, high, rate = bracket
+        low = 0 if low == 0 else int(round(low * factor / 50) * 50)
+        high = high if high == float("inf") else int(round(high * factor / 50) * 50)
+        return [low, high, rate]
+
+    @staticmethod
+    def project_tax_params(params: YearlyTaxParameters, factor: float) -> YearlyTaxParameters:
+        """Index dollar-denominated tax parameters by ``factor`` with IRS-style rounding.
+
+        Bracket rates and the RMD start age are structural and left unchanged; only dollar
+        thresholds and limits are scaled. Rounding bases follow published IRS/SSA conventions
+        (standard deduction & HSA to the nearest $50, brackets to the nearest $50, retirement
+        limits to the nearest $500, the gift exclusion to the nearest $1,000, the IRA catch-up down to $100,
+        and the Social Security wage base to the nearest $300).
+        """
+
+        def round_to(value: float, base: int) -> int:
+            return int(round(value / base) * base)
+
+        def scale_bracket(bracket):
+            low, high, rate = bracket
+            low = 0 if low == 0 else round_to(low * factor, 50)
+            high = high if high == float("inf") else round_to(high * factor, 50)
+            return [low, high, rate]
+
+        data = params.model_dump()
+        sd = data["standard_deduction"]
+        sd["single"] = round_to(sd["single"] * factor, 50)
+        sd["married_filing_jointly"] = round_to(sd["married_filing_jointly"] * factor, 50)
+        if sd.get("head_of_household") is not None:
+            sd["head_of_household"] = round_to(sd["head_of_household"] * factor, 50)
+        if sd.get("married_filing_separately") is not None:
+            sd["married_filing_separately"] = round_to(sd["married_filing_separately"] * factor, 50)
+        for status in ("single", "married_filing_jointly", "head_of_household", "married_filing_separately"):
+            if data["tax_brackets"].get(status) is not None:
+                data["tax_brackets"][status] = [scale_bracket(b) for b in data["tax_brackets"][status]]
+        data["ss_wage_base"] = round_to(data["ss_wage_base"] * factor, 300)
+        data["limit_401k_base"] = round_to(data["limit_401k_base"] * factor, 500)
+        data["limit_401k_catch_up"] = round_to(data["limit_401k_catch_up"] * factor, 500)
+        data["limit_ira"] = round_to(data["limit_ira"] * factor, 500)
+        # §219(b)(5)(C): the IRA catch-up is indexed, rounded down to a multiple of $100 (SECURE 2.0 §108).
+        data["limit_ira_catch_up"] = math.floor(data["limit_ira_catch_up"] * factor / 100) * 100
+        if data.get("limit_401k_catch_up_60_63") is not None:
+            # TODO(verify): rounding of the §414(v)(2)(E) amount after 2025 (assumed $500 steps, like §414(v)).
+            data["limit_401k_catch_up_60_63"] = round_to(data["limit_401k_catch_up_60_63"] * factor, 500)
+        if data.get("limit_health_fsa") is not None:
+            # §125(i)(2): indexed, rounded down to a multiple of $50.
+            data["limit_health_fsa"] = math.floor(data["limit_health_fsa"] * factor / 50) * 50
+        if data.get("limit_commuter_monthly") is not None:
+            # §132(f)(6): indexed, rounded down to a multiple of $5.
+            data["limit_commuter_monthly"] = math.floor(data["limit_commuter_monthly"] * factor / 5) * 5
+        data["limit_hsa_self"] = round_to(data["limit_hsa_self"] * factor, 50)
+        data["limit_hsa_family"] = round_to(data["limit_hsa_family"] * factor, 50)
+        data["gift_exclusion"] = round_to(data["gift_exclusion"] * factor, 1000)
+        if data.get("limit_415c") is not None:
+            # §415(d)(4)(B): the defined-contribution limit is adjusted in $1,000 increments.
+            data["limit_415c"] = round_to(data["limit_415c"] * factor, 1000)
+        if data.get("capital_gains") is not None:
+            data["capital_gains"] = {
+                status: [scale_bracket(b) for b in rows] if rows is not None else None
+                for status, rows in data["capital_gains"].items()
+            }
+        # §24(i) (OBBBA): the credit and its refundable portion are indexed, rounded down to $100.
+        for name in ("ctc_per_child", "ctc_refundable_max"):
+            if data.get(name) is not None:
+                data[name] = math.floor(data[name] * factor / 100) * 100
+        # The SALT cap follows its statute (see ``tax_year``); NIIT thresholds and the senior deduction
+        # are statutory and unindexed; the §63(f) amounts are indexed in $50 steps.
+        if data.get("additional_standard_deduction") is not None:
+            data["additional_standard_deduction"] = {
+                k: round_to(v * factor, 50) for k, v in data["additional_standard_deduction"].items()
+            }
+        _project_credit_params(data, factor, round_to)
+        # rmd_start_age is a structural (age) parameter, not a dollar amount — leave it.
+        return YearlyTaxParameters(**data)
+
+
+#: The U.S. tree's earlier name, kept as an alias: it is the same class.
+FinancialConfigModel = USConfigModel

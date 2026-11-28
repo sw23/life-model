@@ -128,7 +128,10 @@ fixtures use only synthetic names (a test enforces an allowlist).
   directory), validated by Pydantic models in `config/models.py`. Each `LifeModel` owns a
   `FinancialConfig` (`model.config`); simulated years read brackets, deductions, wage base and
   contribution limits from `model.year_config` (the `tax_years` table, inflation-projected past the
-  last published year). Module helpers take an optional `config=` that falls back to
+  last published year). The tree is `USConfigModel` (alias `FinancialConfigModel`), which extends the
+  neutral `BaseFinancialConfigModel` (economy, bank, brokerage, debt, neutral housing, payroll); other
+  countries' configs are read through `model.country_config(cc)` and `model.year_config_for(cc, year)`
+  (`config/config_set.py`), and a scenario's `countries:` block patches them. Module helpers take an optional `config=` that falls back to
   `default_financial_config()` (there is no process-global config). Scenarios are YAML overlays in `config/data/scenarios/`
   (`list_scenarios()`; `stochastic` turns on random economy draws).
 - **RL environment** (`deepqlearning/envs/financial/`). `FinancialLifeEnv(config=

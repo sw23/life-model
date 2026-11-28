@@ -9,9 +9,12 @@ Its region field is ``state``. The regions are the two-letter state codes of the
 (:data:`~life_model.config.models.US_STATE_CODES`) plus ``DEFAULT``, the deliberate flat-rate pack,
 so there is one list of states. A code being a known region does not mean it has a state tax pack:
 the config still raises :class:`~life_model.config.models.UnknownStateError` for a state it cannot tax.
+
+Its config model is :class:`~life_model.config.models.USConfigModel`, the packaged
+``config/data/financial_defaults.yaml`` that also carries the neutral base (``model.config``).
 """
 
-from ...config.models import DEFAULT_STATE_KEY, US_STATE_CODES
+from ...config.models import DEFAULT_STATE_KEY, US_STATE_CODES, USConfigModel
 from ...currency import get_currency
 from .. import Country, register_country
 
@@ -23,5 +26,6 @@ US = register_country(
         currency=get_currency("USD"),
         region_field="state",
         regions=US_STATE_CODES | {DEFAULT_STATE_KEY},
+        config_model=USConfigModel,
     )
 )

@@ -79,7 +79,7 @@ class Country:
     regions: frozenset[str] = frozenset()
     #: Extra spellings accepted for a region, mapped to its code.
     region_aliases: Mapping[str, str] = field(default_factory=dict)
-    #: The country's config model (Plan 36.3).
+    #: The country's config model, a ``CountryConfigModel`` subclass (Plan 36.3; ``USConfigModel`` for the U.S.).
     config_model: Any | None = None
     #: The country's ``TaxSystem`` (Plan 37).
     tax_system: Any | None = None

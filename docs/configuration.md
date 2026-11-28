@@ -67,6 +67,26 @@ Read values through the typed properties on `FinancialConfig`:
 There is no dot-notation accessor (`config.get("tax.state.tax_rate")`); use the
 typed properties above.
 
+### The config set: the neutral base and per-country configs
+
+The validated tree is `USConfigModel` (`FinancialConfigModel` is the same class
+under its earlier name). It extends `BaseFinancialConfigModel`, the
+country-neutral sections that neutral code may read: `economy` (home
+appreciation defaults included), `accounts.bank`, `accounts.brokerage`, `debt`,
+the neutral housing keys (`closing_cost_percent`, `selling_cost_percent`) and
+`payroll`. Every model's base is carried by the U.S. tree, so the YAML and every
+`model.config.<section>` path are unchanged.
+
+`model.config_set` (a `ConfigSet`, built on first use) holds the base plus one
+config per country. `model.country_config("US")` is `model.config`; any other
+registered country returns an instance of its pack's `Country.config_model` (a
+`CountryConfigModel`), loaded from the pack's `countries/<cc>/data/*.yaml` the
+first time it is asked for. `model.year_config_for(cc, year)` is that country's
+config with the year's table in effect: for the U.S. it is
+`model.config_for_year(year)` (the IRC-rounded projection below lives on
+`USConfigModel`); another country projects its own table past its last
+published year with its own currency's inflation and its own rounding rules.
+
 ## Authoring scenarios
 
 Scenarios are YAML files under
@@ -91,6 +111,20 @@ The packaged scenarios are `aggressive`, `boom`, `conservative`, `deflation`,
 `high_inflation`, `high_tax`, `low_tax`, `recession`, `stochastic` and
 `tax_reform`; `life_model.config.scenarios.list_scenarios()` (or
 `life-model examples`) lists them, user scenarios included.
+
+Top-level keys patch the U.S. tree and the base. A `countries:` block patches
+another country's config, and each entry is validated against that country's
+config model (an unknown country, a country without a config, or a `US` entry is
+an error; write U.S. keys at the top level):
+
+```yaml
+economy:
+  inflation: 4.0
+countries:
+  CA:
+    some_section:
+      some_key: 1
+```
 
 You can point life-model at your own scenario directory with
 `life_model.config.scenarios.set_scenario_directory(path)`; scenarios found there

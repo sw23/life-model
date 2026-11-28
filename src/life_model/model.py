@@ -20,6 +20,7 @@ from .ledger import LEDGER_COLUMNS, CashFlowLedger
 from .registry import ModelRegistries
 
 if TYPE_CHECKING:
+    from .config.config_set import ConfigSet
     from .results import RunResult
 
 
@@ -681,6 +682,7 @@ class LifeModel(mesa.Model):
             config.apply_scenario(scenario, get_scenario(scenario))
         self.config = config
         self._year_configs: dict[tuple[int, int], FinancialConfig] = {}
+        self._config_set: ConfigSet | None = None  # built on first use (see ``config_set``)
 
         # Initialize registries
         self.registries = ModelRegistries()
@@ -1058,10 +1060,53 @@ class LifeModel(mesa.Model):
         last_published = max(published_years) if published_years else year
         if year <= last_published or self.config.model.tax_years_projection == "frozen":
             return 1.0
+        return self._inflation_since(last_published, year)
+
+    def _inflation_since(self, start: int, year: int, currency: str | None = None) -> float:
+        """Cumulative realized inflation from ``start`` to ``year``. ``currency`` names the price level;
+        the economy has one CPI until per-currency series arrive (Plan 36.7), so every currency reads it."""
         factor = 1.0
-        for y in range(last_published, year):
+        for y in range(start, year):
             factor *= 1 + self.economy.inflation(y) / 100
         return factor
+
+    @property
+    def config_set(self) -> "ConfigSet":
+        """The base config plus one config per country (:class:`~life_model.config.config_set.ConfigSet`).
+
+        Built on first use around ``model.config`` (and rebuilt if ``model.config`` is replaced), so a
+        model that reads only the U.S. tree builds nothing extra.
+        """
+        if self._config_set is None or self._config_set.us is not self.config:
+            from .config.config_set import ConfigSet
+
+            self._config_set = ConfigSet(self.config)
+        return self._config_set
+
+    def country_config(self, code: str):
+        """Country ``code``'s config: ``model.config`` for ``"US"``, else the pack's config model.
+
+        Raises :class:`~life_model.countries.UnknownCountryError` for an unregistered code.
+        """
+        return self.config_set.country(code)
+
+    def year_config_for(self, code: str, year: int):
+        """Country ``code``'s config with ``year``'s table in effect.
+
+        For the U.S. this is :meth:`config_for_year`. Another country projects its own year table: past
+        its last published year, indexed by the cumulative inflation of its own currency unless its
+        config freezes unpublished years, and rounded by its own rules (``CountryConfigModel.for_year``).
+        """
+        configs = self.config_set
+        config = configs.country(code)
+        if isinstance(config, FinancialConfig):  # the U.S. tree
+            return self.config_for_year(year)
+        published = config.published_years()
+        last_published = published[-1] if published else year
+        factor = 1.0
+        if year > last_published and config.indexes_unpublished_years():
+            factor = self._inflation_since(last_published, year, get_country(code).currency.code)
+        return configs.year_config(code, year, factor)
 
     def config_for_year(self, year: int) -> FinancialConfig:
         """This model's config with ``year``'s tax parameters and contribution limits in effect.
