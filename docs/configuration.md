@@ -48,7 +48,7 @@ are used. Called without `config`, a helper falls back to the packaged defaults
 0.4.0) has been removed. It never affected `LifeModel` instances, which own their
 config. Pass `LifeModel(config=..., scenario=...)` instead, or use
 `life_model.config.financial_config.default_financial_config()` for the packaged
-defaults.
+defaults. [Upgrading](upgrading.md) maps each of its methods to its replacement.
 
 ### Typed access
 

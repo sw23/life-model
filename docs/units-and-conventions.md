@@ -9,7 +9,7 @@ a spec, and say so when you present the assumptions.
 | Where | Convention | Example |
 |---|---|---|
 | Spec fields ending `_pct` | Percent | `rate_pct: 6.5` is 6.5% |
-| Core constructor rates (`interest_pct`, `growth_pct`, `raise_pct`, `rate_pct`, `*_pct`; the deprecated `interest_rate`, `growth_rate`, `yearly_increase`, `*_percent`) | Percent | `BankAccount(owner, interest_pct=0.5)` is 0.5% |
+| Core constructor rates (`interest_pct`, `growth_pct`, `raise_pct`, `rate_pct`, `*_pct`) | Percent | `BankAccount(owner, interest_pct=0.5)` is 0.5% |
 | Config YAML rates (`economy.equity_return`, `tax.state.tax_rate`, ...) | Percent | `equity_return: 7.0` |
 | Output rate columns (`Marginal Rate`) and `TaxReturn.marginal_rate` / `effective_rate` | Percent | `22.0` |
 | Stock vesting schedules in the spec (`vesting_schedule_pct`) | Percent per year (the builder divides by 100 for the core `VestingSchedule`, which takes fractions) | `[25, 25, 25, 25]` |
@@ -30,9 +30,9 @@ The core constructors for housing, debts, insurance, Social Security and spendin
 names too: `Apartment(rent_monthly=)`, `LifeInsurance(premium_monthly=)` and the loans'
 `payment_monthly=` are monthly; `Spending(base_annual=)`, `Insurance(premium_annual=)` and
 `HomeExpenses(hoa_annual=, maintenance_annual=)` are annual (the spec's `hoa_monthly` is multiplied by
-12). The deprecated names (`monthly_rent`, `monthly_premium`, `base`, `annual_premium`, `hoa_amount`,
-...) and positional arguments after the owner of a loan, annuity or pension are accepted for one release
-with a `DeprecationWarning` naming the replacement. `Salary(base_annual=)` is annual.
+12). `Salary(base_annual=)` is annual. The older names (`monthly_rent`, `monthly_premium`, `base`,
+`annual_premium`, `hoa_amount`, ...) were removed in 0.5.0; [Upgrading](upgrading.md) maps each to its
+replacement.
 
 The engine steps one **month** at a time (see [Time](#time) below): annual amounts are paid a
 twelfth a month, monthly ones (rent, loan payments) once a month, and loans amortize one period per
