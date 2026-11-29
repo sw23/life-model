@@ -48,6 +48,7 @@ CORE_CLASSES = (
     ("life_model.account.hsa", "HealthSavingsAccount"),
     ("life_model.dependents.plan529", "Plan529"),
     ("life_model.account.inherited", "InheritedPretaxAccount"),
+    ("life_model.account.registered", "RegisteredAccount"),
     ("life_model.account.pension", "Pension"),
     ("life_model.insurance.annuity", "Annuity"),
     ("life_model.charity.daf", "DonorAdvisedFund"),

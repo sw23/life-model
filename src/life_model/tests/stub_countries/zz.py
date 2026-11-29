@@ -41,6 +41,7 @@ from ...tax_system import (
     YearEndSettlement,
 )
 from ._common import booked, resident_months, segments
+from .accounts import ZZ_ACCOUNT_KINDS, stub_fragment
 
 __all__ = [
     "FOREIGN_TAX_CATEGORY",
@@ -180,11 +181,23 @@ class ZZTaxSystem(TaxSystemDefaults):
 
 def zz_country(system: "ZZTaxSystem | None" = None) -> Country:
     """ZZ's registry entry, with ``system`` (or a fresh :class:`ZZTaxSystem`)."""
-    return Country(code="ZZ", name="Zedland", currency=ZZ_CURRENCY, tax_system=system or ZZTaxSystem())
+    return Country(
+        code="ZZ",
+        name="Zedland",
+        currency=ZZ_CURRENCY,
+        tax_system=system or ZZTaxSystem(),
+        account_kinds=ZZ_ACCOUNT_KINDS,
+    )
 
 
-def register_zz(case: unittest.TestCase, *, system: "ZZTaxSystem | None" = None) -> Country:
-    """Register ZZ until ``case`` cleans up."""
+def register_zz(case: unittest.TestCase, *, system: "ZZTaxSystem | None" = None, fragment: bool = False) -> Country:
+    """Register ZZ until ``case`` cleans up; with ``fragment``, its spec fragment too (its registered account kinds,
+    :func:`~.accounts.stub_fragment`)."""
     country = register_country(zz_country(system), test_only=True)
     case.addCleanup(unregister_country, "ZZ")
+    if fragment:
+        from ...spec import fragments
+
+        fragments.register_fragment(stub_fragment("ZZ"), test_only=True)
+        case.addCleanup(fragments.unregister_fragment, "ZZ")
     return country

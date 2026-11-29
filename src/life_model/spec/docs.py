@@ -134,6 +134,7 @@ def _models_in_order() -> list[type[BaseModel]]:
         for model in (fragment.residence, *fragment.elections):
             if model is not None:
                 visit(model)
+    visit(s.RegisteredAccount)  # an account kind only while a country registers one
     return seen
 
 
@@ -212,6 +213,11 @@ def _countries_section() -> list[str]:
             "residence entry, person block, account kinds, events and elections. Fields in a country's *legacy "
             "placement* stay at the top level of the spec instead of in its block.\n"
         ),
+        (
+            "A country's *registered account kinds* (an RRSP, a TFSA) have no model of their own: each is written "
+            f"with the generic {_model_link(s.RegisteredAccount)} entry, `{{kind: <code>, country: <country>}}`, "
+            "and its rules are the kind's.\n"
+        ),
     ]
     for fragment in fragments.fragments():
         country = get_country(fragment.country)
@@ -232,6 +238,9 @@ def _countries_section() -> list[str]:
         ):
             if models:
                 items.append(f"{label}: {_literals(models, key)}.")
+        if fragment.account_kinds:
+            codes = ", ".join(f"`{code}`" for code in fragment.account_kinds)
+            items.append(f"Registered account kinds ({_model_link(s.RegisteredAccount)}): {codes}.")
         lines += [f"- {item}" for item in items] + [""]
     return lines
 

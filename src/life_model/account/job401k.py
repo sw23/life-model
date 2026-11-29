@@ -8,9 +8,9 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, ClassVar
 
 from ..base_classes import RetirementAccount
+from ..countries.us.accounts import US_401K
 from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
-from ..limits import required_rmd_for_year
 from ..model import Event, EventKind, snap_money
 from ..tax.income import IncomeType
 
@@ -35,6 +35,7 @@ class Job401kAccount(RetirementAccount):
 
     STATS_OWNED = frozenset({"stat_401k_balance", "stat_required_min_distrib"})
 
+    kind = US_401K
     is_rmd_eligible = True
     STEP_PRIORITY: ClassVar[dict[str, int]] = {"pre_step": -10, "step": -10}
 
@@ -348,7 +349,7 @@ class Job401kAccount(RetirementAccount):
 
     def on_year_start(self):
         # The year's RMD from the balance at the start of the year (the prior year-end balance).
-        self.rmd_for_year = required_rmd_for_year(self.person, self.pretax_balance)
+        self.rmd_for_year = self.rules.required_withdrawals.amount(self.person, self.pretax_balance, self.model.year)
 
     def pre_step(self):
         # A twelfth of the year's RMD, before Social Security computes provisional income.
@@ -429,7 +430,9 @@ class Job401kAccount(RetirementAccount):
         taxable = taken * fraction
         if taxable > 0:
             self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, taxable, source="roth_401k_earnings", origin=self)
-            self.person.income.add_penalty(self.person.early_withdrawal_penalty(taxable), source="roth_401k_earnings")
+            self.person.income.add_penalty(
+                self.treatment().penalty(taxable, self.person, self.model.year), source="roth_401k_earnings"
+            )
         return taken
 
     def receive_roth(self, amount: float, *, basis: bool = True) -> None:
@@ -462,7 +465,7 @@ class Job401kAccount(RetirementAccount):
         taken, taxable = self._take_after_tax(amount)
         if taxable > 0:
             self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, taxable, source="401k", origin=self)
-            self.person.income.add_penalty(self.person.early_withdrawal_penalty(taxable))
+            self.person.income.add_penalty(self.treatment().penalty(taxable, self.person, self.model.year))
         return taken
 
     def receive_after_tax(self, amount: float) -> None:

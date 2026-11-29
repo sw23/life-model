@@ -92,6 +92,7 @@ Each spec entry, the core class the builder constructs, the fields you must give
 | ContributionPlan | `ContributionPlan` | `account` | `max_out=False`, `source='bank'`, `months=12` |
 | SavingsPolicy | `SavingsPolicy` | `cash_floor`, `sweep_to` | — |
 | RothConversion | `RothConversionPolicy` | — | — |
+| RegisteredAccount | `RegisteredAccount` | `country` | `balance=0.0`, `growth_pct='economy'` |
 
 ## Core constructors
 
@@ -118,6 +119,7 @@ The owner argument links the object to its owner (a `Person`, a `Job`, or the `m
 | `HealthSavingsAccount` (life_model.account.hsa) | `owner` | `owner` | `*hsa_type=HSAType.INDIVIDUAL`, `*balance=0`, `*contribution_limit_annual=None`, `*employer_contribution_annual=None`, `*growth_pct=None`, `*basis=None`, `*allocation=None`, `*expense_ratio_pct=0.0`, `*jurisdiction=None`, `*currency=None` |
 | `Plan529` (life_model.dependents.plan529) | `owner` | `owner` | `*beneficiary=None`, `*balance=0`, `*state='NY'`, `*growth_pct=None`, `*contribution_limit_annual=None`, `*lifetime_contribution_limit=None`, `*basis=None`, `*allocation=None`, `*expense_ratio_pct=0.0`, `*jurisdiction=None`, `*currency=None` |
 | `InheritedPretaxAccount` (life_model.account.inherited) | `beneficiary` | `beneficiary`, `balance`, `decedent_name` | `years=10`, `*jurisdiction=None`, `*currency=None` |
+| `RegisteredAccount` (life_model.account.registered) | `owner` | `owner`, `kind` | `*country=None`, `*balance=0.0`, `*basis=None`, `*growth_pct=None`, `*asset_class='equity'`, `*allocation=None`, `*expense_ratio_pct=0.0`, `*opening_room=None`, `*beneficiary=None`, `*jurisdiction=None`, `*currency=None` |
 | `Pension` (life_model.account.pension) | `owner` | `owner`, `*company`, `*vesting_years` | `*benefit_annual=0.0`, `*start_age=None`, `*cola_pct=0.0`, `*survivor_pct=0.0`, `*years_of_service=None`, `*benefit_multiplier_pct=None`, `*final_salary_annual=None`, `*job=None`, `*salary_history=None`, `*final_average_years=None`, `*normal_retirement_age=None`, `*early_reduction_pct_per_year=0.0`, `*survivor_reduction=None`, `*employee_basis=0.0`, `*lump_sum=False`, `*lump_sum_amount=None`, `*lump_sum_rate_pct=None`, `*rollover_account=None`, `*jurisdiction=None`, `*currency=None` |
 | `Annuity` (life_model.insurance.annuity) | `owner` | `owner`, `*annuity_type` | `*balance=0.0`, `*rate_pct=None`, `*payout_type=AnnuityPayoutType.LIFE_ONLY`, `*payout_start_age=None`, `*payout_monthly=None`, `*period_certain_years=None`, `*surrender_charge_years=None`, `*surrender_charge_pct=None`, `*joint_annuitant=None`, `*survivor_pct=100.0`, `*basis=None`, `*purchase_year=None`, `*qualified=False`, `*in_payout=False`, `*cola_pct=0.0`, `*jurisdiction=None`, `*currency=None` |
 | `DonorAdvisedFund` (life_model.charity.daf) | `person` | `person`, `fund_name` | `balance=0`, `growth_rate=7.0`, `management_fee=0.6`, `distribution_rate=5.0`, `*jurisdiction=None`, `*currency=None` |

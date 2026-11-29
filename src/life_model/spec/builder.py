@@ -922,6 +922,20 @@ class _Builder:
                 asset_class=account.asset_class,
                 **_situs(account),
             )
+        if isinstance(account, s.RegisteredAccount):
+            from ..account.registered import RegisteredAccount
+
+            return RegisteredAccount(
+                person,
+                kind=account.kind,
+                country=account.country,
+                balance=account.balance,
+                basis=account.basis,
+                growth_pct=_growth(account.growth_pct),
+                opening_room=account.opening_room,
+                **invest,
+                **_situs(account),
+            )
         raise NotImplementedError(f"account kind {kind!r} is not supported by the builder")
 
     # --- debts, housing, insurance ---

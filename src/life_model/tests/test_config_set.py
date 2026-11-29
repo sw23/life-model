@@ -321,6 +321,8 @@ class TestNeutralModuleAudit(unittest.TestCase):
     NEUTRAL = (
         "account/bank.py",
         "account/brokerage.py",
+        "account/registered.py",
+        "account/rules.py",
         "checks.py",
         "countries/treaties/__init__.py",
         "currency.py",

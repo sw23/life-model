@@ -1676,6 +1676,64 @@ class Trust(SpecModel):
     asset_class: AssetClass = spec_field("equity", description="Asset class. " + _MARKET_DESC, core="Trust.asset_class")
 
 
+class RegisteredAccount(SpecModel):
+    """An account of a country's registered kind, such as a Canadian RRSP or TFSA, written `{kind: <code>, country:
+    <country>}`. Its contribution room, eligibility, required withdrawals and successor rules are the kind's, and how
+    it is taxed is each tax system's. A country lists its registered kinds in its fragment (see Countries); this
+    entry is one of the account kinds only while some registered country has one. Amounts are in the account's
+    currency."""
+
+    CORE_CLASS = "RegisteredAccount"
+    #: The kind's own currencies are checked by the validator (``currency_not_allowed``), not ``currency_mismatch``.
+    FOREIGN_CURRENCY_OK: ClassVar[bool] = True
+    _OMIT_WHEN_NONE = ("currency",)
+
+    kind: str = spec_field(description="The kind's code: one of `country`'s registered account kinds.")
+    country: str = spec_field(
+        description="Country (ISO 3166-1 alpha-2) of the kind: the account's situs, wherever the owner lives."
+    )
+    id: Identifier | None = _id_field("account")
+    balance: NonNegativeMoney = spec_field(
+        0.0, description="Balance, in the account's currency.", unit="money", core="RegisteredAccount.balance"
+    )
+    basis: NonNegativeMoney | None = spec_field(
+        None,
+        description="Contributions in the balance. Unset: the whole balance.",
+        unit="money",
+        core="RegisteredAccount.contribution_basis",
+    )
+    opening_room: float | None = spec_field(
+        None,
+        description="The owner's contribution room under the kind in the first simulated year, as the country "
+        "reports it (negative for an over-contribution). Unset: figured from the kind's rules. Shared by the owner's "
+        "accounts of the kind; give it on one of them.",
+        unit="money",
+        core="RegisteredAccount.opening_room",
+    )
+    growth_pct: GrowthPct = spec_field(
+        "economy",
+        description="Annual return; 'economy' follows the asset class's return in the account currency's market.",
+        unit="percent",
+        core="RegisteredAccount.growth_rate",
+        typical_above_one=True,
+    )
+    allocation_pct: dict[AssetClass, float] | None = spec_field(
+        None, description=_ALLOCATION_DESC, unit="percent", core="Investment.allocation"
+    )
+    expense_ratio_pct: NonNegativePercent | None = spec_field(
+        None, description=_EXPENSE_DESC, unit="percent", core="Investment.expense_ratio_pct"
+    )
+    currency: str | None = spec_field(
+        None,
+        description="Currency (ISO 4217) of the account's amounts: one the kind may hold. Default: the country's "
+        "currency.",
+    )
+
+
+# Its ``country`` and ``currency`` are checked with the other items' (``check_situs``).
+SITUS_MODELS.append("RegisteredAccount")
+
+
 # ``Account``, the union of every account kind discriminated by ``kind``, is assembled from the country
 # fragments at the end of this module (``_assemble``).
 
@@ -3757,12 +3815,26 @@ def _region_field_info(name: str, countries: list[str], what: str) -> FieldInfo:
     )
 
 
+def _set_registered_kinds(codes: tuple[str, ...]) -> None:
+    """Type ``RegisteredAccount.kind`` as the registered codes (``str`` while there are none) and rebuild it."""
+    annotation = Literal[codes] if codes else str  # type: ignore[valid-type]
+    info = RegisteredAccount.__pydantic_fields__["kind"]
+    RegisteredAccount.__pydantic_fields__["kind"] = FieldInfo.from_annotated_attribute(annotation, info)
+    RegisteredAccount.model_rebuild(force=True)
+
+
 def _assemble() -> None:
     """Build the fragment unions, region fields and person blocks, and rebuild the models that hold them."""
     global Account, Event, Residence, ResidencyEntry, Election, EVENT_ACTIONS, _PERSON_BLOCKS, _REGION_FIELDS
     found = _fragments.fragments()
     events = [model for fragment in found for model in fragment.events]
-    Account = _union([model for fragment in found for model in fragment.accounts], "kind")
+    accounts = [model for fragment in found for model in fragment.accounts]
+    registered = tuple(code for fragment in found for code in fragment.account_kinds)
+    # The generic registered-account entry, with the registered kinds' codes as its ``kind`` literal (Plan 38-D1).
+    _set_registered_kinds(registered)
+    if registered:
+        accounts.append(RegisteredAccount)
+    Account = _union(accounts, "kind")
     Event = _union(events, "action")
     Residence = _union([fragment.residence for fragment in found if fragment.residence is not None], "country")
     ResidencyEntry = tuple[YearMonth, str] if Residence is None else tuple[YearMonth, str] | Residence

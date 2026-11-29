@@ -76,8 +76,12 @@ class TestUSTaxSystem(unittest.TestCase):
         self.assertIs(system.calendar, US_TAX_CALENDAR)
 
     def test_later_tasks_are_explicit(self):
+        # Plan 38.1 implemented ``treatment`` for U.S. kinds; a foreign kind's U.S. treatment is Plan 40.
+        from ..account.rules import AccountKind, AccountRules
+
         unit = FilingUnit("US", 2030, (object(),), "single")
-        for call, task in ((lambda: US_TAX_SYSTEM.treatment("ira", object(), 2030), "Plan 38"),):
+        foreign = AccountKind("zz_savings", "ZZ", AccountRules())
+        for call, task in ((lambda: US_TAX_SYSTEM.treatment(foreign, object(), 2030), "Plan 40"),):
             with self.subTest(task=task), self.assertRaisesRegex(NotImplementedError, task):
                 call()
         self.assertEqual(US_TAX_SYSTEM.benefits(unit, 2030), [])

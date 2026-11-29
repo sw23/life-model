@@ -422,8 +422,12 @@ class USTaxSystem(TaxSystemDefaults):
     # Later tasks
     # ----------------------------------------------------------------------------------------------
 
-    def treatment(self, kind: str, person: Any, year: int) -> Any:
-        raise NotImplementedError("account treatments arrive in Plan 38")
+    def treatment(self, kind: Any, person: Any, year: int) -> Any:
+        """The U.S. treatment of a U.S. account kind (:func:`~life_model.countries.us.treatment.us_treatment`; a
+        foreign kind's is Plan 40)."""
+        from .treatment import us_treatment
+
+        return us_treatment(kind)
 
     def capital_gain(self, disposition: Disposition, person: Any) -> Gain:
         raise NotImplementedError("capital gains through the tax system arrive in Plan 38 (Plan 35 D8)")

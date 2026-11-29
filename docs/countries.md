@@ -40,7 +40,8 @@ the optional methods.
 | `pays_during_year`, `instalments`, `balance_labels` | Paying as you go: instalments, and the labels of the year's balance due or refund. |
 | `region_packs(unit, year)` | The regional taxes that apply to the return (the U.S.: its states). |
 | `on_payment_unit(unit)` | A check when a payment unit is built (the U.S. warns when spouses declare different states). |
-| `treatment`, `capital_gain`, `benefits`, `on_emigrate`, `on_immigrate` | Account treatments, gains, benefits paid through the tax system and moves (later plans fill these in). |
+| `treatment(kind, person, year)` | How the system taxes an account kind, as an `AccountTreatment` (see [Account kinds](#account-kinds)). |
+| `capital_gain`, `benefits`, `on_emigrate`, `on_immigrate` | Gains, benefits paid through the tax system and moves (later plans fill these in). |
 
 `TaxInputs` is what the coordinator passes besides the recorded income: `hypothetical` additions (a
 prospective draw or sale, as `(member, IncomeEntry)` pairs), the `foreign_tax` earlier systems levied
@@ -81,6 +82,51 @@ A region is a pack of its country's tax system. The neutral layer only asks whic
 records. There is no general region format: the U.S. states keep their year-keyed packs (`tax/state.py`,
 wrapped by `countries/us/regions.py`, which also owns the federal filing-status keys the packs are read by),
 and another country's regional tax is its own code.
+
+## Account kinds
+
+An account's *kind* is a country's product, and its rules belong to that country (Plan 35 D3): a TFSA is Canadian
+wherever its owner lives. A pack declares its kinds as `Country.account_kinds`, a tuple of
+`AccountKind(code, country, rules)` (`life_model/account/rules.py`); codes are unique across countries.
+`AccountRules` describes the product:
+
+| Rule | What it is |
+|---|---|
+| `room` | The contribution room, one of four models: `AnnualLimit` (a yearly limit with age `CatchUp`s, shared by a `limit_group`: the U.S. 401(k), IRA and HSA), `EarnedIncomeRoom` (a percentage of the prior year's earned income up to a maximum, carried forward: an RRSP), `CumulativeRoom` (accrues each year a residence condition holds, carried forward, a withdrawal restored the next January 1: a TFSA) and `AnnualAndLifetime` (a yearly limit inside a lifetime one: an FHSA, the U.S. 529). |
+| `eligibility(person, year)` | An `Eligibility(eligible, reason)`: whether the owner may contribute now. |
+| `required_withdrawals` | `RequiredWithdrawals(start_age, divisor)`: the balance at the start of the year over the divisor for the age reached (the U.S. RMD table). |
+| `conversions`, `successor` | A forced change of kind at an age (an RRSP becoming a RRIF), and what happens at the owner's death (`Successor`: a spousal rollover or successor holder, an inherited account over `distribution_years`). |
+| `currencies` | The currencies the kind may hold (default: its country's). |
+| `ineligible_contribution` | The country's rule for an explicit contribution made while ineligible (a penalty tax, say). |
+
+A person's room under a kind lives in their profile for the kind's country (`person.profile(cc).rooms`, a
+`RoomState` per room group), so it follows them across accounts and years. Every room model rolls its state one
+January 1 at a time and answers `remaining` (the room left) and `excess` (an over-contribution beyond the room and
+any allowance).
+
+How a kind is taxed is each system's: `TaxSystem.treatment(kind, person, year)` returns an `AccountTreatment` (in
+`tax_system.py`) with `contribution_deductible`, `growth_taxed_annually`, `withdrawal` (a `WithdrawalTax` for the
+basis and the earnings, `exempt`, `ordinary` or `capital_gain`, with a `qualified` test), the waterfall
+`treatment_classes` the money falls in, and `penalty(amount, person, year)`. A product's penalty for an early or
+non-qualified withdrawal is its treatment's.
+
+**The U.S. kinds** (`countries/us/accounts.py`, treatments in `countries/us/treatment.py`) are `401k`,
+`traditional_ira`, `roth_ira`, `hsa`, `529` and `inherited_pretax`. Their classes (`Job401kAccount`,
+`TraditionalIRA`, ...) keep their constructors and carry `kind` and `rules`: their limits, RMDs and successors come
+from the rules and their penalties from the U.S. treatment. The old `life_model.limits` functions are re-exports.
+
+**A new country's kinds** need no classes: `RegisteredAccount(owner, kind)` (`account/registered.py`) takes its
+room, eligibility and required minimum from the kind's rules and holds one of its currencies, at the kind's country.
+In the spec a pack lists its registered kinds' codes in its fragment (`SpecFragment.account_kinds`), and each
+account is written `{kind: <code>, country: <cc>}` (the `RegisteredAccount` entry); the validator checks that the kind
+is the country's (`unknown_account_kind`) and that its currency is allowed (`currency_not_allowed`). A registered
+account books no income itself: drawing it, with its taxation by treatment class, is the waterfall's (Plan 38.2).
+
+`registries.accounts_by_kind` lists every kinded account by `(country, code)`, and
+`registries.by_treatment_class(cls, owner, year)` those whose treatment puts them in a waterfall class.
+
+The stub kinds are ZZ's `zz_tfsa` (cumulative room while resident in ZZ) and ZY's `zy_rrsp` (18% of the prior year's
+wages, in ZYD), in `tests/stub_countries/accounts.py`; `tests/test_account_rules.py` works both room models by hand.
 
 ## The coordinator
 

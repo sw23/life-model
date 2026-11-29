@@ -6,21 +6,25 @@
 from typing import ClassVar
 
 from ..base_classes import TaxAdvantagedAccount, TaxTreatment
+from ..countries.us.accounts import IRA_CATCH_UP_AGE, US_TRADITIONAL_IRA, ira_contribution_limit
 from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
-from ..limits import required_rmd_for_year
 from ..model import Event, EventKind, snap_money
 from ..people.person import Person
 from ..tax.income import IncomeType
+
+# The IRA limit is a U.S. account rule (``countries.us.accounts.US_IRA_LIMIT``); re-exported here under its old names.
+__all__ = ["IRA_CATCH_UP_AGE", "TraditionalIRA", "ira_basis_ratio", "ira_contribution_limit", "ira_taxable_capacity"]
 
 
 class TraditionalIRA(TaxAdvantagedAccount):
     STATS_OWNED = frozenset({"stat_required_min_distrib", "stat_traditional_ira_balance"})
     BALANCE_STAT = "stat_traditional_ira_balance"
 
+    kind = US_TRADITIONAL_IRA
     tax_treatment = TaxTreatment.PRETAX
     is_rmd_eligible = True
-    limit_group = "ira"  # one IRA limit shared across Roth and Traditional
+    limit_group = US_TRADITIONAL_IRA.rules.room.limit_group  # "ira": one IRA limit shared across Roth and Traditional
     # A twelfth of the year's RMD (set at the year start from the prior year-end balance) in each
     # month's pre_step (same ordering as Job401kAccount); growth stays in step.
     STEP_PRIORITY: ClassVar[dict[str, int]] = {"pre_step": -10, "step": -10}
@@ -101,7 +105,7 @@ class TraditionalIRA(TaxAdvantagedAccount):
     def on_year_start(self):
         self.basis_at_year_start[self.model.year] = self.nondeductible_basis
         # The year's RMD from the balance at the start of the year (the prior year-end balance).
-        required = required_rmd_for_year(self.person, self.balance)
+        required = self.rules.required_withdrawals.amount(self.person, self.balance, self.model.year)
         # Qualified charitable distributions are made now, with the year's donations, and count toward
         # the RMD (IRC §408(d)(8)); the rest of the RMD is paid in monthly twelfths.
         qcd = self._make_qualified_charitable_distributions()
@@ -151,11 +155,6 @@ class TraditionalIRA(TaxAdvantagedAccount):
             total += make(self, limit - given)
         return total
 
-    def annual_contribution_limit(self) -> float:
-        if self._contribution_limit_override is not None:
-            return self._contribution_limit_override
-        return ira_contribution_limit(self.person, self.model.year)
-
     def basis_ratio(self) -> float:
         """The pro-rata share of a distribution that returns basis now: the owner's basis over the value
         of all their traditional IRAs (Form 8606 lines 6-10, read at the distribution rather than at the
@@ -165,8 +164,8 @@ class TraditionalIRA(TaxAdvantagedAccount):
     def distribute(self, amount: float, *, source: str = "ira", penalize: bool = True) -> float:
         """Withdraw up to ``amount`` as a distribution: the pro-rata basis share is tax-free (it reduces
         the owner's basis across their IRAs); the rest is ordinary income on the owner's ledger, plus the
-        10% additional tax before 59.5 when ``penalize``. Returns the amount withdrawn (the caller moves
-        and posts the cash)."""
+        U.S. treatment's additional tax (10% before 59.5) when ``penalize``. Returns the amount withdrawn (the
+        caller moves and posts the cash)."""
         ratio = self.basis_ratio()
         withdrawn = self.withdraw(amount)
         if withdrawn <= 0:
@@ -178,7 +177,7 @@ class TraditionalIRA(TaxAdvantagedAccount):
         if taxable > 0:
             self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, taxable, source=source, origin=self)
             if penalize:
-                self.person.income.add_penalty(self.person.early_withdrawal_penalty(taxable))
+                self.person.income.add_penalty(self.treatment().penalty(taxable, self.person, self.model.year))
         return withdrawn
 
     def _repr_html_(self):
@@ -189,20 +188,6 @@ class TraditionalIRA(TaxAdvantagedAccount):
         desc += f"<li>Contributions This Year: ${self.contributions_ytd:,.2f}</li>"
         desc += "</ul>"
         return desc
-
-
-def ira_contribution_limit(person: Person, year: int) -> float:
-    """The year's IRA contribution limit for ``person``: the base limit plus the age-50 catch-up
-    (IRC §219(b)(5)(B), by the age reached by the end of the year; ``tax_years.limit_ira_catch_up``)."""
-    model = person.model
-    limit = model.year_config.retirement.ira.contribution_limit
-    if person.age_in(year) >= IRA_CATCH_UP_AGE:
-        limit += model.tax_params_for_year(year).limit_ira_catch_up
-    return limit
-
-
-#: Age (by the end of the year) from which the IRA catch-up applies (IRC §219(b)(5)(B)).
-IRA_CATCH_UP_AGE = 50
 
 
 def ira_basis_ratio(person: Person) -> float:

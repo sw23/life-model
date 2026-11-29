@@ -46,6 +46,7 @@ from ...tax_system import (
     YearEndSettlement,
 )
 from ._common import booked, resident_months, segments
+from .accounts import ZY_ACCOUNT_KINDS, stub_fragment
 
 __all__ = ["ZY_BRACKETS", "ZY_CALENDAR", "ZY_CURRENCY", "ZYReturn", "ZYTaxSystem", "register_zy", "zy_country"]
 
@@ -172,11 +173,23 @@ class ZYTaxSystem(TaxSystemDefaults):
 
 def zy_country(system: "ZYTaxSystem | None" = None) -> Country:
     """ZY's registry entry, with ``system`` (or a fresh :class:`ZYTaxSystem`)."""
-    return Country(code="ZY", name="Whyland", currency=ZY_CURRENCY, tax_system=system or ZYTaxSystem())
+    return Country(
+        code="ZY",
+        name="Whyland",
+        currency=ZY_CURRENCY,
+        tax_system=system or ZYTaxSystem(),
+        account_kinds=ZY_ACCOUNT_KINDS,
+    )
 
 
-def register_zy(case: unittest.TestCase, *, system: "ZYTaxSystem | None" = None) -> Country:
-    """Register ZY until ``case`` cleans up."""
+def register_zy(case: unittest.TestCase, *, system: "ZYTaxSystem | None" = None, fragment: bool = False) -> Country:
+    """Register ZY until ``case`` cleans up; with ``fragment``, its spec fragment too (its registered account kinds,
+    :func:`~.accounts.stub_fragment`)."""
     country = register_country(zy_country(system), test_only=True)
     case.addCleanup(unregister_country, "ZY")
+    if fragment:
+        from ...spec import fragments
+
+        fragments.register_fragment(stub_fragment("ZY"), test_only=True)
+        case.addCleanup(fragments.unregister_fragment, "ZY")
     return country

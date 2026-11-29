@@ -41,6 +41,8 @@ error: put what already happened into the starting state (for example a marriage
 
 Each country pack contributes its part of the spec as a fragment (`life_model.spec.fragments`): its residence entry, person block, account kinds, events and elections. Fields in a country's *legacy placement* stay at the top level of the spec instead of in its block.
 
+A country's *registered account kinds* (an RRSP, a TFSA) have no model of their own: each is written with the generic [RegisteredAccount](#registeredaccount) entry, `{kind: <code>, country: <country>}`, and its rules are the kind's.
+
 ### United States (US)
 
 Region field: `state`. Currency: USD.
@@ -1672,3 +1674,22 @@ Year totals from bank/card statements, for calibration against the model's assum
 | `medicare_premiums_annual` | number (optional) | USD/year | — |  | Medicare premiums. |
 | `dependent_costs_annual` | number (optional) | USD/year | — |  | Child and dependent costs. |
 | `housing_annual` | number (optional) | USD/year | — |  | Rent / mortgage / property costs. |
+
+## RegisteredAccount
+
+An account of a country's registered kind, such as a Canadian RRSP or TFSA, written `{kind: <code>, country: <country>}`. Its contribution room, eligibility, required withdrawals and successor rules are the kind's, and how it is taxed is each tax system's. A country lists its registered kinds in its fragment (see Countries); this entry is one of the account kinds only while some registered country has one. Amounts are in the account's currency.
+
+Builds: `RegisteredAccount`.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `kind` | string |  | **required** |  | The kind's code: one of `country`'s registered account kinds. |
+| `country` | string |  | **required** |  | Country (ISO 3166-1 alpha-2) of the kind: the account's situs, wherever the owner lives. |
+| `id` | string (optional) |  | — |  | Optional identifier for this account, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
+| `balance` | number | USD | `0.0` | `RegisteredAccount.balance` | Balance, in the account's currency. |
+| `basis` | number (optional) | USD | — | `RegisteredAccount.contribution_basis` | Contributions in the balance. Unset: the whole balance. |
+| `opening_room` | number (optional) | USD | — | `RegisteredAccount.opening_room` | The owner's contribution room under the kind in the first simulated year, as the country reports it (negative for an over-contribution). Unset: figured from the kind's rules. Shared by the owner's accounts of the kind; give it on one of them. |
+| `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `RegisteredAccount.growth_rate` | Annual return; 'economy' follows the asset class's return in the account currency's market. |
+| `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
+| `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts: one the kind may hold. Default: the country's currency. |

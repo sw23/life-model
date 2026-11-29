@@ -5,7 +5,9 @@
 import html
 from typing import TYPE_CHECKING, Optional
 
+from ..account.rules import KindedAccount
 from ..base_classes import Investment
+from ..countries.us.accounts import US_529
 from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..model import compound_interest
@@ -16,9 +18,10 @@ if TYPE_CHECKING:
     from .child import Child
 
 
-class Plan529(Investment):
+class Plan529(KindedAccount, Investment):
     STATS_OWNED = frozenset({"stat_529_balance"})
     BALANCE_STAT = "stat_529_balance"
+    kind = US_529
 
     def __init__(
         self,
@@ -56,9 +59,6 @@ class Plan529(Investment):
         annual_contribution_limit = contribution_limit_annual
         if basis is not None and not 0 <= basis <= balance + 1e-9:
             raise ValueError("basis must be between 0 and the balance")
-        # Get defaults from config
-        plan_529_config = owner.model.config.accounts.plan_529
-
         super().__init__(
             owner,
             balance,
@@ -71,16 +71,14 @@ class Plan529(Investment):
         self.beneficiary = beneficiary
         self.state = state
 
-        # Get contribution limits from config or use provided values
+        # Get contribution limits from the kind's room (the configured defaults) or use provided values
+        room = self.rules.room
+        year = self.model.year
         self.annual_contribution_limit = (
-            annual_contribution_limit
-            if annual_contribution_limit is not None
-            else plan_529_config.annual_contribution_limit
+            annual_contribution_limit if annual_contribution_limit is not None else room.annual_limit(owner, year)
         )
         self.lifetime_contribution_limit = (
-            lifetime_contribution_limit
-            if lifetime_contribution_limit is not None
-            else plan_529_config.lifetime_contribution_limit
+            lifetime_contribution_limit if lifetime_contribution_limit is not None else room.lifetime_limit(owner, year)
         )
 
         # Track contributions and earnings separately for tax purposes
@@ -101,6 +99,7 @@ class Plan529(Investment):
 
         # Register with the model registry
         self.model.registries.plan_529s.register(owner, self)
+        self._register_kind()
 
     def contribute(
         self, amount: float, *, from_account=None, source: str = "contribution from outside the model"
@@ -118,13 +117,14 @@ class Plan529(Investment):
         if amount <= 0:
             return 0.0
 
-        # Check annual limit
-        available_annual = self.annual_contribution_limit - self.contributions_this_year
-        # Check lifetime limit
-        available_lifetime = self.lifetime_contribution_limit - self.total_contributions
-
-        # Take the minimum of requested amount and both limits
-        actual_contribution = min(amount, available_annual, available_lifetime)
+        # The room left under the annual and the lifetime limit (the kind's AnnualAndLifetime room)
+        available = self.rules.room.available(
+            self.annual_contribution_limit,
+            self.contributions_this_year,
+            self.lifetime_contribution_limit,
+            self.total_contributions,
+        )
+        actual_contribution = min(amount, available)
 
         if actual_contribution > 0:
             self.balance += actual_contribution
@@ -209,9 +209,8 @@ class Plan529(Investment):
         # Earnings portion is proportional to the account's pre-withdrawal composition.
         earnings_withdrawn = self._reduce_basis_pro_rata(actual_withdrawal)
 
-        # Apply penalty to earnings portion
-        penalty_rate = self.model.config.accounts.plan_529.qualified_expense_penalty / 100
-        penalty_amount = earnings_withdrawn * penalty_rate
+        # The U.S. treatment's additional tax on the earnings portion
+        penalty_amount = self.treatment().penalty(earnings_withdrawn, self.person, self.model.year)
 
         self.balance -= actual_withdrawal
         self.total_withdrawals += actual_withdrawal

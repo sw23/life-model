@@ -94,8 +94,9 @@ class Country:
     config_model: Any | None = None
     #: The country's :class:`~life_model.tax_system.TaxSystem` (Plan 37), whose ``country`` is this code.
     tax_system: TaxSystem | None = None
-    #: The country's account kinds, ``AccountRules`` (Plan 38).
-    account_rules: Any | None = None
+    #: The country's account kinds (``life_model.account.rules.AccountKind``, Plan 38-D1): a tuple, or a zero-argument
+    #: callable returning one (so the pack can import its rules lazily). Read through ``account.rules.account_kinds``.
+    account_kinds: Any | None = None
     #: The country's ``PublicPension`` programs (Plan 38).
     public_pensions: Any | None = None
     #: The country's ``HealthSystem`` (Plan 38).

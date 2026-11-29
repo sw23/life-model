@@ -13,6 +13,8 @@ A pack describes its part of the spec as a :class:`SpecFragment`:
   field (``Country.region_field``) to ``people[]`` and the ``move`` event when it is not already there;
 * ``person_block``: its person-level block model, the field ``people[].<block_field>``;
 * ``accounts``: its account kinds (models discriminated on ``kind``);
+* ``account_kinds``: the codes of its registered account kinds (``Country.account_kinds``) written with the
+  generic ``{kind: <code>, country: <cc>}`` entry (``schema.RegisteredAccount``, Plan 38-D1);
 * ``events``: its events (models discriminated on ``action``, subclasses of ``EventBase``);
 * ``elections``: its elections (models discriminated on ``election``);
 * ``legacy_fields``: the spec paths of its fields that live outside its block, at the top level
@@ -72,6 +74,8 @@ class SpecFragment:
     block_field: str | None = None
     #: Account kind models, each with a ``kind`` literal.
     accounts: tuple[type[BaseModel], ...] = ()
+    #: Codes of the country's registered account kinds that use the generic ``RegisteredAccount`` entry.
+    account_kinds: tuple[str, ...] = ()
     #: Event models, each with an ``action`` literal.
     events: tuple[type[BaseModel], ...] = ()
     #: Election models, each with an ``election`` literal.
@@ -82,7 +86,7 @@ class SpecFragment:
     def __post_init__(self) -> None:
         if (self.person_block is None) != (self.block_field is None):
             raise ValueError(f"fragment {self.country}: person_block and block_field must be given together")
-        for name in ("accounts", "events", "elections", "legacy_fields"):
+        for name in ("accounts", "account_kinds", "events", "elections", "legacy_fields"):
             object.__setattr__(self, name, tuple(getattr(self, name)))
         if self.residence is not None and discriminator_values(self.residence, "country") != (self.country,):
             raise ValueError(
@@ -92,6 +96,12 @@ class SpecFragment:
             for model in models:
                 if not discriminator_values(model, key):
                     raise ValueError(f"fragment {self.country}: {model.__name__} has no {key!r} literal")
+        literal = {value for model in self.accounts for value in discriminator_values(model, "kind")}
+        for code in self.account_kinds:
+            if not isinstance(code, str) or not code:
+                raise ValueError(f"fragment {self.country}: account kind codes must be non-empty strings, got {code!r}")
+            if code in literal or self.account_kinds.count(code) > 1:
+                raise ValueError(f"fragment {self.country}: account kind {code!r} is given twice")
 
 
 def discriminator_values(model: type[BaseModel], key: str) -> tuple[Any, ...]:
@@ -236,4 +246,5 @@ def _keys(fragment: SpecFragment) -> list[tuple[str, Any]]:
     for models, key in ((fragment.accounts, "kind"), (fragment.events, "action"), (fragment.elections, "election")):
         for model in models:
             keys += [(key, value) for value in discriminator_values(model, key)]
+    keys += [("kind", code) for code in fragment.account_kinds]
     return keys

@@ -5,6 +5,7 @@
 from enum import Enum
 
 from ..base_classes import TaxAdvantagedAccount, TaxTreatment
+from ..countries.us.accounts import US_HSA
 from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..people.person import Person
@@ -20,6 +21,7 @@ class HSAType(Enum):
 class HealthSavingsAccount(TaxAdvantagedAccount):
     STATS_OWNED = frozenset({"stat_hsa_balance"})
     BALANCE_STAT = "stat_hsa_balance"
+    kind = US_HSA
     tax_treatment = TaxTreatment.HSA
     is_rmd_eligible = False
 
@@ -86,17 +88,9 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
         """Self-only or family limit for the year, plus the age-55 catch-up.
 
         Employer contributions count against this same limit (they are deducted from the room in
-        :meth:`step`).
+        :meth:`step`). The limit is the kind's rule (``countries.us.accounts.US_HSA_LIMIT``).
         """
-        if self._contribution_limit_override is not None:
-            return self._contribution_limit_override
-        hsa_config = self.model.year_config.accounts.hsa
-        base = (
-            hsa_config.contribution_limit_family if self.hsa_type == HSAType.FAMILY else hsa_config.contribution_limit
-        )
-        if self.person.age_in(self.model.year) >= hsa_config.catch_up_age:  # by the end of the year
-            base += hsa_config.catch_up_amount
-        return base
+        return super().annual_contribution_limit()
 
     def contribute(self, amount: float, **kwargs) -> float:
         """Contribute up to the remaining limit; the owner's contribution is deductible.
@@ -116,19 +110,16 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
     def withdraw_non_medical(self, amount: float) -> float:
         """Withdraw for non-medical expenses.
 
-        The distribution is ordinary income; below the penalty age (65) it also incurs the 20%
+        The distribution is ordinary income; below the penalty age (65) it also incurs the U.S. treatment's 20%
         additional tax. Both are recorded on the owner's income ledger and settled at year end.
         """
         from ..tax.income import IncomeType
 
         withdrawn = self.withdraw(amount)
         if withdrawn > 0:
-            hsa_config = self.model.config.accounts.hsa
             self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, withdrawn, source="hsa", origin=self)
-            if self.person.age_years_fractional < hsa_config.non_medical_penalty_age:
-                self.person.income.add_penalty(
-                    withdrawn * hsa_config.non_medical_penalty_rate / 100, source="hsa_non_medical"
-                )
+            penalty = self.treatment().penalty(withdrawn, self.person, self.model.year)
+            self.person.income.add_penalty(penalty, source="hsa_non_medical")
         return withdrawn
 
     def _repr_html_(self):

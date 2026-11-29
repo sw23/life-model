@@ -9,6 +9,8 @@
   ``PRETAX_DISTRIBUTION`` income non-residents draw from ZZ; settled in March.
 * :mod:`.zy`: **ZY** (currency ZYD), 10% and 30% brackets, crediting foreign tax up to the ZY tax on the same
   income (one category); settled in May.
+* :mod:`.accounts`: their account kinds (Plan 38.1): ZZ's ``zz_tfsa`` (cumulative room with a residence condition)
+  and ZY's ``zy_rrsp`` (earned-income room), and their spec fragments.
 
 Both systems file individually, tax the income booked in the months the person is connected to them (each entry
 converted into the system's currency at the rate of its own month) and, by default, settle the year's balance in
@@ -58,9 +60,14 @@ def stub_fx_config(fx: "dict[str, tuple[float, dict]] | None" = None) -> Financi
 
 
 def register_stub_countries(
-    case: unittest.TestCase, *, zz: "ZZTaxSystem | None" = None, zy: "ZYTaxSystem | None" = None
+    case: unittest.TestCase,
+    *,
+    zz: "ZZTaxSystem | None" = None,
+    zy: "ZYTaxSystem | None" = None,
+    fragments: bool = False,
 ) -> "tuple[ZZTaxSystem, ZYTaxSystem]":
-    """Register ZZ and ZY (with the given systems, or fresh ones) until ``case`` cleans up; their systems."""
-    zz = register_zz(case, system=zz).tax_system
-    zy = register_zy(case, system=zy).tax_system
+    """Register ZZ and ZY (with the given systems, or fresh ones; with ``fragments``, their spec fragments) until
+    ``case`` cleans up; their systems."""
+    zz = register_zz(case, system=zz, fragment=fragments).tax_system
+    zy = register_zy(case, system=zy, fragment=fragments).tax_system
     return zz, zy

@@ -1,0 +1,282 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""The United States account kinds and their product rules (Plan 38-D1).
+
+Each U.S. account class is an assembler (Plan 35 D17): ``Job401kAccount``, ``TraditionalIRA``, ``RothIRA``,
+``HealthSavingsAccount``, ``Plan529`` and ``InheritedPretaxAccount`` keep their constructors and carry ``kind``
+(one of the :class:`~life_model.account.rules.AccountKind`\\ s below) and ``rules``. Their limits, required minimum
+distributions and successors come from these rules; their penalties from the U.S. treatment
+(:mod:`life_model.countries.us.treatment`). The kind codes are the spec's ``kind`` literals.
+
+The functions here are the old ``life_model.limits`` and the IRA limit of ``account.traditional_IRA``, which keep
+re-exporting them under their old names.
+"""
+
+from typing import TYPE_CHECKING
+
+from ...account.rules import (
+    INHERITED,
+    ROLLOVER,
+    AccountKind,
+    AccountRules,
+    AnnualAndLifetime,
+    AnnualLimit,
+    CatchUp,
+    RequiredWithdrawals,
+    Successor,
+)
+from ...config.financial_config import resolve_financial_config as _fin
+
+if TYPE_CHECKING:
+    from ...config.financial_config import FinancialConfig
+
+__all__ = [
+    "INHERITED_PRETAX_YEARS",
+    "IRA_CATCH_UP_AGE",
+    "US_401K",
+    "US_401K_ELECTIVE_LIMIT",
+    "US_529",
+    "US_529_ROOM",
+    "US_ACCOUNT_KINDS",
+    "US_HSA",
+    "US_HSA_LIMIT",
+    "US_INHERITED_PRETAX",
+    "US_IRA_LIMIT",
+    "US_RMD",
+    "US_ROTH_IRA",
+    "US_TRADITIONAL_IRA",
+    "federal_retirement_age",
+    "get_rmd_distribution_periods",
+    "ira_contribution_limit",
+    "job_401k_annual_additions_limit",
+    "job_401k_contrib_limit",
+    "required_min_distrib",
+    "required_rmd_for_year",
+    "rmd_start_age",
+]
+
+
+# --------------------------------------------------------------------------------------------------
+# The limit functions (formerly ``life_model.limits``)
+# --------------------------------------------------------------------------------------------------
+
+
+def job_401k_contrib_limit(age: int, config: "FinancialConfig | None" = None) -> int:
+    """Get 401k contribution limit based on age"""
+    return _fin(config).get_job_401k_contrib_limit(age)
+
+
+def job_401k_annual_additions_limit(config: "FinancialConfig | None" = None) -> int:
+    """Get the 415(c) overall annual-additions limit (employee + employer, per plan)."""
+    return _fin(config).get_job_401k_annual_additions_limit()
+
+
+def federal_retirement_age(config: "FinancialConfig | None" = None) -> float:
+    """Get federal retirement age"""
+    return _fin(config).retirement.federal_retirement_age
+
+
+def get_rmd_distribution_periods(config: "FinancialConfig | None" = None) -> list:
+    """Get RMD distribution periods from configuration.
+
+    The Uniform Lifetime Table (IRS Pub. 590-B Appendix B) lives in the config
+    (``retirement.rmd_distribution_periods``); this returns the applicable table.
+    """
+    return _fin(config).retirement.rmd_distribution_periods
+
+
+def _distribution_period(age: int, periods: list) -> float:
+    """The Uniform Lifetime divisor for ``age``, clamped into the table's range."""
+    # Map integer ages to their distribution period (the table is contiguous by year).
+    period_by_age = {int(row[0]): row[1] for row in periods}
+    table_start = min(period_by_age)
+    table_end = max(period_by_age)
+    # Clamp the (possibly fractional) age into the table's range to avoid IndexErrors.
+    lookup_age = int(age)
+    if lookup_age < table_start:
+        lookup_age = table_start
+    elif lookup_age > table_end:
+        lookup_age = table_end
+    return period_by_age[lookup_age]
+
+
+def required_min_distrib(
+    age: int,
+    balance: float,
+    config: "FinancialConfig | None" = None,
+    start_age: "int | None" = None,
+) -> float:
+    """Calculate the required minimum distribution (RMD) for the year.
+
+    Args:
+        age: The account owner's age this year.
+        balance: The pre-tax retirement balance subject to RMDs.
+        config: Per-model config. Defaults to the packaged defaults.
+        start_age: The age at which RMDs begin. When ``None``, RMDs begin at the first age in the
+            distribution-period table. Callers should pass the SECURE 2.0 start
+            age via :func:`rmd_start_age`.
+
+    Returns:
+        The RMD amount, or 0 before the start age.
+    """
+    periods = get_rmd_distribution_periods(config)
+    if start_age is None:
+        start_age = min(int(row[0]) for row in periods)
+    if age < start_age:
+        return 0
+    return balance / _distribution_period(age, periods)
+
+
+def rmd_start_age(birth_year: int, config: "FinancialConfig | None" = None, year: "int | None" = None) -> int:
+    """Age at which required minimum distributions begin (SECURE 2.0).
+
+    The base start age is the year-indexed ``rmd_start_age`` parameter (73 under SECURE 2.0);
+    people born in 1960 or later start at 75.
+
+    Args:
+        birth_year: The account owner's birth year.
+        config: Per-model config. Defaults to the packaged defaults.
+        year: The simulated year, used to look up the year-indexed base start age.
+    """
+    if birth_year >= 1960:
+        return 75
+    fin = _fin(config)
+    if year is not None:
+        return fin.tax_year(year).rmd_start_age
+    return 73
+
+
+def required_rmd_for_year(person, balance: float) -> float:
+    """The year's required minimum distribution from ``balance`` (the account's balance at the start
+    of the year, i.e. the prior December 31 balance) for ``person``: zero before the year in which
+    they reach their RMD start age (by birth year), else ``balance`` over the Uniform Lifetime
+    divisor for the age they reach this year (:data:`US_RMD`)."""
+    return US_RMD.amount(person, balance, person.model.year)
+
+
+#: The U.S. required minimum distribution (IRC §401(a)(9)): from the SECURE 2.0 start age by birth year, the balance
+#: at the start of the year over the Uniform Lifetime Table period for the age reached this year.
+US_RMD = RequiredWithdrawals(
+    start_age=lambda person, year: rmd_start_age(person.birth_year, config=person.model.config, year=year),
+    divisor=lambda person, year, age: _distribution_period(age, get_rmd_distribution_periods(person.model.config)),
+)
+
+
+# --------------------------------------------------------------------------------------------------
+# Contribution limits
+# --------------------------------------------------------------------------------------------------
+
+
+def _401k_limits(person, year):
+    return person.model.config_for_year(year).retirement.job_401k_contrib_limit
+
+
+#: The 402(g) elective-deferral limit, shared across every 401(k) of the owner (by the age reached by the end of the
+#: year, IRC §414(v)): the base, plus the age-50 catch-up, or the SECURE 2.0 ages 60-63 catch-up when larger.
+US_401K_ELECTIVE_LIMIT = AnnualLimit(
+    base=lambda person, year, account: _401k_limits(person, year).base,
+    catch_ups=(
+        CatchUp(
+            age=lambda person, year: _401k_limits(person, year).catch_up_age,
+            amount=lambda person, year: _401k_limits(person, year).catch_up_amount,
+        ),
+        CatchUp(
+            age=lambda person, year: max(
+                _401k_limits(person, year).catch_up_age, _401k_limits(person, year).super_catch_up_ages[0]
+            ),
+            until_age=lambda person, year: _401k_limits(person, year).super_catch_up_ages[1],
+            amount=lambda person, year: _401k_limits(person, year).super_catch_up_amount,
+        ),
+    ),
+    limit_group="401k_elective",
+)
+
+#: Age (by the end of the year) from which the IRA catch-up applies (IRC §219(b)(5)(B)).
+IRA_CATCH_UP_AGE = 50
+
+#: The IRA limit, one limit shared by the owner's traditional and Roth IRAs: the year's base limit plus the age-50
+#: catch-up (IRC §219(b)(5)(B), by the age reached by the end of the year; ``tax_years.limit_ira_catch_up``).
+US_IRA_LIMIT = AnnualLimit(
+    base=lambda person, year, account: person.model.year_config.retirement.ira.contribution_limit,
+    catch_ups=(
+        CatchUp(
+            age=IRA_CATCH_UP_AGE, amount=lambda person, year: person.model.tax_params_for_year(year).limit_ira_catch_up
+        ),
+    ),
+    limit_group="ira",
+)
+
+
+def ira_contribution_limit(person, year: int) -> float:
+    """The year's IRA contribution limit for ``person``: the base limit plus the age-50 catch-up
+    (IRC §219(b)(5)(B), by the age reached by the end of the year; ``tax_years.limit_ira_catch_up``)."""
+    return US_IRA_LIMIT.limit(person, year)
+
+
+def _hsa_base(person, year, account) -> float:
+    hsa_config = person.model.year_config.accounts.hsa
+    family = account is not None and account.hsa_type.value == "Family"
+    return hsa_config.contribution_limit_family if family else hsa_config.contribution_limit
+
+
+#: The HSA limit: the self-only or family limit for the year (by the account's coverage), plus the age-55 catch-up
+#: (by the end of the year). Employer contributions count against it.
+US_HSA_LIMIT = AnnualLimit(
+    base=_hsa_base,
+    catch_ups=(
+        CatchUp(
+            age=lambda person, year: person.model.year_config.accounts.hsa.catch_up_age,
+            amount=lambda person, year: person.model.year_config.accounts.hsa.catch_up_amount,
+        ),
+    ),
+)
+
+#: The 529 plan's annual and lifetime limits (the configured defaults; a plan's own limits override them).
+US_529_ROOM = AnnualAndLifetime(
+    annual=lambda person, year: person.model.config.accounts.plan_529.annual_contribution_limit,
+    lifetime=lambda person, year: person.model.config.accounts.plan_529.lifetime_contribution_limit,
+)
+
+
+# --------------------------------------------------------------------------------------------------
+# The kinds
+# --------------------------------------------------------------------------------------------------
+
+#: Years over which a non-spouse heir's inherited pre-tax balance is paid out (the SECURE Act 10-year rule).
+INHERITED_PRETAX_YEARS = 10
+
+#: Pre-tax retirement money: a spouse rolls it over, anyone else inherits it under the 10-year rule.
+_PRETAX_SUCCESSOR = Successor(spouse=ROLLOVER, others=INHERITED, distribution_years=INHERITED_PRETAX_YEARS)
+_USD = ("USD",)
+
+US_401K = AccountKind(
+    "401k",
+    "US",
+    AccountRules(
+        room=US_401K_ELECTIVE_LIMIT, required_withdrawals=US_RMD, successor=_PRETAX_SUCCESSOR, currencies=_USD
+    ),
+    name="401(k)",
+)
+US_TRADITIONAL_IRA = AccountKind(
+    "traditional_ira",
+    "US",
+    AccountRules(room=US_IRA_LIMIT, required_withdrawals=US_RMD, successor=_PRETAX_SUCCESSOR, currencies=_USD),
+    name="Traditional IRA",
+)
+US_ROTH_IRA = AccountKind(
+    "roth_ira",
+    "US",
+    AccountRules(room=US_IRA_LIMIT, successor=Successor(spouse=ROLLOVER), currencies=_USD),
+    name="Roth IRA",
+)
+US_HSA = AccountKind(
+    "hsa", "US", AccountRules(room=US_HSA_LIMIT, successor=Successor(spouse=ROLLOVER), currencies=_USD), name="HSA"
+)
+US_529 = AccountKind("529", "US", AccountRules(room=US_529_ROOM, currencies=_USD), name="529 plan")
+US_INHERITED_PRETAX = AccountKind("inherited_pretax", "US", AccountRules(currencies=_USD), name="Inherited pre-tax")
+
+#: Every U.S. kind with its own rules, in spec order (``Country.account_kinds``).
+US_ACCOUNT_KINDS = (US_401K, US_TRADITIONAL_IRA, US_ROTH_IRA, US_HSA, US_529, US_INHERITED_PRETAX)

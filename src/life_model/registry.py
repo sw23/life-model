@@ -15,7 +15,9 @@ if TYPE_CHECKING:
     from .account.hsa import HealthSavingsAccount  # noqa: F401
     from .account.job401k import Job401kAccount  # noqa: F401
     from .account.pension import Pension  # noqa: F401
+    from .account.registered import RegisteredAccount  # noqa: F401
     from .account.roth_IRA import RothIRA  # noqa: F401
+    from .account.rules import AccountKind
     from .account.traditional_IRA import TraditionalIRA  # noqa: F401
     from .charity.daf import DonorAdvisedFund  # noqa: F401
     from .charity.donation import Donation  # noqa: F401
@@ -204,6 +206,53 @@ class TrustRegistry(PersonRegistry["Trust"]):
     """Registry for managing Trust relationships (keyed by the grantor)"""
 
 
+class RegisteredAccountRegistry(PersonRegistry["RegisteredAccount"]):
+    """Registry for generic accounts of a country's registered kind (``RegisteredAccount``, Plan 38-D1)"""
+
+
+class KindRegistry:
+    """Every account of a kind (Plan 38-D1), by ``(country, code)``, in construction order.
+
+    Owner-agnostic: an account changes hands by its ``person`` (death, a designation), which :meth:`get_items` reads,
+    so the estate transfer needs no bookkeeping here. It is not one of :meth:`ModelRegistries.iter_registries` (those
+    are keyed by owner, and every account here is also in its type's registry).
+    """
+
+    def __init__(self):
+        self._items: dict[tuple[str, str], list] = {}
+
+    @staticmethod
+    def _key(kind: "AccountKind | tuple[str, str]") -> tuple[str, str]:
+        return kind if isinstance(kind, tuple) else (kind.country, kind.code)
+
+    def register(self, account) -> None:
+        """Register ``account`` under its ``kind``."""
+        self._items.setdefault(self._key(account.kind), []).append(account)
+
+    def unregister(self, account) -> bool:
+        """Remove ``account``; True when it was registered."""
+        items = self._items.get(self._key(account.kind), [])
+        if account in items:
+            items.remove(account)
+            return True
+        return False
+
+    def kinds(self) -> list[tuple[str, str]]:
+        """The ``(country, code)`` of every kind with an account, in first-registration order."""
+        return [key for key, items in self._items.items() if items]
+
+    def get_items(self, kind: "AccountKind | tuple[str, str]", owner: "Person | None" = None) -> list:
+        """The accounts of ``kind`` (an ``AccountKind`` or ``(country, code)``), of ``owner`` when given."""
+        items = self._items.get(self._key(kind), [])
+        if owner is None:
+            return list(items)
+        return [account for account in items if account.person is owner]
+
+    def get_all_items(self, owner: "Person | None" = None) -> list:
+        """Every registered account (of ``owner`` when given), kind by kind."""
+        return [account for key in list(self._items) for account in self.get_items(key, owner)]
+
+
 class ModelRegistries:
     """Container for all registries in a model"""
 
@@ -235,6 +284,10 @@ class ModelRegistries:
         self.qualifying_relatives = QualifyingRelativeRegistry()
         self.pensions = PensionRegistry()
         self.fixed_income = FixedIncomeRegistry()
+        self.registered_accounts = RegisteredAccountRegistry()
+        #: Every account of a kind (the U.S. tax-advantaged classes, 529s, inherited pre-tax and registered accounts),
+        #: by kind (Plan 38-D1). Owner-agnostic, so not in :meth:`iter_registries`.
+        self.accounts_by_kind = KindRegistry()
         # Trusts are keyed by their grantor. They are deliberately kept out of iter_registries so
         # the generic estate reassignment does not move them; death handling for trusts is explicit
         # (revocable trusts pay out, irrevocable trusts survive) — see Person.die.
@@ -269,6 +322,7 @@ class ModelRegistries:
         self.qualifying_relatives.clear(owner)
         self.pensions.clear(owner)
         self.fixed_income.clear(owner)
+        self.registered_accounts.clear(owner)
         self.trusts.clear(owner)
 
     def iter_registries(self) -> list[Registry]:
@@ -301,7 +355,27 @@ class ModelRegistries:
             self.qualifying_relatives,
             self.pensions,
             self.fixed_income,
+            self.registered_accounts,
         ]
+
+    def by_treatment_class(self, treatment_class: str, owner: "Person | None" = None, year: int | None = None) -> list:
+        """The kinded accounts (of ``owner`` when given) whose treatment puts them in ``treatment_class`` (one of
+        ``tax_system.TREATMENT_CLASSES``) in ``year`` (the model's year when None), kind by kind.
+
+        Plan 38.1 reads each kind's treatment by its own country's tax system (``account.treatment(year)``); Plan
+        38.2 derives the class from every system that taxes the owner. Bank, brokerage and fixed-income accounts have
+        no kind yet, so they are not listed.
+        """
+        from .tax_system import TREATMENT_CLASSES
+
+        if treatment_class not in TREATMENT_CLASSES:
+            raise ValueError(f"unknown treatment class {treatment_class!r} (known: {', '.join(TREATMENT_CLASSES)})")
+        out = []
+        for account in self.accounts_by_kind.get_all_items(owner):
+            treatment = account.treatment(year)
+            if treatment is not None and treatment_class in treatment.treatment_classes:
+                out.append(account)
+        return out
 
     def transfer_owner(self, old_owner: "Person", new_owner: "Person") -> None:
         """Move every registered item from ``old_owner`` to ``new_owner``.

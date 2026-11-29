@@ -45,9 +45,14 @@ if TYPE_CHECKING:
     from .tax.income import IncomeEntry
 
 __all__ = [
+    "CAPITAL_GAIN",
     "CITIZEN_ABROAD",
+    "EXEMPT",
     "NONRESIDENT",
+    "ORDINARY",
     "RESIDENT",
+    "TREATMENT_CLASSES",
+    "AccountTreatment",
     "ConnectionKind",
     "Disposition",
     "FilingUnit",
@@ -65,6 +70,7 @@ __all__ = [
     "TaxResult",
     "TaxSystem",
     "TaxSystemDefaults",
+    "WithdrawalTax",
     "WithheldTax",
     "YearEndSettlement",
 ]
@@ -548,6 +554,72 @@ class PayrollCheck:
 
 
 # --------------------------------------------------------------------------------------------------
+# Account treatments (Plan 38-D1)
+# --------------------------------------------------------------------------------------------------
+
+#: The waterfall's treatment classes, in the default draw order (Plan 35 D9; Plan 38.2 draws by them).
+TREATMENT_CLASSES = (
+    "cash",
+    "fixed_income",
+    "taxable",
+    "tax_free_basis",
+    "tax_deferred",
+    "tax_free_earnings",
+    "reserve",
+)
+
+#: A withdrawal part that is not income.
+EXEMPT = "exempt"
+#: A withdrawal part taxed as ordinary income.
+ORDINARY = "ordinary"
+#: A withdrawal part taxed as a capital gain.
+CAPITAL_GAIN = "capital_gain"
+
+
+@dataclass(frozen=True)
+class WithdrawalTax:
+    """How a withdrawal's two parts are taxed: the contribution ``basis`` and the ``earnings`` (``EXEMPT``,
+    ``ORDINARY`` or ``CAPITAL_GAIN``). When ``qualified(person, year)`` holds, the earnings are
+    ``qualified_earnings`` instead (a U.S. Roth from 59.5)."""
+
+    basis: str = EXEMPT
+    earnings: str = ORDINARY
+    qualified: Callable[[Any, int], bool] | None = None
+    qualified_earnings: str = EXEMPT
+
+    def earnings_tax(self, person: Any, year: int) -> str:
+        """How the earnings of a withdrawal by ``person`` in ``year`` are taxed."""
+        if self.qualified is not None and self.qualified(person, year):
+            return self.qualified_earnings
+        return self.earnings
+
+
+@dataclass(frozen=True)
+class AccountTreatment:
+    """How one tax system taxes one account kind (``TaxSystem.treatment(kind, person, year)``, Plan 38-D1).
+
+    ``treatment_classes`` are the waterfall classes (:data:`TREATMENT_CLASSES`) the kind's money falls in for this
+    system: a Roth's basis and earnings are two classes; an empty tuple is not a household waterfall source (a 529
+    plan). ``penalty_rule(amount, person, year)`` is the additional tax on a withdrawal whose taxable part is
+    ``amount`` (an early or non-qualified withdrawal), in the system's currency; None is no penalty.
+    """
+
+    system: str
+    kind: str
+    treatment_classes: tuple[str, ...]
+    contribution_deductible: bool
+    growth_taxed_annually: bool
+    withdrawal: WithdrawalTax
+    penalty_rule: Callable[[float, Any, int], float] | None = None
+
+    def penalty(self, amount: float, person: Any, year: int) -> float:
+        """The additional tax on ``amount`` withdrawn by ``person`` in ``year`` (0.0 without a penalty rule)."""
+        if self.penalty_rule is None:
+            return 0.0
+        return self.penalty_rule(amount, person, year)
+
+
+# --------------------------------------------------------------------------------------------------
 # The protocol
 # --------------------------------------------------------------------------------------------------
 
@@ -556,8 +628,7 @@ class PayrollCheck:
 class TaxSystem(Protocol):
     """A country's tax system (Plan 37-D1). Packs implement it with plain classes (Plan 35 D17).
 
-    ``job`` is the engine's job and ``pay`` a :class:`Pay`; :meth:`treatment` returns Plan 38's
-    ``AccountTreatment``.
+    ``job`` is the engine's job and ``pay`` a :class:`Pay`; :meth:`treatment` returns an :class:`AccountTreatment`.
     """
 
     #: The country code (``"US"``).
@@ -600,8 +671,9 @@ class TaxSystem(Protocol):
         """The tax ``unit``'s income so far this year owes beyond what has been withheld or paid toward it."""
         ...
 
-    def treatment(self, kind: str, person: Any, year: int) -> Any:
-        """How this system taxes an account of ``kind`` held by ``person`` (Plan 38)."""
+    def treatment(self, kind: Any, person: Any, year: int) -> "AccountTreatment | None":
+        """How this system taxes an account of ``kind`` (an :class:`~life_model.account.rules.AccountKind`) held by
+        ``person`` in ``year`` (Plan 38-D1); None when the system has no view of the kind."""
         ...
 
     def capital_gain(self, disposition: Disposition, person: Any) -> Gain:

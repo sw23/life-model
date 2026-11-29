@@ -4,14 +4,16 @@
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
 from ..base_classes import Investment
+from ..countries.us.accounts import INHERITED_PRETAX_YEARS, US_INHERITED_PRETAX
 from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..model import Event, EventKind
 from ..people.person import Person
 from ..tax.income import IncomeType
+from .rules import KindedAccount
 
 
-class InheritedPretaxAccount(Investment):
+class InheritedPretaxAccount(KindedAccount, Investment):
     """A non-spouse beneficiary's inherited pre-tax retirement balance under the SECURE Act 10-year rule.
 
     When a non-spouse inherits a decedent's pre-tax retirement money (traditional 401k / IRA), the
@@ -32,13 +34,14 @@ class InheritedPretaxAccount(Investment):
 
     STATS_OWNED = frozenset({"stat_useable_balance", "stat_inherited_ira_balance"})
     BALANCE_STAT = "stat_inherited_ira_balance"
+    kind = US_INHERITED_PRETAX
 
     def __init__(
         self,
         beneficiary: Person,
         balance: float,
         decedent_name: str,
-        years: int = 10,
+        years: int = INHERITED_PRETAX_YEARS,
         *,
         jurisdiction: "Jurisdiction | str | None" = None,
         currency: str | None = None,
@@ -49,11 +52,13 @@ class InheritedPretaxAccount(Investment):
             beneficiary: The person who inherited the pre-tax balance.
             balance: The inherited pre-tax balance.
             decedent_name: Name of the decedent (for event logging).
-            years: Number of years over which to distribute the balance (SECURE Act: 10).
+            years: Number of years over which to distribute the balance (SECURE Act: 10, the decedent kinds'
+                ``rules.successor.distribution_years``).
         """
         super().__init__(beneficiary, balance, asset_class="equity", jurisdiction=jurisdiction, currency=currency)
         self.decedent_name = decedent_name
         self.years_remaining = years
+        self._register_kind()
 
     def get_balance(self) -> float:
         return self.balance
@@ -122,6 +127,7 @@ class InheritedPretaxAccount(Investment):
                 message=f"{self.person.name}'s inherited account from {self.decedent_name} fully distributed",
             )
         )
+        self.model.registries.accounts_by_kind.unregister(self)
         self.remove()
 
     def _repr_html_(self):

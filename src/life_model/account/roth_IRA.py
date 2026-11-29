@@ -6,8 +6,8 @@
 from dataclasses import dataclass
 
 from ..base_classes import TaxAdvantagedAccount, TaxTreatment
+from ..countries.us.accounts import US_ROTH_IRA
 from ..jurisdiction import Jurisdiction
-from ..limits import federal_retirement_age
 from ..people.person import Person
 from ..tax.income import IncomeType
 
@@ -32,9 +32,10 @@ class ConversionLot:
 class RothIRA(TaxAdvantagedAccount):
     STATS_OWNED = frozenset({"stat_roth_ira_balance"})
     BALANCE_STAT = "stat_roth_ira_balance"
+    kind = US_ROTH_IRA
     tax_treatment = TaxTreatment.ROTH
     is_rmd_eligible = False
-    limit_group = "ira"  # one IRA limit shared across Roth and Traditional
+    limit_group = US_ROTH_IRA.rules.room.limit_group  # "ira": one IRA limit shared across Roth and Traditional
 
     def __init__(
         self,
@@ -103,13 +104,6 @@ class RothIRA(TaxAdvantagedAccount):
         """Portion of the balance that is investment earnings (balance less both kinds of basis)."""
         return max(0.0, self.balance - self.contribution_basis - self.conversion_basis)
 
-    def annual_contribution_limit(self) -> float:
-        if self._contribution_limit_override is not None:
-            return self._contribution_limit_override
-        from .traditional_IRA import ira_contribution_limit
-
-        return ira_contribution_limit(self.person, self.model.year)
-
     def receive_conversion(self, amount: float, taxable: float) -> None:
         """Credit a Roth conversion of ``amount`` (``taxable`` of it was included in income this year);
         the caller posts the transfer."""
@@ -119,7 +113,8 @@ class RothIRA(TaxAdvantagedAccount):
         self.conversions.append(ConversionLot(amount, self.model.year, taxable))
 
     def _qualified(self) -> bool:
-        return self.person.age_years_fractional >= federal_retirement_age(self.model.config)
+        """Whether earnings come out qualified now (the U.S. treatment's test: exact age 59.5)."""
+        return self.treatment().withdrawal.qualified(self.person, self.model.year)
 
     def withdraw(self, amount: float) -> float:
         """Withdraw in the Roth ordering: contributions, then conversions (oldest first), then earnings.
@@ -152,16 +147,20 @@ class RothIRA(TaxAdvantagedAccount):
             if lot.amount <= 1e-9:
                 self.conversions.pop(0)
         earnings_withdrawn = max(0.0, remaining)
-        config = self.model.config
-        if not self._qualified():
-            rate = config.retirement.early_withdrawal_penalty_rate / 100
+        treatment = self.treatment()
+        year = self.model.year
+        if not treatment.withdrawal.qualified(self.person, year):
             if earnings_withdrawn > 0:
                 self.person.income.add(
                     IncomeType.PRETAX_DISTRIBUTION, earnings_withdrawn, source="roth_ira_earnings", origin=self
                 )
-                self.person.income.add_penalty(earnings_withdrawn * rate, source="roth_ira_earnings")
+                self.person.income.add_penalty(
+                    treatment.penalty(earnings_withdrawn, self.person, year), source="roth_ira_earnings"
+                )
             if penalized > 0:
-                self.person.income.add_penalty(penalized * rate, source="roth_conversion_recapture")
+                self.person.income.add_penalty(
+                    treatment.penalty(penalized, self.person, year), source="roth_conversion_recapture"
+                )
         return withdrawn
 
     def tax_free_withdrawable(self) -> float:

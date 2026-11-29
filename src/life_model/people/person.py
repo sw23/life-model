@@ -1025,11 +1025,10 @@ class Person(LifeModelAgent):
         return [*self.hsas, *self.roth_iras, *self.traditional_iras]
 
     def remaining_401k_elective_room(self) -> float:
-        """Remaining 402(g) elective-deferral room this year, aggregated across all jobs."""
-        from ..limits import job_401k_contrib_limit
-
+        """Remaining 402(g) elective-deferral room this year, aggregated across all jobs (the 401(k) kind's
+        ``rules.room``, a limit shared across plans)."""
         # Catch-up eligibility is by the age reached by the end of the year (IRC §414(v)).
-        limit = job_401k_contrib_limit(self.age_in(self.model.year), self.model.year_config)
+        limit = Job401kAccount.kind.rules.room.limit(self, self.model.year)
         return max(0.0, limit - self._elective_deferrals_ytd)
 
     @property
@@ -1446,7 +1445,9 @@ class Person(LifeModelAgent):
         """Additional tax a pre-tax distribution of ``amount`` would incur at this person's age.
 
         IRC §72(t): distributions before the federal retirement age (59.5) carry the configured
-        additional tax. Exceptions (age-55 separation, SEPP, disability, ...) are not modeled.
+        additional tax. Exceptions (age-55 separation, SEPP, disability, ...) are not modeled. The same rule as the
+        U.S. pre-tax treatment's penalty (``countries.us.treatment.early_distribution_penalty``), which the accounts
+        use; the person-level pre-tax draws keep this one until the treatment-class waterfall (Plan 38.2).
         """
         config = self.model.config
         if amount <= 0 or self.age_years_fractional >= federal_retirement_age(config):

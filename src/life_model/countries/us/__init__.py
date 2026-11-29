@@ -21,6 +21,10 @@ unit (:mod:`life_model.countries.us.filing_unit`), reached through each payment 
 
 Its person profile is :class:`~life_model.countries.us.profile.USProfile` (``person.profile("US")``): the
 U.S. tax state that follows a person across years.
+
+Its account kinds (:mod:`life_model.countries.us.accounts`) are the 401(k), the traditional and Roth IRAs, the
+HSA, the 529 plan and the inherited pre-tax account; their U.S. treatments are in
+:mod:`life_model.countries.us.treatment`.
 """
 
 from ...config.models import DEFAULT_STATE_KEY, US_STATE_CODES, USConfigModel
@@ -29,6 +33,13 @@ from .. import Country, register_country
 from .profile import USProfile
 from .spec import fragment as _spec_fragment
 from .tax_system import US_TAX_SYSTEM
+
+
+def _account_kinds():
+    from .accounts import US_ACCOUNT_KINDS
+
+    return US_ACCOUNT_KINDS
+
 
 #: The United States pack's registry entry.
 US = register_country(
@@ -42,5 +53,6 @@ US = register_country(
         tax_system=US_TAX_SYSTEM,
         spec_fragment=_spec_fragment,
         profile_factory=USProfile,
+        account_kinds=_account_kinds,
     )
 )

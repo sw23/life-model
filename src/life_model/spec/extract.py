@@ -142,6 +142,36 @@ class _Extractor:
             out["currency"] = currency
         return out
 
+    def registered_accounts(self, person) -> list:
+        """The person's accounts of registered kinds (Plan 38-D1), with the room as ``opening_room`` on the first
+        account of each room when it differs from what the kind's rules figure."""
+        out = []
+        rooms_written: set[tuple[str, str]] = set()
+        for agent in self.model.registries.registered_accounts.get_items(person):
+            kind = agent.kind
+            opening_room = None
+            state = agent.room_state()
+            key = (kind.country, kind.room_key())
+            if state is not None and key not in rooms_written:
+                rooms_written.add(key)
+                default = kind.rules.room.open(person, state.year).available
+                if abs(state.available - default) >= 0.005:
+                    opening_room = state.available
+            out.append(
+                s.RegisteredAccount(
+                    kind=kind.code,
+                    country=kind.country,
+                    id=self.item_id(agent),
+                    balance=agent.balance,
+                    basis=None if abs(agent.contribution_basis - agent.balance) < 0.005 else agent.contribution_basis,
+                    opening_room=opening_room,
+                    growth_pct=_growth(agent._growth_rate_override),
+                    **_invest(agent),
+                    currency=None if agent.currency == get_country(kind.country).currency.code else agent.currency,
+                )
+            )
+        return out
+
     def pid(self, person) -> str:
         return self.person_ids[person.unique_id]
 
@@ -763,6 +793,7 @@ class _Extractor:
                         **self.situs(agent),
                     )
                 )
+        out += self.registered_accounts(person)
         for pension in person.pensions:
             formula = pension.benefit_multiplier is not None
             history = dict(pension.salary_history) or None

@@ -143,7 +143,9 @@ class ContributionPlan:
             raise ValueError("bucket is for 401(k) plans")
         if source == "payroll" and not is_401k and not isinstance(account, HealthSavingsAccount):
             raise ValueError("payroll contributions go to a 401(k) or an HSA; use source='bank' for other accounts")
-        if amount_annual == MAX and not (is_401k or isinstance(account, TaxAdvantagedAccount) or _is_529(account)):
+        if amount_annual == MAX and not (
+            is_401k or isinstance(account, TaxAdvantagedAccount) or _is_529(account) or _is_registered(account)
+        ):
             raise ValueError("amount_annual='max' needs an account with an annual limit")
         self.account = account
         self.amount_annual = amount_annual
@@ -287,6 +289,13 @@ def _is_529(account) -> bool:
     from .dependents.plan529 import Plan529
 
     return isinstance(account, Plan529)
+
+
+def _is_registered(account) -> bool:
+    """A country's registered kind (``RegisteredAccount``): contributions go through its room."""
+    from .account.registered import RegisteredAccount
+
+    return isinstance(account, RegisteredAccount)
 
 
 class SavingsPolicy:
@@ -598,7 +607,7 @@ class SweepRunner(LifeModelAgent):
         yearly limit) rather than at the year end."""
         from .base_classes import TaxAdvantagedAccount
 
-        return isinstance(account, TaxAdvantagedAccount) or _is_529(account)
+        return isinstance(account, TaxAdvantagedAccount) or _is_529(account) or _is_registered(account)
 
     def _sweep(self, *, year_start: bool) -> None:
         for person in self.runner._living():
@@ -691,7 +700,7 @@ def _move_from_bank(
         want = min(amount - moved, bank.balance)
         if want <= 0.005:
             break
-        if isinstance(account, TaxAdvantagedAccount) or _is_529(account):
+        if isinstance(account, TaxAdvantagedAccount) or _is_529(account) or _is_registered(account):
             accepted = account.contribute(want, from_account=bank)
             if accepted <= 0:
                 break

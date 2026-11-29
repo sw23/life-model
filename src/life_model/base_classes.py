@@ -6,9 +6,10 @@ from abc import ABC, abstractmethod
 from enum import Enum
 from typing import TYPE_CHECKING, ClassVar, Optional
 
+from .account.rules import KindedAccount
+from .countries.us.accounts import federal_retirement_age
 from .economy import annual_to_monthly
 from .ledger import FlowKind
-from .limits import federal_retirement_age
 from .markets import ASSET_CLASS_RATES, market_annual_rate, market_monthly_rate, resolve_asset_class
 from .model import LifeModelAgent, snap_money
 from .situs import assign_situs
@@ -19,7 +20,8 @@ if TYPE_CHECKING:
 
 
 class TaxTreatment(Enum):
-    """How a tax-advantaged account's contributions and withdrawals are taxed."""
+    """How a tax-advantaged account's contributions and withdrawals are taxed: the U.S. classes' convenience, each
+    value one of the U.S. treatments (``countries.us.treatment.BY_TAX_TREATMENT``; Plan 38-D1)."""
 
     PRETAX = "pretax"  # Traditional 401k/IRA: deduct on contribute, ordinary income on withdraw.
     ROTH = "roth"  # Roth 401k/IRA: no deduction; qualified withdrawals tax/penalty-free.
@@ -712,11 +714,12 @@ class Investment(FinancialAccount, ABC):
         self.rebalance()
 
 
-class TaxAdvantagedAccount(Investment, ABC):
+class TaxAdvantagedAccount(KindedAccount, Investment, ABC):
     """Base class for tax-advantaged accounts (IRAs, HSA).
 
-    Adds a year-indexed contribution limit hook, year-to-date contribution tracking (reset at the year
-    end, after the year's return is settled from it), contribution-vs-earnings basis tracking (for Roth
+    Adds a year-indexed contribution limit (its kind's ``rules.room``, an
+    :class:`~life_model.account.rules.AnnualLimit`, unless overridden), year-to-date contribution tracking (reset at
+    the year end, after the year's return is settled from it), contribution-vs-earnings basis tracking (for Roth
     withdrawal ordering and HSA/529 penalty math), a :class:`TaxTreatment`, an early-withdrawal usability
     gate, and an RMD participation flag.
     """
@@ -761,6 +764,9 @@ class TaxAdvantagedAccount(Investment, ABC):
         )
         # Contributions made this year (reset at year end).
         self.contributions_ytd = 0.0
+        #: An override of the kind's annual limit (``contribution_limit_annual``), or None.
+        self._contribution_limit_override: float | None = None
+        self._register_kind()
         # Cumulative contribution basis still in the account. Without ``basis`` (the statement's
         # contribution total) the opening balance is treated as basis rather than earnings;
         # growth accrues to earnings, not basis.
@@ -768,9 +774,12 @@ class TaxAdvantagedAccount(Investment, ABC):
             raise ValueError(f"basis {basis:,.2f} must be between 0 and the balance {balance:,.2f}")
         self.contribution_basis = float(balance) if basis is None else float(basis)
 
-    @abstractmethod
     def annual_contribution_limit(self) -> float:
-        """The contribution limit for the owner this year (year- and age-indexed)."""
+        """The contribution limit for the owner this year (year- and age-indexed): the override, else the kind's
+        limit (``rules.room.limit``)."""
+        if self._contribution_limit_override is not None:
+            return self._contribution_limit_override
+        return self.rules.room.limit(self.person, self.model.year, self)
 
     def remaining_contribution_room(self) -> float:
         """Contribution room left this year (net of any contributions to sibling accounts that
@@ -843,7 +852,7 @@ class TaxAdvantagedAccount(Investment, ABC):
         self.reset_annual_contributions()
 
 
-class RetirementAccount(Investment, ABC):
+class RetirementAccount(KindedAccount, Investment, ABC):
     """Abstract base class for retirement accounts (401k)."""
 
     STATS_OWNED = frozenset({"stat_useable_balance"})
@@ -873,6 +882,7 @@ class RetirementAccount(Investment, ABC):
             currency=currency,
         )
         self.stat_useable_balance = 0
+        self._register_kind()
 
     @property
     def is_useable(self) -> bool:

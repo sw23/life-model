@@ -269,6 +269,7 @@ class _SpecChecker:
         self.check_states()
         self.check_residence()
         self.check_situs()
+        self.check_registered_accounts()
         self.check_markets()
         self.check_births()
         self.check_people()
@@ -819,6 +820,38 @@ class _SpecChecker:
                     f"use {used}, or leave currency out. Only bank, brokerage and fixed-income accounts may hold "
                     "another currency.",
                     "currency_mismatch",
+                )
+
+    def check_registered_accounts(self) -> None:
+        """A registered account's ``kind`` must be one of its ``country``'s kinds, and its ``currency`` one the kind may
+        hold (Plan 38-D1). An unknown country is :meth:`check_situs`' ``unknown_country``."""
+        from ..account.rules import UnknownAccountKindError, kind_for
+
+        for path, item, _owner in self._situs_items():
+            if not isinstance(item, s.RegisteredAccount):
+                continue
+            try:
+                get_country(item.country)
+            except UnknownCountryError:
+                continue
+            try:
+                kind = kind_for(item.country, item.kind)
+            except UnknownAccountKindError as exc:
+                self.error(
+                    f"{path}.kind",
+                    str(exc),
+                    "use a kind of the account's country (see Countries in docs/household-spec.md), or the country "
+                    "whose kind it is.",
+                    "unknown_account_kind",
+                )
+                continue
+            allowed = kind.currencies()
+            if item.currency is not None and item.currency not in allowed:
+                self.error(
+                    f"{path}.currency",
+                    f"a {kind.code} account ({kind.country}) holds {', '.join(allowed)}, not {item.currency}.",
+                    f"use {allowed[0]}, or leave currency out.",
+                    "currency_not_allowed",
                 )
 
     def _economy_coverage(self) -> tuple[str | None, set[str], set[str]]:

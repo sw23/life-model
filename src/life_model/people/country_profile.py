@@ -33,6 +33,9 @@ class CountryProfile:
         self.person = person
         #: The country's ISO 3166-1 alpha-2 code.
         self.country = country
+        #: The person's contribution room under the country's account kinds (``account.rules.RoomState``), by the
+        #: room's limit group or the kind's code (Plan 38-D1).
+        self.rooms: dict = {}
 
     def __repr__(self) -> str:
         return f"CountryProfile({self.country!r}, person={self.person.name!r})"
