@@ -483,7 +483,9 @@ def convert_to_roth(
         if taxable > 0:
             from .tax.income import IncomeType
 
-            person.income.add(IncomeType.PRETAX_DISTRIBUTION, taxable, source="roth_conversion")
+            person.income.add(
+                IncomeType.PRETAX_DISTRIBUTION, taxable, source="roth_conversion", currency=person.currency
+            )
         target.receive_conversion(converted, taxable)
     person.roth_conversions_ytd = getattr(person, "roth_conversions_ytd", 0.0) + converted
     model.event_log.add(Event(f"{person.name} converted {model.format_money(converted)} to Roth"))

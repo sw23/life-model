@@ -5,9 +5,11 @@
 from enum import Enum
 from typing import ClassVar, cast
 
+from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..model import Event, EventKind, LifeModel, LifeModelAgent, compound_interest
 from ..people.person import Person
+from ..situs import assign_situs
 from ..tax.income import IncomeType
 
 
@@ -61,6 +63,8 @@ class LifeInsurance(LifeModelAgent):
         cash_value: float = 0.0,
         loan_balance: float = 0.0,
         premiums_paid: float | None = None,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         """Models life insurance policy for a person
 
@@ -99,6 +103,7 @@ class LifeInsurance(LifeModelAgent):
         person, monthly_premium = owner, premium_monthly
         cash_value_growth_rate, loan_interest_rate = cash_value_growth_pct, loan_interest_pct
         super().__init__(cast(LifeModel, person.model))
+        assign_situs(self, person, jurisdiction=jurisdiction, currency=currency)
         self.model: LifeModel = cast("LifeModel", self.model)  # Type override for better intellisense
         life_config = self.model.config.insurance.life
         if cash_value_growth_rate is None:
@@ -359,7 +364,7 @@ class LifeInsurance(LifeModelAgent):
                 # Gains over the premiums paid (basis) are taxable ordinary income.
                 taxable_gain = max(0.0, surrender_value - self.total_premiums_paid)
                 if taxable_gain > 0:
-                    self.person.income.add(IncomeType.ORDINARY, taxable_gain, source="life_insurance")
+                    self.person.income.add(IncomeType.ORDINARY, taxable_gain, source="life_insurance", origin=self)
                 self.model.event_log.add(
                     Event(
                         f"{self.person.name} surrendered life insurance policy for "
@@ -510,7 +515,7 @@ class LifeInsurance(LifeModelAgent):
             if self.outstanding_loan_balance > self.cash_value:
                 taxable_gain = max(0.0, self.outstanding_loan_balance - self.total_premiums_paid)
                 if taxable_gain > 0:
-                    self.person.income.add(IncomeType.ORDINARY, taxable_gain, source="life_insurance")
+                    self.person.income.add(IncomeType.ORDINARY, taxable_gain, source="life_insurance", origin=self)
                 self.model.event_log.add(
                     Event(
                         EventKind.POLICY_LAPSED,

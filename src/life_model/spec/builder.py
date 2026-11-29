@@ -396,6 +396,17 @@ def _citizenships(entries: "list[str | s.Citizenship] | None") -> "list[Citizens
     ]
 
 
+def _situs(item: Any) -> dict[str, Any]:
+    """The ``jurisdiction=`` / ``currency=`` keywords for an item's optional ``country`` / ``currency`` (Plan 36.6):
+    only those set, so an item without them constructs exactly as before."""
+    out: dict[str, Any] = {}
+    if getattr(item, "country", None) is not None:
+        out["jurisdiction"] = item.country
+    if getattr(item, "currency", None) is not None:
+        out["currency"] = item.currency
+    return out
+
+
 def _growth(value: float | str) -> float | None:
     """Spec growth (percent or "economy") to the core convention (None follows the economy)."""
     return None if value == "economy" else float(value)
@@ -566,6 +577,7 @@ class _Builder:
             payroll=payroll,
             start_year=job.start_year,
             end_year=job.end_year,
+            **_situs(job),
         )
 
     def build_self_employment(self, person, se: s.SelfEmployment):
@@ -675,6 +687,7 @@ class _Builder:
                 reserve=account.reserve,
                 joint_owner=joint_owner,
                 joint_primary=account.primary and joint_owner is not None,
+                **_situs(account),
             )
         if kind == "fixed_income":
             from ..account.fixed_income import FixedIncomeHolding
@@ -693,6 +706,7 @@ class _Builder:
                 name=account.name,
                 accrued_interest=account.accrued_interest,
                 cost_basis=account.cost_basis,
+                **_situs(account),
             )
         if kind == "cash_reserve":
             from ..account.cash_reserve import CashReserve
@@ -704,6 +718,7 @@ class _Builder:
                 schedule=self.event_schedule(),
                 release_on=account.release_on,
                 interest_pct=account.interest_pct,
+                **_situs(account),
             )
         if kind == "401k":
             from ..account.job401k import Job401kAccount
@@ -729,6 +744,7 @@ class _Builder:
                 bonus_is_plan_pay=account.bonus_is_plan_pay,
                 match_vesting_years=account.match_vesting_years,
                 **invest,
+                **_situs(account),
             )
         if kind == "brokerage":
             from ..account.brokerage import BrokerageAccount, Lot
@@ -759,6 +775,7 @@ class _Builder:
                 reinvest_dividends=account.reinvest_dividends,
                 joint_owner=joint_owner,
                 **invest,
+                **_situs(account),
             )
         if kind == "traditional_ira":
             from ..account.traditional_IRA import TraditionalIRA
@@ -770,6 +787,7 @@ class _Builder:
                 contribution_limit_annual=account.contribution_limit_annual,
                 nondeductible_basis=account.nondeductible_basis or 0.0,
                 **invest,
+                **_situs(account),
             )
         if kind == "roth_ira":
             from ..account.roth_IRA import RothIRA
@@ -782,6 +800,7 @@ class _Builder:
                 contribution_basis=account.contribution_basis,
                 conversion_basis=account.conversion_basis or 0.0,
                 **invest,
+                **_situs(account),
             )
         if kind == "hsa":
             from ..account.hsa import HealthSavingsAccount, HSAType
@@ -795,6 +814,7 @@ class _Builder:
                 growth_pct=_growth(account.growth_pct),
                 basis=account.basis,
                 **invest,
+                **_situs(account),
             )
         if kind == "529":
             from ..dependents.plan529 import Plan529
@@ -810,12 +830,17 @@ class _Builder:
                 lifetime_contribution_limit=account.lifetime_contribution_limit,
                 basis=account.basis,
                 **invest,
+                **_situs(account),
             )
         if kind == "inherited_pretax":
             from ..account.inherited import InheritedPretaxAccount
 
             return InheritedPretaxAccount(
-                beneficiary=person, balance=account.balance, decedent_name=account.decedent_name, years=account.years
+                beneficiary=person,
+                balance=account.balance,
+                decedent_name=account.decedent_name,
+                years=account.years,
+                **_situs(account),
             )
         if kind == "pension":
             from ..account.pension import Pension
@@ -844,6 +869,7 @@ class _Builder:
                 rollover_account=self.built.items[account.rollover_account]
                 if account.rollover_account is not None
                 else None,
+                **_situs(account),
             )
             pension.accrues_service = account.accrues_service
             return pension
@@ -869,6 +895,7 @@ class _Builder:
                 qualified=account.qualified,
                 in_payout=account.in_payout,
                 cola_pct=account.cola_pct,
+                **_situs(account),
             )
         if kind == "daf":
             from ..charity.daf import DonorAdvisedFund
@@ -880,6 +907,7 @@ class _Builder:
                 growth_rate=account.growth_pct,
                 management_fee=account.management_fee_pct,
                 distribution_rate=account.distribution_pct,
+                **_situs(account),
             )
         if kind == "trust":
             from ..estate.trust import Trust, TrustType
@@ -892,6 +920,7 @@ class _Builder:
                 balance=account.balance,
                 growth_rate=_growth(account.growth_pct),
                 asset_class=account.asset_class,
+                **_situs(account),
             )
         raise NotImplementedError(f"account kind {kind!r} is not supported by the builder")
 
@@ -924,7 +953,9 @@ class _Builder:
         if debt.kind == "car":
             from ..debt.car_loan import CarLoan
 
-            return self._remember_loan(CarLoan(owner=person, name=debt.name, **self._loan_terms(debt)), debt)
+            return self._remember_loan(
+                CarLoan(owner=person, name=debt.name, **self._loan_terms(debt), **_situs(debt)), debt
+            )
         if debt.kind == "student":
             from ..debt.student_loan import StudentLoan, StudentLoanRepaymentPlan, StudentLoanType
 
@@ -937,6 +968,7 @@ class _Builder:
                 deferment_until=debt.deferment_until,
                 qualifying_payments=debt.qualifying_payments,
                 **self._loan_terms(debt),
+                **_situs(debt),
             )
             return self._remember_loan(loan, debt)
         if debt.kind == "credit_card":
@@ -953,6 +985,7 @@ class _Builder:
                 payment_strategy=PaymentStrategy(debt.payment_strategy),
                 payment_monthly=debt.payment_monthly,
                 spending_charge_pct=debt.spending_charged_pct,
+                **_situs(debt),
             )
         if debt.kind == "heloc":
             from ..debt.credit_card import PaymentStrategy
@@ -1045,6 +1078,7 @@ class _Builder:
             pmi_monthly=home.pmi_monthly,
             closing_cost_percent=home.closing_cost_pct,
             cash_only=cash_only,
+            **_situs(home),
         )
 
     def build_rental(self, person, rental: s.Rental):
@@ -1055,6 +1089,7 @@ class _Builder:
             name=rental.name,
             rent_monthly=rental.rent_monthly,
             rent_growth_pct=_growth(rental.rent_growth_pct),
+            **_situs(rental),
         )
 
     def build_housing(self, person, item: Any):
@@ -1088,6 +1123,7 @@ class _Builder:
                 cash_value=policy.cash_value or 0.0,
                 loan_balance=policy.loan_balance or 0.0,
                 premiums_paid=policy.premiums_paid,
+                **_situs(policy),
             )
         from ..insurance.general_insurance import Insurance, InsuranceType
 
@@ -1114,6 +1150,7 @@ class _Builder:
             benefit_growth_pct=policy.benefit_growth_pct,
             lifetime_benefit_max=policy.lifetime_benefit_max,
             waive_premium_in_claim=policy.waive_premium_in_claim,
+            **_situs(policy),
         )
 
     # --- SS, healthcare, giving ---

@@ -7,9 +7,11 @@ import math
 from enum import Enum
 from typing import cast
 
+from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..model import Event, LifeModel, LifeModelAgent, month_index, snap_money
 from ..people.person import Person
+from ..situs import assign_situs
 from ..tax.income import IncomeType
 
 
@@ -75,6 +77,8 @@ class Insurance(LifeModelAgent):
         benefit_growth_pct: float = 0.0,
         lifetime_benefit_max: float | None = None,
         waive_premium_in_claim: bool = True,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         """Models insurance coverage for a person
 
@@ -116,6 +120,7 @@ class Insurance(LifeModelAgent):
         """
         person, annual_premium, premium_increase_rate = owner, premium_annual, premium_increase_pct
         super().__init__(cast(LifeModel, person.model))
+        assign_situs(self, person, jurisdiction=jurisdiction, currency=currency)
         self.model: LifeModel = cast("LifeModel", self.model)
         general_config = self.model.config.insurance.general
         if premium_increase_rate is None:
@@ -257,7 +262,7 @@ class Insurance(LifeModelAgent):
         if month_index(self.model.year, self.model.month) < start or self.person.age_years_fractional >= end_age:
             return
         if self.benefits_taxable:
-            self.person.income.add(IncomeType.ORDINARY, benefit, source="disability_benefits")
+            self.person.income.add(IncomeType.ORDINARY, benefit, source="disability_benefits", origin=self)
         self.person.receive_cash(
             benefit, source=f"{self.company} (disability insurance)", kind=FlowKind.BENEFIT, cause="disability benefit"
         )

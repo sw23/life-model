@@ -496,7 +496,7 @@ def build_tax_return(unit: "TaxUnit", taxes: "TaxesDue", payments: "dict | None"
     """
     members = unit.members
     year = members[0].model.year
-    entries = [entry for member in members for entry in member.income.entries]
+    entries = [entry for member in members for entry in member.income.usd_entries()]
 
     def total(*types: IncomeType, exclude_sources=frozenset()) -> float:
         return sum(e.amount for e in entries if e.income_type in types and e.source not in exclude_sources)

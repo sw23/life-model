@@ -6,6 +6,7 @@ import html
 from typing import TYPE_CHECKING, ClassVar
 
 from ..base_classes import Benefit
+from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..model import snap_money
 from ..people.person import Person
@@ -71,6 +72,8 @@ class Pension(Benefit):
         lump_sum_amount: float | None = None,
         lump_sum_rate_pct: float | None = None,
         rollover_account=None,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         """Models a pension plan for a person
 
@@ -119,7 +122,7 @@ class Pension(Benefit):
         """
         person, benefit_amount, cola_percent, survivor_percent = owner, benefit_annual, cola_pct, survivor_pct
         benefit_multiplier, final_salary = benefit_multiplier_pct, final_salary_annual
-        super().__init__(person, company)
+        super().__init__(person, company, jurisdiction=jurisdiction, currency=currency)
         if benefit_multiplier is not None and final_salary is None and salary_history:
             final_salary = self._final_average(salary_history, final_average_years)
         if (benefit_multiplier is None) != (final_salary is None):
@@ -323,7 +326,7 @@ class Pension(Benefit):
             )
         else:
             taxable = max(0.0, amount - self.remaining_basis)
-            self.person.income.add(IncomeType.PENSION, taxable, source="pension")
+            self.person.income.add(IncomeType.PENSION, taxable, source="pension", origin=self)
             self.person.receive_cash(amount, source=f"{self.company} pension", kind=FlowKind.BENEFIT, cause=cause)
             # The 10% additional tax applies before 59.5 unless separated from service in or after the year
             # the participant turns 55 (IRC §72(t)(2)(A)(v)); the engine assumes that exception applies.
@@ -352,7 +355,7 @@ class Pension(Benefit):
             excluded = min(self.monthly_exclusion, self.remaining_basis, benefit)
             self.remaining_basis -= excluded
             self.stat_pension_income = snap_money(self.stat_pension_income + benefit)
-            self.person.income.add(IncomeType.PENSION, benefit - excluded, source="pension")
+            self.person.income.add(IncomeType.PENSION, benefit - excluded, source="pension", origin=self)
             self.person.receive_cash(benefit, source=f"{self.company} pension", kind=FlowKind.BENEFIT)
 
     def on_year_end(self):

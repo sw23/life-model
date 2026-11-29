@@ -10,6 +10,7 @@ from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 from math import isfinite
 from typing import TYPE_CHECKING, Literal
 
+from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..model import snap_money
 from .heloc import HomeEquityLine
@@ -54,6 +55,8 @@ class DatedBridgeLine(HomeEquityLine):
         accrued_through: date | None = None,
         interest_mode: BridgeInterestMode = "simple",
         capitalized_interest: float | Decimal = _ZERO,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         if home.person is not owner or home.sold:
             raise ValueError("A bridge line must be secured by the borrower's active home")
@@ -95,6 +98,8 @@ class DatedBridgeLine(HomeEquityLine):
             rate_pct=rate_pct,
             balance=float(principal + capitalized + _cents(interest)),
             name=name or f"Bridge on {home.name}",
+            jurisdiction=jurisdiction,
+            currency=currency,
         )
         self.drawn_principal = principal
         self.capitalized_interest = capitalized

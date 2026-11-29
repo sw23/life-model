@@ -268,6 +268,7 @@ class _SpecChecker:
         self.check_countries()
         self.check_states()
         self.check_residence()
+        self.check_situs()
         self.check_births()
         self.check_people()
         self.check_marriages()
@@ -769,6 +770,55 @@ class _SpecChecker:
             )
             return None
         return country or US
+
+    def _situs_items(self):
+        """``(path, item, owner's first-residence country)`` for every item that takes ``country`` / ``currency``."""
+        owners = {p.id: p.country or US for p in self.spec.people}
+        for i, p in enumerate(self.spec.people):
+            for collection in ("jobs", "accounts", "debts", "housing", "insurance"):
+                for k, item in enumerate(getattr(p, collection)):
+                    if type(item).__name__ in s.SITUS_MODELS:
+                        yield f"people[{i}].{collection}[{k}]", item, owners[p.id]
+        for i, event in enumerate(self.spec.events):
+            for name in ("account", "home"):
+                item = getattr(event, name, None)
+                if item is not None and type(item).__name__ in s.SITUS_MODELS:
+                    yield f"events[{i}].{name}", item, owners.get(getattr(event, "person", None), US)
+
+    def check_situs(self) -> None:
+        """An item's ``country`` must be a simulated country, its ``currency`` a known one, and a kind not marked
+        ``foreign_currency_ok`` must use its country's currency (Plan 36.6). An item without ``country`` is checked
+        against its owner's first residence country (one added later by an event follows the residence then)."""
+        for path, item, owner_country in self._situs_items():
+            country = owner_country
+            if item.country is not None:
+                country = self.check_place(item.country, {}, path)
+                if country is None:
+                    continue
+            if item.currency is None:
+                continue
+            try:
+                get_currency(item.currency)
+            except UnknownCurrencyError as exc:
+                self.error(
+                    f"{path}.currency",
+                    str(exc),
+                    f"use one of {[c.code for c in known_currencies()]} (ISO 4217), or leave it out for the "
+                    "country's currency.",
+                    "unknown_currency",
+                )
+                continue
+            used = get_country(country).currency.code
+            if item.currency != used and not getattr(type(item), "FOREIGN_CURRENCY_OK", False):
+                self.error(
+                    f"{path}.currency",
+                    f"{item.currency} is not the currency of {get_country(country).name} ({country}), which uses "
+                    f"{used}; a {item.kind if hasattr(item, 'kind') else type(item).__name__} must be held in its "
+                    "country's currency.",
+                    f"use {used}, or leave currency out. Only bank, brokerage and fixed-income accounts may hold "
+                    "another currency.",
+                    "currency_mismatch",
+                )
 
     def check_residence(self) -> None:
         countries: set[str] = set()

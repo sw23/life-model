@@ -8,6 +8,7 @@
 import html
 from typing import TYPE_CHECKING
 
+from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from .credit_card import PaymentStrategy, RevolvingDebt
 
@@ -46,6 +47,8 @@ class HomeEquityLine(RevolvingDebt):
         payment_monthly: float = 0.0,
         minimum_payment_pct: float | None = None,
         name: str | None = None,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         """Home equity line of credit (every argument after the owner is keyword-only).
 
@@ -73,6 +76,9 @@ class HomeEquityLine(RevolvingDebt):
             minimum_payment_pct=minimum_payment_pct,
             payment_strategy=payment_strategy,
             payment_monthly=payment_monthly,
+            # A line secured by a home sits where the home does, in its currency.
+            jurisdiction=home.jurisdiction if jurisdiction is None else jurisdiction,
+            currency=home.currency if currency is None else currency,
         )
         self.home = home
         self.improvement_balance = float(improvement_balance)

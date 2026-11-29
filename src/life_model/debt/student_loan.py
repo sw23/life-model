@@ -6,6 +6,7 @@ import html
 from enum import Enum
 
 from ..base_classes import Loan
+from ..jurisdiction import Jurisdiction
 from ..model import Event
 from ..people.person import Person
 from ..tax.income import IncomeType
@@ -54,6 +55,8 @@ class StudentLoan(Loan):
         schedule: str = "contract",
         deferment_until: int | None = None,
         qualifying_payments: int = 0,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         """Models a student loan for a person
 
@@ -97,6 +100,8 @@ class StudentLoan(Loan):
             remaining_months=remaining_months,
             extra_principal_monthly=extra_principal_monthly,
             schedule=schedule,
+            jurisdiction=jurisdiction,
+            currency=currency,
         )
         self.loan_type = loan_type
         self.school_name = school_name
@@ -196,7 +201,9 @@ class StudentLoan(Loan):
             self.forgiven_amount = self.principal
             self.principal = 0.0
             if cfg.forgiveness_taxable:
-                self.person.income.add(IncomeType.ORDINARY, self.forgiven_amount, source="debt_forgiveness")
+                self.person.income.add(
+                    IncomeType.ORDINARY, self.forgiven_amount, source="debt_forgiveness", origin=self
+                )
             self.model.event_log.add(
                 Event(
                     f"{self.person.name}'s student loan forgiven: "

@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from ..base_classes import Investment
+from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..people.person import Person
 from ..tax.income import IncomeType
@@ -99,6 +100,8 @@ class BrokerageAccount(Investment):
         allocation: "dict[str, float] | None" = None,
         expense_ratio_pct: float = 0.0,
         joint_owner: Person | None = None,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         """Models a brokerage/investment account
 
@@ -132,6 +135,8 @@ class BrokerageAccount(Investment):
             growth_pct,
             allocation=allocation,
             expense_ratio_pct=expense_ratio_pct,
+            jurisdiction=jurisdiction,
+            currency=currency,
         )
         self.company = company
         self._dividend_yield_override = dividend_yield_pct

@@ -738,7 +738,8 @@ class SocialSecurity(LifeModelAgent):
                 benefit -= withheld
             if benefit <= 0:
                 return
-            self.person.income.add_social_security(benefit)
+            # A U.S. program: benefits are in dollars and U.S.-source.
+            self.person.income.add_social_security(benefit, currency="USD", source_country="US")
             self.person.receive_cash(benefit, source="Social Security", kind=FlowKind.BENEFIT)
             self.person.stat_ss_income = snap_money(self.person.stat_ss_income + benefit)
 

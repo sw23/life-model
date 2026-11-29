@@ -5,9 +5,11 @@
 import html
 from enum import Enum
 
+from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..model import LifeModelAgent
 from ..people.person import Person
+from ..situs import assign_situs
 
 
 class CreditCardType(Enum):
@@ -55,6 +57,8 @@ class RevolvingDebt(LifeModelAgent):
         payment_strategy: "PaymentStrategy" = PaymentStrategy.MINIMUM,
         payment_monthly: float = 0.0,
         spending_charge_pct: float = 0.0,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         """Revolving debt.
 
@@ -78,6 +82,7 @@ class RevolvingDebt(LifeModelAgent):
         person = owner
         yearly_interest_rate, minimum_payment_percent, fixed_payment = rate_pct, minimum_payment_pct, payment_monthly
         super().__init__(person.model)
+        assign_situs(self, person, jurisdiction=jurisdiction, currency=currency)
         if not 0 <= spending_charge_pct <= 100:
             raise ValueError("spending_charge_pct must be between 0 and 100")
         config = person.model.config.debt.credit_card
@@ -271,6 +276,8 @@ class CreditCard(RevolvingDebt):
         payment_strategy: "PaymentStrategy" = PaymentStrategy.MINIMUM,
         payment_monthly: float = 0.0,
         spending_charge_pct: float = 0.0,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         """Models a credit card for a person.
 
@@ -299,6 +306,8 @@ class CreditCard(RevolvingDebt):
             payment_strategy=payment_strategy,
             payment_monthly=payment_monthly,
             spending_charge_pct=spending_charge_pct,
+            jurisdiction=jurisdiction,
+            currency=currency,
         )
         card_name = name
         self.card_name = card_name

@@ -8,6 +8,7 @@ from typing import ClassVar
 
 from ..base_classes import FinancialAccount
 from ..economy import annual_to_monthly
+from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..model import compound_interest
 from ..people.person import Person
@@ -49,6 +50,8 @@ class BankAccount(FinancialAccount):
         reserve: bool = False,
         joint_owner: Person | None = None,
         joint_primary: bool = False,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         """Class modeling bank accounts
 
@@ -74,7 +77,7 @@ class BankAccount(FinancialAccount):
         Every argument after ``owner`` is keyword-only.
         """
         interest_rate = interest_pct
-        super().__init__(owner, balance)
+        super().__init__(owner, balance, jurisdiction=jurisdiction, currency=currency)
         self.company = company
         self.type = type
         #: Whether this is an emergency reserve (drawn last by the waterfall, never receives income).

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar, Optional
 
 from ..account.job401k import Job401kAccount
+from ..countries import get_country
 from ..jurisdiction import Citizenship, Jurisdiction
 from ..ledger import FlowKind, cash_label, debt_label
 from ..limits import federal_retirement_age
@@ -15,6 +16,7 @@ from ..model import Event, EventKind, LifeModel, LifeModelAgent, snap_money
 from ..services.debt_service import DebtService
 from ..services.payment_service import PaymentService
 from ..services.tax_calculation_service import TaxCalculationService
+from ..situs import assign_situs
 from ..tax.deductions import deductible_charity, salt_cap, senior_deduction
 from ..tax.federal import FilingStatus, get_federal_standard_deduction
 from ..tax.income import IncomeLedger, IncomeType
@@ -243,6 +245,12 @@ class Person(LifeModelAgent):
             self.connect_country(place.country)
         for citizenship in held:
             self.connect_country(citizenship.country)
+        #: The currency of the person's own pseudo-accounts (cash outside a bank, unpaid-bills debt, a return's
+        #: balance due or refund): the currency of the residence at construction, fixed after (Plan 36-D4).
+        self.currency: str = get_country(self.residence.country).currency.code
+        self.model.register_currency(self.currency)
+        if spending.person is self and spending.currency is None:
+            assign_situs(spending, self, **spending._situs_request)
         #: The year this person's spouse died (qualifying surviving spouse for two years after, IRC §2(a)).
         self.spouse_death_year: int | None = widowed_year
         #: Federal estimated tax payments policy.
@@ -278,7 +286,7 @@ class Person(LifeModelAgent):
         self._deferred_debt: tuple[int, float] | None = None
         # Per-person income ledger: separates FICA wages from ordinary taxable income so that
         # payroll tax and income tax each see the correct base (see tax/income.py).
-        self.income = IncomeLedger(clock=self._income_month)
+        self.income = IncomeLedger(clock=self._income_month, year_clock=self._income_year, fx=self._income_fx)
         self.spouse = None
         # Per-year record of this member's share of the tax unit's AGI, stamped during
         # ``TaxUnit.settle_year``. Medicare/IRMAA reads this with a two-year lookback.
@@ -602,6 +610,14 @@ class Person(LifeModelAgent):
     def _income_month(self) -> int:
         """The month income booked now belongs to (stamped on income entries for part-year returns)."""
         return self.model.month
+
+    def _income_year(self) -> int:
+        """The year income booked now belongs to (stamped on income entries in another currency)."""
+        return self.model.year
+
+    def _income_fx(self):
+        """The model's exchange rates, for income entries in another currency (Plan 36.6)."""
+        return self.model.fx
 
     @property
     def qualifying_relatives(self):
@@ -1209,7 +1225,7 @@ class Person(LifeModelAgent):
             "pre-tax 401k withdrawal",
         )
         # Pre-tax 401k distributions are ordinary income but are NOT FICA wages.
-        self.income.add(IncomeType.PRETAX_DISTRIBUTION, withdrawn, source="401k")
+        self.income.add(IncomeType.PRETAX_DISTRIBUTION, withdrawn, source="401k", currency=self.currency)
         self._charge_early_withdrawal_penalty(withdrawn)
         return withdrawn
 
@@ -2230,7 +2246,7 @@ class Person(LifeModelAgent):
         cause = f"estate of {self.name}"
         mode = self.model.config.estate.inherited_pretax_mode
         if mode == "lump_sum":
-            beneficiary.income.add(IncomeType.PRETAX_DISTRIBUTION, amount, source="inherited")
+            beneficiary.income.add(IncomeType.PRETAX_DISTRIBUTION, amount, source="inherited", currency=self.currency)
             destination = beneficiary.cash_destination
             beneficiary.receive_cash(amount, source=f"inherited retirement from {self.name}", post=False)
         else:  # "ten_year"
@@ -2485,6 +2501,8 @@ class Spending(LifeModelAgent):
         *,
         categories: "dict[str, SpendingLine] | None" = None,
         schedule: "list[tuple[float, float]] | None" = None,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         """Spending
 
@@ -2500,8 +2518,15 @@ class Spending(LifeModelAgent):
                 age, every line (base and categories) becomes ``percent`` of what it was (e.g. a
                 retirement spending smile ``[(75, 80), (85, 87.5)]``). Ages already reached when the
                 person is created count as applied (the entered amounts are today's).
+            jurisdiction, currency (optional): Where the spending happens and its currency, for the spending
+                and all its lines (keyword-only). Unset, both follow the person's residence when the person
+                is created (Plan 36-D4); fixed after.
         """
         super().__init__(model)
+        #: Set when the person is known (``Person`` calls :func:`~life_model.situs.assign_situs`).
+        self.jurisdiction: Jurisdiction | None = None
+        self.currency: str | None = None
+        self._situs_request = {"jurisdiction": jurisdiction, "currency": currency}
         self.base = base_annual
         self._yearly_increase_override = growth_pct
         self.categories: dict[str, SpendingLine] = dict(categories or {})

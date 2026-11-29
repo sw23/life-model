@@ -273,7 +273,7 @@ class LongTermCare(LifeModelAgent):
         """The person's income this month counted toward the patient's share."""
         month = self.model.month
         total = 0.0
-        for entry in person.income.entries:
+        for entry in person.income.usd_entries():
             if entry.month != month:
                 continue
             if entry.income_type == IncomeType.SS_BENEFIT:

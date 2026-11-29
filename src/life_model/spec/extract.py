@@ -127,6 +127,21 @@ class _Extractor:
             for c in held
         ]
 
+    def situs(self, agent) -> dict[str, Any]:
+        """An item's ``country`` / ``currency`` (Plan 36.6), written only when they differ from what the builder
+        defaults to: the owner's first-residence country and that country's currency."""
+        owner = getattr(agent, "person", None) or getattr(agent, "owner", None) or getattr(agent, "grantor", None)
+        place, currency = getattr(agent, "jurisdiction", None), getattr(agent, "currency", None)
+        if owner is None or place is None:
+            return {}
+        country = owner.residence_at(*self._first_period()).country
+        out: dict[str, Any] = {}
+        if place.country != country:
+            out["country"] = place.country
+        if currency != get_country(place.country).currency.code:
+            out["currency"] = currency
+        return out
+
     def pid(self, person) -> str:
         return self.person_ids[person.unique_id]
 
@@ -484,6 +499,7 @@ class _Extractor:
                     end_year=_job_month(job.end, first=False) if job.end is not None else None,
                     stock_plan=self.stock_plan(job.stock_plan) if job.stock_plan is not None else None,
                     payroll=payroll,
+                    **self.situs(job),
                 )
             )
         return _sorted(jobs), ids
@@ -579,6 +595,7 @@ class _Extractor:
                     else (index == 0 and len(banks) > 1),
                     reserve=bank.reserve,
                     joint=getattr(bank, "joint_owner", None) is not None,
+                    **self.situs(bank),
                 )
             )
         for account in self.model.agents_by_type.get(CashReserve, ()):
@@ -591,6 +608,7 @@ class _Extractor:
                         balance=account.balance,
                         release_on=account.release_on,
                         interest_pct=account.interest_pct,
+                        **self.situs(account),
                     )
                 )
         for holding in person.fixed_income_holdings:
@@ -617,6 +635,7 @@ class _Extractor:
                     reserve=holding.reserve,
                     accrued_interest=holding.accrued_interest,
                     cost_basis=None if abs(holding.cost_basis - holding.balance) < 0.005 else holding.cost_basis,
+                    **self.situs(holding),
                 )
             )
         for account in person.all_retirement_accounts:
@@ -645,6 +664,7 @@ class _Extractor:
                     in_plan_roth_conversion=account.in_plan_roth_conversion,
                     roth_basis=account.roth_basis,
                     **_invest(account),
+                    **self.situs(account),
                 )
             )
         for account in person.brokerage_accounts:
@@ -680,6 +700,7 @@ class _Extractor:
                     reinvest_dividends=account.reinvest_dividends,
                     joint=getattr(account, "joint_owner", None) is not None,
                     **_invest(account),
+                    **self.situs(account),
                 )
             )
         for account in person.traditional_iras:
@@ -692,6 +713,7 @@ class _Extractor:
                     contribution_limit_annual=account._contribution_limit_override,
                     nondeductible_basis=account.nondeductible_basis or None,
                     **_invest(account),
+                    **self.situs(account),
                 )
             )
         for account in person.roth_iras:
@@ -707,6 +729,7 @@ class _Extractor:
                     else account.contribution_basis,
                     conversion_basis=account.conversion_basis or None,
                     **_invest(account),
+                    **self.situs(account),
                 )
             )
         for account in person.hsas:
@@ -725,6 +748,7 @@ class _Extractor:
                     if abs(account.contribution_basis - account.balance) < 0.005
                     else account.contribution_basis,
                     **_invest(account),
+                    **self.situs(account),
                 )
             )
         for agent in self.model.agents:
@@ -736,6 +760,7 @@ class _Extractor:
                         balance=agent.balance,
                         decedent_name=agent.decedent_name,
                         years=agent.years_remaining,
+                        **self.situs(agent),
                     )
                 )
         for pension in person.pensions:
@@ -774,6 +799,7 @@ class _Extractor:
                     rollover_account=None
                     if rollover is None
                     else (getattr(rollover, "spec_id", None) or self.item_ids.get(id(rollover))),
+                    **self.situs(pension),
                 )
             )
         annuity_cfg = cfg.insurance.annuity
@@ -811,6 +837,7 @@ class _Extractor:
                     qualified=annuity.qualified,
                     in_payout=annuity.insurer_funded,
                     cola_pct=annuity.cola_percent,
+                    **self.situs(annuity),
                 )
             )
         for daf in person.donor_advised_funds:
@@ -823,6 +850,7 @@ class _Extractor:
                     growth_pct=daf.growth_rate,
                     management_fee_pct=daf.management_fee,
                     distribution_pct=daf.distribution_rate,
+                    **self.situs(daf),
                 )
             )
         for trust in person.trusts:
@@ -836,6 +864,7 @@ class _Extractor:
                     balance=trust.balance,
                     growth_pct=_growth(trust._growth_rate_override),
                     asset_class=trust.asset_class,
+                    **self.situs(trust),
                 )
             )
         plan_cfg = cfg.accounts.plan_529
@@ -859,6 +888,7 @@ class _Extractor:
                     ),
                     basis=None if abs(plan.total_contributions - plan.balance) < 0.005 else plan.total_contributions,
                     **_invest(plan),
+                    **self.situs(plan),
                 )
             )
         return out
@@ -909,7 +939,11 @@ class _Extractor:
 
         out: list = []
         for loan in person.car_loans:
-            out.append(s.CarLoan(kind="car", id=self.item_id(loan), name=loan.name, **self.loan_terms(loan)))
+            out.append(
+                s.CarLoan(
+                    kind="car", id=self.item_id(loan), name=loan.name, **self.loan_terms(loan), **self.situs(loan)
+                )
+            )
         for loan in person.student_loans:
             out.append(
                 s.StudentLoan(
@@ -924,6 +958,7 @@ class _Extractor:
                     else None,
                     qualifying_payments=loan.qualifying_payments,
                     **self.loan_terms(loan),
+                    **self.situs(loan),
                 )
             )
         debt_cfg = self.config.debt.credit_card
@@ -943,6 +978,7 @@ class _Extractor:
                     payment_strategy=card.payment_strategy.value,
                     payment_monthly=card.fixed_payment,
                     spending_charged_pct=card.spending_charge_pct,
+                    **self.situs(card),
                 )
             )
         for line in person.home_equity_lines:
@@ -1053,6 +1089,7 @@ class _Extractor:
                     pmi=home.pmi,
                     pmi_monthly=home.pmi_monthly,
                     closing_cost_pct=home.closing_cost_percent,
+                    **self.situs(home),
                 )
             )
         for apartment in person.apartments:
@@ -1063,6 +1100,7 @@ class _Extractor:
                     name=apartment.name,
                     rent_monthly=apartment.monthly_rent,
                     rent_growth_pct=_growth(apartment._yearly_increase_override),
+                    **self.situs(apartment),
                 )
             )
         return out
@@ -1101,6 +1139,7 @@ class _Extractor:
                     cash_value=policy.cash_value or None,
                     loan_balance=policy.outstanding_loan_balance or None,
                     premiums_paid=_none_if(policy.total_premiums_paid, policy.cash_value),
+                    **self.situs(policy),
                 )
             )
         general_cfg = self.config.insurance.general
@@ -1136,6 +1175,7 @@ class _Extractor:
                     )
                     if getattr(policy, "marketplace", None) is not None
                     else None,
+                    **self.situs(policy),
                 )
             )
         return out

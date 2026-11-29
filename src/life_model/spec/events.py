@@ -368,7 +368,7 @@ def _change_job(builder: "_Builder", person, event: s.ChangeJobEvent) -> None:
             job.retire(message=f"{person.name} left {job.company}")
             if event.severance > 0:
                 # Severance is wages: income tax and FICA.
-                person.income.add_wages(ordinary_amount=event.severance, fica_wages=event.severance)
+                person.income.add_wages(ordinary_amount=event.severance, fica_wages=event.severance, origin=job)
                 person.receive_cash(event.severance, source="severance")
     if event.new_job is not None:
         agent = builder.build_job(person, event.new_job)

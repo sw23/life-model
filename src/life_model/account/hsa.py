@@ -5,6 +5,7 @@
 from enum import Enum
 
 from ..base_classes import TaxAdvantagedAccount, TaxTreatment
+from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..people.person import Person
 
@@ -34,6 +35,8 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
         basis: float | None = None,
         allocation: "dict[str, float] | None" = None,
         expense_ratio_pct: float = 0.0,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         """Models a Health Savings Account (HSA).
 
@@ -71,6 +74,8 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
             basis=basis,
             allocation=allocation,
             expense_ratio_pct=expense_ratio_pct,
+            jurisdiction=jurisdiction,
+            currency=currency,
         )
         self.hsa_type = hsa_type
         self._contribution_limit_override = contribution_limit
@@ -119,7 +124,7 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
         withdrawn = self.withdraw(amount)
         if withdrawn > 0:
             hsa_config = self.model.config.accounts.hsa
-            self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, withdrawn, source="hsa")
+            self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, withdrawn, source="hsa", origin=self)
             if self.person.age_years_fractional < hsa_config.non_medical_penalty_age:
                 self.person.income.add_penalty(
                     withdrawn * hsa_config.non_medical_penalty_rate / 100, source="hsa_non_medical"

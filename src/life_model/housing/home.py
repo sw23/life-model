@@ -13,9 +13,11 @@ from typing import TYPE_CHECKING, ClassVar, Literal
 
 from ..base_classes import Loan
 from ..debt.terms import MortgageRateCompounding, mortgage_rate_on_monthly_basis, scheduled_balance
+from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..model import Event, EventKind, LifeModel, LifeModelAgent, round_money, snap_money
 from ..people.person import Person
+from ..situs import assign_situs
 from ..tax.federal import FilingStatus
 from ..tax.income import IncomeType
 from .prepayment import MortgagePrepaymentPrivilege
@@ -75,6 +77,8 @@ class Home(LifeModelAgent):
         pmi_monthly: float | None = None,
         closing_cost_percent: float | None = None,
         cash_only: bool = False,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         """Home
 
@@ -119,6 +123,7 @@ class Home(LifeModelAgent):
                 current_value=current_value,
             )
         super().__init__(person.model)
+        assign_situs(self, person, jurisdiction=jurisdiction, currency=currency)
         self.person = person
         self.name = name
         self.purchase_price = purchase_price
@@ -327,7 +332,7 @@ class Home(LifeModelAgent):
         if taxable_gain > 0:
             # A residence held long enough to qualify for §121 is by definition held over a year,
             # so the excess above the exclusion is always a long-term gain.
-            self.person.income.add(IncomeType.LONG_TERM_CAPITAL_GAIN, taxable_gain, source="home_sale")
+            self.person.income.add(IncomeType.LONG_TERM_CAPITAL_GAIN, taxable_gain, source="home_sale", origin=self)
 
         net_proceeds = sale_price - selling_costs - mortgage_payoff - heloc_payoff
         ledger = self.model.ledger
@@ -1082,6 +1087,12 @@ class Mortgage(Loan):
         """Bind this mortgage to its owner and register it as a model agent."""
         self.person = person
         LifeModelAgent.__init__(self, person.model)
+        # A mortgage sits where its home does, in its currency (Plan 36-D4).
+        home = getattr(self, "home", None)
+        if home is not None:
+            self.jurisdiction, self.currency = home.jurisdiction, home.currency
+        else:
+            assign_situs(self, person)
         self._apply_origination((self.model.year, self.model.month))
         if self.model.current_stage is not None or self.model.period > 0:
             self.interest_paid_this_year = 0.0  # taken out mid-run: this year's payments accumulate

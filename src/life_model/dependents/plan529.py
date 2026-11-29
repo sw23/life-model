@@ -6,6 +6,7 @@ import html
 from typing import TYPE_CHECKING, Optional
 
 from ..base_classes import Investment
+from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..model import compound_interest
 from ..tax.income import IncomeType
@@ -32,6 +33,8 @@ class Plan529(Investment):
         basis: float | None = None,
         allocation: "dict[str, float] | None" = None,
         expense_ratio_pct: float = 0.0,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         """Models a 529 education savings plan for a person
 
@@ -56,7 +59,15 @@ class Plan529(Investment):
         # Get defaults from config
         plan_529_config = owner.model.config.accounts.plan_529
 
-        super().__init__(owner, balance, growth_rate, allocation=allocation, expense_ratio_pct=expense_ratio_pct)
+        super().__init__(
+            owner,
+            balance,
+            growth_rate,
+            allocation=allocation,
+            expense_ratio_pct=expense_ratio_pct,
+            jurisdiction=jurisdiction,
+            currency=currency,
+        )
         self.beneficiary = beneficiary
         self.state = state
 
@@ -212,7 +223,7 @@ class Plan529(Investment):
             actual_withdrawal, source="529 non-qualified withdrawal", kind=FlowKind.WITHDRAWAL, from_account=self
         )
         if earnings_withdrawn > 0:
-            self.person.income.add(IncomeType.ORDINARY, earnings_withdrawn, source="529_nonqualified")
+            self.person.income.add(IncomeType.ORDINARY, earnings_withdrawn, source="529_nonqualified", origin=self)
         if penalty_amount > 0:
             self.person.deduct_from_bank_accounts(
                 penalty_amount, kind=FlowKind.PENALTY, sink="IRS", cause="529 non-qualified withdrawal penalty"

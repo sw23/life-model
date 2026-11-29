@@ -6,6 +6,7 @@
 from dataclasses import dataclass
 
 from ..base_classes import TaxAdvantagedAccount, TaxTreatment
+from ..jurisdiction import Jurisdiction
 from ..limits import federal_retirement_age
 from ..people.person import Person
 from ..tax.income import IncomeType
@@ -46,6 +47,8 @@ class RothIRA(TaxAdvantagedAccount):
         conversion_basis: float = 0.0,
         allocation: "dict[str, float] | None" = None,
         expense_ratio_pct: float = 0.0,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         """Models a Roth IRA account for a person.
 
@@ -80,6 +83,8 @@ class RothIRA(TaxAdvantagedAccount):
             basis=contribution_basis,
             allocation=allocation,
             expense_ratio_pct=expense_ratio_pct,
+            jurisdiction=jurisdiction,
+            currency=currency,
         )
         self._contribution_limit_override = contribution_limit_annual
         #: Conversions still in the account, oldest first.
@@ -151,7 +156,9 @@ class RothIRA(TaxAdvantagedAccount):
         if not self._qualified():
             rate = config.retirement.early_withdrawal_penalty_rate / 100
             if earnings_withdrawn > 0:
-                self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, earnings_withdrawn, source="roth_ira_earnings")
+                self.person.income.add(
+                    IncomeType.PRETAX_DISTRIBUTION, earnings_withdrawn, source="roth_ira_earnings", origin=self
+                )
                 self.person.income.add_penalty(earnings_withdrawn * rate, source="roth_ira_earnings")
             if penalized > 0:
                 self.person.income.add_penalty(penalized * rate, source="roth_conversion_recapture")

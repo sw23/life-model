@@ -10,8 +10,10 @@ from .economy import annual_to_monthly
 from .ledger import FlowKind
 from .limits import federal_retirement_age
 from .model import LifeModelAgent, snap_money
+from .situs import assign_situs
 
 if TYPE_CHECKING:
+    from .jurisdiction import Jurisdiction
     from .people.person import Person
 
 
@@ -50,9 +52,19 @@ class FinancialAccount(LifeModelAgent, ABC):
         if self.BALANCE_STAT is not None:
             setattr(self, self.BALANCE_STAT, self.balance)
 
-    def __init__(self, person: "Person", balance: float = 0, *, beneficiary: Optional["Person"] = None):
+    def __init__(
+        self,
+        person: "Person",
+        balance: float = 0,
+        *,
+        beneficiary: Optional["Person"] = None,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
+    ):
         super().__init__(person.model)
         self.person = person
+        #: The account's situs and currency, from the owner's residence unless given (fixed; Plan 36-D4).
+        assign_situs(self, person, jurisdiction=jurisdiction, currency=currency)
         self._balance = float(balance)
         self.beneficiary = beneficiary
         #: The co-owner of a joint account (a spouse), or None. Bank and brokerage accounts take it
@@ -82,7 +94,7 @@ class FinancialAccount(LifeModelAgent, ABC):
     def add_income(self, income_type, amount: float, *, source: str) -> None:
         """Book ``amount`` of this account's income on its owners' ledgers (split for a joint account)."""
         for person, share in self.income_owners():
-            person.income.add(income_type, amount * share, source=source)
+            person.income.add(income_type, amount * share, source=source, origin=self)
 
     @property
     def balance(self) -> float:
@@ -165,9 +177,12 @@ class Loan(LifeModelAgent, ABC):
         remaining_months: int | None = None,
         extra_principal_monthly: float = 0.0,
         schedule: str = "contract",
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         super().__init__(owner.model)
         self.person = owner
+        assign_situs(self, owner, jurisdiction=jurisdiction, currency=currency)
         self._set_terms(
             schedule=schedule,
             as_of=(self.model.year, self.model.month),
@@ -533,8 +548,10 @@ class Investment(FinancialAccount, ABC):
         beneficiary: Optional["Person"] = None,
         allocation: "dict[str, float] | None" = None,
         expense_ratio_pct: float = 0.0,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
-        super().__init__(person, balance, beneficiary=beneficiary)
+        super().__init__(person, balance, beneficiary=beneficiary, jurisdiction=jurisdiction, currency=currency)
         # An explicit growth_rate overrides the economy; None defers to the economy's
         # return for this account's asset class, re-read each year so path/stochastic economies flow
         # through to account growth.
@@ -692,6 +709,8 @@ class TaxAdvantagedAccount(Investment, ABC):
         basis: float | None = None,
         allocation: "dict[str, float] | None" = None,
         expense_ratio_pct: float = 0.0,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         super().__init__(
             person,
@@ -701,6 +720,8 @@ class TaxAdvantagedAccount(Investment, ABC):
             beneficiary=beneficiary,
             allocation=allocation,
             expense_ratio_pct=expense_ratio_pct,
+            jurisdiction=jurisdiction,
+            currency=currency,
         )
         # Contributions made this year (reset at year end).
         self.contributions_ytd = 0.0
@@ -801,6 +822,8 @@ class RetirementAccount(Investment, ABC):
         beneficiary: Optional["Person"] = None,
         allocation: "dict[str, float] | None" = None,
         expense_ratio_pct: float = 0.0,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         super().__init__(
             person,
@@ -810,6 +833,8 @@ class RetirementAccount(Investment, ABC):
             beneficiary=beneficiary,
             allocation=allocation,
             expense_ratio_pct=expense_ratio_pct,
+            jurisdiction=jurisdiction,
+            currency=currency,
         )
         self.stat_useable_balance = 0
 
@@ -827,9 +852,17 @@ class RetirementAccount(Investment, ABC):
 class Benefit(LifeModelAgent, ABC):
     """Abstract base class for benefits that provide periodic payments"""
 
-    def __init__(self, person: "Person", company: str):
+    def __init__(
+        self,
+        person: "Person",
+        company: str,
+        *,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
+    ):
         super().__init__(person.model)
         self.person = person
+        assign_situs(self, person, jurisdiction=jurisdiction, currency=currency)
         self.company = company
 
     @abstractmethod

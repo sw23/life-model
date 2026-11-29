@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, ClassVar
 
 from ..base_classes import RetirementAccount
+from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..limits import required_rmd_for_year
 from ..model import Event, EventKind, snap_money
@@ -59,6 +60,8 @@ class Job401kAccount(RetirementAccount):
         in_plan_roth_conversion: bool = False,
         allocation: "dict[str, float] | None" = None,
         expense_ratio_pct: float = 0.0,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         """401k Account
 
@@ -113,7 +116,12 @@ class Job401kAccount(RetirementAccount):
         participant = owner if owner is not None else job.owner
         # Balance is derived from the buckets; growth via growth_pct (monthly).
         super().__init__(
-            participant, growth_rate=growth_pct, allocation=allocation, expense_ratio_pct=expense_ratio_pct
+            participant,
+            growth_rate=growth_pct,
+            allocation=allocation,
+            expense_ratio_pct=expense_ratio_pct,
+            jurisdiction=jurisdiction,
+            currency=currency,
         )
         self.job: Job | None = job
         self.pretax_balance = pretax_balance
@@ -370,7 +378,7 @@ class Job401kAccount(RetirementAccount):
             cause=f"{self.model.year} required minimum distribution",
         )
         # RMDs are ordinary income, not FICA wages.
-        self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, required_min_dist_amount, source="rmd")
+        self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, required_min_dist_amount, source="rmd", origin=self)
         self.stat_required_min_distrib = snap_money(self.stat_required_min_distrib + required_min_dist_amount)
         if required_min_dist_amount > 0:
             self._rmd_by_person[self.person] = self._rmd_by_person.get(self.person, 0.0) + required_min_dist_amount
@@ -420,7 +428,7 @@ class Job401kAccount(RetirementAccount):
         taken = self.deduct_roth(amount)
         taxable = taken * fraction
         if taxable > 0:
-            self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, taxable, source="roth_401k_earnings")
+            self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, taxable, source="roth_401k_earnings", origin=self)
             self.person.income.add_penalty(self.person.early_withdrawal_penalty(taxable), source="roth_401k_earnings")
         return taken
 
@@ -453,7 +461,7 @@ class Job401kAccount(RetirementAccount):
         the amount withdrawn (the caller moves and posts the cash)."""
         taken, taxable = self._take_after_tax(amount)
         if taxable > 0:
-            self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, taxable, source="401k")
+            self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, taxable, source="401k", origin=self)
             self.person.income.add_penalty(self.person.early_withdrawal_penalty(taxable))
         return taken
 
@@ -475,6 +483,6 @@ class Job401kAccount(RetirementAccount):
         converted; posts nothing (the caller records the year's conversion)."""
         taken = self.deduct_pretax(amount)
         if taken > 0:
-            self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, taken, source="roth_conversion")
+            self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, taken, source="roth_conversion", origin=self)
             self.receive_roth(taken)
         return taken

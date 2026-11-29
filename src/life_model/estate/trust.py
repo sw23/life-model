@@ -9,9 +9,11 @@ from typing import ClassVar
 
 from ..base_classes import Investment
 from ..economy import annual_to_monthly
+from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..model import Event, EventKind, LifeModelAgent
 from ..people.person import Person
+from ..situs import assign_situs
 
 
 class TrustType(Enum):
@@ -62,6 +64,8 @@ class Trust(LifeModelAgent):
         balance: float = 0.0,
         growth_rate: float | None = None,
         asset_class: str = "equity",
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         """Create a trust.
 
@@ -77,6 +81,7 @@ class Trust(LifeModelAgent):
             asset_class: ``"equity"`` (default), ``"bond"``, or ``"cash"``.
         """
         super().__init__(grantor.model)
+        assign_situs(self, grantor, jurisdiction=jurisdiction, currency=currency)
         self.grantor = grantor
         self.trust_type = trust_type
         self.beneficiaries = list(beneficiaries)

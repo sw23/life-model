@@ -8,10 +8,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar
 
+from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..limits import job_401k_annual_additions_limit
 from ..model import Event, EventKind, LifeModel, LifeModelAgent, snap_money
 from ..people.person import Person
+from ..situs import assign_situs
 
 if TYPE_CHECKING:
     from ..account.job401k import Job401kAccount
@@ -126,6 +128,8 @@ class Job(LifeModelAgent):
         sep_account: "TraditionalIRA | None" = None,
         plan_contribution_percent: float = 0.0,
         sstb: bool = False,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         """Job
 
@@ -168,6 +172,7 @@ class Job(LifeModelAgent):
         if kind == "self_employed" and payroll is not None:
             raise ValueError("payroll deductions are for W-2 jobs")
         super().__init__(owner.model)
+        assign_situs(self, owner, jurisdiction=jurisdiction, currency=currency)
         self.owner = owner
         self.company = company
         self.role = role
@@ -584,10 +589,10 @@ class Job(LifeModelAgent):
             owner.deposit_into_bank_account(take_home, post=False)
         else:
             owner.add_debt(owner.deduct_from_bank_accounts(-take_home), to_account=pay_to, cause=cause)
-        owner.income.add(IncomeType.SELF_EMPLOYMENT, delta.gross, source="schedule_c")
+        owner.income.add(IncomeType.SELF_EMPLOYMENT, delta.gross, source="schedule_c", origin=self)
         deductible = delta.match + delta.pretax
         if deductible:
-            owner.income.add(IncomeType.ORDINARY, -deductible, source="self_employed_plan")
+            owner.income.add(IncomeType.ORDINARY, -deductible, source="self_employed_plan", origin=self)
         if owner.social_security is not None:
             se = self.model.year_config.tax.self_employment
             owner.social_security.add_income_for_year(max(0.0, delta.gross) * se.net_earnings_percent / 100)
@@ -695,7 +700,7 @@ class Job(LifeModelAgent):
         # excluded from both wages and FICA wages.
         excluded = delta.wage_exclusions
         self.owner.income.add_wages(
-            ordinary_amount=delta.gross - delta.pretax - excluded, fica_wages=delta.gross - excluded
+            ordinary_amount=delta.gross - delta.pretax - excluded, fica_wages=delta.gross - excluded, origin=self
         )
         self.owner.income.dependent_care_benefits += delta.fsa
         if self.owner.social_security is not None:

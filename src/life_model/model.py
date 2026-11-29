@@ -715,6 +715,12 @@ class LifeModel(mesa.Model):
             reporting_currency = get_country(DEFAULT_COUNTRY).currency.code
         #: ISO 4217 code of the currency the model reports in (``"USD"`` unless set).
         self.reporting_currency: str = get_currency(reporting_currency).code
+        #: The currencies the model holds money in, in first-use order (the reporting currency first). Agents
+        #: add theirs at construction (:func:`~life_model.situs.assign_situs`).
+        self.currencies: dict[str, None] = {self.reporting_currency: None}
+        #: True once the model holds a currency besides the reporting one: the ledger then posts FX legs and
+        #: revaluation, and outputs gain their ``currency`` fields (the output-shape rule).
+        self.multi_currency = False
         self.event_log = EventLog(self)
         #: Every settled return, keyed ``(year, unit_id)``; ``tax_returns[year]`` works when the year
         #: has one return (see :class:`~life_model.tax.return_record.TaxReturns`).
@@ -1048,6 +1054,13 @@ class LifeModel(mesa.Model):
             values = {attr: getattr(agent, attr) for attr in attrs if hasattr(agent, attr)}
             if values:
                 agent.pre_post_values = values
+
+    def register_currency(self, code: str) -> None:
+        """Record that the model holds money in ``code`` (called by
+        :func:`~life_model.situs.assign_situs`); a second currency sets :attr:`multi_currency`."""
+        if code not in self.currencies:
+            self.currencies[code] = None
+            self.multi_currency = True
 
     def format_money(self, value: float, *, cents: bool = False, signed: bool = False) -> str:
         """``value`` formatted by :func:`~life_model.currency.format_money` in the model's reporting currency."""

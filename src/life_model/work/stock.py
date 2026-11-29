@@ -431,7 +431,7 @@ class StockPlan(LifeModelAgent):
             # A vest is W-2 compensation: ordinary income and FICA wages alike. Social Security
             # accumulates it into the year's record and re-clamps the total to the wage base, so
             # adding it on top of salary is safe.
-            self.owner.income.add_wages(ordinary_amount=vested, fica_wages=vested, source="rsu_vest")
+            self.owner.income.add_wages(ordinary_amount=vested, fica_wages=vested, source="rsu_vest", origin=self.job)
             if self.owner.social_security is not None:
                 self.owner.social_security.add_income_for_year(vested)
             self._dispose(vested, self._vest_withholding(vested))
@@ -457,12 +457,16 @@ class StockPlan(LifeModelAgent):
                 account = owner.brokerage_accounts[0]
             cashless = option.sell_at_exercise or account is None
             if option.kind == "nso":
-                owner.income.add_wages(ordinary_amount=spread, fica_wages=spread, source="nso_exercise")
+                owner.income.add_wages(
+                    ordinary_amount=spread, fica_wages=spread, source="nso_exercise", origin=self.job
+                )
                 if owner.social_security is not None:
                     owner.social_security.add_income_for_year(spread)
             elif cashless:
                 # Disqualifying disposition: compensation income on the W-2, not FICA wages.
-                owner.income.add_wages(ordinary_amount=spread, fica_wages=0.0, source="iso_disqualifying")
+                owner.income.add_wages(
+                    ordinary_amount=spread, fica_wages=0.0, source="iso_disqualifying", origin=self.job
+                )
             else:
                 owner.income.add_amt_adjustment(spread, source="iso")
             if cashless:
@@ -619,7 +623,7 @@ class StockPlan(LifeModelAgent):
         discount = market_value - contributions
         company = self.job.company
         # A disqualifying disposition: the discount is compensation on the W-2, not FICA wages (§3121(a)(22)).
-        owner.income.add_wages(ordinary_amount=discount, fica_wages=0.0, source="espp")
+        owner.income.add_wages(ordinary_amount=discount, fica_wages=0.0, source="espp", origin=self.job)
         self.espp_discount_total += discount
         self.stat_gross_income += discount
         account = self.brokerage_account

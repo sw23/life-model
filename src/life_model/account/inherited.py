@@ -4,6 +4,7 @@
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
 from ..base_classes import Investment
+from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..model import Event, EventKind
 from ..people.person import Person
@@ -32,7 +33,16 @@ class InheritedPretaxAccount(Investment):
     STATS_OWNED = frozenset({"stat_useable_balance", "stat_inherited_ira_balance"})
     BALANCE_STAT = "stat_inherited_ira_balance"
 
-    def __init__(self, beneficiary: Person, balance: float, decedent_name: str, years: int = 10):
+    def __init__(
+        self,
+        beneficiary: Person,
+        balance: float,
+        decedent_name: str,
+        years: int = 10,
+        *,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
+    ):
         """Create an inherited pre-tax account for a non-spouse beneficiary.
 
         Args:
@@ -41,7 +51,7 @@ class InheritedPretaxAccount(Investment):
             decedent_name: Name of the decedent (for event logging).
             years: Number of years over which to distribute the balance (SECURE Act: 10).
         """
-        super().__init__(beneficiary, balance, asset_class="equity")
+        super().__init__(beneficiary, balance, asset_class="equity", jurisdiction=jurisdiction, currency=currency)
         self.decedent_name = decedent_name
         self.years_remaining = years
 
@@ -77,7 +87,7 @@ class InheritedPretaxAccount(Investment):
         distribution = self.withdraw(self.balance / self.years_remaining)
         self.years_remaining -= 1
         if distribution > 0:
-            self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, distribution, source="inherited")
+            self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, distribution, source="inherited", origin=self)
             self.person.receive_cash(
                 distribution,
                 source=f"inherited retirement from {self.decedent_name}",
@@ -95,7 +105,7 @@ class InheritedPretaxAccount(Investment):
         """Distribute any residual balance and remove the account from the simulation."""
         if self.balance > 0:
             residual = self.withdraw(self.balance)
-            self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, residual, source="inherited")
+            self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, residual, source="inherited", origin=self)
             self.person.receive_cash(
                 residual,
                 source=f"inherited retirement from {self.decedent_name}",

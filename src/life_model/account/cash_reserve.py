@@ -10,6 +10,7 @@ from math import isfinite
 from typing import TYPE_CHECKING, ClassVar
 
 from ..base_classes import FinancialAccount
+from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..lifeevents import LifeEvent, LifeEvents
 
@@ -47,6 +48,8 @@ class CashReserve(FinancialAccount):
         bank: "BankAccount | None" = None,
         interest_pct: float = 0.0,
         funded_on: date | None = None,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         model = owner.model
         if not isfinite(amount) or amount <= 0:
@@ -76,7 +79,7 @@ class CashReserve(FinancialAccount):
         self.interest_pct = float(interest_pct)
         self._accrued_through = accrual_start
         self.stat_cash_reserve_balance = 0.0
-        super().__init__(owner, amount if bank is None else 0)
+        super().__init__(owner, amount if bank is None else 0, jurisdiction=jurisdiction, currency=currency)
         if bank is not None:
             funded = bank.withdraw(amount)
             super().deposit(funded)

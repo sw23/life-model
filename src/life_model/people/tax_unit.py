@@ -24,7 +24,7 @@ from ..tax.household import (
     se_profits,
     ss_wages,
 )
-from ..tax.income import IncomeType
+from ..tax.income import US_TAX_CURRENCY, IncomeType
 from ..tax.return_record import TaxReturn, build_tax_return
 from ..tax.state import (
     StateHousehold,
@@ -1033,9 +1033,16 @@ class TaxUnit:
             for member in self.members:
                 member_long, member_short = previews.get(member.unique_id, (0.0, 0.0))
                 if member_long:
-                    member.income.add(IncomeType.LONG_TERM_CAPITAL_GAIN, member_long, source="sale preview")
+                    member.income.add(
+                        IncomeType.LONG_TERM_CAPITAL_GAIN, member_long, source="sale preview", currency=US_TAX_CURRENCY
+                    )
                 if member_short:
-                    member.income.add(IncomeType.SHORT_TERM_CAPITAL_GAIN, member_short, source="sale preview")
+                    member.income.add(
+                        IncomeType.SHORT_TERM_CAPITAL_GAIN,
+                        member_short,
+                        source="sale preview",
+                        currency=US_TAX_CURRENCY,
+                    )
             self._apply_capital_loss_netting()
             return self.get_income_taxes_due().total
         finally:
@@ -1143,7 +1150,9 @@ class TaxUnit:
         loss = -net
         offset = min(loss, self.config.tax.federal.capital_loss_ordinary_offset)
         if offset > 0:
-            self.members[0].income.add(IncomeType.ORDINARY, -offset, source="capital_loss_deduction")
+            self.members[0].income.add(
+                IncomeType.ORDINARY, -offset, source="capital_loss_deduction", currency=US_TAX_CURRENCY
+            )
 
         remaining = loss - offset
         if remaining <= 0:
@@ -1164,7 +1173,7 @@ class TaxUnit:
         for member in self.members:
             for income_type, amount in gains_by_member[member.unique_id].items():
                 if amount != 0:
-                    member.income.add(income_type, -amount, source="capital_loss_netting")
+                    member.income.add(income_type, -amount, source="capital_loss_netting", currency=US_TAX_CURRENCY)
 
     def _reduce_gains(self, gains_by_member: "dict[int, dict[IncomeType, float]]", amount: float) -> None:
         """Post negative ledger entries cancelling ``amount`` of the unit's realized gains.
@@ -1183,7 +1192,7 @@ class TaxUnit:
                 if available <= 0:
                     continue
                 take = min(remaining, available)
-                member.income.add(income_type, -take, source="capital_loss_carryforward")
+                member.income.add(income_type, -take, source="capital_loss_carryforward", currency=US_TAX_CURRENCY)
                 remaining -= take
 
     # ------------------------------------------------------------------

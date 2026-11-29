@@ -18,7 +18,7 @@ The tax computation reads ``ordinary_taxable`` (income tax base) and ``fica_wage
 base) off the ledger, so income tax and payroll tax each see the correct base.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 
 
@@ -49,6 +49,9 @@ class IncomeType(Enum):
     # it on Schedule SE (self-employment tax) and it is qualified business income (§199A).
     SELF_EMPLOYMENT = "self_employment"
 
+
+#: The currency the U.S. return is figured in: every total of :class:`IncomeLedger` is in it.
+US_TAX_CURRENCY = "USD"
 
 #: Income types taxed under the preferential capital-gains rate schedule rather than the ordinary
 #: brackets. These are excluded from :attr:`IncomeLedger.ordinary_taxable` and surfaced separately
@@ -97,14 +100,63 @@ class IncomeEntry:
     #: The month (1-12) the entry was booked in, when the ledger has a clock: a part-year return allocates
     #: income to the state of residence that month.
     month: int | None = None
+    #: ISO 4217 code of the currency ``amount``, ``fica_wages`` and ``gross`` are in: the producing agent's
+    #: (Plan 35 D7). None for an entry recorded without one, read as the tax system's currency.
+    currency: str | None = None
+    #: Where the income arises (the producing agent's jurisdiction country), when it comes from one.
+    source_country: str | None = None
+    #: The year the entry was booked in, stamped on an entry in another currency than the U.S. return's, so
+    #: :meth:`amount_in` converts it at its own month.
+    year: int | None = None
+
+    def amount_in(self, currency: str, fx=None, *, field: str = "amount") -> float:
+        """``field`` (``"amount"``, ``"fica_wages"`` or ``"gross"``) in ``currency``, converted by ``fx`` (an
+        :class:`~life_model.fx.FxService`) at the rate of the entry's month. The identity for an entry in
+        ``currency`` (or recorded without one).
+
+        A temporary helper for the U.S. tax path (Plan 36.6): Plan 37 moves the conversion rule into the U.S.
+        tax system.
+        """
+        value = getattr(self, field)
+        if self.currency is None or self.currency == currency:
+            return value
+        if fx is None:
+            raise ValueError(f"converting a {self.currency} income entry to {currency} needs the model's fx")
+        when = None if self.year is None or self.month is None else (self.year, self.month)
+        return fx.convert(value, self.currency, currency, when=when)
+
+
+def entry_in_usd(entry: IncomeEntry, fx) -> IncomeEntry:
+    """``entry`` with its amounts in the U.S. return's currency, converted by :meth:`IncomeEntry.amount_in`
+    at the entry's month: the entry itself when it already is (a temporary helper; Plan 37 moves the rule into
+    the U.S. tax system)."""
+    if entry.currency is None or entry.currency == US_TAX_CURRENCY:
+        return entry
+    return replace(
+        entry,
+        amount=entry.amount_in(US_TAX_CURRENCY, fx),
+        fica_wages=entry.amount_in(US_TAX_CURRENCY, fx, field="fica_wages"),
+        gross=entry.amount_in(US_TAX_CURRENCY, fx, field="gross"),
+        currency=US_TAX_CURRENCY,
+    )
 
 
 class IncomeLedger:
-    """Accumulates a person's income entries for the current simulated year."""
+    """Accumulates a person's income entries for the current simulated year.
 
-    def __init__(self, clock=None):
+    Entries are recorded in the producing agent's currency (``origin=``, or ``currency=``); the totals below
+    are the U.S. return's, in :data:`US_TAX_CURRENCY`, read through :meth:`IncomeEntry.amount_in`.
+    """
+
+    def __init__(self, clock=None, *, year_clock=None, fx=None):
         #: A callable returning the current month (1-12), stamped on each entry (None: unstamped).
         self.clock = clock
+        #: A callable returning the current year, stamped on an entry in another currency (None: unstamped).
+        self.year_clock = year_clock
+        # A callable returning the model's FxService (read only to convert an entry in another currency).
+        self._fx_source = fx
+        # Whether an entry in another currency than the U.S. return's was added this year.
+        self._foreign = False
         self.entries: list[IncomeEntry] = []
         # Additional federal tax from early-withdrawal / non-qualified-distribution penalties (e.g.
         # 10% on early pre-tax distributions, 20% on non-medical HSA distributions), by source.
@@ -128,32 +180,87 @@ class IncomeLedger:
         return sum(self.penalties_by_source.values())
 
     def add(
-        self, income_type: IncomeType, amount: float, fica_wages: float = 0.0, *, source: str | None = None
+        self,
+        income_type: IncomeType,
+        amount: float,
+        fica_wages: float = 0.0,
+        *,
+        source: str | None = None,
+        origin=None,
+        currency: str | None = None,
+        source_country: str | None = None,
     ) -> None:
-        """Append an income entry (``source`` labels it for the tax return; keyword-only)."""
-        self.entries.append(IncomeEntry(income_type, amount, fica_wages, source=source, month=self._month()))
+        """Append an income entry (``source`` labels it for the tax return; keyword-only).
+
+        ``origin`` is the agent that produced it: the entry takes its ``currency`` and its jurisdiction's
+        country as ``source_country`` (Plan 35 D7). ``currency`` / ``source_country`` set them directly (an
+        amount the U.S. return figures itself, such as a deduction, is in :data:`US_TAX_CURRENCY`).
+        """
+        self.append(self._entry(income_type, amount, fica_wages, 0.0, source, origin, currency, source_country))
+
+    def _entry(self, income_type, amount, fica_wages, gross, source, origin, currency, source_country) -> IncomeEntry:
+        if origin is not None:
+            currency = origin.currency if currency is None else currency
+            if source_country is None:
+                place = getattr(origin, "jurisdiction", None)
+                source_country = None if place is None else place.country
+        year = None
+        if currency is not None and currency != US_TAX_CURRENCY and self.year_clock is not None:
+            year = self.year_clock()
+        return IncomeEntry(
+            income_type,
+            amount,
+            fica_wages,
+            gross,
+            source=source,
+            month=self._month(),
+            currency=currency,
+            source_country=source_country,
+            year=year,
+        )
 
     def _month(self) -> int | None:
         return self.clock() if self.clock is not None else None
 
-    def add_social_security(self, gross: float) -> None:
+    @property
+    def fx(self):
+        """The model's :class:`~life_model.fx.FxService` (None for a ledger without one)."""
+        return self._fx_source() if self._fx_source is not None else None
+
+    def append(self, entry: IncomeEntry) -> None:
+        """Append a ready-made entry."""
+        if entry.currency is not None and entry.currency != US_TAX_CURRENCY:
+            self._foreign = True
+        self.entries.append(entry)
+
+    def usd_entries(self) -> "list[IncomeEntry]":
+        """The entries with their amounts in the U.S. return's currency (:func:`entry_in_usd`): the entries
+        themselves until one in another currency arrives, so a one-currency ledger pays nothing for it."""
+        if not self._foreign:
+            return self.entries
+        fx = self.fx
+        return [entry_in_usd(entry, fx) for entry in self.entries]
+
+    def add_social_security(
+        self, gross: float, *, origin=None, currency: str | None = None, source_country: str | None = None
+    ) -> None:
         """Record Social Security benefits received (gross). The taxable portion depends on the
         whole return's provisional income, so it starts at 0 and the tax unit sets it at settlement
         (:meth:`set_taxable_social_security`)."""
         if gross > 0:
-            self.entries.append(
-                IncomeEntry(IncomeType.SS_BENEFIT, 0.0, gross=gross, source="social_security", month=self._month())
+            self.append(
+                self._entry(IncomeType.SS_BENEFIT, 0.0, 0.0, gross, "social_security", origin, currency, source_country)
             )
 
     @property
     def social_security_benefits(self) -> float:
         """Gross Social Security benefits received this year."""
-        return sum(e.gross for e in self.entries if e.income_type == IncomeType.SS_BENEFIT)
+        return sum(e.gross for e in self.usd_entries() if e.income_type == IncomeType.SS_BENEFIT)
 
     @property
     def taxable_social_security(self) -> float:
         """The currently recorded taxable portion of this year's Social Security benefits."""
-        return sum(e.amount for e in self.entries if e.income_type == IncomeType.SS_BENEFIT)
+        return sum(e.amount for e in self.usd_entries() if e.income_type == IncomeType.SS_BENEFIT)
 
     def set_taxable_social_security(self, taxable: float) -> None:
         """Set the taxable portion of this year's benefits, spread over the benefit entries in
@@ -164,14 +271,15 @@ class IncomeLedger:
         for entry in benefit_entries:
             entry.amount = taxable * entry.gross / gross if gross > 0 else 0.0
 
-    def add_wages(self, ordinary_amount: float, fica_wages: float, *, source: str = "wages") -> None:
+    def add_wages(self, ordinary_amount: float, fica_wages: float, *, source: str = "wages", origin=None) -> None:
         """Append earned income.
 
         Args:
             ordinary_amount: Wages included in ordinary taxable income (gross minus pre-tax deferrals).
             fica_wages: Wages subject to FICA (the full gross, including pre-tax deferrals).
+            origin: The paying agent (a job or stock plan): the entry's currency and source country.
         """
-        self.add(IncomeType.WAGES, ordinary_amount, fica_wages, source=source)
+        self.add(IncomeType.WAGES, ordinary_amount, fica_wages, source=source, origin=origin)
 
     def add_deduction(self, amount: float, *, source: str = "adjustment") -> None:
         """Record an above-the-line deduction (e.g. a deductible IRA or HSA contribution).
@@ -181,7 +289,7 @@ class IncomeLedger:
         the adjustment on the tax return (``"ira_deduction"``, ``"hsa_deduction"``, ...).
         """
         if amount > 0:
-            self.add(IncomeType.ORDINARY, -amount, source=source)
+            self.add(IncomeType.ORDINARY, -amount, source=source, currency=US_TAX_CURRENCY)
 
     def add_penalty(self, amount: float, *, source: str = "early_withdrawal") -> None:
         """Record an additional federal tax (10% early withdrawal, 20% HSA non-medical) by source."""
@@ -191,6 +299,7 @@ class IncomeLedger:
     def absorb(self, other: "IncomeLedger") -> None:
         """Move every entry and penalty of ``other`` onto this ledger (``other`` is left empty)."""
         self.entries.extend(other.entries)
+        self._foreign = self._foreign or other._foreign
         for source, amount in other.penalties_by_source.items():
             self.penalties_by_source[source] = self.penalties_by_source.get(source, 0.0) + amount
         other.clear()
@@ -198,6 +307,7 @@ class IncomeLedger:
     def clear(self) -> None:
         """Empty the ledger for the next year: entries, penalties, AMT adjustments and excluded dependent care."""
         self.entries.clear()
+        self._foreign = False
         self.penalties_by_source = {}
         self.amt_adjustments = {}
         self.dependent_care_benefits = 0.0
@@ -212,7 +322,7 @@ class IncomeLedger:
         """
         return sum(
             e.amount
-            for e in self.entries
+            for e in self.usd_entries()
             if e.income_type not in PREFERENTIAL_TYPES and e.income_type not in NON_TAXABLE_TYPES
         )
 
@@ -223,44 +333,46 @@ class IncomeLedger:
         May be negative in a net capital-loss year; loss netting and the $3,000 ordinary offset are
         applied at settlement, so this is a raw figure rather than a clamped one.
         """
-        return sum(e.amount for e in self.entries if e.income_type in PREFERENTIAL_TYPES)
+        return sum(e.amount for e in self.usd_entries() if e.income_type in PREFERENTIAL_TYPES)
 
     @property
     def net_investment_income(self) -> float:
         """Net investment income for the §1411 surtax base (never negative)."""
-        return max(0.0, sum(e.amount for e in self.entries if e.income_type in NET_INVESTMENT_TYPES))
+        return max(0.0, sum(e.amount for e in self.usd_entries() if e.income_type in NET_INVESTMENT_TYPES))
 
     @property
     def tax_exempt_interest(self) -> float:
         """Tax-exempt (municipal) interest received this year (outside both tax bases)."""
-        return sum(e.amount for e in self.entries if e.income_type == IncomeType.TAX_EXEMPT_INTEREST)
+        return sum(e.amount for e in self.usd_entries() if e.income_type == IncomeType.TAX_EXEMPT_INTEREST)
 
     @property
     def fica_wages(self) -> float:
         """Total FICA-subject wages (payroll tax base)."""
-        return sum(e.fica_wages for e in self.entries)
+        return sum(e.fica_wages for e in self.usd_entries())
 
     @property
     def self_employment_income(self) -> float:
         """Schedule C net profit recorded this year (the Schedule SE base)."""
-        return sum(e.amount for e in self.entries if e.income_type == IncomeType.SELF_EMPLOYMENT)
+        return sum(e.amount for e in self.usd_entries() if e.income_type == IncomeType.SELF_EMPLOYMENT)
 
     @property
     def retirement_income(self) -> float:
         """Pre-tax retirement distributions and pensions this year (a state's retirement exclusion base)."""
         return sum(
-            e.amount for e in self.entries if e.income_type in (IncomeType.PRETAX_DISTRIBUTION, IncomeType.PENSION)
+            e.amount
+            for e in self.usd_entries()
+            if e.income_type in (IncomeType.PRETAX_DISTRIBUTION, IncomeType.PENSION)
         )
 
     @property
     def wages(self) -> float:
         """W-2 box 1 wages (ordinary wage entries, net of pre-tax deferrals and excluded benefits)."""
-        return sum(e.amount for e in self.entries if e.income_type == IncomeType.WAGES)
+        return sum(e.amount for e in self.usd_entries() if e.income_type == IncomeType.WAGES)
 
     def totals_by_type_and_month(self) -> "dict[int | None, dict[IncomeType, float]]":
         """:meth:`totals_by_type` split by the month each entry was booked in (for part-year state returns)."""
         out: dict[int | None, dict[IncomeType, float]] = {}
-        for entry in self.entries:
+        for entry in self.usd_entries():
             totals = out.setdefault(entry.month, {income_type: 0.0 for income_type in IncomeType})
             totals[entry.income_type] += entry.amount
         return out
@@ -275,6 +387,6 @@ class IncomeLedger:
         that exempt them set ``capital_gains_taxable: false`` on their pack.
         """
         totals: dict[IncomeType, float] = {income_type: 0.0 for income_type in IncomeType}
-        for entry in self.entries:
+        for entry in self.usd_entries():
             totals[entry.income_type] += entry.amount
         return totals

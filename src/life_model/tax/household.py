@@ -29,7 +29,7 @@ from .amt import AMTInputs, alternative_minimum_tax, minimum_tax_credit_generate
 from .credits import ReturnFacts, Student, apply_credits, excluded_dependent_care_benefits
 from .deductions import itemized_limitation, settle_property_carryforwards
 from .federal import FilingStatus
-from .income import IncomeType
+from .income import US_TAX_CURRENCY, IncomeType
 from .qbi import QBIDeduction, qbi_deduction
 from .self_employment import self_employment_tax
 
@@ -165,7 +165,9 @@ def _distribution_history(member: "Person") -> dict:
 def retirement_distributions(member: "Person") -> float:
     """Taxable retirement-plan and IRA distributions this year (Form 8880 line 4; HSA excluded)."""
     return sum(
-        e.amount for e in member.income.entries if e.income_type == IncomeType.PRETAX_DISTRIBUTION and e.source != "hsa"
+        e.amount
+        for e in member.income.usd_entries()
+        if e.income_type == IncomeType.PRETAX_DISTRIBUTION and e.source != "hsa"
     )
 
 
@@ -224,7 +226,7 @@ def _qbi_amount(unit: "TaxUnit") -> float:
     adjustments = sum(
         -e.amount
         for m in unit.members
-        for e in m.income.entries
+        for e in m.income.usd_entries()
         if e.income_type == IncomeType.ORDINARY and e.source in (SE_DEDUCTION_SOURCE, SELF_EMPLOYED_PLAN_SOURCE)
     )
     return profit - adjustments
@@ -322,9 +324,11 @@ def _post_form_8814(unit: "TaxUnit") -> None:
             continue
         qualified = included * dividends / gross
         if qualified > 0:
-            head.income.add(IncomeType.QUALIFIED_DIVIDEND, qualified, source=FORM_8814_SOURCE)
+            head.income.add(IncomeType.QUALIFIED_DIVIDEND, qualified, source=FORM_8814_SOURCE, currency=US_TAX_CURRENCY)
         if included - qualified > 0:
-            head.income.add(IncomeType.ORDINARY, included - qualified, source=FORM_8814_SOURCE)
+            head.income.add(
+                IncomeType.ORDINARY, included - qualified, source=FORM_8814_SOURCE, currency=US_TAX_CURRENCY
+            )
 
 
 def marketplace_months(unit: "TaxUnit") -> "list[tuple[float, float, float]]":
@@ -495,7 +499,7 @@ def _apply_ira_phaseouts(unit: "TaxUnit") -> None:
     deducted = sum(
         -e.amount
         for m in unit.members
-        for e in m.income.entries
+        for e in m.income.usd_entries()
         if e.income_type == IncomeType.ORDINARY and e.source == "ira_deduction"
     )
     magi = unit.agi() + deducted
@@ -526,7 +530,9 @@ def _apply_ira_phaseouts(unit: "TaxUnit") -> None:
                 allowed = min(contributed, _round_ira_limit(limit * fraction)) if fraction > 0 else 0.0
                 nondeductible = contributed - allowed
                 if nondeductible > 0:
-                    member.income.add(IncomeType.ORDINARY, nondeductible, source="ira_deduction")
+                    member.income.add(
+                        IncomeType.ORDINARY, nondeductible, source="ira_deduction", currency=US_TAX_CURRENCY
+                    )
                     _add_nondeductible_basis(member, nondeductible)
         roth = _ira_contributions(member, "roth")
         if roth > 0:
@@ -602,7 +608,7 @@ def _student_loan_deduction(unit: "TaxUnit") -> None:
     for member in unit.members:
         share = deduction * interest[member.unique_id] / total
         if share > 0:
-            member.income.add(IncomeType.ORDINARY, -share, source="student_loan_interest")
+            member.income.add(IncomeType.ORDINARY, -share, source="student_loan_interest", currency=US_TAX_CURRENCY)
 
 
 def post_year_end_adjustments(unit: "TaxUnit") -> None:
@@ -619,7 +625,9 @@ def post_year_end_adjustments(unit: "TaxUnit") -> None:
         if profit > 0:
             se = self_employment_tax(profit, min(max(0.0, member.fica_wages), base), config)
             if se.deduction > 0:
-                member.income.add(IncomeType.ORDINARY, -se.deduction, source=SE_DEDUCTION_SOURCE)
+                member.income.add(
+                    IncomeType.ORDINARY, -se.deduction, source=SE_DEDUCTION_SOURCE, currency=US_TAX_CURRENCY
+                )
     benefits = sum(m.income.dependent_care_benefits for m in unit.members)
     if benefits > 0:
         earned = [m.income.wages + m.income.self_employment_income for m in unit.members]
@@ -630,7 +638,9 @@ def post_year_end_adjustments(unit: "TaxUnit") -> None:
         if taxable > 0:
             # Form 2441 line 26 -> Form 1040 line 1e: wages for income tax (FICA was already withheld
             # only on the excluded part's complement, which the model does not track).
-            unit.members[0].income.add(IncomeType.WAGES, taxable, 0.0, source=TAXABLE_CARE_BENEFITS_SOURCE)
+            unit.members[0].income.add(
+                IncomeType.WAGES, taxable, 0.0, source=TAXABLE_CARE_BENEFITS_SOURCE, currency=US_TAX_CURRENCY
+            )
     _post_form_8814(unit)
     _apply_ira_phaseouts(unit)
     _student_loan_deduction(unit)

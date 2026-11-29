@@ -7,10 +7,12 @@ from typing import TYPE_CHECKING, Any, cast
 
 from ..config.financial_config import resolve_financial_config as _fin
 from ..economy import annual_to_monthly
+from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..model import Event, EventKind, LifeModel, LifeModelAgent
 from ..people.mortality import get_chance_of_mortality
 from ..people.person import GenderAtBirth, Person
+from ..situs import assign_situs
 from ..tax.income import IncomeType
 
 if TYPE_CHECKING:
@@ -233,6 +235,8 @@ class Annuity(LifeModelAgent):
         qualified: bool = False,
         in_payout: bool = False,
         cola_pct: float = 0.0,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         """Models an annuity for a person
 
@@ -279,6 +283,7 @@ class Annuity(LifeModelAgent):
         person, initial_balance, interest_rate, monthly_payout = owner, balance, rate_pct, payout_monthly
         surrender_charge_rate, survivor_percent, cola_percent = surrender_charge_pct, survivor_pct, cola_pct
         super().__init__(cast(LifeModel, person.model))
+        assign_situs(self, person, jurisdiction=jurisdiction, currency=currency)
         self.model: LifeModel = cast("LifeModel", self.model)
         annuity_config = self.model.config.insurance.annuity
         # A VARIABLE contract with no stated rate is invested in the market: its accumulation
@@ -508,7 +513,7 @@ class Annuity(LifeModelAgent):
         if taxable <= 0:
             return
         income_type = IncomeType.PENSION if self.qualified else IncomeType.ORDINARY
-        self.person.income.add(income_type, taxable, source="annuity")
+        self.person.income.add(income_type, taxable, source="annuity", origin=self)
         self.stat_taxable_payouts += taxable
         self.person.income.add_penalty(
             self.person.early_withdrawal_penalty(taxable), source="annuity_early_distribution"
@@ -657,7 +662,7 @@ class Annuity(LifeModelAgent):
         taxable_portion = payout - excluded
         if taxable_portion > 0:
             income_type = IncomeType.PENSION if self.qualified else IncomeType.ORDINARY
-            self.person.income.add(income_type, taxable_portion, source="annuity")
+            self.person.income.add(income_type, taxable_portion, source="annuity", origin=self)
             self.stat_taxable_payouts += taxable_portion
 
         # Deposit the payout into the person's bank account.
@@ -770,7 +775,7 @@ class Annuity(LifeModelAgent):
             if inheritor is not None and self.balance > 0:
                 gain = max(0.0, self.balance - self.basis)
                 if gain > 0:
-                    inheritor.income.add(IncomeType.ORDINARY, gain, source="annuity_death_benefit")
+                    inheritor.income.add(IncomeType.ORDINARY, gain, source="annuity_death_benefit", origin=self)
                 inheritor.receive_cash(
                     self.balance,
                     source=f"{owner.name}'s annuity death benefit",

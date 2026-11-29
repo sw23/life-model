@@ -6,6 +6,7 @@
 from typing import ClassVar
 
 from ..base_classes import TaxAdvantagedAccount, TaxTreatment
+from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..limits import required_rmd_for_year
 from ..model import Event, EventKind, snap_money
@@ -34,6 +35,8 @@ class TraditionalIRA(TaxAdvantagedAccount):
         nondeductible_basis: float = 0.0,
         allocation: "dict[str, float] | None" = None,
         expense_ratio_pct: float = 0.0,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         """Models a Traditional IRA account for a person.
 
@@ -62,7 +65,15 @@ class TraditionalIRA(TaxAdvantagedAccount):
         contribution_limit = contribution_limit_annual
         if nondeductible_basis < 0 or nondeductible_basis > balance + 1e-9:
             raise ValueError("nondeductible_basis must be between 0 and the balance")
-        super().__init__(person, balance, growth_rate, allocation=allocation, expense_ratio_pct=expense_ratio_pct)
+        super().__init__(
+            person,
+            balance,
+            growth_rate,
+            allocation=allocation,
+            expense_ratio_pct=expense_ratio_pct,
+            jurisdiction=jurisdiction,
+            currency=currency,
+        )
         self._contribution_limit_override = contribution_limit
         #: Form 8606 line 14: nondeductible contributions not yet recovered.
         self.nondeductible_basis = nondeductible_basis
@@ -165,7 +176,7 @@ class TraditionalIRA(TaxAdvantagedAccount):
             _reduce_ira_basis(self.person, nontaxable)
         taxable = withdrawn - nontaxable
         if taxable > 0:
-            self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, taxable, source=source)
+            self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, taxable, source=source, origin=self)
             if penalize:
                 self.person.income.add_penalty(self.person.early_withdrawal_penalty(taxable))
         return withdrawn

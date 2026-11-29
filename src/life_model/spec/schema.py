@@ -153,6 +153,48 @@ def _id_field(what: str) -> Any:
     )
 
 
+#: Spec models that take the optional ``country`` / ``currency`` pair (Plan 36.6), by class name.
+SITUS_MODELS: list[str] = []
+
+
+def situs_fields(what: str, *, foreign_currency_ok: bool = False):
+    """Class decorator: append the optional ``country`` and ``currency`` fields to an item model (Plan 36-D4).
+
+    Both are omitted from the dump when unset (the output-shape rule). ``foreign_currency_ok`` marks a kind
+    whose currency may differ from its country's (the validator's ``currency_mismatch`` rule).
+    """
+
+    def decorate(model: type[BaseModel]) -> type[BaseModel]:
+        model.FOREIGN_CURRENCY_OK = foreign_currency_ok  # type: ignore[attr-defined]
+        currency_rule = (
+            "may be another currency than the country's (an account held abroad or in a foreign-currency deposit)"
+            if foreign_currency_ok
+            else "must be the country's currency (other currencies for this kind come with Plan 38)"
+        )
+        model.__pydantic_fields__["country"] = FieldInfo.from_annotated_attribute(
+            str | None,
+            spec_field(
+                None,
+                description=f"Country (ISO 3166-1 alpha-2) whose rules govern this {what}; default: the owner's "
+                "country of residence when it is created. Fixed after.",
+            ),
+        )
+        model.__pydantic_fields__["currency"] = FieldInfo.from_annotated_attribute(
+            str | None,
+            spec_field(
+                None,
+                description=f"Currency (ISO 4217) of the {what}'s amounts; default: the country's currency. It "
+                f"{currency_rule}.",
+            ),
+        )
+        model._OMIT_WHEN_NONE = (*model._OMIT_WHEN_NONE, "country", "currency")
+        model.model_rebuild(force=True)
+        SITUS_MODELS.append(model.__name__)
+        return model
+
+    return decorate
+
+
 # --- Meta and economy ---------------------------------------------------------------------------
 
 
@@ -728,6 +770,7 @@ class StockPlan(SpecModel):
         return value
 
 
+@situs_fields("job")
 class Job(SpecModel):
     """A W-2 job: base salary, raises and bonus. A 401k is a separate ``kind: 401k`` account."""
 
@@ -803,6 +846,7 @@ class MatchTier(SpecModel):
     up_to_pay_pct: NonNegativePercent = spec_field(description="Width of the tier, percent of pay.", unit="percent")
 
 
+@situs_fields("account", foreign_currency_ok=True)
 class BankAccount(SpecModel):
     """A checking or savings account. Income is deposited into the person's primary bank account."""
 
@@ -853,6 +897,7 @@ class BankAccount(SpecModel):
     )
 
 
+@situs_fields("account")
 class CashReserveAccount(SpecModel):
     """Cash already earmarked at the start, held outside the payment waterfall until release."""
 
@@ -876,6 +921,7 @@ class CashReserveAccount(SpecModel):
     )
 
 
+@situs_fields("holding", foreign_currency_ok=True)
 class FixedIncomeAccount(SpecModel):
     """A CD, Treasury, I bond or bond fund holding (see :mod:`life_model.account.fixed_income`).
 
@@ -961,6 +1007,7 @@ class TaxLot(SpecModel):
     )
 
 
+@situs_fields("account", foreign_currency_ok=True)
 class BrokerageAccount(SpecModel):
     """A taxable brokerage account.
 
@@ -1025,6 +1072,7 @@ class BrokerageAccount(SpecModel):
         return self
 
 
+@situs_fields("plan")
 class Job401k(SpecModel):
     """A 401(k) at one of the person's jobs (pre-tax and Roth buckets)."""
 
@@ -1160,6 +1208,7 @@ class Job401k(SpecModel):
         return self
 
 
+@situs_fields("account")
 class TraditionalIRA(SpecModel):
     """A traditional IRA (pre-tax; RMDs apply)."""
 
@@ -1196,6 +1245,7 @@ class TraditionalIRA(SpecModel):
     )
 
 
+@situs_fields("account")
 class RothIRA(SpecModel):
     """A Roth IRA. Withdrawals follow the Roth ordering: contributions, then conversions, then earnings."""
 
@@ -1238,6 +1288,7 @@ class RothIRA(SpecModel):
     )
 
 
+@situs_fields("account")
 class HealthSavingsAccount(SpecModel):
     """A health savings account."""
 
@@ -1287,6 +1338,7 @@ class HealthSavingsAccount(SpecModel):
     )
 
 
+@situs_fields("plan")
 class Plan529(SpecModel):
     """A 529 education savings plan."""
 
@@ -1327,6 +1379,7 @@ class Plan529(SpecModel):
     )
 
 
+@situs_fields("account")
 class InheritedPretaxAccount(SpecModel):
     """An inherited pre-tax account drawn down under the SECURE Act 10-year rule."""
 
@@ -1341,6 +1394,7 @@ class InheritedPretaxAccount(SpecModel):
     )
 
 
+@situs_fields("pension")
 class Pension(SpecModel):
     """A defined-benefit pension: a flat benefit, or the accrual formula (multiplier x service x salary)."""
 
@@ -1472,6 +1526,7 @@ class Pension(SpecModel):
         return self
 
 
+@situs_fields("annuity")
 class Annuity(SpecModel):
     """An annuity contract."""
 
@@ -1559,6 +1614,7 @@ class Annuity(SpecModel):
     )
 
 
+@situs_fields("fund")
 class DonorAdvisedFund(SpecModel):
     """A donor-advised fund."""
 
@@ -1583,6 +1639,7 @@ class DonorAdvisedFund(SpecModel):
     )
 
 
+@situs_fields("trust")
 class Trust(SpecModel):
     """A revocable or irrevocable trust; the owning person is the grantor."""
 
@@ -1710,6 +1767,7 @@ class _LoanTerms(SpecModel):
         return self
 
 
+@situs_fields("loan")
 class CarLoan(_LoanTerms):
     __doc__ = f"An auto loan. {_LOAN_STATEMENT}"
 
@@ -1720,6 +1778,7 @@ class CarLoan(_LoanTerms):
     name: str = spec_field("Car", description="Vehicle (make/model).", core="CarLoan.name")
 
 
+@situs_fields("loan")
 class StudentLoan(_LoanTerms):
     __doc__ = f"A student loan. {_LOAN_STATEMENT}"
 
@@ -1757,6 +1816,7 @@ class StudentLoan(_LoanTerms):
     )
 
 
+@situs_fields("card")
 class CreditCard(SpecModel):
     """A credit card (revolving debt). ``spending_charged_pct`` routes part of the owner's monthly living
     spending through the card."""
@@ -2106,6 +2166,7 @@ class HomeExpenses(SpecModel):
     )
 
 
+@situs_fields("home")
 class Home(SpecModel):
     """An owned home (optionally with a mortgage)."""
 
@@ -2177,6 +2238,7 @@ class Home(SpecModel):
     )
 
 
+@situs_fields("rental")
 class Rental(SpecModel):
     """A rented apartment."""
 
@@ -2204,6 +2266,7 @@ Housing = Annotated[Home | Rental, Field(discriminator="kind")]
 # --- Insurance -----------------------------------------------------------------------------------
 
 
+@situs_fields("policy")
 class LifeInsurance(SpecModel):
     """A term or whole life policy (``premium_schedule`` maps to ``PremiumIncreaseType``)."""
 
@@ -2304,6 +2367,7 @@ class Marketplace(SpecModel):
     )
 
 
+@situs_fields("policy")
 class GeneralInsurance(SpecModel):
     """A general insurance policy (premium-only in core except for claims)."""
 
