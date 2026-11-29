@@ -82,7 +82,11 @@ fixtures use only synthetic names (a test enforces an allowlist).
   or the coordinator. The waterfall asks the coordinator its tax questions (`tax_with`, the year's tax
   with a prospective draw or sale; `marginal_cost`), and December settlement runs each system's
   `prepare_year_end`, `realize_gains` and `settle`, which records the return and returns the tax lines
-  the payment unit pays.
+  the payment unit pays. `IncomeType` is the shared vocabulary; the U.S. groupings of it (preferential,
+  net investment, the state Treasury-interest exemption) are `countries/us/income_rules.py`, and the
+  states are the U.S. system's region packs (`countries/us/regions.py`, wrapping `tax/state.py`).
+  `docs/countries.md` describes the protocol, `TaxResult`, the ordering and the calendar rule; the stub
+  countries ZZ and ZY (`tests/stub_countries/`) are its worked test packs.
 - **Settlement.** Each payment unit pays the month's bills, and in December the
   year's taxes, through one **household waterfall** (`Family(withdrawal_order=, withdrawal_floors=)`,
   default bank -> fixed income -> brokerage -> Roth basis -> pre-tax (sized for its own tax and

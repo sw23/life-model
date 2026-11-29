@@ -1,0 +1,182 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""Test pack: the stub country **ZY** (currency ZYD) and its tax system (Plan 37.6; Plan 38.7 extends it).
+
+The tax, per person (individual returns), on the income booked in the months the person lives in ZY (worldwide
+income), converted into ZYD at each entry's own month's rate: the brackets :data:`ZY_BRACKETS`, 10% up to 10,000
+ZYD and 30% above. ZY does not tax non-residents.
+
+**The foreign tax credit (one category).** The foreign tax earlier systems levied on the income
+(``TaxInputs.foreign_tax``, already in ZYD) is credited up to the ZY tax on the same income: the ZY tax on the
+whole income less the ZY tax without the foreign-source part (entries whose ``source_country`` is neither ZY nor
+unknown), so foreign income is taxed as the top slice. ::
+
+    tax    = brackets(income)
+    limit  = tax - brackets(income - foreign income)
+    credit = min(foreign tax, limit)
+    total  = tax - credit
+
+The tax year is the calendar year and settles in May (:data:`ZY_CALENDAR`): by default the year's balance is
+accrued in December to ``TaxDue:<id>:ZY`` (in ZYD) and paid in May of the next year. ZY takes nothing from pay and
+has no instalments.
+
+``register_zy(case)`` registers the country for one test; ``zy_country(system)`` is its registry entry.
+"""
+
+import math
+import unittest
+from dataclasses import dataclass, field
+
+from ...countries import Country, register_country, unregister_country
+from ...currency import Currency
+from ...ledger import FlowKind
+from ...people.payment_unit import BillLine
+from ...tax.brackets import apply_brackets
+from ...tax_system import (
+    RESIDENT,
+    FilingUnit,
+    TaxCalendar,
+    TaxInputs,
+    TaxResult,
+    TaxSystemDefaults,
+    WithheldTax,
+    YearEndSettlement,
+)
+from ._common import booked, resident_months, segments
+
+__all__ = ["ZY_BRACKETS", "ZY_CALENDAR", "ZY_CURRENCY", "ZYReturn", "ZYTaxSystem", "register_zy", "zy_country"]
+
+ZY_CURRENCY = Currency("ZYD", "Y$", 2)
+#: ``(lower, upper, rate percent)`` in ZYD: 10% up to 10,000 and 30% above.
+ZY_BRACKETS = ((0.0, 10000.0, 10.0), (10000.0, math.inf, 30.0))
+#: December year-end, settlement on May 31.
+ZY_CALENDAR = TaxCalendar(tax_year_end_month=12, settlement_month=5, settlement_day=31)
+
+
+def zy_tax(income: float) -> float:
+    """The bracket tax on ``income`` ZYD (nothing below zero)."""
+    return apply_brackets(max(0.0, income), [list(row) for row in ZY_BRACKETS])
+
+
+@dataclass(frozen=True)
+class ZYReturn:
+    """One person's ZY return (``TaxResult.detail``), in ZYD."""
+
+    income: float = 0.0
+    #: The part of ``income`` sourced outside ZY.
+    foreign_income: float = 0.0
+    #: The bracket tax on ``income``, before the credit.
+    tax: float = 0.0
+    #: The foreign tax available (every category together) and the credit's limit and amount.
+    foreign_tax: float = 0.0
+    credit_limit: float = 0.0
+    credit: float = 0.0
+
+
+@dataclass(eq=False)
+class ZYTaxSystem(TaxSystemDefaults):
+    """ZY's tax system (see the module docstring).
+
+    ``settles_next_year``, ``log`` and ``settled`` are as for :class:`~.zz.ZZTaxSystem`.
+    """
+
+    settles_next_year: bool = True
+    log: "list | None" = None
+    settled: dict = field(default_factory=dict)
+
+    country = "ZY"
+    currency = "ZYD"
+    calendar = ZY_CALENDAR
+
+    def connections(self, person, year):
+        """Resident in the months the person lives in ZY; not connected otherwise."""
+        months = resident_months(person, year, self.country)
+        return segments([RESIDENT if m in months else None for m in range(1, 13)])
+
+    def filing_units(self, people, year, household):
+        return [FilingUnit(self.country, year, (person,), "individual") for person in people]
+
+    def figures(self, unit: FilingUnit, year: int, inputs: TaxInputs) -> ZYReturn:
+        (member,) = unit.members
+        months = resident_months(member, year, self.country)
+        income = foreign = 0.0
+        for item in booked(member, unit, inputs, self.currency):
+            if item.month not in months:
+                continue
+            income += item.amount
+            if item.entry.source_country not in (None, self.country):
+                foreign += item.amount
+        tax = zy_tax(income)
+        limit = tax - zy_tax(income - foreign)
+        foreign_tax = sum(inputs.foreign_tax.values())
+        return ZYReturn(
+            income=income,
+            foreign_income=foreign,
+            tax=tax,
+            foreign_tax=foreign_tax,
+            credit_limit=limit,
+            credit=min(foreign_tax, max(0.0, limit)),
+        )
+
+    def compute(self, unit, year, inputs):
+        (member,) = unit.members
+        figures = self.figures(unit, year, inputs)
+        total = figures.tax - figures.credit
+        rate = next(rate for low, high, rate in ZY_BRACKETS if figures.income < high)
+        return TaxResult(
+            self.country,
+            year,
+            self.currency,
+            income_tax_national=figures.tax,
+            foreign_tax_credit=figures.credit,
+            total=total,
+            balance_due=total,
+            marginal_rate=rate,
+            by_member={member.unique_id: total},
+            detail=figures,
+        )
+
+    def pays_during_year(self, unit, year):
+        return self.settles_next_year
+
+    def settle(self, unit, year, inputs, *, paid_as_you_go):
+        (member,) = unit.members
+        result = self.compute(unit, year, inputs)
+        self.settled[(year, member.unique_id)] = (result, inputs)
+        if self.log is not None:
+            self.log.append((self.country, "settle", year, member.unique_id))
+        line = BillLine(result.total, FlowKind.TAX, member, f"{year} ZY income tax", sink="ZY: revenue")
+        return YearEndSettlement(self.currency, result.total, [line], result=result)
+
+    def withholds_from(self, job):
+        return False
+
+    def payroll(self, job, pay):
+        return []
+
+    def withholding(self, job, pay):
+        return WithheldTax()
+
+    def instalments(self, unit, year, month):
+        return []
+
+    def treatment(self, kind, person, year):
+        return None
+
+    def capital_gain(self, disposition, person):
+        return None
+
+
+def zy_country(system: "ZYTaxSystem | None" = None) -> Country:
+    """ZY's registry entry, with ``system`` (or a fresh :class:`ZYTaxSystem`)."""
+    return Country(code="ZY", name="Whyland", currency=ZY_CURRENCY, tax_system=system or ZYTaxSystem())
+
+
+def register_zy(case: unittest.TestCase, *, system: "ZYTaxSystem | None" = None) -> Country:
+    """Register ZY until ``case`` cleans up."""
+    country = register_country(zy_country(system), test_only=True)
+    case.addCleanup(unregister_country, "ZY")
+    return country
