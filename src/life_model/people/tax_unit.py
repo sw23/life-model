@@ -36,6 +36,7 @@ from ..tax.state import (
 from ..tax.tax import TaxesDue, compute_taxes
 
 if TYPE_CHECKING:
+    from ..tax.payments import Form2210
     from .family import Family
     from .person import Person
 
@@ -1658,7 +1659,7 @@ class TaxUnit:
         are figured, and the balance due (or refund) is accrued to the head's tax balance, paid (received) in
         April of the next year. The ledger's tax lines for the year are the return's liabilities: the
         withholding and estimated payments already posted, and here each line's remainder."""
-        from ..tax.payments import payments_of, underpayment_penalty
+        from ..tax.payments import payments_of
 
         model = self.members[0].model
         year = model.year
@@ -1667,38 +1668,10 @@ class TaxUnit:
             self._apply_capital_loss_netting()
             taxes = self.get_income_taxes_due()
         # January's installment (decided now, on the year's actual tax) and the underpayment penalty.
-        estimated_q4 = 0.0
-        for member in self.living_members:
-            policy = getattr(member, "estimated_payments", None)
-            if policy is None:
-                continue
-            if policy.quarterly is not None:
-                q4 = float(policy.quarterly[3])
-            else:
-                required = self._required_annual_payment(member, policy, projected=False, taxes=taxes)
-                paid = sum(payments_of(m, year).estimated_total for m in self.members) + estimated_q4
-                q4 = max(0.0, required - self._withholding_for_estimates(year) - paid)
-            if q4 > 0.005:
-                member._estimated_q4 = (year, q4)
-                estimated_q4 += q4
+        installments, estimated_q4, form2210 = self._estimated_tax_figures(taxes)
+        for member, q4 in installments:
+            member._estimated_q4 = (year, q4)
         records = [payments_of(m, year) for m in self.members]
-        summary = self._payments_summary(taxes, None, estimated_q4)
-        estimated = [item for r in records for item in r.estimated]
-        if estimated_q4:
-            estimated.append((3, estimated_q4))
-        prior_tax, prior_agi = self._prior_year(head)
-        form2210 = underpayment_penalty(
-            year,
-            tax_for_estimates(taxes),
-            summary["federal_income_tax_withheld"]
-            + summary["additional_medicare_tax_withheld"]
-            + summary["excess_social_security_withheld"],
-            estimated,
-            prior_year_tax=prior_tax,
-            prior_year_agi=prior_agi,
-            separate=self.filing_status.name == "MARRIED_FILING_SEPARATELY",
-            config=self.config,
-        )
         taxes.estimated_tax_penalty = form2210.penalty
         tax_return = build_tax_return(self, taxes, self._payments_summary(taxes, form2210, estimated_q4))
         model.tax_returns[(tax_return.year, tax_return.unit_id)] = tax_return
@@ -1742,6 +1715,49 @@ class TaxUnit:
         for member in self.members:
             member.stat_itemized_deductions = itemized_claimed * shares[member.unique_id]
         self._fold_decedent_stats()
+
+    def _estimated_tax_figures(self, taxes: TaxesDue) -> "tuple[list[tuple[Person, float]], float, Form2210]":
+        """The year's January installment and Form 2210 for a unit that pays as it goes, from the year's
+        ``taxes``, without recording anything: each living member's January installment (those over half a
+        cent), their total, and the Form 2210 figured with them. :meth:`_settle_year_paid_as_you_go` records
+        the installments; ``USTaxSystem.compute`` reads the same figures for the year's return."""
+        from ..tax.payments import payments_of, underpayment_penalty
+
+        year = self.members[0].model.year
+        installments: list[tuple[Person, float]] = []
+        estimated_q4 = 0.0
+        for member in self.living_members:
+            policy = getattr(member, "estimated_payments", None)
+            if policy is None:
+                continue
+            if policy.quarterly is not None:
+                q4 = float(policy.quarterly[3])
+            else:
+                required = self._required_annual_payment(member, policy, projected=False, taxes=taxes)
+                paid = sum(payments_of(m, year).estimated_total for m in self.members) + estimated_q4
+                q4 = max(0.0, required - self._withholding_for_estimates(year) - paid)
+            if q4 > 0.005:
+                installments.append((member, q4))
+                estimated_q4 += q4
+        records = [payments_of(m, year) for m in self.members]
+        summary = self._payments_summary(taxes, None, estimated_q4)
+        estimated = [item for r in records for item in r.estimated]
+        if estimated_q4:
+            estimated.append((3, estimated_q4))
+        prior_tax, prior_agi = self._prior_year(self.members[0])
+        form2210 = underpayment_penalty(
+            year,
+            tax_for_estimates(taxes),
+            summary["federal_income_tax_withheld"]
+            + summary["additional_medicare_tax_withheld"]
+            + summary["excess_social_security_withheld"],
+            estimated,
+            prior_year_tax=prior_tax,
+            prior_year_agi=prior_agi,
+            separate=self.filing_status.name == "MARRIED_FILING_SEPARATELY",
+            config=self.config,
+        )
+        return installments, estimated_q4, form2210
 
     def _net_payments(self, lines: "list[_BillLine]", records, head) -> None:
         """Take the year's withholding and in-year estimated payments off the matching tax lines (federal

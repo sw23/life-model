@@ -268,7 +268,7 @@ class TestProtocol(unittest.TestCase):
         self.assertEqual(system.benefits(FilingUnit("ZZ", 2030, (object(),), "individual"), 2030), [])
 
     def test_country_tax_system_slot(self):
-        self.assertIsNone(get_country("US").tax_system)  # Plan 37.2 fills it in
+        self.assertIsInstance(get_country("US").tax_system, TaxSystem)  # Plan 37.2 (test_us_tax_system.py)
         currency = Currency("ZZD", "Z$", 2)
         stub = Country(code="ZZ", name="Stubland", currency=currency, tax_system=StubTaxSystem())
         self.assertIsInstance(stub.tax_system, TaxSystem)
