@@ -12,11 +12,14 @@ the config still raises :class:`~life_model.config.models.UnknownStateError` for
 
 Its config model is :class:`~life_model.config.models.USConfigModel`, the packaged
 ``config/data/financial_defaults.yaml`` that also carries the neutral base (``model.config``).
+
+Its spec fragment (:mod:`life_model.countries.us.spec`) is today's spec, in its legacy placement.
 """
 
 from ...config.models import DEFAULT_STATE_KEY, US_STATE_CODES, USConfigModel
 from ...currency import get_currency
 from .. import Country, register_country
+from .spec import fragment as _spec_fragment
 
 #: The United States pack's registry entry.
 US = register_country(
@@ -27,5 +30,6 @@ US = register_country(
         region_field="state",
         regions=US_STATE_CODES | {DEFAULT_STATE_KEY},
         config_model=USConfigModel,
+        spec_fragment=_spec_fragment,
     )
 )

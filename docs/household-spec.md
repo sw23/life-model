@@ -37,6 +37,18 @@ error: put what already happened into the starting state (for example a marriage
 
 `marry`, `divorce`, `retire`, `change_job`, `move`, `buy_home`, `sell_home`, `one_time_expense`, `recurring_expense`, `change_spending`, `add_account`, `reserve_cash`, `contribute`, `stop_contribution`, `change_contribution`, `convert_to_roth`, `claim_social_security`, `die`, `refinance`, `renew_mortgage`, `pay_mortgage_at_maturity`, `prepay_mortgage`, `heloc_draw`, `draw_bridge`, `repay_bridge`, `disability`.
 
+## Countries
+
+Each country pack contributes its part of the spec as a fragment (`life_model.spec.fragments`): its residence entry, person block, account kinds, events and elections. Fields in a country's *legacy placement* stay at the top level of the spec instead of in its block.
+
+### United States (US)
+
+Region field: `state`. Currency: USD.
+
+- Legacy placement: `meta.default_state`, `people[].state`, `people[].residency`, `people[].widowed_year`, `people[].estimated_payments`, `people[].social_security`, `people[].healthcare`, `people[].self_employment`, `people[].roth_conversion`, `relationships.marriages[].filing_status`.
+- Account kinds: `bank`, `cash_reserve`, `fixed_income`, `brokerage`, `401k`, `traditional_ira`, `roth_ira`, `hsa`, `529`, `inherited_pretax`, `pension`, `annuity`, `daf`, `trust`.
+- Events: `marry`, `divorce`, `retire`, `change_job`, `move`, `buy_home`, `sell_home`, `one_time_expense`, `recurring_expense`, `change_spending`, `add_account`, `reserve_cash`, `contribute`, `stop_contribution`, `change_contribution`, `convert_to_roth`, `claim_social_security`, `die`, `refinance`, `renew_mortgage`, `pay_mortgage_at_maturity`, `prepay_mortgage`, `heloc_draw`, `draw_bridge`, `repay_bridge`, `disability`.
+
 ## HouseholdSpec
 
 A complete household: metadata, optional economy overrides, people, relationships, events.

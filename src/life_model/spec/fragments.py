@@ -1,0 +1,217 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""Country spec fragments: the parts of the household spec a country pack contributes (Plan 36-D1a).
+
+A pack describes its part of the spec as a :class:`SpecFragment`:
+
+* ``residence``: its residence entry model, discriminated on ``country`` (``{country: US, state: NY}``);
+* ``person_block``: its person-level block model, the field ``people[].<block_field>``;
+* ``accounts``: its account kinds (models discriminated on ``kind``);
+* ``events``: its events (models discriminated on ``action``, subclasses of ``EventBase``);
+* ``elections``: its elections (models discriminated on ``election``);
+* ``legacy_fields``: the spec paths of its fields that live outside its block, at the top level
+  (documentation; the U.S. fields keep that placement, so every existing spec validates unchanged).
+
+:mod:`life_model.spec.schema` builds the ``Account``, ``Event``, ``Residence`` and ``Election``
+unions and the person blocks from :func:`fragments`, in registration order of the known countries,
+so the schema is deterministic. A built-in pack supplies its fragment through
+``Country.spec_fragment`` (a zero-argument callable), which the schema loads at import; the U.S.
+fragment registers today's spec. A test registers a stub country's fragment with
+``register_fragment(fragment, test_only=True)``, which reassembles the schema, and removes it with
+:func:`unregister_fragment`. Production registration closes at the first :func:`life_model.spec.load`.
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, Literal, get_args, get_origin
+
+from pydantic import BaseModel
+
+from ..countries import get_country, known_countries
+
+__all__ = [
+    "FragmentRegistrationError",
+    "SpecFragment",
+    "block_description",
+    "close_registration",
+    "discriminator_values",
+    "fragment_for",
+    "fragments",
+    "load_pack_fragments",
+    "on_change",
+    "register_fragment",
+    "registration_closed",
+    "unregister_fragment",
+]
+
+
+class FragmentRegistrationError(RuntimeError):
+    """A fragment that cannot be registered (closed registry, duplicate country or discriminator value)."""
+
+
+@dataclass(frozen=True)
+class SpecFragment:
+    """One country's part of the household spec."""
+
+    #: ISO 3166-1 alpha-2 code of a registered country.
+    country: str
+    #: The residence entry model; its ``country`` field is ``Literal[<country>]``.
+    residence: type[BaseModel] | None = None
+    #: The person-level block model, placed at ``people[].<block_field>``.
+    person_block: type[BaseModel] | None = None
+    #: The person field name of the block (``"canada"``); given exactly when ``person_block`` is.
+    block_field: str | None = None
+    #: Account kind models, each with a ``kind`` literal.
+    accounts: tuple[type[BaseModel], ...] = ()
+    #: Event models, each with an ``action`` literal.
+    events: tuple[type[BaseModel], ...] = ()
+    #: Election models, each with an ``election`` literal.
+    elections: tuple[type[BaseModel], ...] = ()
+    #: Spec paths of the country's fields placed outside its block (``"people[].state"``).
+    legacy_fields: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if (self.person_block is None) != (self.block_field is None):
+            raise ValueError(f"fragment {self.country}: person_block and block_field must be given together")
+        for name in ("accounts", "events", "elections", "legacy_fields"):
+            object.__setattr__(self, name, tuple(getattr(self, name)))
+        if self.residence is not None and discriminator_values(self.residence, "country") != (self.country,):
+            raise ValueError(
+                f"fragment {self.country}: the residence model's 'country' must be Literal[{self.country!r}]"
+            )
+        for models, key in ((self.accounts, "kind"), (self.events, "action"), (self.elections, "election")):
+            for model in models:
+                if not discriminator_values(model, key):
+                    raise ValueError(f"fragment {self.country}: {model.__name__} has no {key!r} literal")
+
+
+def discriminator_values(model: type[BaseModel], key: str) -> tuple[Any, ...]:
+    """The literal values of ``model``'s discriminator field ``key`` (empty when it is not a literal)."""
+    info = model.model_fields.get(key)
+    if info is None or get_origin(info.annotation) is not Literal:
+        return ()
+    return get_args(info.annotation)
+
+
+def block_description(fragment: SpecFragment) -> str:
+    """The description of the fragment's ``people[].<block_field>`` field."""
+    country = get_country(fragment.country)
+    return f"{country.name} ({country.code}) fields of this person."
+
+
+_FRAGMENTS: dict[str, SpecFragment] = {}
+_TEST_ONLY: set[str] = set()
+_CLOSED = False
+_ASSEMBLERS: list[Callable[[], None]] = []
+
+
+def fragments() -> tuple[SpecFragment, ...]:
+    """Every registered fragment, in registration order of the known countries (the U.S. first)."""
+    order = {country.code: index for index, country in enumerate(known_countries())}
+    return tuple(sorted(_FRAGMENTS.values(), key=lambda f: order.get(f.country, len(order))))
+
+
+def fragment_for(country: str) -> SpecFragment | None:
+    """The registered fragment of ``country``, or None."""
+    return _FRAGMENTS.get(country)
+
+
+def registration_closed() -> bool:
+    """Whether production registration is closed (after the first ``load()``)."""
+    return _CLOSED
+
+
+def close_registration() -> None:
+    """Refuse production registrations from now on (``life_model.spec.load`` calls this); tests stay open."""
+    global _CLOSED
+    _CLOSED = True
+
+
+def register_fragment(fragment: SpecFragment, *, test_only: bool = False) -> SpecFragment:
+    """Register ``fragment`` and reassemble the schema; returns it.
+
+    ``test_only`` marks a stub country's fragment, which tests may register at any time and remove with
+    :func:`unregister_fragment`. A production fragment is refused once the first spec has been loaded.
+
+    Raises:
+        UnknownCountryError: the fragment's country is not registered.
+        FragmentRegistrationError: registration is closed, the country already has a fragment, or an
+            account kind, event action or election repeats one another fragment registered.
+    """
+    get_country(fragment.country)
+    if _CLOSED and not test_only:
+        raise FragmentRegistrationError(
+            f"fragment {fragment.country}: registration closed after the first spec was loaded; a country pack "
+            "registers its fragment when the schema is imported"
+        )
+    if fragment.country in _FRAGMENTS:
+        raise FragmentRegistrationError(f"country {fragment.country} already has a spec fragment")
+    _check_unique(fragment)
+    _FRAGMENTS[fragment.country] = fragment
+    if test_only:
+        _TEST_ONLY.add(fragment.country)
+    try:
+        _reassemble()
+    except Exception:
+        del _FRAGMENTS[fragment.country]
+        _TEST_ONLY.discard(fragment.country)
+        _reassemble()
+        raise
+    return fragment
+
+
+def unregister_fragment(country: str) -> None:
+    """Remove a fragment registered with ``test_only=True`` and reassemble the schema."""
+    if country not in _TEST_ONLY:
+        raise ValueError(f"only a test-only fragment can be unregistered, not {country!r}")
+    _TEST_ONLY.discard(country)
+    del _FRAGMENTS[country]
+    _reassemble()
+
+
+def load_pack_fragments() -> None:
+    """Register the fragment of every known country whose pack supplies one (``Country.spec_fragment``)."""
+    for country in known_countries():
+        if country.spec_fragment is not None and country.code not in _FRAGMENTS:
+            fragment = country.spec_fragment()
+            if fragment.country != country.code:
+                raise ValueError(f"country {country.code}: its spec_fragment is for {fragment.country}")
+            register_fragment(fragment)
+
+
+def on_change(assembler: Callable[[], None]) -> None:
+    """Call ``assembler`` after every registration change (the schema rebuilds its unions)."""
+    _ASSEMBLERS.append(assembler)
+
+
+def _reassemble() -> None:
+    for assembler in _ASSEMBLERS:
+        assembler()
+
+
+def _check_unique(fragment: SpecFragment) -> None:
+    taken: dict[tuple[str, Any], str] = {}
+    for other in _FRAGMENTS.values():
+        for key, value in _keys(other):
+            taken[(key, value)] = other.country
+    if fragment.block_field is not None:
+        for other in _FRAGMENTS.values():
+            if other.block_field == fragment.block_field:
+                raise FragmentRegistrationError(
+                    f"fragment {fragment.country}: person block {fragment.block_field!r} is {other.country}'s"
+                )
+    for key, value in _keys(fragment):
+        owner = taken.get((key, value))
+        if owner is not None:
+            raise FragmentRegistrationError(f"fragment {fragment.country}: {key} {value!r} is already {owner}'s")
+
+
+def _keys(fragment: SpecFragment) -> list[tuple[str, Any]]:
+    keys = []
+    for models, key in ((fragment.accounts, "kind"), (fragment.events, "action"), (fragment.elections, "election")):
+        for model in models:
+            keys += [(key, value) for value in discriminator_values(model, key)]
+    return keys

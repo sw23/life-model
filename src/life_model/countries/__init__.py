@@ -95,6 +95,9 @@ class Country:
     mortality_table: Any | None = None
     #: The country's realized-economy series (Plan 36.7).
     realized_economy: Any | None = None
+    #: A zero-argument callable returning the pack's ``life_model.spec.fragments.SpecFragment`` (Plan 36.4);
+    #: the spec schema calls it at import, so it imports the schema lazily.
+    spec_fragment: Any | None = None
 
     def __post_init__(self) -> None:
         Jurisdiction(self.code)  # validates the code's shape

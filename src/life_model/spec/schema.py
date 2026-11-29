@@ -31,6 +31,8 @@ Conventions (enforced by the field types and :mod:`life_model.spec.validate`):
 from calendar import monthrange
 from datetime import date
 from decimal import Decimal
+from functools import reduce
+from operator import or_
 from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import (
@@ -42,6 +44,7 @@ from pydantic import (
     model_serializer,
     model_validator,
 )
+from pydantic.fields import FieldInfo
 
 #: Version of the spec format written by :func:`life_model.spec.io.dump`.
 SPEC_VERSION = 1
@@ -100,6 +103,18 @@ class SpecModel(BaseModel):
     NOT_YET_SUPPORTED: ClassVar[str | None] = None
     #: The core class this model is built into (documentation only).
     CORE_CLASS: ClassVar[str | None] = None
+    #: Fields serialized only when set (the output-shape rule: a spec that does not use a newer field dumps
+    #: as it did before the field existed, so ``RunResult.to_json`` is unchanged).
+    _OMIT_WHEN_NONE: ClassVar[tuple[str, ...]] = ()
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_fields(self, handler: SerializerFunctionWrapHandler) -> Any:
+        data = handler(self)
+        if self._OMIT_WHEN_NONE and isinstance(data, dict):
+            for name in self._OMIT_WHEN_NONE:
+                if data.get(name, "") is None:
+                    del data[name]
+        return data
 
 
 # --- Unit types ---------------------------------------------------------------------------------
@@ -200,18 +215,7 @@ class Meta(SpecModel):
     def _sorted_codes(cls, value: list[str] | None) -> list[str] | None:
         return None if value is None else sorted(set(value))
 
-    #: Fields serialized only when set (the output-shape rule: a U.S.-only spec dumps as it did before
-    #: these fields existed, so ``RunResult.to_json`` is unchanged).
-    _OMIT_WHEN_NONE: ClassVar[tuple[str, ...]] = ("default_country", "reporting_currency")
-
-    @model_serializer(mode="wrap")
-    def _omit_unset_country_fields(self, handler: SerializerFunctionWrapHandler) -> Any:
-        data = handler(self)
-        if isinstance(data, dict):
-            for name in self._OMIT_WHEN_NONE:
-                if data.get(name, "") is None:
-                    del data[name]
-        return data
+    _OMIT_WHEN_NONE = ("default_country", "reporting_currency")
 
 
 class StochasticEconomy(SpecModel):
@@ -1601,23 +1605,8 @@ class Trust(SpecModel):
     )
 
 
-Account = Annotated[
-    BankAccount
-    | CashReserveAccount
-    | FixedIncomeAccount
-    | BrokerageAccount
-    | Job401k
-    | TraditionalIRA
-    | RothIRA
-    | HealthSavingsAccount
-    | Plan529
-    | InheritedPretaxAccount
-    | Pension
-    | Annuity
-    | DonorAdvisedFund
-    | Trust,
-    Field(discriminator="kind"),
-]
+# ``Account``, the union of every account kind discriminated by ``kind``, is assembled from the country
+# fragments at the end of this module (``_assemble``).
 
 
 def _string_kind(item: Any) -> Any:
@@ -2970,7 +2959,7 @@ class Person(SpecModel):
         "the budget; a spouse who leaves it out spends nothing of their own.",
     )
     jobs: list[Job] = spec_field(default_factory=list, description="Jobs (W-2).")
-    accounts: list[Account] = spec_field(default_factory=list, description="Accounts, discriminated by 'kind'.")
+    accounts: list["Account"] = spec_field(default_factory=list, description="Accounts, discriminated by 'kind'.")
     unpaid_bills_debt: NonNegativeMoney = spec_field(
         0.0,
         description="Opening balance of unpaid bills carried into the first month's settlement.",
@@ -3195,7 +3184,7 @@ class AddAccountEvent(EventBase):
     """Open an account."""
 
     action: Literal["add_account"]
-    account: Account = spec_field(description="The account opened.")
+    account: "Account" = spec_field(description="The account opened.")
 
     @model_validator(mode="before")
     @classmethod
@@ -3477,65 +3466,8 @@ class DieEvent(EventBase):
     action: Literal["die"]
 
 
-Event = Annotated[
-    MarryEvent
-    | DivorceEvent
-    | RetireEvent
-    | ChangeJobEvent
-    | MoveEvent
-    | BuyHomeEvent
-    | SellHomeEvent
-    | OneTimeExpenseEvent
-    | RecurringExpenseEvent
-    | ChangeSpendingEvent
-    | AddAccountEvent
-    | ReserveCashEvent
-    | ContributeEvent
-    | StopContributionEvent
-    | ChangeContributionEvent
-    | ConvertToRothEvent
-    | ClaimSocialSecurityEvent
-    | DieEvent
-    | RefinanceEvent
-    | MortgageRenewalEvent
-    | MortgageMaturityEvent
-    | MortgagePrepaymentEvent
-    | HelocDrawEvent
-    | DrawBridgeEvent
-    | RepayBridgeEvent
-    | DisabilityEvent,
-    Field(discriminator="action"),
-]
-
-#: Every event action name, in schema order.
-EVENT_ACTIONS: tuple[str, ...] = (
-    "marry",
-    "divorce",
-    "retire",
-    "change_job",
-    "move",
-    "buy_home",
-    "sell_home",
-    "one_time_expense",
-    "recurring_expense",
-    "change_spending",
-    "add_account",
-    "reserve_cash",
-    "contribute",
-    "stop_contribution",
-    "change_contribution",
-    "convert_to_roth",
-    "claim_social_security",
-    "die",
-    "refinance",
-    "renew_mortgage",
-    "pay_mortgage_at_maturity",
-    "prepay_mortgage",
-    "heloc_draw",
-    "draw_bridge",
-    "repay_bridge",
-    "disability",
-)
+# ``Event``, the union of every event discriminated by ``action``, and ``EVENT_ACTIONS`` are assembled from
+# the country fragments at the end of this module (``_assemble``).
 
 
 #: Payment sources of the household waterfall (``people.tax_unit.DEFAULT_WITHDRAWAL_ORDER``).
@@ -3576,7 +3508,7 @@ class HouseholdSpec(SpecModel):
         unit="money",
         core="Family.withdrawal_floors",
     )
-    events: list[Event] = spec_field(default_factory=list, description="Dated life events.")
+    events: list["Event"] = spec_field(default_factory=list, description="Dated life events.")
     actuals: ActualsByYear | None = spec_field(
         None,
         description="What the household's real documents say, by tax year (filed 1040 lines, W-2s, 1099s, "
@@ -3613,3 +3545,80 @@ class HouseholdSpec(SpecModel):
 def json_schema() -> dict[str, Any]:
     """The JSON Schema of :class:`HouseholdSpec` (for tool-use definitions)."""
     return HouseholdSpec.model_json_schema()
+
+
+# --- Country fragments ---------------------------------------------------------------------------
+#
+# The unions below are built from the registered country fragments (``spec.fragments``), in registration
+# order of the known countries. The U.S. fragment registers today's account kinds and events in their
+# schema order, so the assembled schema is the static one it replaced. Registering a test fragment later
+# reassembles them and rebuilds the models that hold them.
+
+from . import fragments as _fragments
+
+#: Every account kind (``Person.accounts``, ``AddAccountEvent.account``), discriminated by ``kind``.
+Account: Any = None
+#: Every event (``HouseholdSpec.events``), discriminated by ``action``.
+Event: Any = None
+#: Every country's residence entry, discriminated by ``country`` (None until a fragment registers one).
+Residence: Any = None
+#: Every country's election, discriminated by ``election`` (None until a fragment registers one).
+Election: Any = None
+#: Every event action name, in schema order.
+EVENT_ACTIONS: tuple[str, ...] = ()
+#: The person block fields ``_assemble`` added to ``Person``.
+_PERSON_BLOCKS: tuple[str, ...] = ()
+
+
+def _union(models: list[type[BaseModel]], key: str) -> Any:
+    if not models:
+        return None
+    if len(models) == 1:
+        return models[0]
+    return Annotated[reduce(or_, models), Field(discriminator=key)]
+
+
+def _set_annotation(model: type[BaseModel], name: str, annotation: Any) -> None:
+    # The first build resolves the class's own forward reference ("Account"); a rebuild re-reads the field the
+    # way Pydantic reads a class annotation (an ``Annotated`` union's discriminator moves into the field).
+    if model.__pydantic_complete__:
+        model.__pydantic_fields__[name] = FieldInfo.from_annotated_attribute(
+            annotation, model.__pydantic_fields__[name]
+        )
+
+
+def _assemble() -> None:
+    """Build the fragment unions and person blocks, and rebuild the models that hold them."""
+    global Account, Event, Residence, Election, EVENT_ACTIONS, _PERSON_BLOCKS
+    found = _fragments.fragments()
+    events = [model for fragment in found for model in fragment.events]
+    Account = _union([model for fragment in found for model in fragment.accounts], "kind")
+    Event = _union(events, "action")
+    Residence = _union([fragment.residence for fragment in found if fragment.residence is not None], "country")
+    Election = _union([model for fragment in found for model in fragment.elections], "election")
+    EVENT_ACTIONS = tuple(action for model in events for action in _fragments.discriminator_values(model, "action"))
+    _set_annotation(Person, "accounts", list[Account])
+    _set_annotation(AddAccountEvent, "account", Account)
+    _set_annotation(HouseholdSpec, "events", list[Event])
+    blocks = {fragment.block_field: fragment for fragment in found if fragment.block_field is not None}
+    for name in _PERSON_BLOCKS:
+        del Person.__pydantic_fields__[name]
+    own = tuple(name for name in Person._OMIT_WHEN_NONE if name not in _PERSON_BLOCKS)
+    _PERSON_BLOCKS = ()
+    for name, fragment in blocks.items():
+        if name in Person.__pydantic_fields__:
+            raise _fragments.FragmentRegistrationError(
+                f"fragment {fragment.country}: person block {name!r} is already a Person field"
+            )
+        Person.__pydantic_fields__[name] = FieldInfo.from_annotated_attribute(
+            fragment.person_block | None, spec_field(None, description=_fragments.block_description(fragment))
+        )
+        _PERSON_BLOCKS += (name,)
+    Person._OMIT_WHEN_NONE = own + _PERSON_BLOCKS  # Person's own optional fields, then the blocks
+    for model in (Person, AddAccountEvent, HouseholdSpec):
+        model.model_rebuild(force=True)
+
+
+_fragments.load_pack_fragments()
+_assemble()
+_fragments.on_change(_assemble)

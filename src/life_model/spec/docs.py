@@ -18,6 +18,7 @@ from pydantic import BaseModel
 from pydantic_core import PydanticUndefined
 
 from ..countries import DEFAULT_COUNTRY, get_country
+from . import fragments
 from . import schema as s
 
 _INTRO = """# Household spec reference
@@ -129,6 +130,10 @@ def _models_in_order() -> list[type[BaseModel]]:
             visit(arg)
 
     visit(s.HouseholdSpec)
+    for fragment in fragments.fragments():  # models no spec field holds yet
+        for model in (fragment.residence, *fragment.elections):
+            if model is not None:
+                visit(model)
     return seen
 
 
@@ -194,6 +199,43 @@ def _child_bands_section() -> list[str]:
     return lines
 
 
+def _literals(models: tuple[type[BaseModel], ...], key: str) -> str:
+    return ", ".join(f"`{value}`" for model in models for value in fragments.discriminator_values(model, key))
+
+
+def _countries_section() -> list[str]:
+    """One section per registered country fragment (``life_model.spec.fragments``)."""
+    lines = [
+        "## Countries\n",
+        (
+            "Each country pack contributes its part of the spec as a fragment (`life_model.spec.fragments`): its "
+            "residence entry, person block, account kinds, events and elections. Fields in a country's *legacy "
+            "placement* stay at the top level of the spec instead of in its block.\n"
+        ),
+    ]
+    for fragment in fragments.fragments():
+        country = get_country(fragment.country)
+        lines.append(f"### {country.name} ({country.code})\n")
+        region = f"`{country.region_field}`" if country.region_field else "none"
+        lines.append(f"Region field: {region}. Currency: {country.currency.code}.\n")
+        items = []
+        if fragment.residence is not None:
+            items.append(f"Residence entry: {_model_link(fragment.residence)}.")
+        if fragment.person_block is not None:
+            items.append(f"Person block: `people[].{fragment.block_field}` ({_model_link(fragment.person_block)}).")
+        if fragment.legacy_fields:
+            items.append("Legacy placement: " + ", ".join(f"`{path}`" for path in fragment.legacy_fields) + ".")
+        for label, models, key in (
+            ("Account kinds", fragment.accounts, "kind"),
+            ("Events", fragment.events, "action"),
+            ("Elections", fragment.elections, "election"),
+        ):
+            if models:
+                items.append(f"{label}: {_literals(models, key)}.")
+        lines += [f"- {item}" for item in items] + [""]
+    return lines
+
+
 #: Generated sections appended after a model's table.
 _EXTRA_SECTIONS = {"Child": _child_bands_section}
 
@@ -204,6 +246,7 @@ def render_markdown() -> str:
     lines = [_INTRO]
     lines.append("## Event actions\n")
     lines.append(", ".join(f"`{a}`" for a in s.EVENT_ACTIONS) + ".\n")
+    lines += _countries_section()
     for model in _models_in_order():
         lines.append(f"## {model.__name__}\n")
         doc = " ".join((model.__doc__ or "").split())
