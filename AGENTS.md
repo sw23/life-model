@@ -68,7 +68,9 @@ fixtures use only synthetic names (a test enforces an allowlist).
   at -100 in `pre_step`), then construction order.
 - **Paying and filing.** `Family.step` groups members into **payment units**
   (`PaymentUnit.build`, `people/payment_unit.py`): a single person, or a married couple who pool their
-  money (Phase A reads that from the joint election, so spouses filing separately are two units). The
+  money (the household's rule, `Family(shared_waterfall=)`: by default a couple shares one waterfall unless a
+  system's election keeps them apart, `TaxSystem.pays_separately`, so U.S. spouses filing separately are two units
+  and a ZY couple is one). The
   payment unit holds only payment code: the waterfall, bills, floors and the cash side of settlement.
   Filing is separate: its `TaxCoordinator` (`tax_coordinator.py`) asks every registered country's
   `TaxSystem` (`tax_system.py`, reached through the country registry) for its `connections` to each

@@ -26,6 +26,7 @@ class Family(LifeModelAgent):
         *args,
         withdrawal_order: "tuple[str, ...] | None" = None,
         withdrawal_floors: "Mapping[str, float] | None" = None,
+        shared_waterfall: bool | None = None,
     ):
         """Family
 
@@ -41,6 +42,11 @@ class Family(LifeModelAgent):
                 ``"roth_basis"`` and ``"roth_earnings"``). Waterfall draws stop at each floor and
                 spill to the next source; statutory RMDs, HSA medical reimbursements, Roth
                 conversions, contribution plans and explicit events still run. Keyword-only.
+            shared_waterfall (bool, optional): How married members pay (the household's grouping into payment
+                units, Plan 38.2): True, a couple always shares one waterfall; False, every member pays from their own
+                (joint accounts stay usable by both); None (the default), a couple shares one unless an election of a
+                tax system covering them keeps their money apart (``TaxSystem.pays_separately``: the U.S.
+                married-filing-separately election). Keyword-only.
         """
         super().__init__(model)
         self.members = list(args)
@@ -50,6 +56,19 @@ class Family(LifeModelAgent):
         self.withdrawal_order = DEFAULT_WITHDRAWAL_ORDER if withdrawal_order is None else tuple(withdrawal_order)
         self._withdrawal_floors: dict[str, float] = {}
         self.withdrawal_floors = withdrawal_floors
+        if shared_waterfall is not None and not isinstance(shared_waterfall, bool):
+            raise TypeError(f"shared_waterfall must be True, False or None; got {shared_waterfall!r}")
+        self.shared_waterfall = shared_waterfall
+
+    def shares_waterfall(self, member) -> bool:
+        """Whether married ``member`` pays through one waterfall with their spouse (:attr:`shared_waterfall`; by
+        default unless a tax system covering them says they pay separately). Independent of any one tax system."""
+        if self.shared_waterfall is not None:
+            return self.shared_waterfall
+        from ..tax_coordinator import registered_tax_systems
+
+        year = member.model.year
+        return not any(system.pays_separately(member, year) for system in registered_tax_systems())
 
     @property
     def withdrawal_floors(self) -> dict[str, float]:

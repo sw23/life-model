@@ -210,6 +210,12 @@ class TaxCoordinator:
                 total += self._in_payment_currency(amount, system.currency)
         return total
 
+    def single_return(self) -> bool:
+        """Whether one system taxes the members, on one return (every U.S. household): :meth:`tax_with` then asks it
+        directly, and a hypothetical entry may name any member."""
+        plan = self._systems_and_units()
+        return len(plan) == 1 and len(plan[0][1]) == 1
+
     def marginal_cost(self, member: Any, entries: "list[IncomeEntry] | tuple[IncomeEntry, ...]") -> float:
         """What adding ``entries`` (``member``'s prospective income: a draw from one source, a sale) costs in tax
         and penalties across every system taxing the unit, in the payment currency: ``tax_with(entries) −

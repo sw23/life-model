@@ -22,6 +22,7 @@ step (:meth:`USTaxSystem.realize_gains`); ``preview`` of a sale nets the preview
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from ...tax.federal import FilingStatus
 from ...tax.income import IncomeType
 from ...tax.return_record import TaxReturn, build_tax_return
 from ...tax.tax import TaxesDue
@@ -427,6 +428,14 @@ class USTaxSystem(TaxSystemDefaults):
         """Warn once (per head, per run) when a payment unit's members declare differing U.S. states
         (:func:`~life_model.countries.us.regions.warn_if_mixed_states`)."""
         regions.warn_if_mixed_states(unit.members)
+
+    def pays_separately(self, person: Any, year: int) -> bool:
+        """A married person whose U.S. filing election is not joint (married filing separately) keeps a separate
+        waterfall from their spouse, when the U.S. taxes them as a resident or citizen this year (the election
+        covers them only then; a non-resident files no joint or separate return)."""
+        if person.filing_status == FilingStatus.MARRIED_FILING_JOINTLY:
+            return False
+        return any(segment.kind is not NONRESIDENT for segment in self.connections(person, year))
 
     # ----------------------------------------------------------------------------------------------
     # Later tasks

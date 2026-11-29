@@ -790,6 +790,13 @@ class TaxSystem(Protocol):
         (the U.S. warns when spouses declare different states). It changes nothing."""
         ...
 
+    def pays_separately(self, person: Any, year: int) -> bool:
+        """Whether an election in this system that covers ``person`` in ``year`` keeps their money apart from their
+        spouse's (the U.S. married-filing-separately election). The household's default grouping
+        (``Family(shared_waterfall=None)``) honours it: a married couple shares one waterfall unless some system
+        says so. Default False."""
+        ...
+
 
 class TaxSystemDefaults:
     """The protocol's optional methods, for a tax system class to inherit: moving is a no-op, there are no
@@ -872,3 +879,6 @@ class TaxSystemDefaults:
 
     def on_payment_unit(self, unit: Any) -> None:
         return None
+
+    def pays_separately(self, person: Any, year: int) -> bool:
+        return False

@@ -33,7 +33,6 @@ from ..account.classes import (
 )
 from ..ledger import FlowKind, debt_label
 from ..model import Event, EventKind, round_money, snap_money
-from ..tax.federal import FilingStatus
 from ..tax.income import IncomeEntry, IncomeType
 from ..tax_coordinator import TaxCoordinator, registered_tax_systems
 from ..tax_system import TREATMENT_CLASSES
@@ -157,10 +156,12 @@ def members_in_draw_order(members: "list[Person]", source: str) -> "list[Person]
     return sorted(members, key=lambda m: (m.name, m.age))
 
 
-def _pools_with_spouse(member: "Person") -> bool:
-    """Whether ``member`` pools their money with their spouse in one payment unit. Phase A reads it from the joint
-    filing election (``Person.filing_status``, Plan 37-D8): spouses filing separately keep separate units."""
-    return member.filing_status == FilingStatus.MARRIED_FILING_JOINTLY
+def _shares_waterfall(family, member: "Person") -> bool:
+    """Whether married ``member`` pays with their spouse in one unit: the household's rule
+    (:meth:`Family.shares_waterfall <life_model.people.family.Family.shares_waterfall>`), sharing for a container
+    without one."""
+    rule = getattr(family, "shares_waterfall", None)
+    return True if rule is None else rule(member)
 
 
 class PaymentUnit:
@@ -243,13 +244,15 @@ class PaymentUnit:
 
     @classmethod
     def build(cls, family: "Family") -> list["PaymentUnit"]:
-        """Group a family's members into payment units, by marriage only.
+        """Group a family's members into payment units, by marriage, under the household's rule.
 
-        A married member who pools their money with their spouse (when both are in the family) forms one unit
-        with them; every other member is their own unit, joined by a spouse who died this year while filing
-        jointly (their income so far this year is on the survivor's return; they pay no bills). Filing statuses
-        are the tax systems' business: each groups a unit's members into filing units
-        (``USTaxSystem.filing_units``: joint or separate, head of household, qualifying surviving spouse).
+        A married member who shares a waterfall with their spouse (when both are in the family; the household's rule,
+        :meth:`Family.shares_waterfall <life_model.people.family.Family.shares_waterfall>`: ``shared_waterfall``, by
+        default a couple shares one unless an election of a tax system covering them keeps their money apart) forms
+        one unit with them; every other member is their own unit, joined by a spouse who died this year while sharing
+        (their income so far this year is on the survivor's return; they pay no bills). Filing statuses are the tax
+        systems' business: each groups a unit's members into filing units (``USTaxSystem.filing_units``: joint or
+        separate, head of household, qualifying surviving spouse; a stub system files everyone individually).
         """
         units: list[PaymentUnit] = []
         seen = set()
@@ -260,7 +263,7 @@ class PaymentUnit:
             if member.unique_id in seen:
                 continue
             spouse = member.spouse
-            if _pools_with_spouse(member) and spouse is not None and spouse in family.members:
+            if spouse is not None and spouse in family.members and _shares_waterfall(family, member):
                 units.append(
                     cls(
                         [member, spouse],
@@ -281,7 +284,7 @@ class PaymentUnit:
                     household=family,
                 )
                 decedent = getattr(member, "deceased_spouse_this_year", None)
-                if decedent is not None and decedent.is_deceased and _pools_with_spouse(member):
+                if decedent is not None and decedent.is_deceased and _shares_waterfall(family, member):
                     # A spouse who died this year is on the year's joint return (their income so far
                     # this year is taxed with the survivor's); they pay no bills.
                     unit.members.append(decedent)
@@ -1342,10 +1345,18 @@ class PaymentUnit:
         bank = self.bank_account_balance
         coordinator = self.coordinator
         head = self.members[0]
+        # One system filing every member on one return (every U.S. household): one hypothetical entry naming the
+        # head, so the floats are the ones it always computed. Otherwise each member's share of the draw is their
+        # own entry, so each system (filing members individually, say) sees exactly its members' part, and the
+        # sizing reads the sum over every system taxing them.
+        one_return = coordinator.single_return()
         gross = 0.0
         for _ in range(100):
-            draw = IncomeEntry(IncomeType.PRETAX_DISTRIBUTION, self._prospective_taxable(gross))
-            taxes = coordinator.tax_with(((head, draw),))
+            if one_return:
+                draw = IncomeEntry(IncomeType.PRETAX_DISTRIBUTION, self._prospective_taxable(gross))
+                taxes = coordinator.tax_with(((head, draw),))
+            else:
+                taxes = coordinator.tax_with(self._prospective_entries(gross))
             needed = max(0.0, bills + taxes - bank)
             if max_withdrawal is not None:
                 needed = min(needed, max_withdrawal)
@@ -1353,6 +1364,28 @@ class PaymentUnit:
                 return needed
             gross = needed
         return gross
+
+    def _prospective_entries(self, gross: float) -> "list[tuple[Person, IncomeEntry]]":
+        """Each member's taxable share of a tax-deferred draw of ``gross``, as hypothetical entries, in the order
+        :meth:`withdraw_from_pretax_accounts` takes it (any part beyond every balance is the head's). In a
+        multi-currency model the entries are in the payment currency (what the members' banks receive)."""
+        currency = self.currency if self.members[0].model.multi_currency else None
+        entries = []
+        remaining = gross
+        for member in self._members_for("tax_deferred"):
+            if remaining <= 0:
+                break
+            take = min(remaining, member.pretax_account_balance)
+            entries.append(
+                (
+                    member,
+                    IncomeEntry(IncomeType.PRETAX_DISTRIBUTION, member.prospective_taxable(take), currency=currency),
+                )
+            )
+            remaining -= take
+        if remaining > 0:
+            entries.append((self.members[0], IncomeEntry(IncomeType.PRETAX_DISTRIBUTION, remaining, currency=currency)))
+        return entries
 
     def _prospective_taxable(self, gross: float) -> float:
         """The taxable income a pre-tax draw of ``gross`` would produce across the members, in the order

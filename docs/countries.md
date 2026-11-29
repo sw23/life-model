@@ -14,7 +14,12 @@ Paying and filing are separate.
 
 - A **payment unit** (`PaymentUnit`, `people/payment_unit.py`) is a single person, or a married couple who pool
   their money. It pays the month's bills and, at the year's end, every system's tax, through one household
-  waterfall. `TaxUnit` is the same class under its old name.
+  waterfall. `TaxUnit` is the same class under its old name. Grouping is the household's rule, not any tax
+  system's: `Family(shared_waterfall=)` is True (a couple always shares one waterfall), False (each member pays
+  alone) or None, the default: a couple shares one unless an election of a system covering them keeps their money
+  apart (`TaxSystem.pays_separately`; the U.S. married-filing-separately election, for spouses the U.S. taxes as
+  residents or citizens). So a U.S. couple filing separately pays separately, as before, and a couple in a country
+  that files everyone individually (the ZY stub, Canada) shares one waterfall.
 - A **filing unit** (`FilingUnit`) is the people who file one return in one system for one year. Each system
   groups the people it taxes its own way: the U.S. files joint or separate, head of household or qualifying
   surviving spouse, and its `FilingUnit.state` is a `USFilingUnit` (`countries/us/filing_unit.py`), which owns the
@@ -166,6 +171,12 @@ makes the account `tax_deferred` for that person while both tax them, so neither
 person back in the United States alone draws it as before. (No pack gives a U.S. kind a foreign view yet: those views,
 and drawing a reclassified U.S. account in its new step, are Plan 40's. The waterfall gates the Roth IRA's two
 tax-free steps on its classes today.)
+
+**Sizing across returns.** The waterfall sizes its taxable steps against `TaxCoordinator.tax_with`, the year's tax
+summed over every system taxing the members. When one system files every member on one return (every U.S. household,
+`TaxCoordinator.single_return`), a prospective tax-deferred draw is one hypothetical entry naming the head, as it
+always was. Otherwise each member's share of the draw, in the order the draw takes them, is that member's own entry,
+so a system filing people individually taxes the part drawn from each person's accounts on that person's return.
 
 **Currencies.** Each bill line has a currency: living spending is in the spending's currency, housing in the
 home's (rent in the apartment's), a loan payment in the loan's, carried debt in the person's, and each tax system's
