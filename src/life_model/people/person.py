@@ -1410,27 +1410,31 @@ class Person(LifeModelAgent):
         basis; 10% before 59.5), then HSAs as non-medical distributions (20% before 65)."""
         from ..account.traditional_IRA import ira_basis_ratio
 
-        config = self.model.config
-        retirement_penalty = (
-            config.retirement.early_withdrawal_penalty_rate
-            if self.age_years_fractional < federal_retirement_age(config)
-            else 0.0
-        )
-        hsa_config = config.accounts.hsa
-        hsa_penalty = (
-            hsa_config.non_medical_penalty_rate
-            if self.age_years_fractional < hsa_config.non_medical_penalty_age
-            else 0.0
-        )
+        # Each source's penalty rate is its kind's treatment's (the U.S.: §72(t) before 59.5, §223(f)(4) before 65).
+        retirement_penalty = self._kind_penalty_rate(Job401kAccount.kind)
         accounts = self.all_retirement_accounts
+        iras = self.traditional_iras
+        hsas = self.hsas
+        ira_penalty = self._kind_penalty_rate(type(iras[0]).kind) if iras else retirement_penalty
+        hsa_penalty = self._kind_penalty_rate(type(hsas[0]).kind) if hsas else 0.0
         after_tax = sum(a.after_tax_balance for a in accounts)
         after_tax_earnings = sum(a.after_tax_balance * a.after_tax_earnings_fraction for a in accounts)
         return [
             (sum(a.pretax_balance for a in accounts), 1.0, retirement_penalty),
             (after_tax, after_tax_earnings / after_tax if after_tax > 0 else 0.0, retirement_penalty),
-            (sum(a.balance for a in self.traditional_iras), 1.0 - ira_basis_ratio(self), retirement_penalty),
-            (sum(a.balance for a in self.hsas), 1.0, hsa_penalty),
+            (sum(a.balance for a in iras), 1.0 - ira_basis_ratio(self), ira_penalty),
+            (sum(a.balance for a in hsas), 1.0, hsa_penalty),
         ]
+
+    def _kind_treatment(self, kind):
+        """How ``kind``'s own country taxes this person's money in it this year (an ``AccountTreatment`` or None)."""
+        system = get_country(kind.country).tax_system
+        return None if system is None else system.treatment(kind, self, self.model.year)
+
+    def _kind_penalty_rate(self, kind) -> float:
+        """The penalty rate (percent) on a withdrawal from ``kind`` now, by its treatment."""
+        treatment = self._kind_treatment(kind)
+        return 0.0 if treatment is None else treatment.penalty_rate_pct(self, self.model.year)
 
     def prospective_penalty(self, amount: float) -> float:
         """Additional tax a settlement draw producing ``amount`` of taxable income would incur, walking
@@ -1466,15 +1470,11 @@ class Person(LifeModelAgent):
     def early_withdrawal_penalty(self, amount: float) -> float:
         """Additional tax a pre-tax distribution of ``amount`` would incur at this person's age.
 
-        IRC §72(t): distributions before the federal retirement age (59.5) carry the configured
-        additional tax. Exceptions (age-55 separation, SEPP, disability, ...) are not modeled. The same rule as the
-        U.S. pre-tax treatment's penalty (``countries.us.treatment.early_distribution_penalty``), which the accounts
-        use; the person-level pre-tax draws keep this one until the treatment-class waterfall (Plan 38.2).
+        The pre-tax 401(k) kind's treatment's penalty (Plan 38-D2; the U.S.: IRC §72(t), the configured additional
+        tax before the federal retirement age, 59.5, ``countries.us.treatment.early_distribution_penalty``).
         """
-        config = self.model.config
-        if amount <= 0 or self.age_years_fractional >= federal_retirement_age(config):
-            return 0.0
-        return amount * config.retirement.early_withdrawal_penalty_rate / 100
+        treatment = self._kind_treatment(Job401kAccount.kind)
+        return 0.0 if treatment is None else treatment.penalty(amount, self, self.model.year)
 
     def _charge_early_withdrawal_penalty(self, amount: float) -> None:
         """Record the early-withdrawal additional tax for a pre-tax distribution on the ledger."""

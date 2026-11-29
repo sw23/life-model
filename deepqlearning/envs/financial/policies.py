@@ -59,6 +59,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from life_model.account.classes import legacy_source_name
 from life_model.account.fixed_income import FixedIncomeHolding
 from life_model.insurance.social_security import get_max_delayed_retirement_credit_age, get_min_early_retirement_age
 from life_model.people.tax_unit import DEFAULT_WITHDRAWAL_ORDER, validate_withdrawal_order
@@ -149,10 +150,13 @@ NVEC: tuple[int, ...] = tuple(slot.size for slot in SLOTS)
 #: ``spending_adjust`` value -> fractional change per year of decision interval.
 SPENDING_CHANGES: dict[str, float] = {"cut_10": -0.10, "cut_5": -0.05, "hold": 0.0, "raise_5": 0.05, "raise_10": 0.10}
 
-#: ``withdrawal_order`` value -> the household waterfall (every step of ``DEFAULT_WITHDRAWAL_ORDER``).
+#: ``withdrawal_order`` value -> the household waterfall (every step of ``DEFAULT_WITHDRAWAL_ORDER``). The orders are
+#: spelled with the sources' older names, which the engine accepts as aliases of the treatment classes (Plan 38-D2:
+#: bank = cash, brokerage = taxable, roth_basis = tax_free_basis, pretax = tax_deferred, roth_earnings =
+#: tax_free_earnings); :data:`WITHDRAWAL_ORDER_CLASSES` is each one in classes.
 WITHDRAWAL_ORDERS: dict[str, tuple[str, ...]] = {
     # bank, bonds, taxable, Roth basis (penalty-free young), pre-tax, Roth earnings, reserves.
-    "default": DEFAULT_WITHDRAWAL_ORDER,
+    "default": tuple(legacy_source_name(source) for source in DEFAULT_WITHDRAWAL_ORDER),
     # Tax-free money first: preserves pre-tax balances (and their deferral) longest.
     "roth_first": ("bank", "fixed_income", "roth_basis", "roth_earnings", "brokerage", "pretax", "reserve"),
     # Pre-tax first: draws ordinary income early, e.g. to shrink later RMDs.
@@ -160,8 +164,10 @@ WITHDRAWAL_ORDERS: dict[str, tuple[str, ...]] = {
     # The textbook order: taxable, then tax-deferred, then Roth last (bonds after stocks are sold).
     "brokerage_first": ("bank", "brokerage", "fixed_income", "pretax", "roth_basis", "roth_earnings", "reserve"),
 }
-for _order in WITHDRAWAL_ORDERS.values():
-    validate_withdrawal_order(_order)
+#: ``withdrawal_order`` value -> the same waterfall in treatment classes (what the payment unit draws).
+WITHDRAWAL_ORDER_CLASSES: dict[str, tuple[str, ...]] = {
+    name: validate_withdrawal_order(order) for name, order in WITHDRAWAL_ORDERS.items()
+}
 
 _ROTH_BRACKETS = {"to_bracket_12": 12, "to_bracket_22": 22}
 

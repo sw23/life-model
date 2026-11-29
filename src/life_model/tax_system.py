@@ -626,12 +626,33 @@ class AccountTreatment:
     growth_taxed_annually: bool
     withdrawal: WithdrawalTax
     penalty_rule: Callable[[float, Any, int], float] | None = None
+    #: The penalty's rate now, percent of the taxable amount (``(person, year)``; 0.0 when none applies), for the
+    #: waterfall's side-effect-free previews. None: no penalty.
+    penalty_rate_rule: Callable[[Any, int], float] | None = None
 
     def penalty(self, amount: float, person: Any, year: int) -> float:
         """The additional tax on ``amount`` withdrawn by ``person`` in ``year`` (0.0 without a penalty rule)."""
         if self.penalty_rule is None:
             return 0.0
         return self.penalty_rule(amount, person, year)
+
+    def penalty_rate_pct(self, person: Any, year: int) -> float:
+        """The penalty rate on a withdrawal by ``person`` now, percent of its taxable part (0.0 without one)."""
+        if self.penalty_rate_rule is None:
+            return 0.0
+        return self.penalty_rate_rule(person, year)
+
+    def classes_for(self, person: Any, year: int) -> tuple[str, ...]:
+        """The waterfall classes ``person``'s money in the kind falls in now (Plan 38-D2).
+
+        :attr:`treatment_classes`, except that a qualified withdrawal (``withdrawal.qualified(person, year)``: its
+        earnings come out exempt) has no separate basis class: the whole balance is ``tax_free_earnings``, drawn
+        after the tax-deferred money. So the U.S. Roth IRA's basis is a ``tax_free_basis`` source only before 59.5
+        (the U.S. treatment's ``roth_qualified``)."""
+        classes = self.treatment_classes
+        if "tax_free_basis" in classes and self.withdrawal.earnings_tax(person, year) == EXEMPT:
+            return tuple(c for c in classes if c != "tax_free_basis") or ("tax_free_earnings",)
+        return classes
 
 
 # --------------------------------------------------------------------------------------------------

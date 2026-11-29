@@ -495,8 +495,8 @@ class KindedAccount:
 
     def treatment(self, year: int | None = None) -> Any:
         """How the kind's country taxes this account for its owner in ``year`` (this year when None): an
-        ``AccountTreatment``, or None when that system has no view of it. Plan 38.2 derives the treatment class from
-        every system that taxes the owner."""
+        ``AccountTreatment``, or None when that system has no view of it. The waterfall class comes from every system
+        that taxes the owner (:meth:`classes`)."""
         from ..countries import get_country
 
         kind = self.kind
@@ -504,6 +504,13 @@ class KindedAccount:
         if system is None:
             return None
         return system.treatment(kind, self.person, self.model.year if year is None else year)  # type: ignore[attr-defined]
+
+    def classes(self, year: int | None = None) -> tuple[str, ...]:
+        """The waterfall classes this account falls in for its owner now: every system taxing the owner votes and
+        the most-taxed treatment wins (:func:`~life_model.account.classes.account_classes`, Plan 38-D2)."""
+        from .classes import account_classes
+
+        return account_classes(self, year)
 
 
 class UnknownAccountKindError(ValueError):

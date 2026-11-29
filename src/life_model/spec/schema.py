@@ -3686,11 +3686,27 @@ class DieEvent(EventBase):
 # the country fragments at the end of this module (``_assemble``).
 
 
-#: Payment sources of the household waterfall (``people.tax_unit.DEFAULT_WITHDRAWAL_ORDER``).
-WithdrawalSource = Literal["bank", "fixed_income", "brokerage", "roth_basis", "pretax", "roth_earnings", "reserve"]
+#: Payment sources of the household waterfall: the treatment classes (``people.tax_unit.DEFAULT_WITHDRAWAL_ORDER``)
+#: and their older names (``account.classes.SOURCE_ALIASES``).
+WithdrawalSource = Literal[
+    "cash",
+    "fixed_income",
+    "taxable",
+    "tax_free_basis",
+    "tax_deferred",
+    "tax_free_earnings",
+    "reserve",
+    "bank",
+    "brokerage",
+    "roth_basis",
+    "pretax",
+    "roth_earnings",
+]
 
 #: Non-bank waterfall sources that accept a balance floor (``people.tax_unit.WITHDRAWAL_FLOOR_SOURCES``).
-WithdrawalFloorSource = Literal["fixed_income", "brokerage", "pretax", "roth", "reserve"]
+WithdrawalFloorSource = Literal[
+    "fixed_income", "taxable", "tax_deferred", "tax_free", "reserve", "brokerage", "pretax", "roth"
+]
 
 
 # --- Top level -----------------------------------------------------------------------------------
@@ -3708,16 +3724,18 @@ class HouseholdSpec(SpecModel):
     relationships: Relationships = spec_field(default_factory=Relationships, description="Marriages.")
     withdrawal_order: list[WithdrawalSource] | None = spec_field(
         None,
-        description="Household payment waterfall: the order sources are drawn to pay bills and taxes, across "
-        "every member. Each source exactly once, starting with 'bank'. Defaults to bank, fixed_income, brokerage, "
-        "roth_basis, pretax, roth_earnings, reserve (fixed_income and reserve may be left out: they then take those "
-        "places).",
+        description="Household payment waterfall: the order the treatment classes are drawn to pay bills and taxes, "
+        "across every member. Each source exactly once, starting with 'cash'. Defaults to cash, fixed_income, taxable, "
+        "tax_free_basis, tax_deferred, tax_free_earnings, reserve (fixed_income and reserve may be left out: they then "
+        "take those places). The older names bank, brokerage, roth_basis, pretax and roth_earnings are aliases of "
+        "cash, taxable, tax_free_basis, tax_deferred and tax_free_earnings.",
         core="Family.withdrawal_order",
     )
     withdrawal_floors: dict[WithdrawalFloorSource, NonNegativeMoney] | None = spec_field(
         None,
         description="Household-wide minimum combined balance to keep in each named non-bank waterfall source "
-        "('roth' covers both 'roth_basis' and 'roth_earnings' against the combined Roth balance). Waterfall draws "
+        "('tax_free', or 'roth', covers both tax-free classes against the combined Roth balance; 'brokerage' and "
+        "'pretax' are aliases of 'taxable' and 'tax_deferred'). Waterfall draws "
         "for bills and taxes stop at each floor and spill to the next source; statutory RMDs, HSA medical "
         "reimbursements, Roth conversions, contribution plans and explicit events still run. For cash floors, "
         "use a reserve bank account or SavingsPolicy.cash_floor.",

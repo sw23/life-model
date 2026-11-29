@@ -459,8 +459,10 @@ class _SpecChecker:
                 present.add("reserve" if account.reserve else "fixed_income")
             elif account.kind == "bank" and account.reserve:
                 present.add("reserve")
+        from ..account.classes import canonical_floor
+
         for source in self.spec.withdrawal_floors:
-            if source not in present:
+            if canonical_floor(source) not in {canonical_floor(name) for name in present}:
                 self.warn(
                     f"withdrawal_floors.{source}",
                     f"withdrawal_floors sets a floor on {source!r}, but the household has no {source} accounts.",

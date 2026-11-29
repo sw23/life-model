@@ -26,18 +26,24 @@ from ...tax_system import EXEMPT, ORDINARY, AccountTreatment, WithdrawalTax
 from .accounts import federal_retirement_age
 
 __all__ = [
+    "AFTER_TAX_401K_TREATMENT",
     "BY_TAX_TREATMENT",
     "HSA_TREATMENT",
     "INHERITED_PRETAX_TREATMENT",
     "PLAN_529_TREATMENT",
     "PRETAX_401K_TREATMENT",
+    "ROTH_401K_TREATMENT",
     "ROTH_IRA_TREATMENT",
     "TRADITIONAL_IRA_TREATMENT",
     "US_TREATMENTS",
     "early_distribution_penalty",
+    "early_distribution_penalty_rate",
     "hsa_non_medical_penalty",
+    "hsa_non_medical_penalty_rate",
     "plan_529_penalty",
     "roth_ira_penalty",
+    "roth_qualified",
+    "us_401k_bucket_treatment",
     "us_treatment",
 ]
 
@@ -52,6 +58,15 @@ def early_distribution_penalty(amount: float, person: Any, year: int | None = No
     if amount <= 0 or person.age_years_fractional >= federal_retirement_age(config):
         return 0.0
     return amount * config.retirement.early_withdrawal_penalty_rate / 100
+
+
+def early_distribution_penalty_rate(person: Any, year: int | None = None) -> float:
+    """The §72(t) rate (percent) on a pre-tax distribution at ``person``'s exact age now: the configured rate before
+    the federal retirement age (59.5), else 0.0 (the waterfall's previews, ``Person._pretax_draw_sources``)."""
+    config = person.model.config
+    if person.age_years_fractional < federal_retirement_age(config):
+        return config.retirement.early_withdrawal_penalty_rate
+    return 0.0
 
 
 def roth_qualified(person: Any, year: int | None = None) -> bool:
@@ -75,6 +90,14 @@ def hsa_non_medical_penalty(amount: float, person: Any, year: int | None = None)
     return amount * hsa_config.non_medical_penalty_rate / 100
 
 
+def hsa_non_medical_penalty_rate(person: Any, year: int | None = None) -> float:
+    """The §223(f)(4) rate (percent) on a non-medical HSA distribution now: 20% before 65, else 0.0."""
+    hsa_config = person.model.config.accounts.hsa
+    if person.age_years_fractional < hsa_config.non_medical_penalty_age:
+        return hsa_config.non_medical_penalty_rate
+    return 0.0
+
+
 def plan_529_penalty(amount: float, person: Any, year: int | None = None) -> float:
     """The 10% additional tax on the earnings of a non-qualified 529 withdrawal (IRC §529(c)(6))."""
     return amount * (person.model.config.accounts.plan_529.qualified_expense_penalty / 100)
@@ -91,9 +114,10 @@ TRADITIONAL_IRA_TREATMENT = AccountTreatment(
     growth_taxed_annually=False,
     withdrawal=_PRETAX_WITHDRAWAL,
     penalty_rule=early_distribution_penalty,
+    penalty_rate_rule=early_distribution_penalty_rate,
 )
-#: A 401(k), as its pre-tax bucket: deferred, §72(t) before 59.5. Its Roth bucket's earnings carry the same penalty
-#: (``Job401kAccount.distribute_roth``); 38.2 classifies the buckets separately.
+#: A 401(k), as its pre-tax bucket: deferred, §72(t) before 59.5. The Roth and after-tax buckets have their own
+#: treatments (:data:`ROTH_401K_TREATMENT`, :data:`AFTER_TAX_401K_TREATMENT`; :func:`us_401k_bucket_treatment`).
 PRETAX_401K_TREATMENT = AccountTreatment(
     system="US",
     kind="401k",
@@ -102,6 +126,33 @@ PRETAX_401K_TREATMENT = AccountTreatment(
     growth_taxed_annually=False,
     withdrawal=_PRETAX_WITHDRAWAL,
     penalty_rule=early_distribution_penalty,
+    penalty_rate_rule=early_distribution_penalty_rate,
+)
+#: A 401(k)'s designated Roth bucket: not deductible; a qualified distribution (59.5) is tax-free, before that the
+#: earnings share (when the basis is tracked) is ordinary income plus §72(t) (``Job401kAccount.distribute_roth``).
+#: Drawn as ``tax_free_earnings``, after the pre-tax money.
+ROTH_401K_TREATMENT = AccountTreatment(
+    system="US",
+    kind="401k",
+    treatment_classes=("tax_free_earnings",),
+    contribution_deductible=False,
+    growth_taxed_annually=False,
+    withdrawal=WithdrawalTax(basis=EXEMPT, earnings=ORDINARY, qualified=roth_qualified, qualified_earnings=EXEMPT),
+    penalty_rule=roth_ira_penalty,
+    penalty_rate_rule=early_distribution_penalty_rate,
+)
+#: A 401(k)'s after-tax (non-Roth) bucket: the contributions come back tax-free and the earnings share is ordinary
+#: income plus §72(t) before 59.5, so the most-taxed part makes it ``tax_deferred`` (drawn with the pre-tax money,
+#: after the pre-tax buckets: ``Person.withdraw_from_pretax_accounts``).
+AFTER_TAX_401K_TREATMENT = AccountTreatment(
+    system="US",
+    kind="401k",
+    treatment_classes=("tax_deferred",),
+    contribution_deductible=False,
+    growth_taxed_annually=False,
+    withdrawal=_PRETAX_WITHDRAWAL,
+    penalty_rule=early_distribution_penalty,
+    penalty_rate_rule=early_distribution_penalty_rate,
 )
 #: A Roth IRA: not deductible; contributions come out tax-free, earnings are ordinary income plus the additional tax
 #: before 59.5 and tax-free from 59.5.
@@ -113,6 +164,7 @@ ROTH_IRA_TREATMENT = AccountTreatment(
     growth_taxed_annually=False,
     withdrawal=WithdrawalTax(basis=EXEMPT, earnings=ORDINARY, qualified=roth_qualified, qualified_earnings=EXEMPT),
     penalty_rule=roth_ira_penalty,
+    penalty_rate_rule=early_distribution_penalty_rate,
 )
 #: An HSA, as the waterfall draws it (non-medical): deductible, and every distribution ordinary income plus 20%
 #: before 65. A qualified medical distribution is tax-free (``withdraw_medical``).
@@ -124,6 +176,7 @@ HSA_TREATMENT = AccountTreatment(
     growth_taxed_annually=False,
     withdrawal=WithdrawalTax(basis=ORDINARY, earnings=ORDINARY),
     penalty_rule=hsa_non_medical_penalty,
+    penalty_rate_rule=hsa_non_medical_penalty_rate,
 )
 #: A 529 plan: not federally deductible; a non-qualified withdrawal's earnings are ordinary income plus 10%. Not a
 #: household waterfall source.
@@ -158,6 +211,22 @@ US_TREATMENTS: dict[str, AccountTreatment] = {
         INHERITED_PRETAX_TREATMENT,
     )
 }
+
+#: A 401(k)'s buckets -> their U.S. treatments.
+_401K_BUCKETS: dict[str, AccountTreatment] = {
+    "pretax": PRETAX_401K_TREATMENT,
+    "roth": ROTH_401K_TREATMENT,
+    "after_tax": AFTER_TAX_401K_TREATMENT,
+}
+
+
+def us_401k_bucket_treatment(bucket: str) -> AccountTreatment:
+    """The U.S. treatment of a 401(k)'s ``bucket`` (``"pretax"``, ``"roth"`` or ``"after_tax"``)."""
+    try:
+        return _401K_BUCKETS[bucket]
+    except KeyError:
+        raise ValueError(f"unknown 401(k) bucket {bucket!r} (known: {', '.join(_401K_BUCKETS)})") from None
+
 
 #: ``TaxTreatment`` value -> its U.S. treatment.
 BY_TAX_TREATMENT: dict[str, AccountTreatment] = {

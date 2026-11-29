@@ -21,11 +21,22 @@ from collections import deque
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
+from ..account.classes import (
+    FLOOR_ALIASES,
+    FLOOR_CLASSES,
+    SOURCE_ALIASES,
+    canonical_floor,
+    canonical_source,
+    floor_class,
+    kind_classes,
+    legacy_source_name,
+)
 from ..ledger import FlowKind, debt_label
 from ..model import Event, EventKind, round_money, snap_money
 from ..tax.federal import FilingStatus
 from ..tax.income import IncomeEntry, IncomeType
 from ..tax_coordinator import TaxCoordinator, registered_tax_systems
+from ..tax_system import TREATMENT_CLASSES
 
 if TYPE_CHECKING:
     from ..tax.tax import TaxesDue
@@ -35,85 +46,99 @@ if TYPE_CHECKING:
 #: The country whose filing unit ``TaxUnit``'s old return methods forward to (Plan 37-D2's delegators).
 _RETURN_COUNTRY = "US"
 
-#: The household payment waterfall, in draw order. ``bank`` is cash already in members' bank
-#: accounts (emergency-reserve accounts excluded); ``fixed_income`` redeems non-reserve CDs, Treasuries, I
-#: bonds and bond funds; ``brokerage`` sells taxable holdings (gains taxed this year);
-#: ``roth_basis`` draws Roth IRA contribution (and seasoned conversion) basis of members under the federal
-#: retirement age (59.5), which is tax- and penalty-free; ``pretax`` draws 401k / Traditional IRA / HSA
-#: money (ordinary income, plus the early-withdrawal penalty when young); ``roth_earnings`` draws the
-#: remaining Roth money (Roth 401k balances, and whole Roth IRAs from 59.5); ``reserve`` draws
-#: emergency-reserve bank accounts and reserve fixed-income holdings, only once everything else is spent.
-DEFAULT_WITHDRAWAL_ORDER: tuple[str, ...] = (
-    "bank",
-    "fixed_income",
-    "brokerage",
-    "roth_basis",
-    "pretax",
-    "roth_earnings",
-    "reserve",
-)
+#: The household payment waterfall, in draw order: the treatment classes (Plan 38-D2,
+#: :data:`~life_model.tax_system.TREATMENT_CLASSES`). ``cash`` is money already in members' bank accounts
+#: (emergency-reserve accounts excluded); ``fixed_income`` redeems non-reserve CDs, Treasuries, I bonds and bond
+#: funds; ``taxable`` sells brokerage holdings (gains taxed this year); ``tax_free_basis`` draws the basis of
+#: accounts whose earnings are not yet qualified (a U.S. Roth IRA, by its treatment), tax- and penalty-free;
+#: ``tax_deferred`` draws money whose withdrawal is ordinary income (401(k) pre-tax and after-tax buckets,
+#: traditional IRAs, HSAs as non-medical distributions; plus any penalty); ``tax_free_earnings`` draws the remaining
+#: tax-free money (Roth 401(k) buckets, and whole Roth IRAs once qualified); ``reserve`` draws emergency-reserve bank
+#: accounts and reserve fixed-income holdings, only once everything else is spent. Each account's class comes from
+#: the treatments of the systems taxing its owner (:mod:`life_model.account.classes`). The older names (``bank``,
+#: ``brokerage``, ``roth_basis``, ``pretax``, ``roth_earnings``) are accepted everywhere as aliases.
+DEFAULT_WITHDRAWAL_ORDER: tuple[str, ...] = TREATMENT_CLASSES
 
-#: Sources an order may leave out, and where they go then: ``fixed_income`` right after ``bank``,
+#: Sources an order may leave out, and where they go then: ``fixed_income`` right after ``cash``,
 #: ``reserve`` (None) last.
-_OPTIONAL_SOURCES = {"fixed_income": "bank", "reserve": None}
+_OPTIONAL_SOURCES = {"fixed_income": "cash", "reserve": None}
 
 
 def validate_withdrawal_order(order: "tuple[str, ...] | list[str] | None") -> tuple[str, ...]:
-    """Return ``order`` as a tuple, or the default when None.
+    """Return ``order`` as a tuple of treatment classes, or the default when None.
 
-    A valid order names every source of :data:`DEFAULT_WITHDRAWAL_ORDER` exactly once, ``bank``
-    first (cash on hand is always spent before anything is sold or withdrawn). ``fixed_income`` and
-    ``reserve`` may be left out: ``fixed_income`` then follows ``bank`` and ``reserve`` comes last, so an
-    order that names only the other five sources still works.
+    A valid order names every source of :data:`DEFAULT_WITHDRAWAL_ORDER` exactly once (by its class or its older
+    alias, :data:`~life_model.account.classes.SOURCE_ALIASES`), ``cash`` (``bank``) first (cash on hand is always
+    spent before anything is sold or withdrawn). ``fixed_income`` and ``reserve`` may be left out: ``fixed_income``
+    then follows ``cash`` and ``reserve`` comes last, so an order that names only the other five sources still works.
     """
     if order is None:
         return DEFAULT_WITHDRAWAL_ORDER
-    order = tuple(order)
-    if "fixed_income" not in order and order[:1] == ("bank",):
-        order = ("bank", "fixed_income", *order[1:])
+    given = tuple(order)
+    order = tuple(canonical_source(source) for source in given)
+    if "fixed_income" not in order and order[:1] == ("cash",):
+        order = ("cash", "fixed_income", *order[1:])
     if "reserve" not in order:
         order = (*order, "reserve")
-    if sorted(order) != sorted(DEFAULT_WITHDRAWAL_ORDER) or order[0] != "bank":
+    if sorted(order) != sorted(DEFAULT_WITHDRAWAL_ORDER) or order[0] != "cash":
         raise ValueError(
-            f"withdrawal_order must list each of {DEFAULT_WITHDRAWAL_ORDER} exactly once (fixed_income and "
-            f"reserve may be left out), starting with 'bank'; got {order}"
+            f"withdrawal_order must list each of {DEFAULT_WITHDRAWAL_ORDER} exactly once (or its alias: "
+            f"{', '.join(f'{a}={c}' for a, c in SOURCE_ALIASES.items())}; fixed_income and reserve may be left out), "
+            f"starting with 'cash' ('bank'); got {given}"
         )
     return order
 
 
-#: Non-bank waterfall sources that accept a per-source balance floor.
-#: ``"roth"`` covers both ``"roth_basis"`` and ``"roth_earnings"`` against the combined Roth balance.
-WITHDRAWAL_FLOOR_SOURCES: tuple[str, ...] = ("fixed_income", "brokerage", "pretax", "roth", "reserve")
+def _spelled_order(order) -> tuple[str, ...]:
+    """A valid ``order`` in its own spelling, with ``fixed_income`` and ``reserve`` filled in where
+    :func:`validate_withdrawal_order` puts them."""
+    order = tuple(order)
+    if "fixed_income" not in order:
+        order = (order[0], "fixed_income", *order[1:])
+    if "reserve" not in order:
+        order = (*order, "reserve")
+    return order
+
+
+#: Non-bank waterfall sources that accept a per-source balance floor: the floor classes
+#: (:data:`~life_model.account.classes.FLOOR_CLASSES`) and their older names. ``"tax_free"`` (``"roth"``) covers
+#: both ``"tax_free_basis"`` and ``"tax_free_earnings"`` against the combined tax-free balance.
+WITHDRAWAL_FLOOR_SOURCES: tuple[str, ...] = (*FLOOR_CLASSES, *FLOOR_ALIASES)
 
 
 def _floor_key(source: str) -> str:
-    return "roth" if source in ("roth_basis", "roth_earnings") else source
+    return floor_class(source)
 
 
 def validate_withdrawal_floors(floors: Mapping[str, float] | None) -> dict[str, float]:
-    """Return ``floors`` as a normalized ``{source: floor}`` mapping, or ``{}`` when None.
+    """Return ``floors`` as a normalized ``{source: floor}`` mapping (keyed as given), or ``{}`` when None.
 
-    Keys must name non-bank sources in :data:`WITHDRAWAL_FLOOR_SOURCES`; values must be finite
-    and non-negative. Zero floors are omitted.
+    Keys must name non-bank sources in :data:`WITHDRAWAL_FLOOR_SOURCES` (a class or its older name, each class at
+    most once); values must be finite and non-negative. Zero floors are omitted.
     """
     if floors is None:
         return {}
     if not isinstance(floors, Mapping):
         raise TypeError(f"withdrawal_floors must be a mapping of source names to dollar floors; got {floors!r}")
     normalized: dict[str, float] = {}
+    classes: dict[str, str] = {}
     for source, raw in floors.items():
-        if source == "bank":
+        if source in ("bank", "cash"):
             raise ValueError(
                 "withdrawal_floors applies to non-bank waterfall sources "
                 f"{WITHDRAWAL_FLOOR_SOURCES}; use a reserve bank account or SavingsPolicy.cash_floor for cash"
             )
-        if source in ("roth_basis", "roth_earnings"):
+        if source in ("roth_basis", "roth_earnings", "tax_free_basis", "tax_free_earnings"):
             raise ValueError(
-                f"Use 'roth' in withdrawal_floors instead of {source!r} "
-                "(it covers both 'roth_basis' and 'roth_earnings' against the combined Roth balance)"
+                f"Use 'roth' (or 'tax_free') in withdrawal_floors instead of {source!r} "
+                "(it covers both tax-free classes, 'roth_basis' and 'roth_earnings', against the combined Roth balance)"
             )
         if source not in WITHDRAWAL_FLOOR_SOURCES:
             raise ValueError(f"Unknown withdrawal floor source {source!r}; expected one of {WITHDRAWAL_FLOOR_SOURCES}")
+        floor = canonical_floor(source)
+        if floor in classes:
+            raise ValueError(f"withdrawal_floors names {floor!r} twice ({classes[floor]!r} and {source!r})")
+        classes[floor] = source
         if isinstance(raw, bool) or not isinstance(raw, (int, float)):
             raise TypeError(f"withdrawal_floors[{source!r}] must be a finite non-negative number; got {raw!r}")
         amount = float(raw)
@@ -126,8 +151,8 @@ def validate_withdrawal_floors(floors: Mapping[str, float] | None) -> dict[str, 
 
 def members_in_draw_order(members: "list[Person]", source: str) -> "list[Person]":
     """The order members are drawn in by a non-bank waterfall step: canonical (by name), not by who heads the
-    unit. Pre-tax draws take members past the early-withdrawal age first (no 10% additional tax)."""
-    if source == "pretax":
+    unit. Tax-deferred draws take members whose withdrawal carries no penalty (by its treatment) first."""
+    if canonical_source(source) == "tax_deferred":
         return sorted(members, key=lambda m: (m.early_withdrawal_penalty(100.0), m.name, m.age))
     return sorted(members, key=lambda m: (m.name, m.age))
 
@@ -147,7 +172,7 @@ class PaymentUnit:
          payments, apartment rent, loan payments, and personal debt carried by members) exactly once
          and pay them through one household waterfall (``withdrawal_order``, default
          :data:`DEFAULT_WITHDRAWAL_ORDER`): every member's bank, then fixed income, then every member's
-         brokerage, then Roth basis of members under 59.5, then pre-tax money, then the remaining Roth
+         brokerage, then unqualified Roth basis, then tax-deferred money, then the remaining tax-free
          money, and emergency reserves last. Each step raises only what the previous ones could not
          cover; what a draw makes taxable is on the members' ledgers for the year's return. A shortfall
          becomes debt on the first member.
@@ -184,8 +209,13 @@ class PaymentUnit:
         if not members:
             raise ValueError("TaxUnit requires at least one member")
         self.members = members
-        self.withdrawal_order = validate_withdrawal_order(withdrawal_order)
+        #: The waterfall in treatment classes (what the steps draw).
+        self.draw_order = validate_withdrawal_order(withdrawal_order)
+        #: The waterfall as the caller spelled it (aliases kept; ``fixed_income`` and ``reserve`` filled in).
+        self.withdrawal_order = self.draw_order if withdrawal_order is None else _spelled_order(withdrawal_order)
         self.withdrawal_floors = validate_withdrawal_floors(withdrawal_floors)
+        # The floors by floor class (``roth`` -> ``tax_free``).
+        self._floors = {canonical_floor(source): floor for source, floor in self.withdrawal_floors.items()}
         self._floor_members = None if floor_members is None else tuple(floor_members)
         self._allocated_floors: dict[str, float] | None = None
         #: The family the unit was grouped from (:meth:`build`), or None for a unit built directly. Tax systems
@@ -303,7 +333,7 @@ class PaymentUnit:
 
     def withdraw_from_pretax_401ks(self, amount: float) -> float:
         """Withdraw ``amount`` from members' pre-tax 401ks. Returns the amount not withdrawn."""
-        for member in self._members_for("pretax"):
+        for member in self._members_for("tax_deferred"):
             if amount <= 0:
                 break
             amount -= member.withdraw_from_pretax_401ks(amount)
@@ -315,7 +345,7 @@ class PaymentUnit:
         Returns the amount not withdrawn. This order (:meth:`_members_for`) is what
         ``_prospective_withdrawal_allocation`` predicts during sizing.
         """
-        for member in self._members_for("pretax"):
+        for member in self._members_for("tax_deferred"):
             if amount <= 0:
                 break
             amount -= member.withdraw_from_pretax_accounts(amount)
@@ -346,7 +376,7 @@ class PaymentUnit:
         post = {"kind": kind, "cause": cause, "sink": sink, "to_account": to_account}
         with self.members[0].model.ledger.caused_by(f"raise cash for {cause}"):
             remaining = self.pay_from_banks(amount, **post)
-            for source in self.withdrawal_order[1:]:
+            for source in self.draw_order[1:]:
                 if remaining <= 0:
                     break
                 self._raise_cash(source, remaining)
@@ -406,9 +436,9 @@ class PaymentUnit:
     def allocate_floor_budgets(cls, units: "list[PaymentUnit]") -> None:
         """Partition each household withdrawal floor across ``units`` in proportion to each unit's
         balance in that source so settlement order does not change which unit gets the spare."""
-        if len(units) <= 1 or not units[0].withdrawal_floors:
+        if len(units) <= 1 or not units[0]._floors:
             return
-        floors = units[0].withdrawal_floors
+        floors = units[0]._floors
         allocated: list[dict[str, float]] = [{} for _ in units]
         for source, floor in floors.items():
             balances = [math.fsum(cls._source_balance(m, source) for m in unit.members) for unit in units]
@@ -427,7 +457,7 @@ class PaymentUnit:
                 return None
             spare = math.fsum(self._source_balance(member, source) for member in self.members) - floor
             return 0.0 if spare < 0.005 else spare
-        floor = self.withdrawal_floors.get(key, 0.0)
+        floor = self._floors.get(key, 0.0)
         if floor <= 0:
             return None
         members = self._floor_members if self._floor_members is not None else self.members
@@ -450,16 +480,17 @@ class PaymentUnit:
             if raised >= amount or (remaining_reduction is not None and remaining_reduction < 0.005):
                 break
             want = amount - raised
-            if source == "brokerage":
+            if source == "taxable":
                 raised += member.withdraw_from_brokerage_accounts(want)
-            elif source == "pretax":
+            elif source == "tax_deferred":
                 raised += member.withdraw_from_pretax_accounts(want)
-            elif source == "roth_basis":
-                if self._under_retirement_age(member):
+            elif source == "tax_free_basis":
+                # The Roth IRA's basis is its own class only while its earnings are not qualified (its treatment).
+                if "tax_free_basis" in self._kind_classes(member, _roth_ira_kind()):
                     raised += member.withdraw_tax_free_from_roth_iras(want)
-            elif source == "roth_earnings":
+            elif source == "tax_free_earnings":
                 got = member.withdraw_from_roth_401ks(want)
-                if want - got > 0:
+                if want - got > 0 and "tax_free_earnings" in self._kind_classes(member, _roth_ira_kind()):
                     got += member.withdraw_tax_free_from_roth_iras(want - got)
                 raised += got
             elif source == "fixed_income":
@@ -481,12 +512,25 @@ class PaymentUnit:
         self._log_draws(source, before)
         return raised
 
+    def _kind_classes(self, member: "Person", kind) -> tuple[str, ...]:
+        """The classes ``member``'s money in ``kind`` falls in now, by the systems taxing them this year (the
+        coordinator's connections; :func:`~life_model.account.classes.kind_classes`)."""
+        from ..countries import get_country
+
+        connections = self.coordinator.connections()
+        systems = [
+            get_country(code).tax_system
+            for code, links in connections.items()
+            if any(link.person is member for link in links)
+        ]
+        return kind_classes(kind, member, member.model.year, systems=systems)
+
     @staticmethod
     def _source_balance(member: "Person", source: str) -> float:
-        """What ``member`` holds in a waterfall source (to measure what a step drew)."""
-        if source == "brokerage":
+        """What ``member`` holds in a waterfall source or floor class (to measure what a step drew)."""
+        if source == "taxable":
             return member.brokerage_balance
-        if source == "pretax":
+        if source == "tax_deferred":
             return member.pretax_account_balance
         if source == "fixed_income":
             return member.fixed_income_balance(reserve=False)
@@ -508,9 +552,9 @@ class PaymentUnit:
             if drawn < 0.005:
                 continue
             details = {"target": target} if target is not None else {}
-            if source == "brokerage":
+            if source == "taxable":
                 kind, accounts = EventKind.FORCED_SALE, member.brokerage_accounts
-            elif source == "pretax":
+            elif source == "tax_deferred":
                 kind = EventKind.PRETAX_WITHDRAWAL
                 accounts = [*member.all_retirement_accounts, *member.traditional_iras, *member.hsas]
             elif source in ("fixed_income", "reserve"):
@@ -518,19 +562,22 @@ class PaymentUnit:
             else:
                 kind, accounts = EventKind.WITHDRAWAL, [*member.roth_iras, *member.all_retirement_accounts]
             account = accounts[0] if len(accounts) == 1 else None
-            if source == "brokerage":
+            if source == "taxable":
                 member.stat_forced_sales += drawn
-            elif source == "pretax":
+            elif source == "tax_deferred":
                 member.stat_pretax_withdrawals += drawn
+            # The event keeps the source's older name (``brokerage``, ``pretax``, ...): the outputs do not move.
             model.event_log.add(
-                Event(kind, person=member, amount=drawn, account=account, cause=cause, source=source, **details)
+                Event(
+                    kind,
+                    person=member,
+                    amount=drawn,
+                    account=account,
+                    cause=cause,
+                    source=legacy_source_name(source),
+                    **details,
+                )
             )
-
-    @staticmethod
-    def _under_retirement_age(member: "Person") -> bool:
-        from ..limits import federal_retirement_age
-
-        return member.age_years_fractional < federal_retirement_age(member.model.config)
 
     def _fund_bills(self, bills: float) -> None:
         """Move enough money into the members' banks to pay ``bills`` + the year's taxes, walking
@@ -543,26 +590,26 @@ class PaymentUnit:
         """
         netted = False
         coordinator = self.coordinator
-        for source in self.withdrawal_order:
-            if source == "bank":
+        for source in self.draw_order:
+            if source == "cash":
                 continue
-            if source == "brokerage":
-                before = self._source_balances("brokerage")
+            if source == "taxable":
+                before = self._source_balances("taxable")
                 self._draw_from_brokerage(bills)
-                self._log_draws("brokerage", before)
+                self._log_draws("taxable", before)
                 # Net capital gains and losses once — after the brokerage sale — so brokerage gains
                 # net with RSU vests and any loss carryforward before later steps read the tax bases.
                 coordinator.realize_gains()
                 netted = True
-            elif source == "pretax":
-                # Size and perform any pre-tax withdrawal against the tax and penalty it triggers.
-                available = self._available_for("pretax")
+            elif source == "tax_deferred":
+                # Size and perform any tax-deferred withdrawal against the tax and penalty it triggers.
+                available = self._available_for("tax_deferred")
                 if available is None or available > 0:
                     gross = self._size_gross_withdrawal(bills, max_withdrawal=available)
                     if gross > 0:
-                        before = self._source_balances("pretax")
+                        before = self._source_balances("tax_deferred")
                         self.withdraw_from_pretax_accounts(gross)
-                        self._log_draws("pretax", before, target=gross)
+                        self._log_draws("tax_deferred", before, target=gross)
             else:
                 # Unsized steps move the remaining gap; a draw that is itself taxable (a fund sale, an I
                 # bond's deferred interest, non-qualified Roth 401(k) earnings) raises the tax, so repeat
@@ -583,7 +630,7 @@ class PaymentUnit:
     def withdraw_from_brokerage_accounts(self, amount: float) -> float:
         """Sell ``amount`` from members' brokerage accounts (into the bank). Returns the unfilled
         remainder. Members are drained in canonical order (:meth:`_members_for`)."""
-        for member in self._members_for("brokerage"):
+        for member in self._members_for("taxable"):
             if amount <= 0:
                 break
             amount -= member.withdraw_from_brokerage_accounts(amount)
@@ -595,7 +642,7 @@ class PaymentUnit:
         remaining = amount
         long_term = 0.0
         short_term = 0.0
-        for member in self._members_for("brokerage"):
+        for member in self._members_for("taxable"):
             if remaining <= 0:
                 break
             take = min(remaining, member.brokerage_balance)
@@ -616,7 +663,7 @@ class PaymentUnit:
         """
         entries = []
         remaining = gross
-        for member in self._members_for("brokerage"):
+        for member in self._members_for("taxable"):
             take = min(max(remaining, 0.0), member.brokerage_balance)
             long_term, short_term = member.preview_brokerage_gain(take) if take > 0 else (0.0, 0.0)
             entries.append((member, IncomeEntry(IncomeType.LONG_TERM_CAPITAL_GAIN, long_term)))
@@ -652,7 +699,7 @@ class PaymentUnit:
         previews that netting (:meth:`_taxes_with_sale`); settled taxes are always computed from
         the real post-sale ledger.
         """
-        spare = self._available_for("brokerage")
+        spare = self._available_for("taxable")
         available = self.brokerage_balance if spare is None else min(spare, self.brokerage_balance)
         if available <= 0:
             return
@@ -795,7 +842,7 @@ class PaymentUnit:
             paid_from = {}
             with model.ledger.caused_by(f"pay {when} bills"):
                 remaining = self.pay_from_banks(bills, paid_from=paid_from)
-                for source in self.withdrawal_order[1:]:
+                for source in self.draw_order[1:]:
                     if remaining < 0.005:
                         break
                     self._raise_cash(source, remaining)
@@ -962,7 +1009,7 @@ class PaymentUnit:
         """Settle the tax year for this unit (in December, after the month's bills): the year's
         taxes, from the year's income ledger, in every tax system taxing a member.
 
-        The household waterfall (all banks, fixed income, all brokerage, Roth basis under 59.5, pre-tax,
+        The household waterfall (all banks, fixed income, all brokerage, unqualified Roth basis, tax-deferred,
         remaining Roth, emergency reserves) moves into the banks only what the taxes still need, each
         taxable step sized against the tax it triggers. Each system then records its returns and hands back
         its tax lines (:meth:`TaxCoordinator.settle <life_model.tax_coordinator.TaxCoordinator.settle>`). Tax
@@ -1091,7 +1138,7 @@ class PaymentUnit:
         Each step asks the coordinator for the year's tax with the draw's taxable amount as a hypothetical
         pre-tax distribution (:meth:`~life_model.tax_coordinator.TaxCoordinator.tax_with`; the U.S. splits its
         early-withdrawal penalty across members in the order the draw takes them). Penalties scale linearly
-        with the draw (10% below 59.5), so the map stays a contraction as long as marginal tax plus penalty
+        with the draw (the treatment's rate), so the map stays a contraction as long as marginal tax plus penalty
         stays below 100%.
 
         Side-effect-free: computes the gross amount without moving any money.
@@ -1116,7 +1163,7 @@ class PaymentUnit:
         :meth:`withdraw_from_pretax_accounts` takes it (``gross`` itself unless a source holds basis)."""
         taxable = 0.0
         remaining = gross
-        for member in self._members_for("pretax"):
+        for member in self._members_for("tax_deferred"):
             if remaining <= 0:
                 break
             take = min(remaining, member.pretax_account_balance)
@@ -1321,6 +1368,13 @@ def _loan_lines(
             )
         )
     return lines
+
+
+def _roth_ira_kind():
+    """The Roth IRA's account kind (its class decides whether its basis is drawn as ``tax_free_basis``)."""
+    from ..account.roth_IRA import RothIRA
+
+    return RothIRA.kind
 
 
 def tax_due_label(person) -> str:

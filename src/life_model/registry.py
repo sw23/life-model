@@ -362,20 +362,20 @@ class ModelRegistries:
         """The kinded accounts (of ``owner`` when given) whose treatment puts them in ``treatment_class`` (one of
         ``tax_system.TREATMENT_CLASSES``) in ``year`` (the model's year when None), kind by kind.
 
-        Plan 38.1 reads each kind's treatment by its own country's tax system (``account.treatment(year)``); Plan
-        38.2 derives the class from every system that taxes the owner. Bank, brokerage and fixed-income accounts have
-        no kind yet, so they are not listed.
+        Each account's classes come from every tax system taxing its owner, the most-taxed treatment winning
+        (:func:`~life_model.account.classes.account_classes`, Plan 38-D2). Bank, brokerage and fixed-income accounts
+        have no kind, so they are not listed.
         """
+        from .account.classes import account_classes
         from .tax_system import TREATMENT_CLASSES
 
         if treatment_class not in TREATMENT_CLASSES:
             raise ValueError(f"unknown treatment class {treatment_class!r} (known: {', '.join(TREATMENT_CLASSES)})")
-        out = []
-        for account in self.accounts_by_kind.get_all_items(owner):
-            treatment = account.treatment(year)
-            if treatment is not None and treatment_class in treatment.treatment_classes:
-                out.append(account)
-        return out
+        return [
+            account
+            for account in self.accounts_by_kind.get_all_items(owner)
+            if treatment_class in account_classes(account, year)
+        ]
 
     def transfer_owner(self, old_owner: "Person", new_owner: "Person") -> None:
         """Move every registered item from ``old_owner`` to ``new_owner``.

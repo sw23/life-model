@@ -122,10 +122,54 @@ room, eligibility and required minimum from the kind's rules and holds one of it
 In the spec a pack lists its registered kinds' codes in its fragment (`SpecFragment.account_kinds`), and each
 account is written `{kind: <code>, country: <cc>}` (the `RegisteredAccount` entry); the validator checks that the kind
 is the country's (`unknown_account_kind`) and that its currency is allowed (`currency_not_allowed`). A registered
-account books no income itself: drawing it, with its taxation by treatment class, is the waterfall's (Plan 38.2).
+account books no income itself. It has a treatment class (below), but the waterfall does not draw it yet: drawing
+it with income per treatment, and paying its required minimum, come with the exit-test packs (Plan 38.7).
 
 `registries.accounts_by_kind` lists every kinded account by `(country, code)`, and
-`registries.by_treatment_class(cls, owner, year)` those whose treatment puts them in a waterfall class.
+`registries.by_treatment_class(cls, owner, year)` those the classification rule below puts in a waterfall class.
+
+## The waterfall's treatment classes
+
+The household waterfall (`Family(withdrawal_order=)`) draws by **treatment class**, in this default order:
+`cash` (bank accounts), `fixed_income`, `taxable` (brokerage), `tax_free_basis`, `tax_deferred`,
+`tax_free_earnings`, `reserve`. The older names are aliases, accepted everywhere a source is named (the spec's
+`withdrawal_order` and `withdrawal_floors`, `Family`, the RL env's orders); the draw events keep the older names:
+
+| Alias | Class |
+|---|---|
+| `bank` | `cash` |
+| `brokerage` | `taxable` |
+| `roth_basis` | `tax_free_basis` |
+| `pretax` | `tax_deferred` |
+| `roth_earnings` | `tax_free_earnings` |
+| `roth` (floors only) | `tax_free` (both tax-free classes, against their combined balance) |
+
+**The classification rule** (`account/classes.py`). An account of a kind falls in the classes given it by every tax
+system that taxes its owner this year (`TaxSystem.treatment(kind, person, year)`, then
+`AccountTreatment.classes_for(person, year)`), and **the most-taxed treatment wins**:
+
+1. if any system taxes its withdrawals as ordinary income, it is `tax_deferred`;
+2. else, if any taxes them as capital gains, it is `taxable`;
+3. else it is tax-free: `tax_free_basis` and `tax_free_earnings` when every system lets the basis out free before
+   the earnings, otherwise only `tax_free_earnings`.
+
+`classes_for` applies the treatment's own qualification test: a withdrawal whose earnings are qualified (exempt now)
+has no separate basis class. That is where the U.S. 59.5 rule lives: the U.S. Roth IRA treatment's `roth_qualified`,
+so a Roth IRA's basis is drawn as `tax_free_basis` before 59.5 and with the rest of the account as
+`tax_free_earnings` from 59.5. A system with no view of the kind (`treatment` returns None, or a foreign kind whose
+treatment is Plan 40's) does not vote; with no vote at all, the kind's own country's treatment decides. A treatment
+with no classes (a 529 plan) is not a waterfall source.
+
+*Example.* A U.S. citizen living in a country that taxes Roth IRA withdrawals as ordinary income is taxed by both
+systems. The U.S. treatment says `tax_free_basis` and `tax_free_earnings`; the other says `tax_deferred`. Rule 1
+makes the account `tax_deferred` for that person while both tax them, so neither tax-free step draws it. The same
+person back in the United States alone draws it as before. (No pack gives a U.S. kind a foreign view yet: those views,
+and drawing a reclassified U.S. account in its new step, are Plan 40's. The waterfall gates the Roth IRA's two
+tax-free steps on its classes today.)
+
+The U.S. 401(k) has a treatment per bucket (`countries/us/treatment.py`): the pre-tax and after-tax buckets are
+`tax_deferred`, the Roth bucket `tax_free_earnings`. Within a class, members are taken in name order, except that
+`tax_deferred` takes first the members whose withdrawal carries no penalty (by the treatment's `penalty`).
 
 The stub kinds are ZZ's `zz_tfsa` (cumulative room while resident in ZZ) and ZY's `zy_rrsp` (18% of the prior year's
 wages, in ZYD), in `tests/stub_countries/accounts.py`; `tests/test_account_rules.py` works both room models by hand.

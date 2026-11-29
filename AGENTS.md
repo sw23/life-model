@@ -97,9 +97,12 @@ fixtures use only synthetic names (a test enforces an allowlist).
   `registries.by_treatment_class` list kinded accounts.
 - **Settlement.** Each payment unit pays the month's bills, and in December the
   year's taxes, through one **household waterfall** (`Family(withdrawal_order=, withdrawal_floors=)`,
-  default bank -> fixed income -> brokerage -> Roth basis -> pre-tax (sized for its own tax and
-  penalty) -> Roth earnings -> emergency reserves) across every member; optional household-wide
-  `withdrawal_floors` cap waterfall draws per non-bank source (`"roth"` covers both Roth steps) while
+  by treatment class, default cash -> fixed_income -> taxable -> tax_free_basis -> tax_deferred (sized for its
+  own tax and penalty) -> tax_free_earnings -> reserve; the older names bank, brokerage, roth_basis, pretax and
+  roth_earnings are aliases, and the draw events keep them) across every member. Each kinded account's class comes
+  from the treatments of every system taxing its owner, the most-taxed winning (`account/classes.py`; the U.S. 59.5
+  rule is the Roth treatment's `roth_qualified`); optional household-wide
+  `withdrawal_floors` cap waterfall draws per non-bank source (`"tax_free"`/`"roth"` covers both tax-free steps) while
   leaving RMDs, HSA medical reimbursements, Roth conversions, contribution plans and explicit events
   unaffected. An unpaid gap becomes debt (`shortfall_debt` events). Settlement is order-independent:
   `tests/test_construction_order.py` builds households in shuffled construction orders and requires
