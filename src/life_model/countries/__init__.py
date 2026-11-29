@@ -27,6 +27,7 @@ from typing import Any
 
 from ..currency import Currency, known_currencies, register_currency, unregister_currency
 from ..jurisdiction import Jurisdiction
+from ..tax_system import TaxSystem
 
 __all__ = [
     "DEFAULT_COUNTRY",
@@ -91,8 +92,8 @@ class Country:
     region_aliases: Mapping[str, str] = field(default_factory=dict)
     #: The country's config model, a ``CountryConfigModel`` subclass (Plan 36.3; ``USConfigModel`` for the U.S.).
     config_model: Any | None = None
-    #: The country's ``TaxSystem`` (Plan 37).
-    tax_system: Any | None = None
+    #: The country's :class:`~life_model.tax_system.TaxSystem` (Plan 37), whose ``country`` is this code.
+    tax_system: TaxSystem | None = None
     #: The country's account kinds, ``AccountRules`` (Plan 38).
     account_rules: Any | None = None
     #: The country's ``PublicPension`` programs (Plan 38).
@@ -113,6 +114,16 @@ class Country:
         Jurisdiction(self.code)  # validates the code's shape
         if not isinstance(self.currency, Currency):
             raise TypeError(f"Country {self.code}: currency must be a Currency, got {self.currency!r}")
+        if self.tax_system is not None:
+            if not isinstance(self.tax_system, TaxSystem):
+                raise TypeError(f"Country {self.code}: tax_system must be a TaxSystem, got {self.tax_system!r}")
+            if self.tax_system.country != self.code:
+                raise ValueError(f"Country {self.code}: its tax system is {self.tax_system.country!r}'s")
+            if self.tax_system.currency != self.currency.code:
+                raise ValueError(
+                    f"Country {self.code}: its tax system's currency {self.tax_system.currency!r} "
+                    f"is not {self.currency.code!r}"
+                )
         object.__setattr__(self, "regions", frozenset(self.regions))
         object.__setattr__(self, "region_aliases", MappingProxyType(dict(self.region_aliases)))
         if bool(self.region_field) != bool(self.regions):

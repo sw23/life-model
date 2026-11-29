@@ -30,17 +30,19 @@ import datetime
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from ..countries.us.calendar import US_TAX_CALENDAR
+
 if TYPE_CHECKING:
     from ..config.financial_config import FinancialConfig
     from .federal import FilingStatus
 
 #: Months the estimated tax installments are paid in (Form 1040-ES due dates April 15, June 15, September 15
 #: and January 15 of the next year); the January payment belongs to the previous tax year.
-ESTIMATED_TAX_MONTHS = (4, 6, 9, 1)
+ESTIMATED_TAX_MONTHS = US_TAX_CALENDAR.instalment_months
 #: Each installment's due date as ``(year offset, month, day)``.
-DUE_DATES = ((0, 4, 15), (0, 6, 15), (0, 9, 15), (1, 1, 15))
+DUE_DATES = US_TAX_CALENDAR.instalment_dates
 #: The month the balance due is paid / the refund arrives (the return's April 15 due date).
-SETTLEMENT_MONTH = 4
+SETTLEMENT_MONTH = US_TAX_CALENDAR.settlement_month
 
 ESTIMATED_POLICIES = ("safe_harbor", "current_year")
 
@@ -420,8 +422,8 @@ def underpayment_penalty(
     required = min(current_year_tax * rules.required_current_pct / 100, prior_year_tax * prior_pct / 100)
     if required <= withholding:
         return Form2210(current_year_tax, withholding, required)
-    dates = [datetime.date(year + dy, m, d) for dy, m, d in DUE_DATES]
-    end = datetime.date(year + 1, 4, 15)
+    dates = US_TAX_CALENDAR.instalment_due_dates(year)
+    end = US_TAX_CALENDAR.settlement_date(year)
     paid_by_date = [withholding / 4 for _ in range(4)]
     for index, amount in estimated:
         paid_by_date[index] += amount

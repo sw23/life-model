@@ -1,0 +1,467 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""The tax-system protocol and its neutral records (Plan 37).
+
+Each country pack supplies one :class:`TaxSystem` (``Country.tax_system``). A tax system says who it
+taxes and how (:meth:`TaxSystem.connections`), groups the people it taxes into filing
+units (:class:`FilingUnit`), computes each unit's return as a :class:`TaxResult` in its own currency, and owns its
+:class:`TaxCalendar`. The payment unit's tax coordinator (Plan 37.3) runs every system that taxes a
+member and passes the foreign tax each one levied to the next as :attr:`TaxInputs.foreign_tax`.
+
+The records here are country-neutral: a country's own detail goes in :attr:`TaxResult.detail` (the U.S.
+``TaxReturn``) and :attr:`FilingUnit.state`. Amounts are in the system's currency unless a field says
+otherwise. Months are 1-12; a ``(year, month)`` pair is a calendar month.
+
+Nothing in the engine calls these yet: Plan 37.2 adds the U.S. system and 37.3 the coordinator.
+"""
+
+import calendar as _calendar
+import datetime
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from enum import Enum
+from itertools import pairwise
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+
+if TYPE_CHECKING:
+    from .tax.income import IncomeEntry
+
+__all__ = [
+    "CITIZEN_ABROAD",
+    "NONRESIDENT",
+    "RESIDENT",
+    "ConnectionKind",
+    "Disposition",
+    "FilingUnit",
+    "Gain",
+    "Instalment",
+    "PayrollItem",
+    "ScheduledPayment",
+    "Segment",
+    "TaxCalendar",
+    "TaxConnection",
+    "TaxInputs",
+    "TaxResult",
+    "TaxSystem",
+    "TaxSystemDefaults",
+]
+
+#: A calendar month, ``(year, month)``.
+YearMonth = tuple[int, int]
+
+
+def _check_month(owner: str, name: str, month: int) -> None:
+    if isinstance(month, bool) or not isinstance(month, int) or not 1 <= month <= 12:
+        raise ValueError(f"{owner}.{name} must be a month 1-12, got {month!r}")
+
+
+def _check_year_month(owner: str, name: str, value: YearMonth) -> None:
+    if not (isinstance(value, tuple) and len(value) == 2 and isinstance(value[0], int)):
+        raise ValueError(f"{owner}.{name} must be a (year, month) pair, got {value!r}")
+    _check_month(owner, name, value[1])
+
+
+def _frozen_mapping(value: Mapping) -> Mapping:
+    return MappingProxyType(dict(value))
+
+
+# --------------------------------------------------------------------------------------------------
+# Connections
+# --------------------------------------------------------------------------------------------------
+
+
+class ConnectionKind(str, Enum):
+    """How a tax system connects to a person in a month (Plan 35 D6)."""
+
+    #: Taxed on worldwide income as a resident.
+    RESIDENT = "resident"
+    #: Taxed only on income sourced in the system's country.
+    NONRESIDENT = "nonresident"
+    #: Taxed on worldwide income as a citizen living abroad, with the system's relief for foreign tax.
+    CITIZEN_ABROAD = "citizen_abroad"
+
+
+RESIDENT = ConnectionKind.RESIDENT
+NONRESIDENT = ConnectionKind.NONRESIDENT
+CITIZEN_ABROAD = ConnectionKind.CITIZEN_ABROAD
+
+
+@dataclass(frozen=True)
+class Segment:
+    """A run of months in one tax year, ``start_month`` to ``end_month`` inclusive, with one connection kind."""
+
+    kind: ConnectionKind
+    start_month: int = 1
+    end_month: int = 12
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "kind", ConnectionKind(self.kind))
+        _check_month("Segment", "start_month", self.start_month)
+        _check_month("Segment", "end_month", self.end_month)
+        if self.end_month < self.start_month:
+            raise ValueError(f"Segment ends ({self.end_month}) before it starts ({self.start_month})")
+
+    @property
+    def months(self) -> int:
+        """The number of months in the segment."""
+        return self.end_month - self.start_month + 1
+
+    def __contains__(self, month: int) -> bool:
+        return self.start_month <= month <= self.end_month
+
+
+@dataclass(frozen=True)
+class TaxConnection:
+    """The months of ``year`` in which tax system ``system`` (a country code) taxes ``person``.
+
+    ``segments`` are in month order and do not overlap; months in no segment are months the system has
+    no connection to the person.
+    """
+
+    system: str
+    person: Any
+    year: int
+    segments: tuple[Segment, ...]
+
+    def __post_init__(self) -> None:
+        segments = tuple(self.segments)
+        if not all(isinstance(s, Segment) for s in segments):
+            raise TypeError("TaxConnection.segments must be Segment objects")
+        for before, after in pairwise(segments):
+            if after.start_month <= before.end_month:
+                raise ValueError("TaxConnection.segments must be in month order without overlapping")
+        object.__setattr__(self, "segments", segments)
+
+    def kind_in(self, month: int) -> ConnectionKind | None:
+        """The connection kind in ``month``, or None when the system does not tax the person then."""
+        return next((s.kind for s in self.segments if month in s), None)
+
+    def months_of(self, kind: ConnectionKind) -> int:
+        """The number of months of the year with connection ``kind``."""
+        return sum(s.months for s in self.segments if s.kind is ConnectionKind(kind))
+
+
+# --------------------------------------------------------------------------------------------------
+# Filing units, inputs and results
+# --------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class FilingUnit:
+    """The people who file one return in tax system ``system`` for ``year``.
+
+    ``kind`` is the system's own name for the return (``"married_filing_jointly"``); ``state`` is the
+    system's own object for the unit (the U.S. filing unit, Plan 37.3).
+    """
+
+    system: str
+    year: int
+    members: tuple[Any, ...]
+    kind: str
+    state: Any = None
+
+    def __post_init__(self) -> None:
+        members = tuple(self.members)
+        if not members:
+            raise ValueError("FilingUnit.members must not be empty")
+        object.__setattr__(self, "members", members)
+
+
+@dataclass(frozen=True)
+class TaxInputs:
+    """What the coordinator passes to :meth:`TaxSystem.compute` besides the year's recorded income.
+
+    * ``hypothetical``: ``(member, IncomeEntry)`` additions for a prospective draw or sale.
+    * ``foreign_tax``: tax earlier systems levied, ``{(country, category): amount}`` in this system's currency.
+    * ``elections``: the unit's elections by name (U.S. joint or separate, Canadian pension splitting).
+    """
+
+    hypothetical: tuple[tuple[Any, "IncomeEntry"], ...] = ()
+    foreign_tax: Mapping[tuple[str, str], float] = field(default_factory=dict)
+    elections: Mapping[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "hypothetical", tuple(self.hypothetical))
+        object.__setattr__(self, "foreign_tax", _frozen_mapping(self.foreign_tax))
+        object.__setattr__(self, "elections", _frozen_mapping(self.elections))
+
+
+@dataclass(frozen=True)
+class TaxResult:
+    """One filing unit's return in one system, in the system's ``currency``.
+
+    ``balance_due`` is negative for a refund. ``by_member`` maps each member's ``unique_id`` to their share
+    of ``total``. ``foreign_tax_paid_out`` is the tax this system levied on income sourced here from
+    non-residents, ``{(category, source_country): amount}``, for the next system's credit. ``detail`` is
+    the country's own record (the U.S. ``TaxReturn``).
+    """
+
+    system: str
+    year: int
+    currency: str
+    income_tax_national: float = 0.0
+    income_tax_regional: float = 0.0
+    #: Payroll contributions settled on the return (not those withheld from pay).
+    payroll_employee: float = 0.0
+    credits_nonrefundable_used: float = 0.0
+    credits_refundable: float = 0.0
+    foreign_tax_credit: float = 0.0
+    #: Penalties and surtaxes that are not income tax.
+    other_taxes: float = 0.0
+    total: float = 0.0
+    withheld: float = 0.0
+    instalments_paid: float = 0.0
+    balance_due: float = 0.0
+    marginal_rate: float = 0.0
+    by_member: Mapping[int, float] = field(default_factory=dict)
+    foreign_tax_paid_out: Mapping[tuple[str, str], float] = field(default_factory=dict)
+    detail: Any = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "by_member", _frozen_mapping(self.by_member))
+        object.__setattr__(self, "foreign_tax_paid_out", _frozen_mapping(self.foreign_tax_paid_out))
+
+
+# --------------------------------------------------------------------------------------------------
+# The calendar and scheduled amounts
+# --------------------------------------------------------------------------------------------------
+
+
+def _check_day(owner: str, name: str, month: int, day: int) -> None:
+    # A leap year, so February 29 is a valid due day.
+    if isinstance(day, bool) or not isinstance(day, int) or not 1 <= day <= _calendar.monthrange(2000, month)[1]:
+        raise ValueError(f"{owner}.{name}: day {day!r} is not a day of month {month}")
+
+
+@dataclass(frozen=True)
+class TaxCalendar:
+    """A tax system's year (Plan 37-D4).
+
+    * ``tax_year_end_month``: the month tax year ``Y`` ends in (in calendar year ``Y``). The engine supports
+      only 12 for now and asserts it when a system is loaded (Plan 37.3).
+    * ``settlement_month`` / ``settlement_day``: when the balance due is paid and a refund arrives, the first
+      such date after the tax year ends.
+    * ``instalment_dates``: the instalment due dates, ``(year offset, month, day)`` relative to the tax year
+      (``(1, 1, 15)`` is January 15 of the next year).
+    * ``benefit_years``: ``(start_month, length in months)`` for each benefit the system pays (none for the
+      U.S.; the Canadian CCB is ``(7, 12)``).
+    """
+
+    tax_year_end_month: int = 12
+    settlement_month: int = 4
+    settlement_day: int = 15
+    instalment_dates: tuple[tuple[int, int, int], ...] = ()
+    benefit_years: tuple[tuple[int, int], ...] = ()
+
+    def __post_init__(self) -> None:
+        _check_month("TaxCalendar", "tax_year_end_month", self.tax_year_end_month)
+        _check_month("TaxCalendar", "settlement_month", self.settlement_month)
+        _check_day("TaxCalendar", "settlement_day", self.settlement_month, self.settlement_day)
+        dates = tuple(tuple(d) for d in self.instalment_dates)
+        for date in dates:
+            if len(date) != 3 or not isinstance(date[0], int) or date[0] < 0:
+                raise ValueError(f"TaxCalendar.instalment_dates: {date!r} is not (year offset >= 0, month, day)")
+            _check_month("TaxCalendar", "instalment_dates", date[1])
+            _check_day("TaxCalendar", "instalment_dates", date[1], date[2])
+        if list(dates) != sorted(dates) or len(set(dates)) != len(dates):
+            raise ValueError("TaxCalendar.instalment_dates must be distinct and in date order")
+        object.__setattr__(self, "instalment_dates", dates)
+        years = tuple(tuple(b) for b in self.benefit_years)
+        for benefit in years:
+            if len(benefit) != 2:
+                raise ValueError(f"TaxCalendar.benefit_years: {benefit!r} is not (start_month, length)")
+            _check_month("TaxCalendar", "benefit_years", benefit[0])
+            if isinstance(benefit[1], bool) or not isinstance(benefit[1], int) or benefit[1] < 1:
+                raise ValueError(
+                    f"TaxCalendar.benefit_years: length {benefit[1]!r} must be a positive number of months"
+                )
+        object.__setattr__(self, "benefit_years", years)
+
+    @property
+    def instalment_months(self) -> tuple[int, ...]:
+        """The month of each instalment due date, in order."""
+        return tuple(month for _, month, _ in self.instalment_dates)
+
+    def instalment_due_dates(self, tax_year: int) -> list[datetime.date]:
+        """Tax year ``tax_year``'s instalment due dates."""
+        return [datetime.date(tax_year + dy, m, d) for dy, m, d in self.instalment_dates]
+
+    def settlement_date(self, tax_year: int) -> datetime.date:
+        """The date tax year ``tax_year``'s balance is settled: the first settlement day after the year ends."""
+        year = tax_year if self.settlement_month > self.tax_year_end_month else tax_year + 1
+        return datetime.date(year, self.settlement_month, self.settlement_day)
+
+
+@dataclass(frozen=True)
+class Instalment:
+    """A payment toward tax year ``tax_year``'s tax, due on ``due``, in the system's currency."""
+
+    tax_year: int
+    due: datetime.date
+    amount: float
+
+    def __post_init__(self) -> None:
+        if self.amount < 0:
+            raise ValueError(f"Instalment.amount must be non-negative, got {self.amount!r}")
+
+
+@dataclass(frozen=True)
+class ScheduledPayment:
+    """A benefit the tax system pays in ``when``, ``(year, month)``, in the system's currency.
+
+    ``kind`` is the system's name for the benefit (``"ccb"``); ``recipient`` is the paid member's ``unique_id``.
+    """
+
+    kind: str
+    when: YearMonth
+    amount: float
+    recipient: int | None = None
+
+    def __post_init__(self) -> None:
+        _check_year_month("ScheduledPayment", "when", self.when)
+        if self.amount < 0:
+            raise ValueError(f"ScheduledPayment.amount must be non-negative, got {self.amount!r}")
+
+
+# --------------------------------------------------------------------------------------------------
+# Capital gains and payroll
+# --------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Disposition:
+    """A sale or deemed sale of an asset, in the holder's ``currency`` (Plan 35 D8).
+
+    ``asset`` names what was sold (``"brokerage_lot"``, ``"home"``). ``acquired`` is the acquisition month,
+    None when unknown; ``disposed`` the sale month. ``cost_basis`` is the engine's basis; a system applies
+    its own adjustments in :meth:`TaxSystem.capital_gain`.
+    """
+
+    asset: str
+    proceeds: float
+    cost_basis: float
+    currency: str
+    disposed: YearMonth
+    acquired: YearMonth | None = None
+    selling_costs: float = 0.0
+    source_country: str | None = None
+
+    def __post_init__(self) -> None:
+        _check_year_month("Disposition", "disposed", self.disposed)
+        if self.acquired is not None:
+            _check_year_month("Disposition", "acquired", self.acquired)
+            if self.acquired > self.disposed:
+                raise ValueError(f"Disposition acquired {self.acquired} after it was disposed of {self.disposed}")
+        if self.selling_costs < 0:
+            raise ValueError(f"Disposition.selling_costs must be non-negative, got {self.selling_costs!r}")
+
+    @property
+    def holding_months(self) -> int | None:
+        """Calendar months from acquisition to disposal, or None when the acquisition month is unknown."""
+        if self.acquired is None:
+            return None
+        return (self.disposed[0] - self.acquired[0]) * 12 + self.disposed[1] - self.acquired[1]
+
+
+@dataclass(frozen=True)
+class Gain:
+    """A system's gain (negative for a loss) on a :class:`Disposition`, in the system's ``currency``.
+
+    ``character`` is the system's own label (``"short_term"``, ``"long_term"``).
+    """
+
+    amount: float
+    character: str
+    currency: str
+
+
+@dataclass(frozen=True)
+class PayrollItem:
+    """One payroll contribution on one paycheck (``"social_security"``, ``"medicare"``; CPP and EI later),
+    in the work system's currency."""
+
+    name: str
+    employee: float
+    employer: float = 0.0
+
+
+# --------------------------------------------------------------------------------------------------
+# The protocol
+# --------------------------------------------------------------------------------------------------
+
+
+@runtime_checkable
+class TaxSystem(Protocol):
+    """A country's tax system (Plan 37-D1). Packs implement it with plain classes (Plan 35 D17).
+
+    ``job`` and ``pay`` are the engine's job and paycheck (37.4 defines the paycheck record);
+    :meth:`treatment` returns Plan 38's ``AccountTreatment``.
+    """
+
+    #: The country code (``"US"``).
+    country: str
+    #: The ISO 4217 code every amount of this system is in.
+    currency: str
+    calendar: TaxCalendar
+
+    def connections(self, person: Any, year: int) -> list[Segment]:
+        """The months of ``year`` this system taxes ``person``, each tagged with its connection kind."""
+        ...
+
+    def filing_units(self, people: Any, year: int, household: Any) -> list[FilingUnit]:
+        """Group the ``people`` this system taxes in ``year`` into returns."""
+        ...
+
+    def compute(self, unit: FilingUnit, year: int, inputs: TaxInputs) -> TaxResult:
+        """Compute ``unit``'s return for ``year``."""
+        ...
+
+    def treatment(self, kind: str, person: Any, year: int) -> Any:
+        """How this system taxes an account of ``kind`` held by ``person`` (Plan 38)."""
+        ...
+
+    def capital_gain(self, disposition: Disposition, person: Any) -> Gain:
+        """This system's gain on ``disposition``."""
+        ...
+
+    def payroll(self, job: Any, pay: Any) -> list[PayrollItem]:
+        """The payroll contributions on one paycheck from a job in this country."""
+        ...
+
+    def withholding(self, job: Any, pay: Any) -> float:
+        """The income tax withheld from one paycheck."""
+        ...
+
+    def instalments(self, unit: FilingUnit, year: int, prior: TaxResult | None) -> list[Instalment]:
+        """The instalments ``unit`` pays toward ``year``'s tax, given last year's result."""
+        ...
+
+    def on_emigrate(self, person: Any, month: YearMonth) -> None:
+        """Called when ``person`` stops being resident here."""
+        ...
+
+    def on_immigrate(self, person: Any, month: YearMonth) -> None:
+        """Called when ``person`` becomes resident here."""
+        ...
+
+    def benefits(self, unit: FilingUnit, year: int) -> list[ScheduledPayment]:
+        """Benefits paid through this system to ``unit`` for ``year``."""
+        ...
+
+
+class TaxSystemDefaults:
+    """The protocol's optional methods, for a tax system class to inherit: moving is a no-op and there are
+    no benefits."""
+
+    def on_emigrate(self, person: Any, month: YearMonth) -> None:
+        return None
+
+    def on_immigrate(self, person: Any, month: YearMonth) -> None:
+        return None
+
+    def benefits(self, unit: FilingUnit, year: int) -> list[ScheduledPayment]:
+        return []

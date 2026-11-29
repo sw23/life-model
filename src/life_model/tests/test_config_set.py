@@ -322,6 +322,7 @@ class TestNeutralModuleAudit(unittest.TestCase):
         "account/bank.py",
         "account/brokerage.py",
         "checks.py",
+        "countries/treaties/__init__.py",
         "currency.py",
         "debt/__init__.py",
         "debt/bridge.py",
@@ -338,6 +339,7 @@ class TestNeutralModuleAudit(unittest.TestCase):
         "jurisdiction.py",
         "ledger.py",
         "results.py",
+        "tax_system.py",
     )
 
     #: ``config.tax``, ``year_config.retirement``, ``config_for_year(y).social_security``, the year table.
