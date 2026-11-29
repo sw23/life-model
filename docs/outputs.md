@@ -332,7 +332,7 @@ It exports as `monthly_positions` in JSON and `monthly_positions.csv` or
 
 There is one row per closing balance-sheet line, including zero balances. A joint account
 appears once under the owner recorded on the balance sheet. Summing the signed balances
-for a month gives that month's closing net worth. `real_dollars()` deflates the balance
+for a month gives that month's closing net worth. `real_terms()` deflates the balance
 to start-year dollars.
 
 | Column | Description |

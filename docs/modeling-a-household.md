@@ -163,6 +163,36 @@ retirement and Medicare (and no Medicare premiums), surplus cash left in a low-y
 by listing its code in `meta.accepted_warnings` (it then stops failing `--checks strict`) and report it
 as an assumption.
 
+### Residence, citizenship and moves
+
+A person lives in `country` (default `US`) and its region (`state` for the U.S.; another country names its own
+field). `residency` is the residence timeline: U.S. state changes as `[YYYY-MM, state]`, a residence elsewhere as
+`{from: YYYY-MM, country: CC, <region field>: ...}`. `citizenship` lists the person's citizenships (codes, or
+`{country, from, kind: citizen | permanent_resident}`); without it a person is a citizen of their first residence
+country, and the validator asks (`citizenship_unspecified`) once a household involves more than one country. Tax
+systems tax by residence and citizenship, so state both for a household with a foreign tie.
+
+A **move between countries** is either a `move` event (`{action: move, person, at, country, <region field>}`), which
+moves the person and their spouse, or a dated `residency` entry, which moves that person alone. Both run the same
+steps in that month: the old country's departure rules and the new one's arrival rules, contribution eligibility (a
+planned contribution the person may no longer make stops), the health system, the spending budget (converted into
+the new currency at that month's rate and growing with its inflation, or replaced by the event's `new_spending`
+block), and jobs in the old country (they end, unless the job lists the new country in `remote_from`, when its pay is
+converted into the bank's currency). `explain()` lists each step as an event. A move needs an exchange rate between
+the two currencies and, for spending that follows inflation, the new currency's series: give them in the spec when
+the config has none:
+
+```yaml
+economy:
+  currencies: {CAD: {inflation_pct: 2.0}}   # the new currency's series
+  fx: {pairs: {USD/CAD: {rate: 1.37}}}      # CAD per USD
+```
+
+Married spouses must live in the same country every month (`spouses_in_different_countries` is a known limitation
+of the model, not a mistake in the spec): move them together with a `move` event. The tools built on U.S. law (the RL
+environment, the SLM adviser, `reconcile`, the household goldens) refuse a household with any non-U.S. residence,
+citizenship or item. [countries.md](countries.md) describes the rules in full.
+
 ## 2. Validate
 
 ```bash
@@ -189,7 +219,7 @@ non-empty list is a model bug to report). It also reports the net-worth peak and
 (overall and after everyone retires), in nominal and start-year dollars.
 `my-models/out/result.json` holds everything: model and agent frames, every tax return, the
 cash-flow ledger and the events ([outputs.md](outputs.md) documents every column). Add
-`--real-dollars` to compare years in start-year dollars, `--years N` to shorten the run.
+`--real-terms` to compare years in start-year money, `--years N` to shorten the run.
 
 ## 4. Explain a year
 

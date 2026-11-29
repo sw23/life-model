@@ -157,6 +157,19 @@ fixtures use only synthetic names (a test enforces an allowlist).
   `tax_returns` (`TaxReturn` per unit and year), the cash-flow `ledger` (every money movement),
   typed `events`, balance sheets, `real_terms()` (alias `real_dollars()`), `explain(year)`,
   `conservation()`, and `to_json/to_csv/to_parquet/load`. `MonteCarlo` (`montecarlo.py`) runs seeded trials.
+  Neutral outputs (Plan 38-D6): `frame_columns.py` figures the neutral columns (`Income Tax`, `Payroll
+  Contributions`, `Foreign Tax Credit`, `Tax-Deferred Balance`, `Tax-Free Balance`, reporting currency) for every
+  model (`RunResult.neutral_frame`), written to the model frame only when `model.multi_country` or
+  `model.multi_currency`; `Country.frame_columns` registers a country's own columns (the U.S. keeps every current
+  one, `countries/us/frame.py`). `tax_returns[(system, year, unit_id)]` reaches any system's return (the coordinator
+  records other systems' `TaxResult`s; `(year, unit_id)`, iteration and `len` stay the U.S. view), and `explain()`
+  adds a neutral paragraph per other system, with each system's settlement month. `life_model.supported_tools`
+  (`tools.py`) says which tools support a household's jurisdictions; the RL env, the SLM, `reconcile` and the
+  goldens script raise `UnsupportedJurisdictionError` for anything not U.S.
+- **Moves between countries.** `Person.move` (from `MoveEvent`, for the mover and spouse) and a dated
+  cross-country `residency` entry (`Person.events`, that person alone) run the same steps in order: departure and
+  arrival rules, account eligibility, the health switch, the spending budget, jobs in the old country (kept when
+  `remote_from` the new one). See [docs/countries.md](docs/countries.md#moving-between-countries).
 - **Country profiles.** Per-person state that belongs to one country lives in `person.profile(cc)`, a
   `CountryProfile` made by the pack's `Country.profile_factory` when the country first connects to the person
   (residence, citizenship, an account or job), and kept after they leave. The U.S. one, `USProfile`
@@ -268,6 +281,16 @@ notes go in the git-ignored `CLAUDE.local.md`.
   and extractor, and regenerate `docs/household-spec.md`.
 - New CLI subcommands: one handler plus one `Command(...)` line in `cli.py` (`COMMANDS`), and a
   section in `docs/cli.md` (a test checks every subcommand and flag is documented).
+- **Country packs.** A country is a pack under `countries/<cc>/` registering one `Country`
+  ([docs/countries.md](docs/countries.md#adding-a-country-step-by-step) has the steps); every slot is optional. A
+  rule belongs to its owner (the tax system taxes, the product's country sets its account rules, the residence
+  country owns health and mortality, the property's country its property rules). Neutral modules reach a country
+  only through the registry: add a new neutral module to `TestNeutralModuleAudit.NEUTRAL`
+  (`tests/test_config_set.py`). A new output field follows the output-shape rule: written only when the model uses
+  it (another country or currency), so a U.S. household's `result.json`, CSV, Parquet and `explain` stay
+  byte-identical (`plans/_baseline/COMPARE.md` locally). Test a pack with the stub countries ZZ and ZY and a
+  hand-worked worksheet; API and CLI names are currency-neutral (`real_terms`, `--real-terms`; the `dollars` names
+  stay as aliases).
 
 ## Known landmines
 
@@ -308,3 +331,11 @@ notes go in the git-ignored `CLAUDE.local.md`.
   `model.multi_currency`, so U.S. floats do not move.
 - `ProcessPoolExecutor` Monte Carlo needs a picklable top-level factory; it silently falls back to
   sequential runs otherwise.
+- In a multi-currency model a person's `stat_*` values are kept in the reporting currency (`Person.in_reporting`
+  at each tally; `STATS_IN_REPORTING_CURRENCY`), while account agents' stats are in the account's currency and
+  `MoneyStat` converts them when it sums. A new person-level tally must convert the same way; a one-currency model
+  never converts, so its floats do not move.
+- A dated `residency` entry that changes the country is a move: it converts the budget and ends jobs in its month,
+  so the model needs the exchange rate and series a `move` event would (the validator checks both). Same-country
+  entries and entries at the first month only change the timeline. Married spouses in different countries are an
+  error (`spouses_in_different_countries`, a known limitation).

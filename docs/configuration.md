@@ -621,5 +621,5 @@ see [the command line reference](cli.md).
 Per-trial seeds are derived deterministically from the master `seed`, so a study
 is reproducible; `result.seeds[i]` rebuilds trial `i`. Pass `keep_agent_frames=True`
 and/or `keep_events=True` to keep each trial's agent frame and events, convert with
-`result.real_dollars()`, and save with `result.to_parquet(directory)` (needs the
+`result.real_terms()`, and save with `result.to_parquet(directory)` (needs the
 `parquet` extra) / `MonteCarloResult.load(directory)`.

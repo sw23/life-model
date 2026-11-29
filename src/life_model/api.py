@@ -323,10 +323,11 @@ def run(
     years: int | None = None,
     end_year: int | None = None,
     scenario: str | None = None,
-    real_dollars: bool = False,
+    real_terms: bool = False,
     checks: Checks = "warn",
     collect: Collect = "year",
     collect_positions: bool = False,
+    real_dollars: bool = False,
 ) -> "RunResult":
     """Build and run a household; returns its :class:`~life_model.results.RunResult`.
 
@@ -337,7 +338,8 @@ def run(
         end_year: Last simulated year (inclusive); exclusive with ``years``.
         scenario: Named scenario (``life_model.config.scenarios.list_scenarios()``), replacing
             ``meta.scenario``.
-        real_dollars: Return the result in start-year dollars (``RunResult.real_dollars()``).
+        real_terms: Return the result in start-year money (``RunResult.real_terms()``). ``real_dollars`` is
+            its older name, kept as an alias.
         checks: ``"warn"`` (default): validator errors raise, validator warnings are emitted as
             ``SpecWarning``, invariant violations (:mod:`life_model.invariants`, checked every
             simulated year) as ``InvariantWarning`` and a failed money-conservation check as
@@ -357,7 +359,7 @@ def run(
     model = build(spec, seed=seed, checks=checks, collect=collect, collect_positions=collect_positions)
     result = model.run()
     _check_conservation(result, checks)
-    return result.real_dollars() if real_dollars else result
+    return result.real_terms() if real_terms or real_dollars else result
 
 
 def explain(spec_or_result: "SpecLike | RunResult", year: int, **run_kwargs: Any) -> str:
@@ -492,6 +494,7 @@ def summarize(result: "RunResult", *, yearly: bool = True) -> dict[str, Any]:
         "dollars": "real" if result.real else "nominal",
         "years": [result.years[0], result.years[-1]] if result.years else [],
     }
+    _name_currency(summary, result._reporting_currency())
     start = _spec_start(spec)
     if start is not None and not start.endswith("-01"):
         summary["start"] = start  # a part first year: the run starts in this month
@@ -720,20 +723,27 @@ def run_montecarlo(
     end_year: int | None = None,
     scenario: str | None = None,
     checks: Checks = "warn",
+    real_terms: bool = False,
     real_dollars: bool = False,
 ) -> "MonteCarloResult":
     """Run ``n`` trials of ``spec`` (validated once) that differ only in their seeds; events are
     kept so :func:`montecarlo_summary` can report the success rate. Trials only differ when the spec
     has random draws: ``economy.mode: stochastic`` (or ``scenario="stochastic"``), stochastic
-    mortality, or long-term-care need. ``real_dollars`` deflates every trial by its own realized
-    inflation (``MonteCarloResult.real_dollars()``). ``checks="strict"`` also runs the invariant
+    mortality, or long-term-care need. ``real_terms`` (alias ``real_dollars``) deflates every trial by its own
+    realized inflation (``MonteCarloResult.real_terms()``). ``checks="strict"`` also runs the invariant
     checker in every trial (``InvariantError`` at the first violation)."""
     from .montecarlo import MonteCarlo
 
     spec = prepare_spec(spec, years=years, end_year=end_year, scenario=scenario)
     build(spec, checks=checks, collect_data=False)  # validate once, up front
     result = MonteCarlo(_SpecModelFactory(spec, checks), n=n, seed=seed, workers=workers, keep_events=True).run()
-    return result.real_dollars() if real_dollars else result
+    if real_terms or real_dollars:
+        result = result.real_terms()
+    from .spec.builder import reporting_currency_of
+
+    #: The currency the trials report in (``montecarlo_summary`` names it when it is not the default).
+    result.reporting_currency = reporting_currency_of(spec.meta)
+    return result
 
 
 def montecarlo_summary(result: "MonteCarloResult", *, percentiles: Sequence[float] = (10, 50, 90)) -> dict:
@@ -746,7 +756,7 @@ def montecarlo_summary(result: "MonteCarloResult", *, percentiles: Sequence[floa
         successes = sum(1 for events in result.events if not (events["kind"] == SHORTFALL_KIND).any())
     else:
         successes = sum(1 for value in final if value > 0)
-    return {
+    summary = {
         "trials": result.num_trials,
         "dollars": "real" if result.real else "nominal",
         "years": [result.years[0], result.years[-1]],
@@ -755,6 +765,17 @@ def montecarlo_summary(result: "MonteCarloResult", *, percentiles: Sequence[floa
         "final_net_worth": {f"p{int(p)}": float(np.percentile(final, p)) for p in percentiles},
         "trials_differ": bool(final.size > 1 and np.ptp(final) > 0),
     }
+    _name_currency(summary, getattr(result, "reporting_currency", None))
+    return summary
+
+
+def _name_currency(summary: dict[str, Any], code: str | None) -> None:
+    """Add ``summary["currency"]`` when the run reports in another currency than the default country's (so a U.S.
+    summary keeps its shape); the CLI formats the summary's money in it."""
+    from .countries import DEFAULT_COUNTRY, get_country
+
+    if code is not None and code != get_country(DEFAULT_COUNTRY).currency.code:
+        summary["currency"] = code
 
 
 # --------------------------------------------------------------------------------------------------
@@ -818,10 +839,11 @@ def compare(
     years: int | None = None,
     end_year: int | None = None,
     scenario: str | None = None,
-    real_dollars: bool = False,
+    real_terms: bool = False,
     checks: Checks = "warn",
     montecarlo: int = 0,
     workers: int | None = None,
+    real_dollars: bool = False,
 ) -> Comparison:
     """Run ``spec`` and ``spec`` with a change, and report the differences.
 
@@ -850,8 +872,9 @@ def compare(
     if seed is None:
         # Both runs must share their random draws, so an unseeded spec gets one seed for both.
         seed = secrets.randbelow(2**31)
-    base = run(base_spec, seed=seed, real_dollars=real_dollars, checks=checks)
-    changed = run(changed_spec, seed=seed, real_dollars=real_dollars, checks=checks)
+    real_terms = real_terms or real_dollars
+    base = run(base_spec, seed=seed, real_terms=real_terms, checks=checks)
+    changed = run(changed_spec, seed=seed, real_terms=real_terms, checks=checks)
     deltas = _deltas(summarize(base, yearly=False), summarize(changed, yearly=False))
     described = {
         "patch": copy.deepcopy(dict(change)) if change else None,
@@ -865,7 +888,7 @@ def compare(
             "seed": mc_seed,
             "workers": workers,
             "checks": checks,
-            "real_dollars": real_dollars,
+            "real_terms": real_terms,
         }
         mc_base = montecarlo_summary(run_montecarlo(base_spec, **mc_kwargs))
         mc_changed = montecarlo_summary(run_montecarlo(changed_spec, **mc_kwargs))

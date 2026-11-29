@@ -3,11 +3,82 @@
 life-model taxes a household through the tax systems of the countries it is connected to. The United
 States is the one built-in country; the code paths are country-neutral so that another country plugs in as a
 pack of parts (a tax system, a config model, a spec fragment, a person profile) without changes to the
-engine. This page describes the tax-system protocol, its result record, how the tax coordinator orders and
-combines systems, the calendar rule, the public-pension protocol and the health, mortality, death and property
-hooks. The protocol lives in
+engine. This page describes how to add a country, the protocols and who owns which rule, the tax-system protocol,
+its result record, how the tax coordinator orders and combines systems, the calendar rule, the public-pension
+protocol, the health, mortality, death and property hooks, moves between countries, the neutral outputs and the
+limitations. The protocol lives in
 `life_model/tax_system.py`, the coordinator in `life_model/tax_coordinator.py` and the U.S. system in
 `life_model/countries/us/`.
+
+## Adding a country, step by step
+
+A country is a pack under `life_model/countries/<cc>/` that registers one `Country` (`countries/__init__.py`). Every
+slot after `region_aliases` is optional and defaults to "none"; the validator warns where a missing hook matters. The
+U.S. pack (`countries/us/__init__.py`) is the worked example; the test packs ZZ and ZY
+(`life_model/tests/stub_countries/`) are small ones.
+
+1. **Code, currency and regions.** Register the `Currency` (ISO 4217, symbol, minor units) if it is new, then
+   `Country(code, name, currency, region_field=, regions=, region_aliases=)`. The region field is the country's own
+   spec key (`state` for the U.S., `province` for Canada); there is no generic `region`.
+2. **Config.** A `CountryConfigModel` subclass (`config_model=`) with the year-keyed constants and their
+   `# vintage:` comments. Neutral code reads it through `model.country_config(cc)` and `model.year_config_for(cc,
+   year)`, never `model.config` (which stays the U.S. view). A scenario patches it under `countries: {CC: ...}`.
+3. **Spec fragment** (`spec_fragment=`, a zero-argument callable returning a `SpecFragment`): the residence entry
+   model (`{from, country: CC, <region field>}`), a person block, account kinds, events and elections. The schema
+   picks the fragments up at import; `scripts/generate_household_spec_docs.py` documents them.
+4. **Tax system** (`tax_system=`): a `TaxSystem` (below), usually inheriting `TaxSystemDefaults`. Start with
+   `connections`, `filing_units`, `compute` and `settle`; add `payroll` / `withholding` / `covered_earnings` for its
+   jobs, `instalments` and `balance_labels` for paying as it goes, `treatment` for account kinds, `on_death` /
+   `basis_at_death` / `estate_tax` for deaths and `on_emigrate` / `on_immigrate` for moves. Its `calendar` is a
+   `TaxCalendar`.
+5. **Account kinds** (`account_kinds=`): `AccountKind(code, country, rules)` with `AccountRules` (room,
+   eligibility, required withdrawals, conversions, successor, currencies). Spec accounts are the generic
+   `{kind: <code>, country: <cc>}` entry, built as `RegisteredAccount`; no new agent classes are needed.
+6. **Public pensions** (`public_pensions=`): `PublicPension` objects with their coverage or residence records.
+7. **Hooks**: `health_system=`, `mortality_table=`, `property_rules=`, each optional (a warning names the missing
+   one).
+8. **Person profile** (`profile_factory=`): the country's per-person state (`person.profile(cc)`), kept across a
+   move away and back.
+9. **Frame columns** (`frame_columns=`): the country's own model-frame columns, as `FrameColumn`s with a `capture`
+   function (see [Outputs](#outputs)).
+10. **Economy.** The currency's series: pack defaults (`realized_economy=`), the config's `economy.currencies.<CODE>`
+    and an exchange rate to every currency it meets (`economy.fx.pairs`). A spec can override both
+    (`economy.currencies`, `economy.fx`).
+11. **Tests and docs.** A hand-worked worksheet test in the style of the household goldens, strict checks with
+    conservation per currency, and a section here. Run the neutral audits (`tests/test_config_set.py`): no
+    neutral module may import the pack or read its config paths.
+
+If a step needs an engine change outside the pack, that is a Phase A gap: fix it in the engine separately, keeping
+U.S. outputs byte-identical.
+
+## The protocols and who owns which rule
+
+**Rule ownership** (Plan 35 D3). A rule belongs to whoever makes it:
+
+- a **tax system** owns how it taxes people: their connections, returns, credits, payroll contributions and
+  withholding, the treatment of every account kind it has a view of, deaths (deemed dispositions, step-ups, estate
+  tax) and the tax side of a move (departure and arrival rules);
+- a **product's country** owns the product: an account kind's room, eligibility, required withdrawals, conversions
+  and successor are the kind's country's wherever the owner lives (a TFSA is Canadian in France too);
+- the **residence country** owns public health coverage and the mortality table;
+- the **property's country** owns the property rules (mortgage insurance, transfer tax, probate);
+- the **work country's** system decides a job's payroll and the pension coverage it earns;
+- the **household** owns how it pays: one payment unit, one waterfall, whatever systems tax its members.
+
+| Protocol | Module | Slot | What it is |
+|---|---|---|---|
+| `TaxSystem` (+ `TaxSystemDefaults`) | `tax_system.py` | `tax_system` | Connections, returns (`TaxResult`), settlement, payroll and withholding, treatments, deaths, moves. |
+| `TaxCalendar` | `tax_system.py` | `TaxSystem.calendar` | Tax year end, settlement month and day, instalment dates, benefit years. |
+| `AccountKind`, `AccountRules` | `account/rules.py` | `account_kinds` | A product's room, eligibility, required withdrawals, conversions, successor, currencies. |
+| `AccountTreatment` | `tax_system.py` | `TaxSystem.treatment` | How a system taxes a kind: deductibility, growth, withdrawals, penalty, waterfall classes. |
+| `PublicPension` (+ `PublicPensionDefaults`) | `public_pension.py` | `public_pensions` | Eligibility, claim range, benefit, spousal and survivor rules, indexation, records. |
+| `HealthSystem` (+ `HealthSystemDefaults`) | `health_system.py` | `health_system` | Public coverage, premiums, out-of-pocket bands, long-term care. |
+| `MortalityTable` | `mortality_table.py` | `mortality_table` | The year's probability of death by age and sex. |
+| `PropertyRules` (+ `PropertyRulesDefaults`) | `property_rules.py` | `property_rules` | Mortgage insurance, transfer tax, probate. |
+| `Treaty`, `Totalization` | `countries/treaties/` | (registered per pair) | System ordering and linked pension periods. |
+| `SpecFragment` | `spec/fragments.py` | `spec_fragment` | The country's spec models. |
+| `CountryProfile` | `people/country_profile.py` | `profile_factory` | A person's state for the country. |
+| `FrameColumn` | `frame_columns.py` | `frame_columns` | The country's own model-frame columns. |
 
 ## Paying and filing
 
@@ -360,6 +431,95 @@ Property rules belong to the property's country. `Country.property_rules` is a `
 | `probate(estate_in_country)` | A probate fee or estate administration tax on the estate in the country. |
 
 How a home is taxed is each system's `housing_items`: a sale's exclusion is that of the owner's residence system.
+
+## Moving between countries
+
+A person's residence is a timeline (`people[].residency` in the spec, `Person(residency=)`); a `move` event
+(`Person.move(place, month)`, which `MoveEvent` calls for the mover and the spouse) adds an entry in its month. A
+move within a country (a U.S. state change) only changes the timeline. A move to another country changes the timeline
+first, so every step sees the new residence, then posts `moved_country` and runs, in order, each step posting its
+typed event (`explain()` lists them under Events):
+
+1. the old country's tax system's `on_emigrate(person, (year, month))` (`emigrated`; skipped for a country with no
+   tax system);
+2. the new country's `on_immigrate` (`immigrated`);
+3. each owned account kind's `AccountKind.on_owner_moved`: the year's room re-figured (`RoomModel.reaccrue`), and each
+   planned contribution the owner is no longer eligible to make closed (`contribution_stopped`, with the
+   eligibility rule's reason). Plans contribute in `post_step`, so the move month's contribution is skipped;
+4. the health-system switch (`switch_health_system`, `health_system_switched`) and the mortality table of the new
+   residence (`mortality_table_switched`: the table is read from the residence every month, so this only reports it);
+5. the spending budget: restated in the new country's currency at the month's mid rate (no spread: a restatement,
+   not a movement), growing with that currency's inflation after (`spending_converted`), or replaced by the event's
+   `new_spending` block (`{amount_annual, growth_pct, categories, schedule}`, in the new currency; the mover's only,
+   the spouse's budget is converted: `spending_replaced`);
+6. every job in the old country ends after the month's pay (`job_ended_by_move`), unless the new country is in its
+   `remote_from` list (`job_kept_remote`).
+
+**Residency entries move too.** A dated `residency` entry that changes the country runs the same six steps in its
+month (`Person.events`, in the events stage, as a move event does), for that person only; the steps run once when a
+move event names the same month. An entry within a country, or at or before the model's first month (residence
+history), only changes the timeline. Use a `move` event to take the spouse along or to give `new_spending`.
+
+**Requirements.** The validator warns `spending_converted_on_move` for each converted budget and errors on a missing
+exchange rate (`missing_fx_pair`), on economy-following spending with no series for the new currency
+(`missing_spending_series`), on `new_spending` for a move within a country, on an unknown `remote_from` code and on a
+move into a country without a pack. Rates and series come from the config or the spec (`economy.fx.pairs`,
+`economy.currencies`).
+
+**Pay across currencies.** A job paid into a bank in another currency (a remote job after a move, or any job whose
+pay currency differs from the payee's bank) books the paycheck in a clearing label, `Payroll:<job id>`, in the job's
+currency: wages, bonus, deferrals, withholding and premiums post there in the job's units, and the take-home moves
+into the bank converted (`FX:<cc>` is the conversion counterparty). `person.currency`, the currency of the person's
+own pseudo-accounts (cash, unpaid-bills debt, return balances), stays the construction residence's.
+
+## Outputs
+
+**Neutral columns.** Every model figures `Income Tax`, `Payroll Contributions`, `Foreign Tax Credit`, `Tax-Deferred
+Balance` and `Tax-Free Balance` in the reporting currency (`life_model.frame_columns`, `RunResult.neutral_frame`):
+the tax columns from every system's `TaxResult` (at the year's average rate), the payroll contributions withheld for
+a system that does not settle them on its return (`TaxSystemDefaults.payroll_on_return`), and the year-end balances
+of kinded accounts by the classification rule (at December's rate). The model frame carries them only when the model
+involves more than one country or currency, so a U.S. household's outputs are unchanged.
+
+**Country columns.** `Country.frame_columns` lists a country's own columns: titles of core columns it owns (the U.S.
+keeps every current column under its name: `countries/us/frame.py`) and `FrameColumn(title, description, flow=,
+capture=)` objects, captured at each year end of a model that involves the country and appended after the neutral
+columns.
+
+**Money sums.** In a model with more than one currency every model-frame money column converts each owner's value into
+the reporting currency before summing (a flow at the year's average rate, a balance at the month's); a person's own
+stats are kept in the reporting currency as they accrue. A one-currency model sums raw values, as before.
+
+**Returns.** `model.tax_returns[(system, year, unit_id)]` is any system's return (its detail record, or its
+`TaxResult`); the two-part `(year, unit_id)` keys, iteration and `len` are the U.S. returns. `.result(key)` is the
+neutral `TaxResult` (`TaxReturn.neutral_result()` for a U.S. return), `.results_for_year(year)` a year's results in
+settlement order. Other systems' results are serialized as `tax_results` only when there are any.
+
+**`explain()`.** The U.S. return keeps its form-by-form section. Every other system's return gets a paragraph of
+neutral totals in its currency (income tax, credits, the foreign tax credit, payroll, total, what was paid and what is
+due), with the system's detail lines only when its record has `explain_lines()`. Balances due and refunds are named
+with each system's settlement month from its calendar (April for the U.S.).
+
+**Tools.** `life_model.supported_tools(model or spec)` lists the tools that support every jurisdiction the household
+involves (`life_model.tools.TOOL_COUNTRIES`). The RL environment, the SLM adviser, `reconcile` and
+`scripts/household_goldens.py` are U.S.-only and raise `UnsupportedJurisdictionError` with a one-line reason for
+anything else, including a U.S. household with one foreign item.
+
+## Limitations
+
+- **Spouses in different countries.** A married couple must live in the same country every month: the payment and
+  filing units cannot span countries yet. The validator errors `spouses_in_different_countries` (a known limitation,
+  not a spec mistake); a move event moves both spouses.
+- **The tax year is the calendar year** for every system (the coordinator refuses another `tax_year_end_month`).
+- **Paying as you go is decided for the whole payment unit**: if any system is paid during the year, every system's
+  balance is accrued to its settlement month.
+- **Cross-border tax** (foreign tax credits on the U.S. return, treaties' tie-breakers, citizens abroad,
+  non-resident withholding beyond the stubs) is Plan 40's; the U.S. refuses foreign tax inputs.
+- **Currencies.** Inheritance transfers at a death are not converted (same-currency by construction today); a
+  person's U.S. tax stats are in dollars whatever the reporting currency; `explain()`'s ledger sections add amounts in
+  their own currencies.
+- **A spending budget that never moved** grows with the reporting currency's inflation, even in a foreign currency;
+  only a moved budget follows its currency's CPI.
 
 ## The stub countries
 

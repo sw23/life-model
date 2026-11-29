@@ -34,9 +34,13 @@ or `.json`) or `--example NAME` (a shipped synthetic example), plus:
 | `--years N` | Number of simulated calendar years: `end_year = start_year + N - 1` (a spec whose `meta.start` is mid-year counts its part first year as one). |
 | `--end-year Y` | Last simulated year (inclusive); overrides `meta.end_year`. Exclusive with `--years`. |
 | `--scenario NAME` | A named scenario (`life-model examples` lists them), replacing `meta.scenario`. `stochastic` draws random returns and inflation each year. |
-| `--checks strict\|warn\|off` | `warn` (default): validator errors fail; validator warnings, invariant violations (the checker in `life_model.invariants`, run at each year end: yearly and monthly conservation, no negative month-end balances, contribution limits, RMDs, FICA, ...; see [reconciliation.md](reconciliation.md)) and a failed money-conservation check are reported. `strict`: those fail too, with exit code 2 for validator warnings and 1 for an invariant or conservation failure, with or without `--real-dollars` (on `montecarlo` every trial runs the invariant checker). Warnings whose code is in `meta.accepted_warnings` are kept on purpose and do not fail. `off`: skip the validator (fields the engine does not support are still rejected) and every check. |
-| `--real-dollars` | Report money in start-year dollars (`RunResult.real_dollars()`; on `montecarlo` each trial by its own inflation). The conservation check always runs on nominal money, so it gives the same answer either way. |
+| `--checks strict\|warn\|off` | `warn` (default): validator errors fail; validator warnings, invariant violations (the checker in `life_model.invariants`, run at each year end: yearly and monthly conservation, no negative month-end balances, contribution limits, RMDs, FICA, ...; see [reconciliation.md](reconciliation.md)) and a failed money-conservation check are reported. `strict`: those fail too, with exit code 2 for validator warnings and 1 for an invariant or conservation failure, with or without `--real-terms` (on `montecarlo` every trial runs the invariant checker). Warnings whose code is in `meta.accepted_warnings` are kept on purpose and do not fail. `off`: skip the validator (fields the engine does not support are still rejected) and every check. |
+| `--real-terms` (alias `--real-dollars`) | Report money in start-year terms (`RunResult.real_terms()`; on `montecarlo` each trial by its own inflation). The conservation check always runs on nominal money, so it gives the same answer either way. |
 | `--json` | Print exactly one JSON object to stdout (every command, see below). |
+
+Summaries are in the household's reporting currency. A household that reports in another currency than the
+U.S. dollar (`meta.reporting_currency: CAD`) also gets a `currency` key in its `--json` summary, and the text
+formats its money in that currency (`CA$1,234`); a U.S. summary has no `currency` key.
 
 ### `run`
 
@@ -91,6 +95,9 @@ account), each tax return line by line, the change in net worth, and the year's 
 
 `life-model reconcile SPEC --year Y [--actuals FILE]`
 
+Reconciliation compares U.S. forms, so it refuses a household in another jurisdiction (any residence, citizenship
+or item outside the U.S.) with a one-line `UnsupportedJurisdictionError` (`life_model.supported_tools`).
+
 Runs the household through year `Y` and compares the year with the household's real documents:
 the filed Form 1040 and schedule lines (by that year's line numbers), W-2 and 1099 boxes, paystub
 amounts, the state return and year-end statement balances. The records come from the spec's
@@ -142,7 +149,7 @@ the path is dotted keys with list selectors (`people[0].age`, `people[jane].age`
 
 ### `montecarlo`
 
-`life-model montecarlo SPEC [--n 1000] [--seed N] [--workers N] [--real-dollars] [--out DIR] [--format auto|parquet|csv]`
+`life-model montecarlo SPEC [--n 1000] [--seed N] [--workers N] [--real-terms] [--out DIR] [--format auto|parquet|csv]`
 
 Runs `--n` trials (default 1000; `--workers N` worker processes, automatic by default, `1` runs
 them in this process) that differ only in their seeds (per-trial seeds derive from `--seed`, so a study is
@@ -223,7 +230,7 @@ print(report.to_markdown())
 
 A spec argument may be a `HouseholdSpec`, a dict, YAML/JSON text or a path. `run`, `explain`,
 `compare` and `api.run_montecarlo` take `seed`, `years` or `end_year`, `scenario` and `checks` like
-the command line (`run`, `compare` and `api.run_montecarlo` also `real_dollars`). Errors: `SpecValidationError`
+the command line (`run`, `compare` and `api.run_montecarlo` also `real_terms`, with `real_dollars` as its alias). Errors: `SpecValidationError`
 (`.findings`) for an invalid spec, `api.InputError` for other bad input; both are `ValueError`s.
 `api.summarize(result)`, `api.apply_change(spec, patch, sets=[...])`, `api.merge_patch` and
 `api.set_path` are the building blocks the command line uses.

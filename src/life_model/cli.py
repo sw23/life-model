@@ -7,7 +7,7 @@
 
 Subcommands (``life-model <command> --help`` for the flags)::
 
-    life-model run SPEC [--seed N] [--years N | --end-year Y] [--scenario NAME] [--real-dollars]
+    life-model run SPEC [--seed N] [--years N | --end-year Y] [--scenario NAME] [--real-terms]
                         [--out DIR --format json|csv|parquet] [--checks strict|warn|off]
     life-model validate SPEC
     life-model explain SPEC --year Y
@@ -85,7 +85,7 @@ def _spec_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--example", metavar="NAME", help="use a shipped example spec instead of SPEC")
 
 
-def _run_arguments(parser: argparse.ArgumentParser, *, real_dollars: bool = True) -> None:
+def _run_arguments(parser: argparse.ArgumentParser, *, real_terms: bool = True) -> None:
     _spec_arguments(parser)
     parser.add_argument("--seed", type=int, help="random seed (overrides meta.seed)")
     span = parser.add_mutually_exclusive_group()
@@ -99,8 +99,14 @@ def _run_arguments(parser: argparse.ArgumentParser, *, real_dollars: bool = True
         help="validator and yearly invariant checks: strict: warnings and violations fail; warn (default): "
         "errors fail, warnings and violations reported; off: skip checks",
     )
-    if real_dollars:
-        parser.add_argument("--real-dollars", action="store_true", help="report money in start-year dollars")
+    if real_terms:
+        parser.add_argument(
+            "--real-terms",
+            "--real-dollars",
+            dest="real_terms",
+            action="store_true",
+            help="report money in start-year terms (--real-dollars is the older name)",
+        )
 
 
 def _spec_source(args: argparse.Namespace) -> Any:
@@ -121,8 +127,8 @@ def _run_kwargs(args: argparse.Namespace) -> dict[str, Any]:
         "scenario": args.scenario,
         "checks": args.checks,
     }
-    if hasattr(args, "real_dollars"):
-        kwargs["real_dollars"] = args.real_dollars
+    if hasattr(args, "real_terms"):
+        kwargs["real_terms"] = args.real_terms
     return kwargs
 
 
@@ -148,11 +154,22 @@ def check_output_path(path: str | Path) -> Path:
     return resolved
 
 
-def _table(rows: list[dict[str, Any]]) -> str:
+def _money(summary: dict[str, Any]):
+    """``format_money`` in the summary's currency (``summary["currency"]``: set only when the run reports in another
+    currency than the default, so a U.S. summary formats exactly as before)."""
+    currency = summary.get("currency")
+
+    def money(value: float, *, signed: bool = False) -> str:
+        return format_money(value, currency, signed=signed)
+
+    return money
+
+
+def _table(rows: list[dict[str, Any]], currency: str | None = None) -> str:
     if not rows:
         return ""
     columns = list(rows[0])
-    cells = [[str(r[c]) if c == "Year" else format_money(r[c]) for c in columns] for r in rows]
+    cells = [[str(r[c]) if c == "Year" else format_money(r[c], currency) for c in columns] for r in rows]
     widths = [max(len(c), *(len(row[i]) for row in cells)) for i, c in enumerate(columns)]
     lines = ["  ".join(c.rjust(w) for c, w in zip(columns, widths, strict=True))]
     lines += ["  ".join(v.rjust(w) for v, w in zip(row, widths, strict=True)) for row in cells]
@@ -160,6 +177,7 @@ def _table(rows: list[dict[str, Any]]) -> str:
 
 
 def _summary_text(summary: dict[str, Any]) -> str:
+    format_money = _money(summary)
     span = f"{summary['years'][0]}-{summary['years'][-1]}"
     if summary.get("start"):
         span = f"{summary['start']} to {summary['years'][-1]}-12"
@@ -188,6 +206,7 @@ def _summary_text(summary: dict[str, Any]) -> str:
 
 def _extremes_text(summary: dict[str, Any]) -> list[str]:
     """The net-worth peak and lowest-cash lines of a run summary (both in nominal and start-year dollars)."""
+    format_money = _money(summary)
     lines = []
     for key, label in (
         ("net_worth_peak", "net worth peak"),
@@ -255,7 +274,7 @@ def _run(args: argparse.Namespace) -> tuple[dict, str]:
             result.to_parquet(out)
             files = sorted(str(p) for p in out.iterdir() if p.suffix in (".parquet", ".json"))
     payload = {"summary": summary, "files": files}
-    text = _table(summary.get("yearly", [])) + "\n\n" + _summary_text(summary)
+    text = _table(summary.get("yearly", []), summary.get("currency")) + "\n\n" + _summary_text(summary)
     if files:
         text += "\nwrote: " + ", ".join(files)
     return payload, text
@@ -338,6 +357,7 @@ def _compare(args: argparse.Namespace) -> tuple[dict, str]:
     ]
     lines = [f"changes (seed {payload['seed']}): " + "; ".join(described)]
     base, changed = payload["base"], payload["changed"]
+    format_money = _money(base)
     lines.append(
         f"final net worth: {format_money(base.get('final_net_worth', 0))} -> {format_money(changed.get('final_net_worth', 0))} "
         f"({format_money(deltas['final_net_worth'], signed=True)})"
@@ -422,7 +442,8 @@ def _montecarlo(args: argparse.Namespace) -> tuple[dict, str]:
     summary = api.montecarlo_summary(result)
     files = _write_montecarlo(result, out, args.format, summary) if out is not None else []
     payload = {"summary": summary, "files": files}
-    pct = ", ".join(f"{k} {format_money(v)}" for k, v in summary["final_net_worth"].items())
+    money = _money(summary)
+    pct = ", ".join(f"{k} {money(v)}" for k, v in summary["final_net_worth"].items())
     text = (
         f"{summary['trials']} trials, {summary['years'][0]}-{summary['years'][1]}, {summary['dollars']} dollars\n"
         f"success rate: {summary['success_rate']:.1%} ({summary['success_definition']})\n"
@@ -483,7 +504,7 @@ def _examples(args: argparse.Namespace) -> tuple[dict, str]:
 
 
 def _reconcile_add(parser: argparse.ArgumentParser) -> None:
-    _run_arguments(parser, real_dollars=False)
+    _run_arguments(parser, real_terms=False)
     parser.add_argument("--year", type=int, required=True, help="the tax year to reconcile (the run ends there)")
     parser.add_argument(
         "--actuals",

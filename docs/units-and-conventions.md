@@ -54,9 +54,11 @@ month.
 
 Inputs are **nominal dollars at the as-of date** (`meta.as_of`): what the statements say. Growth
 rates are nominal (a 3% raise in a 3% inflation economy is a 0% real raise). Every output is in
-**nominal dollars of the year it describes**. To compare years, convert with
-`RunResult.real_dollars()` (or `life-model run --real-dollars`): every money amount divided by the
-economy's cumulative inflation since the start year (`RunResult.deflators`, 1.0 in the start year).
+**nominal money of the year it describes**, in the reporting currency (below). To compare years, convert with
+`RunResult.real_terms()` (or `life-model run --real-terms`; `real_dollars()` and `--real-dollars` are the older
+names, kept as aliases, as is `real_dollars=` in `life_model.run`, `compare` and `api.run_montecarlo`, which take
+`real_terms=`): every money amount divided by the reporting currency's cumulative inflation since the start year
+(`RunResult.deflators`, 1.0 in the start year).
 Rates, years and identifiers are unchanged. A few config tables are stated in real start-year
 dollars and inflated by the engine (the medical cost curve, long-term-care costs, child costs).
 
@@ -64,7 +66,24 @@ The money-conservation check is a statement about nominal money (a year's change
 equals its ledger flows), so it is always checked in nominal dollars, also for a real-dollar result:
 in start-year dollars inflation erodes the opening balance without any ledger flow.
 `RunResult.conservation()` returns nominal records either way, and `conservation_failures` is the
-same list with and without `--real-dollars`.
+same list with and without `--real-terms`.
+
+## Currencies and the reporting currency
+
+Every account, job, home, loan and spending budget holds its money in **one currency**: its `currency`, or by default
+its country's (`country`, or the owner's residence). Amounts in the spec are in the item's currency. The model
+**reports in one currency**, `meta.reporting_currency` (default: the default country's, the U.S. dollar): the
+balance sheets, net worth and conservation, the model-frame columns (each owner's money converted before it is
+summed: flows at the year's average exchange rate, balances at the month's) and the neutral columns are in it, and
+the CLI formats its summaries in it. The ledger keeps each entry in its own currency (a `currency` column, written
+only by a model with more than one currency) and posts every conversion as an FX leg. `real_terms()` deflates by the
+reporting currency's inflation.
+
+Exchange rates are `economy.fx.pairs` (`BASE/QUOTE`: quote units per base unit, `USD/CAD: {rate: 1.37}`; the
+inverse is derived), from the config, a scenario or the spec. Each currency's inflation and market returns are the
+top-level `economy` series for the reporting currency and `economy.currencies.<CODE>` for any other. A
+foreign-currency account whose growth follows the economy earns its home market's return, so its currency needs a
+series (the validator's `missing_market_series`). A model with one currency writes exactly what it always did.
 
 ## Spending is per person and adds up
 
@@ -143,7 +162,9 @@ A state needs a state tax pack (`CA`, `NY`, `GA`, ...; `DEFAULT` is the flat rat
 deliberately): an unknown code is an error in the spec and in the core (`UnknownStateError`). The
 state follows a residency timeline (`residency: [[YYYY-MM, state], ...]`; a `move` event adds an
 entry): a year with a move files part-year returns, wages allocated by the months worked in each
-state and other income by residence when received.
+state and other income by residence when received. A residence in another country is an entry
+`{from: YYYY-MM, country: CC, <its region field>: ...}`; a dated entry that changes the country runs
+the move's steps that month, as a `move` event does (see [countries.md](countries.md#moving-between-countries)).
 
 ## Time
 
@@ -176,7 +197,8 @@ simulated month of the year (January). In a household spec, `at: {year: 2030, mo
 
 ## Money and rates
 
-* Money is nominal dollars unless a result is converted with `real_dollars()` (start-year dollars).
+* Money is nominal, in the reporting currency, unless a result is converted with `real_terms()` (start-year
+  money; `real_dollars()` is its alias).
 * Rates are **percent**. Annual rates (`growth_pct=7`, `interest_pct=5`, `economy.equity_return`)
   are annual; the engine applies them monthly. An annual return `R` becomes the monthly rate
   `(1 + R)^(1/12) - 1`, so twelve months compound back to `R`; a bank APR compounded monthly
