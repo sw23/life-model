@@ -1,0 +1,1343 @@
+# Copyright 2025 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""The payment unit (Plan 35 D5, Plan 37-D2): who pays a household's bills and taxes, through one waterfall.
+
+A :class:`PaymentUnit` is a single person, or a married couple who pool their money. It pays the month's bills
+and, at the year's end, the taxes every tax system that taxes a member figures, through one household
+waterfall. Paying is separate from filing: its :class:`~life_model.tax_coordinator.TaxCoordinator` asks each
+tax system (through the country registry) to group the members into filing units and compute their returns.
+For a U.S. household the payment unit and its U.S. filing unit
+(:class:`~life_model.countries.us.filing_unit.USFilingUnit`) hold the same people.
+
+``TaxUnit`` (``people/tax_unit.py``) is this class under its old name: its U.S. return methods (``agi``,
+``get_income_taxes_due``, ``federal_deductions``, ...) forward to the unit's U.S. filing unit.
+"""
+
+import math
+import warnings
+from collections import deque
+from collections.abc import Mapping
+from typing import TYPE_CHECKING
+
+from ..ledger import FlowKind, debt_label
+from ..model import Event, EventKind, round_money, snap_money
+from ..tax.federal import FilingStatus
+from ..tax.income import IncomeEntry, IncomeType
+from ..tax_coordinator import TaxCoordinator
+
+if TYPE_CHECKING:
+    from ..tax.tax import TaxesDue
+    from .family import Family
+    from .person import Person
+
+#: The country whose filing unit ``TaxUnit``'s old return methods forward to (Plan 37-D2's delegators).
+_RETURN_COUNTRY = "US"
+
+#: The household payment waterfall, in draw order. ``bank`` is cash already in members' bank
+#: accounts (emergency-reserve accounts excluded); ``fixed_income`` redeems non-reserve CDs, Treasuries, I
+#: bonds and bond funds; ``brokerage`` sells taxable holdings (gains taxed this year);
+#: ``roth_basis`` draws Roth IRA contribution (and seasoned conversion) basis of members under the federal
+#: retirement age (59.5), which is tax- and penalty-free; ``pretax`` draws 401k / Traditional IRA / HSA
+#: money (ordinary income, plus the early-withdrawal penalty when young); ``roth_earnings`` draws the
+#: remaining Roth money (Roth 401k balances, and whole Roth IRAs from 59.5); ``reserve`` draws
+#: emergency-reserve bank accounts and reserve fixed-income holdings, only once everything else is spent.
+DEFAULT_WITHDRAWAL_ORDER: tuple[str, ...] = (
+    "bank",
+    "fixed_income",
+    "brokerage",
+    "roth_basis",
+    "pretax",
+    "roth_earnings",
+    "reserve",
+)
+
+#: Sources an order may leave out, and where they go then: ``fixed_income`` right after ``bank``,
+#: ``reserve`` (None) last.
+_OPTIONAL_SOURCES = {"fixed_income": "bank", "reserve": None}
+
+
+def validate_withdrawal_order(order: "tuple[str, ...] | list[str] | None") -> tuple[str, ...]:
+    """Return ``order`` as a tuple, or the default when None.
+
+    A valid order names every source of :data:`DEFAULT_WITHDRAWAL_ORDER` exactly once, ``bank``
+    first (cash on hand is always spent before anything is sold or withdrawn). ``fixed_income`` and
+    ``reserve`` may be left out: ``fixed_income`` then follows ``bank`` and ``reserve`` comes last, so an
+    order that names only the other five sources still works.
+    """
+    if order is None:
+        return DEFAULT_WITHDRAWAL_ORDER
+    order = tuple(order)
+    if "fixed_income" not in order and order[:1] == ("bank",):
+        order = ("bank", "fixed_income", *order[1:])
+    if "reserve" not in order:
+        order = (*order, "reserve")
+    if sorted(order) != sorted(DEFAULT_WITHDRAWAL_ORDER) or order[0] != "bank":
+        raise ValueError(
+            f"withdrawal_order must list each of {DEFAULT_WITHDRAWAL_ORDER} exactly once (fixed_income and "
+            f"reserve may be left out), starting with 'bank'; got {order}"
+        )
+    return order
+
+
+#: Non-bank waterfall sources that accept a per-source balance floor.
+#: ``"roth"`` covers both ``"roth_basis"`` and ``"roth_earnings"`` against the combined Roth balance.
+WITHDRAWAL_FLOOR_SOURCES: tuple[str, ...] = ("fixed_income", "brokerage", "pretax", "roth", "reserve")
+
+
+def _floor_key(source: str) -> str:
+    return "roth" if source in ("roth_basis", "roth_earnings") else source
+
+
+def validate_withdrawal_floors(floors: Mapping[str, float] | None) -> dict[str, float]:
+    """Return ``floors`` as a normalized ``{source: floor}`` mapping, or ``{}`` when None.
+
+    Keys must name non-bank sources in :data:`WITHDRAWAL_FLOOR_SOURCES`; values must be finite
+    and non-negative. Zero floors are omitted.
+    """
+    if floors is None:
+        return {}
+    if not isinstance(floors, Mapping):
+        raise TypeError(f"withdrawal_floors must be a mapping of source names to dollar floors; got {floors!r}")
+    normalized: dict[str, float] = {}
+    for source, raw in floors.items():
+        if source == "bank":
+            raise ValueError(
+                "withdrawal_floors applies to non-bank waterfall sources "
+                f"{WITHDRAWAL_FLOOR_SOURCES}; use a reserve bank account or SavingsPolicy.cash_floor for cash"
+            )
+        if source in ("roth_basis", "roth_earnings"):
+            raise ValueError(
+                f"Use 'roth' in withdrawal_floors instead of {source!r} "
+                "(it covers both 'roth_basis' and 'roth_earnings' against the combined Roth balance)"
+            )
+        if source not in WITHDRAWAL_FLOOR_SOURCES:
+            raise ValueError(f"Unknown withdrawal floor source {source!r}; expected one of {WITHDRAWAL_FLOOR_SOURCES}")
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            raise TypeError(f"withdrawal_floors[{source!r}] must be a finite non-negative number; got {raw!r}")
+        amount = float(raw)
+        if not math.isfinite(amount) or amount < 0:
+            raise ValueError(f"withdrawal_floors[{source!r}] must be a finite non-negative number; got {raw!r}")
+        if amount > 0:
+            normalized[source] = amount
+    return {source: normalized[source] for source in sorted(normalized)}
+
+
+def members_in_draw_order(members: "list[Person]", source: str) -> "list[Person]":
+    """The order members are drawn in by a non-bank waterfall step: canonical (by name), not by who heads the
+    unit. Pre-tax draws take members past the early-withdrawal age first (no 10% additional tax)."""
+    if source == "pretax":
+        return sorted(members, key=lambda m: (m.early_withdrawal_penalty(100.0), m.name, m.age))
+    return sorted(members, key=lambda m: (m.name, m.age))
+
+
+def _pools_with_spouse(member: "Person") -> bool:
+    """Whether ``member`` pools their money with their spouse in one payment unit. Phase A reads it from the joint
+    filing election (``Person.filing_status``, Plan 37-D8): spouses filing separately keep separate units."""
+    return member.filing_status == FilingStatus.MARRIED_FILING_JOINTLY
+
+
+class PaymentUnit:
+    """A payment unit: a single person, or a married couple who pool their money.
+
+    The payment unit pays its members' bills and the taxes their tax systems figure:
+
+      1. Each month (:meth:`settle_month`), gather the month's non-tax bills (spending, housing
+         payments, apartment rent, loan payments, and personal debt carried by members) exactly once
+         and pay them through one household waterfall (``withdrawal_order``, default
+         :data:`DEFAULT_WITHDRAWAL_ORDER`): every member's bank, then fixed income, then every member's
+         brokerage, then Roth basis of members under 59.5, then pre-tax money, then the remaining Roth
+         money, and emergency reserves last. Each step raises only what the previous ones could not
+         cover; what a draw makes taxable is on the members' ledgers for the year's return. A shortfall
+         becomes debt on the first member.
+      2. In December (:meth:`settle_year`), fund the year's taxes through the same waterfall, the taxable
+         steps sized against the tax they trigger across every tax system taxing a member
+         (:meth:`TaxCoordinator.tax_with <life_model.tax_coordinator.TaxCoordinator.tax_with>`; brokerage: the
+         gains, pre-tax: the ordinary income and penalty), then pay each system's settlement from the members'
+         combined banks.
+
+    The tax systems group the members into filing units (:attr:`coordinator`); a U.S. household's payment unit
+    files one U.S. return with the same people. ``Family`` is only a container/aggregator built on top of
+    payment units; it performs no tax math. This single abstraction is what makes married-couple housing,
+    family debt, and mixed-filing-status families settle correctly.
+
+    **Head's-state simplification:** the whole unit files in the *head's* state
+    (``members[0].state``), and the head is whichever spouse was constructed first (agent order ==
+    construction order). A CA-head/TX-spouse couple therefore pays CA tax on the full
+    combined income — and swapping the construction order flips that to TX. Spouses residing in
+    different states are not modeled; a ``UserWarning`` is emitted (once per head, per run) when
+    unit members declare differing states so the order-dependence is visible rather than silent.
+    A head who moves during the year files part-year returns (see
+    :meth:`USFilingUnit.state_income_tax_due <life_model.countries.us.filing_unit.USFilingUnit.state_income_tax_due>`).
+    """
+
+    def __init__(
+        self,
+        members: list["Person"],
+        *,
+        withdrawal_order: "tuple[str, ...] | None" = None,
+        withdrawal_floors: "Mapping[str, float] | None" = None,
+        floor_members: "list[Person] | tuple[Person, ...] | None" = None,
+        household: "Family | None" = None,
+    ):
+        if not members:
+            raise ValueError("TaxUnit requires at least one member")
+        self.members = members
+        self.withdrawal_order = validate_withdrawal_order(withdrawal_order)
+        self.withdrawal_floors = validate_withdrawal_floors(withdrawal_floors)
+        self._floor_members = None if floor_members is None else tuple(floor_members)
+        self._allocated_floors: dict[str, float] | None = None
+        #: The family the unit was grouped from (:meth:`build`), or None for a unit built directly. Tax systems
+        #: read the members' filing statuses with it (a U.S. head of household is found only in a household).
+        self.household = household
+        # The year's parameters (debt interest, the tax tables the filing units read) for this settlement.
+        self.config = members[0].model.year_config
+        # The head's U.S. state: a unit files in the head's state (part-year when the head moves).
+        self.state = members[0].state
+        self._coordinator: TaxCoordinator | None = None
+        self._warn_if_mixed_states()
+
+    @property
+    def coordinator(self) -> TaxCoordinator:
+        """The unit's :class:`~life_model.tax_coordinator.TaxCoordinator`: its tax systems, filing units and the
+        waterfall's tax questions (built on first use)."""
+        if self._coordinator is None:
+            self._coordinator = TaxCoordinator(self)
+        return self._coordinator
+
+    @property
+    def currency(self) -> str:
+        """The currency the unit pays in: the head's (``Person.currency``)."""
+        return getattr(self.members[0], "currency", None) or "USD"
+
+    def _warn_if_mixed_states(self) -> None:
+        """Warn once (per head, per run) when members declare differing U.S. states.
+
+        The unit taxes the whole combined income in the head's state, and which spouse is the
+        head depends on construction order — make that visible instead of silently varying.
+        Only U.S. regions are compared: ``Person.state`` is None while a member lives outside the
+        U.S. (spouses in different countries are a validator error, not a mixed-state unit).
+        """
+        head = self.members[0]
+        declared = {m.state for m in self.members if m.state is not None}
+        if len(declared) > 1 and not getattr(head, "_warned_mixed_state_unit", False):
+            head._warned_mixed_state_unit = True
+            warnings.warn(
+                f"TaxUnit members declare different states ({sorted(declared)}); the whole unit is "
+                f"taxed in the head's state '{self.state}'. Which member is the head follows "
+                "construction order — multi-state filing is not modeled.",
+                UserWarning,
+                stacklevel=3,
+            )
+
+    @classmethod
+    def build(cls, family: "Family") -> list["PaymentUnit"]:
+        """Group a family's members into payment units, by marriage only.
+
+        A married member who pools their money with their spouse (when both are in the family) forms one unit
+        with them; every other member is their own unit, joined by a spouse who died this year while filing
+        jointly (their income so far this year is on the survivor's return; they pay no bills). Filing statuses
+        are the tax systems' business: each groups a unit's members into filing units
+        (``USTaxSystem.filing_units``: joint or separate, head of household, qualifying surviving spouse).
+        """
+        units: list[PaymentUnit] = []
+        seen = set()
+        order = getattr(family, "withdrawal_order", None)
+        floors = getattr(family, "withdrawal_floors", None)
+        household_members = family.members
+        for member in family.members:
+            if member.unique_id in seen:
+                continue
+            spouse = member.spouse
+            if _pools_with_spouse(member) and spouse is not None and spouse in family.members:
+                units.append(
+                    cls(
+                        [member, spouse],
+                        withdrawal_order=order,
+                        withdrawal_floors=floors,
+                        floor_members=household_members,
+                        household=family,
+                    )
+                )
+                seen.add(member.unique_id)
+                seen.add(spouse.unique_id)
+            else:
+                unit = cls(
+                    [member],
+                    withdrawal_order=order,
+                    withdrawal_floors=floors,
+                    floor_members=household_members,
+                    household=family,
+                )
+                decedent = getattr(member, "deceased_spouse_this_year", None)
+                if decedent is not None and decedent.is_deceased and _pools_with_spouse(member):
+                    # A spouse who died this year is on the year's joint return (their income so far
+                    # this year is taxed with the survivor's); they pay no bills.
+                    unit.members.append(decedent)
+                units.append(unit)
+                seen.add(member.unique_id)
+        return units
+
+    #: ``TaxUnit``'s old name for :meth:`build`.
+    build_units = build
+
+    @classmethod
+    def for_member(cls, person: "Person") -> "PaymentUnit":
+        """The payment unit ``person`` belongs to this year (with their spouse when they pool their money).
+
+        Mid-year purchases and other immediate payments go through this unit's :meth:`pay_bills`, so
+        they draw on the same household waterfall as the month's bills.
+        """
+        family = getattr(person, "family", None)
+        if family is not None and person in family.members:
+            for unit in cls.build(family):
+                if person in unit.members:
+                    return unit
+        return cls(
+            [person],
+            withdrawal_order=getattr(family, "withdrawal_order", None),
+            withdrawal_floors=getattr(family, "withdrawal_floors", None),
+            floor_members=None if family is None else family.members,
+        )
+
+    @property
+    def living_members(self) -> "list[Person]":
+        """Members still alive (a spouse who died this year is on the return but pays no bills)."""
+        return [m for m in self.members if not m.is_deceased]
+
+    @property
+    def bank_account_balance(self) -> float:
+        """Cash the unit's bills and taxes are paid from: every member's bank accounts except
+        emergency reserves (which the waterfall's ``reserve`` step moves into a spending account)."""
+        return sum(a.balance for a in self._unit_bank_accounts() if not getattr(a, "reserve", False))
+
+    def _unit_bank_accounts(self) -> list:
+        """Every member's bank accounts, with the joint accounts members hold with a spouse (on separate
+        returns the spouse's unit can pay from a joint account too), each once."""
+        seen: dict[int, object] = {}
+        for member in self.members:
+            for account in member.usable_bank_accounts:
+                seen.setdefault(id(account), account)
+        return list(seen.values())
+
+    def withdraw_from_pretax_401ks(self, amount: float) -> float:
+        """Withdraw ``amount`` from members' pre-tax 401ks. Returns the amount not withdrawn."""
+        for member in self._members_for("pretax"):
+            if amount <= 0:
+                break
+            amount -= member.withdraw_from_pretax_401ks(amount)
+        return amount
+
+    def withdraw_from_pretax_accounts(self, amount: float) -> float:
+        """Withdraw ``amount`` from members' pre-tax 401ks then Traditional IRAs, member by member.
+
+        Returns the amount not withdrawn. This order (:meth:`_members_for`) is what
+        ``_prospective_withdrawal_allocation`` predicts during sizing.
+        """
+        for member in self._members_for("pretax"):
+            if amount <= 0:
+                break
+            amount -= member.withdraw_from_pretax_accounts(amount)
+        return amount
+
+    def pay_bills(
+        self,
+        amount: float,
+        *,
+        kind: "FlowKind | str" = FlowKind.SPENDING,
+        cause: str | None = None,
+        sink: str | None = None,
+        to_account=None,
+    ) -> float:
+        """Pay ``amount`` now through the household waterfall. Returns the unpaid shortfall.
+
+        The immediate-payment entry point (a home's down payment, an estate tax, any mid-year
+        purchase): every member's bank first, then each later source of ``withdrawal_order`` raises
+        only what is still unpaid. Gains, pre-tax distributions and penalties this creates are on the
+        members' ledgers, so the year's settlement taxes them (and sizes any further draw for that
+        tax). Year-end settlement funds its bills with the sized version of the same order.
+
+        What is paid is posted to the ledger as ``kind`` (keyword-only), out to ``sink`` or, for a
+        purchase of a household asset, into ``to_account``. The shortfall is not posted: a caller
+        that carries it as debt books it with :meth:`Person.add_debt`.
+        """
+        cause = cause or sink or "bill payment"
+        post = {"kind": kind, "cause": cause, "sink": sink, "to_account": to_account}
+        with self.members[0].model.ledger.caused_by(f"raise cash for {cause}"):
+            remaining = self.pay_from_banks(amount, **post)
+            for source in self.withdrawal_order[1:]:
+                if remaining <= 0:
+                    break
+                self._raise_cash(source, remaining)
+                remaining = self.pay_from_banks(remaining, **post)
+        return max(0.0, remaining)
+
+    def _bank_accounts_in_draw_order(self) -> list:
+        """Every member's bank accounts in the order the household draws them: lowest yield (APY)
+        first, so the cash left over earns the most. Ties go by owner name, institution, account type
+        and then the larger balance first, none of which depend on construction order or on which
+        spouse heads the unit."""
+
+        def key(account):
+            periods = account.compound_rate or 1
+            apy = (1 + account.interest_rate / 100 / periods) ** periods - 1
+            return (apy, account.person.name, account.company, account.type, -account.balance)
+
+        return sorted((a for a in self._unit_bank_accounts() if not getattr(a, "reserve", False)), key=key)
+
+    def _members_for(self, source: str) -> "list[Person]":
+        """The order members are drawn in by a non-bank waterfall step (:func:`members_in_draw_order`)."""
+        return members_in_draw_order(self.members, source)
+
+    def pay_from_banks(
+        self, amount: float, *, kind=None, sink=None, to_account=None, cause=None, paid_from=None
+    ) -> float:
+        """Pay ``amount`` from the unit's bank accounts in :meth:`_bank_accounts_in_draw_order`.
+        Returns the shortfall. ``kind`` (with ``sink``/``to_account``, ``cause``) posts the payment
+        to the ledger. Supply ``paid_from`` to accumulate actual draws for itemized bill postings."""
+        for account in self._bank_accounts_in_draw_order():
+            if amount <= 0:
+                return 0.0
+            taken = account.withdraw(amount)
+            amount -= taken
+            if paid_from is not None and taken > 0:
+                paid_from[account] = paid_from.get(account, 0.0) + taken
+            if kind is not None and taken > 0:
+                account.model.ledger.post_transfer(
+                    taken,
+                    account,
+                    to_account,
+                    kind,
+                    sink=None if to_account is not None else (sink or cause),
+                    cause=cause,
+                    agent=account.person,
+                )
+        return amount
+
+    def _payer_account(self):
+        """The fallback cash account for unfunded amounts and single-account settlements."""
+        accounts = self._bank_accounts_in_draw_order()
+        if accounts:
+            return accounts[0]
+        return self.members[0].cash_destination
+
+    @classmethod
+    def allocate_floor_budgets(cls, units: "list[PaymentUnit]") -> None:
+        """Partition each household withdrawal floor across ``units`` in proportion to each unit's
+        balance in that source so settlement order does not change which unit gets the spare."""
+        if len(units) <= 1 or not units[0].withdrawal_floors:
+            return
+        floors = units[0].withdrawal_floors
+        allocated: list[dict[str, float]] = [{} for _ in units]
+        for source, floor in floors.items():
+            balances = [math.fsum(cls._source_balance(m, source) for m in unit.members) for unit in units]
+            total = math.fsum(balances)
+            for unit_floors, unit_balance in zip(allocated, balances, strict=True):
+                unit_floors[source] = unit_balance if total <= floor else floor * (unit_balance / total)
+        for unit, unit_floors in zip(units, allocated, strict=True):
+            unit._allocated_floors = unit_floors
+
+    def _available_for(self, source: str) -> float | None:
+        """Maximum the waterfall may draw from ``source`` above its floor, or None when uncapped."""
+        key = _floor_key(source)
+        if self._allocated_floors is not None:
+            floor = self._allocated_floors.get(key)
+            if floor is None:
+                return None
+            spare = math.fsum(self._source_balance(member, source) for member in self.members) - floor
+            return 0.0 if spare < 0.005 else spare
+        floor = self.withdrawal_floors.get(key, 0.0)
+        if floor <= 0:
+            return None
+        members = self._floor_members if self._floor_members is not None else self.members
+        spare = math.fsum(self._source_balance(member, source) for member in members) - floor
+        return 0.0 if spare < 0.005 else spare
+
+    def _raise_cash(self, source: str, amount: float) -> float:
+        """Move up to ``amount`` from ``source`` (a non-bank waterfall step) into members' banks,
+        posting whatever the draw makes taxable. Unsized: the caller accounts for any tax. Returns
+        the amount raised."""
+        available = self._available_for(source)
+        if available is not None:
+            amount = min(amount, available)
+            if amount < 0.005:
+                return 0.0
+        before = self._source_balances(source)
+        raised = 0.0
+        remaining_reduction = available
+        for member in self._members_for(source):
+            if raised >= amount or (remaining_reduction is not None and remaining_reduction < 0.005):
+                break
+            want = amount - raised
+            if source == "brokerage":
+                raised += member.withdraw_from_brokerage_accounts(want)
+            elif source == "pretax":
+                raised += member.withdraw_from_pretax_accounts(want)
+            elif source == "roth_basis":
+                if self._under_retirement_age(member):
+                    raised += member.withdraw_tax_free_from_roth_iras(want)
+            elif source == "roth_earnings":
+                got = member.withdraw_from_roth_401ks(want)
+                if want - got > 0:
+                    got += member.withdraw_tax_free_from_roth_iras(want - got)
+                raised += got
+            elif source == "fixed_income":
+                member_before = self._source_balance(member, source)
+                raised += member.redeem_fixed_income(want, reserve=False, max_reduction=remaining_reduction)
+                if remaining_reduction is not None:
+                    remaining_reduction = max(
+                        0.0, remaining_reduction - (member_before - self._source_balance(member, source))
+                    )
+            elif source == "reserve":
+                member_before = self._source_balance(member, source)
+                raised += member.draw_reserves(want, max_reduction=remaining_reduction)
+                if remaining_reduction is not None:
+                    remaining_reduction = max(
+                        0.0, remaining_reduction - (member_before - self._source_balance(member, source))
+                    )
+            else:  # pragma: no cover - validated in __init__
+                raise ValueError(f"Unknown withdrawal source {source!r}")
+        self._log_draws(source, before)
+        return raised
+
+    @staticmethod
+    def _source_balance(member: "Person", source: str) -> float:
+        """What ``member`` holds in a waterfall source (to measure what a step drew)."""
+        if source == "brokerage":
+            return member.brokerage_balance
+        if source == "pretax":
+            return member.pretax_account_balance
+        if source == "fixed_income":
+            return member.fixed_income_balance(reserve=False)
+        if source == "reserve":
+            return member.reserve_bank_balance() + member.fixed_income_balance(reserve=True)
+        roth_401k = sum(a.roth_balance for a in member.all_retirement_accounts)
+        return roth_401k + sum(a.balance for a in member.roth_iras)
+
+    def _source_balances(self, source: str) -> dict[int, float]:
+        return {m.unique_id: self._source_balance(m, source) for m in self.members}
+
+    def _log_draws(self, source: str, before: dict[int, float], *, target: float | None = None) -> None:
+        """Log a typed event per member for what a waterfall step drew (a forced brokerage sale, a
+        pre-tax withdrawal with the solver's target, or a Roth withdrawal), with the ledger's cause."""
+        model = self.members[0].model
+        cause = model.ledger.current_cause or "pay bills"
+        for member in self.members:
+            drawn = before[member.unique_id] - self._source_balance(member, source)
+            if drawn < 0.005:
+                continue
+            details = {"target": target} if target is not None else {}
+            if source == "brokerage":
+                kind, accounts = EventKind.FORCED_SALE, member.brokerage_accounts
+            elif source == "pretax":
+                kind = EventKind.PRETAX_WITHDRAWAL
+                accounts = [*member.all_retirement_accounts, *member.traditional_iras, *member.hsas]
+            elif source in ("fixed_income", "reserve"):
+                kind, accounts = EventKind.WITHDRAWAL, list(member.fixed_income_holdings)
+            else:
+                kind, accounts = EventKind.WITHDRAWAL, [*member.roth_iras, *member.all_retirement_accounts]
+            account = accounts[0] if len(accounts) == 1 else None
+            if source == "brokerage":
+                member.stat_forced_sales += drawn
+            elif source == "pretax":
+                member.stat_pretax_withdrawals += drawn
+            model.event_log.add(
+                Event(kind, person=member, amount=drawn, account=account, cause=cause, source=source, **details)
+            )
+
+    @staticmethod
+    def _under_retirement_age(member: "Person") -> bool:
+        from ..limits import federal_retirement_age
+
+        return member.age_years_fractional < federal_retirement_age(member.model.config)
+
+    def _fund_bills(self, bills: float) -> None:
+        """Move enough money into the members' banks to pay ``bills`` + the year's taxes, walking
+        ``withdrawal_order``. The tax systems figure the final returns next (:meth:`settle_year`).
+
+        Taxable steps are sized against the tax they trigger (brokerage: the gains; pre-tax: the
+        ordinary income and early-withdrawal penalty); tax-free Roth steps move exactly the
+        remaining gap. Realized gains and losses are netted once, right after the brokerage step
+        (so the pre-tax solve that follows in the default order reads netted gains).
+        """
+        netted = False
+        coordinator = self.coordinator
+        for source in self.withdrawal_order:
+            if source == "bank":
+                continue
+            if source == "brokerage":
+                before = self._source_balances("brokerage")
+                self._draw_from_brokerage(bills)
+                self._log_draws("brokerage", before)
+                # Net capital gains and losses once — after the brokerage sale — so brokerage gains
+                # net with RSU vests and any loss carryforward before later steps read the tax bases.
+                coordinator.realize_gains()
+                netted = True
+            elif source == "pretax":
+                # Size and perform any pre-tax withdrawal against the tax and penalty it triggers.
+                available = self._available_for("pretax")
+                if available is None or available > 0:
+                    gross = self._size_gross_withdrawal(bills, max_withdrawal=available)
+                    if gross > 0:
+                        before = self._source_balances("pretax")
+                        self.withdraw_from_pretax_accounts(gross)
+                        self._log_draws("pretax", before, target=gross)
+            else:
+                # Unsized steps move the remaining gap; a draw that is itself taxable (a fund sale, an I
+                # bond's deferred interest, non-qualified Roth 401(k) earnings) raises the tax, so repeat
+                # until the gap closes or the source is exhausted.
+                for _ in range(20):
+                    gap = bills + coordinator.tax_with() - self.bank_account_balance
+                    # Sub-cent gaps are fixed-point residue from the sized steps, not a real shortfall.
+                    if gap < 0.005 or self._raise_cash(source, gap) < 0.005:
+                        break
+        if not netted:
+            coordinator.realize_gains()
+
+    @property
+    def brokerage_balance(self) -> float:
+        """Combined taxable brokerage balance across the unit's members."""
+        return sum(m.brokerage_balance for m in self.members)
+
+    def withdraw_from_brokerage_accounts(self, amount: float) -> float:
+        """Sell ``amount`` from members' brokerage accounts (into the bank). Returns the unfilled
+        remainder. Members are drained in canonical order (:meth:`_members_for`)."""
+        for member in self._members_for("brokerage"):
+            if amount <= 0:
+                break
+            amount -= member.withdraw_from_brokerage_accounts(amount)
+        return amount
+
+    def _preview_brokerage_gain(self, amount: float) -> "tuple[float, float]":
+        """Preview the ``(long_term, short_term)`` gains selling ``amount`` across the unit would
+        realize, mirroring ``withdraw_from_brokerage_accounts``' member order without mutating."""
+        remaining = amount
+        long_term = 0.0
+        short_term = 0.0
+        for member in self._members_for("brokerage"):
+            if remaining <= 0:
+                break
+            take = min(remaining, member.brokerage_balance)
+            member_long, member_short = member.preview_brokerage_gain(take)
+            long_term += member_long
+            short_term += member_short
+            remaining -= take
+        return long_term, short_term
+
+    def _taxes_with_sale(self, gross: float) -> float:
+        """Total taxes due if ``gross`` of brokerage were sold now, after the year's capital-gain netting.
+
+        Each member's share of the sale (in :meth:`withdraw_from_brokerage_accounts`' member order) is previewed
+        as long- and short-term gain entries and taxed through the coordinator
+        (:meth:`~life_model.tax_coordinator.TaxCoordinator.tax_with`). The U.S. system nets the previewed gains
+        as settlement will net them when that netting would change anything
+        (``USFilingUnit.taxes_with_sale``).
+        """
+        entries = []
+        remaining = gross
+        for member in self._members_for("brokerage"):
+            take = min(max(remaining, 0.0), member.brokerage_balance)
+            long_term, short_term = member.preview_brokerage_gain(take) if take > 0 else (0.0, 0.0)
+            entries.append((member, IncomeEntry(IncomeType.LONG_TERM_CAPITAL_GAIN, long_term)))
+            entries.append((member, IncomeEntry(IncomeType.SHORT_TERM_CAPITAL_GAIN, short_term)))
+            remaining -= take
+        return self.coordinator.tax_with(entries)
+
+    def _draw_hsa_for_medical(self, bills: float) -> None:
+        """When bills exceed the bank, first reimburse this year's medical costs from HSAs.
+
+        A qualified medical distribution is entirely tax-free, so it is the cheapest money to spend:
+        it comes before brokerage sales and pre-tax withdrawals. Bounded by the shortfall, each
+        member's medical costs, and their HSA balances. (With enough cash the HSA is left to grow.)
+        """
+        shortfall = bills - self.bank_account_balance
+        for member in self._members_for("hsa"):
+            if shortfall <= 0:
+                break
+            shortfall -= member.reimburse_medical_from_hsas(shortfall)
+
+    def _draw_from_brokerage(self, bills: float) -> None:
+        """Sell taxable brokerage to cover ``bills`` + the tax the sale triggers, before any
+        retirement account is touched.
+
+        The gross to sell is fixed-point sized against a *preview* of the capital gains the sale
+        would realize, so the account is sold exactly once: ``gross = bills +
+        taxes(gains(gross)) - bank``, capped at the available brokerage balance. Because the
+        marginal rate is below 100% the map is a contraction and converges quickly. When the
+        brokerage can't cover the whole shortfall it is fully drained and the residual is left for
+        the pre-tax 401k solve that follows.
+
+        Gains are netted (losses, prior-year carryforwards) only after the sale, so the tax estimate
+        previews that netting (:meth:`_taxes_with_sale`); settled taxes are always computed from
+        the real post-sale ledger.
+        """
+        spare = self._available_for("brokerage")
+        available = self.brokerage_balance if spare is None else min(spare, self.brokerage_balance)
+        if available <= 0:
+            return
+        bank = self.bank_account_balance
+        gross = 0.0
+        for _ in range(100):
+            taxes = self._taxes_with_sale(gross)
+            needed = min(available, max(0.0, bills + taxes - bank))
+            if abs(needed - gross) < 0.001:
+                gross = needed
+                break
+            gross = needed
+        if gross > 0:
+            # Round the draw up to the cent (capped at the balance) so floating-point residue in
+            # the tax fixed point can't leak a sub-cent shortfall into the 401k when the brokerage
+            # alone can cover the year. The at-most-one-cent over-draw simply stays in the bank.
+            gross = min(available, math.ceil(gross * 100) / 100)
+            self.withdraw_from_brokerage_accounts(gross)
+
+    # ------------------------------------------------------------------
+    # Monthly bills
+    # ------------------------------------------------------------------
+
+    def _carried_debt_lines(self, interest_by_member: dict[int, float]) -> "tuple[list[BillLine], float]":
+        """Unpaid bills carried as debt are repaid with this month's bills, after a month of interest
+        (credit-card-like by default): unpaid bills are a real liability, not a free loan. Removes the
+        amount now due from each member's debt (whatever can't be paid is borrowed again)."""
+        rate = self.config.debt.effective_unpaid_balance_interest_rate / 100 / 12
+        lines: list[BillLine] = []
+        total = 0.0
+        for member in self.members:
+            due = member.debt_due_this_month
+            if not due:
+                continue
+            interest = due * rate
+            interest_by_member[member.unique_id] = interest_by_member.get(member.unique_id, 0.0) + interest
+            carried = due + interest
+            total += carried
+            lines.append(
+                BillLine(carried, FlowKind.DEBT_SERVICE, member, "repay unpaid bills", to_account=debt_label(member))
+            )
+            lines.append(
+                BillLine(
+                    interest,
+                    FlowKind.DEBT_SERVICE,
+                    member,
+                    "interest on unpaid bills",
+                    from_account=debt_label(member),
+                    sink="interest on unpaid bills",
+                )
+            )
+            member.debt = snap_money(member.debt - due)
+        return lines, total
+
+    def _spending_lines(self, spending_by_member: dict[int, float]) -> "tuple[list[BillLine], float]":
+        """This month's living spending (a twelfth of the base) and one-time expenses, by category."""
+        lines: list[BillLine] = []
+        total = 0.0
+        for member in self.living_members:
+            month = member.spending.take_month_lines()
+            amount = sum(month.values())
+            spending_by_member[member.unique_id] = spending_by_member.get(member.unique_id, 0.0) + amount
+            # Cards that take a share of the month's spending are charged; the rest is a bill.
+            charged = 0.0
+            for card in member.credit_cards:
+                take = card.spending_charge(amount - charged)
+                if take > 0 and card.charge(take, post=False, grace=True):
+                    charged += take
+                    lines.append(
+                        BillLine(
+                            take,
+                            FlowKind.SPENDING,
+                            member,
+                            f"charged to {card.name}",
+                            from_account=card,
+                            sink="living expenses",
+                        )
+                    )
+            share = 1 - charged / amount if amount > 0 else 1.0
+            total += amount - charged
+            for category, line_amount in month.items():
+                kind = FlowKind.PREMIUM if category.endswith("premium") else FlowKind.SPENDING
+                sink = "living expenses" if category == "base" else category.replace("_", " ")
+                lines.append(BillLine(line_amount * share, kind, member, sink, sink=sink))
+        return lines, total
+
+    def _housing_and_debt_lines(
+        self, housing_by_member: dict[int, float], interest_by_member: dict[int, float]
+    ) -> "tuple[list[BillLine], float]":
+        """This month's housing (home costs and a mortgage payment, rent) and personal-debt payments
+        (car loans, credit cards, student loans: one payment each)."""
+        lines: list[BillLine] = []
+        total = 0.0
+        for member in self.living_members:
+            uid = member.unique_id
+            housing = 0.0
+            interest = 0.0
+            for home in member.homes:
+                housing += home.make_monthly_payment()
+                interest += home.year_payment.get("mortgage_interest", 0.0)
+                lines.extend(self._housing_lines(member, home))
+            for apartment in member.apartments:
+                housing += apartment.monthly_rent
+                rent = f"rent: {apartment.name}"
+                lines.append(BillLine(apartment.monthly_rent, FlowKind.HOUSING, member, rent, sink=rent))
+            debt_paid = 0.0
+            for debt, paid, debt_interest, before, after in member.debt_service.service_month_detail():
+                debt_paid += paid
+                interest += debt_interest
+                lines.extend(_loan_lines(member, debt, paid, debt_interest, before, after, FlowKind.DEBT_SERVICE))
+            housing_by_member[uid] = housing_by_member.get(uid, 0.0) + housing
+            interest_by_member[uid] = interest_by_member.get(uid, 0.0) + interest
+            total += housing + debt_paid
+        return lines, total
+
+    def settle_month(self):
+        """Pay this month's bills (living spending, one-time expenses, housing, debt payments and
+        repaying carried debt) through the household waterfall.
+
+        Tax-free qualified HSA reimbursements of medical costs come first, then the members' banks,
+        then each later source of ``withdrawal_order`` raises only what is still unpaid (unsized: the
+        gains, distributions and penalties a draw creates are on the members' ledgers and are taxed
+        when the year settles). Bill postings use the accounts that funded them. A shortfall
+        becomes debt on the head, repaid (with interest) with next month's bills.
+        """
+        model = self.members[0].model
+        spending_by_member: dict[int, float] = {}
+        housing_by_member: dict[int, float] = {}
+        interest_by_member: dict[int, float] = {}
+        self._receive_refunds()
+        tax_lines, tax_payments = self._tax_payment_lines()
+        debt_lines, carried = self._carried_debt_lines(interest_by_member)
+        spending_lines, spending = self._spending_lines(spending_by_member)
+        housing_lines, housing = self._housing_and_debt_lines(housing_by_member, interest_by_member)
+        bill_lines = tax_lines + debt_lines + spending_lines + housing_lines
+        bills = tax_payments + carried + spending + housing
+        when = f"{model.year}-{model.month:02d}"
+        if bills > 0:
+            self._draw_hsa_for_medical(bills)
+            paid_from = {}
+            with model.ledger.caused_by(f"pay {when} bills"):
+                remaining = self.pay_from_banks(bills, paid_from=paid_from)
+                for source in self.withdrawal_order[1:]:
+                    if remaining < 0.005:
+                        break
+                    self._raise_cash(source, remaining)
+                    remaining = self.pay_from_banks(remaining, paid_from=paid_from)
+            shortfall = round_money(max(0.0, remaining))
+            payer = self._payer_account()
+            # With one funding account, each bill stays one entry.
+            funding = deque(paid_from.items()) if any(account is not payer for account in paid_from) else None
+            for line in bill_lines:
+                line.post(model.ledger, payer, funding=funding)
+            self.members[0].add_debt(shortfall, to_account=payer, cause=f"unpaid {when} bills")
+        for member in self.members:
+            uid = member.unique_id
+            member.stat_money_spent = snap_money(member.stat_money_spent + spending_by_member.get(uid, 0.0))
+            member.stat_housing_costs = snap_money(member.stat_housing_costs + housing_by_member.get(uid, 0.0))
+            member.stat_interest_paid = snap_money(member.stat_interest_paid + interest_by_member.get(uid, 0.0))
+
+    # ------------------------------------------------------------------
+    # Tax payments during the year
+    # ------------------------------------------------------------------
+
+    @property
+    def pays_during_year(self) -> bool:
+        """Whether the unit pays taxes as it goes (withholding or estimated payments): its balance due or
+        refund is then settled in April of the next year instead of in December."""
+        return any(_pays_during_year(m) for m in self.members)
+
+    def _receive_refunds(self) -> None:
+        """April: last year's refunds arrive in the highest-yield bank."""
+        from ..tax.payments import SETTLEMENT_MONTH
+
+        model = self.members[0].model
+        if model.month != SETTLEMENT_MONTH:
+            return
+        for member in self.living_members:
+            refund = member.tax_refund_due
+            if refund <= 0:
+                continue
+            accounts = self._bank_accounts_in_draw_order()
+            target = accounts[-1] if accounts else member.cash_destination
+            if isinstance(target, str):
+                member.cash += refund
+            else:
+                target.balance += refund
+            model.ledger.post_transfer(
+                refund,
+                tax_refund_label(member),
+                target,
+                FlowKind.TAX,
+                cause=f"{model.year - 1} tax refund",
+                agent=member,
+            )
+            member.tax_refund_due = 0.0
+
+    def _tax_payment_lines(self) -> "tuple[list[BillLine], float]":
+        """This month's tax payments, paid with the month's bills: April's balance due on last year's
+        return, and the estimated tax installments due this month (April, June, September; January's pays
+        the previous year)."""
+        from ..tax.payments import SETTLEMENT_MONTH, installment_index, payments_for
+
+        model = self.members[0].model
+        year, month = model.year, model.month
+        lines: list[BillLine] = []
+        total = 0.0
+        if month == SETTLEMENT_MONTH:
+            for member in self.living_members:
+                owed = member.taxes_owed
+                if owed > 0:
+                    lines.append(
+                        BillLine(
+                            owed,
+                            FlowKind.TAX,
+                            member,
+                            f"{year - 1} balance due",
+                            to_account=tax_due_label(member),
+                            on_post=_clear_owed(member, owed),
+                        )
+                    )
+                    total += owed
+        index = installment_index(month)
+        if index is None:
+            return lines, total
+        head = self.members[0]
+        for member in self.living_members:
+            policy = getattr(member, "estimated_payments", None)
+            if policy is None:
+                continue
+            tax_year = year - 1 if index == 3 else year
+            if index == 3:
+                amount = member.__dict__.pop("_estimated_q4", (None, 0.0))
+                amount = amount[1] if amount[0] == tax_year else 0.0
+            else:
+                amount = self._installment(member, policy, index)
+            if amount < 0.005:
+                continue
+            payments_for(member, tax_year).estimated.append((index, amount))
+            cause = f"{tax_year} Q{index + 1} estimated tax"
+            if index == 3:
+                # The year's return is already accrued: the payment reduces the balance due on it (any excess
+                # is refunded in April).
+                owed_part = min(amount, max(0.0, head.taxes_owed))
+                if owed_part > 0:
+                    lines.append(
+                        BillLine(
+                            owed_part,
+                            FlowKind.TAX,
+                            member,
+                            cause,
+                            to_account=tax_due_label(head),
+                            on_post=_clear_owed(head, owed_part),
+                        )
+                    )
+                if amount - owed_part > 0:
+                    lines.append(
+                        BillLine(
+                            amount - owed_part,
+                            FlowKind.TAX,
+                            member,
+                            cause,
+                            to_account=tax_refund_label(head),
+                            on_post=_add_refund(head, amount - owed_part),
+                        )
+                    )
+            else:
+                lines.append(BillLine(amount, FlowKind.TAX, member, cause, sink="IRS: federal income tax"))
+            total += amount
+        return lines, total
+
+    def _installment(self, member: "Person", policy, index: int) -> float:
+        """The estimated tax installment ``index`` (0-2) ``member``'s policy pays now (the U.S. filing unit's
+        figure until instalments move behind the tax system, Plan 37.4)."""
+        return self._return_unit()._installment(member, policy, index)
+
+    def expected_unpaid_tax(self) -> float:
+        """The tax this year's income so far still owes beyond what has been paid toward it, across every tax
+        system (:meth:`TaxCoordinator.expected_unpaid_tax
+        <life_model.tax_coordinator.TaxCoordinator.expected_unpaid_tax>`). Optional payments funded from the
+        bank hold this much back (see :mod:`life_model.policies`)."""
+        return self.coordinator.expected_unpaid_tax()
+
+    # ------------------------------------------------------------------
+    # Year-end settlement
+    # ------------------------------------------------------------------
+
+    def settle_year(self):
+        """Settle the tax year for this unit (in December, after the month's bills): the year's
+        taxes, from the year's income ledger, in every tax system taxing a member.
+
+        The household waterfall (all banks, fixed income, all brokerage, Roth basis under 59.5, pre-tax,
+        remaining Roth, emergency reserves) moves into the banks only what the taxes still need, each
+        taxable step sized against the tax it triggers. Each system then records its returns and hands back
+        its tax lines (:meth:`TaxCoordinator.settle <life_model.tax_coordinator.TaxCoordinator.settle>`). Tax
+        postings use the accounts that funded them, falling back to :meth:`_payer_account` for unfunded
+        amounts; a shortfall becomes debt.
+        """
+        model = self.members[0].model
+        year = model.year
+        coordinator = self.coordinator
+
+        # The year's settlement-time adjustments, once, before anything is sized against the tax (the U.S.:
+        # half of self-employment tax, taxable dependent care benefits, the Form 8814 inclusion, the IRA and
+        # Roth phase-outs and the student loan interest deduction; tax/household.py).
+        coordinator.prepare_year_end()
+
+        if self.pays_during_year:
+            self._settle_year_paid_as_you_go()
+            return
+
+        bills = 0.0
+        with model.ledger.caused_by(f"fund {year} taxes"):
+            self._fund_bills(bills)
+
+        # The year's returns, from exactly the taxes about to be paid and the ledger they came from.
+        settlements = coordinator.settle(paid_as_you_go=False)
+        bill_lines = [line for settlement in settlements for line in settlement.lines]
+
+        # Pay everything from the combined banks exactly once; a shortfall becomes new debt (every
+        # source has already been drawn into the banks as far as it could be). Refundable credits
+        # can make the net due negative (a refund): deposit it instead of "paying" a negative bill
+        # (which would create negative debt).
+        payer = self._payer_account()
+        net_due = bills
+        for settlement in settlements:
+            net_due = net_due + coordinator.in_payment_currency(settlement.total, settlement.currency)
+        paid_from: dict = {}
+        if net_due >= 0:
+            shortfall = round_money(max(0.0, self.pay_from_banks(net_due, paid_from=paid_from)))
+            post_payer = payer
+            # With one funding account, each tax line stays one entry.
+            funding = deque(paid_from.items()) if any(account is not payer for account in paid_from) else None
+        else:
+            # The refund lands in the highest-yield bank (or the head's cash pocket without one).
+            accounts = self._bank_accounts_in_draw_order()
+            if accounts:
+                post_payer = accounts[-1]
+                post_payer.balance += -net_due
+            else:
+                post_payer = payer
+                self.members[0].receive_cash(-net_due, source="refundable tax credits", post=False)
+            shortfall = 0.0
+            funding = None
+        for line in bill_lines:
+            line.post(model.ledger, post_payer, funding=funding)
+        self.members[0].add_debt(shortfall, to_account=payer, cause=f"unpaid {year} taxes")
+        _finish(settlements)
+
+    def _settle_year_paid_as_you_go(self) -> None:
+        """December settlement of a unit that withholds or pays estimates: each system figures its return
+        without a waterfall draw (nothing is paid now) and hands back what is still owed on each of its lines,
+        net of what was paid during the year. The balance due (or refund) is accrued to the head's tax balance
+        and paid (received) in April of the next year."""
+        model = self.members[0].model
+        head = self.members[0]
+        settlements = self.coordinator.settle(paid_as_you_go=True)
+        lines = [line for settlement in settlements for line in settlement.lines]
+        # Remainders to the cent (withholding was computed exactly; float residue is not a balance).
+        for line in lines:
+            line.amount = round(line.amount, 2)
+        lines = [line for line in lines if line.amount != 0.0]
+        net = round(sum(line.amount for line in lines), 2)
+        label = tax_due_label(head) if net >= 0 else tax_refund_label(head)
+        model.ledger.name_label(tax_due_label(head), f"{head.name}'s taxes owed")
+        model.ledger.name_label(tax_refund_label(head), f"{head.name}'s tax refund due")
+        for line in lines:
+            line.from_account = label
+            line.post(model.ledger, None)
+        if net >= 0:
+            head.taxes_owed += net
+        else:
+            head.tax_refund_due += -net
+        _finish(settlements)
+
+    def _housing_lines(self, member: "Person", home) -> "list[BillLine]":
+        """The ledger lines of a home's last payment (``home.year_payment``: a month's)."""
+        lines = []
+        payment = dict(home.year_payment)
+        mortgage_paid = payment.pop("mortgage", 0.0)
+        interest = payment.pop("mortgage_interest", 0.0)
+        before = payment.pop("mortgage_principal_before", None)
+        for name, amount in payment.items():
+            sink = f"{name.replace('_', ' ')}: {home.name}"
+            lines.append(BillLine(amount, FlowKind.HOUSING, member, sink, sink=sink))
+        if home.mortgage is not None and before is not None:
+            lines.extend(
+                _loan_lines(
+                    member,
+                    home.mortgage,
+                    mortgage_paid,
+                    interest,
+                    before,
+                    home.mortgage.principal,
+                    FlowKind.HOUSING,
+                    name=f"mortgage on {home.name}",
+                )
+            )
+        return lines
+
+    def _size_gross_withdrawal(self, bills: float, *, max_withdrawal: float | None = None) -> float:
+        """Pure fixed-point solve for the pre-tax withdrawal needed to cover bills + taxes.
+
+        Each step asks the coordinator for the year's tax with the draw's taxable amount as a hypothetical
+        pre-tax distribution (:meth:`~life_model.tax_coordinator.TaxCoordinator.tax_with`; the U.S. splits its
+        early-withdrawal penalty across members in the order the draw takes them). Penalties scale linearly
+        with the draw (10% below 59.5), so the map stays a contraction as long as marginal tax plus penalty
+        stays below 100%.
+
+        Side-effect-free: computes the gross amount without moving any money.
+        """
+        bank = self.bank_account_balance
+        coordinator = self.coordinator
+        head = self.members[0]
+        gross = 0.0
+        for _ in range(100):
+            draw = IncomeEntry(IncomeType.PRETAX_DISTRIBUTION, self._prospective_taxable(gross))
+            taxes = coordinator.tax_with(((head, draw),))
+            needed = max(0.0, bills + taxes - bank)
+            if max_withdrawal is not None:
+                needed = min(needed, max_withdrawal)
+            if abs(needed - gross) < 0.001:
+                return needed
+            gross = needed
+        return gross
+
+    def _prospective_taxable(self, gross: float) -> float:
+        """The taxable income a pre-tax draw of ``gross`` would produce across the members, in the order
+        :meth:`withdraw_from_pretax_accounts` takes it (``gross`` itself unless a source holds basis)."""
+        taxable = 0.0
+        remaining = gross
+        for member in self._members_for("pretax"):
+            if remaining <= 0:
+                break
+            take = min(remaining, member.pretax_account_balance)
+            taxable += member.prospective_taxable(take)
+            remaining -= take
+        return taxable + max(0.0, remaining)
+
+    # ------------------------------------------------------------------
+    # TaxUnit's U.S. return methods, forwarded to the U.S. filing unit (Plan 37-D2)
+    # ------------------------------------------------------------------
+
+    def _return_unit(self):
+        """The unit's U.S. filing unit (``countries/us/filing_unit.py``), found through the coordinator."""
+        return self.coordinator.filing_unit(_RETURN_COUNTRY).state
+
+    @property
+    def filing_status(self):
+        """The U.S. return's filing status (``USFilingUnit.filing_status``)."""
+        return self._return_unit().filing_status
+
+    @property
+    def taxable_income(self) -> float:
+        """``USFilingUnit.taxable_income``."""
+        return self._return_unit().taxable_income
+
+    @property
+    def preferential_income(self) -> float:
+        """``USFilingUnit.preferential_income``."""
+        return self._return_unit().preferential_income
+
+    @property
+    def net_investment_income(self) -> float:
+        """``USFilingUnit.net_investment_income``."""
+        return self._return_unit().net_investment_income
+
+    @property
+    def total_itemized_deductions(self) -> float:
+        """``USFilingUnit.total_itemized_deductions``."""
+        return self._return_unit().total_itemized_deductions
+
+    @property
+    def federal_deductions(self) -> float:
+        """``USFilingUnit.federal_deductions``."""
+        return self._return_unit().federal_deductions
+
+    @property
+    def num_qualifying_children(self) -> int:
+        """``USFilingUnit.num_qualifying_children``."""
+        return self._return_unit().num_qualifying_children
+
+    def federal_deductions_combined(self, *args, **kwargs) -> float:
+        """``USFilingUnit.federal_deductions_combined``."""
+        return self._return_unit().federal_deductions_combined(*args, **kwargs)
+
+    def charitable(self, *args, **kwargs):
+        """``USFilingUnit.charitable``."""
+        return self._return_unit().charitable(*args, **kwargs)
+
+    def salt_deduction(self, *args, **kwargs) -> float:
+        """``USFilingUnit.salt_deduction``."""
+        return self._return_unit().salt_deduction(*args, **kwargs)
+
+    def itemized_components(self, *args, **kwargs) -> dict[str, float]:
+        """``USFilingUnit.itemized_components``."""
+        return self._return_unit().itemized_components(*args, **kwargs)
+
+    def agi(self, *args, **kwargs) -> float:
+        """``USFilingUnit.agi``."""
+        return self._return_unit().agi(*args, **kwargs)
+
+    def state_income_tax_due(self, *args, **kwargs) -> float:
+        """``USFilingUnit.state_income_tax_due``."""
+        return self._return_unit().state_income_tax_due(*args, **kwargs)
+
+    def taxable_social_security(self, *args, **kwargs) -> float:
+        """``USFilingUnit.taxable_social_security``."""
+        return self._return_unit().taxable_social_security(*args, **kwargs)
+
+    def get_income_taxes_due(self, *args, **kwargs) -> "TaxesDue":
+        """``USFilingUnit.get_income_taxes_due``: the U.S. return's taxes."""
+        return self._return_unit().get_income_taxes_due(*args, **kwargs)
+
+    def projected_taxes(self) -> "TaxesDue":
+        """``USFilingUnit.projected_taxes``."""
+        return self._return_unit().projected_taxes()
+
+    def projected_tax_for_estimates(self) -> float:
+        """``USFilingUnit.projected_tax_for_estimates``."""
+        return self._return_unit().projected_tax_for_estimates()
+
+    def _apply_capital_loss_netting(self) -> None:
+        """``USFilingUnit._apply_capital_loss_netting``."""
+        self._return_unit()._apply_capital_loss_netting()
+
+
+class BillLine:
+    """One bill line, posted from the accounts funding it or the fallback payer.
+
+    ``to_account`` makes it a transfer (a loan's principal, repaying carried debt), ``from_account``
+    overrides the payer (a liability charged with capitalized interest), and a line with
+    ``source`` is an inflow (a loan reduced by someone else).
+    """
+
+    __slots__ = ("amount", "cause", "from_account", "kind", "member", "on_post", "sink", "source", "to_account")
+
+    def __init__(
+        self, amount, kind, member, cause, *, sink=None, to_account=None, from_account=None, source=None, on_post=None
+    ):
+        self.amount = amount
+        self.kind = kind
+        self.member = member
+        self.cause = cause
+        self.sink = sink
+        self.to_account = to_account
+        self.from_account = from_account
+        self.source = source
+        #: Called after posting (a tax balance the payment settles).
+        self.on_post = on_post
+
+    def post(self, ledger, payer, *, funding=None) -> None:
+        if self.on_post is not None:
+            self.on_post()
+        if self.source is not None:
+            ledger.post(
+                self.amount,
+                self.kind,
+                to_account=self.to_account,
+                source=self.source,
+                cause=self.cause,
+                agent=self.member,
+            )
+            return
+        if self.from_account is not None or funding is None or self.amount <= 0:
+            self._post_cash(ledger, self.from_account if self.from_account is not None else payer, self.amount)
+            return
+        remaining = self.amount
+        while remaining > 0 and funding:
+            account, available = funding[0]
+            # Fold differences smaller than half a cent into the current split.
+            paid = remaining if remaining - available < 0.005 else available
+            self._post_cash(ledger, account, paid)
+            remaining -= paid
+            if available - paid < 0.005:
+                funding.popleft()
+            else:
+                funding[0] = (account, available - paid)
+        if remaining > 0:
+            # The unfunded portion uses the account paired with the new debt. Splits fold roundoff
+            # above, so this is a real amount: a shortfall, or a line arriving after funding ran out.
+            self._post_cash(ledger, payer, remaining)
+
+    def _post_cash(self, ledger, account, amount: float) -> None:
+        ledger.post_transfer(
+            amount, account, self.to_account, self.kind, sink=self.sink, cause=self.cause, agent=self.member
+        )
+
+
+#: The old private name of :class:`BillLine`.
+_BillLine = BillLine
+
+
+def _loan_lines(
+    member, loan, paid: float, interest: float, before: float, after: float, kind, name: str | None = None
+) -> "list[BillLine]":
+    """A loan's year: interest paid (out), principal paid (a transfer into the loan), and any change in
+    the balance the payments don't explain: interest capitalized (more debt) or principal relief
+    (an income-driven plan's match, forgiveness)."""
+    name = name or getattr(loan, "name", None) or getattr(loan, "school_name", None) or type(loan).__name__
+    principal_paid = paid - interest
+    interest_sink = getattr(loan, "interest_sink", f"interest: {name}")
+    lines = [
+        BillLine(interest, kind, member, f"interest: {name}", sink=interest_sink),
+        BillLine(principal_paid, kind, member, f"principal: {name}", to_account=loan),
+    ]
+    unexplained = after - (before - principal_paid)
+    if unexplained > 0.005:
+        lines.append(
+            BillLine(
+                unexplained,
+                kind,
+                member,
+                f"interest capitalized: {name}",
+                from_account=loan,
+                sink=f"interest capitalized: {name}",
+            )
+        )
+    elif unexplained < -0.005:
+        lines.append(
+            BillLine(
+                -unexplained,
+                FlowKind.BENEFIT,
+                member,
+                f"loan relief: {name}",
+                to_account=loan,
+                source="lender / loan program relief",
+            )
+        )
+    return lines
+
+
+def tax_due_label(person) -> str:
+    """Label of a person's balance due on a filed return, payable in April (a liability)."""
+    return f"TaxDue:{person.unique_id}"
+
+
+def tax_refund_label(person) -> str:
+    """Label of a person's tax refund receivable in April (an asset)."""
+    return f"TaxRefund:{person.unique_id}"
+
+
+def _clear_owed(person, amount: float):
+    def apply() -> None:
+        person.taxes_owed = snap_money(person.taxes_owed - amount)
+
+    return apply
+
+
+def _add_refund(person, amount: float):
+    def apply() -> None:
+        person.tax_refund_due = snap_money(person.tax_refund_due + amount)
+
+    return apply
+
+
+def _pays_during_year(member: "Person") -> bool:
+    """A member who withholds (a job with a withholding policy), pays estimates or has paid any tax for a year."""
+    if getattr(member, "estimated_payments", None) is not None or getattr(member, "tax_payments", None):
+        return True
+    return any(getattr(job, "withholding", None) is not None for job in member.jobs)
+
+
+def _finish(settlements) -> None:
+    for settlement in settlements:
+        if settlement.finish is not None:
+            settlement.finish()

@@ -21,9 +21,9 @@ from pathlib import Path
 from unittest import mock
 
 from ..countries import get_country
+from ..countries.us import filing_unit as filing_unit_module
 from ..countries.us.calendar import US_TAX_CALENDAR
 from ..countries.us.tax_system import US_TAX_SYSTEM, USTaxSystem
-from ..people import tax_unit as tax_unit_module
 from ..people.family import Family
 from ..people.tax_unit import TaxUnit
 from ..spec import build_model, load
@@ -78,8 +78,6 @@ class TestUSTaxSystem(unittest.TestCase):
     def test_later_tasks_are_explicit(self):
         unit = FilingUnit("US", 2030, (object(),), "single")
         for call, task in (
-            (lambda: US_TAX_SYSTEM.connections(object(), 2030), "37.3"),
-            (lambda: US_TAX_SYSTEM.filing_units([], 2030, None), "37.3"),
             (lambda: US_TAX_SYSTEM.payroll(None, None), "37.4"),
             (lambda: US_TAX_SYSTEM.withholding(None, None), "37.4"),
             (lambda: US_TAX_SYSTEM.instalments(unit, 2030, None), "37.4"),
@@ -94,7 +92,7 @@ class TestComputeMatchesSettlement(unittest.TestCase):
     """Every settled return of every household golden and example, recomputed through ``USTaxSystem``."""
 
     def test_compute_equals_the_settled_return(self):
-        real = tax_unit_module.build_tax_return
+        real = filing_unit_module.build_tax_return
         compared = 0
         for name, spec_path in households():
             with self.subTest(household=name):
@@ -118,7 +116,7 @@ class TestComputeMatchesSettlement(unittest.TestCase):
                     seen.append((reference.year, reference.unit_id))
                     return reference
 
-                with mock.patch.object(tax_unit_module, "build_tax_return", side_effect=spy):
+                with mock.patch.object(filing_unit_module, "build_tax_return", side_effect=spy):
                     spied = run(spec_path)
                 plain = run(spec_path)
                 self.assertEqual(mismatches, [])

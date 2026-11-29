@@ -333,7 +333,7 @@ class Job(LifeModelAgent):
         ``regular`` and ``supplemental`` taxable wages, ``fica_wages`` of FICA wages with the year's FICA
         wages paid before it ``prior_fica_wages``. Returns ``federal``, ``ss``, ``medicare``,
         ``additional`` (the Additional Medicare Tax part of ``medicare``) and ``state``."""
-        from ..people.tax_unit import TaxUnit
+        from ..countries.us.filing_unit import unmarried_status
         from ..tax.payments import federal_withholding, state_withholding_monthly, supplemental_withholding, w4_status
 
         policy = self.withholding
@@ -341,7 +341,7 @@ class Job(LifeModelAgent):
         owner = self.owner
         status = owner.filing_status
         if status.name == "SINGLE":
-            status = TaxUnit._unmarried_status(owner) or status
+            status = unmarried_status(owner) or status
         book = self._withholding_year()
         federal = federal_withholding(regular, policy, w4_status(status), config)
         federal += supplemental_withholding(supplemental, book["supplemental"], config)

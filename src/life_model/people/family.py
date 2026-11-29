@@ -7,13 +7,13 @@ from collections.abc import Mapping
 
 from ..model import LifeModel, LifeModelAgent
 from ..tax.federal import FilingStatus, get_federal_standard_deduction
-from .tax_unit import DEFAULT_WITHDRAWAL_ORDER, TaxUnit, validate_withdrawal_floors, validate_withdrawal_order
+from .payment_unit import DEFAULT_WITHDRAWAL_ORDER, PaymentUnit, validate_withdrawal_floors, validate_withdrawal_order
 
 
 class Family(LifeModelAgent):
-    """A household: one or more tax units (see :class:`TaxUnit`).
+    """A household: one or more payment units (see :class:`~life_model.people.payment_unit.PaymentUnit`).
 
-    Each month the family's tax units pay the month's bills through the household waterfall
+    Each month the family's payment units pay the month's bills through the household waterfall
     (``step``); in December, after the month's bills, they settle the year's taxes
     (``on_year_end``).
     """
@@ -114,7 +114,7 @@ class Family(LifeModelAgent):
         return amount
 
     def pay_bills(self, spending_balance: float) -> float:
-        """Pay ``spending_balance`` now, through each tax unit's household waterfall in turn.
+        """Pay ``spending_balance`` now, through each payment unit's household waterfall in turn.
 
         Args:
             spending_balance (float): Amount of spending left to pay.
@@ -122,31 +122,31 @@ class Family(LifeModelAgent):
         Returns:
             float: Balance remaining after paying bills.
         """
-        units = TaxUnit.build_units(self)
-        TaxUnit.allocate_floor_budgets(units)
+        units = PaymentUnit.build(self)
+        PaymentUnit.allocate_floor_budgets(units)
         for unit in units:
             if spending_balance <= 0:
                 return 0
             spending_balance = unit.pay_bills(spending_balance)
         return spending_balance
 
-    # NOTE: Family deliberately has no get_income_taxes_due. Tax math happens exclusively in
-    # TaxUnit (see step below), which is state-pack- and SALT-aware; a family-level
+    # NOTE: Family deliberately has no get_income_taxes_due. Tax math happens exclusively in the
+    # payment units' tax systems (the U.S. filing unit is state-pack- and SALT-aware); a family-level
     # computation would silently use the DEFAULT flat state rate and ignore both. Use
-    # TaxUnit.build_units(family) and the units' get_income_taxes_due if unit taxes are needed.
+    # PaymentUnit.build(family) and the units' get_income_taxes_due if unit taxes are needed.
 
     def step(self):
-        # Family performs no tax math. It groups its members into filing units and lets each
-        # tax unit pay the month's bills (spending, one-time expenses, carried debt).
-        units = TaxUnit.build_units(self)
-        TaxUnit.allocate_floor_budgets(units)
+        # Family performs no tax math. It groups its members into payment units and lets each
+        # payment unit pay the month's bills (spending, one-time expenses, carried debt).
+        units = PaymentUnit.build(self)
+        PaymentUnit.allocate_floor_budgets(units)
         for unit in units:
             unit.settle_month()
 
     def on_year_end(self):
-        # After December's bills: each tax unit settles the year's taxes.
-        units = TaxUnit.build_units(self)
-        TaxUnit.allocate_floor_budgets(units)
+        # After December's bills: each payment unit settles the year's taxes.
+        units = PaymentUnit.build(self)
+        PaymentUnit.allocate_floor_budgets(units)
         for unit in units:
             unit.settle_year()
 

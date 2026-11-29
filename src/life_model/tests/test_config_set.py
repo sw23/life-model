@@ -338,7 +338,9 @@ class TestNeutralModuleAudit(unittest.TestCase):
         "invariants.py::no_negative_balances",
         "jurisdiction.py",
         "ledger.py",
+        "people/payment_unit.py",
         "results.py",
+        "tax_coordinator.py",
         "tax_system.py",
     )
 
@@ -366,6 +368,25 @@ class TestNeutralModuleAudit(unittest.TestCase):
             if hits:
                 readers[entry] = hits
         self.assertEqual(readers, {})
+
+    def test_neutral_modules_import_no_country_pack(self):
+        """A neutral module reaches a country only through the registry (``countries``), never its pack."""
+        importers = {}
+        for entry in self.NEUTRAL:
+            path = entry.partition("::")[0]
+            for node in ast.walk(ast.parse((PACKAGE / path).read_text(encoding="utf-8"))):
+                if isinstance(node, ast.ImportFrom):
+                    names = [node.module or ""] if node.level == 0 else [("." * node.level) + (node.module or "")]
+                    names += [f"{names[0]}.{alias.name}" for alias in node.names]
+                elif isinstance(node, ast.Import):
+                    names = [alias.name for alias in node.names]
+                else:
+                    continue
+                for name in names:
+                    if re.search(r"(^|\.)countries\.(?!treaties\b)[a-z]{2}\b", name):
+                        importers.setdefault(entry, []).append(name)
+        self.assertEqual(importers, {})
+        self.assertRegex("..countries.us.filing_unit", r"(^|\.)countries\.(?!treaties\b)[a-z]{2}\b")
 
     def test_audit_is_not_vacuous(self):
         for entry, sample in (

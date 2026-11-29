@@ -3,20 +3,20 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The U.S. tax system (Plan 37-D1): today's federal and state return behind the neutral protocol.
+"""The U.S. tax system (Plan 37-D1): the federal and state return behind the neutral protocol.
 
-:class:`USTaxSystem` is the U.S. pack's ``Country.tax_system``. For now :meth:`USTaxSystem.compute` is a
-wrapper: a U.S. :class:`~life_model.tax_system.FilingUnit` carries the engine's
-:class:`~life_model.people.tax_unit.TaxUnit` as its ``state`` (:meth:`USTaxSystem.filing_unit`), and the
-return is the one the unit's December settlement figures (``TaxUnit.get_income_taxes_due``, the Form 2210
-of a unit that pays as it goes, ``build_tax_return``). Plan 37.3 moves the return code into a U.S. filing
-unit, builds the filing units here and routes the engine through the coordinator; until then nothing in
-the simulation calls this module.
+:class:`USTaxSystem` is the U.S. pack's ``Country.tax_system``. It says whom the U.S. taxes
+(:meth:`USTaxSystem.connections`), groups them into returns with their filing statuses
+(:meth:`USTaxSystem.filing_units`), and a U.S. :class:`~life_model.tax_system.FilingUnit` carries a
+:class:`~life_model.countries.us.filing_unit.USFilingUnit` as its ``state``, which figures the return
+(``USFilingUnit.get_income_taxes_due``, the Form 2210 of a unit that pays as it goes, ``build_tax_return``).
+The engine reaches it through each payment unit's :class:`~life_model.tax_coordinator.TaxCoordinator`.
 
-``compute`` reads the unit's ledgers as they stand and records nothing. Like ``get_income_taxes_due``, it
-re-records the taxable share of Social Security for the income it taxes (hypothetical additions
-included), so a caller previewing a hypothetical computes again without one afterwards, as the
-waterfall does today. It does not net capital gains and losses: that is a settlement step.
+``compute`` and ``preview`` read the unit's ledgers as they stand and record nothing. Like
+``get_income_taxes_due``, they re-record the taxable share of Social Security for the income they tax
+(hypothetical additions included), so a caller previewing a hypothetical computes again without one
+afterwards, as the waterfall does. ``compute`` does not net capital gains and losses: that is a settlement
+step (:meth:`USTaxSystem.realize_gains`); ``preview`` of a sale nets the previewed gains as settlement will.
 """
 
 from dataclasses import dataclass
@@ -26,6 +26,8 @@ from ...tax.income import IncomeType
 from ...tax.return_record import TaxReturn, build_tax_return
 from ...tax.tax import TaxesDue
 from ...tax_system import (
+    NONRESIDENT,
+    RESIDENT,
     Disposition,
     FilingUnit,
     Gain,
@@ -35,15 +37,16 @@ from ...tax_system import (
     TaxInputs,
     TaxResult,
     TaxSystemDefaults,
+    YearEndSettlement,
 )
 from .calendar import US_TAX_CALENDAR
 
 if TYPE_CHECKING:
-    from ...people.tax_unit import TaxUnit
+    from .filing_unit import USFilingUnit
 
 __all__ = ["HYPOTHETICAL_KEYWORDS", "US_TAX_SYSTEM", "USReturn", "USTaxSystem"]
 
-#: The income types a hypothetical addition may have, and the ``TaxUnit.get_income_taxes_due`` keyword
+#: The income types a hypothetical addition may have, and the ``USFilingUnit.get_income_taxes_due`` keyword
 #: each one adds to: a pre-tax draw's taxable amount, and a sale's long- and short-term gains.
 HYPOTHETICAL_KEYWORDS: dict[IncomeType, str] = {
     IncomeType.PRETAX_DISTRIBUTION: "additional_income",
@@ -57,7 +60,7 @@ class USReturn:
     """The U.S. figures behind one :class:`~life_model.tax_system.TaxResult`.
 
     * ``taxes``: the unit's ``TaxesDue`` (with the Form 2210 penalty in ``estimated_tax_penalty``).
-    * ``payments``: the year's payments toward the return (``TaxUnit._payments_summary``).
+    * ``payments``: the year's payments toward the return (``USFilingUnit._payments_summary``).
     * ``tax_return``: the year's :class:`~life_model.tax.return_record.TaxReturn`, or None for a computation
       with hypothetical additions (a return records the ledger, which does not hold them).
     """
@@ -65,6 +68,13 @@ class USReturn:
     taxes: TaxesDue
     payments: dict[str, Any]
     tax_return: TaxReturn | None
+
+
+#: The hypothetical income types of a previewed sale (``USFilingUnit.taxes_with_sale``).
+_SALE_TYPES = (IncomeType.LONG_TERM_CAPITAL_GAIN, IncomeType.SHORT_TERM_CAPITAL_GAIN)
+
+#: The citizenship kinds the U.S. taxes on worldwide income wherever the person lives.
+_US_PERSON_KINDS = ("citizen", "permanent_resident")
 
 
 class USTaxSystem(TaxSystemDefaults):
@@ -75,30 +85,59 @@ class USTaxSystem(TaxSystemDefaults):
     calendar = US_TAX_CALENDAR
 
     # ----------------------------------------------------------------------------------------------
-    # Filing units
+    # Who the U.S. taxes, and their returns
     # ----------------------------------------------------------------------------------------------
 
-    def filing_unit(self, tax_unit: "TaxUnit") -> FilingUnit:
-        """The :class:`~life_model.tax_system.FilingUnit` for the engine's ``tax_unit`` this year.
+    def connections(self, person: Any, year: int) -> list[Segment]:
+        """The months of ``year`` the U.S. taxes ``person``.
 
-        ``kind`` is the unit's filing status in lowercase (``"married_filing_jointly"``) and ``state`` is
-        ``tax_unit`` itself. Until Plan 37.3 a U.S. filing unit wraps the engine's ``TaxUnit``.
+        A U.S. citizen or permanent resident (in that month) is ``RESIDENT``: taxed on worldwide income. Plan 40B
+        tags the months such a person lives abroad ``CITIZEN_ABROAD``; until then they are ``RESIDENT`` too,
+        as the return has always taxed them. Anyone else is ``RESIDENT`` in the months they live in the U.S.
+        and ``NONRESIDENT`` (taxed on U.S.-source income only) otherwise. A person without a residence
+        timeline is a full-year resident.
         """
-        return FilingUnit(
-            system=self.country,
-            year=tax_unit.members[0].model.year,
-            members=tuple(tax_unit.members),
-            kind=tax_unit.filing_status.name.lower(),
-            state=tax_unit,
-        )
+        if not hasattr(person, "residence_at"):
+            return [Segment(RESIDENT)]
+        citizenships = [c for c in getattr(person, "citizenships", ()) if c.country == self.country]
+        kinds = []
+        for month in range(1, 13):
+            if (
+                any(c.kind in _US_PERSON_KINDS and c.held_at(year, month) for c in citizenships)
+                or person.residence_at(year, month).country == self.country
+            ):
+                kinds.append(RESIDENT)
+            else:
+                kinds.append(NONRESIDENT)
+        segments = []
+        start = 1
+        for month in range(2, 14):
+            if month == 13 or kinds[month - 1] is not kinds[start - 1]:
+                segments.append(Segment(kinds[start - 1], start, month - 1))
+                start = month
+        return segments
 
     def filing_units(self, people: Any, year: int, household: Any) -> list[FilingUnit]:
-        raise NotImplementedError("USTaxSystem.filing_units arrives with the filing-unit split (Plan 37.3)")
+        """``people``'s U.S. returns for ``year`` (:func:`~life_model.countries.us.filing_unit.us_filing_units`):
+        joint or separate, head of household, qualifying surviving spouse. ``household`` is the family the
+        people were grouped from, or None for people filing one return as given (first person's status)."""
+        from .filing_unit import us_filing_units
 
-    def connections(self, person: Any, year: int) -> list[Segment]:
-        raise NotImplementedError(
-            "USTaxSystem.connections needs the residence and citizenship accessors (Plan 36.5); it arrives in Plan 37.3"
-        )
+        return us_filing_units(people, year, household)
+
+    def filing_unit(self, unit: Any) -> FilingUnit:
+        """The :class:`~life_model.tax_system.FilingUnit` of a payment unit (``TaxUnit``) holding one U.S. return,
+        or of a :class:`~life_model.countries.us.filing_unit.USFilingUnit`.
+
+        ``kind`` is the return's filing status in lowercase (``"married_filing_jointly"``) and ``state`` is the
+        ``USFilingUnit``.
+        """
+        coordinator = getattr(unit, "coordinator", None)
+        if coordinator is not None:
+            return coordinator.filing_unit(self.country)
+        if hasattr(unit, "filing_unit") and hasattr(unit, "get_income_taxes_due"):
+            return unit.filing_unit(unit.members[0].model.year)
+        raise TypeError(f"{unit!r} is neither a payment unit nor a U.S. filing unit")
 
     # ----------------------------------------------------------------------------------------------
     # The return
@@ -124,10 +163,7 @@ class USTaxSystem(TaxSystemDefaults):
         previews have none) and no ``TaxReturn``.
         """
         tax_unit = self._tax_unit(unit, year)
-        if inputs.foreign_tax:
-            raise NotImplementedError("the U.S. foreign tax credit is not modeled yet (Plan 40)")
-        if inputs.elections:
-            raise NotImplementedError("U.S. elections come from the filing units (Plan 37.3)")
+        self._check_inputs(inputs)
         additions = self._additions(tax_unit, inputs)
         taxes = tax_unit.get_income_taxes_due(**additions)
         if additions:
@@ -200,12 +236,57 @@ class USTaxSystem(TaxSystemDefaults):
             detail=figures.tax_return,
         )
 
-    def _tax_unit(self, unit: FilingUnit, year: int) -> "TaxUnit":
+    # ----------------------------------------------------------------------------------------------
+    # The payment unit's questions
+    # ----------------------------------------------------------------------------------------------
+
+    def preview(self, unit: FilingUnit, year: int, inputs: TaxInputs) -> float:
+        """The year's total U.S. tax with ``inputs.hypothetical`` added: ``get_income_taxes_due``'s total, the
+        float the waterfall sizes against. A previewed sale (long- and short-term gains only) is netted as
+        settlement will net it (``USFilingUnit.taxes_with_sale``); other additions map onto the keywords as in
+        :meth:`us_return`."""
+        tax_unit = self._tax_unit(unit, year)
+        self._check_inputs(inputs)
+        hypothetical = inputs.hypothetical
+        if hypothetical and all(entry.income_type in _SALE_TYPES for _, entry in hypothetical):
+            return tax_unit.taxes_with_sale(hypothetical)
+        return tax_unit.get_income_taxes_due(**self._additions(tax_unit, inputs)).total
+
+    def prepare_year_end(self, unit: FilingUnit, year: int) -> None:
+        """The year-end adjustments posted once before the waterfall (``USFilingUnit.prepare_year_end``)."""
+        self._tax_unit(unit, year).prepare_year_end()
+
+    def realize_gains(self, unit: FilingUnit, year: int) -> None:
+        """Capital-loss netting and carryforwards (``USFilingUnit._apply_capital_loss_netting``)."""
+        self._tax_unit(unit, year)._apply_capital_loss_netting()
+
+    def settle(self, unit: FilingUnit, year: int, inputs: TaxInputs, *, paid_as_you_go: bool) -> YearEndSettlement:
+        """The year's return, recorded, and its tax lines (``USFilingUnit.settle``)."""
+        tax_unit = self._tax_unit(unit, year)
+        self._check_inputs(inputs)
+        return tax_unit.settle(paid_as_you_go=paid_as_you_go)
+
+    def expected_unpaid(self, unit: FilingUnit, year: int) -> float:
+        """The projected year's tax accrued so far, less withholding and estimates paid
+        (``USFilingUnit.expected_unpaid_tax``)."""
+        return self._tax_unit(unit, year).expected_unpaid_tax()
+
+    @staticmethod
+    def _check_inputs(inputs: TaxInputs) -> None:
+        if inputs.foreign_tax:
+            raise NotImplementedError("the U.S. foreign tax credit is not modeled yet (Plan 40)")
+        if inputs.elections:
+            raise NotImplementedError(
+                "U.S. elections are the members' filing statuses, read by the filing units (Plan 37.3), "
+                "not TaxInputs.elections"
+            )
+
+    def _tax_unit(self, unit: FilingUnit, year: int) -> "USFilingUnit":
         if unit.system != self.country:
             raise ValueError(f"USTaxSystem cannot compute a {unit.system!r} filing unit")
         tax_unit = unit.state
         if tax_unit is None or not hasattr(tax_unit, "get_income_taxes_due"):
-            raise TypeError("a U.S. filing unit's state must be the engine's TaxUnit (USTaxSystem.filing_unit)")
+            raise TypeError("a U.S. filing unit's state must be a USFilingUnit (USTaxSystem.filing_units)")
         current = tax_unit.members[0].model.year
         if not year == unit.year == current:
             raise ValueError(
@@ -214,7 +295,7 @@ class USTaxSystem(TaxSystemDefaults):
         return tax_unit
 
     @staticmethod
-    def _additions(tax_unit: "TaxUnit", inputs: TaxInputs) -> dict[str, float]:
+    def _additions(tax_unit: "USFilingUnit", inputs: TaxInputs) -> dict[str, float]:
         """``inputs.hypothetical`` as ``get_income_taxes_due`` keywords (only those given)."""
         additions: dict[str, float] = {}
         for member, entry in inputs.hypothetical:

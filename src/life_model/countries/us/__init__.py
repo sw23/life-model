@@ -16,7 +16,8 @@ Its config model is :class:`~life_model.config.models.USConfigModel`, the packag
 Its spec fragment (:mod:`life_model.countries.us.spec`) is today's spec, in its legacy placement.
 
 Its tax system is :class:`~life_model.countries.us.tax_system.USTaxSystem`, on the U.S. calendar
-(:data:`~life_model.countries.us.calendar.US_TAX_CALENDAR`). Nothing in the engine calls it yet (Plan 37.3).
+(:data:`~life_model.countries.us.calendar.US_TAX_CALENDAR`). Its returns are figured by the U.S. filing
+unit (:mod:`life_model.countries.us.filing_unit`), reached through each payment unit's tax coordinator.
 """
 
 from ...config.models import DEFAULT_STATE_KEY, US_STATE_CODES, USConfigModel

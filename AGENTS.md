@@ -62,12 +62,28 @@ fixtures use only synthetic names (a test enforces an allowlist).
 - **Stages.** Each simulated month (`model.step()`) runs four stages over all agents:
   `pre_step` (ages advance, mortality, wages and benefits arrive, RMDs) -> `events` (scheduled
   `LifeEvents` fire, after income and before the month's bills) -> `step` (account growth, then the
-  month's bills through each tax unit) -> `post_step` (end-of-month bookkeeping). The first month of a
+  month's bills through each payment unit) -> `post_step` (end-of-month bookkeeping). The first month of a
   year starts with `on_year_start`; December ends with `on_year_end` (the year's tax settlement,
   escalators and resets). Within a stage, agents run by `STEP_PRIORITY` (ascending; e.g. the economy
   at -100 in `pre_step`), then construction order.
-- **Settlement.** `Family.step` groups members into `TaxUnit`s (`people/tax_unit.py`): single filers
-  and married couples (joint or separate). Each unit pays the month's bills, and in December the
+- **Paying and filing.** `Family.step` groups members into **payment units**
+  (`PaymentUnit.build`, `people/payment_unit.py`): a single person, or a married couple who pool their
+  money (Phase A reads that from the joint election, so spouses filing separately are two units). The
+  payment unit holds only payment code: the waterfall, bills, floors and the cash side of settlement.
+  Filing is separate: its `TaxCoordinator` (`tax_coordinator.py`) asks every registered country's
+  `TaxSystem` (`tax_system.py`, reached through the country registry) for its `connections` to each
+  member, drops systems that tax nobody, orders the rest (source-only, residence, citizenship-only;
+  a treaty's `ordering` overrides) and builds each system's **filing units**. The U.S. system
+  (`countries/us/tax_system.py`) files joint or separate, head of household and qualifying surviving
+  spouse; a `FilingUnit`'s `state` is a `USFilingUnit` (`countries/us/filing_unit.py`), which owns the
+  return. For a U.S. household the payment unit and its one U.S. filing unit hold the same people.
+  `TaxUnit` (`people/tax_unit.py`) is `PaymentUnit` under its old name; its U.S. return methods (`agi`,
+  `get_income_taxes_due`, ...) forward to the U.S. filing unit, but new code calls the filing unit
+  or the coordinator. The waterfall asks the coordinator its tax questions (`tax_with`, the year's tax
+  with a prospective draw or sale; `marginal_cost`), and December settlement runs each system's
+  `prepare_year_end`, `realize_gains` and `settle`, which records the return and returns the tax lines
+  the payment unit pays.
+- **Settlement.** Each payment unit pays the month's bills, and in December the
   year's taxes, through one **household waterfall** (`Family(withdrawal_order=, withdrawal_floors=)`,
   default bank -> fixed income -> brokerage -> Roth basis -> pre-tax (sized for its own tax and
   penalty) -> Roth earnings -> emergency reserves) across every member; optional household-wide
@@ -76,7 +92,7 @@ fixtures use only synthetic names (a test enforces an allowlist).
   unaffected. An unpaid gap becomes debt (`shortfall_debt` events). Settlement is order-independent:
   `tests/test_construction_order.py` builds households in shuffled construction orders and requires
   identical frames.
-- **The federal return.** `TaxUnit.get_income_taxes_due` computes the return the
+- **The federal return.** `USFilingUnit.get_income_taxes_due` computes the return the
   waterfall sizes against; the return-level rules live in `tax/`: `household.py` (deduction choice
   with §63(f), the 2026 charitable floor / non-itemizer deduction / §68 limit, QBI; the Form 8814 tax;
   AMT; the year-end adjustments posted once before the waterfall: half of SE tax, taxable dependent

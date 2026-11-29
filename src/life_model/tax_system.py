@@ -8,19 +8,24 @@
 Each country pack supplies one :class:`TaxSystem` (``Country.tax_system``). A tax system says who it
 taxes and how (:meth:`TaxSystem.connections`), groups the people it taxes into filing
 units (:class:`FilingUnit`), computes each unit's return as a :class:`TaxResult` in its own currency, and owns its
-:class:`TaxCalendar`. The payment unit's tax coordinator (Plan 37.3) runs every system that taxes a
-member and passes the foreign tax each one levied to the next as :attr:`TaxInputs.foreign_tax`.
+:class:`TaxCalendar`. The payment unit's tax coordinator (:class:`~life_model.tax_coordinator.TaxCoordinator`)
+runs every system that taxes a member and passes the foreign tax each one levied to the next as
+:attr:`TaxInputs.foreign_tax`.
 
 The records here are country-neutral: a country's own detail goes in :attr:`TaxResult.detail` (the U.S.
 ``TaxReturn``) and :attr:`FilingUnit.state`. Amounts are in the system's currency unless a field says
 otherwise. Months are 1-12; a ``(year, month)`` pair is a calendar month.
 
-Nothing in the engine calls these yet: Plan 37.2 adds the U.S. system and 37.3 the coordinator.
+Besides the return itself, a system answers the payment unit's settlement questions (Plan 37.3):
+:meth:`TaxSystem.preview` (the waterfall's sizing question, without the return's detail),
+:meth:`TaxSystem.prepare_year_end` and :meth:`TaxSystem.realize_gains` (the year-end ledger steps), and
+:meth:`TaxSystem.settle`, which records the year's return and hands the payment unit a
+:class:`YearEndSettlement` to pay.
 """
 
 import calendar as _calendar
 import datetime
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from itertools import pairwise
@@ -48,6 +53,7 @@ __all__ = [
     "TaxResult",
     "TaxSystem",
     "TaxSystemDefaults",
+    "YearEndSettlement",
 ]
 
 #: A calendar month, ``(year, month)``.
@@ -224,6 +230,27 @@ class TaxResult:
     def __post_init__(self) -> None:
         object.__setattr__(self, "by_member", _frozen_mapping(self.by_member))
         object.__setattr__(self, "foreign_tax_paid_out", _frozen_mapping(self.foreign_tax_paid_out))
+
+
+@dataclass
+class YearEndSettlement:
+    """One filing unit's year-end settlement in one system, for its payment unit to pay (Plan 37.3).
+
+    * ``lines``: the payment unit's bill lines (:class:`~life_model.people.payment_unit.BillLine`), in posting
+      order. For a unit that pays a December lump they are the year's taxes, paid from the banks; for one that
+      paid during the year they are what is still owed (or refunded) on the return, accrued to the head's tax
+      balance.
+    * ``total``: the year's tax in ``currency`` (what the December lines add up to).
+    * ``finish``: called once the lines are paid (the system's per-member statistics), or None.
+    * ``result``: the neutral :class:`TaxResult` when the system figures one (the next system's foreign-tax
+      input), else None.
+    """
+
+    currency: str
+    total: float
+    lines: list = field(default_factory=list)
+    finish: Callable[[], None] | None = None
+    result: TaxResult | None = None
 
 
 # --------------------------------------------------------------------------------------------------
@@ -420,6 +447,28 @@ class TaxSystem(Protocol):
         """Compute ``unit``'s return for ``year``."""
         ...
 
+    def preview(self, unit: FilingUnit, year: int, inputs: TaxInputs) -> float:
+        """``compute(unit, year, inputs).total`` without the return's detail: the waterfall's sizing question,
+        asked many times a settlement, so a system makes it cheap. It records nothing."""
+        ...
+
+    def prepare_year_end(self, unit: FilingUnit, year: int) -> None:
+        """Post ``unit``'s settlement-time adjustments, once, before anything is sized against the year's tax."""
+        ...
+
+    def realize_gains(self, unit: FilingUnit, year: int) -> None:
+        """Net ``unit``'s realized gains and losses for ``year`` (once, after the waterfall's sale step)."""
+        ...
+
+    def settle(self, unit: FilingUnit, year: int, inputs: TaxInputs, *, paid_as_you_go: bool) -> YearEndSettlement:
+        """Figure and record ``unit``'s return for ``year`` at its year-end and return what its payment unit
+        pays. ``paid_as_you_go`` says the unit paid during the year (withholding or instalments)."""
+        ...
+
+    def expected_unpaid(self, unit: FilingUnit, year: int) -> float:
+        """The tax ``unit``'s income so far this year owes beyond what has been withheld or paid toward it."""
+        ...
+
     def treatment(self, kind: str, person: Any, year: int) -> Any:
         """How this system taxes an account of ``kind`` held by ``person`` (Plan 38)."""
         ...
@@ -454,8 +503,27 @@ class TaxSystem(Protocol):
 
 
 class TaxSystemDefaults:
-    """The protocol's optional methods, for a tax system class to inherit: moving is a no-op and there are
-    no benefits."""
+    """The protocol's optional methods, for a tax system class to inherit: moving is a no-op, there are no
+    benefits, a preview is ``compute``'s total, there are no year-end ledger steps and nothing is held back
+    for unpaid tax. :meth:`settle` has no default: settling in a system's own month and currency arrives with
+    per-system tax balances (Plan 37.4) and the stub systems (Plan 37.6)."""
+
+    def preview(self, unit: FilingUnit, year: int, inputs: TaxInputs) -> float:
+        return self.compute(unit, year, inputs).total  # type: ignore[attr-defined]
+
+    def prepare_year_end(self, unit: FilingUnit, year: int) -> None:
+        return None
+
+    def realize_gains(self, unit: FilingUnit, year: int) -> None:
+        return None
+
+    def settle(self, unit: FilingUnit, year: int, inputs: TaxInputs, *, paid_as_you_go: bool) -> YearEndSettlement:
+        raise NotImplementedError(
+            f"{type(self).__name__} cannot settle a year yet: per-system settlement arrives in Plans 37.4 and 37.6"
+        )
+
+    def expected_unpaid(self, unit: FilingUnit, year: int) -> float:
+        return 0.0
 
     def on_emigrate(self, person: Any, month: YearMonth) -> None:
         return None

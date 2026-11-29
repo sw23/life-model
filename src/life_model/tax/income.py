@@ -168,11 +168,21 @@ class IncomeLedger:
         # Dependent care benefits (a dependent-care FSA, W-2 box 10) left out of wages this year; the
         # tax unit adds back any part over the Form 2441 exclusion at settlement.
         self.dependent_care_benefits = 0.0
+        #: Bumped by every change to the ledger's contents (an entry, a penalty, an AMT adjustment, a clear; not
+        #: the taxable share of Social Security a tax computation records), so a cached tax answer can tell
+        #: the ledger moved (``TaxCoordinator.marginal_cost``). Code that edits ``entries`` directly calls
+        #: :meth:`touch`.
+        self.version = 0
+
+    def touch(self) -> None:
+        """Record that ``entries`` changed outside :meth:`append` (bumps :attr:`version`)."""
+        self.version += 1
 
     def add_amt_adjustment(self, amount: float, *, source: str = "iso") -> None:
         """Record an AMT adjustment (positive increases alternative minimum taxable income)."""
         if amount:
             self.amt_adjustments[source] = self.amt_adjustments.get(source, 0.0) + amount
+            self.version += 1
 
     @property
     def penalties(self) -> float:
@@ -232,6 +242,7 @@ class IncomeLedger:
         if entry.currency is not None and entry.currency != US_TAX_CURRENCY:
             self._foreign = True
         self.entries.append(entry)
+        self.version += 1
 
     def usd_entries(self) -> "list[IncomeEntry]":
         """The entries with their amounts in the U.S. return's currency (:func:`entry_in_usd`): the entries
@@ -295,6 +306,7 @@ class IncomeLedger:
         """Record an additional federal tax (10% early withdrawal, 20% HSA non-medical) by source."""
         if amount > 0:
             self.penalties_by_source[source] = self.penalties_by_source.get(source, 0.0) + amount
+            self.version += 1
 
     def absorb(self, other: "IncomeLedger") -> None:
         """Move every entry and penalty of ``other`` onto this ledger (``other`` is left empty)."""
@@ -302,6 +314,7 @@ class IncomeLedger:
         self._foreign = self._foreign or other._foreign
         for source, amount in other.penalties_by_source.items():
             self.penalties_by_source[source] = self.penalties_by_source.get(source, 0.0) + amount
+        self.version += 1
         other.clear()
 
     def clear(self) -> None:
@@ -311,6 +324,7 @@ class IncomeLedger:
         self.penalties_by_source = {}
         self.amt_adjustments = {}
         self.dependent_care_benefits = 0.0
+        self.version += 1
 
     @property
     def ordinary_taxable(self) -> float:

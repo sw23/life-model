@@ -3,10 +3,10 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""Return-level pieces of a tax unit's federal computation.
+"""Return-level pieces of a U.S. return's federal computation.
 
-:class:`~life_model.people.tax_unit.TaxUnit` owns the settlement; the return-level rules it applies
-live here so they stay with the rest of the tax code:
+:class:`~life_model.countries.us.filing_unit.USFilingUnit` figures the return (``unit`` below); the
+return-level rules it applies live here so they stay with the rest of the tax code:
 
 * :func:`plan_deductions`: standard (with §63(f)) vs itemized (after the charitable floor and the §68
   2/37 limit), the non-itemizer charitable deduction, the senior deduction and the QBI deduction;
