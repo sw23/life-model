@@ -1338,14 +1338,37 @@ class StochasticEconomyConfig(StrictModel):
         return value
 
 
-class EconomyConfig(StrictModel):
-    """Economy-wide rates that drive account returns, wage growth, and inflation.
+def _normalize_period_keys(series: dict, what: str, owner: str | None = None) -> dict:
+    """``series`` with year keys as ints and month keys as ``"YYYY-MM"`` (zero-padded); anything else is an
+    error naming ``what`` (and the ``owner`` series)."""
+    out: dict = {}
+    for key, value in series.items():
+        text = str(key)
+        if text.isdigit():
+            out[int(text)] = value
+            continue
+        parts = text.split("-")
+        if len(parts) == 2 and all(p.isdigit() for p in parts) and 1 <= int(parts[1]) <= 12:
+            out[f"{int(parts[0]):04d}-{int(parts[1]):02d}"] = value
+            continue
+        where = f" for {owner!r}" if owner is not None else ""
+        raise ValueError(f"{what} key {key!r}{where} must be a year or 'YYYY-MM'")
+    return out
 
-    A single :class:`~life_model.economy.EconomyModel` per simulation reads this section
-    and answers per-year rate queries. In ``fixed`` mode every year returns these constants;
-    in ``path`` mode the ``paths`` table overrides individual years; in ``stochastic`` mode
-    rates are drawn from ``stochastic``. All rates are percentages. The defaults are long-run
-    assumptions (in ``fixed`` mode every account grows at them unless it sets its own rate).
+
+def _is_currency_code(code: object) -> bool:
+    """True for a string of three uppercase ASCII letters (the shape of an ISO 4217 code)."""
+    return isinstance(code, str) and len(code) == 3 and code.isascii() and code.isalpha() and code.isupper()
+
+
+class CurrencyEconomyConfig(StrictModel):
+    """One currency's economic series: inflation (its CPI), wage growth, and the returns on equities, bonds,
+    cash and homes, with the mode that resolves them.
+
+    The top level of ``economy`` is the reporting currency's block; ``economy.currencies`` holds one of
+    these per other currency the model uses. In ``fixed`` mode every year returns these constants; in
+    ``path`` mode the ``paths`` table overrides individual years or months; in ``stochastic`` mode rates
+    are drawn from ``stochastic``. All rates are percentages.
     """
 
     mode: Literal["fixed", "path", "stochastic"] = "fixed"
@@ -1365,21 +1388,105 @@ class EconomyConfig(StrictModel):
     @classmethod
     def _path_keys(cls, value: dict[str, dict]) -> dict[str, dict]:
         """Year keys become ints and month keys ``"YYYY-MM"`` (zero-padded); anything else is an error."""
-        normalized: dict[str, dict] = {}
-        for name, series in value.items():
-            out: dict = {}
-            for key, rate in series.items():
-                text = str(key)
-                if text.isdigit():
-                    out[int(text)] = rate
-                    continue
-                parts = text.split("-")
-                if len(parts) == 2 and all(p.isdigit() for p in parts) and 1 <= int(parts[1]) <= 12:
-                    out[f"{int(parts[0]):04d}-{int(parts[1]):02d}"] = rate
-                    continue
-                raise ValueError(f"economy path key {key!r} for {name!r} must be a year or 'YYYY-MM'")
-            normalized[name] = out
+        return {name: _normalize_period_keys(series, "economy path", name) for name, series in value.items()}
+
+
+class FxPairConfig(StrictModel):
+    """One exchange-rate series, ``BASE/QUOTE``: units of the quote currency per unit of the base
+    (``USD/CAD: {rate: 1.37}`` means one U.S. dollar buys 1.37 Canadian dollars).
+
+    * ``fixed``: every month is ``rate``.
+    * ``path``: ``paths`` sets the level of listed years (``{2027: 1.40}``) or months (``{"2027-03": 1.41}``);
+      unlisted months fall back to the year's entry, then ``rate``.
+    * ``realized``: the packaged FX history (``config/data/realized_fx.yaml``), month then annual average,
+      falling back to ``rate`` where the history ends.
+    * ``stochastic``: a monthly log random walk from ``rate`` at the model's first month. Each month's log
+      change is the inflation difference of the two currencies that month (relative purchasing power, so
+      the real exchange rate has no drift) plus ``volatility / sqrt(12)`` times a standard normal shock
+      correlated with each currency's equity shock by ``equity_correlation`` (by currency code; only
+      currencies whose economy is stochastic contribute).
+
+    The inverse pair (``CAD/USD``) is derived as ``1 / rate``; list each pair once.
+    """
+
+    mode: Literal["fixed", "path", "realized", "stochastic"] = "fixed"
+    rate: float = Field(gt=0)
+    paths: dict[int | str, float] = Field(default_factory=dict)
+    # Annual volatility of the log exchange rate, percent (stochastic mode).
+    volatility: float = Field(default=0.0, ge=0)
+    equity_correlation: dict[str, float] = Field(default_factory=dict)
+
+    @field_validator("paths")
+    @classmethod
+    def _path_keys(cls, value: dict) -> dict:
+        normalized = _normalize_period_keys(value, "fx path")
+        for key, level in normalized.items():
+            if not level > 0:
+                raise ValueError(f"fx path level for {key!r} must be positive, got {level}")
         return normalized
+
+    @field_validator("equity_correlation")
+    @classmethod
+    def _correlations(cls, value: dict[str, float]) -> dict[str, float]:
+        for code, rho in value.items():
+            if not _is_currency_code(code):
+                raise ValueError(f"equity_correlation key {code!r} must be a currency code such as 'USD'")
+            if not -1 <= rho <= 1:
+                raise ValueError(f"equity_correlation of {code} must be in [-1, 1], got {rho}")
+        if sum(rho * rho for rho in value.values()) > 1:
+            raise ValueError("the squared equity correlations of an FX pair must sum to at most 1")
+        return value
+
+
+class FxConfig(StrictModel):
+    """Exchange rates between the model's currencies (:class:`~life_model.fx.FxService`, ``model.fx``).
+
+    A one-currency model needs none: ``rate(c, c)`` is exactly 1 and creates no series.
+    """
+
+    # The spread a currency conversion costs, percent of the converted amount (posted as an FX cost).
+    cost_pct: float = Field(default=0.0, ge=0, lt=100)
+    # "BASE/QUOTE" -> the series, e.g. {"USD/CAD": {"mode": "fixed", "rate": 1.37}}.
+    pairs: dict[str, FxPairConfig] = Field(default_factory=dict)
+
+    @field_validator("pairs")
+    @classmethod
+    def _pair_keys(cls, value: dict[str, FxPairConfig]) -> dict[str, FxPairConfig]:
+        for key in value:
+            parts = key.split("/") if isinstance(key, str) else []
+            if len(parts) != 2 or not all(_is_currency_code(p) for p in parts):
+                raise ValueError(f"fx pair {key!r} must be 'BASE/QUOTE' currency codes, such as 'USD/CAD'")
+            if parts[0] == parts[1]:
+                raise ValueError(f"fx pair {key!r} converts a currency to itself (that rate is always 1)")
+            if f"{parts[1]}/{parts[0]}" in value:
+                raise ValueError(f"fx pairs {key!r} and its inverse are both listed; list one (the other is 1/rate)")
+        return value
+
+
+class EconomyConfig(CurrencyEconomyConfig):
+    """Economy-wide rates that drive account returns, wage growth, and inflation.
+
+    A single :class:`~life_model.economy.EconomyModel` per simulation reads this section
+    and answers per-year rate queries. In ``fixed`` mode every year returns these constants;
+    in ``path`` mode the ``paths`` table overrides individual years; in ``stochastic`` mode
+    rates are drawn from ``stochastic``. All rates are percentages. The defaults are long-run
+    assumptions (in ``fixed`` mode every account grows at them unless it sets its own rate).
+
+    The top-level series are the reporting currency's. ``currencies`` adds the series of other
+    currencies (``{"CAD": {...}}``, each a :class:`CurrencyEconomyConfig`), and ``fx`` the exchange rates
+    between them.
+    """
+
+    currencies: dict[str, CurrencyEconomyConfig] = Field(default_factory=dict)
+    fx: FxConfig = Field(default_factory=FxConfig)
+
+    @field_validator("currencies")
+    @classmethod
+    def _currency_keys(cls, value: dict[str, CurrencyEconomyConfig]) -> dict[str, CurrencyEconomyConfig]:
+        for code in value:
+            if not _is_currency_code(code):
+                raise ValueError(f"economy.currencies key {code!r} must be a currency code such as 'CAD'")
+        return value
 
 
 class MedicalCostBandConfig(StrictModel):

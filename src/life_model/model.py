@@ -4,6 +4,8 @@
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
 import functools
+import hashlib
+import random
 from collections.abc import Callable
 from datetime import datetime
 from enum import Enum
@@ -22,6 +24,7 @@ from .registry import ModelRegistries
 
 if TYPE_CHECKING:
     from .config.config_set import ConfigSet
+    from .fx import FxService
     from .results import RunResult
 
 
@@ -662,6 +665,8 @@ class LifeModel(mesa.Model):
         super().__init__(rng=seed)
         #: The seed this model was built with (None when unseeded; see ``RunResult.seed``).
         self.initial_seed = seed
+        # Child generators by series name (see ``rng_for``), created on first use.
+        self._child_rngs: dict[str, random.Random] = {}
         if start is not None:
             start_year_from, start_month_from = parse_year_month(start)
             if start_year is not None and start_year != start_year_from:
@@ -1063,21 +1068,39 @@ class LifeModel(mesa.Model):
         return self.config.tax_year(year, inflation_factor=self._tax_projection_factor(year))
 
     def _tax_projection_factor(self, year: int) -> float:
-        """Cumulative realized inflation from the last published tax year to ``year`` (1.0 if the
-        year is published, earlier, or the config freezes unpublished years)."""
+        """Cumulative realized U.S. (USD) inflation from the last published tax year to ``year`` (1.0 if
+        the year is published, earlier, or the config freezes unpublished years)."""
         published_years = self.config.model.tax_years
         last_published = max(published_years) if published_years else year
         if year <= last_published or self.config.model.tax_years_projection == "frozen":
             return 1.0
-        return self._inflation_since(last_published, year)
+        return self._inflation_since(last_published, year, get_country("US").currency.code)
 
     def _inflation_since(self, start: int, year: int, currency: str | None = None) -> float:
-        """Cumulative realized inflation from ``start`` to ``year``. ``currency`` names the price level;
-        the economy has one CPI until per-currency series arrive (Plan 36.7), so every currency reads it."""
+        """Cumulative realized inflation from ``start`` to ``year`` in ``currency``'s CPI (the reporting
+        currency's when None)."""
         factor = 1.0
         for y in range(start, year):
-            factor *= 1 + self.economy.inflation(y) / 100
+            factor *= 1 + self.economy.inflation(y, currency=currency) / 100
         return factor
+
+    def rng_for(self, name: str) -> random.Random:
+        """The child random generator of the stochastic series ``name`` (``"fx:USD/CAD"``).
+
+        Each series draws from its own generator, seeded from the model seed and the name, so adding a
+        series never changes the draws of the main stream (``self.random``) or of another series. The
+        generator is created on first use and kept, so a series the model never uses draws nothing.
+        """
+        rng = self._child_rngs.get(name)
+        if rng is None:
+            digest = hashlib.sha256(f"{int(self._seed)}:{name}".encode()).digest()
+            rng = self._child_rngs[name] = random.Random(int.from_bytes(digest[:8], "big"))
+        return rng
+
+    @property
+    def fx(self) -> "FxService":
+        """The exchange-rate service (:class:`~life_model.fx.FxService`), owned by the economy."""
+        return self.economy.fx
 
     @property
     def config_set(self) -> "ConfigSet":

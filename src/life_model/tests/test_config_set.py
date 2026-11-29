@@ -192,15 +192,32 @@ class TestCountryConfigs(StubCountryCase):
         self.assertEqual(model.year_config_for("ZZ", 2026).max_pension, 10400)
         self.assertEqual(model.year_config_for("ZZ", 2024).max_pension, 10000)  # before the table: earliest
 
+    @staticmethod
+    def _with_zzd_economy(**block) -> LifeModel:
+        """A model whose economy has ZZD series (``block`` patches them), so ZZ can index its table."""
+        cfg = FinancialConfig()
+        cfg.apply_scenario("zzd", {"economy": {"currencies": {"ZZD": block}}})
+        return LifeModel(start_year=2026, end_year=2035, config=cfg)
+
     def test_unpublished_years_are_indexed_by_the_countrys_inflation_and_rounding(self):
-        model = LifeModel(start_year=2026, end_year=2035)
+        model = self._with_zzd_economy()
         factor = 1.0
         for year in range(2027, 2031):
-            factor *= 1 + model.economy.inflation(year) / 100
+            factor *= 1 + model.economy.inflation(year, currency="ZZD") / 100
         projected = model.year_config_for("ZZ", 2031)
         self.assertEqual(projected.max_pension, round(10800 * factor / 10) * 10)
         self.assertEqual(projected.max_pension % 10, 0)
         self.assertIs(model.year_config_for("ZZ", 2031), projected)  # cached
+
+    def test_the_projection_uses_the_countrys_own_cpi(self):
+        model = self._with_zzd_economy(inflation=1.0)  # the reporting (USD) CPI stays 3%
+        self.assertEqual(model.year_config_for("ZZ", 2031).max_pension, round(10800 * 1.01**4 / 10) * 10)
+
+    def test_a_projection_needs_the_currencys_economy(self):
+        model = LifeModel(start_year=2026, end_year=2035)
+        self.assertEqual(model.year_config_for("ZZ", 2027).max_pension, 10800)  # published: no CPI needed
+        with self.assertRaisesRegex(ValueError, "economy.currencies.ZZD"):
+            model.year_config_for("ZZ", 2031)
 
     def test_a_frozen_projection(self):
         cfg = FinancialConfig()
@@ -209,7 +226,7 @@ class TestCountryConfigs(StubCountryCase):
         self.assertEqual(model.year_config_for("ZZ", 2034).max_pension, 10800)
 
     def test_us_year_config_is_unchanged_by_other_countries(self):
-        model = LifeModel(start_year=2026, end_year=2035)
+        model = self._with_zzd_economy()
         before = model.config_for_year(2033)
         model.year_config_for("ZZ", 2033)
         self.assertIs(model.year_config_for("US", 2033), before)
@@ -313,6 +330,7 @@ class TestNeutralModuleAudit(unittest.TestCase):
         "debt/heloc.py",
         "debt/terms.py",
         "economy.py",
+        "fx.py",
         "invariants.py::conservation",
         "invariants.py::monthly_conservation",
         "invariants.py::continuity",

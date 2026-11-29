@@ -164,11 +164,11 @@ class RunResult:
         self.seed = seed
         #: The household spec the model was built from (a :class:`~life_model.spec.schema.HouseholdSpec`), when known.
         self.spec = spec
-        #: Cumulative inflation factor per simulated year (start year = 1.0).
+        #: Cumulative inflation factor of the reporting currency per simulated year (start year = 1.0).
         self.deflators: dict[int, float] = dict(deflators or {})
         #: Titles of the money columns of the model and agent frames.
         self.money_columns: tuple[str, ...] = tuple(money_columns)
-        #: True when money is in start-year dollars (see :meth:`real_dollars`).
+        #: True when money is in start-year money (see :meth:`real_terms`).
         self.real = real
 
     @classmethod
@@ -180,7 +180,10 @@ class RunResult:
             tax_returns=model.tax_returns,
             seed=model.initial_seed if model.initial_seed is not None else getattr(model, "_seed", None),
             spec=spec,
-            deflators={year: model.economy.cumulative_inflation(year) for year in model.simulated_years},
+            deflators={
+                year: model.economy.cumulative_inflation(year, currency=model.reporting_currency)
+                for year in model.simulated_years
+            },
             money_columns=[s.title for s in (*model.STATS, *model.EXTRA_STATS) if isinstance(s, MoneyStat)],
         )
         result._model = model
@@ -371,13 +374,13 @@ class RunResult:
         )
 
     # ------------------------------------------------------------------
-    # Real dollars
+    # Real terms
     # ------------------------------------------------------------------
 
-    def real_dollars(self) -> "RunResult":
-        """A copy with every money amount deflated by the economy's cumulative inflation to
-        start-year dollars: money columns of both frames, ledger and event amounts, tax returns and
-        balance sheets. Rates, years and identifiers are unchanged. Idempotent."""
+    def real_terms(self) -> "RunResult":
+        """A copy with every money amount deflated by the reporting currency's cumulative inflation
+        (:attr:`deflators`) to start-year money: money columns of both frames, ledger and event amounts,
+        tax returns and balance sheets. Rates, years and identifiers are unchanged. Idempotent."""
         if self.real:
             return self
         deflator = self.deflators
@@ -412,6 +415,10 @@ class RunResult:
             money_columns=self.money_columns,
             real=True,
         )
+
+    def real_dollars(self) -> "RunResult":
+        """:meth:`real_terms` under its U.S. name (an alias, kept without a deprecation warning)."""
+        return self.real_terms()
 
     def _deflate_balance_sheets(self) -> pd.DataFrame:
         frame = self.balance_sheets.copy()

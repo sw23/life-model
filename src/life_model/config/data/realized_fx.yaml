@@ -1,0 +1,19 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+# Realized exchange rates, read by the economy's FX series in `realized` mode (life_model.fx.realized_fx).
+# Append a month when it is published; never overwrite history. Each table is one pair, "BASE/QUOTE", in
+# units of the quote currency per unit of the base; the inverse pair is derived. Stamp each table with
+# its source, for example:
+#
+# "USD/CAD":
+#   # vintage: <year>, source: <the central bank's series>
+#   monthly:            # monthly average rates
+#     "2025-01": 1.4389
+#   annual_average:     # the published annual average (used for a year without monthly rates)
+#     2025: 1.3978
+#
+# No history is packaged yet: Plan 39 adds the Bank of Canada USD/CAD series.
+{}

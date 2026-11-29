@@ -117,8 +117,8 @@ fixtures use only synthetic names (a test enforces an allowlist).
   changes keyword-only with defaults, since the dashboard and RL code call them directly.
 - **Outputs.** `model.run()` returns a `RunResult` (`results.py`): model and agent frames,
   `tax_returns` (`TaxReturn` per unit and year), the cash-flow `ledger` (every money movement),
-  typed `events`, balance sheets, `real_dollars()`, `explain(year)`, `conservation()`, and
-  `to_json/to_csv/to_parquet/load`. `MonteCarlo` (`montecarlo.py`) runs seeded trials.
+  typed `events`, balance sheets, `real_terms()` (alias `real_dollars()`), `explain(year)`,
+  `conservation()`, and `to_json/to_csv/to_parquet/load`. `MonteCarlo` (`montecarlo.py`) runs seeded trials.
 - **Registries and stats.** Ownership links live in per-type registries (`registry.py`) keyed by
   person `unique_id`, exposed as `Person` properties. Stats are `stat_*` attributes each agent class
   declares in `STATS_OWNED`; model reporters sum only over owners (a suite-wide fixture rejects
@@ -133,7 +133,11 @@ fixtures use only synthetic names (a test enforces an allowlist).
   countries' configs are read through `model.country_config(cc)` and `model.year_config_for(cc, year)`
   (`config/config_set.py`), and a scenario's `countries:` block patches them. Module helpers take an optional `config=` that falls back to
   `default_financial_config()` (there is no process-global config). Scenarios are YAML overlays in `config/data/scenarios/`
-  (`list_scenarios()`; `stochastic` turns on random economy draws).
+  (`list_scenarios()`; `stochastic` turns on random economy draws). The top-level `economy` series are
+  the reporting currency's; `economy.currencies` adds other currencies (every economy accessor takes
+  `currency=`) and `economy.fx.pairs` the exchange rates (`model.fx`, `fx.py`). Only the reporting
+  currency's series draw from `model.random`; every other stochastic series draws from its own
+  `model.rng_for(name)`, so adding one never changes a U.S. run's draws.
 - **RL environment** (`deepqlearning/envs/financial/`). `FinancialLifeEnv(config=
   {"action_space": "flat" | "factored", "decision_interval": "year" | "quarter" | "month"})`: the
   flat `Discrete(52)` one-off moves stay the default; the factored `MultiDiscrete` space is ten

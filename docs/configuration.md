@@ -481,9 +481,87 @@ economy.
 Query rates directly with `model.economy.equity_return(year)`,
 `model.economy.inflation(year)`, etc. Report balances in start-year dollars with
 `model.get_yearly_stat_df(..., real_dollars=True)`, which deflates every money
-column by the economy's cumulative inflation, or with `model.run().real_dollars()`,
-which deflates everything a run produced (model and agent frames, ledger, events
-and tax returns). See [the outputs glossary](outputs.md) for every output.
+column by the economy's cumulative inflation, or with `model.run().real_terms()`
+(also spelled `real_dollars()`), which deflates everything a run produced (model
+and agent frames, ledger, events and tax returns) by the reporting currency's
+CPI. See [the outputs glossary](outputs.md) for every output.
+
+### Series per currency
+
+The top-level series above are the **reporting currency's** (`USD` unless the
+model sets `reporting_currency`). Another currency gets its own block under
+`economy.currencies`, keyed by its ISO 4217 code. A block holds the same keys
+as the top level (`mode`, the six rates, `paths` and `stochastic`), with the
+same defaults:
+
+```yaml
+economy:
+  currencies:
+    CAD:
+      mode: fixed
+      inflation: 2.0
+      equity_return: 6.5
+```
+
+Every accessor takes a keyword-only `currency=` that defaults to the reporting
+currency: `model.economy.inflation(2030, currency="CAD")`, `rate(name, year,
+currency=)`, `monthly_rate`, `monthly_rates` and
+`cumulative_inflation(year, month, currency=)`. Asking for a currency other than
+the reporting one that has no block is an error
+(`MissingCurrencyEconomyError`), and so is a block for the reporting currency
+itself. A country's year table past its last published year is indexed by its
+own currency's CPI.
+
+A currency's `stochastic` mode draws from its own random generator, seeded from
+the model seed and the series name (`model.rng_for("economy:CAD")`). Only the
+reporting currency draws from the model's main stream, so adding a currency, or
+an FX pair, never changes the draws of a U.S.-only run. A block nothing reads
+creates no generator and draws nothing.
+
+### Exchange rates
+
+`model.fx` (an `FxService`, owned by the economy) converts between currencies:
+
+- `model.fx.rate(base, quote, year, month)`: units of `quote` per unit of
+  `base` during that month (the current month by default);
+- `model.fx.convert(amount, base, quote, when=(year, month))` (or
+  `when="YYYY-MM"`; the current month by default);
+- `model.fx.annual_average(base, quote, year)`: the mean of the year's twelve
+  monthly rates, in that direction.
+
+A currency's rate to itself is exactly `1.0` and needs no configuration. Every
+other pair is a series under `economy.fx.pairs`, listed once as `BASE/QUOTE`;
+the inverse is derived (`CAD/USD` is `1 / USD/CAD`):
+
+```yaml
+economy:
+  fx:
+    cost_pct: 0.0          # the spread a conversion costs, percent of the amount
+    pairs:
+      USD/CAD:
+        mode: stochastic   # fixed | path | realized | stochastic
+        rate: 1.37         # CAD per USD at the model's first month
+        volatility: 8.0    # annual volatility of the log rate, percent
+        equity_correlation: {USD: -0.3}
+        paths: {}          # PATH mode: {2027: 1.40, "2027-03": 1.41}
+```
+
+- **`fixed`**: every month is `rate`.
+- **`path`**: `paths` sets the level of a listed year or month; an unlisted
+  month falls back to its year's entry, then `rate`.
+- **`realized`**: the packaged history in `config/data/realized_fx.yaml` (a
+  month's rate, else the year's annual average, else `rate`). No history is
+  packaged yet, so this mode is an error until one is added.
+- **`stochastic`**: a monthly log random walk from `rate`. Each month's log
+  change is the two currencies' inflation difference that month (relative
+  purchasing power, so the real exchange rate has no drift), plus
+  `volatility / sqrt(12)` times a standard normal shock. The shock is correlated
+  with each listed currency's equity shock by `equity_correlation` (only
+  currencies whose own economy is stochastic contribute; the squares must sum to
+  at most 1). The walk draws from `model.rng_for("fx:USD/CAD")`.
+
+`cost_pct` is read by the currency-conversion helper (Plan 36.6); it defaults to
+`0.0`.
 
 ## Monte Carlo studies
 

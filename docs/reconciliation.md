@@ -177,8 +177,8 @@ households for 50 years under `strict`.
 with statement balances in `actuals`, feeding the realized economy as a `path`: the S&P 500 total
 return as the equity return of each year, the CPI-U annual-average change as the escalator from each
 year to the next, and the SSA average wage index change as the next year's raise
-(`config/data/realized_economy.yaml`, each series stamped with its source). It scores every December
-31 statement balance against the simulated one:
+(the `USD` block of `config/data/realized_economy.yaml`, which has one block per currency, each series
+stamped with its source). It scores every December 31 statement balance against the simulated one:
 
 ```python
 from life_model.backtest import backtest
