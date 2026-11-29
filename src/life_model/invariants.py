@@ -54,7 +54,7 @@ from dataclasses import asdict, dataclass, field
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
-from .checks import CONSERVATION_TOLERANCE
+from .checks import CONSERVATION_TOLERANCE, entry_value
 from .ledger import FlowKind
 
 if TYPE_CHECKING:
@@ -455,11 +455,14 @@ def _inflows_after_last_draw(ctx: YearContext, month: int | None, banks: "set[st
     if last is None:
         return 0.0
     inflows = 0.0
+    model = ctx.model
     for entry in entries[last + 1 :]:
+        # In the reporting currency (a bank in another currency counts at the entry's month's rate).
         if entry.to_account in banks and entry.from_account not in banks and entry.amount > 0:
-            inflows += entry.amount
+            inflows += entry_value(model, entry) if model.multi_currency else entry.amount
         elif entry.from_account in banks and entry.to_account not in banks and entry.amount < 0:
-            inflows -= entry.amount  # a negative payment out of the bank: a tax refund
+            # a negative payment out of the bank: a tax refund
+            inflows -= entry_value(model, entry) if model.multi_currency else entry.amount
     return inflows
 
 
@@ -489,7 +492,10 @@ def no_draw_above_cash_floor(ctx: YearContext) -> list[Violation]:
                 continue
             sheet = ctx.balances.closing if month is None else ctx.month_closing(month)
             banks = _bank_labels(ctx, members, sheet)
-            cash = sum(sheet.lines[label] for label in banks) - _inflows_after_last_draw(ctx, month, set(banks))
+            # The banks in the reporting currency (each line at the sheet's rate when it holds another currency).
+            cash = sum(sheet._value(label, sheet.lines[label]) for label in banks) - _inflows_after_last_draw(
+                ctx, month, set(banks)
+            )
             if cash > floor + CASH_FLOOR_TOLERANCE:
                 names = ", ".join(tax_return.member_names)
                 when = "year" if month is None else f"month ({ctx.year}-{month:02d})"

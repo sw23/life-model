@@ -319,8 +319,25 @@ class PaymentUnit:
     @property
     def bank_account_balance(self) -> float:
         """Cash the unit's bills and taxes are paid from: every member's bank accounts except
-        emergency reserves (which the waterfall's ``reserve`` step moves into a spending account)."""
-        return sum(a.balance for a in self._unit_bank_accounts() if not getattr(a, "reserve", False))
+        emergency reserves (which the waterfall's ``reserve`` step moves into a spending account). In the payment
+        currency: a bank in another currency counts at this month's rate."""
+        model = self.members[0].model
+        if not model.multi_currency:
+            return sum(a.balance for a in self._unit_bank_accounts() if not getattr(a, "reserve", False))
+        target = self.currency
+        fx = model.fx
+        return sum(
+            fx.convert(a.balance, _currency_of(a, target), target)
+            for a in self._unit_bank_accounts()
+            if not getattr(a, "reserve", False)
+        )
+
+    def _to_unit(self, amount: float, currency: str | None) -> float:
+        """``amount`` of ``currency`` in the payment currency at this month's rate."""
+        target = self.currency
+        if currency is None or currency == target:
+            return amount
+        return self.members[0].model.fx.convert(amount, currency, target)
 
     def _unit_bank_accounts(self) -> list:
         """Every member's bank accounts, with the joint accounts members hold with a spouse (on separate
@@ -359,6 +376,7 @@ class PaymentUnit:
         cause: str | None = None,
         sink: str | None = None,
         to_account=None,
+        currency: str | None = None,
     ) -> float:
         """Pay ``amount`` now through the household waterfall. Returns the unpaid shortfall.
 
@@ -371,15 +389,21 @@ class PaymentUnit:
         What is paid is posted to the ledger as ``kind`` (keyword-only), out to ``sink`` or, for a
         purchase of a household asset, into ``to_account``. The shortfall is not posted: a caller
         that carries it as debt books it with :meth:`Person.add_debt`.
+
+        ``amount`` is in ``currency`` (default: ``to_account``'s, else the payment currency); in a multi-currency
+        model the banks in that currency pay first, then the others, converted (:meth:`pay_from_banks`).
         """
         cause = cause or sink or "bill payment"
         post = {"kind": kind, "cause": cause, "sink": sink, "to_account": to_account}
-        with self.members[0].model.ledger.caused_by(f"raise cash for {cause}"):
+        model = self.members[0].model
+        if model.multi_currency:
+            post["currency"] = currency = currency or _currency_of(to_account, self.currency)
+        with model.ledger.caused_by(f"raise cash for {cause}"):
             remaining = self.pay_from_banks(amount, **post)
             for source in self.draw_order[1:]:
                 if remaining <= 0:
                     break
-                self._raise_cash(source, remaining)
+                self._raise_cash(source, self._to_unit(remaining, currency))
                 remaining = self.pay_from_banks(remaining, **post)
         return max(0.0, remaining)
 
@@ -401,11 +425,27 @@ class PaymentUnit:
         return members_in_draw_order(self.members, source)
 
     def pay_from_banks(
-        self, amount: float, *, kind=None, sink=None, to_account=None, cause=None, paid_from=None
+        self, amount: float, *, kind=None, sink=None, to_account=None, cause=None, paid_from=None, currency=None
     ) -> float:
         """Pay ``amount`` from the unit's bank accounts in :meth:`_bank_accounts_in_draw_order`.
         Returns the shortfall. ``kind`` (with ``sink``/``to_account``, ``cause``) posts the payment
-        to the ledger. Supply ``paid_from`` to accumulate actual draws for itemized bill postings."""
+        to the ledger. Supply ``paid_from`` to accumulate actual draws for itemized bill postings.
+
+        In a multi-currency model ``amount`` is in ``currency`` (default: the payment currency): each bank in
+        another currency is converted at this month's rate net of the FX spread (it withdraws what converts into the
+        amount still due). ``paid_from`` then maps each account to ``(amount covered in currency, amount withdrawn
+        in its own)``."""
+        model = self.members[0].model
+        if model.multi_currency:
+            return self._pay_from_banks_converting(
+                amount,
+                currency or self.currency,
+                kind=kind,
+                sink=sink,
+                to_account=to_account,
+                cause=cause,
+                paid_from=paid_from,
+            )
         for account in self._bank_accounts_in_draw_order():
             if amount <= 0:
                 return 0.0
@@ -424,6 +464,102 @@ class PaymentUnit:
                     agent=account.person,
                 )
         return amount
+
+    def _pay_from_banks_converting(self, amount, currency, *, kind, sink, to_account, cause, paid_from) -> float:
+        model = self.members[0].model
+        fx = model.fx
+        spread = 1 - fx.cost_pct / 100
+        # The banks keep their draw order (lowest yield first) whatever their currency: a bank in another currency
+        # than the bill's is converted, not skipped.
+        for account in self._bank_accounts_in_draw_order():
+            if amount <= 0:
+                return 0.0
+            own = _currency_of(account, currency)
+            if own == currency:
+                taken = account.withdraw(amount)
+                covered = taken
+            else:
+                need = fx.convert(amount, currency, own) / spread
+                taken = account.withdraw(need)
+                covered = amount if taken >= need else fx.convert(taken * spread, own, currency)
+            amount -= covered
+            if paid_from is not None and taken > 0:
+                so_far = paid_from.get(account, (0.0, 0.0))
+                paid_from[account] = (so_far[0] + covered, so_far[1] + taken)
+            if kind is not None and taken > 0:
+                model.ledger.post_transfer(
+                    taken,
+                    account,
+                    to_account,
+                    kind,
+                    sink=None if to_account is not None else (sink or cause),
+                    cause=cause,
+                    agent=account.person,
+                )
+        return amount
+
+    def _payer_in(self, currency: str):
+        """The fallback account for ``currency``'s unfunded amounts: the first bank in that currency in draw order,
+        else :meth:`_payer_account`."""
+        for account in self._bank_accounts_in_draw_order():
+            if _currency_of(account, currency) == currency:
+                return account
+        return self._payer_account()
+
+    def _pay_lines_converting(self, lines: "list[BillLine]", cause: str, debt_cause: str, *, raise_cash: bool) -> None:
+        """Pay ``lines`` in a multi-currency model, currency by currency (Plan 38-D2): each currency's total from the
+        banks in draw order, a bank in another currency converted; when ``raise_cash``, each later source of the
+        waterfall raises what is still unpaid (in the payment currency). A currency whose lines net to a refund is
+        deposited in a bank in that currency (the highest-yield one; else the highest-yield bank, converted). Each
+        line is posted from the accounts that funded it; a shortfall becomes debt on the head."""
+        model = self.members[0].model
+        ledger = model.ledger
+        totals: dict[str, float] = {}
+        for line in lines:
+            if line.from_account is None and line.source is None:
+                code = line.currency or self.currency
+                totals[code] = totals.get(code, 0.0) + line.amount
+        funding: dict[str, deque] = {}
+        payers: dict[str, object] = {}
+        shortfalls: dict[str, float] = {}
+        with ledger.caused_by(cause):
+            for code, total in totals.items():
+                if total < 0:
+                    accounts = self._bank_accounts_in_draw_order()
+                    mine = [a for a in accounts if _currency_of(a, code) == code]
+                    target = mine[-1] if mine else (accounts[-1] if accounts else None)
+                    if target is None:
+                        payers[code] = self._payer_account()
+                        self.members[0].receive_cash(-total, source="refundable tax credits", post=False)
+                        continue
+                    payers[code] = target
+                    target.balance += -_source_for(model, target, total, code)
+                    continue
+                paid_from: dict = {}
+                remaining = self.pay_from_banks(total, currency=code, paid_from=paid_from)
+                if raise_cash:
+                    for source in self.draw_order[1:]:
+                        if remaining < 0.005:
+                            break
+                        self._raise_cash(source, self._to_unit(remaining, code))
+                        remaining = self.pay_from_banks(remaining, currency=code, paid_from=paid_from)
+                funding[code] = deque(
+                    (account, covered, taken / covered if covered else 1.0)
+                    for account, (covered, taken) in paid_from.items()
+                )
+                payers[code] = self._payer_in(code)
+                shortfalls[code] = round_money(max(0.0, remaining))
+        for line in lines:
+            code = line.currency or self.currency
+            line.post_converted(ledger, payers.get(code) or self._payer_in(code), funding.get(code), code)
+        head = self.members[0]
+        for code, shortfall in shortfalls.items():
+            if shortfall > 0:
+                payer = payers[code]
+                owed = _source_for(model, payer, shortfall, code)
+                head.add_debt(
+                    ledger.source_amount_for(owed, debt_label(head), payer), to_account=payer, cause=debt_cause
+                )
 
     def _payer_account(self):
         """The fallback cash account for unfunded amounts and single-account settlements."""
@@ -476,39 +612,46 @@ class PaymentUnit:
         before = self._source_balances(source)
         raised = 0.0
         remaining_reduction = available
+        model = self.members[0].model
+        multi = model.multi_currency
         for member in self._members_for(source):
             if raised >= amount or (remaining_reduction is not None and remaining_reduction < 0.005):
                 break
             want = amount - raised
+            # A member's draws land in their own bank: in a multi-currency model, ask in its currency.
+            landing = _currency_of(member.cash_destination, self.currency) if multi else None
+            if landing is not None and landing != self.currency:
+                want = model.fx.convert(want, self.currency, landing)
+            got = 0.0
             if source == "taxable":
-                raised += member.withdraw_from_brokerage_accounts(want)
+                got = member.withdraw_from_brokerage_accounts(want)
             elif source == "tax_deferred":
-                raised += member.withdraw_from_pretax_accounts(want)
+                got = member.withdraw_from_pretax_accounts(want)
             elif source == "tax_free_basis":
                 # The Roth IRA's basis is its own class only while its earnings are not qualified (its treatment).
                 if "tax_free_basis" in self._kind_classes(member, _roth_ira_kind()):
-                    raised += member.withdraw_tax_free_from_roth_iras(want)
+                    got = member.withdraw_tax_free_from_roth_iras(want)
             elif source == "tax_free_earnings":
                 got = member.withdraw_from_roth_401ks(want)
                 if want - got > 0 and "tax_free_earnings" in self._kind_classes(member, _roth_ira_kind()):
                     got += member.withdraw_tax_free_from_roth_iras(want - got)
-                raised += got
             elif source == "fixed_income":
                 member_before = self._source_balance(member, source)
-                raised += member.redeem_fixed_income(want, reserve=False, max_reduction=remaining_reduction)
+                got = member.redeem_fixed_income(want, reserve=False, max_reduction=remaining_reduction)
                 if remaining_reduction is not None:
                     remaining_reduction = max(
                         0.0, remaining_reduction - (member_before - self._source_balance(member, source))
                     )
             elif source == "reserve":
                 member_before = self._source_balance(member, source)
-                raised += member.draw_reserves(want, max_reduction=remaining_reduction)
+                got = member.draw_reserves(want, max_reduction=remaining_reduction)
                 if remaining_reduction is not None:
                     remaining_reduction = max(
                         0.0, remaining_reduction - (member_before - self._source_balance(member, source))
                     )
             else:  # pragma: no cover - validated in __init__
                 raise ValueError(f"Unknown withdrawal source {source!r}")
+            raised += got if landing is None else self._to_unit(got, landing)
         self._log_draws(source, before)
         return raised
 
@@ -739,7 +882,14 @@ class PaymentUnit:
             carried = due + interest
             total += carried
             lines.append(
-                BillLine(carried, FlowKind.DEBT_SERVICE, member, "repay unpaid bills", to_account=debt_label(member))
+                BillLine(
+                    carried,
+                    FlowKind.DEBT_SERVICE,
+                    member,
+                    "repay unpaid bills",
+                    to_account=debt_label(member),
+                    currency=member.currency,
+                )
             )
             lines.append(
                 BillLine(
@@ -759,6 +909,7 @@ class PaymentUnit:
         lines: list[BillLine] = []
         total = 0.0
         for member in self.living_members:
+            currency = _currency_of(member.spending, member.currency)
             month = member.spending.take_month_lines()
             amount = sum(month.values())
             spending_by_member[member.unique_id] = spending_by_member.get(member.unique_id, 0.0) + amount
@@ -776,6 +927,7 @@ class PaymentUnit:
                             f"charged to {card.name}",
                             from_account=card,
                             sink="living expenses",
+                            currency=currency,
                         )
                     )
             share = 1 - charged / amount if amount > 0 else 1.0
@@ -783,7 +935,7 @@ class PaymentUnit:
             for category, line_amount in month.items():
                 kind = FlowKind.PREMIUM if category.endswith("premium") else FlowKind.SPENDING
                 sink = "living expenses" if category == "base" else category.replace("_", " ")
-                lines.append(BillLine(line_amount * share, kind, member, sink, sink=sink))
+                lines.append(BillLine(line_amount * share, kind, member, sink, sink=sink, currency=currency))
         return lines, total
 
     def _housing_and_debt_lines(
@@ -804,7 +956,16 @@ class PaymentUnit:
             for apartment in member.apartments:
                 housing += apartment.monthly_rent
                 rent = f"rent: {apartment.name}"
-                lines.append(BillLine(apartment.monthly_rent, FlowKind.HOUSING, member, rent, sink=rent))
+                lines.append(
+                    BillLine(
+                        apartment.monthly_rent,
+                        FlowKind.HOUSING,
+                        member,
+                        rent,
+                        sink=rent,
+                        currency=_currency_of(apartment, member.currency),
+                    )
+                )
             debt_paid = 0.0
             for debt, paid, debt_interest, before, after in member.debt_service.service_month_detail():
                 debt_paid += paid
@@ -837,7 +998,12 @@ class PaymentUnit:
         bill_lines = tax_lines + debt_lines + spending_lines + housing_lines
         bills = tax_payments + carried + spending + housing
         when = f"{model.year}-{model.month:02d}"
-        if bills > 0:
+        if bills > 0 and model.multi_currency:
+            self._draw_hsa_for_medical(
+                sum(self._to_unit(line.amount, line.currency) for line in bill_lines if line.from_account is None)
+            )
+            self._pay_lines_converting(bill_lines, f"pay {when} bills", f"unpaid {when} bills", raise_cash=True)
+        elif bills > 0:
             self._draw_hsa_for_medical(bills)
             paid_from = {}
             with model.ledger.caused_by(f"pay {when} bills"):
@@ -919,14 +1085,16 @@ class PaymentUnit:
                 owed = tax_balance(member, label)
                 if owed > 0:
                     paid = self._in_payment_currency(owed, system.currency)
+                    line_amount, currency = self._tax_line_amount(owed, paid, system)
                     lines.append(
                         BillLine(
-                            paid,
+                            line_amount,
                             FlowKind.TAX,
                             member,
                             f"{year - 1} balance due",
                             to_account=label,
                             on_post=_clear_balance(member, label, owed),
+                            currency=currency,
                         )
                     )
                     total += paid
@@ -946,6 +1114,11 @@ class PaymentUnit:
         year, month = model.year, model.month
         head = self.members[0]
         due_label, refund_label = system.balance_labels(head)
+        currency = self._tax_line_currency(system)
+
+        def line_amount(amount: float) -> float:
+            return amount if currency is not None else self._in_payment_currency(amount, system.currency)
+
         total = 0.0
         for unit in self.coordinator.filing_units(system.country):
             for instalment in system.instalments(unit, year, month):
@@ -957,37 +1130,50 @@ class PaymentUnit:
                     if owed_part > 0:
                         lines.append(
                             BillLine(
-                                self._in_payment_currency(owed_part, system.currency),
+                                line_amount(owed_part),
                                 FlowKind.TAX,
                                 payer,
                                 cause,
                                 to_account=due_label,
                                 on_post=_clear_balance(head, due_label, owed_part),
+                                currency=currency,
                             )
                         )
                     if amount - owed_part > 0:
                         lines.append(
                             BillLine(
-                                self._in_payment_currency(amount - owed_part, system.currency),
+                                line_amount(amount - owed_part),
                                 FlowKind.TAX,
                                 payer,
                                 cause,
                                 to_account=refund_label,
                                 on_post=_add_balance(head, refund_label, amount - owed_part),
+                                currency=currency,
                             )
                         )
                 else:
                     lines.append(
                         BillLine(
-                            self._in_payment_currency(amount, system.currency),
+                            line_amount(amount),
                             FlowKind.TAX,
                             payer,
                             cause,
                             sink=instalment.sink or f"{system.country}: income tax instalment",
+                            currency=currency,
                         )
                     )
                 total += self._in_payment_currency(amount, system.currency)
         return total
+
+    def _tax_line_amount(self, amount: float, paid: float, system) -> "tuple[float, str | None]":
+        """A tax line's amount and currency: in a multi-currency model the system's own (Plan 38-D2), else ``paid``
+        (``amount`` in the payment currency)."""
+        if self.members[0].model.multi_currency:
+            return amount, system.currency
+        return paid, None
+
+    def _tax_line_currency(self, system) -> "str | None":
+        return system.currency if self.members[0].model.multi_currency else None
 
     def _in_payment_currency(self, amount: float, currency: str) -> float:
         if currency == self.currency:
@@ -1036,6 +1222,15 @@ class PaymentUnit:
         # The year's returns, from exactly the taxes about to be paid and the ledger they came from.
         settlements = coordinator.settle(paid_as_you_go=False)
         bill_lines = [line for settlement in settlements for line in settlement.lines]
+        if model.multi_currency:
+            # Each system's lines are in its currency; pay them currency by currency (Plan 38-D2).
+            for settlement in settlements:
+                for line in settlement.lines:
+                    if line.currency is None:
+                        line.currency = settlement.currency
+            self._pay_lines_converting(bill_lines, f"pay {year} taxes", f"unpaid {year} taxes", raise_cash=False)
+            _finish(settlements)
+            return
 
         # Pay everything from the combined banks exactly once; a shortfall becomes new debt (every
         # source has already been drawn into the banks as far as it could be). Refundable credits
@@ -1114,9 +1309,10 @@ class PaymentUnit:
         mortgage_paid = payment.pop("mortgage", 0.0)
         interest = payment.pop("mortgage_interest", 0.0)
         before = payment.pop("mortgage_principal_before", None)
+        currency = _currency_of(home, member.currency)
         for name, amount in payment.items():
             sink = f"{name.replace('_', ' ')}: {home.name}"
-            lines.append(BillLine(amount, FlowKind.HOUSING, member, sink, sink=sink))
+            lines.append(BillLine(amount, FlowKind.HOUSING, member, sink, sink=sink, currency=currency))
         if home.mortgage is not None and before is not None:
             lines.extend(
                 _loan_lines(
@@ -1273,12 +1469,37 @@ class BillLine:
     ``source`` is an inflow (a loan reduced by someone else).
     """
 
-    __slots__ = ("amount", "cause", "from_account", "kind", "member", "on_post", "sink", "source", "to_account")
+    __slots__ = (
+        "amount",
+        "cause",
+        "currency",
+        "from_account",
+        "kind",
+        "member",
+        "on_post",
+        "sink",
+        "source",
+        "to_account",
+    )
 
     def __init__(
-        self, amount, kind, member, cause, *, sink=None, to_account=None, from_account=None, source=None, on_post=None
+        self,
+        amount,
+        kind,
+        member,
+        cause,
+        *,
+        sink=None,
+        to_account=None,
+        from_account=None,
+        source=None,
+        on_post=None,
+        currency=None,
     ):
         self.amount = amount
+        #: The bill's currency (Plan 38-D2): the spending's, the home's, the loan's, the tax system's; None is the
+        #: payment unit's.
+        self.currency = currency
         self.kind = kind
         self.member = member
         self.cause = cause
@@ -1321,6 +1542,42 @@ class BillLine:
             # above, so this is a real amount: a shortfall, or a line arriving after funding ran out.
             self._post_cash(ledger, payer, remaining)
 
+    def post_converted(self, ledger, payer, funding, currency: str) -> None:
+        """:meth:`post` in a multi-currency model: ``funding`` holds ``(account, covered in currency, withdrawn per
+        unit covered)``, and an account in another currency than the line's posts what it withdrew for it (so a
+        transfer's destination receives the line's amount after conversion)."""
+        if self.on_post is not None:
+            self.on_post()
+        if self.source is not None:
+            ledger.post(
+                self.amount,
+                self.kind,
+                to_account=self.to_account,
+                source=self.source,
+                cause=self.cause,
+                agent=self.member,
+            )
+            return
+        model = ledger.model
+        if self.from_account is not None:
+            self._post_cash(ledger, self.from_account, self.amount)
+            return
+        if funding is None or self.amount <= 0:
+            self._post_cash(ledger, payer, _source_for(model, payer, self.amount, currency))
+            return
+        remaining = self.amount
+        while remaining > 0 and funding:
+            account, available, ratio = funding[0]
+            paid = remaining if remaining - available < 0.005 else available
+            self._post_cash(ledger, account, paid if ratio == 1.0 else paid * ratio)
+            remaining -= paid
+            if available - paid < 0.005:
+                funding.popleft()
+            else:
+                funding[0] = (account, available - paid, ratio)
+        if remaining > 0:
+            self._post_cash(ledger, payer, _source_for(model, payer, remaining, currency))
+
     def _post_cash(self, ledger, account, amount: float) -> None:
         ledger.post_transfer(
             amount, account, self.to_account, self.kind, sink=self.sink, cause=self.cause, agent=self.member
@@ -1340,9 +1597,10 @@ def _loan_lines(
     name = name or getattr(loan, "name", None) or getattr(loan, "school_name", None) or type(loan).__name__
     principal_paid = paid - interest
     interest_sink = getattr(loan, "interest_sink", f"interest: {name}")
+    currency = getattr(loan, "currency", None)
     lines = [
-        BillLine(interest, kind, member, f"interest: {name}", sink=interest_sink),
-        BillLine(principal_paid, kind, member, f"principal: {name}", to_account=loan),
+        BillLine(interest, kind, member, f"interest: {name}", sink=interest_sink, currency=currency),
+        BillLine(principal_paid, kind, member, f"principal: {name}", to_account=loan, currency=currency),
     ]
     unexplained = after - (before - principal_paid)
     if unexplained > 0.005:
@@ -1354,6 +1612,7 @@ def _loan_lines(
                 f"interest capitalized: {name}",
                 from_account=loan,
                 sink=f"interest capitalized: {name}",
+                currency=currency,
             )
         )
     elif unexplained < -0.005:
@@ -1365,9 +1624,24 @@ def _loan_lines(
                 f"loan relief: {name}",
                 to_account=loan,
                 source="lender / loan program relief",
+                currency=currency,
             )
         )
     return lines
+
+
+def _currency_of(account, default: str) -> str:
+    """An account agent's currency (``default`` for a label or an agent without one)."""
+    return getattr(account, "currency", None) or default
+
+
+def _source_for(model, account, amount: float, currency: str) -> float:
+    """The amount of ``account``'s currency that converts (net of the FX spread) into ``amount`` of ``currency``."""
+    own = _currency_of(account, currency)
+    if own == currency:
+        return amount
+    fx = model.fx
+    return fx.convert(amount, currency, own) / (1 - fx.cost_pct / 100)
 
 
 def _roth_ira_kind():

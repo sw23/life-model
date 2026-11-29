@@ -327,7 +327,9 @@ class Pension(Benefit):
         else:
             taxable = max(0.0, amount - self.remaining_basis)
             self.person.income.add(IncomeType.PENSION, taxable, source="pension", origin=self)
-            self.person.receive_cash(amount, source=f"{self.company} pension", kind=FlowKind.BENEFIT, cause=cause)
+            self.person.receive_cash(
+                amount, source=f"{self.company} pension", kind=FlowKind.BENEFIT, cause=cause, currency=self.currency
+            )
             # The 10% additional tax applies before 59.5 unless separated from service in or after the year
             # the participant turns 55 (IRC §72(t)(2)(A)(v)); the engine assumes that exception applies.
         self.remaining_basis = 0.0
@@ -356,7 +358,9 @@ class Pension(Benefit):
             self.remaining_basis -= excluded
             self.stat_pension_income = snap_money(self.stat_pension_income + benefit)
             self.person.income.add(IncomeType.PENSION, benefit - excluded, source="pension", origin=self)
-            self.person.receive_cash(benefit, source=f"{self.company} pension", kind=FlowKind.BENEFIT)
+            self.person.receive_cash(
+                benefit, source=f"{self.company} pension", kind=FlowKind.BENEFIT, currency=self.currency
+            )
 
     def on_year_end(self):
         # Service for a year worked at the sponsor (after the year's payroll, before the salary

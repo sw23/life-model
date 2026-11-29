@@ -230,7 +230,9 @@ class BrokerageAccount(Investment):
                     dividend, FlowKind.DIVIDEND, to_account=self, source="dividends (reinvested)", agent=self.person
                 )
             else:
-                self.person.receive_cash(dividend, source=f"{self.company} dividends", kind=FlowKind.DIVIDEND)
+                self.person.receive_cash(
+                    dividend, source=f"{self.company} dividends", kind=FlowKind.DIVIDEND, currency=self.currency
+                )
 
         growth = appreciation + (dividend if self.reinvest_dividends else 0.0)
         self.stat_growth_history.append(growth)

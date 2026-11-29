@@ -167,6 +167,20 @@ person back in the United States alone draws it as before. (No pack gives a U.S.
 and drawing a reclassified U.S. account in its new step, are Plan 40's. The waterfall gates the Roth IRA's two
 tax-free steps on its classes today.)
 
+**Currencies.** Each bill line has a currency: living spending is in the spending's currency, housing in the
+home's (rent in the apartment's), a loan payment in the loan's, carried debt in the person's, and each tax system's
+balance, instalments and year-end lines in that system's currency. In a model with more than one currency the payment
+unit pays its lines currency by currency. The banks are drawn in their usual order (lowest yield first); a bank in
+another currency than the bill's pays what converts into the amount still due at this month's rate, net of the FX
+spread (`ledger.source_amount_for`), and the line is posted from it in its own currency (a transfer's destination,
+such as a tax balance or a loan, receives the line's amount after conversion). The waterfall's later steps raise the
+remaining gap, in the payment currency, into each member's bank; within a step a member's accounts in the bank's
+currency are drawn first, the others through `post_transfer`, and the bank is credited with what arrives. Income
+lands converted too (`Person.receive_cash(..., currency=)`, `ledger.post_inflow`). The unit's cash
+(`bank_account_balance`), the cash-floor invariant and the tax hold-back of optional payments (every system's balance
+due, not only the U.S. one) are in the payment or reporting currency. A one-currency model takes none of these
+branches, so its floats are unchanged.
+
 The U.S. 401(k) has a treatment per bucket (`countries/us/treatment.py`): the pre-tax and after-tax buckets are
 `tax_deferred`, the Roth bucket `tax_free_earnings`. Within a class, members are taken in name order, except that
 `tax_deferred` takes first the members whose withdrawal carries no penalty (by the treatment's `penalty`).

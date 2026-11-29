@@ -84,4 +84,4 @@ class PublicPensionClaim(LifeModelAgent):
             return
         pension = self.pension
         person.income.add_social_security(benefit, currency=pension.currency, source_country=pension.country)
-        person.receive_cash(benefit, source=pension.name, kind=FlowKind.BENEFIT)
+        person.receive_cash(benefit, source=pension.name, kind=FlowKind.BENEFIT, currency=pension.currency)

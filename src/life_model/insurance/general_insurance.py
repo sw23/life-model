@@ -264,7 +264,11 @@ class Insurance(LifeModelAgent):
         if self.benefits_taxable:
             self.person.income.add(IncomeType.ORDINARY, benefit, source="disability_benefits", origin=self)
         self.person.receive_cash(
-            benefit, source=f"{self.company} (disability insurance)", kind=FlowKind.BENEFIT, cause="disability benefit"
+            benefit,
+            source=f"{self.company} (disability insurance)",
+            kind=FlowKind.BENEFIT,
+            cause="disability benefit",
+            currency=self.currency,
         )
         self.stat_disability_benefits = snap_money(self.stat_disability_benefits + benefit)
 
@@ -369,6 +373,7 @@ class Insurance(LifeModelAgent):
                 source=f"{self.company} ({self.insurance_type.value} insurance)",
                 kind=FlowKind.BENEFIT,
                 cause=f"{self.insurance_type.value} claim payout",
+                currency=self.currency,
             )
             self.stat_deductibles_paid += claim.deductible
             self.stat_claims_paid_out += claim.payout_amount

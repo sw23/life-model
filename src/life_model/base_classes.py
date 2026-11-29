@@ -806,10 +806,21 @@ class TaxAdvantagedAccount(KindedAccount, Investment, ABC):
         """Contribute up to the remaining annual limit. Returns the amount actually contributed.
 
         The money comes from ``from_account`` (a household account label or agent, already debited
-        by the caller) when given; otherwise it is posted as new money from ``source``.
+        by the caller) when given; otherwise it is posted as new money from ``source``. ``amount`` and the return
+        are in ``from_account``'s currency: from an account in another currency, the room is converted and the
+        account is credited with what ``post_transfer`` delivers.
         """
         if amount <= 0:
             return 0.0
+        ledger = self.model.ledger
+        if ledger.converts(from_account, self):
+            actual = min(amount, ledger.source_amount_for(self.remaining_contribution_room(), from_account, self))
+            if actual > 0:
+                arrived = ledger.post_transfer(actual, from_account, self, FlowKind.CONTRIBUTION, agent=self.person)
+                self.balance += arrived
+                self.contributions_ytd += arrived
+                self.contribution_basis += arrived
+            return actual
         actual = min(amount, self.remaining_contribution_room())
         if actual > 0:
             self.balance += actual

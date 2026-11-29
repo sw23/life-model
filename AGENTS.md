@@ -297,7 +297,12 @@ notes go in the git-ignored `CLAUDE.local.md`.
 - Money holders carry a fixed `jurisdiction` and `currency` (`life_model/situs.py`, from the owner's residence at
   construction). A movement between two household accounts is posted with `ledger.post_transfer(amount,
   from_account, to_account, kind, ...)`, which posts the FX legs across currencies and returns what reaches the
-  destination (deposit that); a direct `ledger.post` naming both accounts fails an audit test. A one-currency model
-  writes no `currency` field or FX kind (the output-shape rule).
+  destination (deposit that: every converting site does, Plan 38.2); a direct `ledger.post` naming both accounts
+  fails an audit test. Outside money in a currency other than the bank's goes through `receive_cash(...,
+  currency=)` / `ledger.post_inflow`; `ledger.source_amount_for` is the gross-up for "what must leave to deliver
+  X". Bill lines carry a `currency` (spending's, home's, loan's, tax system's), and in a multi-currency model the
+  payment unit pays them currency by currency, converting a bank in another currency. A one-currency model writes
+  no `currency` field or FX kind (the output-shape rule), and every multi-currency branch is behind
+  `model.multi_currency`, so U.S. floats do not move.
 - `ProcessPoolExecutor` Monte Carlo needs a picklable top-level factory; it silently falls back to
   sequential runs otherwise.

@@ -1151,6 +1151,7 @@ class Person(LifeModelAgent):
         to_account=None,
         cause: str | None = None,
         include_reserve: bool = True,
+        currency: str | None = None,
     ) -> float:
         """Deducts money from bank accounts.
 
@@ -1161,10 +1162,14 @@ class Person(LifeModelAgent):
         Args:
             amount (float): Amount to deduct.
             include_reserve (bool): Whether emergency reserves can cover any remainder.
+            currency (str, optional): The amount's currency in a multi-currency model (default: ``to_account``'s,
+                else this person's). A bank in another currency is drawn for what converts into the amount still due.
 
         Returns:
             float: Amount that could not be deducted.
         """
+        if self.model.multi_currency:
+            return self._deduct_converting(amount, kind, sink, to_account, cause, include_reserve, currency)
         remaining = amount
         # Emergency-reserve accounts last; joint accounts titled to the spouse after this person's own.
         for account in sorted(self.usable_bank_accounts, key=lambda a: bool(getattr(a, "reserve", False))):
@@ -1176,6 +1181,37 @@ class Person(LifeModelAgent):
             remaining -= taken
             if kind is not None and taken > 0:
                 self.model.ledger.post_transfer(
+                    taken,
+                    account,
+                    to_account,
+                    kind,
+                    sink=None if to_account is not None else (sink or cause),
+                    cause=cause,
+                    agent=self,
+                )
+        return remaining
+
+    def _deduct_converting(self, amount, kind, sink, to_account, cause, include_reserve, currency) -> float:
+        ledger = self.model.ledger
+        fx = self.model.fx
+        spread = 1 - fx.cost_pct / 100
+        currency = currency or ledger.currency_of(to_account) or self.currency
+        remaining = amount
+        for account in sorted(self.usable_bank_accounts, key=lambda a: bool(getattr(a, "reserve", False))):
+            if remaining <= 0:
+                break
+            if not include_reserve and getattr(account, "reserve", False):
+                break
+            own = getattr(account, "currency", None) or currency
+            if own == currency:
+                taken = account.withdraw(remaining)
+                remaining -= taken
+            else:
+                need = fx.convert(remaining, currency, own) / spread
+                taken = account.withdraw(need)
+                remaining -= remaining if taken >= need else fx.convert(taken * spread, own, currency)
+            if kind is not None and taken > 0:
+                ledger.post_transfer(
                     taken,
                     account,
                     to_account,
@@ -1273,10 +1309,17 @@ class Person(LifeModelAgent):
         """Take up to ``amount`` from ``draws`` (``(account, withdraw_callable)`` pairs, in order) into
         this person's bank, posting one transfer per account. When ``max_reduction`` is supplied, stop
         once total balance removed across the drawn accounts reaches it (including any early-redemption
-        penalty). Returns the cash raised."""
+        penalty). Returns the cash raised.
+
+        In a multi-currency model ``amount`` is in the bank's currency: accounts in that currency are drawn first, each
+        other account is asked for what converts into the amount still wanted, and the bank receives what
+        ``post_transfer`` delivers (Plan 38-D2)."""
         destination = self.cash_destination
+        ledger = self.model.ledger
         # The caller's reason (e.g. "fund 2031 bills and taxes") wins over the generic one.
-        cause = self.model.ledger.current_cause or cause
+        cause = ledger.current_cause or cause
+        if self.model.multi_currency:
+            return self._draw_to_bank_converting(draws, amount, kind, cause, destination, max_reduction)
         remaining = amount
         remaining_reduction = max_reduction
         for account, withdraw in draws:
@@ -1290,6 +1333,28 @@ class Person(LifeModelAgent):
                 remaining_reduction = max(0.0, remaining_reduction - (before - account.balance))
             if taken > 0:
                 self.model.ledger.post_transfer(taken, account, destination, kind, cause=cause, agent=self)
+        drawn = amount - remaining
+        self.receive_cash(drawn, post=False)
+        return drawn
+
+    def _draw_to_bank_converting(self, draws, amount, kind, cause, destination, max_reduction) -> float:
+        ledger = self.model.ledger
+        home = ledger.currency_of(destination)
+        draws = sorted(draws, key=lambda pair: (ledger.currency_of(pair[0]) or home) != home)
+        remaining = amount
+        remaining_reduction = max_reduction
+        for account, withdraw in draws:
+            if remaining <= 0 or (remaining_reduction is not None and remaining_reduction < 0.005):
+                break
+            request = ledger.source_amount_for(remaining, account, destination)
+            if remaining_reduction is not None:
+                request = min(request, remaining_reduction)
+            before = account.balance if remaining_reduction is not None else 0.0
+            taken = withdraw(request)
+            if remaining_reduction is not None:
+                remaining_reduction = max(0.0, remaining_reduction - (before - account.balance))
+            if taken > 0:
+                remaining -= ledger.post_transfer(taken, account, destination, kind, cause=cause, agent=self)
         drawn = amount - remaining
         self.receive_cash(drawn, post=False)
         return drawn
@@ -1686,6 +1751,7 @@ class Person(LifeModelAgent):
         from_account=None,
         cause: str | None = None,
         post: bool = True,
+        currency: str | None = None,
     ):
         """Receive cash into the person's primary bank account.
 
@@ -1696,6 +1762,10 @@ class Person(LifeModelAgent):
         when the money came from another household account, else an inflow from ``source`` of
         ``kind`` (default ``other``). ``post=False`` is for callers that posted it themselves.
 
+        ``amount`` is in ``currency`` (an inflow; None: the destination's) or ``from_account``'s currency (a transfer).
+        When the bank is in another currency the receipt is converted (``post_transfer`` / ``post_inflow``) and what
+        arrives is deposited; ``post=False`` callers deposit an amount already in the bank's currency.
+
         Args:
             amount (float): Amount of cash received.
             source (str, optional): Description of where the cash came from (the inflow's
@@ -1704,15 +1774,15 @@ class Person(LifeModelAgent):
         if amount <= 0:
             return
         if post:
-            self.model.ledger.post_transfer(
-                amount,
-                from_account,
-                self.cash_destination,
-                kind or (FlowKind.TRANSFER if from_account is not None else FlowKind.OTHER),
-                source=source,
-                cause=cause,
-                agent=self,
-            )
+            kind = kind or (FlowKind.TRANSFER if from_account is not None else FlowKind.OTHER)
+            if from_account is None and currency is not None and self.model.multi_currency:
+                amount = self.model.ledger.post_inflow(
+                    amount, currency, self.cash_destination, kind, source=source, cause=cause, agent=self
+                )
+            else:
+                amount = self.model.ledger.post_transfer(
+                    amount, from_account, self.cash_destination, kind, source=source, cause=cause, agent=self
+                )
         primary = self.primary_bank_account
         if primary is not None:
             primary.balance += amount

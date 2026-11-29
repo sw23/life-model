@@ -125,6 +125,18 @@ class Plan529(KindedAccount, Investment):
             self.total_contributions,
         )
         actual_contribution = min(amount, available)
+        ledger = self.model.ledger
+        if ledger.converts(from_account, self):
+            # From another currency: ``amount`` is in the source's; the plan is credited with what arrives.
+            actual_contribution = min(amount, ledger.source_amount_for(available, from_account, self))
+            if actual_contribution > 0:
+                arrived = ledger.post_transfer(
+                    actual_contribution, from_account, self, FlowKind.CONTRIBUTION, agent=self.person
+                )
+                self.balance += arrived
+                self.total_contributions += arrived
+                self.contributions_this_year += arrived
+            return actual_contribution
 
         if actual_contribution > 0:
             self.balance += actual_contribution

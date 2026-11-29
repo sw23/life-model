@@ -82,8 +82,8 @@ class CashReserve(FinancialAccount):
         super().__init__(owner, amount if bank is None else 0, jurisdiction=jurisdiction, currency=currency)
         if bank is not None:
             funded = bank.withdraw(amount)
-            super().deposit(funded)
-            model.ledger.post_transfer(funded, bank, self, FlowKind.TRANSFER, cause=f"Fund {name}")
+            # What reaches the reserve, in its currency (the amount itself unless the currencies differ).
+            super().deposit(model.ledger.post_transfer(funded, bank, self, FlowKind.TRANSFER, cause=f"Fund {name}"))
         if release_on.year <= model.end_year:
             release = LifeEvent(
                 release_on.year,

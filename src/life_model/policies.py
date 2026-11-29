@@ -476,12 +476,14 @@ def convert_to_roth(
         if target is None:
             target = person.roth_iras[0] if person.roth_iras else RothIRA(person)
         converted = 0.0
+        received = 0.0
         for ira in sources:
             if converted >= gross:
                 break
             taken = ira.withdraw(gross - converted)
             if taken > 0:
-                model.ledger.post_transfer(taken, ira, target, FlowKind.TRANSFER, cause=cause, agent=person)
+                # What reaches the Roth, in its currency (the amount itself unless the currencies differ).
+                received += model.ledger.post_transfer(taken, ira, target, FlowKind.TRANSFER, cause=cause, agent=person)
             converted += taken
         nontaxable = converted * (1 - taxable_fraction)
         if nontaxable > 0:
@@ -493,7 +495,7 @@ def convert_to_roth(
             person.income.add(
                 IncomeType.PRETAX_DISTRIBUTION, taxable, source="roth_conversion", currency=person.currency
             )
-        target.receive_conversion(converted, taxable)
+        target.receive_conversion(received, taxable)
     person.roth_conversions_ytd = getattr(person, "roth_conversions_ytd", 0.0) + converted
     model.event_log.add(Event(f"{person.name} converted {model.format_money(converted)} to Roth"))
     return converted
@@ -641,8 +643,16 @@ def available_cash_after_tax(person: "Person") -> float:
     far (:meth:`TaxUnit.expected_unpaid_tax`)."""
     from .people.tax_unit import TaxUnit
 
-    cash = person.usable_bank_balance
     unit = TaxUnit.for_member(person)
+    if person.model.multi_currency:
+        # In the payment currency, like the unit's bank balance and its holdback.
+        cash = sum(
+            unit._to_unit(a.balance, getattr(a, "currency", None))
+            for a in person.usable_bank_accounts
+            if not getattr(a, "reserve", False)
+        )
+    else:
+        cash = person.usable_bank_balance
     reserve = unit_tax_holdback(unit)
     if reserve > 0:
         bank = unit.bank_account_balance
@@ -652,9 +662,16 @@ def available_cash_after_tax(person: "Person") -> float:
 
 
 def unit_tax_holdback(unit: "TaxUnit") -> float:
-    """Tax the unit still owes from its bank cash: last year's balance due until April plus this year's
-    tax accrued so far and not yet withheld or paid (:meth:`TaxUnit.expected_unpaid_tax`)."""
-    owed = sum(getattr(m, "taxes_owed", 0.0) for m in unit.living_members)
+    """Tax the unit still owes from its bank cash: last year's balance due on every system's return until it is
+    paid (the U.S. return's ``taxes_owed``, plus each other system's ``TaxDue:<id>:<cc>`` balance in
+    ``Person.tax_balances``, converted to the payment currency) plus this year's tax accrued so far and not yet
+    withheld or paid (:meth:`TaxUnit.expected_unpaid_tax`)."""
+    members = unit.living_members
+    owed = sum(getattr(m, "taxes_owed", 0.0) for m in members)
+    for member in members:
+        for label, amount in getattr(member, "tax_balances", {}).items():
+            if label.startswith("TaxDue:") and amount > 0:
+                owed += unit._to_unit(amount, member.model.ledger.currency_of(label))
     return owed + unit.expected_unpaid_tax()
 
 

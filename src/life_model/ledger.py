@@ -444,6 +444,98 @@ class CashFlowLedger:
         post(converted, kind, from_account=in_clearing, to_account=to_account, cause=cause, agent=agent, currency=quote)
         return converted
 
+    def converts(self, from_account: Any, to_account: Any) -> bool:
+        """Whether :meth:`post_transfer` between the two accounts converts (a multi-currency model, both accounts
+        known, in different currencies)."""
+        if not self.model.multi_currency or from_account is None or to_account is None:
+            return False
+        reporting = self.model.reporting_currency
+        return (self.currency_of(from_account) or reporting) != (self.currency_of(to_account) or reporting)
+
+    def source_amount_for(self, amount: float, from_account: Any, to_account: Any) -> float:
+        """The amount of ``from_account``'s currency that :meth:`post_transfer` turns into ``amount`` of
+        ``to_account``'s (grossed up for ``economy.fx.cost_pct``); ``amount`` itself when nothing converts."""
+        if not self.converts(from_account, to_account):
+            return amount
+        reporting = self.model.reporting_currency
+        base = self.currency_of(from_account) or reporting
+        quote = self.currency_of(to_account) or reporting
+        fx = self.model.fx
+        return fx.convert(amount, quote, base) / (1 - fx.cost_pct / 100)
+
+    def received_for(self, amount: float, from_account: Any, to_account: Any) -> float:
+        """What :meth:`post_transfer` of ``amount`` from ``from_account`` delivers to ``to_account``, in its
+        currency, without posting (``amount`` itself when nothing converts)."""
+        if not self.converts(from_account, to_account):
+            return amount
+        reporting = self.model.reporting_currency
+        base = self.currency_of(from_account) or reporting
+        quote = self.currency_of(to_account) or reporting
+        fx = self.model.fx
+        return fx.convert(amount - amount * fx.cost_pct / 100, base, quote)
+
+    def post_inflow(
+        self,
+        amount: float,
+        currency: str | None,
+        to_account: Any,
+        kind: "FlowKind | str",
+        *,
+        source: str | None = None,
+        cause: str | None = None,
+        agent: Any = None,
+    ) -> float:
+        """Post ``amount`` of outside money in ``currency`` (income, a benefit) arriving in ``to_account``; return
+        what arrives, in the account's currency: the caller deposits that.
+
+        In the account's own currency (or a one-currency model, or with ``currency`` None) it is the one inflow
+        :meth:`post` always posted. In another currency the inflow lands in the ``FX:<currency>`` clearing account
+        and is converted into the account through the legs of :meth:`post_transfer`."""
+        quote = self.currency_of(to_account) or self.model.reporting_currency
+        if currency is None or not self.model.multi_currency or currency == quote:
+            self.post(amount, kind, to_account=to_account, source=source, cause=cause, agent=agent)
+            return amount
+        if amount == 0:
+            return 0.0
+        fx = self.model.fx
+        cost = amount * fx.cost_pct / 100
+        converted = fx.convert(amount - cost, currency, quote)
+        out_clearing, in_clearing = fx_label(currency), fx_label(quote)
+        self.name_label(out_clearing, f"{currency} conversion")
+        self.name_label(in_clearing, f"{quote} conversion")
+        market = f"fx {currency}/{quote}"
+        post = self.post
+        post(amount, kind, to_account=out_clearing, source=source, cause=cause, agent=agent, currency=currency)
+        post(
+            amount - cost,
+            FlowKind.FX_CONVERSION,
+            from_account=out_clearing,
+            sink=market,
+            cause=cause,
+            agent=agent,
+            currency=currency,
+        )
+        post(
+            converted,
+            FlowKind.FX_CONVERSION,
+            to_account=in_clearing,
+            source=market,
+            cause=cause,
+            agent=agent,
+            currency=quote,
+        )
+        post(
+            cost,
+            FlowKind.FX_COST,
+            from_account=out_clearing,
+            sink="fx spread",
+            cause=cause,
+            agent=agent,
+            currency=currency,
+        )
+        post(converted, kind, from_account=in_clearing, to_account=to_account, cause=cause, agent=agent, currency=quote)
+        return converted
+
     def post_revaluation(self, marks: "dict[str, tuple[str, float, int, int, int | None]]") -> None:
         """Post the month's :attr:`FlowKind.FX_REVALUATION` entries: for each foreign-currency balance-sheet line
         marked at the previous month end (``label -> (currency, value, year, month, owner id)``), its value times

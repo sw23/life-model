@@ -668,7 +668,11 @@ class Annuity(LifeModelAgent):
         # Deposit the payout into the person's bank account.
         if self.insurer_funded:
             self.person.receive_cash(
-                payout, source="insurer: annuity payout", kind=FlowKind.BENEFIT, cause="annuity payout"
+                payout,
+                source="insurer: annuity payout",
+                kind=FlowKind.BENEFIT,
+                cause="annuity payout",
+                currency=self.currency,
             )
         else:
             self.person.receive_cash(

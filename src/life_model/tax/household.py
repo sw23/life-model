@@ -573,8 +573,7 @@ def _return_excess_roth(member: "Person", excess: float) -> None:
         ira.contributions_ytd -= take
         ira.contribution_basis = max(0.0, ira.contribution_basis - take)
         destination = member.cash_destination
-        member.receive_cash(take, post=False)
-        member.model.ledger.post_transfer(
+        arrived = member.model.ledger.post_transfer(
             take,
             ira,
             destination,
@@ -582,6 +581,7 @@ def _return_excess_roth(member: "Person", excess: float) -> None:
             cause="excess Roth IRA contribution returned (MAGI over the limit)",
             agent=member,
         )
+        member.receive_cash(arrived, post=False)
         remaining -= take
 
 
