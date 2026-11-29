@@ -770,11 +770,11 @@ class TaxAdvantagedAccount(Investment, ABC):
             self.balance += actual
             self.contributions_ytd += actual
             self.contribution_basis += actual
-            self.model.ledger.post(
+            self.model.ledger.post_transfer(
                 actual,
+                from_account,
+                self,
                 FlowKind.CONTRIBUTION,
-                from_account=from_account,
-                to_account=self,
                 source=None if from_account is not None else source,
                 agent=self.person,
             )

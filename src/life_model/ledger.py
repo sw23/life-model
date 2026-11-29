@@ -32,6 +32,16 @@ simulation created or destroyed without saying so.
 
 **Time.** Entries carry the ``year`` and ``month`` they were posted in and the ``stage`` that posted
 them.
+
+**Currency** (Plan 36-D5/D6). Every entry has a ``currency``: its endpoints' (an entry never mixes two).
+:meth:`CashFlowLedger.post_transfer` is the one way to move money between two household accounts. Between
+accounts in different currencies it posts the ``kind`` leg out of the source into that currency's FX
+clearing pseudo-account ``FX:<code>``, an :attr:`FlowKind.FX_CONVERSION` pair (an outflow in the source
+currency and an inflow in the destination currency, so each currency conserves on its own), the spread as
+:attr:`FlowKind.FX_COST` (``economy.fx.cost_pct``) and the ``kind`` leg into the destination. Once a model holds
+a second currency, each month starts with an :attr:`FlowKind.FX_REVALUATION` entry per foreign-currency
+balance (in the reporting currency: the balance times the change in its rate), so net worth in the
+reporting currency conserves too. A one-currency model posts none of these and serializes no ``currency``.
 """
 
 from collections.abc import Iterator
@@ -76,6 +86,9 @@ class FlowKind(str, Enum):
     FORFEIT = "forfeit"  #: Value surrendered to a counterparty (unvested match, annuity reserve at death).
     OPENING_BALANCE = "opening_balance"  #: An account or asset that enters the simulation mid-run.
     OTHER = "other"  #: Unclassified external flows (e.g. ``receive_cash`` from user code).
+    FX_CONVERSION = "fx_conversion"  #: One currency's side of a conversion between two household accounts.
+    FX_COST = "fx_cost"  #: The spread a currency conversion costs.
+    FX_REVALUATION = "fx_revaluation"  #: Change in a foreign-currency balance's value in the reporting currency.
 
 
 #: One-line meaning of every :class:`FlowKind` (rendered into docs/outputs.md).
@@ -106,7 +119,16 @@ FLOW_KIND_DOCS: dict[str, str] = {
     "forfeit": "Value surrendered to a counterparty (unvested match, annuity reserve at death).",
     "opening_balance": "An account or asset that enters the simulation mid-run.",
     "other": "Unclassified external flows (e.g. ``receive_cash`` from user code).",
+    "fx_conversion": "One currency's side of a transfer between household accounts in different currencies: an "
+    "outflow in the source currency and an inflow in the destination currency (only in a model with more than "
+    "one currency).",
+    "fx_cost": "The spread a currency conversion costs (``economy.fx.cost_pct`` of the amount converted).",
+    "fx_revaluation": "The month's change, in the reporting currency, of a balance held in another currency (the "
+    "balance times the change in its exchange rate; posted only in a model with more than one currency).",
 }
+
+#: Kinds that exist only in a model with more than one currency.
+FX_KINDS = frozenset({"fx_conversion", "fx_cost", "fx_revaluation"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,6 +157,8 @@ class LedgerEntry:
     cause: str | None
     #: The person the flow belongs to (agent ``unique_id``), when there is one.
     agent_id: int | None
+    #: ISO 4217 code of ``amount``: its accounts' currency (serialized only by a model with more than one).
+    currency: str = "USD"
 
     @property
     def is_inflow(self) -> bool:
@@ -158,7 +182,7 @@ class LedgerEntry:
         return 0.0
 
 
-_ENTRY_FIELDS = tuple(field.name for field in fields(LedgerEntry))
+_ENTRY_FIELDS = tuple(field.name for field in fields(LedgerEntry) if field.name != "currency")
 
 #: Column order of :meth:`CashFlowLedger.to_frame`.
 LEDGER_COLUMNS = (
@@ -177,6 +201,18 @@ LEDGER_COLUMNS = (
     "from_name",
     "to_name",
 )
+
+#: Column order of :meth:`CashFlowLedger.to_frame` in a model with more than one currency.
+LEDGER_CURRENCY_COLUMNS = (*LEDGER_COLUMNS[:6], "currency", *LEDGER_COLUMNS[6:])
+
+
+def fx_label(currency: str) -> str:
+    """Label of the FX clearing pseudo-account of ``currency`` (its balance is always zero)."""
+    return f"FX:{currency}"
+
+
+#: Prefixes of a person's own pseudo-account labels (``<prefix>:<person id>``).
+_PERSON_LABELS = frozenset({"Cash", "Debt", "TaxDue", "TaxRefund"})
 
 
 def account_label(account: Any) -> str | None:
@@ -224,6 +260,8 @@ class CashFlowLedger:
         self.names: dict[str, str] = {}
         self._causes: list[str] = []
         self._suppress_opening = 0
+        # label -> currency of the agent seen under it (filled as labels are first posted).
+        self._label_currencies: dict[str, str] = {}
 
     # ------------------------------------------------------------------
     # Posting
@@ -233,7 +271,35 @@ class CashFlowLedger:
         label = account_label(account)
         if label is not None and label not in self.names and not isinstance(account, str):
             self.names[label] = describe_account(account)
+            currency = getattr(account, "currency", None)
+            if currency is not None:
+                self._label_currencies[label] = currency
         return label
+
+    def currency_of(self, account: Any) -> str | None:
+        """The currency of an account agent or label: the agent's, a person's own pseudo-accounts' (``Cash:``,
+        ``Debt:``, ``TaxDue:``, ``TaxRefund:``), an FX clearing account's; None when unknown."""
+        if account is None:
+            return None
+        if not isinstance(account, str):
+            return getattr(account, "currency", None)
+        found = self._label_currencies.get(account)
+        if found is not None:
+            return found
+        prefix, _, rest = account.partition(":")
+        if prefix == "FX":
+            return rest
+        from .people.person import Person
+
+        for agent in self.model.agents:
+            if account_label(agent) == account or (
+                isinstance(agent, Person) and prefix in _PERSON_LABELS and rest == str(agent.unique_id)
+            ):
+                found = getattr(agent, "currency", None)
+                break
+        if found is not None:
+            self._label_currencies[account] = found
+        return found
 
     def name_label(self, label: str, name: str) -> None:
         """Give a pseudo-account label (``Cash:``/``Debt:``) a readable name."""
@@ -250,16 +316,31 @@ class CashFlowLedger:
         sink: str | None = None,
         cause: str | None = None,
         agent: Any = None,
+        currency: str | None = None,
     ) -> LedgerEntry | None:
         """Append an entry. ``from_account``/``to_account`` take an account agent or label; leave the
         external side None and name the counterparty in ``source``/``sink``. Zero amounts are not
-        recorded. Returns the entry (or None)."""
+        recorded. Returns the entry (or None).
+
+        ``currency`` defaults to the accounts' (the source's, else the destination's, else the person's, else
+        the reporting currency). A movement between two household accounts goes through :meth:`post_transfer`.
+        """
         if amount == 0:
             return None
         from_label = self._label(from_account)
         to_label = self._label(to_account)
         if from_label is None and to_label is None:
             raise ValueError("A ledger entry needs at least one household account (from_account or to_account)")
+        model = self.model
+        if currency is None:
+            if model.multi_currency:
+                currency = (
+                    self.currency_of(from_account if from_account is not None else to_account)
+                    or getattr(agent, "currency", None)
+                    or model.reporting_currency
+                )
+            else:
+                currency = model.reporting_currency
         if cause is None and self._causes:
             cause = self._causes[-1]
         agent_id = getattr(agent, "unique_id", agent)
@@ -276,9 +357,104 @@ class CashFlowLedger:
             sink=None if to_label is not None else (sink or "external"),
             cause=cause,
             agent_id=agent_id,
+            currency=currency,
         )
         self.entries.append(entry)
         return entry
+
+    def post_transfer(
+        self,
+        amount: float,
+        from_account: Any,
+        to_account: Any,
+        kind: "FlowKind | str",
+        *,
+        source: str | None = None,
+        sink: str | None = None,
+        cause: str | None = None,
+        agent: Any = None,
+    ) -> float:
+        """Post ``amount`` (in the source account's currency) moved from ``from_account`` to ``to_account``,
+        the one way to post a movement between two household accounts. Returns what reaches the destination,
+        in its currency: the caller deposits that.
+
+        Between accounts in one currency it posts the single ``kind`` transfer it always has. Between two
+        currencies it posts the legs described in the module docstring, converting at this month's rate (net
+        of ``economy.fx.cost_pct``). With either account None it is a one-sided :meth:`post` (an inflow from
+        ``source`` or an outflow to ``sink``), so callers whose destination is optional can use it too.
+        """
+        post = self.post
+        if from_account is None or to_account is None or not self.model.multi_currency:
+            post(
+                amount,
+                kind,
+                from_account=from_account,
+                to_account=to_account,
+                source=source,
+                sink=sink,
+                cause=cause,
+                agent=agent,
+            )
+            return amount
+        base = self.currency_of(from_account) or self.model.reporting_currency
+        quote = self.currency_of(to_account) or self.model.reporting_currency
+        if base == quote:
+            post(
+                amount, kind, from_account=from_account, to_account=to_account, cause=cause, agent=agent, currency=base
+            )
+            return amount
+        if amount == 0:
+            return 0.0
+        fx = self.model.fx
+        cost = amount * fx.cost_pct / 100
+        converted = fx.convert(amount - cost, base, quote)
+        out_clearing, in_clearing = fx_label(base), fx_label(quote)
+        self.name_label(out_clearing, f"{base} conversion")
+        self.name_label(in_clearing, f"{quote} conversion")
+        market = f"fx {base}/{quote}"
+        post(amount, kind, from_account=from_account, to_account=out_clearing, cause=cause, agent=agent, currency=base)
+        post(
+            amount - cost,
+            FlowKind.FX_CONVERSION,
+            from_account=out_clearing,
+            sink=market,
+            cause=cause,
+            agent=agent,
+            currency=base,
+        )
+        post(
+            converted,
+            FlowKind.FX_CONVERSION,
+            to_account=in_clearing,
+            source=market,
+            cause=cause,
+            agent=agent,
+            currency=quote,
+        )
+        post(
+            cost, FlowKind.FX_COST, from_account=out_clearing, sink="fx spread", cause=cause, agent=agent, currency=base
+        )
+        post(converted, kind, from_account=in_clearing, to_account=to_account, cause=cause, agent=agent, currency=quote)
+        return converted
+
+    def post_revaluation(self, marks: "dict[str, tuple[str, float, int, int, int | None]]") -> None:
+        """Post the month's :attr:`FlowKind.FX_REVALUATION` entries: for each foreign-currency balance-sheet line
+        marked at the previous month end (``label -> (currency, value, year, month, owner id)``), its value times
+        the change in its rate to the reporting currency since then. In the reporting currency."""
+        model = self.model
+        reporting = model.reporting_currency
+        fx = model.fx
+        for label, (currency, value, year, month, owner) in marks.items():
+            change = fx.rate(currency, reporting) - fx.rate(currency, reporting, year, month)
+            self.post(
+                value * change,
+                FlowKind.FX_REVALUATION,
+                to_account=label,
+                source="exchange rate",
+                cause=f"{currency}/{reporting} revaluation",
+                agent=owner,
+                currency=reporting,
+            )
 
     @property
     def current_cause(self) -> str | None:
@@ -363,10 +539,12 @@ class CashFlowLedger:
         return sum(entry.net_worth_effect for entry in entries)
 
     def to_records(self, start: int = 0, end: int | None = None) -> list[dict[str, Any]]:
-        """Entries ``[start, end)`` as dicts (with the accounts' readable names)."""
+        """Entries ``[start, end)`` as dicts (with the accounts' readable names, and ``currency`` in a model
+        with more than one currency)."""
         records = []
+        names = (*_ENTRY_FIELDS, "currency") if self.model.multi_currency else _ENTRY_FIELDS
         for entry in self.entries[start:end]:
-            record = {name: getattr(entry, name) for name in _ENTRY_FIELDS}
+            record = {name: getattr(entry, name) for name in names}
             record["from_name"] = self.names.get(entry.from_account) if entry.from_account else None
             record["to_name"] = self.names.get(entry.to_account) if entry.to_account else None
             records.append(record)
@@ -376,7 +554,8 @@ class CashFlowLedger:
         """The ledger as a tidy DataFrame, one row per entry (columns: :data:`LEDGER_COLUMNS`)."""
         import pandas as pd
 
-        return pd.DataFrame(self.to_records(), columns=list(LEDGER_COLUMNS))
+        columns = LEDGER_CURRENCY_COLUMNS if self.model.multi_currency else LEDGER_COLUMNS
+        return pd.DataFrame(self.to_records(), columns=list(columns))
 
 
 # ----------------------------------------------------------------------
@@ -413,21 +592,55 @@ class BalanceSheet:
     lines: dict[str, float]
     owners: dict[str, int]
     position_details: dict[str, PositionIdentity] | None = None
+    #: The currency of every line, in a model with more than one currency (None: every line is in
+    #: :attr:`currency`). ``lines`` stay in their own currencies; the totals below are in :attr:`currency`.
+    currencies: dict[str, str] | None = None
+    #: The currency of the totals (the model's reporting currency).
+    currency: str = "USD"
+    #: Each line currency's rate to :attr:`currency` when the sheet was taken (with ``currencies``).
+    rates: dict[str, float] | None = None
+
+    def _value(self, label: str, value: float) -> float:
+        currencies = self.currencies
+        if currencies is None:
+            return value
+        return value * self.rates[currencies[label]]
 
     @property
     def net_worth(self) -> float:
-        return sum(self.lines.values())
+        if self.currencies is None:
+            return sum(self.lines.values())
+        return sum(self._value(label, value) for label, value in self.lines.items())
 
     @property
     def assets(self) -> float:
-        return sum(value for value in self.lines.values() if value > 0)
+        return sum(self._value(label, value) for label, value in self.lines.items() if value > 0)
 
     @property
     def liabilities(self) -> float:
-        return -sum(value for value in self.lines.values() if value < 0)
+        return -sum(self._value(label, value) for label, value in self.lines.items() if value < 0)
 
     def owner_total(self, owner_id: int) -> float:
-        return sum(value for label, value in self.lines.items() if self.owners.get(label) == owner_id)
+        return sum(
+            self._value(label, value) for label, value in self.lines.items() if self.owners.get(label) == owner_id
+        )
+
+    def by_currency(self) -> "dict[str, BalanceSheet]":
+        """One sheet per currency, each with only that currency's lines (totals in that currency)."""
+        if self.currencies is None:
+            return {self.currency: self}
+        out: dict[str, BalanceSheet] = {}
+        for code in dict.fromkeys(self.currencies.values()):
+            labels = [label for label in self.lines if self.currencies[label] == code]
+            out[code] = BalanceSheet(
+                lines={label: self.lines[label] for label in labels},
+                owners={label: self.owners[label] for label in labels if label in self.owners},
+                position_details=None
+                if self.position_details is None
+                else {label: self.position_details[label] for label in labels if label in self.position_details},
+                currency=code,
+            )
+        return out
 
 
 _SHEET_TYPES: tuple | None = None
@@ -505,18 +718,26 @@ def _position_spec_id(agent: Any) -> str | None:
     return None
 
 
-def household_balance_sheet(model: "LifeModel", *, include_positions: bool = False) -> BalanceSheet:
+def household_balance_sheet(
+    model: "LifeModel", *, include_positions: bool = False, by_currency: bool = False
+) -> "BalanceSheet | dict[str, BalanceSheet]":
     """Every living person's assets and liabilities (see :func:`balance_sheet_lines`).
 
     A line counts only while its owner is a living person still in the model, so whatever a
     decedent leaves behind un-inherited drops out (and must be posted as leaving).
     ``include_positions`` adds identities captured at the same moment as the balances.
+
+    In a model with more than one currency every line keeps its own currency (``currencies``), and the
+    sheet's totals are in the reporting currency at this month's rates. ``by_currency=True`` returns
+    :meth:`BalanceSheet.by_currency` instead: ``{currency: sheet of that currency's lines}``.
     """
     person_type = _sheet_types()[0]
     living = {agent.unique_id for agent in model.agents if isinstance(agent, person_type) and not agent.is_deceased}
     lines: dict[str, float] = {}
     owners: dict[str, int] = {}
     details: dict[str, PositionIdentity] | None = {} if include_positions else None
+    reporting = model.reporting_currency
+    currencies: dict[str, str] | None = {} if model.multi_currency else None
     for agent in model.agents:
         for label, value, owner in balance_sheet_lines(agent):
             owner_id = getattr(owner, "unique_id", None)
@@ -524,6 +745,8 @@ def household_balance_sheet(model: "LifeModel", *, include_positions: bool = Fal
                 continue
             lines[label] = lines.get(label, 0.0) + value
             owners[label] = owner_id
+            if currencies is not None:
+                currencies[label] = getattr(agent, "currency", None) or reporting
             if details is not None:
                 joint = None if agent is owner else getattr(agent, "joint_owner", None)
                 details[label] = PositionIdentity(
@@ -534,7 +757,28 @@ def household_balance_sheet(model: "LifeModel", *, include_positions: bool = Fal
                     joint_owner_name=None if joint is None else joint.name,
                     joint_owner_spec_id=None if joint is None else getattr(joint, "spec_id", None),
                 )
-    return BalanceSheet(lines=lines, owners=owners, position_details=details)
+    rates = None
+    if currencies is not None:
+        fx = model.fx
+        rates = {code: fx.rate(code, reporting) for code in dict.fromkeys(currencies.values())}
+    sheet = BalanceSheet(
+        lines=lines, owners=owners, position_details=details, currencies=currencies, currency=reporting, rates=rates
+    )
+    return sheet.by_currency() if by_currency else sheet
+
+
+def foreign_marks(model: "LifeModel", sheet: "BalanceSheet | None" = None) -> "dict[str, tuple]":
+    """The balance-sheet lines held in another currency than the reporting one, marked now for next month's
+    :meth:`CashFlowLedger.post_revaluation`: ``label -> (currency, value, year, month, owner id)``."""
+    if sheet is None or sheet.currencies is None:
+        sheet = household_balance_sheet(model)
+    reporting = model.reporting_currency
+    when = (model.year, model.month)
+    return {
+        label: (code, sheet.lines[label], *when, sheet.owners.get(label))
+        for label, code in (sheet.currencies or {}).items()
+        if code != reporting and sheet.lines[label] != 0
+    }
 
 
 def owned_lines(model: "LifeModel", owner: Any) -> list[tuple[str, float, Any]]:

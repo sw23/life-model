@@ -472,9 +472,7 @@ def convert_to_roth(
                 break
             taken = ira.withdraw(gross - converted)
             if taken > 0:
-                model.ledger.post(
-                    taken, FlowKind.TRANSFER, from_account=ira, to_account=target, cause=cause, agent=person
-                )
+                model.ledger.post_transfer(taken, ira, target, FlowKind.TRANSFER, cause=cause, agent=person)
             converted += taken
         nontaxable = converted * (1 - taxable_fraction)
         if nontaxable > 0:
@@ -676,7 +674,6 @@ def move_from_bank(
 def _move_from_bank(
     person: "Person", account, amount: float, *, cause: str, source_bank: "BankAccount | None" = None
 ) -> float:
-    from .account.bank import BankAccount
     from .account.brokerage import BrokerageAccount
     from .account.cash_reserve import CashReserve
     from .account.fixed_income import FixedIncomeHolding
@@ -702,19 +699,13 @@ def _move_from_bank(
             moved += accepted
             continue
         bank.withdraw(want)
-        if isinstance(account, BrokerageAccount):
-            account.deposit(want)
-            kind = FlowKind.CONTRIBUTION
-        elif isinstance(account, FixedIncomeHolding):
-            account.buy(want)
-            kind = FlowKind.TRANSFER
-        elif isinstance(account, BankAccount):
-            account.deposit(want)
-            kind = FlowKind.TRANSFER
+        kind = FlowKind.CONTRIBUTION if isinstance(account, BrokerageAccount) else FlowKind.TRANSFER
+        # What reaches the account, in its currency (the amount itself unless the currencies differ).
+        credited = person.model.ledger.post_transfer(want, bank, account, kind, cause=cause, agent=person)
+        if isinstance(account, FixedIncomeHolding):
+            account.buy(credited)
         else:
-            account.deposit(want)
-            kind = FlowKind.TRANSFER
-        person.model.ledger.post(want, kind, from_account=bank, to_account=account, cause=cause, agent=person)
+            account.deposit(credited)
         moved += want
     return moved
 

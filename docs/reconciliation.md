@@ -160,6 +160,7 @@ events, tax returns), not engine internals, and run at each year end, after Dece
 | `taxes_non_negative` | No tax line negative; federal tax negative only by refundable credits. |
 | `deduction_choice` | Itemizers itemize at least the standard deduction; every return deducts the larger one (plus the senior deduction). |
 | `return_identities` | The Form 1040 identities of each `TaxReturn`. |
+| `currency_consistency` | With more than one currency: no ledger entry joins accounts in two currencies (a movement between currencies goes through `ledger.post_transfer`), and every income entry has a currency. With more than one currency, the three conservation rules also hold in each currency on its own, and in the reporting currency with the `fx_revaluation` entries. |
 
 Run them every year with `LifeModel(checks="strict" | "warn" | "off")` (library default `off`;
 `strict` raises `InvariantError` at the end of the first bad year, `warn` emits `InvariantWarning`),

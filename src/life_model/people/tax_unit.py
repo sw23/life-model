@@ -783,11 +783,11 @@ class TaxUnit:
             if paid_from is not None and taken > 0:
                 paid_from[account] = paid_from.get(account, 0.0) + taken
             if kind is not None and taken > 0:
-                account.model.ledger.post(
+                account.model.ledger.post_transfer(
                     taken,
+                    account,
+                    to_account,
                     kind,
-                    from_account=account,
-                    to_account=to_account,
                     sink=None if to_account is not None else (sink or cause),
                     cause=cause,
                     agent=account.person,
@@ -1363,11 +1363,11 @@ class TaxUnit:
                 member.cash += refund
             else:
                 target.balance += refund
-            model.ledger.post(
+            model.ledger.post_transfer(
                 refund,
+                tax_refund_label(member),
+                target,
                 FlowKind.TAX,
-                from_account=tax_refund_label(member),
-                to_account=target,
                 cause=f"{model.year - 1} tax refund",
                 agent=member,
             )
@@ -2054,14 +2054,8 @@ class _BillLine:
             self._post_cash(ledger, payer, remaining)
 
     def _post_cash(self, ledger, account, amount: float) -> None:
-        ledger.post(
-            amount,
-            self.kind,
-            from_account=account,
-            to_account=self.to_account,
-            sink=self.sink,
-            cause=self.cause,
-            agent=self.member,
+        ledger.post_transfer(
+            amount, account, self.to_account, self.kind, sink=self.sink, cause=self.cause, agent=self.member
         )
 
 

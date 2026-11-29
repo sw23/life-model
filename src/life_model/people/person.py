@@ -248,7 +248,7 @@ class Person(LifeModelAgent):
         #: The currency of the person's own pseudo-accounts (cash outside a bank, unpaid-bills debt, a return's
         #: balance due or refund): the currency of the residence at construction, fixed after (Plan 36-D4).
         self.currency: str = get_country(self.residence.country).currency.code
-        self.model.register_currency(self.currency)
+        self.model.register_currency(self.currency, self)
         if spending.person is self and spending.currency is None:
             assign_situs(spending, self, **spending._situs_request)
         #: The year this person's spouse died (qualifying surviving spouse for two years after, IRC §2(a)).
@@ -1036,11 +1036,11 @@ class Person(LifeModelAgent):
             taken = account.withdraw(remaining)
             remaining -= taken
             if kind is not None and taken > 0:
-                self.model.ledger.post(
+                self.model.ledger.post_transfer(
                     taken,
+                    account,
+                    to_account,
                     kind,
-                    from_account=account,
-                    to_account=to_account,
                     sink=None if to_account is not None else (sink or cause),
                     cause=cause,
                     agent=self,
@@ -1112,11 +1112,11 @@ class Person(LifeModelAgent):
         )
         label = debt_label(self)
         self.model.ledger.name_label(label, f"{self.name}'s unpaid-bills debt")
-        self.model.ledger.post(
+        self.model.ledger.post_transfer(
             amount,
+            label,
+            to_account,
             kind,
-            from_account=label,
-            to_account=to_account,
             sink=None if to_account is not None else (sink or cause or "unpaid bills"),
             cause=cause,
             agent=self,
@@ -1150,9 +1150,7 @@ class Person(LifeModelAgent):
             if remaining_reduction is not None:
                 remaining_reduction = max(0.0, remaining_reduction - (before - account.balance))
             if taken > 0:
-                self.model.ledger.post(
-                    taken, kind, from_account=account, to_account=destination, cause=cause, agent=self
-                )
+                self.model.ledger.post_transfer(taken, account, destination, kind, cause=cause, agent=self)
         drawn = amount - remaining
         self.receive_cash(drawn, post=False)
         return drawn
@@ -1565,11 +1563,11 @@ class Person(LifeModelAgent):
         if amount <= 0:
             return
         if post:
-            self.model.ledger.post(
+            self.model.ledger.post_transfer(
                 amount,
+                from_account,
+                self.cash_destination,
                 kind or (FlowKind.TRANSFER if from_account is not None else FlowKind.OTHER),
-                from_account=from_account,
-                to_account=self.cash_destination,
                 source=source,
                 cause=cause,
                 agent=self,
@@ -2255,13 +2253,8 @@ class Person(LifeModelAgent):
             with self.model.ledger.moving_balances():
                 destination = InheritedPretaxAccount(beneficiary, balance=amount, decedent_name=self.name)
         for account, taken in sources:
-            self.model.ledger.post(
-                taken,
-                FlowKind.INHERITANCE,
-                from_account=account,
-                to_account=destination,
-                cause=cause,
-                agent=beneficiary,
+            self.model.ledger.post_transfer(
+                taken, account, destination, FlowKind.INHERITANCE, cause=cause, agent=beneficiary
             )
 
     def _reassign_owned_agents(self, inheritor: "Person"):
@@ -2295,21 +2288,16 @@ class Person(LifeModelAgent):
                 ends = (f"{prefix}:{inheritor.unique_id}", f"{prefix}:{self.unique_id}")
                 if prefix == "TaxRefund":
                     ends = ends[::-1]
-                self.model.ledger.post(
-                    amount, FlowKind.INHERITANCE, from_account=ends[0], to_account=ends[1], cause=cause, agent=inheritor
+                self.model.ledger.post_transfer(
+                    amount, ends[0], ends[1], FlowKind.INHERITANCE, cause=cause, agent=inheritor
                 )
         if self.debt:
             debt = self.debt
             self.debt = 0
             inheritor.debt += debt
             self.model.ledger.name_label(debt_label(inheritor), f"{inheritor.name}'s unpaid-bills debt")
-            self.model.ledger.post(
-                debt,
-                FlowKind.INHERITANCE,
-                from_account=debt_label(inheritor),
-                to_account=debt_label(self),
-                cause=cause,
-                agent=inheritor,
+            self.model.ledger.post_transfer(
+                debt, debt_label(inheritor), debt_label(self), FlowKind.INHERITANCE, cause=cause, agent=inheritor
             )
 
     def _dissolve_estate(self) -> None:
@@ -2428,7 +2416,13 @@ class Person(LifeModelAgent):
         self.stat_brokerage_balance = self.brokerage_balance
 
     def on_year_end(self):
-        # After the year's return was settled: next year's ledger and limits start empty.
+        # After the year's return was settled: next year's ledger and limits start empty. The invariant checker's
+        # currency_consistency rule reads the year's income entries without a currency first (Plan 36.6).
+        snapshot = self.model._invariant_snapshots.get(self.model.year)
+        if snapshot is not None and self.model.multi_currency:
+            snapshot.setdefault("income_without_currency", []).extend(
+                (self.unique_id, e.source) for e in self.income.entries if e.currency is None
+            )
         self.income.clear()
         self.hsa_medical_reimbursed = 0.0
         self._elective_deferrals_ytd = 0.0

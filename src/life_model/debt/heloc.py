@@ -154,13 +154,8 @@ class HomeEquityLine(RevolvingDebt):
         """Repay the whole balance out of the home's sale price (called by :meth:`Home.sell`)."""
         payoff = self.balance
         if payoff > 0:
-            self.model.ledger.post(
-                payoff,
-                FlowKind.HOUSING,
-                from_account=self.home,
-                to_account=self,
-                cause=f"{cause}: {self.name} payoff",
-                agent=self.person,
+            self.model.ledger.post_transfer(
+                payoff, self.home, self, FlowKind.HOUSING, cause=f"{cause}: {self.name} payoff", agent=self.person
             )
         self.balance = 0.0
         self.improvement_balance = 0.0

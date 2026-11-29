@@ -275,9 +275,7 @@ class Home(LifeModelAgent):
             self.person.add_debt(unpaid, kind=FlowKind.HOUSING, sink="closing costs", cause=cause)
         principal = self.mortgage.principal if self.mortgage is not None else 0.0
         if self.mortgage is not None:
-            ledger.post(
-                principal, FlowKind.BORROW, from_account=self.mortgage, to_account=self, cause=cause, agent=self.person
-            )
+            ledger.post_transfer(principal, self.mortgage, self, FlowKind.BORROW, cause=cause, agent=self.person)
         # A price not covered by the down payment plus the mortgage is value from outside the model.
         gap = self.home_value - self.down_payment - principal
         if abs(gap) > 0.005:
@@ -345,11 +343,11 @@ class Home(LifeModelAgent):
             selling_costs, FlowKind.HOUSING, from_account=self, sink="selling costs", cause=cause, agent=self.person
         )
         if self.mortgage is not None:
-            ledger.post(
+            ledger.post_transfer(
                 mortgage_payoff,
+                self,
+                self.mortgage,
                 FlowKind.HOUSING,
-                from_account=self,
-                to_account=self.mortgage,
                 cause=f"{cause}: mortgage payoff",
                 agent=self.person,
             )
@@ -1091,6 +1089,7 @@ class Mortgage(Loan):
         home = getattr(self, "home", None)
         if home is not None:
             self.jurisdiction, self.currency = home.jurisdiction, home.currency
+            self.model.register_currency(self.currency, self)
         else:
             assign_situs(self, person)
         self._apply_origination((self.model.year, self.model.month))

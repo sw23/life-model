@@ -130,11 +130,11 @@ class Plan529(Investment):
             self.balance += actual_contribution
             self.total_contributions += actual_contribution
             self.contributions_this_year += actual_contribution
-            self.model.ledger.post(
+            self.model.ledger.post_transfer(
                 actual_contribution,
+                from_account,
+                self,
                 FlowKind.CONTRIBUTION,
-                from_account=from_account,
-                to_account=self,
                 source=None if from_account is not None else source,
                 agent=self.person,
             )

@@ -76,7 +76,7 @@ def _type_text(annotation: object) -> str:
 
 def render() -> str:
     _import_all_modules()
-    from life_model.ledger import FLOW_KIND_DOCS, LEDGER_COLUMNS, LedgerEntry
+    from life_model.ledger import FLOW_KIND_DOCS, LEDGER_CURRENCY_COLUMNS, LedgerEntry
     from life_model.model import EVENT_COLUMNS, EVENT_KIND_DOCS, EventKind, LifeModel, MoneyStat
     from life_model.results import BALANCE_SHEET_COLUMNS, MONTHLY_BALANCE_SHEET_COLUMNS, MONTHLY_POSITION_COLUMNS
     from life_model.tax.return_record import FIELD_DOCS, TaxReturn
@@ -175,6 +175,10 @@ def render() -> str:
         ),
         "kind": "Flow kind (below).",
         "amount": "Dollars moved (negative only for corrections such as a payroll true-up).",
+        "currency": (
+            "ISO 4217 code of `amount`, its accounts' currency. Written only by a model that holds more than one"
+            " currency (which also adds a `Currency` column to the agent frame)."
+        ),
         "from_account": "Household account the money left (empty for an inflow).",
         "to_account": "Household account the money went to (empty for an outflow).",
         "source": "External counterparty of an inflow.",
@@ -184,8 +188,8 @@ def render() -> str:
         "from_name": "Readable name of `from_account`.",
         "to_name": "Readable name of `to_account`.",
     }
-    assert set(entry_docs) == set(LEDGER_COLUMNS), "document every ledger column"
-    assert {f.name for f in fields(LedgerEntry)} <= set(LEDGER_COLUMNS)
+    assert set(entry_docs) == set(LEDGER_CURRENCY_COLUMNS), "document every ledger column"
+    assert {f.name for f in fields(LedgerEntry)} <= set(LEDGER_CURRENCY_COLUMNS)
     out += [
         "",
         "## Cash-flow ledger",
@@ -199,7 +203,7 @@ def render() -> str:
         "| Column | Description |",
         "| --- | --- |",
     ]
-    out += [f"| `{column}` | {entry_docs[column]} |" for column in LEDGER_COLUMNS]
+    out += [f"| `{column}` | {entry_docs[column]} |" for column in LEDGER_CURRENCY_COLUMNS]
     out += ["", "| Kind | Meaning |", "| --- | --- |"]
     out += [f"| `{kind}` | {_escape(doc)} |" for kind, doc in FLOW_KIND_DOCS.items()]
 

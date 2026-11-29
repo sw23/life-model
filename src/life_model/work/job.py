@@ -554,21 +554,11 @@ class Job(LifeModelAgent):
             owner.record_401k_elective_deferral(delta.elective)
             account.pretax_balance = snap_money(account.pretax_balance + delta.pretax + delta.match)
             account.receive_roth(delta.roth)
-            ledger.post(
-                delta.pretax,
-                FlowKind.CONTRIBUTION,
-                from_account=pay_to,
-                to_account=account,
-                cause="solo 401k pre-tax deferral",
-                agent=owner,
+            ledger.post_transfer(
+                delta.pretax, pay_to, account, FlowKind.CONTRIBUTION, cause="solo 401k pre-tax deferral", agent=owner
             )
-            ledger.post(
-                delta.roth,
-                FlowKind.CONTRIBUTION,
-                from_account=pay_to,
-                to_account=account,
-                cause="solo 401k Roth deferral",
-                agent=owner,
+            ledger.post_transfer(
+                delta.roth, pay_to, account, FlowKind.CONTRIBUTION, cause="solo 401k Roth deferral", agent=owner
             )
             target = account
         else:
@@ -576,13 +566,8 @@ class Job(LifeModelAgent):
             if target is not None:
                 target.balance = snap_money(target.balance + delta.match)
         if target is not None:
-            ledger.post(
-                delta.match,
-                FlowKind.CONTRIBUTION,
-                from_account=pay_to,
-                to_account=target,
-                cause=SELF_EMPLOYED_EMPLOYER_CAUSE,
-                agent=owner,
+            ledger.post_transfer(
+                delta.match, pay_to, target, FlowKind.CONTRIBUTION, cause=SELF_EMPLOYED_EMPLOYER_CAUSE, agent=owner
             )
         take_home = delta.gross - contributed
         if take_home >= 0:
@@ -630,21 +615,11 @@ class Job(LifeModelAgent):
             account.receive_match(delta.match)
             account.pretax_balance = snap_money(account.pretax_balance)
             account.receive_roth(delta.roth)
-            ledger.post(
-                delta.pretax,
-                FlowKind.CONTRIBUTION,
-                from_account=pay_to,
-                to_account=account,
-                cause="pre-tax 401k deferral",
-                agent=owner,
+            ledger.post_transfer(
+                delta.pretax, pay_to, account, FlowKind.CONTRIBUTION, cause="pre-tax 401k deferral", agent=owner
             )
-            ledger.post(
-                delta.roth,
-                FlowKind.CONTRIBUTION,
-                from_account=pay_to,
-                to_account=account,
-                cause="Roth 401k deferral",
-                agent=owner,
+            ledger.post_transfer(
+                delta.roth, pay_to, account, FlowKind.CONTRIBUTION, cause="Roth 401k deferral", agent=owner
             )
             ledger.post(
                 delta.match,
@@ -658,13 +633,8 @@ class Job(LifeModelAgent):
         if delta.after_tax and self.retirement_account is not None:
             account = self.retirement_account
             account.receive_after_tax(delta.after_tax)
-            ledger.post(
-                delta.after_tax,
-                FlowKind.CONTRIBUTION,
-                from_account=pay_to,
-                to_account=account,
-                cause=AFTER_TAX_401K_CAUSE,
-                agent=owner,
+            ledger.post_transfer(
+                delta.after_tax, pay_to, account, FlowKind.CONTRIBUTION, cause=AFTER_TAX_401K_CAUSE, agent=owner
             )
         self._apply_benefits(delta, pay_to)
         if delta.withheld or delta.federal_withheld:
@@ -728,13 +698,8 @@ class Job(LifeModelAgent):
         if account is None:  # pragma: no cover - _with_benefits books no HSA money without an HSA
             return
         account.credit_payroll(delta.hsa + delta.hsa_employer)
-        ledger.post(
-            delta.hsa,
-            FlowKind.CONTRIBUTION,
-            from_account=pay_to,
-            to_account=account,
-            cause="HSA payroll deferral",
-            agent=owner,
+        ledger.post_transfer(
+            delta.hsa, pay_to, account, FlowKind.CONTRIBUTION, cause="HSA payroll deferral", agent=owner
         )
         ledger.post(
             delta.hsa_employer,

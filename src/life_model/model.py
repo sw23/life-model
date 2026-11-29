@@ -10,7 +10,7 @@ from collections.abc import Callable
 from datetime import datetime
 from enum import Enum
 from math import e as const_e
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import mesa
 import pandas as pd
@@ -751,6 +751,10 @@ class LifeModel(mesa.Model):
         # Attributes snapshotted before post_step (see add_agent_stat(..., pre_post=True)).
         self._pre_post_attrs: set[str] = {"base_salary", "base_spending"}
         self._closing_sheet = None
+        # Foreign-currency balance-sheet lines at the last month end, revalued when the next month starts.
+        self._fx_marks: dict = {}
+        #: Agent ``unique_id`` -> its currency (the agent frame's ``Currency`` column in a multi-currency model).
+        self.agent_currencies: dict[int, str] = {}
         #: The stage currently executing (one of ``STAGES``, ``YEAR_START_STAGES`` or
         #: ``YEAR_END_STAGES``), or None outside ``step()`` (model setup, between months). Agents
         #: record it at construction (``created_in_stage``).
@@ -891,6 +895,11 @@ class LifeModel(mesa.Model):
 
         checking = self.checks != "off"
         track = self.datacollector is not None or checking or self.collect_positions
+        if self._fx_marks:
+            # Last month end's foreign-currency balances, revalued to this month's rates (Plan 36-D6). Posted
+            # before the month opens, so it falls between months (and between years in January).
+            self.ledger.post_revaluation(self._fx_marks)
+            self._fx_marks = {}
         if self.is_year_start:
             if self.period > 0:
                 self._reset_flow_stats()
@@ -955,6 +964,10 @@ class LifeModel(mesa.Model):
             from .invariants import run_year_checks
 
             run_year_checks(self, self.year)
+        if self.multi_currency:
+            from .ledger import foreign_marks
+
+            self._fx_marks = foreign_marks(self, closing if track else None)
 
         self._advance_month()
         self.running = not self.is_finished
@@ -1055,9 +1068,12 @@ class LifeModel(mesa.Model):
             if values:
                 agent.pre_post_values = values
 
-    def register_currency(self, code: str) -> None:
+    def register_currency(self, code: str, agent: Any = None) -> None:
         """Record that the model holds money in ``code`` (called by
-        :func:`~life_model.situs.assign_situs`); a second currency sets :attr:`multi_currency`."""
+        :func:`~life_model.situs.assign_situs`), for ``agent`` when given; a second currency sets
+        :attr:`multi_currency`."""
+        if agent is not None:
+            self.agent_currencies[agent.unique_id] = code
         if code not in self.currencies:
             self.currencies[code] = None
             self.multi_currency = True

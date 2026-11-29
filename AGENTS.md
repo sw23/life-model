@@ -242,5 +242,10 @@ notes go in the git-ignored `CLAUDE.local.md`.
   income, the RMD age table, and more). Investigate surprising numbers rather than papering over them.
 - The PyPI release can lag `main`; test against `pip install -e .`, or build the wheel the way CI's
   build-and-smoke job does.
+- Money holders carry a fixed `jurisdiction` and `currency` (`life_model/situs.py`, from the owner's residence at
+  construction). A movement between two household accounts is posted with `ledger.post_transfer(amount,
+  from_account, to_account, kind, ...)`, which posts the FX legs across currencies and returns what reaches the
+  destination (deposit that); a direct `ledger.post` naming both accounts fails an audit test. A one-currency model
+  writes no `currency` field or FX kind (the output-shape rule).
 - `ProcessPoolExecutor` Monte Carlo needs a picklable top-level factory; it silently falls back to
   sequential runs otherwise.

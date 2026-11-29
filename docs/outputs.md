@@ -228,6 +228,7 @@ banks) and `Debt:<person>` (unpaid bills carried as debt, a liability).
 | `stage` | Model stage that posted it (`pre_step`, `events`, `step`, `post_step`, `on_year_start`, `on_year_end`). |
 | `kind` | Flow kind (below). |
 | `amount` | Dollars moved (negative only for corrections such as a payroll true-up). |
+| `currency` | ISO 4217 code of `amount`, its accounts' currency. Written only by a model that holds more than one currency (which also adds a `Currency` column to the agent frame). |
 | `from_account` | Household account the money left (empty for an inflow). |
 | `to_account` | Household account the money went to (empty for an outflow). |
 | `source` | External counterparty of an inflow. |
@@ -265,6 +266,9 @@ banks) and `Debt:<person>` (unpaid bills carried as debt, a liability).
 | `forfeit` | Value surrendered to a counterparty (unvested match, annuity reserve at death). |
 | `opening_balance` | An account or asset that enters the simulation mid-run. |
 | `other` | Unclassified external flows (e.g. ``receive_cash`` from user code). |
+| `fx_conversion` | One currency's side of a transfer between household accounts in different currencies: an outflow in the source currency and an inflow in the destination currency (only in a model with more than one currency). |
+| `fx_cost` | The spread a currency conversion costs (``economy.fx.cost_pct`` of the amount converted). |
+| `fx_revaluation` | The month's change, in the reporting currency, of a balance held in another currency (the balance times the change in its exchange rate; posted only in a model with more than one currency). |
 
 ## Balance sheets and the conservation check
 

@@ -32,7 +32,13 @@ produces those results. They run once a year, at the year end (after December's 
   credits;
 * ``deduction_choice``: an itemized return itemizes at least the standard deduction, and every
   return deducts the larger of the two (plus the senior deduction);
-* ``return_identities``: the Form 1040 identities of each :class:`~life_model.tax.return_record.TaxReturn`.
+* ``return_identities``: the Form 1040 identities of each :class:`~life_model.tax.return_record.TaxReturn`;
+* ``currency_consistency``: in a model with more than one currency, no ledger entry joins accounts in two
+  currencies or is in another currency than its accounts (``fx_revaluation`` is the reporting currency's), and
+  no income entry lacks a currency (read from the year-end snapshot of a model run with checks on).
+
+In a model with more than one currency, ``conservation``, ``monthly_conservation`` and ``continuity`` hold in
+the reporting currency (with ``fx_revaluation``) and in each currency on its own.
 
 Run them per year with ``LifeModel(checks="strict" | "warn" | "off")`` (``strict`` raises
 :class:`InvariantError` at the end of the first year with a violation, ``warn`` emits an
@@ -177,69 +183,96 @@ Invariant = Callable[[YearContext], "list[Violation]"]
 # --------------------------------------------------------------------------------------------------
 
 
+def _net_flow(ctx: YearContext, entries, currency: str | None) -> float:
+    """The net external flow of ``entries`` in the reporting currency (None) or in one ``currency``."""
+    if currency is None and not ctx.model.multi_currency:
+        return sum(e.net_worth_effect for e in entries)
+    from .checks import flows
+
+    inflows, outflows = flows(ctx.model, entries, currency)
+    return inflows - outflows
+
+
+def _in(currency: str | None) -> str:
+    return "" if currency is None else f" (in {currency})"
+
+
 def conservation(ctx: YearContext) -> list[Violation]:
-    """Net worth changed by exactly the ledger's net external flow during the year."""
-    net_flow = sum(e.net_worth_effect for e in ctx.entries)
-    change = ctx.balances.closing.net_worth - ctx.balances.opening.net_worth
-    residual = change - net_flow
-    if abs(residual) <= CONSERVATION_TOLERANCE:
-        return []
-    from .checks import account_residuals
-
-    accounts = ", ".join(
-        f"{ctx.model.ledger.describe(label)} {value:+,.2f}"
-        for label, value in list(account_residuals(ctx.model, ctx.year).items())[:6]
-    )
-    return [
-        Violation(
-            ctx.year,
-            "conservation",
-            f"net worth changed {change:,.2f} but the ledger's net flow is {net_flow:,.2f} "
-            f"(residual {residual:,.2f}; by account: {accounts or 'n/a'})",
-            amount=residual,
-        )
-    ]
-
-
-def monthly_conservation(ctx: YearContext) -> list[Violation]:
-    """Each month of the year: net worth changed by exactly the ledger's net flow posted in that month
-    (catches money that appears in one month and leaves in another, which the yearly check nets)."""
-    from .checks import account_residuals
+    """Net worth changed by exactly the ledger's net external flow during the year (in the reporting currency
+    and, with more than one currency, in each currency)."""
+    from .checks import currencies_checked, net_worth_in
 
     violations = []
-    for month, balances in sorted(ctx.months.items()):
-        entries = ctx.model.ledger.between(balances.ledger_start, balances.ledger_end)
-        net_flow = sum(e.net_worth_effect for e in entries)
-        change = balances.closing.net_worth - balances.opening.net_worth
+    for currency in currencies_checked(ctx.model):
+        net_flow = _net_flow(ctx, ctx.entries, currency)
+        change = net_worth_in(ctx.balances.closing, currency) - net_worth_in(ctx.balances.opening, currency)
         residual = change - net_flow
         if abs(residual) <= CONSERVATION_TOLERANCE:
             continue
+        from .checks import account_residuals
+
         accounts = ", ".join(
             f"{ctx.model.ledger.describe(label)} {value:+,.2f}"
-            for label, value in list(account_residuals(ctx.model, ctx.year, month=month).items())[:6]
+            for label, value in list(account_residuals(ctx.model, ctx.year).items())[:6]
         )
         violations.append(
             Violation(
                 ctx.year,
-                "monthly_conservation",
-                f"net worth changed {change:,.2f} in the month but the ledger's net flow is {net_flow:,.2f} "
+                "conservation",
+                f"net worth changed {change:,.2f}{_in(currency)} but the ledger's net flow is {net_flow:,.2f} "
                 f"(residual {residual:,.2f}; by account: {accounts or 'n/a'})",
                 amount=residual,
-                month=month,
             )
         )
     return violations
 
 
-def _unposted_move(ctx: YearContext, before, after, between) -> "tuple[float, float, list[str]] | None":
-    """``(change, posted net flow, unposted lines)`` when net worth moved from ``before`` to ``after``
-    by more than the ``between`` entries explain, else None."""
-    net_flow = sum(e.net_worth_effect for e in between)
-    change = after.net_worth - before.net_worth
+def monthly_conservation(ctx: YearContext) -> list[Violation]:
+    """Each month of the year: net worth changed by exactly the ledger's net flow posted in that month
+    (catches money that appears in one month and leaves in another, which the yearly check nets)."""
+    from .checks import account_residuals, currencies_checked, net_worth_in
+
+    violations = []
+    for month, balances in sorted(ctx.months.items()):
+        entries = ctx.model.ledger.between(balances.ledger_start, balances.ledger_end)
+        for currency in currencies_checked(ctx.model):
+            net_flow = _net_flow(ctx, entries, currency)
+            change = net_worth_in(balances.closing, currency) - net_worth_in(balances.opening, currency)
+            residual = change - net_flow
+            if abs(residual) <= CONSERVATION_TOLERANCE:
+                continue
+            accounts = ", ".join(
+                f"{ctx.model.ledger.describe(label)} {value:+,.2f}"
+                for label, value in list(account_residuals(ctx.model, ctx.year, month=month).items())[:6]
+            )
+            violations.append(
+                Violation(
+                    ctx.year,
+                    "monthly_conservation",
+                    f"net worth changed {change:,.2f}{_in(currency)} in the month but the ledger's net flow is "
+                    f"{net_flow:,.2f} (residual {residual:,.2f}; by account: {accounts or 'n/a'})",
+                    amount=residual,
+                    month=month,
+                )
+            )
+    return violations
+
+
+def _unposted_move(
+    ctx: YearContext, before, after, between, currency: str | None = None
+) -> "tuple[float, float, list[str]] | None":
+    """``(change, posted net flow, unposted lines)`` when net worth (in the reporting currency, or in one
+    ``currency``) moved from ``before`` to ``after`` by more than the ``between`` entries explain, else None."""
+    from .checks import net_worth_in
+
+    net_flow = _net_flow(ctx, between, currency)
+    change = net_worth_in(after, currency) - net_worth_in(before, currency)
     if abs(change - net_flow) <= CONSERVATION_TOLERANCE:
         return None
     posted: dict[str, float] = {}
     for entry in between:
+        if entry.kind == FlowKind.FX_REVALUATION.value:
+            continue
         if entry.from_account is not None:
             posted[entry.from_account] = posted.get(entry.from_account, 0.0) - entry.amount
         if entry.to_account is not None:
@@ -264,21 +297,79 @@ def continuity(ctx: YearContext) -> list[Violation]:
         before, after = ctx.months[prior], ctx.months[month]
         between = ctx.model.ledger.between(before.ledger_end, after.ledger_start)
         gaps.append((month, before.closing, after.opening, between, f"{ctx.year}-{prior:02d}'s close"))
+    from .checks import currencies_checked
+
     violations = []
     for month, before, after, between, since in gaps:
-        moved = _unposted_move(ctx, before, after, between)
-        if moved is None:
+        for currency in currencies_checked(ctx.model):
+            moved = _unposted_move(ctx, before, after, between, currency)
+            if moved is None:
+                continue
+            change, net_flow, lines = moved
+            until = f"{ctx.year}'s open" if month is None else f"{ctx.year}-{month:02d}'s open"
+            violations.append(
+                Violation(
+                    ctx.year,
+                    "continuity",
+                    f"net worth moved {change:,.2f}{_in(currency)} between {since} and {until} but only "
+                    f"{net_flow:,.2f} was posted (residual {change - net_flow:,.2f}; unposted: "
+                    f"{', '.join(lines[:6]) or 'n/a'})",
+                    amount=change - net_flow,
+                    month=month,
+                )
+            )
+    return violations
+
+
+def currency_consistency(ctx: YearContext) -> list[Violation]:
+    """In a model with more than one currency: no ledger entry joins two accounts in different currencies or
+    is in another currency than its accounts (an ``fx_revaluation`` entry is in the reporting currency), and
+    every income entry has a currency (from the year-end snapshot ``income_without_currency``)."""
+    model = ctx.model
+    if not model.multi_currency:
+        return []
+    ledger = model.ledger
+    reporting = model.reporting_currency
+    violations = []
+    for entry in (*ctx.between, *ctx.entries):
+        if entry.kind == FlowKind.FX_REVALUATION.value:
+            if entry.currency != reporting:
+                violations.append(
+                    Violation(
+                        ctx.year,
+                        "currency_consistency",
+                        f"ledger entry {entry.seq} revalues in {entry.currency}, not the reporting currency "
+                        f"{reporting}",
+                        amount=entry.amount,
+                        person_id=entry.agent_id,
+                        account=entry.to_account,
+                        month=entry.month,
+                    )
+                )
             continue
-        change, net_flow, lines = moved
-        until = f"{ctx.year}'s open" if month is None else f"{ctx.year}-{month:02d}'s open"
+        ends = [(label, ledger.currency_of(label)) for label in (entry.from_account, entry.to_account) if label]
+        codes = {code for _, code in ends if code is not None}
+        if len(codes) > 1 or (codes and entry.currency not in codes):
+            where = " and ".join(f"{ledger.describe(label)} ({code})" for label, code in ends)
+            violations.append(
+                Violation(
+                    ctx.year,
+                    "currency_consistency",
+                    f"ledger entry {entry.seq} ({entry.kind}, {entry.amount:,.2f} {entry.currency}) joins {where}: "
+                    "a movement between currencies must go through ledger.post_transfer",
+                    amount=entry.amount,
+                    person_id=entry.agent_id,
+                    account=entry.from_account or entry.to_account,
+                    month=entry.month,
+                )
+            )
+    for person_id, source in (ctx.snapshot or {}).get("income_without_currency", ()):
         violations.append(
             Violation(
                 ctx.year,
-                "continuity",
-                f"net worth moved {change:,.2f} between {since} and {until} but only {net_flow:,.2f} was posted "
-                f"(residual {change - net_flow:,.2f}; unposted: {', '.join(lines[:6]) or 'n/a'})",
-                amount=change - net_flow,
-                month=month,
+                "currency_consistency",
+                f"an income entry ({source or 'unlabeled'}) has no currency in a model with more than one",
+                person_id=person_id,
             )
         )
     return violations
@@ -772,6 +863,7 @@ INVARIANTS: dict[str, Invariant] = {
     "taxes_non_negative": taxes_non_negative,
     "deduction_choice": deduction_choice,
     "return_identities": return_identities,
+    "currency_consistency": currency_consistency,
 }
 
 

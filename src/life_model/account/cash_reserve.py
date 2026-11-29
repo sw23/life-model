@@ -83,7 +83,7 @@ class CashReserve(FinancialAccount):
         if bank is not None:
             funded = bank.withdraw(amount)
             super().deposit(funded)
-            model.ledger.post(funded, FlowKind.TRANSFER, from_account=bank, to_account=self, cause=f"Fund {name}")
+            model.ledger.post_transfer(funded, bank, self, FlowKind.TRANSFER, cause=f"Fund {name}")
         if release_on.year <= model.end_year:
             release = LifeEvent(
                 release_on.year,

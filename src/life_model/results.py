@@ -208,6 +208,9 @@ class RunResult:
             years = self.model_frame["Year"].tolist() if self.model_frame is not None else []
             frame.insert(0, "Year", [int(years[int(step) - 1]) for step in frame["Step"]])
             frame["Step"] = frame["Step"].astype(int)
+            if self._model.multi_currency:
+                # Each agent's own currency (the output-shape rule: only a multi-currency model writes it).
+                frame["Currency"] = frame["AgentID"].map(self._model.agent_currencies)
             self._agent_frame = frame
         return self._agent_frame
 
