@@ -7,7 +7,10 @@
 
 A pack describes its part of the spec as a :class:`SpecFragment`:
 
-* ``residence``: its residence entry model, discriminated on ``country`` (``{country: US, state: NY}``);
+* ``residence``: its residence entry model, discriminated on ``country`` (``{from: 2031-04, country: US,
+  state: NY}``), the object form of ``people[].residency``; it subclasses ``schema.ResidenceEntry`` (the
+  ``from`` month) and adds ``country`` and the country's region field. The schema also adds the region
+  field (``Country.region_field``) to ``people[]`` and the ``move`` event when it is not already there;
 * ``person_block``: its person-level block model, the field ``people[].<block_field>``;
 * ``accounts``: its account kinds (models discriminated on ``kind``);
 * ``events``: its events (models discriminated on ``action``, subclasses of ``EventBase``);
@@ -42,6 +45,9 @@ __all__ = [
     "fragments",
     "load_pack_fragments",
     "on_change",
+    "region_field",
+    "region_fields",
+    "region_values",
     "register_fragment",
     "registration_closed",
     "unregister_fragment",
@@ -100,6 +106,22 @@ def block_description(fragment: SpecFragment) -> str:
     """The description of the fragment's ``people[].<block_field>`` field."""
     country = get_country(fragment.country)
     return f"{country.name} ({country.code}) fields of this person."
+
+
+def region_field(country: str) -> str | None:
+    """The name of ``country``'s region field in the spec (``"state"``), or None for a country without regions."""
+    return get_country(country).region_field
+
+
+def region_fields() -> tuple[str, ...]:
+    """Every registered fragment's region field name, in fragment order, without repeats."""
+    names = (region_field(fragment.country) for fragment in fragments())
+    return tuple(dict.fromkeys(name for name in names if name is not None))
+
+
+def region_values(item: BaseModel) -> dict[str, str]:
+    """The region fields set on a spec person, residence entry or move event (``{"state": "CA"}``)."""
+    return {name: value for name in region_fields() if (value := getattr(item, name, None)) is not None}
 
 
 _FRAGMENTS: dict[str, SpecFragment] = {}

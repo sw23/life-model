@@ -35,8 +35,18 @@ from pydantic import BaseModel, ValidationError
 
 from ..config.financial_config import FinancialConfig, default_financial_config
 from ..config.models import DEFAULT_STATE_KEY
-from ..countries import UnknownCountryError, get_country, known_countries
+from ..countries import (
+    RegionFieldError,
+    UnknownCountryError,
+    UnknownRegionError,
+    UnsupportedCountryError,
+    get_country,
+    known_countries,
+    parse_jurisdiction,
+    require_supported,
+)
 from ..currency import UnknownCurrencyError, get_currency, known_currencies
+from . import fragments
 from . import schema as s
 
 Level = Literal["error", "warning"]
@@ -58,6 +68,9 @@ ASSUMPTION_CODES = frozenset(
     }
 )
 
+#: The country of the legacy residence fields (``state``, the ``[YYYY-MM, state]`` pair): with no ``country``,
+#: a residence is in the United States.
+US = "US"
 #: Adults (for the "two adults not married" warning) are at least this old.
 ADULT_AGE = 18
 #: Relative difference between an entered mortgage balance and the amortized one that warns.
@@ -254,6 +267,7 @@ class _SpecChecker:
         self.check_start()
         self.check_countries()
         self.check_states()
+        self.check_residence()
         self.check_births()
         self.check_people()
         self.check_marriages()
@@ -705,12 +719,184 @@ class _SpecChecker:
 
         check(self.spec.meta.default_state, "meta.default_state")
         for i, p in enumerate(self.spec.people):
-            check(p.state, f"people[{i}].state")
-            for k, (when, code) in enumerate(p.residency or ()):
-                check(code, f"people[{i}].residency[{k}]")
+            if p.country in (None, US):  # another country's 'state' is a region-field error (check_residence)
+                check(p.state, f"people[{i}].state")
+            for k, entry in enumerate(p.residency or ()):
+                if not isinstance(entry, s.ResidenceEntry):
+                    check(entry[1], f"people[{i}].residency[{k}]")
+                elif getattr(entry, "country", None) == US:
+                    check(getattr(entry, "state", None), f"people[{i}].residency[{k}].state")
+        for i, event in enumerate(self.spec.events):
+            if isinstance(event, s.MoveEvent) and event.country in (None, US):
+                check(event.state, f"events[{i}].state")
+
+    # --- residence and citizenship (Plan 36-D1/D2/D3) ---
+
+    def check_place(self, country: str | None, regions: dict[str, str], path: str) -> str | None:
+        """Check one residence (a country and its region field); returns its country, or None when invalid.
+
+        A U.S. state is checked against the state packs by :meth:`check_states`, not here.
+        """
+        if country is None and set(regions) <= {"state"}:
+            return US
+        try:
+            parse_jurisdiction(country, **regions)
+        except UnknownCountryError as exc:
+            self.error(
+                f"{path}.country",
+                str(exc),
+                f"use one of {[c.code for c in known_countries()]} (ISO 3166-1 alpha-2).",
+                "unknown_country",
+            )
+            return None
+        except RegionFieldError as exc:
+            field = fragments.region_field(country or US)
+            fix = f"give the region as '{field}'." if field else "leave the region out."
+            self.error(path, str(exc), fix, "wrong_region_field")
+            return None
+        except UnknownRegionError as exc:
+            if country != US:  # a U.S. state without a pack is check_states' unknown_state
+                self.error(path, str(exc), None, "unknown_region")
+                return None
+        try:
+            require_supported(country or US)
+        except UnsupportedCountryError as exc:
+            self.error(
+                f"{path}.country",
+                str(exc),
+                "only United States residences can be simulated until that country's tax system exists.",
+                "unsupported_country",
+            )
+            return None
+        return country or US
+
+    def check_residence(self) -> None:
+        countries: set[str] = set()
+        for i, p in enumerate(self.spec.people):
+            path = f"people[{i}]"
+            countries.add(self.check_place(p.country, fragments.region_values(p), path) or US)
+            for k, entry in enumerate(p.residency or ()):
+                if isinstance(entry, s.ResidenceEntry):
+                    entry_path = f"{path}.residency[{k}]"
+                    found = self.check_place(
+                        getattr(entry, "country", None), fragments.region_values(entry), entry_path
+                    )
+                    countries.add(found or US)
+            for k, entry in enumerate(p.citizenship or ()):
+                code = entry if isinstance(entry, str) else entry.country
+                try:
+                    get_country(code)
+                except UnknownCountryError as exc:
+                    fix = f"use one of {[c.code for c in known_countries()]} (ISO 3166-1 alpha-2)."
+                    self.error(f"{path}.citizenship[{k}]", str(exc), fix, "unknown_country")
+                    continue
+                countries.add(code)
         for i, event in enumerate(self.spec.events):
             if isinstance(event, s.MoveEvent):
-                check(event.state, f"events[{i}].state")
+                regions = fragments.region_values(event)
+                if event.country is not None or regions:
+                    countries.add(self.check_place(event.country, regions, f"events[{i}]") or US)
+        if len(countries) > 1:
+            for i, p in enumerate(self.spec.people):
+                if p.citizenship is None:
+                    first = p.country or US
+                    self.warn(
+                        f"people[{i}].citizenship",
+                        f"{p.name} has no citizenship: the household involves {', '.join(sorted(countries))}, so "
+                        f"{p.name} is taken to be a citizen of {first} only.",
+                        "list the person's citizenships (citizenship: [US], or {country, kind, from} entries).",
+                        "citizenship_unspecified",
+                    )
+        self.check_spouse_countries()
+
+    def _month(self, year: int, month: int) -> int:
+        return year * 12 + month - 1
+
+    def _event_index(self, event: s.EventBase, by_id: Mapping[str, s.EventBase]) -> int | None:
+        """The month index an event fires in (None when its timing cannot be resolved)."""
+        year = self.resolve(event.at, event.person, by_id)
+        if year is None:
+            return None
+        month = self.event_month(event, by_id)
+        if month is None:
+            month = self.start_month if year == self.start else 1
+        return self._month(year, month)
+
+    def check_spouse_countries(self) -> None:
+        """Error on married spouses living in different countries in any month (a documented limitation)."""
+        start = self._month(self.start, self.start_month)
+        end = self._month(self.end, 12)
+        by_id = {e.id: e for e in self.spec.events if e.id is not None}
+        timelines: dict[str, dict[int, str]] = {}
+        for p in self.spec.people:
+            entries = [(start, p.country or US)]
+            for entry in p.residency or ():
+                if isinstance(entry, s.ResidenceEntry):
+                    when, country = entry.from_, getattr(entry, "country", US)
+                else:
+                    when, country = entry[0], US
+                year, month = (int(part) for part in when.split("-"))
+                entries.append((self._month(year, month), country))
+            entries.sort(key=lambda item: item[0])  # as Person: from the start, a later entry for a month wins
+            timelines[p.id] = dict(entries)
+        # Marriages: (path, spouses, first month, month it ends).
+        marriages: list[tuple[str, tuple[str, str], int]] = []
+        for i, marriage in enumerate(self.spec.relationships.marriages):
+            begins = start if marriage.year is None or marriage.year <= self.start else self._month(marriage.year, 1)
+            marriages.append((f"relationships.marriages[{i}]", marriage.spouses, begins))
+        endings: list[tuple[int, set[str]]] = []
+        moves: list[tuple[int, str, str]] = []
+        for i, event in enumerate(self.spec.events):
+            index = self._event_index(event, by_id)
+            if index is None:
+                continue
+            if isinstance(event, s.MarryEvent):
+                marriages.append((f"events[{i}]", (event.person, event.spouse), index))
+            elif isinstance(event, s.DivorceEvent):
+                endings.append((index, {event.person, event.spouse}))
+            elif isinstance(event, s.DieEvent):
+                endings.append((index, {event.person}))
+            elif isinstance(event, s.MoveEvent):
+                regions = fragments.region_values(event)
+                if event.country is not None or regions:
+                    moves.append((index, event.person, event.country or US))
+        spans = []
+        for path, (a, b), begins in marriages:
+            if a not in timelines or b not in timelines or a == b:
+                continue
+            ends = min([index for index, who in endings if index > begins and who & {a, b}], default=end + 1)
+            spans.append((path, a, b, begins, ends))
+        for index, mover, country in sorted(moves, key=lambda item: item[0]):
+            if mover not in timelines:
+                continue
+            timelines[mover][index] = country
+            for _, a, b, begins, ends in spans:  # a move takes the spouse along
+                if begins <= index < ends and mover in (a, b):
+                    timelines[b if mover == a else a][index] = country
+
+        def country_at(pid: str, index: int) -> str:
+            current = None
+            for when, country in sorted(timelines[pid].items()):
+                if when > index:
+                    break
+                current = country
+            return current if current is not None else timelines[pid][min(timelines[pid])]
+
+        for path, a, b, begins, ends in spans:
+            for index in range(max(begins, start), min(ends, end + 1)):
+                ca, cb = country_at(a, index), country_at(b, index)
+                if ca != cb:
+                    names = f"{self.people[a].name} and {self.people[b].name}"
+                    self.error(
+                        path,
+                        f"{names} are married but live in different countries from {index // 12}-{index % 12 + 1:02d} "
+                        f"({ca} and {cb}). Spouses in different countries are a known limitation of the model, not a "
+                        "mistake in the spec: a household's payment and filing units cannot span countries yet.",
+                        "keep married spouses in the same country in every month (a move event moves both "
+                        "spouses), or model the spouses as separate households.",
+                        "spouses_in_different_countries",
+                    )
+                    break
 
     # --- people ---
 

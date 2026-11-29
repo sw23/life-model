@@ -123,7 +123,7 @@ class TestUSFragment(unittest.TestCase):
         self.assertEqual(s.EVENT_ACTIONS[-1], "disability")
         self.assertEqual(len(s.EVENT_ACTIONS), len(set(s.EVENT_ACTIONS)))
         self.assertIsNone(us.person_block)
-        self.assertIsNone(us.residence)
+        self.assertIs(us.residence, s.USResidence)  # Plan 36.5: the U.S. residence entry
 
     def test_assembled_unions_keep_their_discriminators(self):
         assert_discriminated(self)

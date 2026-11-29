@@ -34,11 +34,13 @@ __all__ = [
     "RegionFieldError",
     "UnknownCountryError",
     "UnknownRegionError",
+    "UnsupportedCountryError",
     "get_country",
     "is_test_only",
     "known_countries",
     "parse_jurisdiction",
     "register_country",
+    "require_supported",
     "unregister_country",
 ]
 
@@ -56,6 +58,14 @@ class UnknownRegionError(ValueError):
 
 class RegionFieldError(ValueError):
     """A region given under a field the country does not use (``{country: CA, state: ON}``)."""
+
+
+class UnsupportedCountryError(ValueError):
+    """A residence in a registered country the engine cannot simulate yet.
+
+    Until Plan 37 (the tax-system protocol) a person can live only in the U.S. or in a stub country
+    that a test registered with ``test_only=True``.
+    """
 
 
 @dataclass(frozen=True)
@@ -148,6 +158,8 @@ class Country:
 
 
 _COUNTRIES: dict[str, Country] = {}
+#: The real countries a person can live in (Plan 37 adds a country by giving it a tax system).
+_SIMULATED = frozenset({"US"})
 _TEST_ONLY: set[str] = set()
 _TEST_CURRENCIES: dict[str, str] = {}  # test country code -> the currency it registered
 
@@ -204,6 +216,23 @@ def unregister_country(code: str) -> None:
     currency = _TEST_CURRENCIES.pop(code, None)
     if currency is not None and not any(c.currency.code == currency for c in _COUNTRIES.values()):
         unregister_currency(currency)
+
+
+def require_supported(code: str) -> Country:
+    """The registered :class:`Country` for ``code``, if a person may live there in this release.
+
+    Raises:
+        UnknownCountryError: ``code`` is not registered.
+        UnsupportedCountryError: a real country other than the U.S. (Plan 37 adds its tax system);
+            a test-only country is allowed.
+    """
+    pack = get_country(code)
+    if pack.code not in _SIMULATED and not is_test_only(pack.code):
+        raise UnsupportedCountryError(
+            f"{pack.name} ({pack.code}) is registered but cannot be simulated yet: living outside the United "
+            "States needs its tax system (Plan 37)"
+        )
+    return pack
 
 
 def parse_jurisdiction(country: str | None = None, **region_field: str | None) -> Jurisdiction:

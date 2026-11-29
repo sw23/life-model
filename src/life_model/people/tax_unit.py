@@ -182,10 +182,12 @@ class TaxUnit:
         self._warn_if_mixed_states()
 
     def _warn_if_mixed_states(self) -> None:
-        """Warn once (per head, per run) when members declare differing states.
+        """Warn once (per head, per run) when members declare differing U.S. states.
 
         The unit taxes the whole combined income in the head's state, and which spouse is the
         head depends on construction order — make that visible instead of silently varying.
+        Only U.S. regions are compared: ``Person.state`` is None while a member lives outside the
+        U.S. (spouses in different countries are a validator error, not a mixed-state unit).
         """
         head = self.members[0]
         declared = {m.state for m in self.members if m.state is not None}

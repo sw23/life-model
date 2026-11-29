@@ -235,9 +235,18 @@ def _compile_one(builder: "_Builder", timing: EventTiming, event, year: int) -> 
         ]
 
     if action == "move":
+        place = builder.move_destination(event)
         return [
             _life_event(
-                year, _name(event, f"{person.name} moves"), event, _move, builder, person, event, timing.day_of(event)
+                year,
+                _name(event, f"{person.name} moves"),
+                event,
+                _move,
+                builder,
+                person,
+                event,
+                timing.day_of(event),
+                place,
             )
         ]
 
@@ -370,11 +379,16 @@ def _change_job(builder: "_Builder", person, event: s.ChangeJobEvent) -> None:
             builder.build_stock_plan(agent, event.new_job.stock_plan)
 
 
-def _move(builder: "_Builder", person, event: s.MoveEvent, day: int | None) -> None:
-    if event.state is not None:
-        person.state = event.state
+def _move(builder: "_Builder", person, event: s.MoveEvent, day: int | None, place) -> None:
+    # ``place`` is the new residence (``_Builder.move_destination``): a U.S. state code, a Jurisdiction, or None.
+    if isinstance(place, str):
+        person.state = place
         if person.spouse is not None:
-            person.spouse.state = event.state
+            person.spouse.state = place
+    elif place is not None:
+        person.move_to(place)
+        if person.spouse is not None:
+            person.spouse.move_to(place)
     if event.end_rental is not None:
         _end_rental(builder, person, event.end_rental)
     if event.sell_home is not None:

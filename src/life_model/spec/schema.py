@@ -106,6 +106,9 @@ class SpecModel(BaseModel):
     #: Fields serialized only when set (the output-shape rule: a spec that does not use a newer field dumps
     #: as it did before the field existed, so ``RunResult.to_json`` is unchanged).
     _OMIT_WHEN_NONE: ClassVar[tuple[str, ...]] = ()
+    #: Field name -> its spec key, for a key that is not a Python name (``from_`` is written ``from``). The
+    #: field declares the key as its ``alias``; a dump writes the key even without ``by_alias``.
+    _KEYS: ClassVar[dict[str, str]] = {}
 
     @model_serializer(mode="wrap")
     def _omit_unset_fields(self, handler: SerializerFunctionWrapHandler) -> Any:
@@ -114,6 +117,8 @@ class SpecModel(BaseModel):
             for name in self._OMIT_WHEN_NONE:
                 if data.get(name, "") is None:
                     del data[name]
+        if self._KEYS and isinstance(data, dict):
+            data = {self._KEYS.get(name, name): value for name, value in data.items()}
         return data
 
 
@@ -2893,10 +2898,49 @@ class SelfEmployment(SpecModel):
 # --- People --------------------------------------------------------------------------------------
 
 
+class ResidenceEntry(SpecModel):
+    """Base of every country's residence entry (the object form of people[].residency): the month it starts.
+    Each country's entry adds ``country`` and that country's region field."""
+
+    _KEYS = {"from_": "from"}
+
+    from_: YearMonth = spec_field(alias="from", description="The month the residence starts (YYYY-MM).", unit="YYYY-MM")
+
+
+class USResidence(ResidenceEntry):
+    """A residence in the United States: {from: YYYY-MM, country: US, state: XX}."""
+
+    country: Literal["US"] = spec_field(description="The United States.")
+    state: str | None = spec_field(
+        None,
+        description="Two-letter state with a state tax pack, or 'DEFAULT'; defaults to meta.default_state. A state "
+        "without a pack is an error.",
+    )
+
+
+class Citizenship(SpecModel):
+    """A citizenship, or a permanent residence (a U.S. green card), held from a month on."""
+
+    _KEYS = {"from_": "from"}
+
+    country: str = spec_field(description="ISO 3166-1 alpha-2 country code (uppercase).", core="Citizenship.country")
+    kind: Literal["citizen", "permanent_resident"] = spec_field(
+        "citizen", description="A citizenship, or a permanent residence.", core="Citizenship.kind"
+    )
+    from_: YearMonth | None = spec_field(
+        None,
+        alias="from",
+        description="The month it is acquired (naturalization); unset: held from before the run.",
+        unit="YYYY-MM",
+        core="Citizenship.start",
+    )
+
+
 class Person(SpecModel):
     """A person and everything they own."""
 
     CORE_CLASS = "Person"
+    _OMIT_WHEN_NONE = ("country", "citizenship")
 
     id: Identifier = spec_field(description="Unique person id (referenced by relationships, events, trusts).")
     name: str = spec_field(description="Display name.", core="Person.name")
@@ -2927,12 +2971,26 @@ class Person(SpecModel):
         "deliberately); defaults to meta.default_state. A state without a pack is an error.",
         core="Person.state",
     )
-    residency: list[tuple[YearMonth, str]] | None = spec_field(
+    country: str | None = spec_field(
         None,
-        description="Moves: [[YYYY-MM, state], ...], the state from each month on (before the first, 'state'). A year "
-        "with a move files part-year state returns: wages by the months worked in each state, other income by "
-        "residence when received.",
+        description="Country of residence in the first month (ISO 3166-1 alpha-2); unset or 'US' is the United "
+        "States, whose region field is 'state'. Another country's region is given in its own field (see Countries), "
+        "and a U.S. state with another country is an error.",
+        core="Person.country",
+    )
+    residency: list["ResidencyEntry"] | None = spec_field(
+        None,
+        description="Moves: [[YYYY-MM, state], ...] (a U.S. state) or {from: YYYY-MM, country: XX, <region field>: "
+        "...} entries (any country's residence entry; see Countries), the residence from each month on (before "
+        "the first, 'country' and 'state'). A year with a move files part-year state returns: wages by the months "
+        "worked in each state, other income by residence when received.",
         core="Person.residency",
+    )
+    citizenship: list[str | Citizenship] | None = spec_field(
+        None,
+        description="Citizenships: country codes, or {country, kind, from} entries. Unset: a citizen of the first "
+        "residence country only (the validator warns when the household involves more than one country).",
+        core="Person.citizenships",
     )
     widowed_year: Year | None = spec_field(
         None,
@@ -3080,8 +3138,15 @@ class ChangeJobEvent(EventBase):
 class MoveEvent(EventBase):
     """Move: change state of residence, end a rental, and/or buy or sell a home."""
 
+    _OMIT_WHEN_NONE = ("country",)
+
     action: Literal["move"]
     state: str | None = spec_field(None, description="New two-letter state (applies to the person and their spouse).")
+    country: str | None = spec_field(
+        None,
+        description="New country of residence (ISO 3166-1 alpha-2; applies to the person and their spouse); unset "
+        "with 'state' is the United States. Its region goes in its own field (see Countries).",
+    )
     end_rental: Identifier | None = spec_field(None, description="Id of a rental that ends.")
     sell_home: Identifier | None = spec_field(None, description="Id of a home that is sold.")
     buy_home: Home | None = spec_field(None, description="A home bought now (always paid from accounts).")
@@ -3562,12 +3627,17 @@ Account: Any = None
 Event: Any = None
 #: Every country's residence entry, discriminated by ``country`` (None until a fragment registers one).
 Residence: Any = None
+#: An item of ``people[].residency``: the U.S. ``[YYYY-MM, state]`` pair, or a :data:`Residence` entry.
+ResidencyEntry: Any = None
 #: Every country's election, discriminated by ``election`` (None until a fragment registers one).
 Election: Any = None
 #: Every event action name, in schema order.
 EVENT_ACTIONS: tuple[str, ...] = ()
 #: The person block fields ``_assemble`` added to ``Person``.
 _PERSON_BLOCKS: tuple[str, ...] = ()
+#: The region fields ``_assemble`` added to ``Person`` and ``MoveEvent`` (a country's region field that is not
+#: already one of their fields, such as a stub country's ``district``).
+_REGION_FIELDS: tuple[str, ...] = ()
 
 
 def _union(models: list[type[BaseModel]], key: str) -> Any:
@@ -3587,24 +3657,62 @@ def _set_annotation(model: type[BaseModel], name: str, annotation: Any) -> None:
         )
 
 
+def _region_fields(found: tuple) -> dict[str, list[str]]:
+    """Region field name -> the countries using it, for the fields ``_assemble`` adds to Person and MoveEvent.
+
+    A field a fragment lists in its legacy placement (the U.S. ``people[].state``) is already a field of both.
+    """
+    native = {path.removeprefix("people[].") for fragment in found for path in fragment.legacy_fields}
+    out: dict[str, list[str]] = {}
+    for fragment in found:
+        name = _fragments.region_field(fragment.country)
+        if name is None or name in native:
+            continue
+        for model in (Person, MoveEvent):
+            if name in model.__pydantic_fields__:
+                raise _fragments.FragmentRegistrationError(
+                    f"fragment {fragment.country}: region field {name!r} is already a {model.__name__} field"
+                )
+        out.setdefault(name, []).append(fragment.country)
+    return out
+
+
+def _region_field_info(name: str, countries: list[str], what: str) -> FieldInfo:
+    codes = ", ".join(countries)
+    return FieldInfo.from_annotated_attribute(
+        str | None, spec_field(None, description=f"{what} with country {codes}: the {name} code (see Countries).")
+    )
+
+
 def _assemble() -> None:
-    """Build the fragment unions and person blocks, and rebuild the models that hold them."""
-    global Account, Event, Residence, Election, EVENT_ACTIONS, _PERSON_BLOCKS
+    """Build the fragment unions, region fields and person blocks, and rebuild the models that hold them."""
+    global Account, Event, Residence, ResidencyEntry, Election, EVENT_ACTIONS, _PERSON_BLOCKS, _REGION_FIELDS
     found = _fragments.fragments()
     events = [model for fragment in found for model in fragment.events]
     Account = _union([model for fragment in found for model in fragment.accounts], "kind")
     Event = _union(events, "action")
     Residence = _union([fragment.residence for fragment in found if fragment.residence is not None], "country")
+    ResidencyEntry = tuple[YearMonth, str] if Residence is None else tuple[YearMonth, str] | Residence
     Election = _union([model for fragment in found for model in fragment.elections], "election")
     EVENT_ACTIONS = tuple(action for model in events for action in _fragments.discriminator_values(model, "action"))
     _set_annotation(Person, "accounts", list[Account])
+    _set_annotation(Person, "residency", list[ResidencyEntry] | None)
     _set_annotation(AddAccountEvent, "account", Account)
     _set_annotation(HouseholdSpec, "events", list[Event])
-    blocks = {fragment.block_field: fragment for fragment in found if fragment.block_field is not None}
-    for name in _PERSON_BLOCKS:
-        del Person.__pydantic_fields__[name]
-    own = tuple(name for name in Person._OMIT_WHEN_NONE if name not in _PERSON_BLOCKS)
+    for name in _PERSON_BLOCKS + _REGION_FIELDS:
+        Person.__pydantic_fields__.pop(name, None)
+    for name in _REGION_FIELDS:
+        del MoveEvent.__pydantic_fields__[name]
+    own = tuple(name for name in Person._OMIT_WHEN_NONE if name not in _PERSON_BLOCKS + _REGION_FIELDS)
+    move_own = tuple(name for name in MoveEvent._OMIT_WHEN_NONE if name not in _REGION_FIELDS)
     _PERSON_BLOCKS = ()
+    _REGION_FIELDS = ()
+    for name, countries in _region_fields(found).items():
+        Person.__pydantic_fields__[name] = _region_field_info(name, countries, "Region of residence in the first month")
+        MoveEvent.__pydantic_fields__[name] = _region_field_info(name, countries, "New region of residence")
+        _REGION_FIELDS += (name,)
+    MoveEvent._OMIT_WHEN_NONE = move_own + _REGION_FIELDS
+    blocks = {fragment.block_field: fragment for fragment in found if fragment.block_field is not None}
     for name, fragment in blocks.items():
         if name in Person.__pydantic_fields__:
             raise _fragments.FragmentRegistrationError(
@@ -3614,8 +3722,9 @@ def _assemble() -> None:
             fragment.person_block | None, spec_field(None, description=_fragments.block_description(fragment))
         )
         _PERSON_BLOCKS += (name,)
-    Person._OMIT_WHEN_NONE = own + _PERSON_BLOCKS  # Person's own optional fields, then the blocks
-    for model in (Person, AddAccountEvent, HouseholdSpec):
+    # Person's own optional fields, then the region fields, then the blocks
+    Person._OMIT_WHEN_NONE = own + _REGION_FIELDS + _PERSON_BLOCKS
+    for model in (Person, MoveEvent, AddAccountEvent, HouseholdSpec):
         model.model_rebuild(force=True)
 
 

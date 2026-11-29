@@ -45,6 +45,7 @@ Each country pack contributes its part of the spec as a fragment (`life_model.sp
 
 Region field: `state`. Currency: USD.
 
+- Residence entry: [USResidence](#usresidence).
 - Legacy placement: `meta.default_state`, `people[].state`, `people[].residency`, `people[].widowed_year`, `people[].estimated_payments`, `people[].social_security`, `people[].healthcare`, `people[].self_employment`, `people[].roth_conversion`, `relationships.marriages[].filing_status`.
 - Account kinds: `bank`, `cash_reserve`, `fixed_income`, `brokerage`, `401k`, `traditional_ira`, `roth_ira`, `hsa`, `529`, `inherited_pretax`, `pension`, `annuity`, `daf`, `trust`.
 - Events: `marry`, `divorce`, `retire`, `change_job`, `move`, `buy_home`, `sell_home`, `one_time_expense`, `recurring_expense`, `change_spending`, `add_account`, `reserve_cash`, `contribute`, `stop_contribution`, `change_contribution`, `convert_to_roth`, `claim_social_security`, `die`, `refinance`, `renew_mortgage`, `pay_mortgage_at_maturity`, `prepay_mortgage`, `heloc_draw`, `draw_bridge`, `repay_bridge`, `disability`.
@@ -143,7 +144,9 @@ Builds: `Person`.
 | `gender` | `"male"` \\| `"female"` \\| `"other"` |  | `"other"` | `Person.gender` | Gender at birth for the mortality table ('other' blends). |
 | `retirement_age` | number | age | **required** | `Person.retirement_age` | Age at which every job stops. |
 | `state` | string (optional) |  | — | `Person.state` | Two-letter state of residence with a state tax pack, or 'DEFAULT' (the flat default rate, chosen deliberately); defaults to meta.default_state. A state without a pack is an error. |
-| `residency` | list[list[string, string]] (optional) |  | — | `Person.residency` | Moves: [[YYYY-MM, state], ...], the state from each month on (before the first, 'state'). A year with a move files part-year state returns: wages by the months worked in each state, other income by residence when received. |
+| `country` | string (optional) |  | — | `Person.country` | Country of residence in the first month (ISO 3166-1 alpha-2); unset or 'US' is the United States, whose region field is 'state'. Another country's region is given in its own field (see Countries), and a U.S. state with another country is an error. |
+| `residency` | list[list[string, string] \\| [USResidence](#usresidence)] (optional) |  | — | `Person.residency` | Moves: [[YYYY-MM, state], ...] (a U.S. state) or {from: YYYY-MM, country: XX, <region field>: ...} entries (any country's residence entry; see Countries), the residence from each month on (before the first, 'country' and 'state'). A year with a move files part-year state returns: wages by the months worked in each state, other income by residence when received. |
+| `citizenship` | list[string \\| [Citizenship](#citizenship)] (optional) |  | — | `Person.citizenships` | Citizenships: country codes, or {country, kind, from} entries. Unset: a citizen of the first residence country only (the validator warns when the household involves more than one country). |
 | `widowed_year` | integer (optional) | year | — | `Person.widowed_year` | The year a spouse died before the run: qualifying surviving spouse for the two following years while a dependent child lives with the person. |
 | `estimated_payments` | [EstimatedPayments](#estimatedpayments) (optional) |  | — | `Person.estimated_payments` | Federal estimated tax payments. |
 | `mortality` | `"immortal"` \\| `"stochastic"` \\| `"fixed_age"` |  | `"immortal"` | `Person.mortality_mode` | How death is decided each year. |
@@ -164,6 +167,26 @@ Builds: `Person`.
 | `contribution_plans` | list[[ContributionPlan](#contributionplan)] (optional) |  | — | `ContributionPlan` | Recurring contributions (person.add_contribution_plan). |
 | `savings_policy` | [SavingsPolicy](#savingspolicy) (optional) |  | — | `SavingsPolicy` | Surplus sweep above a cash floor (person.savings_policy). |
 | `roth_conversion` | [RothConversion](#rothconversion) (optional) |  | — | `RothConversionPolicy` | A standing yearly Roth conversion (person.roth_conversion_policy). |
+
+## USResidence
+
+A residence in the United States: {from: YYYY-MM, country: US, state: XX}.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `from` | string | YYYY-MM | **required** |  | The month the residence starts (YYYY-MM). |
+| `country` | `"US"` |  | **required** |  | The United States. |
+| `state` | string (optional) |  | — |  | Two-letter state with a state tax pack, or 'DEFAULT'; defaults to meta.default_state. A state without a pack is an error. |
+
+## Citizenship
+
+A citizenship, or a permanent residence (a U.S. green card), held from a month on.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `country` | string |  | **required** | `Citizenship.country` | ISO 3166-1 alpha-2 country code (uppercase). |
+| `kind` | `"citizen"` \\| `"permanent_resident"` |  | `"citizen"` | `Citizenship.kind` | A citizenship, or a permanent residence. |
+| `from` | string (optional) | YYYY-MM | — | `Citizenship.start` | The month it is acquired (naturalization); unset: held from before the run. |
 
 ## EstimatedPayments
 
@@ -1187,6 +1210,7 @@ Move: change state of residence, end a rental, and/or buy or sell a home.
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"move"` |  | **required** |  |  |
 | `state` | string (optional) |  | — |  | New two-letter state (applies to the person and their spouse). |
+| `country` | string (optional) |  | — |  | New country of residence (ISO 3166-1 alpha-2; applies to the person and their spouse); unset with 'state' is the United States. Its region goes in its own field (see Countries). |
 | `end_rental` | string (optional) |  | — |  | Id of a rental that ends. |
 | `sell_home` | string (optional) |  | — |  | Id of a home that is sold. |
 | `buy_home` | [Home](#home) (optional) |  | — |  | A home bought now (always paid from accounts). |

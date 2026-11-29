@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar, Optional
 
 from ..account.job401k import Job401kAccount
+from ..jurisdiction import Citizenship, Jurisdiction
 from ..ledger import FlowKind, cash_label, debt_label
 from ..limits import federal_retirement_age
 from ..model import Event, EventKind, LifeModel, LifeModelAgent, snap_money
@@ -18,6 +19,7 @@ from ..tax.deductions import deductible_charity, salt_cap, senior_deduction
 from ..tax.federal import FilingStatus, get_federal_standard_deduction
 from ..tax.income import IncomeLedger, IncomeType
 from ..tax.tax import TaxesDue
+from .country_profile import CountryProfile
 from .family import Family
 from .mortality import get_blended_chance_of_mortality, get_chance_of_mortality, monthly_hazard
 from .types import GenderAtBirth, MortalityMode
@@ -28,6 +30,63 @@ if TYPE_CHECKING:
     from ..dependents.child import Child
     from ..insurance.social_security import SocialSecurity
     from ..tax.payments import EstimatedPayments
+
+
+#: The United States' country code: ``Person.state`` and the legacy residence forms are U.S. states.
+_US = "US"
+
+
+def _as_jurisdiction(place: "str | Jurisdiction | None") -> Jurisdiction:
+    """A residence entry as a :class:`Jurisdiction`: a bare code (or None) is a U.S. state."""
+    if isinstance(place, Jurisdiction):
+        return place
+    if place is None or isinstance(place, str):
+        return Jurisdiction(_US, place)
+    raise TypeError(f"a residence is a U.S. state code, None or a Jurisdiction, got {place!r}")
+
+
+def _initial_residence(state: str | None, country: str | None, jurisdiction: "Jurisdiction | None") -> Jurisdiction:
+    """The first residence from ``Person``'s ``state`` / ``country`` / ``jurisdiction`` arguments."""
+    from ..countries import parse_jurisdiction
+
+    if jurisdiction is not None:
+        if state is not None or country is not None:
+            raise ValueError("give jurisdiction= alone, not with state= or country=")
+        return _as_jurisdiction(jurisdiction)
+    if country is None or country == _US:
+        return Jurisdiction(_US, state)
+    # A U.S. state given with another country: the error names the country's own region field.
+    return parse_jurisdiction(country) if state is None else parse_jurisdiction(country, state=state)
+
+
+def _check_residence(model: LifeModel, place: Jurisdiction) -> None:
+    """Refuse a residence the engine cannot simulate.
+
+    A U.S. state needs a tax pack (:class:`~life_model.config.models.UnknownStateError`). Another country
+    must be registered and simulated (until Plan 37, only test-only countries), with a region from its table.
+    """
+    if place.country == _US:
+        if place.region is not None:
+            model.config.tax.state.resolve_state_code(place.region)
+        return
+    from ..countries import require_supported
+
+    pack = require_supported(place.country)
+    if place.region is not None and pack.parse_region(place.region) != place.region:
+        raise ValueError(f"{place}: use {pack.name}'s code {pack.parse_region(place.region)!r}, not an alias")
+
+
+def _citizenships(given: "Sequence[Citizenship | str] | None", first_country: str) -> "tuple[Citizenship, ...]":
+    """The citizenship set: the entries given (codes become citizenships held from before the run), else one
+    citizenship of the first residence country."""
+    from ..countries import get_country
+
+    if given is None:
+        return (Citizenship(first_country),)
+    held = tuple(entry if isinstance(entry, Citizenship) else Citizenship(entry) for entry in given)
+    for citizenship in held:
+        get_country(citizenship.country)
+    return held
 
 
 class Person(LifeModelAgent):
@@ -76,8 +135,11 @@ class Person(LifeModelAgent):
         mortality_mode: MortalityMode = MortalityMode.IMMORTAL,
         death_age: int | None = None,
         state: str | None = None,
+        country: str | None = None,
+        jurisdiction: "Jurisdiction | None" = None,
         birth: str | None = None,
-        residency: "Sequence[tuple[str, str]] | None" = None,
+        residency: "Sequence[tuple[str, str | Jurisdiction | None]] | None" = None,
+        citizenships: "Sequence[Citizenship | str] | None" = None,
         widowed_year: int | None = None,
         estimated_payments: "EstimatedPayments | None" = None,
         unpaid_bills_debt: float = 0.0,
@@ -105,13 +167,28 @@ class Person(LifeModelAgent):
             state (str, optional): Two-letter state of residence for state income tax (a state with a
                 tax pack, or ``"DEFAULT"`` for the flat default rate). Defaults to ``None``, which falls
                 back to ``config.tax.state.default_state``. A code without a pack raises
-                :class:`~life_model.config.models.UnknownStateError`.
+                :class:`~life_model.config.models.UnknownStateError`. A U.S. state, whatever ``country``
+                says: ``state="CA"`` is California.
+            country (str, optional): The country of residence (ISO 3166-1 alpha-2; keyword-only). None
+                or ``"US"`` is the United States, with ``state`` as its region. Another country is
+                given alone (a country-level residence) or through ``jurisdiction``; with ``state`` it is
+                a :class:`~life_model.countries.RegionFieldError` (the message names the country's own
+                region field). Until Plan 37 only the U.S. and test-only countries can be lived in
+                (:class:`~life_model.countries.UnsupportedCountryError`).
+            jurisdiction (Jurisdiction, optional): The residence as a
+                :class:`~life_model.jurisdiction.Jurisdiction` (keyword-only), in place of ``state`` and
+                ``country``: ``Jurisdiction("US", "CA")`` is ``state="CA"``.
             birth (str, optional): Birth month ``"YYYY-MM"`` (keyword-only). When given with
                 ``age``, the two must agree.
-            residency (optional): The residency timeline ``[("YYYY-MM", state), ...]`` (keyword-only):
-                the state from each month on. Before its first entry the person lives in
-                ``state``. A unit files in its head's state each month: a year with moves files part-year
-                returns (wages by the months worked in each state, other income by residence at receipt).
+            residency (optional): The residency timeline ``[("YYYY-MM", residence), ...]`` (keyword-only):
+                the residence from each month on, a U.S. state code (``"CA"`` is California), None (the
+                default state) or a :class:`~life_model.jurisdiction.Jurisdiction`. Before its first
+                entry the person lives in ``state``. A unit files in its head's state each month: a year
+                with moves files part-year returns (wages by the months worked in each state, other income
+                by residence at receipt).
+            citizenships (optional): The person's citizenships (keyword-only):
+                :class:`~life_model.jurisdiction.Citizenship` entries or country codes. Defaults to one
+                citizenship of the first residence country.
             widowed_year (int, optional): The year a spouse died before the run (keyword-only): the person
                 files as a qualifying surviving spouse for the two following years while a dependent child
                 lives with them (IRC §2(a)).
@@ -121,10 +198,13 @@ class Person(LifeModelAgent):
         """
         if not math.isfinite(unpaid_bills_debt) or unpaid_bills_debt < 0:
             raise ValueError("Opening unpaid-bills debt must be finite and non-negative")
-        # A state without a tax pack is refused before the person joins the model.
-        for code in [state, *(entry[1] for entry in residency or ())]:
-            if code is not None:
-                family.model.config.tax.state.resolve_state_code(code)
+        # A state without a tax pack (or a country the engine cannot simulate) is refused before the person
+        # joins the model.
+        initial = _initial_residence(state, country, jurisdiction)
+        timeline = [(when, _as_jurisdiction(code)) for when, code in residency or ()]
+        for place in [initial, *(place for _, place in timeline)]:
+            _check_residence(family.model, place)
+        held = _citizenships(citizenships, initial.country)
         super().__init__(family.model)
         self.family = family
         self.name = name
@@ -152,9 +232,17 @@ class Person(LifeModelAgent):
         if getattr(spending, "person", None) is None:
             spending.person = self  # whose spending it is (reporting: the agent frame's Owner column)
             spending._start_schedule()
-        #: The residency timeline: ``(month index, state)`` from that month on.
-        self._residency: list[tuple[int, str | None]] = []
-        self._set_residency(state, residency)
+        #: The residency timeline: ``(month index, Jurisdiction)`` from that month on.
+        self._residency: list[tuple[int, Jurisdiction]] = []
+        self._set_residency(initial, timeline)
+        #: The person's citizenships (Plan 36-D3), in the order given.
+        self.citizenships: tuple[Citizenship, ...] = held
+        # One CountryProfile per country the person connects to, in connection order (Plan 35 D19).
+        self._profiles: dict[str, CountryProfile] = {}
+        for _, place in self._residency:
+            self.connect_country(place.country)
+        for citizenship in held:
+            self.connect_country(citizenship.country)
         #: The year this person's spouse died (qualifying surviving spouse for two years after, IRC §2(a)).
         self.spouse_death_year: int | None = widowed_year
         #: Federal estimated tax payments policy.
@@ -356,24 +444,22 @@ class Person(LifeModelAgent):
         """Get all child dependents for this person from the registry"""
         return self.model.registries.children.get_items(self)
 
-    # --- residency ---
+    # --- residency, citizenship and country profiles ---
 
-    def _set_residency(self, state: str | None, residency) -> None:
+    def _set_residency(self, initial: Jurisdiction, timeline) -> None:
         from ..model import month_index, parse_year_month
 
         start = month_index(self.model.year, self.model.month)
-        timeline: list[tuple[int, str | None]] = [(start, state)]
-        for when, code in residency or ():
+        entries: list[tuple[int, Jurisdiction]] = [(start, initial)]
+        for when, place in timeline:
             year, month = parse_year_month(when) if isinstance(when, str) else when
-            timeline.append((month_index(year, month), code))
-        timeline.sort(key=lambda item: item[0])
-        for _, code in timeline:
-            self._check_state(code)
+            entries.append((month_index(year, month), place))
+        entries.sort(key=lambda item: item[0])
         # A later entry for the same month replaces an earlier one (the timeline's own first month wins
         # over ``state``).
-        merged: dict[int, str | None] = {}
-        for index, code in timeline:
-            merged[index] = code
+        merged: dict[int, Jurisdiction] = {}
+        for index, place in entries:
+            merged[index] = place
         self._residency = sorted(merged.items())
 
     def _check_state(self, code: str | None) -> None:
@@ -383,45 +469,135 @@ class Person(LifeModelAgent):
 
     @property
     def state(self) -> str | None:
-        """The state of residence this month (from the residency timeline)."""
+        """The U.S. state of residence this month (from the residency timeline); None while living outside
+        the U.S. (and for a U.S. resident with no state, who files in ``config.tax.state.default_state``)."""
         return self.state_at(self.model.year, self.model.month)
 
     @state.setter
     def state(self, value: str | None) -> None:
-        """Move to ``value`` from the current month on (later entries of the timeline are kept)."""
+        """Move to U.S. state ``value`` from the current month on (later entries of the timeline are kept)."""
+        self.move_to(Jurisdiction(_US, value))
+
+    def move_to(self, place: "Jurisdiction") -> None:
+        """Live in ``place`` from the current month on (later entries of the timeline are kept).
+
+        Only the residence timeline changes (Plan 38.5 adds the mechanics of a move between countries).
+        A country the person had not connected to gets its :class:`CountryProfile` now.
+        """
         from ..model import month_index
 
-        self._check_state(value)
+        place = _as_jurisdiction(place)
+        _check_residence(self.model, place)
         now = month_index(self.model.year, self.model.month)
         merged = dict(getattr(self, "_residency", []))
-        merged[now] = value
+        merged[now] = place
         self._residency = sorted(merged.items())
+        self.connect_country(place.country)
 
     @property
-    def residency(self) -> "list[tuple[str, str | None]]":
-        """The residency timeline as ``[("YYYY-MM", state), ...]``."""
-        return [(f"{index // 12}-{index % 12 + 1:02d}", code) for index, code in self._residency]
+    def residency(self) -> "list[tuple[str, str | Jurisdiction | None]]":
+        """The residency timeline as ``[("YYYY-MM", residence), ...]``: a U.S. residence as its state code
+        (None for the default state), any other as its :class:`~life_model.jurisdiction.Jurisdiction`."""
+        return [
+            (f"{index // 12}-{index % 12 + 1:02d}", place.region if place.country == _US else place)
+            for index, place in self._residency
+        ]
 
-    def state_at(self, year: int, month: int = 12) -> str | None:
-        """The state of residence in ``year``-``month``."""
+    @property
+    def residence(self) -> "Jurisdiction":
+        """The residence this month."""
+        return self.residence_at(self.model.year, self.model.month)
+
+    def residence_at(self, year: int, month: int = 12) -> "Jurisdiction":
+        """The residence in ``year``-``month`` (the first entry for a month before the timeline starts)."""
         from ..model import month_index
 
         target = month_index(year, month)
-        current = self._residency[0][1] if self._residency else None
-        for index, code in self._residency:
+        current = self._residency[0][1]
+        for index, place in self._residency:
             if index > target:
                 break
-            current = code
+            current = place
         return current
 
+    def state_at(self, year: int, month: int = 12) -> str | None:
+        """The U.S. state of residence in ``year``-``month`` (None while living outside the U.S.)."""
+        place = self.residence_at(year, month)
+        return place.region if place.country == _US else None
+
+    def jurisdictions_in_year(self, year: int) -> "list[Jurisdiction]":
+        """Every residence during ``year``, in order (one entry for a full-year resident)."""
+        places: list[Jurisdiction] = []
+        for month in range(1, 13):
+            place = self.residence_at(year, month)
+            if not places or places[-1] != place:
+                places.append(place)
+        return places
+
     def states_in_year(self, year: int) -> "list[str | None]":
-        """The states lived in during ``year``, in order (one entry for a full-year resident)."""
+        """The U.S. states lived in during ``year``, in order (one entry for a full-year resident; the months
+        spent outside the U.S. are left out, so a year lived wholly abroad has none)."""
         states: list[str | None] = []
         for month in range(1, 13):
-            code = self.state_at(year, month)
-            if not states or states[-1] != code:
-                states.append(code)
+            place = self.residence_at(year, month)
+            if place.country == _US and (not states or states[-1] != place.region):
+                states.append(place.region)
         return states
+
+    def residence_countries(self, year: int) -> "list[str]":
+        """The countries lived in during ``year``, in order of first arrival."""
+        return list(dict.fromkeys(place.country for place in self.jurisdictions_in_year(year)))
+
+    def months_resident_in(self, country: str, year: int) -> int:
+        """The months of ``year`` lived in ``country``."""
+        return sum(self.residence_at(year, month).country == country for month in range(1, 13))
+
+    def residence_years(self, country: str, *, from_age: float | None = None) -> float:
+        """Years lived in ``country`` (months / 12) from the start of the timeline, or from the month the
+        person reaches ``from_age`` when later, through the current month.
+
+        The timeline starts at the model's first month: residence before the run is not recorded yet.
+        """
+        from ..model import month_index
+
+        first = self._residency[0][0]
+        if from_age is not None:
+            birth = month_index(self.birth_year, self.birth_month)
+            first = max(first, birth + math.ceil(from_age * 12))
+        now = month_index(self.model.year, self.model.month)
+        months = sum(
+            self.residence_at(index // 12, index % 12 + 1).country == country for index in range(first, now + 1)
+        )
+        return months / 12
+
+    def is_citizen(self, country: str, year: int, month: int = 12) -> bool:
+        """Whether the person is a citizen of ``country`` in ``year``-``month`` (not a permanent resident)."""
+        return any(c.country == country and c.kind == "citizen" and c.held_at(year, month) for c in self.citizenships)
+
+    def citizenships_at(self, year: int, month: int = 12) -> "list[Citizenship]":
+        """The citizenships (and permanent residences) held in ``year``-``month``."""
+        return [c for c in self.citizenships if c.held_at(year, month)]
+
+    def connect_country(self, country: str) -> CountryProfile:
+        """The person's :class:`CountryProfile` for ``country``, created at the first connection."""
+        profile = self._profiles.get(country)
+        if profile is None:
+            profile = self._profiles[country] = CountryProfile(self, country)
+        return profile
+
+    def profile(self, country: str) -> CountryProfile:
+        """The person's :class:`CountryProfile` for ``country``; a KeyError when they never connected to it."""
+        try:
+            return self._profiles[country]
+        except KeyError:
+            raise KeyError(
+                f"{self.name} has no {country} profile (connected: {', '.join(self._profiles) or 'none'})"
+            ) from None
+
+    @property
+    def profiles(self) -> "dict[str, CountryProfile]":
+        """Every :class:`CountryProfile`, by country, in connection order."""
+        return dict(self._profiles)
 
     def _income_month(self) -> int:
         """The month income booked now belongs to (stamped on income entries for part-year returns)."""

@@ -50,10 +50,12 @@ from datetime import date
 from typing import Any, cast
 
 from ..config.financial_config import FinancialConfig
-from ..countries import DEFAULT_COUNTRY, get_country
+from ..countries import DEFAULT_COUNTRY, get_country, parse_jurisdiction, require_supported
 from ..currency import get_currency
+from ..jurisdiction import Citizenship, Jurisdiction
 from ..model import LifeModel, LifeModelAgent
 from ..people.family import Family
+from . import fragments
 from . import schema as s
 
 
@@ -385,6 +387,15 @@ def _check(spec: s.HouseholdSpec, config: FinancialConfig | None, check: bool) -
 # --- Population ----------------------------------------------------------------------------------
 
 
+def _citizenships(entries: "list[str | s.Citizenship] | None") -> "list[Citizenship] | None":
+    if entries is None:
+        return None
+    return [
+        Citizenship(entry) if isinstance(entry, str) else Citizenship(entry.country, entry.from_, entry.kind)
+        for entry in entries
+    ]
+
+
 def _growth(value: float | str) -> float | None:
     """Spec growth (percent or "economy") to the core convention (None follows the economy)."""
     return None if value == "economy" else float(value)
@@ -472,9 +483,10 @@ class _Builder:
             gender=GenderAtBirth(p.gender),
             mortality_mode=MortalityMode(p.mortality),
             death_age=p.death_age,
-            state=p.state if p.state is not None else self.spec.meta.default_state,
+            **self.initial_residence(p),
             birth=p.birth,
-            residency=[tuple(entry) for entry in p.residency] if p.residency else None,
+            residency=[self.residency_entry(entry) for entry in p.residency] if p.residency else None,
+            citizenships=_citizenships(p.citizenship),
             widowed_year=p.widowed_year,
             estimated_payments=_estimated_payments(p.estimated_payments),
             unpaid_bills_debt=p.unpaid_bills_debt,
@@ -482,6 +494,41 @@ class _Builder:
         person.spec_id = p.id
         self.built.people[p.id] = person
         return person
+
+    # --- residence ---
+
+    def initial_residence(self, p: s.Person) -> dict[str, Any]:
+        """``Person``'s residence keywords: ``state=`` for the U.S. (``meta.default_state`` when unset), else
+        ``jurisdiction=`` (the region given in the country's own field)."""
+        regions = fragments.region_values(p)
+        if p.country in (None, DEFAULT_COUNTRY) and set(regions) <= {"state"}:
+            return {"state": p.state if p.state is not None else self.spec.meta.default_state}
+        return {"jurisdiction": self.jurisdiction(p.country, regions)}
+
+    def residency_entry(self, entry: Any) -> tuple:
+        """A ``Person`` residency entry: the U.S. pair as it is, an object entry parsed by its country."""
+        if not isinstance(entry, s.ResidenceEntry):
+            return tuple(entry)
+        country = getattr(entry, "country", None)
+        return (entry.from_, self.jurisdiction(country, fragments.region_values(entry)))
+
+    def jurisdiction(self, country: str | None, regions: dict[str, str]):
+        """The jurisdiction for ``country`` and its region field (a U.S. residence without a state is in
+        ``meta.default_state``). A real country other than the U.S. raises ``UnsupportedCountryError``."""
+        place = parse_jurisdiction(country, **regions)
+        if place.country == DEFAULT_COUNTRY:
+            return Jurisdiction(
+                place.country, place.region if place.region is not None else self.spec.meta.default_state
+            )
+        require_supported(place.country)
+        return place
+
+    def move_destination(self, event: s.MoveEvent):
+        """A move's new residence: None when it names none, a bare ``state`` as its code, else a jurisdiction."""
+        regions = fragments.region_values(event)
+        if event.country is None and set(regions) <= {"state"}:
+            return event.state
+        return self.jurisdiction(event.country, regions)
 
     # --- jobs ---
 

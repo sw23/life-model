@@ -8,8 +8,8 @@
 The U.S. contributes today's spec in its *legacy placement*: its fields stay where they are, at the
 top level (``people[].state``, ``social_security``, ``filing_status``, ...), and every account kind and
 event of the schema is registered here in schema order, so the assembled unions, the JSON Schema and
-``docs/household-spec.md`` are what they were. It has no person block and no residence entry model
-yet (Plan 36.5 adds the residence entry).
+``docs/household-spec.md`` are what they were. Its residence entry is ``{from, country: US, state}``
+(Plan 36.5); it has no person block.
 
 The schema imports this lazily (``Country.spec_fragment``), after its models are defined.
 """
@@ -38,6 +38,7 @@ def fragment() -> Any:
 
     return SpecFragment(
         country="US",
+        residence=s.USResidence,
         accounts=(
             s.BankAccount,
             s.CashReserveAccount,

@@ -268,7 +268,7 @@ def render_markdown() -> str:
             core_arg = str(extra.get(s.CORE_KEY, ""))
             description = info.description or ""
             row = [
-                f"`{name}`",
+                f"`{info.alias or name}`",
                 _type_name(info.annotation),
                 unit,
                 _default(info),
