@@ -563,6 +563,33 @@ economy:
 `cost_pct` is read by the currency-conversion helper (Plan 36.6); it defaults to
 `0.0`.
 
+### Markets
+
+An investment's asset class has a market. `asset_class="equity"` (or `bond`,
+`cash`), and the same key in an `allocation`, means that class in the **home
+market of the account's currency**: a dollar account earns the dollar series,
+a CAD account the `CAD` block's. A key may name a country's market instead:
+`"equity:US"`, `"bond:CA"`. A market in the account's currency earns that
+currency's rate unchanged. A market in another currency earns, in the account's
+currency, each month
+
+```text
+(1 + r_market) * (fx_t / fx_{t-1}) - 1
+```
+
+where `r_market` is the market currency's monthly rate
+(`economy.monthly_rate("equity_return", currency=...)`) and `fx` is the
+account's currency per unit of the market's currency
+(`model.fx.rate(market, account)`) this month and last month. A Canadian
+holding an S&P 500 fund in a CAD account therefore gets the U.S. return plus
+the currency move. Drift and the year-end rebalance treat each key as its own
+sleeve, so `{equity: 60, "equity:US": 40}` drifts with the two returns and is
+reset to 60/40 each December. The validator rejects a market whose country is
+unknown (`unknown_market`), whose currency has no economy series
+(`missing_market_series`), or, in another currency than the account's, with no
+exchange rate to it (`missing_fx_pair`). The helpers are in
+`life_model/markets.py`.
+
 ## Monte Carlo studies
 
 Run many trials that differ only in their random draws and aggregate the results

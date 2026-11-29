@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, ClassVar, Optional
 from .economy import annual_to_monthly
 from .ledger import FlowKind
 from .limits import federal_retirement_age
+from .markets import ASSET_CLASS_RATES, market_annual_rate, market_monthly_rate, resolve_asset_class
 from .model import LifeModelAgent, snap_money
 from .situs import assign_situs
 
@@ -526,17 +527,18 @@ class Investment(FinancialAccount, ABC):
     exactly the annual rate, and every ``Investment`` subclass grows identically given the same
     rate. Money that arrives mid-year grows only from its month on. Subclasses that need a
     different growth model override :meth:`calculate_monthly_growth`.
+
+    An asset class is in the home market of the account's currency unless it names a market
+    (``"equity:US"``); a market in another currency adds the month's exchange-rate move
+    (:mod:`life_model.markets`).
     """
 
     # Apply growth before the month's bills are paid (0) so withdrawals see the grown balance.
     STEP_PRIORITY: ClassVar[dict[str, int]] = {"step": -10}
 
-    # Maps an account's asset class to the economy rate that drives its return.
-    _ASSET_CLASS_RATES: ClassVar[dict[str, str]] = {
-        "equity": "equity_return",
-        "bond": "bond_return",
-        "cash": "cash_yield",
-    }
+    # Maps an account's asset class to the economy rate that drives its return. An asset-class key may also
+    # name a market ("equity:US"; see life_model.markets), whose class part is a key of this table.
+    _ASSET_CLASS_RATES: ClassVar[dict[str, str]] = ASSET_CLASS_RATES
 
     def __init__(
         self,
@@ -556,8 +558,17 @@ class Investment(FinancialAccount, ABC):
         # return for this account's asset class, re-read each year so path/stochastic economies flow
         # through to account growth.
         self._growth_rate_override = growth_rate
-        if asset_class not in self._ASSET_CLASS_RATES:
-            raise ValueError(f"Unknown asset_class {asset_class!r}; expected one of {list(self._ASSET_CLASS_RATES)}")
+        # Asset-class key -> (economy rate name, market currency), resolved once per key.
+        self._markets: dict[str, tuple[str, str]] = {}
+        try:
+            self._market(asset_class)
+        except ValueError:
+            raise ValueError(
+                f"Unknown asset_class {asset_class!r}; expected one of {list(self._ASSET_CLASS_RATES)}, optionally "
+                "with a market country ('equity:US')"
+            ) from None
+        #: "equity", "bond" or "cash" in the account currency's home market, or "<class>:<country>" for that
+        #: class in a country's market ("equity:US").
         self.asset_class = asset_class
         #: Target allocation as fractions by asset class, or None (one ``asset_class``).
         self.allocation: dict[str, float] | None = None
@@ -574,14 +585,26 @@ class Investment(FinancialAccount, ABC):
         """Set the target asset allocation (percent by asset class, e.g. ``{"equity": 70, "bond": 30}``;
         must sum to 100). The account then grows at the blend of the economy's returns for those classes,
         drifting with them during the year and rebalanced to the target at each year end. None reverts to
-        the single ``asset_class``."""
+        the single ``asset_class``.
+
+        A key may name a market: ``"equity"`` is equity in the account currency's home market, and
+        ``"equity:US"`` or ``"bond:CA"`` the class in that country's market, which grows at its currency's
+        return with the exchange-rate move (:func:`~life_model.markets.market_monthly_rate`)."""
         if allocation is None:
             self.allocation = None
             self._weights = {}
             return
-        unknown = set(allocation) - set(self._ASSET_CLASS_RATES)
+        unknown = []
+        for key in allocation:
+            try:
+                self._market(key)
+            except ValueError:
+                unknown.append(key)
         if unknown:
-            raise ValueError(f"Unknown asset classes {sorted(unknown)}; expected {list(self._ASSET_CLASS_RATES)}")
+            raise ValueError(
+                f"Unknown asset classes {sorted(unknown)}; expected {list(self._ASSET_CLASS_RATES)}, optionally with "
+                "a market country ('equity:US')"
+            )
         if any(value < 0 for value in allocation.values()):
             raise ValueError("allocation percentages must be non-negative")
         total = sum(allocation.values())
@@ -601,13 +624,10 @@ class Investment(FinancialAccount, ABC):
         target allocation's blend), net of the expense ratio."""
         if self._growth_rate_override is not None:
             return self._growth_rate_override - self.expense_ratio_pct
-        economy = self.model.economy
         if self.allocation is not None:
-            gross = sum(
-                w * economy.rate(self._ASSET_CLASS_RATES[c], self.model.year) for c, w in self.allocation.items()
-            )
+            gross = sum(w * self._market_annual_rate(c) for c, w in self.allocation.items())
         else:
-            gross = economy.rate(self._ASSET_CLASS_RATES[self.asset_class], self.model.year)
+            gross = self._market_annual_rate(self.asset_class)
         return gross - self.expense_ratio_pct
 
     @growth_rate.setter
@@ -622,18 +642,34 @@ class Investment(FinancialAccount, ABC):
         fee = self.expense_ratio_pct / 12
         if self._growth_rate_override is not None:
             return annual_to_monthly(self._growth_rate_override) - fee
-        economy = self.model.economy
         if self._weights:
-            return sum(w * economy.monthly_rate(self._ASSET_CLASS_RATES[c]) for c, w in self._weights.items()) - fee
-        return economy.monthly_rate(self._ASSET_CLASS_RATES[self.asset_class]) - fee
+            return sum(w * self._market_monthly_rate(c) for c, w in self._weights.items()) - fee
+        return self._market_monthly_rate(self.asset_class) - fee
+
+    def _market(self, key: str) -> tuple[str, str]:
+        """``(economy rate name, market currency)`` of an asset-class key, resolved once
+        (:func:`~life_model.markets.resolve_asset_class`)."""
+        resolved = self._markets.get(key)
+        if resolved is None:
+            resolved = self._markets[key] = resolve_asset_class(key, self.currency)
+        return resolved
+
+    def _market_monthly_rate(self, key: str) -> float:
+        """This month's return (percent, in the account's currency) of one asset-class key."""
+        rate_name, market = self._market(key)
+        return market_monthly_rate(self.model, rate_name, market, self.currency)
+
+    def _market_annual_rate(self, key: str) -> float:
+        """This year's return (percent, in the account's currency) of one asset-class key."""
+        rate_name, market = self._market(key)
+        return market_annual_rate(self.model, rate_name, market, self.currency, self.model.year)
 
     def _drift_allocation(self) -> None:
         """Let the allocation's weights drift with this month's class returns (call once a month, after
         the growth is applied). A no-op without an allocation or with an explicit growth rate."""
         if not self._weights or self._growth_rate_override is not None:
             return
-        economy = self.model.economy
-        grown = {c: w * (1 + economy.monthly_rate(self._ASSET_CLASS_RATES[c]) / 100) for c, w in self._weights.items()}
+        grown = {c: w * (1 + self._market_monthly_rate(c) / 100) for c, w in self._weights.items()}
         total = sum(grown.values())
         if total > 0:
             self._weights = {c: v / total for c, v in grown.items()}

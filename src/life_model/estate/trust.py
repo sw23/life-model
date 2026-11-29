@@ -7,10 +7,10 @@ import html
 from enum import Enum
 from typing import ClassVar
 
-from ..base_classes import Investment
 from ..economy import annual_to_monthly
 from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
+from ..markets import ASSET_CLASS_RATES, market_annual_rate, market_monthly_rate, resolve_asset_class
 from ..model import Event, EventKind, LifeModelAgent
 from ..people.person import Person
 from ..situs import assign_situs
@@ -78,7 +78,9 @@ class Trust(LifeModelAgent):
                 use :meth:`fund` to move money in with gift/exemption accounting.
             growth_rate: Explicit annual growth percentage; defers to the economy's return for
                 ``asset_class`` when None.
-            asset_class: ``"equity"`` (default), ``"bond"``, or ``"cash"``.
+            asset_class: ``"equity"`` (default), ``"bond"``, or ``"cash"``, in the home market of the
+                trust's currency, or ``"<class>:<country>"`` (``"equity:US"``) for a country's market
+                (:mod:`life_model.markets`).
         """
         super().__init__(grantor.model)
         assign_situs(self, grantor, jurisdiction=jurisdiction, currency=currency)
@@ -88,11 +90,15 @@ class Trust(LifeModelAgent):
         self.name = name
         self.balance = balance
         self._growth_rate_override = growth_rate
-        if asset_class not in Investment._ASSET_CLASS_RATES:
+        try:
+            resolve_asset_class(asset_class, self.currency)
+        except ValueError:
             raise ValueError(
-                f"Unknown asset_class {asset_class!r}; expected one of {list(Investment._ASSET_CLASS_RATES)}"
-            )
+                f"Unknown asset_class {asset_class!r}; expected one of {list(ASSET_CLASS_RATES)}, optionally with a "
+                "market country ('equity:US')"
+            ) from None
         self.asset_class = asset_class
+        self._resolved_market: tuple[str, tuple[str, str]] | None = None
         # Gifts into the trust this calendar year (for the annual gift-exclusion accounting).
         self.contributions_this_year = 0.0
         self.stat_balance_history: list[float] = []
@@ -105,8 +111,15 @@ class Trust(LifeModelAgent):
         """Annual growth rate (percent): the explicit override if set, else the economy's return."""
         if self._growth_rate_override is not None:
             return self._growth_rate_override
-        rate_name = Investment._ASSET_CLASS_RATES[self.asset_class]
-        return self.model.economy.rate(rate_name, self.model.year)
+        rate_name, market = self._market()
+        return market_annual_rate(self.model, rate_name, market, self.currency, self.model.year)
+
+    def _market(self) -> tuple[str, str]:
+        """``(economy rate name, market currency)`` of the asset class, resolved once per value."""
+        cached = self._resolved_market
+        if cached is None or cached[0] != self.asset_class:
+            cached = self._resolved_market = (self.asset_class, resolve_asset_class(self.asset_class, self.currency))
+        return cached[1]
 
     def fund(self, amount: float) -> float:
         """Move cash from the grantor into the trust.
@@ -244,7 +257,8 @@ class Trust(LifeModelAgent):
         economy's monthly return for the asset class."""
         if self._growth_rate_override is not None:
             return annual_to_monthly(self._growth_rate_override)
-        return self.model.economy.monthly_rate(Investment._ASSET_CLASS_RATES[self.asset_class])
+        rate_name, market = self._market()
+        return market_monthly_rate(self.model, rate_name, market, self.currency)
 
     def step(self):
         """Apply the month's growth."""

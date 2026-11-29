@@ -832,9 +832,20 @@ class Job(SpecModel):
 
 # --- Accounts ------------------------------------------------------------------------------------
 
+#: An asset class in a named country's market: "equity:US", "bond:CA" (Plan 36-D7).
+MarketAssetClass = Annotated[str, Field(pattern=r"^(equity|bond|cash):[A-Z]{2}$")]
+#: An asset class: "equity", "bond" or "cash" in the home market of the account's currency, or
+#: "<class>:<country>" for that class in a country's market.
+AssetClass = Literal["equity", "bond", "cash"] | MarketAssetClass
+
+_MARKET_DESC = (
+    "A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is "
+    "that country's market, which earns its currency's economy return plus the month's exchange-rate move."
+)
 _ALLOCATION_DESC = (
     "Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: "
-    "the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it."
+    "the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. "
+    + _MARKET_DESC
 )
 _EXPENSE_DESC = "Fund expense ratio (percent a year), netted out of the return."
 
@@ -1047,7 +1058,7 @@ class BrokerageAccount(SpecModel):
         unit="percent",
         core="BrokerageAccount.dividend_yield_pct",
     )
-    allocation_pct: dict[Literal["equity", "bond", "cash"], float] | None = spec_field(
+    allocation_pct: dict[AssetClass, float] | None = spec_field(
         None, description=_ALLOCATION_DESC, unit="percent", core="Investment.allocation"
     )
     expense_ratio_pct: NonNegativePercent | None = spec_field(
@@ -1176,7 +1187,7 @@ class Job401k(SpecModel):
         unit="money",
         core="Job401kAccount.roth_basis",
     )
-    allocation_pct: dict[Literal["equity", "bond", "cash"], float] | None = spec_field(
+    allocation_pct: dict[AssetClass, float] | None = spec_field(
         None, description=_ALLOCATION_DESC, unit="percent", core="Investment.allocation"
     )
     expense_ratio_pct: NonNegativePercent | None = spec_field(
@@ -1237,7 +1248,7 @@ class TraditionalIRA(SpecModel):
         unit="money",
         core="TraditionalIRA.nondeductible_basis",
     )
-    allocation_pct: dict[Literal["equity", "bond", "cash"], float] | None = spec_field(
+    allocation_pct: dict[AssetClass, float] | None = spec_field(
         None, description=_ALLOCATION_DESC, unit="percent", core="Investment.allocation"
     )
     expense_ratio_pct: NonNegativePercent | None = spec_field(
@@ -1280,7 +1291,7 @@ class RothIRA(SpecModel):
         unit="money",
         core="RothIRA.conversion_basis",
     )
-    allocation_pct: dict[Literal["equity", "bond", "cash"], float] | None = spec_field(
+    allocation_pct: dict[AssetClass, float] | None = spec_field(
         None, description=_ALLOCATION_DESC, unit="percent", core="Investment.allocation"
     )
     expense_ratio_pct: NonNegativePercent | None = spec_field(
@@ -1330,7 +1341,7 @@ class HealthSavingsAccount(SpecModel):
         unit="money",
         core="HealthSavingsAccount.basis",
     )
-    allocation_pct: dict[Literal["equity", "bond", "cash"], float] | None = spec_field(
+    allocation_pct: dict[AssetClass, float] | None = spec_field(
         None, description=_ALLOCATION_DESC, unit="percent", core="Investment.allocation"
     )
     expense_ratio_pct: NonNegativePercent | None = spec_field(
@@ -1371,7 +1382,7 @@ class Plan529(SpecModel):
         unit="money",
         core="Plan529.basis",
     )
-    allocation_pct: dict[Literal["equity", "bond", "cash"], float] | None = spec_field(
+    allocation_pct: dict[AssetClass, float] | None = spec_field(
         None, description=_ALLOCATION_DESC, unit="percent", core="Investment.allocation"
     )
     expense_ratio_pct: NonNegativePercent | None = spec_field(
@@ -1662,9 +1673,7 @@ class Trust(SpecModel):
         core="Trust.growth_rate",
         typical_above_one=True,
     )
-    asset_class: Literal["equity", "bond", "cash"] = spec_field(
-        "equity", description="Asset class.", core="Trust.asset_class"
-    )
+    asset_class: AssetClass = spec_field("equity", description="Asset class. " + _MARKET_DESC, core="Trust.asset_class")
 
 
 # ``Account``, the union of every account kind discriminated by ``kind``, is assembled from the country

@@ -98,14 +98,18 @@ class MonteCarloResult:
         self.seeds = list(seeds) if seeds is not None else None
         self.agent_frames = agent_frames
         self.events = events
-        #: Per-trial cumulative inflation by year (for :meth:`real_dollars`).
+        #: Per-trial cumulative inflation of the reporting currency by year (for :meth:`real_terms`).
         self.deflators = deflators
-        #: True when money is in start-year dollars.
+        #: True when money is in start-year terms.
         self.real = real
 
     def real_dollars(self) -> "MonteCarloResult":
-        """A copy with every trial's money columns deflated to start-year dollars by that trial's own
-        realized inflation (agent frames too; event amounts likewise). Idempotent."""
+        """:meth:`real_terms` under its U.S. name (an alias, kept without a deprecation warning)."""
+        return self.real_terms()
+
+    def real_terms(self) -> "MonteCarloResult":
+        """A copy with every trial's money columns deflated to start-year money by that trial's own
+        realized inflation of the reporting currency (agent frames too; event amounts likewise). Idempotent."""
         if self.real:
             return self
         if self.deflators is None:

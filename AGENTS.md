@@ -158,7 +158,10 @@ fixtures use only synthetic names (a test enforces an allowlist).
   the reporting currency's; `economy.currencies` adds other currencies (every economy accessor takes
   `currency=`) and `economy.fx.pairs` the exchange rates (`model.fx`, `fx.py`). Only the reporting
   currency's series draw from `model.random`; every other stochastic series draws from its own
-  `model.rng_for(name)`, so adding one never changes a U.S. run's draws.
+  `model.rng_for(name)`, so adding one never changes a U.S. run's draws. An investment's asset class
+  (and each `allocation` key) is in the home market of the account's currency unless it names one
+  (`"equity:US"`, `"bond:CA"`); a market in another currency adds the month's exchange-rate move
+  (`markets.py`).
 - **RL environment** (`deepqlearning/envs/financial/`). `FinancialLifeEnv(config=
   {"action_space": "flat" | "factored", "decision_interval": "year" | "quarter" | "month"})`: the
   flat `Discrete(52)` one-off moves stay the default; the factored `MultiDiscrete` space is ten

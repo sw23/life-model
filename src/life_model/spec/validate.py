@@ -269,6 +269,7 @@ class _SpecChecker:
         self.check_states()
         self.check_residence()
         self.check_situs()
+        self.check_markets()
         self.check_births()
         self.check_people()
         self.check_marriages()
@@ -819,6 +820,84 @@ class _SpecChecker:
                     "another currency.",
                     "currency_mismatch",
                 )
+
+    def _economy_coverage(self) -> tuple[str | None, set[str], set[str]]:
+        """``(reporting currency, currencies with economy series, configured FX pairs)``, from the config plus
+        ``meta.scenario``'s economy block. The reporting currency is None when its code is invalid (reported
+        by :meth:`check_countries`)."""
+        meta = self.spec.meta
+        try:
+            if meta.reporting_currency is not None:
+                reporting: str | None = get_currency(meta.reporting_currency).code
+            else:
+                reporting = get_country(meta.default_country or US).currency.code
+        except (UnknownCurrencyError, UnknownCountryError):
+            reporting = None
+        economy = self.config.economy
+        currencies = set(economy.currencies)
+        pairs = set(economy.fx.pairs)
+        if meta.scenario is not None:
+            from ..config.scenarios import get_scenario
+
+            try:
+                block = (get_scenario(meta.scenario) or {}).get("economy") or {}
+            except (KeyError, FileNotFoundError):
+                block = {}
+            currencies |= set(block.get("currencies") or {})
+            pairs |= set((block.get("fx") or {}).get("pairs") or {})
+        if reporting is not None:
+            currencies.add(reporting)
+        return reporting, currencies, pairs
+
+    def check_markets(self) -> None:
+        """An asset class that names a market (``equity:US``, Plan 36-D7) needs a registered country; when the
+        account follows the economy, that country's currency needs economy series and, when it is not the
+        account's currency, an exchange rate to it."""
+        coverage = None
+        for path, item, owner_country in self._situs_items():
+            keys = [(f"{path}.allocation_pct", key) for key in (getattr(item, "allocation_pct", None) or {})]
+            if isinstance(item, s.Trust):
+                keys.append((f"{path}.asset_class", item.asset_class))
+            for key_path, key in keys:
+                _, _, market = key.partition(":")
+                if not market:
+                    continue
+                try:
+                    country = get_country(market)
+                except UnknownCountryError as exc:
+                    self.error(
+                        key_path,
+                        f"{key!r} names an unknown market: {exc}",
+                        f"after the colon use one of {[c.code for c in known_countries()]} (ISO 3166-1 alpha-2), "
+                        "or give the class alone for the home market of the account's currency.",
+                        "unknown_market",
+                    )
+                    continue
+                if getattr(item, "growth_pct", "economy") != "economy":
+                    continue
+                if coverage is None:
+                    coverage = self._economy_coverage()
+                reporting, currencies, pairs = coverage
+                code = country.currency.code
+                if code not in currencies:
+                    self.error(
+                        key_path,
+                        f"{key!r} is {country.name}'s market, but the economy has no series for {code}.",
+                        f"add economy.currencies.{code} to the config or scenario (the top-level series are "
+                        f"{reporting or 'the reporting currency'}'s), or use another market.",
+                        "missing_market_series",
+                    )
+                try:
+                    held = item.currency or get_country(item.country or owner_country).currency.code
+                except UnknownCountryError:
+                    continue  # reported by check_situs
+                if code != held and f"{code}/{held}" not in pairs and f"{held}/{code}" not in pairs:
+                    self.error(
+                        key_path,
+                        f"{key!r} is in {code}, the account in {held}, and no exchange rate converts the two.",
+                        f"add economy.fx.pairs['{held}/{code}'] to the config or scenario.",
+                        "missing_fx_pair",
+                    )
 
     def check_residence(self) -> None:
         countries: set[str] = set()
