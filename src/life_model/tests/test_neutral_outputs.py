@@ -91,6 +91,17 @@ class TestUSShapeIsUnchanged(unittest.TestCase):
                     )
                     self.assertAlmostEqual(n["Tax-Deferred Balance"] + n["Tax-Free Balance"], registered, delta=0.02)
 
+    def test_a_401ks_roth_bucket_is_tax_free(self):
+        from ..account.job401k import Job401kAccount
+        from ..frame_columns import class_balances
+
+        model, _ = _us_result("married_homeowners")
+        (account, *_) = [a for a in model.agents if isinstance(a, Job401kAccount)]
+        account.roth_balance += 1000.0
+        parts = class_balances(account, model.year)
+        self.assertEqual(parts["tax_free_earnings"], account.roth_balance)
+        self.assertEqual(parts["tax_deferred"], account.pretax_balance + account.after_tax_balance)
+
     def test_the_us_registers_every_us_column_under_its_name(self):
         _, result = _us_result()
         us = country_columns("US")

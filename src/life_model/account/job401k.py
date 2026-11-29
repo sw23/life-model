@@ -284,6 +284,20 @@ class Job401kAccount(RetirementAccount):
     def balance(self):
         return self.pretax_balance + self.roth_balance + self.after_tax_balance
 
+    def class_balances(self, year: int | None = None) -> dict[str, float]:
+        """The balance by waterfall class, for the model frame's neutral columns: the pre-tax and after-tax buckets in
+        the account's classes (``tax_deferred`` for a U.S. 401(k)), the Roth bucket ``tax_free_earnings`` (its U.S.
+        treatment, whatever other systems tax the owner)."""
+        from .classes import account_classes
+
+        classes = account_classes(self, year)
+        if not classes:
+            return {}
+        deferred = classes[0] if len(classes) == 1 else "tax_deferred"
+        parts = {deferred: self.pretax_balance + self.after_tax_balance}
+        parts["tax_free_earnings"] = parts.get("tax_free_earnings", 0.0) + self.roth_balance
+        return parts
+
     @balance.setter
     def balance(self, value):
         # Balance is derived from the buckets: a direct write raises rather than being silently discarded.
