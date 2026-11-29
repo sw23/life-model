@@ -32,8 +32,11 @@ Worksheet (2026)
   * credit = min(14,400, 28,800) = 14,400 (15% of the pension);
   * ZY total = 30,400 - 14,400 = **16,000 ZYD**: the pension's 30% (28,800) less its 15% credit, plus the ZY
     pension's 1,600.
-* Settlement: 7,200 ZZD to ``TaxDue:<id>:ZZ`` paid in March 2027 (18,000 ZYD from the ZYD bank at 2.5); 16,000
-  ZYD to ``TaxDue:<id>:ZY`` paid in May 2027.
+* Settlement: 7,200 ZZD to ``TaxDue:<id>:ZZ`` paid in March 2027 from the ZZD bank (the banks in a bill's currency
+  pay first, so nothing is converted); 16,000 ZYD to ``TaxDue:<id>:ZY`` paid in May 2027 from the ZYD bank.
+* The ZYD bank: 100,000 - 2 x 6,000 of spending - 16,000 = **72,000 ZYD**. The ZZD bank: 50,000 + 2 x 48,000 of ZZ
+  pension + the ZY pension converted (6,000 in 2026; 5,500 + 1,000 / 2.5 = 5,900 in 2027) - 7,200 = **150,700
+  ZZD**.
 * 2027 has the same income, but ZY converts each pension payment at its own month's rate: March 2027's 4,000 ZZD
   is 10,000 ZYD, so ZY's income is 110,000, its tax 1,000 + 30% x 100,000 = 31,000, the limit 31,000 - 1,600 =
   29,400 and the credit still 14,400 (ZZ's 7,200 ZZD at December's 2): ZY 2027 = **16,600 ZYD**.
@@ -175,16 +178,16 @@ class TestAResidentOfZYWithAZZPension(unittest.TestCase):
         self.assertEqual(list(zip(zy_paid.year, zy_paid.month, strict=True)), [(2027, 5)])
         self.assertAlmostEqual(zy_paid.amount.sum(), 16000.0, places=2)
         self.assertEqual(set(zy_paid.currency), {"ZYD"})
-        # The ZZD balance is paid from the ZYD bank at March's rate (2.5 ZYD per ZZD) and cleared in full: 18,000 ZYD
-        # into the conversion, 7,200 ZZD out of it into the balance.
+        # The ZZD balance is paid from the ZZD bank, the bank in the bill's currency, and cleared in full: nothing is
+        # converted.
         self.assertAlmostEqual(zz_paid.amount.sum(), 7200.0, places=2)
         self.assertEqual(set(zz_paid.currency), {"ZZD"})
-        bank = f"BankAccount:{self.banks['ZYD'].unique_id}"
-        converted = _rows(self.model, from_account=bank, to_account="FX:ZYD", cause="2026 balance due")
-        self.assertEqual(list(zip(converted.year, converted.month, strict=True)), [(2027, 3)])
-        self.assertAlmostEqual(converted.amount.sum(), 18000.0, places=2)
-        # The ZYD bank: 100,000 less two years' 6,000 of spending, the 18,000 and the 16,000.
-        self.assertAlmostEqual(self.banks["ZYD"].balance, 54000.0, places=2)
+        self.assertEqual(set(zz_paid.from_account), {f"BankAccount:{self.banks['ZZD'].unique_id}"})
+        settled = _rows(self.model, cause="2026 balance due")
+        self.assertFalse(settled.to_account.astype(str).str.startswith("FX:").any())
+        # The ZYD bank: 100,000 less two years' 6,000 of spending and the 16,000; the ZZD bank: see the worksheet.
+        self.assertAlmostEqual(self.banks["ZYD"].balance, 72000.0, places=2)
+        self.assertAlmostEqual(self.banks["ZZD"].balance, 150700.0, places=2)
         # 2027's balances are owed at the end of the run, each in its own currency (ZY's 16,600: see the worksheet).
         self.assertAlmostEqual(self.person.tax_balances[zz_due], 7200.0, places=2)
         self.assertAlmostEqual(self.person.tax_balances[zy_due], 16600.0, places=2)

@@ -206,14 +206,16 @@ class TestMoveBetweenCountries(unittest.TestCase):
         self.assertEqual((event.details["from_currency"], event.details["to_currency"]), ("ZZD", "ZYD"))
         self.assertEqual(event.details["rate"], 2.0)
         self.assertAlmostEqual(event.amount, before * 2.0, places=6)
-        # A twelfth of each budget a month: June's in ZZD, August's in ZYD, which Ann's ZZD bank pays converted at 2.
+        # A twelfth of each budget a month: June's in ZZD, from Ann's ZZD bank; August's in ZYD, from Bo's ZYD bank
+        # (the banks in the bill's currency pay first), unconverted.
         self._run_to(2027, 9)
         frame = self.model.ledger.to_frame()
         spending = frame[(frame.year == 2027) & (frame.kind == "spending")]
         june, august = spending[spending.month == 6], spending[spending.month == 8]
-        self.assertEqual((set(june.currency), set(august.currency)), ({"ZZD"}, {"ZZD"}))
+        self.assertEqual((set(june.currency), set(august.currency)), ({"ZZD"}, {"ZYD"}))
+        self.assertEqual(set(august.from_account), {f"BankAccount:{self.bo.bank_accounts[0].unique_id}"})
         self.assertAlmostEqual(june.amount.sum(), (before + 6_000.0) / 12, places=4)
-        self.assertAlmostEqual(august.amount.sum() * 2.0, (before * 2.0 + 12_000.0) / 12, places=4)
+        self.assertAlmostEqual(august.amount.sum(), (before * 2.0 + 12_000.0) / 12, places=4)
         self._run_to(2028, 1)
         self.assertAlmostEqual(self.ann.spending.base, before * 2.0 * (1 + ZYD_INFLATION / 100), places=6)
         self.assertAlmostEqual(self.bo.spending.base, 12_000.0, places=6)

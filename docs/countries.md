@@ -256,9 +256,9 @@ so a system filing people individually taxes the part drawn from each person's a
 **Currencies.** Each bill line has a currency: living spending is in the spending's currency, housing in the
 home's (rent in the apartment's), a loan payment in the loan's, carried debt in the person's, and each tax system's
 balance, instalments and year-end lines in that system's currency. In a model with more than one currency the payment
-unit pays its lines currency by currency. The banks are drawn in their usual order (lowest yield first); a bank in
-another currency than the bill's pays what converts into the amount still due at this month's rate, net of the FX
-spread (`ledger.source_amount_for`), and the line is posted from it in its own currency (a transfer's destination,
+unit pays its lines currency by currency. The banks in the bill's currency pay first, then the others, each group in
+its usual order (lowest yield first); a bank in another currency pays what converts into the amount still due at this
+month's rate, net of the FX spread (`ledger.source_amount_for`), and the line is posted from it in its own currency (a transfer's destination,
 such as a tax balance or a loan, receives the line's amount after conversion). The waterfall's later steps raise the
 remaining gap, in the payment currency, into each member's bank; within a step a member's accounts in the bank's
 currency are drawn first, the others through `post_transfer`, and the bank is credited with what arrives. Income

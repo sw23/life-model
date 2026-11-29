@@ -472,9 +472,10 @@ class PaymentUnit:
         model = self.members[0].model
         fx = model.fx
         spread = 1 - fx.cost_pct / 100
-        # The banks keep their draw order (lowest yield first) whatever their currency: a bank in another currency
-        # than the bill's is converted, not skipped.
-        for account in self._bank_accounts_in_draw_order():
+        # The banks in the bill's currency pay first, each group in its draw order (lowest yield first); a bank in
+        # another currency is converted for what is still due.
+        accounts = sorted(self._bank_accounts_in_draw_order(), key=lambda a: _currency_of(a, currency) != currency)
+        for account in accounts:
             if amount <= 0:
                 return 0.0
             own = _currency_of(account, currency)
