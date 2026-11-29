@@ -17,7 +17,6 @@ For a U.S. household the payment unit and its U.S. filing unit
 """
 
 import math
-import warnings
 from collections import deque
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
@@ -194,10 +193,10 @@ class PaymentUnit:
         self.household = household
         # The year's parameters (debt interest, the tax tables the filing units read) for this settlement.
         self.config = members[0].model.year_config
-        # The head's U.S. state: a unit files in the head's state (part-year when the head moves).
-        self.state = members[0].state
         self._coordinator: TaxCoordinator | None = None
-        self._warn_if_mixed_states()
+        # Each tax system's checks of the grouping (the U.S. warns when spouses declare different states).
+        for system in registered_tax_systems():
+            system.on_payment_unit(self)
 
     @property
     def coordinator(self) -> TaxCoordinator:
@@ -211,26 +210,6 @@ class PaymentUnit:
     def currency(self) -> str:
         """The currency the unit pays in: the head's (``Person.currency``)."""
         return getattr(self.members[0], "currency", None) or "USD"
-
-    def _warn_if_mixed_states(self) -> None:
-        """Warn once (per head, per run) when members declare differing U.S. states.
-
-        The unit taxes the whole combined income in the head's state, and which spouse is the
-        head depends on construction order — make that visible instead of silently varying.
-        Only U.S. regions are compared: ``Person.state`` is None while a member lives outside the
-        U.S. (spouses in different countries are a validator error, not a mixed-state unit).
-        """
-        head = self.members[0]
-        declared = {m.state for m in self.members if m.state is not None}
-        if len(declared) > 1 and not getattr(head, "_warned_mixed_state_unit", False):
-            head._warned_mixed_state_unit = True
-            warnings.warn(
-                f"TaxUnit members declare different states ({sorted(declared)}); the whole unit is "
-                f"taxed in the head's state '{self.state}'. Which member is the head follows "
-                "construction order — multi-state filing is not modeled.",
-                UserWarning,
-                stacklevel=3,
-            )
 
     @classmethod
     def build(cls, family: "Family") -> list["PaymentUnit"]:
@@ -1152,6 +1131,12 @@ class PaymentUnit:
     def _return_unit(self):
         """The unit's U.S. filing unit (``countries/us/filing_unit.py``), found through the coordinator."""
         return self.coordinator.filing_unit(_RETURN_COUNTRY).state
+
+    @property
+    def state(self):
+        """The head's U.S. state, which the U.S. return files in (``USFilingUnit.state``; None while the head
+        lives outside the U.S.)."""
+        return self.members[0].state
 
     @property
     def filing_status(self):

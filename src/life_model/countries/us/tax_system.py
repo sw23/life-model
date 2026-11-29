@@ -42,11 +42,12 @@ from ...tax_system import (
     WithheldTax,
     YearEndSettlement,
 )
-from . import payroll
+from . import payroll, regions
 from .calendar import US_TAX_CALENDAR
 from .profile import us_profile
 
 if TYPE_CHECKING:
+    from ...tax_system import RegionPack
     from .filing_unit import USFilingUnit
 
 __all__ = ["HYPOTHETICAL_KEYWORDS", "US_TAX_SYSTEM", "USReturn", "USTaxSystem"]
@@ -401,6 +402,21 @@ class USTaxSystem(TaxSystemDefaults):
     def payroll_checks(self, model: Any, year: int) -> list[PayrollCheck]:
         """Each worker's Social Security and Medicare tax on the year's returns (``payroll.payroll_checks``)."""
         return payroll.payroll_checks(model, year)
+
+    # ----------------------------------------------------------------------------------------------
+    # Region packs (Plan 37-D6)
+    # ----------------------------------------------------------------------------------------------
+
+    def region_packs(self, unit: FilingUnit, year: int) -> "list[RegionPack]":
+        """The state packs that apply to ``unit``'s return for ``year``
+        (:func:`~life_model.countries.us.regions.region_packs`): the head's states of residence with their months,
+        each with its :class:`~life_model.config.models.StateTaxPack`."""
+        return regions.region_packs(self._tax_unit(unit, year), year)
+
+    def on_payment_unit(self, unit: Any) -> None:
+        """Warn once (per head, per run) when a payment unit's members declare differing U.S. states
+        (:func:`~life_model.countries.us.regions.warn_if_mixed_states`)."""
+        regions.warn_if_mixed_states(unit.members)
 
     # ----------------------------------------------------------------------------------------------
     # Later tasks

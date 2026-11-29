@@ -56,6 +56,7 @@ __all__ = [
     "Pay",
     "PayrollCheck",
     "PayrollItem",
+    "RegionPack",
     "ScheduledPayment",
     "Segment",
     "TaxCalendar",
@@ -266,6 +267,29 @@ class YearEndSettlement:
     finish: Callable[[], None] | None = None
     result: TaxResult | None = None
     system: str | None = None
+
+
+@dataclass(frozen=True)
+class RegionPack:
+    """A regional tax that applies to a filing unit this year (Plan 37-D6): a U.S. state, later a Canadian
+    province.
+
+    The neutral layer only asks which apply (:meth:`TaxSystem.region_packs`): ``region`` is the country's region
+    code, ``months`` the months of the year it applies to (the head lived there) and ``pack`` the country's own
+    object for it (a U.S. :class:`~life_model.config.models.StateTaxPack`). There is no general region-pack
+    format: each country computes its regions its own way.
+    """
+
+    system: str
+    region: str
+    months: tuple[int, ...]
+    pack: Any = None
+
+    def __post_init__(self) -> None:
+        months = tuple(self.months)
+        for month in months:
+            _check_month("RegionPack", "months", month)
+        object.__setattr__(self, "months", months)
 
 
 # --------------------------------------------------------------------------------------------------
@@ -639,13 +663,23 @@ class TaxSystem(Protocol):
         """Benefits paid through this system to ``unit`` for ``year``."""
         ...
 
+    def region_packs(self, unit: FilingUnit, year: int) -> list[RegionPack]:
+        """The regional taxes that apply to ``unit``'s return for ``year`` (Plan 37-D6), in the order lived in."""
+        ...
+
+    def on_payment_unit(self, unit: Any) -> None:
+        """Called when a payment unit is built (every month): the system's checks of how the members are grouped
+        (the U.S. warns when spouses declare different states). It changes nothing."""
+        ...
+
 
 class TaxSystemDefaults:
     """The protocol's optional methods, for a tax system class to inherit: moving is a no-op, there are no
     benefits, a preview is ``compute``'s total, there are no year-end ledger steps and nothing is held back
     for unpaid tax. A job's pay is asked about (:meth:`~TaxSystem.withholds_from` is True) and nothing is
     recorded of it; the year is not paid as it goes and there are no instalments; the balance labels carry the
-    country code; nothing is checked against a payroll maximum. :meth:`settle` has no default: the stub systems
+    country code; nothing is checked against a payroll maximum; there are no region packs and nothing to check
+    when a payment unit is built. :meth:`settle` has no default: the stub systems
     (Plan 37.6) implement it."""
 
     def withholds_from(self, job: Any) -> bool:
@@ -692,3 +726,9 @@ class TaxSystemDefaults:
 
     def benefits(self, unit: FilingUnit, year: int) -> list[ScheduledPayment]:
         return []
+
+    def region_packs(self, unit: FilingUnit, year: int) -> list[RegionPack]:
+        return []
+
+    def on_payment_unit(self, unit: Any) -> None:
+        return None

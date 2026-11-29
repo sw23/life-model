@@ -39,15 +39,10 @@ from ...tax.household import (
 )
 from ...tax.income import US_TAX_CURRENCY, IncomeType
 from ...tax.return_record import TaxReturn, build_tax_return
-from ...tax.state import (
-    StateHousehold,
-    StateMember,
-    StateTaxDetail,
-    part_year_state_tax_detail,
-    state_income_tax_detail,
-)
+from ...tax.state import StateHousehold, StateMember, StateTaxDetail
 from ...tax.tax import TaxesDue, compute_taxes
 from ...tax_system import FilingUnit, YearEndSettlement
+from . import regions
 from .profile import us_profile
 
 if TYPE_CHECKING:
@@ -347,11 +342,13 @@ class USFilingUnit:
     ) -> StateTaxDetail:
         """:meth:`state_income_tax_due` with the state computation's lines (the one computation).
 
-        A year in which the head lived in more than one state (the residency timeline) files
-        part-year returns: each income entry belongs to the head's state in the month it was booked (wages
-        by the months worked there, investment income by residence at receipt), and each state taxes its
-        share by the income-ratio method (:func:`~life_model.tax.state.part_year_state_tax_detail`).
-        Prospective amounts being sized (a December draw) belong to the December state.
+        The federal figures the state packs read are figured here; the state return itself is the U.S. region
+        packs' (:func:`life_model.countries.us.regions.state_tax_detail`). A year in which the head lived in more
+        than one state (the residency timeline) files part-year returns: each income entry belongs to the head's
+        state in the month it was booked (wages by the months worked there, investment income by residence at
+        receipt), and each state taxes its share by the income-ratio method
+        (:func:`~life_model.tax.state.part_year_state_tax_detail`). Prospective amounts being sized (a December
+        draw) belong to the December state.
         """
         ordinary_bump = additional_income + additional_short_term
         total_income = (
@@ -376,41 +373,16 @@ class USFilingUnit:
                 for m in self.members
             ),
         )
-        head = self.members[0]
-        states = head.states_in_year(year) if hasattr(head, "states_in_year") else [self.state]
-        if len(set(states)) > 1:
-            allocations = self._state_allocations(year, states, additional_income)
-            allocations[self.state][IncomeType.LONG_TERM_CAPITAL_GAIN] += additional_preferential
-            allocations[self.state][IncomeType.SHORT_TERM_CAPITAL_GAIN] += additional_short_term
-            return part_year_state_tax_detail(
-                allocations,
-                self.filing_status,
-                legacy_agi,
-                self.config,
-                household=household,
-                final_state=self.config.tax.state.resolve_state_code(self.state),
-            )
-        return state_income_tax_detail(
-            totals, self.filing_status, self.state, legacy_agi, self.config, household=household
+        return regions.state_tax_detail(
+            self,
+            year,
+            totals,
+            legacy_agi,
+            household,
+            additional_income=additional_income,
+            additional_preferential=additional_preferential,
+            additional_short_term=additional_short_term,
         )
-
-    def _state_allocations(
-        self, year: int, states: "list[str | None]", additional_income: float
-    ) -> "dict[str | None, dict[IncomeType, float]]":
-        """The members' income by the head's state of residence in the month it was booked."""
-        head = self.members[0]
-        allocations: dict[str | None, dict[IncomeType, float]] = {}
-        for code in states:
-            allocations.setdefault(code, {income_type: 0.0 for income_type in IncomeType})
-        allocations.setdefault(self.state, {income_type: 0.0 for income_type in IncomeType})
-        for member in self.members:
-            for month, totals in member.income.totals_by_type_and_month().items():
-                code = head.state_at(year, month) if month is not None else self.state
-                bucket = allocations.setdefault(code, {income_type: 0.0 for income_type in IncomeType})
-                for income_type, amount in totals.items():
-                    bucket[income_type] += amount
-        allocations[self.state][IncomeType.PRETAX_DISTRIBUTION] += additional_income
-        return allocations
 
     def taxable_social_security(self, additional_income: float = 0.0, additional_preferential: float = 0.0) -> float:
         """Taxable portion of the unit's Social Security benefits (IRC §86), side-effect free.

@@ -16,6 +16,12 @@ two tax bases separate:
 Income producers append typed entries via :meth:`IncomeLedger.add`; nothing writes a raw scalar.
 The tax computation reads ``ordinary_taxable`` (income tax base) and ``fica_wages`` (payroll tax
 base) off the ledger, so income tax and payroll tax each see the correct base.
+
+:class:`IncomeType` is the vocabulary every country shares (Plan 35 D7). How the U.S. groups it
+(``PREFERENTIAL_TYPES``, ``NON_TAXABLE_TYPES``, ``NET_INVESTMENT_TYPES``, the state Treasury-interest
+exemption) is U.S. law and lives in :mod:`life_model.countries.us.income_rules` (Plan 37-D5); the names stay
+importable from here. The ledger properties that apply those groupings delegate to the U.S. rules; the raw
+:attr:`IncomeLedger.entries` and :meth:`IncomeLedger.totals_by_type` are the neutral API.
 """
 
 from dataclasses import dataclass, replace
@@ -52,30 +58,6 @@ class IncomeType(Enum):
 
 #: The currency the U.S. return is figured in: every total of :class:`IncomeLedger` is in it.
 US_TAX_CURRENCY = "USD"
-
-#: Income types taxed under the preferential capital-gains rate schedule rather than the ordinary
-#: brackets. These are excluded from :attr:`IncomeLedger.ordinary_taxable` and surfaced separately
-#: as :attr:`IncomeLedger.preferential_income` so the stacking computation can see both bases.
-#: Short-term gains are deliberately absent — they are taxed at ordinary rates.
-PREFERENTIAL_TYPES = frozenset({IncomeType.LONG_TERM_CAPITAL_GAIN, IncomeType.QUALIFIED_DIVIDEND})
-
-#: Income types that are not part of either income-tax base (ordinary or preferential). They are
-#: still recorded, because some rules look at them (Social Security provisional income).
-NON_TAXABLE_TYPES = frozenset({IncomeType.TAX_EXEMPT_INTEREST})
-
-#: Income types that make up net investment income for the §1411 surtax: interest, dividends, and
-#: capital gains. Defined by inclusion rather than by subtracting excluded categories, so a new
-#: income type is outside the NIIT base until it is deliberately added here. Wages, Social Security,
-#: and retirement-plan distributions are statutorily excluded.
-NET_INVESTMENT_TYPES = frozenset(
-    {
-        IncomeType.INTEREST,
-        IncomeType.TREASURY_INTEREST,
-        IncomeType.QUALIFIED_DIVIDEND,
-        IncomeType.SHORT_TERM_CAPITAL_GAIN,
-        IncomeType.LONG_TERM_CAPITAL_GAIN,
-    }
-)
 
 
 @dataclass
@@ -332,27 +314,26 @@ class IncomeLedger:
 
         Preferential income (long-term gains, qualified dividends) is excluded — it is taxed on its
         own rate schedule and is reported by :attr:`preferential_income`. Callers that want the full
-        income tax base must add the two together.
+        income tax base must add the two together. A U.S. grouping
+        (:func:`life_model.countries.us.income_rules.ordinary_taxable`).
         """
-        return sum(
-            e.amount
-            for e in self.usd_entries()
-            if e.income_type not in PREFERENTIAL_TYPES and e.income_type not in NON_TAXABLE_TYPES
-        )
+        return _us_rules.ordinary_taxable(self.usd_entries())
 
     @property
     def preferential_income(self) -> float:
         """Net long-term capital gains plus qualified dividends (the preferential-rate base).
 
         May be negative in a net capital-loss year; loss netting and the $3,000 ordinary offset are
-        applied at settlement, so this is a raw figure rather than a clamped one.
+        applied at settlement, so this is a raw figure rather than a clamped one. A U.S. grouping
+        (:func:`life_model.countries.us.income_rules.preferential_income`).
         """
-        return sum(e.amount for e in self.usd_entries() if e.income_type in PREFERENTIAL_TYPES)
+        return _us_rules.preferential_income(self.usd_entries())
 
     @property
     def net_investment_income(self) -> float:
-        """Net investment income for the §1411 surtax base (never negative)."""
-        return max(0.0, sum(e.amount for e in self.usd_entries() if e.income_type in NET_INVESTMENT_TYPES))
+        """Net investment income for the §1411 surtax base (never negative; a U.S. grouping,
+        :func:`life_model.countries.us.income_rules.net_investment_income`)."""
+        return _us_rules.net_investment_income(self.usd_entries())
 
     @property
     def tax_exempt_interest(self) -> float:
@@ -361,8 +342,8 @@ class IncomeLedger:
 
     @property
     def fica_wages(self) -> float:
-        """Total FICA-subject wages (payroll tax base)."""
-        return sum(e.fica_wages for e in self.usd_entries())
+        """Total FICA-subject wages (the U.S. payroll tax base, :func:`life_model.countries.us.income_rules.fica_wages`)."""
+        return _us_rules.fica_wages(self.usd_entries())
 
     @property
     def self_employment_income(self) -> float:
@@ -371,12 +352,9 @@ class IncomeLedger:
 
     @property
     def retirement_income(self) -> float:
-        """Pre-tax retirement distributions and pensions this year (a state's retirement exclusion base)."""
-        return sum(
-            e.amount
-            for e in self.usd_entries()
-            if e.income_type in (IncomeType.PRETAX_DISTRIBUTION, IncomeType.PENSION)
-        )
+        """Pre-tax retirement distributions and pensions this year (a state's retirement exclusion base; a U.S.
+        grouping, :func:`life_model.countries.us.income_rules.retirement_income`)."""
+        return _us_rules.retirement_income(self.usd_entries())
 
     @property
     def wages(self) -> float:
@@ -391,8 +369,12 @@ class IncomeLedger:
             totals[entry.income_type] += entry.amount
         return out
 
-    def totals_by_type(self) -> "dict[IncomeType, float]":
-        """Taxable amount contributed by each income type, preferential types included.
+    def totals_by_type(self, currency: str | None = None) -> "dict[IncomeType, float]":
+        """Taxable amount contributed by each income type, preferential types included: the neutral total every
+        tax system can read (Plan 37-D5).
+
+        ``currency`` is the currency to total in, each entry converted at the rate of its own month
+        (:meth:`IncomeEntry.amount_in`); None is the U.S. return's, :data:`US_TAX_CURRENCY`.
 
         Every :class:`IncomeType` is present in the result (0.0 when absent) so callers can index
         any type unconditionally. Used by the state tax base to subtract categories a state exempts
@@ -401,6 +383,21 @@ class IncomeLedger:
         that exempt them set ``capital_gains_taxable: false`` on their pack.
         """
         totals: dict[IncomeType, float] = {income_type: 0.0 for income_type in IncomeType}
+        if currency is not None and currency != US_TAX_CURRENCY:
+            fx = self.fx
+            for entry in self.entries:
+                totals[entry.income_type] += entry.amount_in(currency, fx)
+            return totals
         for entry in self.usd_entries():
             totals[entry.income_type] += entry.amount
         return totals
+
+
+# The U.S. groupings of the vocabulary (Plan 37-D5) live in the U.S. pack; the names stay importable from here.
+# Imported last: the U.S. rules module reads ``IncomeType`` from this one.
+from ..countries.us import income_rules as _us_rules
+from ..countries.us.income_rules import (  # noqa: F401
+    NET_INVESTMENT_TYPES,
+    NON_TAXABLE_TYPES,
+    PREFERENTIAL_TYPES,
+)

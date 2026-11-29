@@ -14,12 +14,20 @@ Two code paths coexist:
   :class:`~life_model.config.models.StateTaxPack` and computes a real state taxable-income base
   (exempting retirement distributions and/or Social Security where the state does) before applying
   the pack's flat rate or brackets.
+
+The states are the U.S. tax system's region packs (Plan 37-D6): :mod:`life_model.countries.us.regions` wraps
+this module for the U.S. return and owns the federal filing-status keys a pack's tables are read by
+(``STATE_STATUS_KEYS``, importable here as ``_STATUS_KEYS``); the Treasury-interest exemption is
+:func:`life_model.countries.us.income_rules.state_exempt_interest`.
 """
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from ..config.financial_config import resolve_financial_config as _fin
+from ..countries.us.income_rules import state_exempt_interest
+from ..countries.us.regions import STATE_STATUS_KEYS as _STATUS_KEYS  # noqa: F401 - the old name
+from ..countries.us.regions import status_keys as _us_status_keys
 from .brackets import apply_brackets, bracket_slices
 from .income import IncomeType
 
@@ -47,19 +55,8 @@ def state_income_tax(income: float, config: "FinancialConfig | None" = None) -> 
     return income * get_state_tax_rate(config) / 100
 
 
-#: State-pack filing-status key of each federal status, with the fallbacks tried in order.
-_STATUS_KEYS = {
-    "SINGLE": ("single",),
-    "MARRIED_FILING_JOINTLY": ("married_filing_jointly", "single"),
-    "HEAD_OF_HOUSEHOLD": ("head_of_household", "single"),
-    "MARRIED_FILING_SEPARATELY": ("married_filing_separately", "single"),
-    # A qualifying surviving spouse files with the joint schedule where a state has one.
-    "QUALIFYING_SURVIVING_SPOUSE": ("married_filing_jointly", "single"),
-}
-
-
-def _status_keys(filing_status: "FilingStatus") -> tuple[str, ...]:
-    return _STATUS_KEYS.get(filing_status.name, ("single",))
+#: The pack table keys a federal filing status reads (the U.S. pack's rule).
+_status_keys = _us_status_keys
 
 
 def _bracket_rows(pack: "StateTaxPack", filing_status: "FilingStatus"):
@@ -151,7 +148,7 @@ def state_income_tax_for_unit(
 def _state_base(totals_by_type: "dict[IncomeType, float]", pack: "StateTaxPack") -> tuple[float, float]:
     """``(income, base)``: the income entering the state computation and what is left after the pack's
     subtractions (before the deduction)."""
-    treasury = totals_by_type.get(IncomeType.TREASURY_INTEREST, 0.0)
+    treasury = state_exempt_interest(totals_by_type)
     ordinary = sum(totals_by_type.values())
     base = ordinary - treasury - totals_by_type.get(IncomeType.TAX_EXEMPT_INTEREST, 0.0)
     if not pack.retirement_income_taxable:
@@ -329,7 +326,7 @@ def state_income_tax_detail(
 
     # Interest no state may tax (US Treasuries) and municipal interest (outside the federal base, and
     # treated as in-state, so exempt here too) never enter a state base.
-    treasury = totals_by_type.get(IncomeType.TREASURY_INTEREST, 0.0)
+    treasury = state_exempt_interest(totals_by_type)
     if resolved == DEFAULT_STATE_KEY:
         # ``DEFAULT`` flat rate applied to the federal taxable-income base, less Treasury interest.
         taxable = max(legacy_agi_base - treasury, 0.0)

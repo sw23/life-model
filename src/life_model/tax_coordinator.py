@@ -44,7 +44,7 @@ from .tax_system import (
 if TYPE_CHECKING:
     from .people.payment_unit import PaymentUnit
     from .tax.income import IncomeEntry
-    from .tax_system import TaxSystem
+    from .tax_system import RegionPack, TaxSystem
 
 __all__ = ["TaxCoordinator", "registered_tax_systems"]
 
@@ -165,6 +165,16 @@ class TaxCoordinator:
         if self._plan is None:
             self._plan = tuple((system, self.filing_units(system.country)) for system in self.systems())
         return self._plan
+
+    def region_packs(self) -> "dict[str, list[RegionPack]]":
+        """The regional taxes that apply this year, by system in computing order: each system's answer for each of
+        its filing units (:meth:`~life_model.tax_system.TaxSystem.region_packs`; a U.S. return's states). The
+        neutral layer asks only which apply; computing them is the system's (Plan 37-D6)."""
+        year = self.year
+        return {
+            system.country: [pack for unit in units for pack in system.region_packs(unit, year)]
+            for system, units in self._systems_and_units()
+        }
 
     # ----------------------------------------------------------------------------------------------
     # The waterfall's questions
