@@ -25,12 +25,16 @@ U.S. tax state that follows a person across years.
 Its account kinds (:mod:`life_model.countries.us.accounts`) are the 401(k), the traditional and Roth IRAs, the
 HSA, the 529 plan and the inherited pre-tax account; their U.S. treatments are in
 :mod:`life_model.countries.us.treatment`.
+
+Its public pension is Social Security, :class:`~life_model.countries.us.social_security.USSocialSecurity`
+(``"social_security"``), whose coverage record the U.S. tax system writes from U.S. jobs' pay.
 """
 
 from ...config.models import DEFAULT_STATE_KEY, US_STATE_CODES, USConfigModel
 from ...currency import get_currency
 from .. import Country, register_country
 from .profile import USProfile
+from .social_security import US_SOCIAL_SECURITY
 from .spec import fragment as _spec_fragment
 from .tax_system import US_TAX_SYSTEM
 
@@ -54,5 +58,6 @@ US = register_country(
         spec_fragment=_spec_fragment,
         profile_factory=USProfile,
         account_kinds=_account_kinds,
+        public_pensions=(US_SOCIAL_SECURITY,),
     )
 )

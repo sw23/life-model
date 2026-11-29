@@ -102,6 +102,15 @@ class Finding:
         return f"[{self.level}] {self.path}: {self.message}{fix}"
 
 
+def _claims_social_security(event) -> bool:
+    """Whether ``event`` claims Social Security: ``claim_social_security``, or ``claim_public_pension`` with
+    ``program: social_security`` (its neutral spelling)."""
+    return (
+        isinstance(event, s.ClaimSocialSecurityEvent | s.ClaimPublicPensionEvent)
+        and event.claimed_program == "social_security"
+    )
+
+
 def errors(findings: list[Finding]) -> list[Finding]:
     """The error-level findings."""
     return [f for f in findings if f.level == ERROR]
@@ -1064,7 +1073,7 @@ class _SpecChecker:
 
     def check_people(self) -> None:
         min_claim = self.config.social_security.min_early_retirement_age
-        claim_events = {e.person: e for e in self.spec.events if isinstance(e, s.ClaimSocialSecurityEvent)}
+        claim_events = {e.person: e for e in self.spec.events if _claims_social_security(e)}
         bank_added_later = {
             e.person for e in self.spec.events if isinstance(e, s.AddAccountEvent) and e.account.kind == "bank"
         }
@@ -1809,7 +1818,9 @@ class _SpecChecker:
             self.check_person_ref(event.person, f"{path}.person")
             if event.at.person is not None:
                 self.check_person_ref(event.at.person, f"{path}.at.person")
-            if event.at.day is not None and isinstance(event, s.ClaimSocialSecurityEvent | s.DieEvent):
+            if event.at.day is not None and isinstance(
+                event, s.ClaimSocialSecurityEvent | s.ClaimPublicPensionEvent | s.DieEvent
+            ):
                 self.error(
                     f"{path}.at.day",
                     f"'{event.action}' is applied as an age when the household is built, so a day would have no "
@@ -1959,7 +1970,9 @@ class _SpecChecker:
                         "Choose a day that occurs every year, or end the recurrence in the starting year.",
                         "invalid_recurrence_day",
                     )
-            if isinstance(event, s.ClaimSocialSecurityEvent):
+            if isinstance(event, s.ClaimPublicPensionEvent) and not _claims_social_security(event):
+                self.check_public_pension_claim(event, path)
+            if _claims_social_security(event):
                 person = self.people.get(event.person)
                 if person is not None and person.social_security is None:
                     self.error(path, f"{person.name} has no social_security to claim.", code="unknown_reference")
@@ -1974,6 +1987,26 @@ class _SpecChecker:
                         f"claim at {min_claim} or later.",
                         "ss_claim_too_early",
                     )
+
+    def check_public_pension_claim(self, event, path: str) -> None:
+        """A ``claim_public_pension`` of a program other than Social Security: the program must be registered, and
+        no spec field gives a person a claim on another program yet."""
+        from ..public_pension import UnknownPublicPensionError, get_public_pension
+
+        try:
+            pension = get_public_pension(event.program)
+        except UnknownPublicPensionError as exc:
+            self.error(f"{path}.program", str(exc), "claim social_security.", "unknown_public_pension")
+            return
+        person = self.people.get(event.person)
+        name = person.name if person is not None else event.person
+        self.error(
+            f"{path}.program",
+            f"{name} has no {pension.name} ({pension.program}) claim to make: a household spec can claim only "
+            "social_security so far.",
+            "claim social_security, or build the claim with PublicPensionClaim.",
+            "unknown_reference",
+        )
 
     def _cycle(self, event, by_id: dict) -> bool:
         seen = set()

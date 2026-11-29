@@ -3655,6 +3655,26 @@ class ClaimSocialSecurityEvent(EventBase):
 
     action: Literal["claim_social_security"]
 
+    @property
+    def claimed_program(self) -> str:
+        """The public pension program claimed."""
+        return "social_security"
+
+
+class ClaimPublicPensionEvent(EventBase):
+    """Claim a public pension program (sets its claiming age; the person needs a claim on the program). The
+    neutral spelling of claim_social_security: program social_security is the same event."""
+
+    action: Literal["claim_public_pension"]
+    program: Identifier = spec_field(
+        description="The program claimed: social_security (U.S. Social Security; the person needs social_security)."
+    )
+
+    @property
+    def claimed_program(self) -> str:
+        """The public pension program claimed."""
+        return self.program
+
 
 class DieEvent(EventBase):
     """Death at a given time (sets fixed-age mortality)."""

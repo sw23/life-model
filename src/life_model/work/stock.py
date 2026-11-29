@@ -428,12 +428,11 @@ class StockPlan(LifeModelAgent):
         vested = self._vest_current_year()
 
         if vested > 0:
-            # A vest is W-2 compensation: ordinary income and FICA wages alike. Social Security
-            # accumulates it into the year's record and re-clamps the total to the wage base, so
-            # adding it on top of salary is safe.
+            # A vest is W-2 compensation: ordinary income and FICA wages alike. The coverage record (Social
+            # Security) accumulates it into the year and re-clamps the total to the wage base, so adding it
+            # on top of salary is safe.
             self.owner.income.add_wages(ordinary_amount=vested, fica_wages=vested, source="rsu_vest", origin=self.job)
-            if self.owner.social_security is not None:
-                self.owner.social_security.add_income_for_year(vested)
+            self.job.record_coverage(vested)
             self._dispose(vested, self._vest_withholding(vested))
 
         self.stat_stock_vested = vested
@@ -460,8 +459,7 @@ class StockPlan(LifeModelAgent):
                 owner.income.add_wages(
                     ordinary_amount=spread, fica_wages=spread, source="nso_exercise", origin=self.job
                 )
-                if owner.social_security is not None:
-                    owner.social_security.add_income_for_year(spread)
+                self.job.record_coverage(spread)
             elif cashless:
                 # Disqualifying disposition: compensation income on the W-2, not FICA wages.
                 owner.income.add_wages(

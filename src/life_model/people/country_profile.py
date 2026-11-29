@@ -17,7 +17,7 @@ without one a profile is this empty container. The U.S. pack's is
 ``Person`` still exposes under its old attribute names.
 """
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from .person import Person
@@ -36,6 +36,9 @@ class CountryProfile:
         #: The person's contribution room under the country's account kinds (``account.rules.RoomState``), by the
         #: room's limit group or the kind's code (Plan 38-D1).
         self.rooms: dict = {}
+        #: The person's records in the country's public pension programs (Plan 38-D3), by program:
+        #: ``CoverageRecord`` or ``ResidenceRecord`` (:mod:`life_model.public_pension`).
+        self.pension_records: dict[str, Any] = {}
 
     def __repr__(self) -> str:
         return f"CountryProfile({self.country!r}, person={self.person.name!r})"

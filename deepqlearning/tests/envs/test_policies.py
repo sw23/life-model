@@ -250,6 +250,23 @@ class TestSlotsSetEngineObjects(unittest.TestCase):
         masks = dict(zip(SLOT_NAMES, env.legal_slot_masks()))
         self.assertEqual(masks["claim_social_security"].tolist(), [True, False, False])
 
+    def test_claim_public_pension_is_an_alias_of_the_claim_slot(self):
+        """Plan 38.3: the neutral name sets the same slot, and claiming goes through ``Person.claim_social_security``."""
+        np.testing.assert_array_equal(
+            encode_policy_action({"claim_public_pension": "now"}),
+            encode_policy_action({"claim_social_security": "now"}),
+        )
+        self.assertNotIn("claim_public_pension", SLOT_NAMES)
+        env = FinancialLifeEnvGenerator.create_scenario_env(
+            "mid_career",
+            {"action_space": "factored", "economy_mode": "fixed", "person_start_age": 63, "person_retirement_age": 64},
+        )
+        env.reset(seed=0)
+        self.assertEqual(_set(env, claim_public_pension="now"), {"claim_social_security": "now"})
+        ss = env.person.social_security
+        self.assertTrue(ss.is_claiming)
+        self.assertEqual(ss.withdrawal_start_age, env.person.age_years_fractional)
+
     def test_roth_conversion_fills_the_bracket_from_the_401k(self):
         env = FinancialLifeEnvGenerator.create_scenario_env(
             "mid_career", {"action_space": "factored", "economy_mode": "fixed", "social_security": False}

@@ -379,13 +379,35 @@ class Job(LifeModelAgent):
         withholds income tax (None for a country without one)."""
         from ..countries import get_country
 
-        work = self.__dict__.get("_work_system", False)
-        if work is False:
-            work = self._work_system = get_country(self.jurisdiction.country).tax_system
+        work = self._work_tax_system()
         country = self.owner.residence.country
         if country == self.jurisdiction.country:
             return work, work
         return work, get_country(country).tax_system
+
+    def _work_tax_system(self):
+        """The tax system of the job's country (cached), or None."""
+        work = self.__dict__.get("_work_system", False)
+        if work is False:
+            from ..countries import get_country
+
+            work = self._work_system = get_country(self.jurisdiction.country).tax_system
+        return work
+
+    def record_coverage(self, wages: float, *, kind: str = "wages", items: tuple = ()) -> None:
+        """Write one payment's public pension coverage to the owner's records (Plan 38.3): the work system's
+        :meth:`TaxSystem.covered_earnings <life_model.tax_system.TaxSystem.covered_earnings>` of ``wages`` (payroll
+        wages, or the self-employment profit with ``kind="self_employment"``) and of the system's payroll ``items``
+        on the payment. Every payment is recorded, with or without a withholding policy."""
+        work = self._work_tax_system()
+        if work is None:
+            return
+        mine = tuple(item for item in items if item.system == work.country)
+        credits = work.covered_earnings(self, wages, mine, kind=kind)
+        if credits:
+            from ..public_pension import record_covered_earnings
+
+            record_covered_earnings(self.owner, credits, self.model.year)
 
     def withholds(self) -> bool:
         """Whether a tax system takes anything from this job's pay (:meth:`TaxSystem.withholds_from
@@ -598,7 +620,7 @@ class Job(LifeModelAgent):
     def _apply_self_employed(self, delta: "Payroll") -> None:
         """Move ``delta`` of a self-employed month: the net profit to the bank as business income, the
         owner's plan contributions (December) on to the SEP IRA / solo 401(k), Schedule C income and the
-        plan deduction to the income ledger, and the net earnings to the Social Security record."""
+        plan deduction to the income ledger, and the profit to the public pension coverage records."""
         from ..tax.income import IncomeType
 
         owner = self.owner
@@ -640,9 +662,7 @@ class Job(LifeModelAgent):
         deductible = delta.match + delta.pretax
         if deductible:
             owner.income.add(IncomeType.ORDINARY, -deductible, source="self_employed_plan", origin=self)
-        if owner.social_security is not None:
-            se = self.model.year_config.tax.self_employment
-            owner.social_security.add_income_for_year(max(0.0, delta.gross) * se.net_earnings_percent / 100)
+        self.record_coverage(delta.gross, kind="self_employment")
         self._ytd = self._ytd + delta
         self.stat_gross_income = snap_money(self.stat_gross_income + delta.gross)
         self.stat_retirement_contrib = snap_money(self.stat_retirement_contrib + delta.elective)
@@ -650,7 +670,7 @@ class Job(LifeModelAgent):
 
     def _apply_payroll(self, delta: "Payroll") -> None:
         """Move ``delta`` of payroll: take-home pay to the bank, deferrals and match to the 401k,
-        wages to the income ledger and the Social Security earnings record.
+        wages to the income ledger and the public pension coverage records.
 
         ``delta`` is a whole paycheck the first time, or the difference between a re-computed and
         the already-booked paycheck after a mid-month change (components may be negative).
@@ -729,8 +749,7 @@ class Job(LifeModelAgent):
             ordinary_amount=delta.gross - delta.pretax - excluded, fica_wages=delta.gross - excluded, origin=self
         )
         self.owner.income.dependent_care_benefits += delta.fsa
-        if self.owner.social_security is not None:
-            self.owner.social_security.add_income_for_year(delta.gross - excluded)
+        self.record_coverage(delta.gross - excluded, items=delta.withheld_items)
         self._ytd = self._ytd + delta
         self.stat_gross_income = snap_money(self.stat_gross_income + delta.gross)
         self.stat_retirement_contrib = snap_money(self.stat_retirement_contrib + delta.elective)

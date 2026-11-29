@@ -16,7 +16,14 @@ The tax year is the calendar year and settles in March (:data:`ZZ_CALENDAR`). By
 in December to ``TaxDue:<id>:ZZ`` (in ZZD) and paid in March of the next year
 (``ZZTaxSystem(settles_next_year=False)`` pays it with December's bills instead). Nothing is withheld during the
 year: the final tax on a non-resident's pension is levied with the year's settlement, not from each payment. ZZ
-takes nothing from pay (no payroll, no withholding) and has no instalments.
+withholds no income tax and has no instalments.
+
+**The ZZ pension** (Plan 38.3), :data:`ZZ_PENSION` (``"zz_pension"``), is a coverage pension: every ZZ job's pay is
+covered. A job with a withholding policy pays a :data:`ZZ_PENSION_CONTRIBUTION_PCT` (5%) contribution, a payroll
+item naming the program; without one nothing is taken from pay, and the coverage comes from ZZ's covered-wage rule
+(``ZZTaxSystem.covered_programs``). The benefit, from age 60 to 70 with a year of coverage, is
+:data:`ZZ_PENSION_PCT` (1%) of the covered earnings for each year of coverage, a year (``1% x total covered
+earnings / 12`` a month), in ZZD.
 
 ``register_zz(case)`` registers the country for one test; ``zz_country(system)`` is its registry entry.
 """
@@ -28,11 +35,13 @@ from ...countries import Country, register_country, unregister_country
 from ...currency import Currency
 from ...ledger import FlowKind
 from ...people.payment_unit import BillLine
+from ...public_pension import PublicPensionDefaults
 from ...tax.income import IncomeType
 from ...tax_system import (
     NONRESIDENT,
     RESIDENT,
     FilingUnit,
+    PayrollItem,
     TaxCalendar,
     TaxInputs,
     TaxResult,
@@ -49,7 +58,11 @@ __all__ = [
     "ZZ_CURRENCY",
     "ZZ_NONRESIDENT_PCT",
     "ZZ_NONRESIDENT_TYPES",
+    "ZZ_PENSION",
+    "ZZ_PENSION_CONTRIBUTION_PCT",
+    "ZZ_PENSION_PCT",
     "ZZ_RESIDENT_PCT",
+    "ZZCoveragePension",
     "ZZReturn",
     "ZZTaxSystem",
     "register_zz",
@@ -66,6 +79,31 @@ ZZ_NONRESIDENT_TYPES = frozenset({IncomeType.PENSION, IncomeType.PRETAX_DISTRIBU
 FOREIGN_TAX_CATEGORY = "general"
 #: December year-end, settlement on March 31.
 ZZ_CALENDAR = TaxCalendar(tax_year_end_month=12, settlement_month=3, settlement_day=31)
+#: The ZZ pension: the yearly benefit per year of coverage (percent of the covered earnings), and the contribution
+#: taken from the pay of a job with a withholding policy (percent of payroll wages).
+ZZ_PENSION_PCT = 1.0
+ZZ_PENSION_CONTRIBUTION_PCT = 5.0
+
+
+class ZZCoveragePension(PublicPensionDefaults):
+    """The ZZ pension (see the module docstring): a :class:`~life_model.public_pension.CoverageRecord` of ZZ
+    covered earnings, paying 1% of them a year per year of coverage."""
+
+    program = "zz_pension"
+    country = "ZZ"
+    currency = "ZZD"
+    name = "ZZ pension"
+    minimum_years = 1.0
+    earliest_claim_age = 60.0
+    latest_claim_age = 70.0
+
+    def benefit(self, claim) -> float:
+        record = self.record_for(claim.person)
+        return record.total() * ZZ_PENSION_PCT / 100 / 12
+
+
+#: ZZ's one public pension program.
+ZZ_PENSION = ZZCoveragePension()
 
 
 @dataclass(frozen=True)
@@ -161,10 +199,27 @@ class ZZTaxSystem(TaxSystemDefaults):
     # -- pay ------------------------------------------------------------------------------------------
 
     def withholds_from(self, job):
-        return False
+        """A job with a withholding policy pays the ZZ pension contribution."""
+        return job.withholding is not None
 
     def payroll(self, job, pay):
-        return []
+        """The ZZ pension contribution on the payment's payroll wages."""
+        contribution = pay.payroll_wages * ZZ_PENSION_CONTRIBUTION_PCT / 100
+        return [
+            PayrollItem(
+                "pension",
+                contribution,
+                program=ZZ_PENSION.program,
+                system=self.country,
+                sink="ZZ: pension fund",
+                description="ZZ pension contribution withheld",
+                wages=pay.payroll_wages,
+            )
+        ]
+
+    def covered_programs(self, job):
+        """Every ZZ job is covered by the ZZ pension (the rule for pay that carries no contribution item)."""
+        return (ZZ_PENSION.program,)
 
     def withholding(self, job, pay):
         return WithheldTax()
@@ -187,6 +242,7 @@ def zz_country(system: "ZZTaxSystem | None" = None) -> Country:
         currency=ZZ_CURRENCY,
         tax_system=system or ZZTaxSystem(),
         account_kinds=ZZ_ACCOUNT_KINDS,
+        public_pensions=(ZZ_PENSION,),
     )
 
 

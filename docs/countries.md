@@ -4,8 +4,9 @@ life-model taxes a household through the tax systems of the countries it is conn
 States is the one built-in country; the code paths are country-neutral so that another country plugs in as a
 pack of parts (a tax system, a config model, a spec fragment, a person profile) without changes to the
 engine. This page describes the tax-system protocol, its result record, how the tax coordinator orders and
-combines systems, and the calendar rule. The protocol lives in `life_model/tax_system.py`, the coordinator in
-`life_model/tax_coordinator.py` and the U.S. system in `life_model/countries/us/`.
+combines systems, the calendar rule and the public-pension protocol. The protocol lives in
+`life_model/tax_system.py`, the coordinator in `life_model/tax_coordinator.py` and the U.S. system in
+`life_model/countries/us/`.
 
 ## Paying and filing
 
@@ -37,6 +38,7 @@ the optional methods.
 | `settle(unit, year, inputs, *, paid_as_you_go)` | Records the year's return and returns a `YearEndSettlement`: the bill lines the payment unit pays. |
 | `expected_unpaid(unit, year)` | Tax owed so far beyond what was withheld or paid. |
 | `payroll(job, pay)`, `withholding(job, pay)` | The payroll contributions of a job in this country, and the income tax withheld for a resident. |
+| `covered_earnings(job, wages, items, kind=)` | The public pension coverage one payment by a job in this country earns (see [Public pensions](#public-pensions)). |
 | `pays_during_year`, `instalments`, `balance_labels` | Paying as you go: instalments, and the labels of the year's balance due or refund. |
 | `region_packs(unit, year)` | The regional taxes that apply to the return (the U.S.: its states). |
 | `on_payment_unit(unit)` | A check when a payment unit is built (the U.S. warns when spouses declare different states). |
@@ -165,15 +167,70 @@ benefit_years)`.
 - **Instalments** are due in the calendar's instalment months; the payment unit pays them with the month's
   bills.
 
+## Public pensions
+
+A country lists its public pension programs in `Country.public_pensions`. Each is a `PublicPension`
+(`life_model/public_pension.py`, a `typing.Protocol`; `PublicPensionDefaults` supplies the optional parts):
+
+| Member | What it answers |
+|---|---|
+| `program`, `country`, `currency`, `name` | The program's name (unique across countries, `"social_security"`), its country, the currency benefits are paid in and the name its payments show. |
+| `record_for(person)` | The person's record in the program, created when first asked for. |
+| `eligible(person, year)` | Whether the record (or, under a totalization agreement, a linked program's periods) qualifies for a benefit. |
+| `claim_range(person)`, `adjustment(claim)` | The earliest and latest claim ages, and the factor for the claim age (early reduction, delayed credit). |
+| `benefit(claim)`, `spousal(claim)`, `survivor(deceased)` | This month's own benefit, the spousal benefit on top, and the floor a surviving spouse's benefit gets. |
+| `indexation(year, currency)`, `statement_estimate(claim)` | The yearly increase (percent), and the program's own estimate of the benefit. |
+
+**Records** are per program and per person, in the profile of the program's country
+(`person.profile(cc).pension_records[program]`):
+
+- a `CoverageRecord` holds covered earnings by year (clamped to a yearly maximum where the program has one) and,
+  where the program counts them, contribution months;
+- a `ResidenceRecord` is derived from the residence timeline (`Person.residence_years`, from an age such as 18,
+  plus `prior_years` lived there before the run).
+
+**Coverage comes from the work country's tax system.** On every payment (a paycheck or its true-up, a vest, an
+option spread, a month of self-employment profit), a job asks its country's system for `covered_earnings` and writes
+each `CoveredEarnings(program, amount, months)` to the owner's record in that program. The default reads the programs
+from the payment's payroll items (`PayrollItem.program`, with the item's `wages`), and without such items from the
+system's covered-wage rule (`covered_programs(job)`). The write does not depend on a withholding policy: the U.S.
+takes FICA from pay only under one, so U.S. coverage is always the payment's FICA wages (or net earnings from
+self-employment), whichever path the pay took.
+
+**A claim** is an agent that pays the benefit: a generic `PublicPensionClaim(owner, program, claim_age=)`
+(`insurance/public_pension.py`) pays `max(benefit, survivor floor) + spousal` a month from the claim month, once the
+program finds the person eligible, booked as `IncomeType.SS_BENEFIT` ("public pension benefit") in the program's
+currency and sourced in its country. Claims register in `person.public_pension_claims`, and
+`person.claim_public_pension(program, age=None)` claims now (the spec event `claim_public_pension`, `program:` the
+program). At a death, each program both spouses claim floors the survivor's benefit at `survivor(deceased)`.
+
+**Taxing a benefit** is each tax system's job: the U.S. includes the taxable part of `SS_BENEFIT` by IRC §86
+(`countries/us/social_security.py`, applied by the U.S. filing unit).
+
+**Totalization.** `Treaty.totalization` is a `Totalization` linking program pairs: a program short of its minimum
+counts the linked program's periods (`totalized_periods`); the benefit stays the program's own rule. No treaty
+carries the data yet.
+
+**U.S. Social Security** is `USSocialSecurity` (`countries/us/social_security.py`). The person's claim is
+`SocialSecurity` (`insurance/social_security.py`): its constructor and the spec's `people[].social_security` are the
+program's U.S. spelling, `pia_override_monthly` is the program's statement estimate, and the benefit math stays on it
+(the program reads it there). Its coverage record is in `profile("US")`; `SocialSecurity.income_history` and
+`earnings_history` are views of it.
+
 ## The stub countries
 
 Two stub countries in the test packs (`life_model/tests/stub_countries/`) exercise the protocol end to end:
 
 - **ZZ** (currency ZZD) taxes residents at a flat 10%, and non-residents at a 15% final tax on the `PENSION`
-  and `PRETAX_DISTRIBUTION` income sourced in ZZ, which it reports as foreign tax paid. It settles in March.
+  and `PRETAX_DISTRIBUTION` income sourced in ZZ, which it reports as foreign tax paid. It settles in March. Its
+  coverage pension (`zz_pension`) covers every ZZ job (a 5% contribution under a withholding policy) and pays 1% of
+  the covered earnings a year per year of coverage.
 - **ZY** (currency ZYD) taxes residents' worldwide income at 10% up to 10,000 ZYD and 30% above, and credits
-  foreign tax up to the ZY tax on the same income (one category). It settles in May.
+  foreign tax up to the ZY tax on the same income (one category). It settles in May. Its residence pension
+  (`zy_pension`) pays 1/40 of 12,000 ZYD a year per whole year of residence after 18, with ten years needed.
 
 `tests/test_tax_stub_systems.py` runs a ZZ resident and a ZY resident with a ZZ pension through the
 coordinator, with a hand-computed worksheet: the ordering, the 15% ZZ tax and its credit against ZY's 30%,
 `marginal_cost` for a draw from the ZZ pension, and each system settling in its own month and currency.
+`tests/test_public_pension.py` runs the two pensions (coverage written with and without a withholding policy, the
+benefits, a totalization agreement) and checks that U.S. Social Security is unchanged.

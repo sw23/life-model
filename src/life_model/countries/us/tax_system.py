@@ -47,7 +47,7 @@ from .calendar import US_TAX_CALENDAR
 from .profile import us_profile
 
 if TYPE_CHECKING:
-    from ...tax_system import RegionPack
+    from ...tax_system import CoveredEarnings, RegionPack
     from .filing_unit import USFilingUnit
 
 __all__ = ["HYPOTHETICAL_KEYWORDS", "US_TAX_SYSTEM", "USReturn", "USTaxSystem"]
@@ -338,6 +338,16 @@ class USTaxSystem(TaxSystemDefaults):
     def record_withholding(self, job: Any, items: "tuple[PayrollItem, ...]") -> None:
         """Add the withheld ``items`` to the owner's payments for the year (``TaxPayments``)."""
         payroll.record(job, items)
+
+    def covered_earnings(
+        self, job: Any, wages: float, items: "tuple[PayrollItem, ...]" = (), *, kind: str = "wages"
+    ) -> "list[CoveredEarnings]":
+        """Social Security coverage (Plan 38.3): the payment's FICA wages, or net earnings from self-employment, on
+        every payment (``countries.us.social_security.covered_earnings``; the FICA items, present only under a
+        withholding policy, name the same program)."""
+        from .social_security import covered_earnings
+
+        return covered_earnings(job, wages, kind=kind)
 
     def pays_during_year(self, unit: FilingUnit, year: int) -> bool:
         """A return whose members withhold, pay estimates or have paid tax toward a year settles its balance in

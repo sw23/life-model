@@ -6,9 +6,11 @@
 """Reusable test packs: two stub countries with their own tax systems (Plan 37.6; Plan 38.7 extends them).
 
 * :mod:`.zz`: **ZZ** (currency ZZD), a flat 10% tax on residents and a 15% final tax on the ``PENSION`` and
-  ``PRETAX_DISTRIBUTION`` income non-residents draw from ZZ; settled in March.
+  ``PRETAX_DISTRIBUTION`` income non-residents draw from ZZ; settled in March. Its coverage pension
+  (``"zz_pension"``) pays 1% of covered ZZ earnings a year per year of coverage.
 * :mod:`.zy`: **ZY** (currency ZYD), 10% and 30% brackets, crediting foreign tax up to the ZY tax on the same
-  income (one category); settled in May.
+  income (one category); settled in May. Its residence pension (``"zy_pension"``) pays 1/40 of a flat amount per
+  year of residence after 18.
 * :mod:`.accounts`: their account kinds (Plan 38.1): ZZ's ``zz_tfsa`` (cumulative room with a residence condition)
   and ZY's ``zy_rrsp`` (earned-income room), and their spec fragments.
 
@@ -23,14 +25,24 @@ the live config with a fixed exchange-rate path between USD, ZZD and ZYD (:data:
 import unittest
 
 from ...config.financial_config import FinancialConfig
-from .zy import ZY_BRACKETS, ZYTaxSystem, register_zy, zy_country
-from .zz import ZZ_NONRESIDENT_PCT, ZZ_NONRESIDENT_TYPES, ZZ_RESIDENT_PCT, ZZTaxSystem, register_zz, zz_country
+from .zy import ZY_BRACKETS, ZY_PENSION, ZYTaxSystem, register_zy, zy_country
+from .zz import (
+    ZZ_NONRESIDENT_PCT,
+    ZZ_NONRESIDENT_TYPES,
+    ZZ_PENSION,
+    ZZ_RESIDENT_PCT,
+    ZZTaxSystem,
+    register_zz,
+    zz_country,
+)
 
 __all__ = [
     "FX",
     "ZY_BRACKETS",
+    "ZY_PENSION",
     "ZZ_NONRESIDENT_PCT",
     "ZZ_NONRESIDENT_TYPES",
+    "ZZ_PENSION",
     "ZZ_RESIDENT_PCT",
     "ZYTaxSystem",
     "ZZTaxSystem",

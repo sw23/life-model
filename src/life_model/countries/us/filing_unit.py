@@ -394,7 +394,7 @@ class USFilingUnit:
         wages, RSU vests and the year's gains count whenever they were booked, and a withdrawal the
         solver sizes raises the taxable share it is sized against (the "tax torpedo").
         """
-        from ...insurance.social_security import taxable_social_security
+        from .social_security import taxable_social_security
 
         benefits = sum(m.income.social_security_benefits for m in self.members)
         if benefits <= 0:

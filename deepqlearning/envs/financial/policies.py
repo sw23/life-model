@@ -140,6 +140,9 @@ SLOTS: tuple[PolicySlot, ...] = (
 
 SLOT_NAMES: tuple[str, ...] = tuple(slot.name for slot in SLOTS)
 SLOT_BY_NAME: dict[str, PolicySlot] = {slot.name: slot for slot in SLOTS}
+#: Other names a caller may give a slot (:func:`slot_name`): ``claim_public_pension`` is the neutral name of the
+#: Social Security claim slot (Plan 38.3; ``Person.claim_public_pension``).
+SLOT_ALIASES: dict[str, str] = {"claim_public_pension": "claim_social_security"}
 #: The MultiDiscrete ``nvec``.
 NVEC: tuple[int, ...] = tuple(slot.size for slot in SLOTS)
 
@@ -183,10 +186,16 @@ def no_change_vector() -> np.ndarray:
     return np.zeros(len(SLOTS), dtype=np.int64)
 
 
+def slot_name(name: str) -> str:
+    """The slot's name for ``name``, a slot name or an alias (:data:`SLOT_ALIASES`)."""
+    return SLOT_ALIASES.get(name, name)
+
+
 def encode_policy_action(changes: dict[str, str] | None = None) -> np.ndarray:
-    """The action vector setting ``changes`` (slot name -> value) and ``NO_CHANGE`` elsewhere."""
+    """The action vector setting ``changes`` (slot name or alias -> value) and ``NO_CHANGE`` elsewhere."""
     vector = no_change_vector()
     for name, value in (changes or {}).items():
+        name = slot_name(name)
         vector[SLOT_NAMES.index(name)] = SLOT_BY_NAME[name].index(value)
     return vector
 
@@ -447,11 +456,8 @@ class StandingPolicies:
 
     def _set_claim_social_security(self, value: str, _interval: int) -> None:
         if value == "now":
-            ss = self.person.social_security
-            ss.withdrawal_start_age = max(
-                self.person.age_years_fractional, float(get_min_early_retirement_age(self._config))
-            )
-            ss._pia_by_year.clear()
+            # At the current exact age (62 at the earliest); the year's benefit is recomputed.
+            self.person.claim_social_security()
         self.state["claim_social_security"] = value
 
     def _conversion_source(self):

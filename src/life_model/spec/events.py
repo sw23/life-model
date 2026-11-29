@@ -29,7 +29,8 @@ The builder never creates a past-dated ``LifeEvent`` (see
 
 Two actions are compiled into constructor inputs instead of ``LifeEvent`` callables, because the
 engine decides them inside ``pre_step`` by comparing the person's age with a threshold:
-``claim_social_security`` sets ``SocialSecurity.withdrawal_start_age`` and ``die`` sets fixed-age
+``claim_social_security`` (and ``claim_public_pension`` with ``program: social_security``, its neutral
+spelling) sets ``SocialSecurity.withdrawal_start_age`` and ``die`` sets fixed-age
 mortality (``Person.death_age``). ``at: {age: A}`` is that threshold directly; a ``year`` or
 ``relative`` time becomes the person's age in that year (the inverse of ``get_year_at_age``). Either
 way the effect lands in the same year as an ordinary event with the same ``at``.
@@ -50,7 +51,9 @@ if TYPE_CHECKING:
     from .builder import _Builder
 
 #: Event actions applied at build time (constructor inputs) rather than as LifeEvent callables.
-BUILD_TIME_ACTIONS = ("claim_social_security", "die")
+BUILD_TIME_ACTIONS = ("claim_social_security", "claim_public_pension", "die")
+#: The claim actions among them (``claim_public_pension`` names its program; the other is Social Security).
+CLAIM_ACTIONS = ("claim_social_security", "claim_public_pension")
 #: Actions compiled to a stage other than ``events`` (a prepayment waits for the month's bills).
 ACTION_STAGES = {"prepay_mortgage": "post_step"}
 
@@ -145,7 +148,8 @@ class EventTiming:
 
 
 def apply_build_time_events(builder: "_Builder", timing: EventTiming) -> dict[str, float]:
-    """Apply ``die`` (fixed-age mortality) and collect ``claim_social_security`` claiming ages.
+    """Apply ``die`` (fixed-age mortality) and collect the Social Security claiming ages (``claim_social_security``,
+    or ``claim_public_pension`` with ``program: social_security``).
 
     Returns the claiming age per person id (passed to ``SocialSecurity``). Each applied event is
     recorded in ``model.household_build_time_events`` with the values it replaced, so the extractor

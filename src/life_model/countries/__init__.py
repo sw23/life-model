@@ -27,6 +27,7 @@ from typing import Any
 
 from ..currency import Currency, known_currencies, register_currency, unregister_currency
 from ..jurisdiction import Jurisdiction
+from ..public_pension import PublicPension
 from ..tax_system import TaxSystem
 
 __all__ = [
@@ -97,8 +98,9 @@ class Country:
     #: The country's account kinds (``life_model.account.rules.AccountKind``, Plan 38-D1): a tuple, or a zero-argument
     #: callable returning one (so the pack can import its rules lazily). Read through ``account.rules.account_kinds``.
     account_kinds: Any | None = None
-    #: The country's ``PublicPension`` programs (Plan 38).
-    public_pensions: Any | None = None
+    #: The country's public pension programs, :class:`~life_model.public_pension.PublicPension` objects whose
+    #: ``country`` is this code and whose ``program`` names are unique across countries (Plan 38-D3).
+    public_pensions: tuple[PublicPension, ...] | None = None
     #: The country's ``HealthSystem`` (Plan 38).
     health_system: Any | None = None
     #: The country's ``PropertyRules`` (Plan 38).
@@ -128,6 +130,16 @@ class Country:
                     f"Country {self.code}: its tax system's currency {self.tax_system.currency!r} "
                     f"is not {self.currency.code!r}"
                 )
+        if self.public_pensions is not None:
+            pensions = tuple(self.public_pensions)
+            for pension in pensions:
+                if not isinstance(pension, PublicPension):
+                    raise TypeError(f"Country {self.code}: public_pensions must be PublicPensions, got {pension!r}")
+                if pension.country != self.code:
+                    raise ValueError(
+                        f"Country {self.code}: its public pension {pension.program!r} is {pension.country!r}'s"
+                    )
+            object.__setattr__(self, "public_pensions", pensions)
         object.__setattr__(self, "regions", frozenset(self.regions))
         object.__setattr__(self, "region_aliases", MappingProxyType(dict(self.region_aliases)))
         if bool(self.region_field) != bool(self.regions):
@@ -212,6 +224,10 @@ def register_country(country: Country, *, test_only: bool = False) -> Country:
     """
     if country.code in _COUNTRIES:
         raise ValueError(f"country {country.code} is already registered")
+    taken = {p.program for c in _COUNTRIES.values() for p in (c.public_pensions or ())}
+    clashes = sorted(p.program for p in (country.public_pensions or ()) if p.program in taken)
+    if clashes:
+        raise ValueError(f"country {country.code}: public pension programs {clashes} are already registered")
     new_currency = country.currency.code not in {c.code for c in known_currencies()}
     register_currency(country.currency, test_only=test_only)
     _COUNTRIES[country.code] = country

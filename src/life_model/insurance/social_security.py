@@ -38,14 +38,19 @@
 # https://www.ssa.gov/oact/cola/latestCOLA.html
 # https://www.ssa.gov/OACT/COLA/awiseries.html
 
+# The program as a public pension (its record, eligibility and claim range) is
+# countries/us/social_security.py, which also has the taxation of benefits (IRC §86, re-exported here as
+# taxable_social_security).
+
 
 from typing import TYPE_CHECKING, ClassVar
 
 from ..config.financial_config import resolve_financial_config as _fin
+from ..countries.us.social_security import US_SOCIAL_SECURITY, taxable_social_security
 from ..ledger import FlowKind
 from ..model import Event, LifeModelAgent, snap_money
 from ..people.person import Person
-from ..tax.federal import FilingStatus
+from ..public_pension import CoveredYear
 
 if TYPE_CHECKING:
     from ..config.financial_config import FinancialConfig
@@ -62,51 +67,6 @@ def _realized_rate(economy: "EconomyModel | None", name: str, year: int, fallbac
     if economy is not None and economy.model.start_year <= year <= economy.model.year:
         return economy.rate(name, year)
     return fallback
-
-
-def taxable_social_security(
-    benefits: float, other_income: float, filing_status: FilingStatus, config: "FinancialConfig | None" = None
-) -> float:
-    """Taxable portion of a return's Social Security ``benefits`` (IRC §86, IRS Pub. 915 worksheet).
-
-    Args:
-        benefits: Gross benefits on the return (both spouses on a joint return).
-        other_income: Modified AGI excluding Social Security: ordinary and preferential income plus
-            tax-exempt interest.
-        filing_status: The return's filing status (head of household uses the single thresholds).
-        config: Per-model config. Defaults to the packaged defaults.
-
-    Returns:
-        The taxable amount, rounded to the cent: 0 below the lower base amount, 50% of the excess
-        between the bases, 85% above the upper base, never more than 85% of the benefits.
-    """
-    if benefits <= 0:
-        return 0.0
-
-    bt = _fin(config).social_security.benefit_taxation
-    if filing_status == FilingStatus.MARRIED_FILING_JOINTLY:
-        lower = bt.lower_threshold_married_filing_jointly
-        upper = bt.upper_threshold_married_filing_jointly
-    elif filing_status == FilingStatus.MARRIED_FILING_SEPARATELY:
-        lower = bt.lower_threshold_married_filing_separately
-        upper = bt.upper_threshold_married_filing_separately
-    else:
-        lower = bt.lower_threshold_single
-        upper = bt.upper_threshold_single
-
-    provisional = other_income + bt.lower_inclusion_rate * benefits
-    if provisional <= lower:
-        return 0.0
-
-    lower_band_taxable = bt.lower_inclusion_rate * min(benefits, provisional - lower)
-    if provisional <= upper:
-        return round(lower_band_taxable, 2)
-
-    # Above the upper threshold: the lower band is capped at half the (upper-lower) spread.
-    capped_lower_band = bt.lower_inclusion_rate * min(benefits, upper - lower)
-    taxable = bt.upper_inclusion_rate * (provisional - upper) + capped_lower_band
-    taxable = min(taxable, bt.upper_inclusion_rate * benefits)
-    return round(taxable, 2)
 
 
 def get_avg_wage_index(
@@ -301,7 +261,9 @@ def get_max_delayed_retirement_credit_age(config: "FinancialConfig | None" = Non
     return _fin(config).social_security.max_delayed_retirement_credit_age
 
 
-class Income:
+class Income(CoveredYear):
+    """One year of the Social Security coverage record (covered earnings, capped at the wage base)."""
+
     def __init__(self, year: int, amount: float):
         """Create an income record for a given year
 
@@ -391,10 +353,20 @@ class SocialSecurity(LifeModelAgent):
 
     Optional refinements: the PIA from the SSA statement (``pia_override``), full retirement age by birth
     year (``fra_from_birth_year``), the spousal benefit (``spousal_benefit``) and the retirement earnings
-    test (``earnings_test``)."""
+    test (``earnings_test``).
+
+    It is the person's claim on the U.S. public pension program
+    (:class:`~life_model.countries.us.social_security.USSocialSecurity`, :attr:`pension`): registered in
+    ``person.public_pension_claims["social_security"]``, with the claim interface (:attr:`claim_age`,
+    :attr:`claim_period`, :meth:`claim`, :attr:`statement_estimate`, :attr:`survivor_floor`). Its earnings record
+    is the program's coverage record (:attr:`record`, in the person's U.S. profile), which U.S. jobs write;
+    ``income_history`` and ``earnings_history`` are views of it."""
 
     # The earnings test reads the year's earnings before the income ledger is cleared (20).
     STEP_PRIORITY: ClassVar[dict[str, int]] = {"on_year_end": 15}
+    #: The program this is a claim on, and its name.
+    pension: ClassVar = US_SOCIAL_SECURITY
+    program: ClassVar[str] = US_SOCIAL_SECURITY.program
 
     def __init__(
         self,
@@ -453,13 +425,15 @@ class SocialSecurity(LifeModelAgent):
         self._earnings_by_month: dict[int, float] = {}
         self.stat_benefits_withheld = 0.0
 
-        self.income_history = []
+        entries = []
         if income_history is not None and len(income_history):
             for income in income_history:
                 if isinstance(income, Income):
-                    self.income_history.append(income)
+                    entries.append(income)
                 else:
-                    self.income_history.append(Income(income[0], income[1]))
+                    entries.append(Income(income[0], income[1]))
+        #: The coverage record (a fresh one, in the person's U.S. profile, starting from the statement's years).
+        self.record = US_SOCIAL_SECURITY.attach(person, entries)
         #: The statement's earnings record when a PIA override comes with one: the override is then scaled
         #: for the years the run does not work before full retirement age (see ``pia_override_monthly``).
         self._statement_history: list[tuple[int, float]] | None = (
@@ -479,6 +453,7 @@ class SocialSecurity(LifeModelAgent):
 
         # Register social security
         self.person.social_security = self
+        self.person.public_pension_claims[self.program] = self
 
     def _repr_html_(self):
         desc = "<ul>"
@@ -487,6 +462,21 @@ class SocialSecurity(LifeModelAgent):
         desc += "</ul>"
         return desc
 
+    @property
+    def income_history(self) -> list[Income]:
+        """The coverage record's years (:attr:`record`'s entries: the statement's, then the simulated years)."""
+        return self.record.entries
+
+    @income_history.setter
+    def income_history(self, value: list[Income]) -> None:
+        self.record.entries = value
+
+    @property
+    def earnings_history(self) -> list[Income]:
+        """The covered earnings by year (the constructor's ``earnings_history`` plus the simulated years): a view
+        of the coverage record, the same list as :attr:`income_history`."""
+        return self.record.entries
+
     def add_income_for_year(self, amount: float, year: int | None = None):
         """Add income to the person's income history
 
@@ -494,20 +484,43 @@ class SocialSecurity(LifeModelAgent):
             amount: The amount of income to add
             year: The year to add the income for. If not specified, the current year is used
         """
-        year = year or self.model.year
-        matching_years = [x for x in self.income_history if x.year == year]
-        if matching_years:
-            income_obj = matching_years[0]
-            income_obj.amount += amount
-        else:
-            income_obj = Income(year, amount)
-            self.income_history.append(income_obj)
-
-        # Cap income at that year's Social Security wage base, read from the same per-year config FICA
+        # The record caps the year at its Social Security wage base, read from the same per-year config FICA
         # uses, so the payroll-tax base and the AIME base are one source (including inflation-projected
         # future years).
-        max_income = self.model.config_for_year(income_obj.year).tax.fica.social_security_max_income
-        income_obj.amount = min(income_obj.amount, max_income)
+        self.record.add(amount, year or self.model.year)
+
+    # The claim interface (``life_model.insurance.public_pension.PublicPensionClaim``'s names).
+
+    @property
+    def claim_age(self) -> float:
+        """The age benefits start at (``withdrawal_start_age``)."""
+        return self.withdrawal_start_age
+
+    @claim_age.setter
+    def claim_age(self, value: float) -> None:
+        self.withdrawal_start_age = value
+
+    @property
+    def statement_estimate(self) -> float | None:
+        """The program's statement estimate: the SSA statement's monthly benefit at full retirement age
+        (``pia_override_monthly``)."""
+        return self.pia_override
+
+    @property
+    def survivor_floor(self) -> float:
+        """The survivor benefit's monthly floor (``survivor_pia_floor``)."""
+        return self.survivor_pia_floor
+
+    @survivor_floor.setter
+    def survivor_floor(self, value: float) -> None:
+        self.survivor_pia_floor = value
+
+    def claim(self, age: float | None = None) -> None:
+        """Claim at ``age`` (default: now, at the exact age), no earlier than the earliest retirement age; the
+        year's benefit is recomputed."""
+        earliest = float(get_min_early_retirement_age(self.model.config))
+        self.withdrawal_start_age = max(self.person.age_years_fractional if age is None else age, earliest)
+        self._pia_by_year.clear()
 
     @property
     def withdrawal_start_year(self) -> int:
@@ -615,6 +628,12 @@ class SocialSecurity(LifeModelAgent):
         Returns:
             PIA adjusted for early or delayed retirement
         """
+        return pia * self.claim_adjustment()
+
+    def claim_adjustment(self) -> float:
+        """The factor on the PIA for the claim age: the early reduction (less the months the earnings test
+        withheld in full, from full retirement age) or the delayed retirement credits (1.0 at full retirement
+        age)."""
         # Apply early/delayed retirement credits
         # https://www.ssa.gov/oact/quickcalc/early_late.html
         config = self.model.config
@@ -628,7 +647,7 @@ class SocialSecurity(LifeModelAgent):
                 months_early = max(0.0, months_early - self.months_withheld)
             reduction_pct = min(months_early, 36) * 0.01 * (5 / 9)
             reduction_pct += max(0, months_early - 36) * 0.01 * (5 / 12)
-            pia *= 1 - reduction_pct
+            return 1 - reduction_pct
         elif self.withdrawal_start_age > normal_ret_age:
             # Increase for delayed withdrawal
             max_del_age = get_max_delayed_retirement_credit_age(config)
@@ -637,8 +656,8 @@ class SocialSecurity(LifeModelAgent):
             months_delayed = min(months_delayed, max_months_delayed)
             del_credit = get_delayed_retirement_credit(config)
             increase_pct = months_delayed * (del_credit / (100 * 12))
-            pia *= 1 + increase_pct
-        return pia
+            return 1 + increase_pct
+        return 1.0
 
     def primary_insurance_amount(self, current_year: int | None = None) -> float:
         """The unreduced PIA (the benefit at full retirement age) in ``current_year``, with COLAs: from
@@ -705,14 +724,18 @@ class SocialSecurity(LifeModelAgent):
         months_early = max(0, (fra[0] * 12 + fra[1]) - (start[0] * 12 + start[1]))
         return round(excess * spousal_reduction_factor(months_early), 2)
 
-    def monthly_benefit(self) -> float:
-        """This month's benefit: the year's PIA (computed once a year), floored at any survivor
-        benefit, plus any spousal benefit."""
+    def own_benefit(self) -> float:
+        """This month's own benefit: the year's PIA adjusted for the claim age (computed once a year)."""
         year = self.model.year
         pia = self._pia_by_year.get(year)
         if pia is None:
             pia = self._pia_by_year[year] = self.get_pia()
-        return max(pia, self.survivor_pia_floor) + self.spousal_amount()
+        return pia
+
+    def monthly_benefit(self) -> float:
+        """This month's benefit: the year's PIA (computed once a year), floored at any survivor
+        benefit, plus any spousal benefit."""
+        return max(self.own_benefit(), self.survivor_pia_floor) + self.spousal_amount()
 
     def pre_step(self):
         # Pay the month's benefit once benefits have started: the gross benefit is deposited as cash

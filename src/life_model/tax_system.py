@@ -30,6 +30,10 @@ country's system for the payroll contributions on each payment (:meth:`TaxSystem
 (:meth:`TaxSystem.balance_labels`: ``TaxDue:<id>:<cc>`` and ``TaxRefund:<id>:<cc>``, in its currency) and settled
 in its calendar's ``settlement_month``; its instalments are :meth:`TaxSystem.instalments`. The
 ``payroll_maximums`` invariant reads :meth:`TaxSystem.payroll_checks`.
+
+The work system also says which public pension programs cover a job's pay (Plan 38.3):
+:meth:`TaxSystem.covered_earnings` turns each payment's covered wages into :class:`CoveredEarnings`, which the job
+writes to the owner's coverage records (:mod:`life_model.public_pension`), with or without a withholding policy.
 """
 
 import calendar as _calendar
@@ -54,6 +58,7 @@ __all__ = [
     "TREATMENT_CLASSES",
     "AccountTreatment",
     "ConnectionKind",
+    "CoveredEarnings",
     "Disposition",
     "FilingUnit",
     "Gain",
@@ -521,6 +526,16 @@ class PayrollItem:
 
 
 @dataclass(frozen=True)
+class CoveredEarnings:
+    """Earnings one payment adds to a public pension program's coverage record (Plan 38.3), in the program's
+    currency: ``amount`` of covered earnings and, for a program that counts them, ``months`` of contributions."""
+
+    program: str
+    amount: float
+    months: int | None = None
+
+
+@dataclass(frozen=True)
 class WithheldTax:
     """The income tax a residence system withholds from one payment (Plan 37-D7), in its currency: the
     ``national`` part, posted before the payment's payroll contributions, and the ``regional`` part (a U.S.
@@ -699,6 +714,16 @@ class TaxSystem(Protocol):
         the year's return. A paycheck's later true-up records its differences."""
         ...
 
+    def covered_earnings(
+        self, job: Any, wages: float, items: "tuple[PayrollItem, ...]" = (), *, kind: str = "wages"
+    ) -> list[CoveredEarnings]:
+        """The public pension coverage one payment by ``job`` (a job in this country) earns its owner: ``wages`` are
+        the payment's payroll wages (``kind="wages"``: a paycheck, a vest, an option spread; may be negative for a
+        true-up) or its self-employment profit (``kind="self_employment"``), and ``items`` this system's payroll
+        items on the payment (none without a withholding policy). Called for every payment, so a job without a
+        withholding policy still earns coverage."""
+        ...
+
     def pays_during_year(self, unit: FilingUnit, year: int) -> bool:
         """Whether ``unit`` pays this system's tax as it goes (withholding or instalments): its year's balance is
         then accrued at the tax year's end and settled in the calendar's ``settlement_month``."""
@@ -759,6 +784,28 @@ class TaxSystemDefaults:
 
     def record_withholding(self, job: Any, items: "tuple[PayrollItem, ...]") -> None:
         return None
+
+    def covered_earnings(
+        self, job: Any, wages: float, items: "tuple[PayrollItem, ...]" = (), *, kind: str = "wages"
+    ) -> list[CoveredEarnings]:
+        """The registered public pension programs the payment's payroll ``items`` pay into, each with the item's
+        ``wages``; without such items (no withholding policy), every program of :meth:`covered_programs` with
+        ``wages`` (nothing below zero for self-employment)."""
+        from .public_pension import get_public_pension, public_pension_programs
+
+        names = {program.program for program in public_pension_programs()}
+        credits: dict[str, CoveredEarnings] = {}
+        for item in items:
+            if item.program in names and item.program not in credits:
+                credits[item.program] = CoveredEarnings(item.program, item.wages)
+        if credits:
+            return list(credits.values())
+        amount = max(0.0, wages) if kind == "self_employment" else wages
+        return [CoveredEarnings(get_public_pension(name).program, amount) for name in self.covered_programs(job)]
+
+    def covered_programs(self, job: Any) -> tuple[str, ...]:
+        """The programs that cover ``job`` when its pay carries no payroll item naming one (default: none)."""
+        return ()
 
     def pays_during_year(self, unit: FilingUnit, year: int) -> bool:
         return False

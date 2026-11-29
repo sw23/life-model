@@ -42,6 +42,7 @@ from .builder import (
     INSURANCE_KIND_ORDER,
     _sorted,
 )
+from .events import CLAIM_ACTIONS
 
 
 def _growth(override: float | None) -> float | Literal["economy"]:
@@ -1220,7 +1221,7 @@ class _Extractor:
         claim = ss.withdrawal_start_age
         for record in self.build_time:
             event = record["event"]
-            if event.action == "claim_social_security" and event.person == pid:
+            if event.action in CLAIM_ACTIONS and event.person == pid:
                 claim = record["previous"]["claim_age"]
         flags = {
             "spousal_benefit": ss.spousal_benefit,

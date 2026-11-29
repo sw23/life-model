@@ -9,9 +9,9 @@ A :class:`Treaty` is data only: the tax systems and the coordinator read it, and
 treaty-specific code. With no treaty there is no tie-breaker: a resident of both countries is taxed as a
 resident by both, and each credits source-country tax under its own rules.
 
-Plan 37 reads only :attr:`Treaty.ordering`. The other fields are typed placeholders that Plan 40A
-(40A-D1) fills in. The registry starts empty; tests register stub treaties with ``test_only=True`` and
-remove them with :func:`unregister_treaty`.
+Plan 37 reads :attr:`Treaty.ordering`, and the public pensions (Plan 38.3) :attr:`Treaty.totalization`.
+The other fields are typed placeholders that Plan 40A (40A-D1) fills in. The registry starts empty; tests
+register stub treaties with ``test_only=True`` and remove them with :func:`unregister_treaty`.
 """
 
 from collections.abc import Mapping
@@ -41,7 +41,9 @@ class Treaty:
     deferral_recognition: Mapping[str, tuple[str, ...]] | None = None
     #: Plan 40A: the re-sourcing rule for a citizenship system after a residence system.
     resourcing: Any | None = None
-    #: Plan 40A: the totalization agreement linking the two countries' public pensions.
+    #: The totalization agreement linking the two countries' public pensions, a
+    #: :class:`~life_model.public_pension.Totalization` (Plan 38.3 reads it, Plan 40A fills it in): a program short
+    #: of its own minimum counts a linked program's periods for eligibility.
     totalization: Any | None = None
     #: Plan 40A: the estate-tax article.
     estate: Any | None = None

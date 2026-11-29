@@ -73,6 +73,7 @@ def fragment() -> Any:
             s.ChangeContributionEvent,
             s.ConvertToRothEvent,
             s.ClaimSocialSecurityEvent,
+            s.ClaimPublicPensionEvent,
             s.DieEvent,
             s.RefinanceEvent,
             s.MortgageRenewalEvent,

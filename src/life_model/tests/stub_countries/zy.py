@@ -23,6 +23,12 @@ The tax year is the calendar year and settles in May (:data:`ZY_CALENDAR`): by d
 accrued in December to ``TaxDue:<id>:ZY`` (in ZYD) and paid in May of the next year. ZY takes nothing from pay and
 has no instalments.
 
+**The ZY pension** (Plan 38.3), :data:`ZY_PENSION` (``"zy_pension"``), is a residence pension like OAS: from age
+65, with :attr:`ZYResidencePension.minimum_years` (10) of residence after age 18, it pays 1/40 of
+:data:`ZY_PENSION_FULL_ANNUAL` (12,000 ZYD a year) for each whole year of ZY residence after 18 counted through the
+claim month (at most 40), monthly, in ZYD. The record is a :class:`~life_model.public_pension.ResidenceRecord` from
+the residence timeline (``prior_years`` holds residence before the run).
+
 ``register_zy(case)`` registers the country for one test; ``zy_country(system)`` is its registry entry.
 """
 
@@ -34,6 +40,7 @@ from ...countries import Country, register_country, unregister_country
 from ...currency import Currency
 from ...ledger import FlowKind
 from ...people.payment_unit import BillLine
+from ...public_pension import PublicPensionDefaults, ResidenceRecord
 from ...tax.brackets import apply_brackets
 from ...tax_system import (
     RESIDENT,
@@ -48,13 +55,51 @@ from ...tax_system import (
 from ._common import booked, resident_months, segments
 from .accounts import ZY_ACCOUNT_KINDS, stub_fragment
 
-__all__ = ["ZY_BRACKETS", "ZY_CALENDAR", "ZY_CURRENCY", "ZYReturn", "ZYTaxSystem", "register_zy", "zy_country"]
+__all__ = [
+    "ZY_BRACKETS",
+    "ZY_CALENDAR",
+    "ZY_CURRENCY",
+    "ZY_PENSION",
+    "ZY_PENSION_FULL_ANNUAL",
+    "ZY_PENSION_FULL_YEARS",
+    "ZYResidencePension",
+    "ZYReturn",
+    "ZYTaxSystem",
+    "register_zy",
+    "zy_country",
+]
 
 ZY_CURRENCY = Currency("ZYD", "Y$", 2)
 #: ``(lower, upper, rate percent)`` in ZYD: 10% up to 10,000 and 30% above.
 ZY_BRACKETS = ((0.0, 10000.0, 10.0), (10000.0, math.inf, 30.0))
 #: December year-end, settlement on May 31.
 ZY_CALENDAR = TaxCalendar(tax_year_end_month=12, settlement_month=5, settlement_day=31)
+#: The ZY pension's full yearly benefit (ZYD) and the years of residence after 18 that earn it in full.
+ZY_PENSION_FULL_ANNUAL = 12000.0
+ZY_PENSION_FULL_YEARS = 40
+
+
+class ZYResidencePension(PublicPensionDefaults):
+    """The ZY pension (see the module docstring): 1/40 of the full amount per year of ZY residence after 18."""
+
+    program = "zy_pension"
+    country = "ZY"
+    currency = "ZYD"
+    name = "ZY pension"
+    minimum_years = 10.0
+    earliest_claim_age = 65.0
+    latest_claim_age = 70.0
+
+    def new_record(self, person) -> ResidenceRecord:
+        return ResidenceRecord(self.program, self.country, person, from_age=18)
+
+    def benefit(self, claim) -> float:
+        years = min(ZY_PENSION_FULL_YEARS, math.floor(self.record_for(claim.person).years(claim.claim_period)))
+        return ZY_PENSION_FULL_ANNUAL * years / ZY_PENSION_FULL_YEARS / 12
+
+
+#: ZY's one public pension program.
+ZY_PENSION = ZYResidencePension()
 
 
 def zy_tax(income: float) -> float:
@@ -179,6 +224,7 @@ def zy_country(system: "ZYTaxSystem | None" = None) -> Country:
         currency=ZY_CURRENCY,
         tax_system=system or ZYTaxSystem(),
         account_kinds=ZY_ACCOUNT_KINDS,
+        public_pensions=(ZY_PENSION,),
     )
 
 

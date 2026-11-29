@@ -157,6 +157,14 @@ fixtures use only synthetic names (a test enforces an allowlist).
   (residence, citizenship, an account or job), and kept after they leave. The U.S. one, `USProfile`
   (`countries/us/profile.py`), holds the filing status, returns, AGI history, carryforwards, estimated-payment
   policy, payment records and the April balance; `Person` keeps those old attribute names as properties over it.
+- **Public pensions.** `Country.public_pensions` lists a country's programs (`PublicPension`,
+  `public_pension.py`); each person's record in a program (`CoverageRecord` of covered earnings, or
+  `ResidenceRecord` from the residence timeline) is in `profile(cc).pension_records`. A job writes coverage on every
+  payment from its work system's `covered_earnings` (with or without a withholding policy), never to a pension object
+  directly. U.S. Social Security is `USSocialSecurity` (`countries/us/social_security.py`, with §86); the person's
+  claim is still `SocialSecurity` (its `income_history` is a view of the U.S. record), any other program's a
+  `PublicPensionClaim`; both register in `person.public_pension_claims`, and `claim_public_pension(program)` is the
+  neutral claim (spec event and RL slot alias). See [docs/countries.md](docs/countries.md).
 - **Registries and stats.** Ownership links live in per-type registries (`registry.py`) keyed by
   person `unique_id`, exposed as `Person` properties. Stats are `stat_*` attributes each agent class
   declares in `STATS_OWNED`; model reporters sum only over owners (a suite-wide fixture rejects

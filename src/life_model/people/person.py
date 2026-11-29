@@ -5,7 +5,7 @@
 
 import math
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, ClassVar, Optional
+from typing import TYPE_CHECKING, Any, ClassVar, Optional
 
 from ..account.job401k import Job401kAccount
 from ..countries import get_country
@@ -293,6 +293,9 @@ class Person(LifeModelAgent):
         # Medical costs reimbursed tax-free from HSAs this year (reset at year end).
         self.hsa_medical_reimbursed = 0.0
         self.social_security: SocialSecurity | None = None
+        #: The person's claims on public pension programs, by program (Plan 38-D3): ``SocialSecurity`` under
+        #: ``"social_security"``, a ``PublicPensionClaim`` for any other program.
+        self.public_pension_claims: dict[str, Any] = {}
         self.retirement_triggered = False
         self._retirement_age_event_logged = False
         # Cash held when the person has no bank account (see receive_cash).
@@ -549,9 +552,12 @@ class Person(LifeModelAgent):
         """The months of ``year`` lived in ``country``."""
         return sum(self.residence_at(year, month).country == country for month in range(1, 13))
 
-    def residence_years(self, country: str, *, from_age: float | None = None) -> float:
+    def residence_years(
+        self, country: str, *, from_age: float | None = None, through: "tuple[int, int] | None" = None
+    ) -> float:
         """Years lived in ``country`` (months / 12) from the start of the timeline, or from the month the
-        person reaches ``from_age`` when later, through the current month.
+        person reaches ``from_age`` when later, through the current month (or the ``(year, month)``
+        ``through``).
 
         The timeline starts at the model's first month: residence before the run is not recorded yet.
         """
@@ -561,7 +567,7 @@ class Person(LifeModelAgent):
         if from_age is not None:
             birth = month_index(self.birth_year, self.birth_month)
             first = max(first, birth + math.ceil(from_age * 12))
-        now = month_index(self.model.year, self.model.month)
+        now = month_index(*through) if through is not None else month_index(self.model.year, self.model.month)
         months = sum(
             self.residence_at(index // 12, index % 12 + 1).country == country for index in range(first, now + 1)
         )
@@ -574,6 +580,22 @@ class Person(LifeModelAgent):
     def citizenships_at(self, year: int, month: int = 12) -> "list[Citizenship]":
         """The citizenships (and permanent residences) held in ``year``-``month``."""
         return [c for c in self.citizenships if c.held_at(year, month)]
+
+    def public_pension(self, program: str) -> Any:
+        """The person's claim on public pension ``program`` (``"social_security"``), or None."""
+        return self.public_pension_claims.get(program)
+
+    def claim_public_pension(self, program: str, *, age: float | None = None) -> None:
+        """Claim public pension ``program`` at ``age`` (default: now, at the exact age; no earlier than the program
+        allows). Raises a ValueError when the person holds no claim on it."""
+        claim = self.public_pension_claims.get(program)
+        if claim is None:
+            raise ValueError(f"{self.name} has no {program} claim to make")
+        claim.claim(age)
+
+    def claim_social_security(self, *, age: float | None = None) -> None:
+        """Claim Social Security (``claim_public_pension("social_security")``)."""
+        self.claim_public_pension("social_security", age=age)
 
     def connect_country(self, country: str) -> CountryProfile:
         """The person's :class:`CountryProfile` for ``country``, created at the first connection.
@@ -2508,13 +2530,14 @@ class Person(LifeModelAgent):
         spouse._widowed_year = self.model.year
         spouse.spouse_death_year = self.model.year
         spouse.deceased_spouse_this_year = self
-        # Social Security survivor approximation: the survivor receives at least the deceased's
-        # benefit (max of own vs. deceased's), applied as a monthly floor once benefits start.
-        if self.social_security is not None and spouse.social_security is not None:
-            deceased_monthly = self.social_security.get_pia()
-            spouse.social_security.survivor_pia_floor = max(
-                getattr(spouse.social_security, "survivor_pia_floor", 0.0), deceased_monthly
-            )
+        # Public pension survivor benefits: in each program both spouses claim, the survivor's benefit is
+        # floored at the program's survivor amount (Social Security: at least the deceased's benefit, max of
+        # own vs. deceased's), applied as a monthly floor once benefits start.
+        for program, claim in self.public_pension_claims.items():
+            survivor = spouse.public_pension_claims.get(program)
+            if survivor is not None:
+                deceased_monthly = claim.pension.survivor(claim)
+                survivor.survivor_floor = max(getattr(survivor, "survivor_floor", 0.0), deceased_monthly)
 
     def _remove_from_simulation(self):
         """Remove the deceased and any now-empty owned agents from the model, and zero the
