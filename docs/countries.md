@@ -4,7 +4,8 @@ life-model taxes a household through the tax systems of the countries it is conn
 States is the one built-in country; the code paths are country-neutral so that another country plugs in as a
 pack of parts (a tax system, a config model, a spec fragment, a person profile) without changes to the
 engine. This page describes the tax-system protocol, its result record, how the tax coordinator orders and
-combines systems, the calendar rule and the public-pension protocol. The protocol lives in
+combines systems, the calendar rule, the public-pension protocol and the health, mortality, death and property
+hooks. The protocol lives in
 `life_model/tax_system.py`, the coordinator in `life_model/tax_coordinator.py` and the U.S. system in
 `life_model/countries/us/`.
 
@@ -46,6 +47,8 @@ the optional methods.
 | `covered_earnings(job, wages, items, kind=)` | The public pension coverage one payment by a job in this country earns (see [Public pensions](#public-pensions)). |
 | `pays_during_year`, `instalments`, `balance_labels` | Paying as you go: instalments, and the labels of the year's balance due or refund. |
 | `region_packs(unit, year)` | The regional taxes that apply to the return (the U.S.: its states). |
+| `on_death`, `basis_at_death`, `estate_tax` | A death's rules, a decedent's asset basis and the estate tax (see [Health, mortality, death and property](#health-mortality-death-and-property)). |
+| `housing_items(home, person, year)` | A home's tax items, `HousingItems(deductible_interest, sale_exclusion)` (the U.S.: §163(h)(3) and §121). |
 | `on_payment_unit(unit)` | A check when a payment unit is built (the U.S. warns when spouses declare different states). |
 | `treatment(kind, person, year)` | How the system taxes an account kind, as an `AccountTreatment` (see [Account kinds](#account-kinds)). |
 | `capital_gain`, `benefits`, `on_emigrate`, `on_immigrate` | Gains, benefits paid through the tax system and moves (later plans fill these in). |
@@ -286,6 +289,78 @@ program's U.S. spelling, `pia_override_monthly` is the program's statement estim
 (the program reads it there). Its coverage record is in `profile("US")`; `SocialSecurity.income_history` and
 `earnings_history` are views of it.
 
+## Health, mortality, death and property
+
+Each of these hooks is a `Country` slot that defaults to none: a country that leaves one out gets no model for it, and
+the validator warns once per country (`no_public_health_model`, `no_mortality_table` when someone there has
+stochastic mortality, `no_property_rules` for a home there).
+
+### Health
+
+Public health coverage belongs to the country of residence. `Country.health_system` is a `HealthSystem`
+(`life_model/health_system.py`, a `typing.Protocol`; `HealthSystemDefaults` supplies the optional parts), and a
+person's active system is their residence country's that month (`active_health_system(person)`; `NoHealthSystem` for
+a country without one).
+
+| Member | What it answers |
+|---|---|
+| `coverage(person, year, month)` | The public program covering the person this month (a `Coverage`), or None. |
+| `annual_premium(person, year)` | That coverage's premium for the year, in the system's currency. |
+| `on_covered(person, coverage, month)` | Called each covered month before the premium (the U.S. logs the Medicare enrolment once). |
+| `out_of_pocket_bands(model)` | The age-banded out-of-pocket cost curve, or None. |
+| `long_term_care_program(person)` | The means-tested program that pays long-term care (a `MeansTestedCare`: `eligible(care)`, `patient_pay(care, cost)`), or None. |
+| `on_enter`, `on_leave` | A move here or away (`switch_health_system(person, old, new, month)`, which Plan 38.5's move runs). |
+
+The opt-in health agents ask the active system: `PublicHealthCoverage` (`healthcare/public_coverage.py`) charges a
+twelfth of the premium each covered month, `MedicalCosts` reads the out-of-pocket curve and `LongTermCare` asks the
+long-term-care program. What a system remembers about a person lives in their profile for its country
+(`person.profile(cc).health`), so it is kept across a move away and back.
+
+**The U.S. system** (`countries/us/health.py`) covers a U.S. resident with Medicare from the eligibility age, charges
+Part B and Part D with IRMAA (`Medicare` is the U.S. spelling of `PublicHealthCoverage`), records the enrolment month
+in `profile("US").health["medicare_enrolled"]`, uses the configured cost bands and Medicaid's asset test and patient
+pay, and exposes the ACA marketplace (`marketplace(person)`, `premium_tax_credit`).
+
+### Mortality
+
+`Country.mortality_table` is a `MortalityTable` (`life_model/mortality_table.py`): `annual_probability(age, gender)`,
+the year's `q` (`OTHER` blends the sexes). A person's stochastic mortality reads the table of the country they live in
+that month; a country without one gives `q = 0`, and the month's draw is taken anyway, so the random stream does not
+depend on where anyone lives. `PeriodLifeTable(name, rows)` is a table of `[age, male, female]` rows. The U.S. table
+is the SSA period life table (`countries/us/mortality.py`); `life_model.people.mortality` re-exports `mortality_rates`
+and keeps its functions on it.
+
+### Death and estate
+
+At a death with an inheritor the estate is valued first (`Estate` in `life_model/death.py`: the gross value, the
+taxable base and the value by the country of each asset's situs), and the hooks run in a fixed order:
+
+1. **each tax system's death rules**: every system that taxes the decedent as a resident or citizen in the death month
+   (`death_tax_systems`: residence systems first) gets `on_death(person, month)`, then each asset's basis moves toward
+   its value by `basis_at_death(asset, share=)` (the fraction, or None to carry it over; the U.S. §1014 step-up, half
+   way on a spouse's joint account);
+2. the transfers;
+3. **estate taxes**: each system's `estate_tax(estate)`, a `Charge(amount, currency, sink, label)` or None (the U.S.
+   federal estate tax, `countries/us/estate.py`);
+4. **probate per property country**: each country the estate holds assets in charges its
+   `PropertyRules.probate(estate_in_country)`.
+
+The inheritor's payment unit pays each charge in its own currency, carrying any shortfall as debt.
+
+### Property
+
+Property rules belong to the property's country. `Country.property_rules` is a `PropertyRules`
+(`life_model/property_rules.py`; `PropertyRulesDefaults` charges nothing), fixed on a home at construction
+(`Home.property_rules`):
+
+| Member | What it answers |
+|---|---|
+| `mortgage_insurance(home, year)` | The year's mortgage default insurance premium (a twelfth paid monthly; the U.S.: PMI). |
+| `transfer_tax(home, price)` | A transfer tax at closing, a `Charge` or None (in the closing cash checks too, `housing/closing.py`). |
+| `probate(estate_in_country)` | A probate fee or estate administration tax on the estate in the country. |
+
+How a home is taxed is each system's `housing_items`: a sale's exclusion is that of the owner's residence system.
+
 ## The stub countries
 
 Two stub countries in the test packs (`life_model/tests/stub_countries/`) exercise the protocol end to end:
@@ -297,6 +372,11 @@ Two stub countries in the test packs (`life_model/tests/stub_countries/`) exerci
 - **ZY** (currency ZYD) taxes residents' worldwide income at 10% up to 10,000 ZYD and 30% above, and credits
   foreign tax up to the ZY tax on the same income (one category). It settles in May. Its residence pension
   (`zy_pension`) pays 1/40 of 12,000 ZYD a year per whole year of residence after 18, with ten years needed.
+
+Their hooks (Plan 38.4): ZZ has a stub mortality table (`q` 1% for men, half for women, below 80; 1.0 from 80) and a
+health system covering every resident for a flat 1,200 ZZD a year. ZY has no health model or mortality table, a 2%
+transfer tax at purchase and a 1.5% probate fee; its death rules step brokerage bases up.
+`tests/test_country_hooks.py` runs them, including a ZY death whose hooks run in order.
 
 `tests/test_tax_stub_systems.py` runs a ZZ resident and a ZY resident with a ZZ pension through the
 coordinator, with a hand-computed worksheet: the ordering, the 15% ZZ tax and its credit against ZY's 30%,

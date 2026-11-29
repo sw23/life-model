@@ -39,6 +39,9 @@ class CountryProfile:
         #: The person's records in the country's public pension programs (Plan 38-D3), by program:
         #: ``CoverageRecord`` or ``ResidenceRecord`` (:mod:`life_model.public_pension`).
         self.pension_records: dict[str, Any] = {}
+        #: What the country's health system remembers about the person (Plan 38-D4), kept across a move away and
+        #: back: the U.S. ``"medicare_enrolled"`` month, for example.
+        self.health: dict[str, Any] = {}
 
     def __repr__(self) -> str:
         return f"CountryProfile({self.country!r}, person={self.person.name!r})"

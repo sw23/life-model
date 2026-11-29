@@ -44,7 +44,7 @@ there — don't add live values to it.
 | `tax.state.packs.<STATE>.years.<year>` | brackets or flat rate per status, state standard deduction, exemptions/credits, retirement-income and Social Security treatment, capital gains | each state's department of revenue (every pack is stamped with its sources); clear `TODO(verify)` items once the state publishes |
 | `dependents` | child-cost bands | Child Care Aware, USDA/Brookings, College Board |
 | `accounts.plan_529` | annual contribution limit (gift exclusion) | IRS Rev. Proc. |
-| `people/mortality.py` | SSA period life table (male / female death probabilities, ages 0-119) | SSA OACT period life table, refreshed with each Trustees Report (`table4c6.html`) |
+| `countries/us/mortality.py` | SSA period life table (male / female death probabilities, ages 0-119) | SSA OACT period life table, refreshed with each Trustees Report (`table4c6.html`) |
 
 ### Fixed by statute or rule — re-check only when the law changes
 

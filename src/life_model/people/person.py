@@ -13,6 +13,7 @@ from ..jurisdiction import Citizenship, Jurisdiction
 from ..ledger import FlowKind, cash_label, debt_label
 from ..limits import federal_retirement_age
 from ..model import Event, EventKind, LifeModel, LifeModelAgent, snap_money
+from ..mortality_table import monthly_hazard
 from ..services.debt_service import DebtService
 from ..services.payment_service import PaymentService
 from ..services.tax_calculation_service import TaxCalculationService
@@ -23,7 +24,6 @@ from ..tax.income import IncomeLedger, IncomeType
 from ..tax.tax import TaxesDue
 from .country_profile import CountryProfile
 from .family import Family
-from .mortality import get_blended_chance_of_mortality, get_chance_of_mortality, monthly_hazard
 from .types import GenderAtBirth, MortalityMode
 
 if TYPE_CHECKING:
@@ -1976,12 +1976,12 @@ class Person(LifeModelAgent):
             self.die()
 
     def annual_mortality_chance(self) -> float:
-        """This year's probability of death: the mortality table's ``q`` at the person's age, raised by
-        long-term care to ``1 - (1 - q) ** m`` (a hazard ratio of the care setting's multiplier ``m``)."""
-        if self.gender == GenderAtBirth.OTHER:
-            chance = get_blended_chance_of_mortality(self.age)
-        else:
-            chance = get_chance_of_mortality(self.age, self.gender)
+        """This year's probability of death: the ``q`` at the person's age in the mortality table of the country they
+        live in this month (``Country.mortality_table``, Plan 38-D4; ``OTHER`` blends the sexes; 0 in a country
+        without a table), raised by long-term care to ``1 - (1 - q) ** m`` (a hazard ratio of the care setting's
+        multiplier ``m``)."""
+        table = get_country(self.residence.country).mortality_table
+        chance = 0.0 if table is None else table.annual_probability(self.age, self.gender)
         multiplier = max((care.mortality_multiplier for care in self.long_term_care), default=1.0)
         if multiplier != 1.0 and chance < 1.0:
             chance = 1.0 - (1.0 - chance) ** multiplier
@@ -2100,17 +2100,15 @@ class Person(LifeModelAgent):
         surviving joint owner (registry and owner move; no money moves), one titled to the spouse becomes the
         spouse's alone. A brokerage account's basis steps up on the decedent's half (IRC §1014(b)(9),
         §2040(b))."""
-        from ..account.brokerage import BrokerageAccount
-
         registries = self.model.registries
+        systems = None
         for registry in (registries.bank_accounts, registries.brokerage_accounts):
             for account in list(registry.get_all_items()):
                 joint = getattr(account, "joint_owner", None)
                 if joint is None:
                     continue
                 if account.person is self and not joint.is_deceased:
-                    if isinstance(account, BrokerageAccount):
-                        account.step_up_basis_at_death(0.5)
+                    systems = self._step_up_basis(account, 0.5, systems)
                     registry.unregister(self, account)
                     registry.register(joint, account)
                     account.person = joint
@@ -2128,8 +2126,7 @@ class Person(LifeModelAgent):
                         )
                     )
                 elif joint is self:
-                    if isinstance(account, BrokerageAccount):
-                        account.step_up_basis_at_death(0.5)
+                    systems = self._step_up_basis(account, 0.5, systems)
                     account.joint_owner = None
                     if hasattr(account, "joint_primary"):
                         account.joint_primary = False
@@ -2254,18 +2251,40 @@ class Person(LifeModelAgent):
 
         return [a for a in self.model.agents if isinstance(a, FinancialAccount) and getattr(a, "person", None) is self]
 
+    def _death_tax_systems(self) -> list:
+        """The tax systems whose death rules apply: those taxing the person as a resident or citizen this month
+        (:func:`~life_model.death.death_tax_systems`)."""
+        from ..death import death_tax_systems
+
+        return death_tax_systems(self, self.model.year, self.model.month)
+
+    def _step_up_basis(self, account, share: float, systems: "list | None") -> list:
+        """Move ``account``'s basis toward its value by the first death tax system with a rule for it
+        (:meth:`~life_model.tax_system.TaxSystem.basis_at_death`; the decedent's ``share``); the systems, for reuse."""
+        if systems is None:
+            systems = self._death_tax_systems()
+        for system in systems:
+            fraction = system.basis_at_death(account, share=share)
+            if fraction is not None:
+                account.step_up_basis_at_death(fraction)
+                break
+        return systems
+
     def _step_up_taxable_basis(self):
-        """Reset the basis of inherited taxable accounts to fair market value (IRC §1014).
+        """Each death tax system's death rules (Plan 38-D4, :mod:`life_model.death`, step 1): its
+        :meth:`~life_model.tax_system.TaxSystem.on_death`, then the basis of each asset by
+        :meth:`~life_model.tax_system.TaxSystem.basis_at_death` (the U.S.: reset to fair market value, IRC §1014).
 
         Applied before either transfer path runs, so it covers designated and residual accounts
         alike. Without it, heirs would be taxed on appreciation the tax code forgives. Gifts and
         trust funding keep carryover basis and are unaffected — only the death transfer steps up.
         """
-        from ..account.brokerage import BrokerageAccount
-
+        systems = self._death_tax_systems()
+        month = (self.model.year, self.model.month)
+        for system in systems:
+            system.on_death(self, month)
         for acct in self._owned_financial_agents():
-            if isinstance(acct, BrokerageAccount):
-                acct.step_up_basis_at_death()
+            self._step_up_basis(acct, 1.0, systems)
 
     def _transfer_estate(self, inheritor: "Person", is_spouse: bool):
         """Move the estate to ``inheritor``.
@@ -2288,6 +2307,7 @@ class Person(LifeModelAgent):
         # End-of-life costs still owed, and unpaid bills carried as debt, are debts of the estate
         # (deductible, IRC §2053).
         taxable_base = max(0.0, gross_estate - self._marital_share(is_spouse) - self._unpaid_final_expenses - self.debt)
+        estate = self._estate(inheritor, is_spouse, gross_estate, taxable_base)
 
         self._step_up_taxable_basis()
         self._transfer_designated_accounts()
@@ -2298,7 +2318,7 @@ class Person(LifeModelAgent):
         self._reassign_owned_agents(inheritor)
         self._pass_cash_and_debt_to(inheritor)
 
-        self._apply_estate_tax(inheritor, taxable_base)
+        self._apply_estate_tax(inheritor, taxable_base, estate)
 
         self.model.event_log.add(
             Event(
@@ -2567,31 +2587,60 @@ class Person(LifeModelAgent):
             if trust.trust_type == TrustType.REVOCABLE:
                 trust.pay_out_at_grantor_death(residual_inheritor=inheritor)
 
-    def _apply_estate_tax(self, inheritor: "Person", taxable_base: float):
-        """Apply estate tax on ``taxable_base`` (the gross estate net of the marital share).
+    def _estate(self, inheritor: "Person", is_spouse: bool, gross_value: float, taxable_base: float):
+        """The estate record (:class:`~life_model.death.Estate`), valued now: ``gross_value`` and ``taxable_base``
+        as :meth:`_transfer_estate` figured them, and the gross estate by the country of each asset's situs, in that
+        country's currency."""
+        from ..death import Estate
+        from ..estate.trust import TrustType
 
-        The tax is charged to the residual inheritor (documented simplification: no
+        by_country: dict[str, float] = {}
+
+        def add(agent, value: float) -> None:
+            place = getattr(agent, "jurisdiction", None)
+            country = place.country if place is not None else self.residence.country
+            currency = getattr(agent, "currency", None)
+            wanted = get_country(country).currency.code
+            if currency is not None and currency != wanted:
+                value = self.model.fx.convert(value, currency, wanted)
+            by_country[country] = by_country.get(country, 0.0) + value
+
+        for account in self._owned_financial_agents():
+            add(account, getattr(account, "balance", 0.0))
+        for home in self.homes:
+            equity = home.home_value - (home.mortgage.principal if home.mortgage is not None else 0.0)
+            add(home, max(0.0, equity))
+        for trust in self.trusts:
+            if trust.trust_type == TrustType.REVOCABLE:
+                add(trust, trust.balance)
+        month = (self.model.year, self.model.month)
+        return Estate(self, inheritor, is_spouse, month, gross_value, taxable_base, by_country)
+
+    def _apply_estate_tax(self, inheritor: "Person", taxable_base: float, estate=None):
+        """Each death tax system's estate tax on the estate (``taxable_base``: the gross estate net of the marital
+        share, final expenses and debts), then probate in each country the estate holds property in (Plan 38-D4,
+        :mod:`life_model.death`, steps 3 and 4). The U.S. estate tax is
+        :func:`~life_model.countries.us.estate.us_estate_tax`.
+
+        Each charge is paid by the residual inheritor (documented simplification: no
         per-beneficiary apportionment of who pays).
         """
-        federal = self.model.config.tax.federal
-        exemption = getattr(federal, "estate_tax_exemption", 15000000)
-        # Lifetime taxable gifts (e.g. irrevocable trust funding above the annual exclusion)
-        # consume the unified exemption.
-        exemption = max(0.0, exemption - self.estate_exemption_used)
-        rate = getattr(federal, "estate_tax_rate", 40.0)
-        taxable = max(0.0, taxable_base - exemption)
-        estate_tax = taxable * (rate / 100)
-        if estate_tax > 0:
-            from .tax_unit import TaxUnit
+        from ..death import pay_charge
 
-            cause = f"estate tax on {self.name}'s estate"
-            unpaid = TaxUnit.for_member(inheritor).pay_bills(
-                estate_tax, kind=FlowKind.TAX, sink="IRS: estate tax", cause=cause
-            )
-            inheritor.add_debt(unpaid, kind=FlowKind.TAX, sink="IRS: estate tax", cause=cause)
-            self.model.event_log.add(
-                Event(f"Estate tax of {self.model.format_money(estate_tax)} paid on {self.name}'s estate")
-            )
+        if estate is None:
+            gross = self._gross_estate_value()
+            estate = self._estate(inheritor, inheritor is self.spouse, gross, taxable_base)
+        for system in self._death_tax_systems():
+            charge = system.estate_tax(estate)
+            if charge is not None and charge.amount > 0:
+                pay_charge(self, inheritor, charge)
+        for country in estate.by_country:
+            rules = get_country(country).property_rules
+            if rules is None:
+                continue
+            charge = rules.probate(estate.in_country(country))
+            if charge is not None and charge.amount > 0:
+                pay_charge(self, inheritor, charge)
 
     def _apply_survivor_adjustments(self, spouse: "Person"):
         """Update the surviving spouse: unlink marriage, schedule the filing-status change, and

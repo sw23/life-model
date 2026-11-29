@@ -46,7 +46,7 @@ at the year end.
 | Life Ins Premiums | `stat_premium_payments` | EXTRA_STATS | LifeInsurance | sum | yes | yes | Life insurance premiums paid in the year. |
 | Life Ins Cash Value | `stat_cash_value` | EXTRA_STATS | LifeInsurance | sum | yes |  | Whole-life cash value. |
 | Death Benefits | `stat_death_benefit_paid` | EXTRA_STATS | LifeInsurance | sum | yes | yes | Life insurance death benefits paid out. |
-| Medical Costs | `stat_medical_costs` | EXTRA_STATS | LongTermCare, MedicalCosts, Medicare | sum | yes | yes | Healthcare, Medicare and long-term-care costs. |
+| Medical Costs | `stat_medical_costs` | EXTRA_STATS | LongTermCare, MedicalCosts, PublicHealthCoverage | sum | yes | yes | Healthcare, Medicare and long-term-care costs. |
 | Dependent Costs | `stat_dependent_costs` | EXTRA_STATS | Child, Dependent | sum | yes | yes | Child and dependent costs charged in the year. |
 | Pension Income | `stat_pension_income` | EXTRA_STATS | Pension | sum | yes | yes | Defined-benefit pension income received. |
 | NIIT | `stat_taxes_paid_niit` | EXTRA_STATS | Person | sum | yes | yes | Net investment income tax. |

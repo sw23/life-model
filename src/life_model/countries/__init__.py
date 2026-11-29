@@ -101,11 +101,13 @@ class Country:
     #: The country's public pension programs, :class:`~life_model.public_pension.PublicPension` objects whose
     #: ``country`` is this code and whose ``program`` names are unique across countries (Plan 38-D3).
     public_pensions: tuple[PublicPension, ...] | None = None
-    #: The country's ``HealthSystem`` (Plan 38).
+    #: The country's :class:`~life_model.health_system.HealthSystem` (Plan 38-D4), for its residents; None: no public
+    #: health model (``NoHealthSystem``, the validator's ``no_public_health_model``).
     health_system: Any | None = None
-    #: The country's ``PropertyRules`` (Plan 38).
+    #: The country's :class:`~life_model.property_rules.PropertyRules` (Plan 38-D4), for homes in it; None: none.
     property_rules: Any | None = None
-    #: The country's mortality table (Plan 38).
+    #: The country's :class:`~life_model.mortality_table.MortalityTable` (Plan 38-D4), read for the months a person
+    #: lives there; None: no mortality model.
     mortality_table: Any | None = None
     #: The country's realized-economy series (Plan 36.7).
     realized_economy: Any | None = None
@@ -140,6 +142,7 @@ class Country:
                         f"Country {self.code}: its public pension {pension.program!r} is {pension.country!r}'s"
                     )
             object.__setattr__(self, "public_pensions", pensions)
+        self._check_hooks()
         object.__setattr__(self, "regions", frozenset(self.regions))
         object.__setattr__(self, "region_aliases", MappingProxyType(dict(self.region_aliases)))
         if bool(self.region_field) != bool(self.regions):
@@ -149,6 +152,25 @@ class Country:
         unknown = {alias: code for alias, code in self.region_aliases.items() if code not in self.regions}
         if unknown:
             raise ValueError(f"Country {self.code}: region aliases point at unknown regions {unknown}")
+
+    def _check_hooks(self) -> None:
+        """The health system and property rules implement their protocols and are this country's (Plan 38-D4)."""
+        from ..health_system import HealthSystem
+        from ..mortality_table import MortalityTable
+        from ..property_rules import PropertyRules
+
+        for name, protocol in (("health_system", HealthSystem), ("property_rules", PropertyRules)):
+            hook = getattr(self, name)
+            if hook is None:
+                continue
+            if not isinstance(hook, protocol):
+                raise TypeError(f"Country {self.code}: {name} must be a {protocol.__name__}, got {hook!r}")
+            if hook.country != self.code:
+                raise ValueError(f"Country {self.code}: its {name} is {hook.country!r}'s")
+        if self.mortality_table is not None and not isinstance(self.mortality_table, MortalityTable):
+            raise TypeError(
+                f"Country {self.code}: mortality_table must be a MortalityTable, got {self.mortality_table!r}"
+            )
 
     @property
     def has_regions(self) -> bool:

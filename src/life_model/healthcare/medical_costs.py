@@ -10,10 +10,16 @@ configured cost curve, indexes it by cumulative *medical* inflation (CPI plus a 
 premium), and charges the result through ``person.spending.add_expense`` so it settles with every
 other bill. The curve captures chronic-care and general medical spend inside a single age band
 rather than modeling each condition separately (a documented simplification).
+
+The curve is the health system's of the country the person lives in that month
+(:meth:`~life_model.health_system.HealthSystem.out_of_pocket_bands`, Plan 38-D4; the U.S.: the configured
+``healthcare.medical_cost_bands``). A country without a curve charges nothing unless the person has their own
+``annual_cost``.
 """
 
 from typing import cast
 
+from ..health_system import active_health_system
 from ..model import LifeModel, LifeModelAgent, snap_money
 from ..people.person import Person
 from .inflation import medical_inflation_factor
@@ -53,7 +59,9 @@ class MedicalCosts(LifeModelAgent):
         """Real (start-year-dollar) annual cost for a person of the given age."""
         if self.annual_cost_override is not None:
             return self.annual_cost_override
-        bands = self.model.config.healthcare.medical_cost_bands
+        bands = active_health_system(self.person).out_of_pocket_bands(self.model)
+        if not bands:
+            return 0.0
         for band in bands:
             if age <= band.max_age:
                 return band.annual_cost

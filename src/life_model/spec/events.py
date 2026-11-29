@@ -426,7 +426,7 @@ def _buy_home(builder: "_Builder", person, home: s.Home, cash_funding: s.HomeCas
         return
     cash_only = cash_funding is not None
     if cash_funding is not None:
-        from ..housing.closing import ClosingShortfall, cash_funded_down_payment
+        from ..housing.closing import ClosingShortfall, cash_funded_down_payment, closing_transfer_tax
         from ..model import EventKind
 
         price = Decimal(str(home.purchase_price))
@@ -435,6 +435,9 @@ def _buy_home(builder: "_Builder", person, home: s.Home, cash_funding: s.HomeCas
                 person,
                 price=price,
                 closing_costs=cash_funding.closing_costs,
+                transfer_tax=closing_transfer_tax(
+                    person, home.purchase_price, jurisdiction=getattr(home, "country", None)
+                ),
                 cash_floor=cash_funding.cash_floor,
                 minimum_down_payment=cash_funding.minimum_down_payment,
                 mortgage_limit=cash_funding.mortgage_limit,

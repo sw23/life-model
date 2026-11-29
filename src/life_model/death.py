@@ -1,0 +1,118 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""The death and estate hooks (Plan 38-D4): the neutral records and the fixed order they run in.
+
+At a death with an inheritor, ``Person._transfer_estate`` values the estate (:class:`Estate`, with its parts by the
+country of each asset's situs) and runs, in this order:
+
+1. **each tax system's death rules** (``Person._step_up_taxable_basis``): every system that taxes the decedent in the
+   death month (:func:`death_tax_systems`: residence systems first, then citizenship-only ones) gets
+   :meth:`~life_model.tax_system.TaxSystem.on_death` (a deemed disposition, the final return), then each asset's
+   basis is set by :meth:`~life_model.tax_system.TaxSystem.basis_at_death` (the U.S. §1014 step-up);
+2. the transfers (designated accounts, inherited pre-tax accounts, the residual estate);
+3. **estate taxes** (``Person._apply_estate_tax``): each system's
+   :meth:`~life_model.tax_system.TaxSystem.estate_tax`, in the same order;
+4. **probate per property country**: each country the estate holds assets in, in the order first found, charges
+   :meth:`~life_model.property_rules.PropertyRules.probate` on its :class:`EstateInCountry`.
+
+Each charge is a :class:`Charge` in its own currency, paid by the inheritor's payment unit (converted to its
+currency) with any shortfall carried as debt.
+"""
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from types import MappingProxyType
+from typing import Any
+
+__all__ = ["Charge", "Estate", "EstateInCountry", "death_tax_systems", "pay_charge"]
+
+#: ``(year, month)``.
+YearMonth = tuple[int, int]
+
+
+@dataclass(frozen=True)
+class Charge:
+    """A tax or fee a hook levies: ``amount`` in ``currency``, paid to ``sink``. ``label`` names it in causes and
+    events (``"estate tax"``)."""
+
+    amount: float
+    currency: str
+    sink: str
+    label: str
+
+
+@dataclass(frozen=True)
+class Estate:
+    """A decedent's estate, valued before anything is transferred.
+
+    * ``gross_value``: the transferable estate (account balances, home equity, revocable trusts), summed as the
+      balances stand (each in its own currency, as the engine has always summed it);
+    * ``taxable_base``: the gross estate less the share passing to a surviving spouse, the unpaid final expenses and
+      the decedent's debts: what an estate tax applies to;
+    * ``by_country``: the gross estate by the country of each asset's situs, in that country's currency, in the
+      order first found.
+    """
+
+    decedent: Any
+    inheritor: Any
+    is_spouse: bool
+    month: YearMonth
+    gross_value: float
+    taxable_base: float
+    by_country: Mapping[str, float] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "by_country", MappingProxyType(dict(self.by_country)))
+
+    def in_country(self, country: str) -> "EstateInCountry":
+        """The part of the estate in ``country``."""
+        return EstateInCountry(self, country, self.by_country.get(country, 0.0))
+
+
+@dataclass(frozen=True)
+class EstateInCountry:
+    """The part of ``estate`` whose assets are in ``country``: ``value`` in that country's currency."""
+
+    estate: Estate
+    country: str
+    value: float
+
+
+def death_tax_systems(person: Any, year: int, month: int) -> list:
+    """The tax systems that tax ``person`` as a resident or a citizen in ``year``-``month``, in order: residence
+    systems first, then citizenship-only systems (registry order within each). A system connected only as a source
+    of income has no death rules for the person."""
+    from .tax_coordinator import registered_tax_systems
+    from .tax_system import CITIZEN_ABROAD, RESIDENT
+
+    ranked = []
+    for index, system in enumerate(registered_tax_systems()):
+        kinds = {segment.kind for segment in system.connections(person, year) if month in segment}
+        if RESIDENT in kinds:
+            ranked.append((0, index, system))
+        elif CITIZEN_ABROAD in kinds:
+            ranked.append((1, index, system))
+    ranked.sort(key=lambda item: item[:2])
+    return [item[2] for item in ranked]
+
+
+def pay_charge(decedent: Any, payer: Any, charge: Charge) -> None:
+    """``payer`` (the inheritor) pays ``charge`` on ``decedent``'s estate through their payment unit's bills (in its
+    currency), carrying what cannot be paid as debt, and the event log records it."""
+    from .ledger import FlowKind
+    from .model import Event
+    from .people.tax_unit import TaxUnit
+
+    model = decedent.model
+    cause = f"{charge.label} on {decedent.name}'s estate"
+    unit = TaxUnit.for_member(payer)
+    amount = charge.amount
+    if charge.currency != unit.currency:
+        amount = model.fx.convert(amount, charge.currency, unit.currency)
+    unpaid = unit.pay_bills(amount, kind=FlowKind.TAX, sink=charge.sink, cause=cause)
+    payer.add_debt(unpaid, kind=FlowKind.TAX, sink=charge.sink, cause=cause)
+    label = charge.label[:1].upper() + charge.label[1:]
+    model.event_log.add(Event(f"{label} of {model.format_money(amount)} paid on {decedent.name}'s estate"))

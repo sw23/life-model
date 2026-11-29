@@ -12,6 +12,7 @@ from decimal import ROUND_CEILING, ROUND_DOWN, Decimal
 from typing import TYPE_CHECKING, ClassVar, Literal
 
 from ..base_classes import Loan
+from ..countries import get_country
 from ..debt.terms import MortgageRateCompounding, mortgage_rate_on_monthly_basis, scheduled_balance
 from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
@@ -112,7 +113,7 @@ class Home(LifeModelAgent):
         """
         person = owner
         if purchase and cash_only:
-            from .closing import check_cash_purchase
+            from .closing import check_cash_purchase, closing_transfer_tax
 
             check_cash_purchase(
                 owner,
@@ -121,9 +122,12 @@ class Home(LifeModelAgent):
                 principal=mortgage.principal if mortgage is not None else 0,
                 closing_costs=round_money(_closing_costs(owner.model, purchase_price, closing_cost_percent)),
                 current_value=current_value,
+                transfer_tax=closing_transfer_tax(owner, purchase_price, jurisdiction=jurisdiction),
             )
         super().__init__(person.model)
         assign_situs(self, person, jurisdiction=jurisdiction, currency=currency)
+        #: The home's country's :class:`~life_model.property_rules.PropertyRules` (None: the country has none).
+        self.property_rules = get_country(self.jurisdiction.country).property_rules
         self.person = person
         self.name = name
         self.purchase_price = purchase_price
@@ -215,29 +219,23 @@ class Home(LifeModelAgent):
         return not mortgage.pmi_termination_reached(self.original_value, housing.pmi_termination_ltv)
 
     def _pmi_for_year(self) -> float:
-        """Private mortgage insurance charged this year (a year's premium; a twelfth is paid monthly)."""
-        if not self.pmi_active():
-            return 0.0
-        if self.pmi_monthly is not None:
-            return self.pmi_monthly * 12
-        return self.mortgage.principal * (self.model.config.housing.pmi_rate / 100)
+        """Mortgage default insurance charged this year (a year's premium; a twelfth is paid monthly): the home's
+        country's :meth:`~life_model.property_rules.PropertyRules.mortgage_insurance` (U.S. PMI), none without
+        property rules."""
+        rules = self.property_rules
+        return 0.0 if rules is None else rules.mortgage_insurance(self, self.model.year)
 
     def section_121_exclusion(self) -> float:
-        """The §121 exclusion available on a sale now: the filing status's maximum, or 0 when the home
-        was bought less than two years ago (the ownership test, IRC §121(a); the use test is assumed
-        met, and the reduced exclusion of §121(c) is not modeled). A home owned before the run with no
-        purchase year passes."""
-        housing = self.model.config.housing
-        if self.person.filing_status == FilingStatus.MARRIED_FILING_JOINTLY:
-            exclusion = housing.section_121_exclusion.married_filing_jointly
-        else:
-            exclusion = housing.section_121_exclusion.single
-        if self.purchase_period is not None:
-            from ..debt.terms import months_between
-
-            if months_between(self.purchase_period, (self.model.year, self.model.month)) < 24:
-                return 0.0
-        return exclusion
+        """The gain a sale now excludes: the ``sale_exclusion`` of the owner's residence tax system's
+        :meth:`~life_model.tax_system.TaxSystem.housing_items` (Plan 38-D4). For the U.S. it is the §121 exclusion:
+        the filing status's maximum, or 0 when the home was bought less than two years ago (the ownership test, IRC
+        §121(a); the use test is assumed met, and the reduced exclusion of §121(c) is not modeled); a home owned
+        before the run with no purchase year passes. A country without a tax system excludes nothing. (One gain is
+        booked for every system until gains are figured per system, Plan 35 D8.)"""
+        system = get_country(self.person.residence.country).tax_system
+        if system is None:
+            return 0.0
+        return system.housing_items(self, self.person, self.model.year).sale_exclusion
 
     def buy(self):
         """Withdraw the down payment and closing costs from the owner's household.
@@ -254,6 +252,10 @@ class Home(LifeModelAgent):
         if self._cash_only:
             closing_costs = round_money(closing_costs)
         cash_needed = self.down_payment + closing_costs
+        # A transfer tax at closing is the home's country's (Plan 38-D4; the U.S. has none).
+        transfer = None if self.property_rules is None else self.property_rules.transfer_tax(self, self.purchase_price)
+        if transfer is not None and transfer.amount > 0:
+            cash_needed += self._transfer_tax_amount(transfer)
         ledger = self.model.ledger
         cause = f"purchase of {self.name}"
         unit = TaxUnit.for_member(self.person)
@@ -273,6 +275,10 @@ class Home(LifeModelAgent):
             self.person.add_debt(unpaid, to_account=self, cause=cause)
             unpaid = pay(closing_costs, kind=FlowKind.HOUSING, sink="closing costs", cause=cause)
             self.person.add_debt(unpaid, kind=FlowKind.HOUSING, sink="closing costs", cause=cause)
+            if transfer is not None and transfer.amount > 0:
+                tax = self._transfer_tax_amount(transfer)
+                unpaid = pay(tax, kind=FlowKind.TAX, sink=transfer.sink, cause=cause)
+                self.person.add_debt(unpaid, kind=FlowKind.TAX, sink=transfer.sink, cause=cause)
         principal = self.mortgage.principal if self.mortgage is not None else 0.0
         if self.mortgage is not None:
             ledger.post_transfer(principal, self.mortgage, self, FlowKind.BORROW, cause=cause, agent=self.person)
@@ -299,6 +305,16 @@ class Home(LifeModelAgent):
                 f"{self.model.format_money(cash_needed)})",
             )
         )
+
+    def _transfer_tax_amount(self, transfer) -> float:
+        """A closing transfer tax (a :class:`~life_model.death.Charge`) in the payment unit's currency."""
+        from ..people.tax_unit import TaxUnit
+
+        amount = transfer.amount
+        currency = TaxUnit.for_member(self.person).currency
+        if transfer.currency != currency:
+            amount = self.model.fx.convert(amount, transfer.currency, currency)
+        return round_money(amount) if self._cash_only else amount
 
     def sell(self, selling_cost_percent: float | None = None, *, when: date | None = None) -> float:
         """Sell the home: pay off the mortgage, realize equity to cash, and tax the gain.
@@ -1111,7 +1127,7 @@ class Mortgage(Loan):
         return min(yearly_payment, self.principal + self.get_interest_amount("year"))
 
 
-def qualified_residence_interest(person: Person) -> float:
+def qualified_residence_interest(person: Person, home: "Home | None" = None) -> float:
     """The person's deductible home mortgage interest this year (IRC §163(h)(3), IRS Pub. 936).
 
     Interest on acquisition debt (mortgages, refinanced up to the old balance, and the part of a home
@@ -1120,6 +1136,9 @@ def qualified_residence_interest(person: Person) -> float:
     has its own $1,000,000 ($500,000) limit. When the year's average acquisition balance is over the
     limit, the interest is scaled by limit / balance (Pub. 936's worksheet with average balances).
     Interest on home-equity debt not used for the home is not deductible.
+
+    With ``home``, the part of it on that home's mortgage and lines (the limit is still figured over every debt).
+    This is the U.S. rule behind ``USTaxSystem.housing_items`` (Plan 38-D4).
     """
     from ..debt.bridge import DatedBridgeLine
 
@@ -1128,15 +1147,21 @@ def qualified_residence_interest(person: Person) -> float:
     debts = [home.mortgage for home in person.homes if getattr(home, "mortgage", None) is not None]
     debts += [line for line in person.home_equity_lines if not isinstance(line, DatedBridgeLine)]
     interest = acquisition = grandfathered = 0.0
+    own = 0.0
     for debt in debts:
         debt_interest = debt.interest_paid_this_year
         if not debt_interest:
             continue
         average = debt.average_balance_this_year
         acq, old = debt.acquisition_split()
-        interest += debt_interest * (acq / average if average > 0 else 1.0)
+        part = debt_interest * (acq / average if average > 0 else 1.0)
+        interest += part
+        if home is not None and getattr(debt, "home", None) is home:
+            own += part
         acquisition += acq
         grandfathered += old
+    if home is not None:
+        interest = own
     if acquisition <= 0:
         return interest
     old_allowed = min(grandfathered, federal.mortgage_interest_grandfathered_debt_limit * share)

@@ -29,6 +29,14 @@ has no instalments.
 claim month (at most 40), monthly, in ZYD. The record is a :class:`~life_model.public_pension.ResidenceRecord` from
 the residence timeline (``prior_years`` holds residence before the run).
 
+**Country hooks** (Plan 38.4): ZY has no public health model and no mortality table (the validator warns
+``no_public_health_model`` and ``no_mortality_table``). Its property rules (:class:`ZYPropertyRules`) levy a
+:data:`ZY_TRANSFER_TAX_PCT` (2%) transfer tax on a purchase, paid at closing, and a :data:`ZY_PROBATE_PCT` (1.5%)
+probate fee on the part of an estate in ZY. ZY's death rules step every brokerage account's basis up to its value
+(a stand-in for a deemed disposition), and ZY levies no estate tax. With a ``log``, the tax system records
+``("ZY", "on_death" | "basis_at_death" | "estate_tax", ...)`` and the property rules ``("ZY", "probate", value)``,
+so a test can see the order the death hooks run in.
+
 ``register_zy(case)`` registers the country for one test; ``zy_country(system)`` is its registry entry.
 """
 
@@ -38,8 +46,10 @@ from dataclasses import dataclass, field
 
 from ...countries import Country, register_country, unregister_country
 from ...currency import Currency
+from ...death import Charge
 from ...ledger import FlowKind
 from ...people.payment_unit import BillLine
+from ...property_rules import PropertyRulesDefaults
 from ...public_pension import PublicPensionDefaults, ResidenceRecord
 from ...tax.brackets import apply_brackets
 from ...tax_system import (
@@ -62,6 +72,9 @@ __all__ = [
     "ZY_PENSION",
     "ZY_PENSION_FULL_ANNUAL",
     "ZY_PENSION_FULL_YEARS",
+    "ZY_PROBATE_PCT",
+    "ZY_TRANSFER_TAX_PCT",
+    "ZYPropertyRules",
     "ZYResidencePension",
     "ZYReturn",
     "ZYTaxSystem",
@@ -215,9 +228,53 @@ class ZYTaxSystem(TaxSystemDefaults):
     def capital_gain(self, disposition, person):
         return None
 
+    # -- death ----------------------------------------------------------------------------------------
 
-def zy_country(system: "ZYTaxSystem | None" = None) -> Country:
-    """ZY's registry entry, with ``system`` (or a fresh :class:`ZYTaxSystem`)."""
+    def on_death(self, person, month):
+        if self.log is not None:
+            self.log.append((self.country, "on_death", person.unique_id, month))
+
+    def basis_at_death(self, asset, *, share=1.0):
+        from ...account.brokerage import BrokerageAccount
+
+        if not isinstance(asset, BrokerageAccount):
+            return None
+        if self.log is not None:
+            self.log.append((self.country, "basis_at_death", asset.company, share))
+        return share
+
+    def estate_tax(self, estate):
+        if self.log is not None:
+            self.log.append((self.country, "estate_tax", estate.decedent.unique_id, estate.gross_value))
+
+
+#: ZY's transfer tax at closing and its probate fee, percent (of the price, and of the estate in ZY).
+ZY_TRANSFER_TAX_PCT = 2.0
+ZY_PROBATE_PCT = 1.5
+
+
+@dataclass(eq=False)
+class ZYPropertyRules(PropertyRulesDefaults):
+    """ZY's property rules (see the module docstring): no mortgage insurance, a 2% transfer tax and 1.5% probate."""
+
+    log: "list | None" = None
+
+    country = "ZY"
+    currency = "ZYD"
+
+    def transfer_tax(self, home, price):
+        return Charge(price * ZY_TRANSFER_TAX_PCT / 100, self.currency, "ZY: land transfer tax", "ZY transfer tax")
+
+    def probate(self, estate_in_country):
+        if self.log is not None:
+            self.log.append((self.country, "probate", estate_in_country.value))
+        fee = estate_in_country.value * ZY_PROBATE_PCT / 100
+        return Charge(fee, self.currency, "ZY: probate court", "ZY probate fee") if fee > 0 else None
+
+
+def zy_country(system: "ZYTaxSystem | None" = None, property_rules: "ZYPropertyRules | None" = None) -> Country:
+    """ZY's registry entry, with ``system`` (or a fresh :class:`ZYTaxSystem`) and ``property_rules`` (or fresh
+    :class:`ZYPropertyRules`)."""
     return Country(
         code="ZY",
         name="Whyland",
@@ -225,13 +282,20 @@ def zy_country(system: "ZYTaxSystem | None" = None) -> Country:
         tax_system=system or ZYTaxSystem(),
         account_kinds=ZY_ACCOUNT_KINDS,
         public_pensions=(ZY_PENSION,),
+        property_rules=property_rules or ZYPropertyRules(),
     )
 
 
-def register_zy(case: unittest.TestCase, *, system: "ZYTaxSystem | None" = None, fragment: bool = False) -> Country:
+def register_zy(
+    case: unittest.TestCase,
+    *,
+    system: "ZYTaxSystem | None" = None,
+    fragment: bool = False,
+    property_rules: "ZYPropertyRules | None" = None,
+) -> Country:
     """Register ZY until ``case`` cleans up; with ``fragment``, its spec fragment too (its registered account kinds,
     :func:`~.accounts.stub_fragment`)."""
-    country = register_country(zy_country(system), test_only=True)
+    country = register_country(zy_country(system, property_rules), test_only=True)
     case.addCleanup(unregister_country, "ZY")
     if fragment:
         from ...spec import fragments

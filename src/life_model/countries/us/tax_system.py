@@ -451,6 +451,30 @@ class USTaxSystem(TaxSystemDefaults):
     def capital_gain(self, disposition: Disposition, person: Any) -> Gain:
         raise NotImplementedError("capital gains through the tax system arrive in Plan 38 (Plan 35 D8)")
 
+    # ----------------------------------------------------------------------------------------------
+    # Death, estate and housing (Plan 38-D4)
+    # ----------------------------------------------------------------------------------------------
+
+    def basis_at_death(self, asset: Any, *, share: float = 1.0) -> float | None:
+        """IRC §1014: a taxable brokerage account's basis steps up to its value at the death (the decedent's half of a
+        spouse's joint account, §2040(b), steps up half way); other assets carry nothing to step up."""
+        from .estate import us_basis_at_death
+
+        return us_basis_at_death(asset, share=share)
+
+    def estate_tax(self, estate: Any) -> Any:
+        """The federal estate tax (:func:`~life_model.countries.us.estate.us_estate_tax`)."""
+        from .estate import us_estate_tax
+
+        return us_estate_tax(estate)
+
+    def housing_items(self, home: Any, person: Any, year: int) -> Any:
+        """IRC §163(h)(3) qualified residence interest and the §121 exclusion
+        (:func:`~life_model.countries.us.property.us_housing_items`)."""
+        from .property import us_housing_items
+
+        return us_housing_items(home, person, year)
+
 
 #: The U.S. pack's tax system.
 US_TAX_SYSTEM = USTaxSystem()

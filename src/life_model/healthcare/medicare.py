@@ -26,23 +26,73 @@ Documented simplifications:
   reassessment (form SSA-44), which can soften this in reality, is not modeled. This behavior is
   intentional and pinned by a test.
 * Employer coverage before 65 is not modeled.
+* Coverage is the U.S. health system's (:mod:`life_model.countries.us.health`, Plan 38-D4): Medicare covers a
+  person while they live in the U.S. The enrolment is recorded in the U.S. profile (``profile("US").health``),
+  so it is logged once and kept across a move abroad and back.
 * Prescription-drug coverage is modeled only through the Part D premium (one configured base premium
   plus the IRMAA surcharge; no plan-specific premiums or drug costs).
 """
 
-from typing import cast
-
-from ..model import Event, LifeModel, LifeModelAgent, snap_money
 from ..people.person import Person
 from ..tax.federal import FilingStatus
 from .inflation import medical_inflation_factor
+from .public_coverage import PublicHealthCoverage
+
+__all__ = ["Medicare", "medicare_annual_premium", "medicare_lookback_magi", "medicare_tier"]
 
 
-class Medicare(LifeModelAgent):
+def medicare_lookback_magi(person: Person, year: int | None = None) -> float:
+    """MAGI for IRMAA: the person's AGI from two years before ``year`` (the model's year by default).
+
+    Falls back to the earliest recorded AGI when the two-year-lookback year predates the
+    history (e.g. the first two simulated years), and to 0 (base premium) when no history
+    exists at all.
+    """
+    history = person.agi_history
+    if not history:
+        return 0.0
+    lookback_year = (person.model.year if year is None else year) - 2
+    if lookback_year in history:
+        return history[lookback_year]
+    return history[min(history)]
+
+
+def medicare_tier(person: Person, magi: float, year: int | None = None):
+    """The IRMAA tier whose (CPI-indexed) MAGI lower bound this MAGI exceeds."""
+    model = person.model
+    config = model.config.healthcare.medicare
+    mfj = person.filing_status == FilingStatus.MARRIED_FILING_JOINTLY
+    cpi = model.economy.cumulative_inflation(model.year if year is None else year)
+    tiers = config.irmaa_tiers
+    if person.filing_status == FilingStatus.MARRIED_FILING_SEPARATELY and len(tiers) >= 3:
+        # Separate filers skip the middle tiers (SSA POMS HI 01101.020).
+        if magi <= tiers[1].magi_min_single * cpi:
+            return tiers[0]
+        if magi < config.irmaa_mfs_top_threshold * cpi:
+            return tiers[-2]
+        return tiers[-1]
+    selected = tiers[0]
+    for tier in tiers[1:]:
+        threshold = tier.magi_min_married_filing_jointly if mfj else tier.magi_min_single
+        if magi > threshold * cpi:
+            selected = tier
+    return selected
+
+
+def medicare_annual_premium(person: Person, year: int | None = None) -> float:
+    """The year's total Medicare premium (Part B + Part D base + Part D IRMAA surcharge)."""
+    model = person.model
+    year = model.year if year is None else year
+    config = model.config.healthcare.medicare
+    tier = medicare_tier(person, medicare_lookback_magi(person, year), year)
+    monthly = tier.part_b_monthly + config.part_d_base_monthly_premium + tier.part_d_monthly_surcharge
+    return monthly * 12 * medical_inflation_factor(model, year)
+
+
+class Medicare(PublicHealthCoverage):
     """Medicare premiums (Part B, Part D, IRMAA), charged a twelfth of the year's premium each month
-    from the month the person reaches the eligibility age."""
-
-    STATS_OWNED = frozenset({"stat_medical_costs"})
+    from the month the person reaches the eligibility age, while they live in the U.S.: the U.S. spelling of
+    :class:`~life_model.healthcare.public_coverage.PublicHealthCoverage`."""
 
     def __init__(self, person: Person):
         """Model Medicare enrollment and premiums for a person.
@@ -50,12 +100,8 @@ class Medicare(LifeModelAgent):
         Args:
             person: The person enrolled in Medicare (from the configured eligibility age).
         """
-        super().__init__(cast(LifeModel, person.model))
-        self.model: LifeModel = cast(LifeModel, self.model)
-        self.person = person
+        super().__init__(person)
         self.config = self.model.config.healthcare.medicare
-        self._enrollment_logged = False
-        self.stat_medical_costs = 0.0
         self.model.registries.medicare.register(person, self)
 
     @property
@@ -63,59 +109,28 @@ class Medicare(LifeModelAgent):
         """Whether the person has reached the Medicare eligibility age (exact age)."""
         return self.person.age_years_fractional >= self.config.eligibility_age
 
-    def lookback_magi(self) -> float:
-        """MAGI for IRMAA: the person's AGI from two years ago.
+    @property
+    def _enrollment_logged(self) -> bool:
+        """Whether the person's Medicare enrolment was logged (kept in their U.S. profile)."""
+        from ..countries.us.profile import us_profile
 
-        Falls back to the earliest recorded AGI when the two-year-lookback year predates the
-        history (e.g. the first two simulated years), and to 0 (base premium) when no history
-        exists at all.
-        """
-        history = self.person.agi_history
-        if not history:
-            return 0.0
-        lookback_year = self.model.year - 2
-        if lookback_year in history:
-            return history[lookback_year]
-        return history[min(history)]
+        return "medicare_enrolled" in us_profile(self.person).health
+
+    def lookback_magi(self) -> float:
+        """MAGI for IRMAA (:func:`medicare_lookback_magi`)."""
+        return medicare_lookback_magi(self.person)
 
     def _tier(self, magi: float):
-        """The IRMAA tier whose (CPI-indexed) MAGI lower bound this MAGI exceeds."""
-        mfj = self.person.filing_status == FilingStatus.MARRIED_FILING_JOINTLY
-        cpi = self.model.economy.cumulative_inflation(self.model.year)
-        tiers = self.config.irmaa_tiers
-        if self.person.filing_status == FilingStatus.MARRIED_FILING_SEPARATELY and len(tiers) >= 3:
-            # Separate filers skip the middle tiers (SSA POMS HI 01101.020).
-            if magi <= tiers[1].magi_min_single * cpi:
-                return tiers[0]
-            if magi < self.config.irmaa_mfs_top_threshold * cpi:
-                return tiers[-2]
-            return tiers[-1]
-        selected = tiers[0]
-        for tier in tiers[1:]:
-            threshold = tier.magi_min_married_filing_jointly if mfj else tier.magi_min_single
-            if magi > threshold * cpi:
-                selected = tier
-        return selected
+        """The IRMAA tier for ``magi`` (:func:`medicare_tier`)."""
+        return medicare_tier(self.person, magi)
 
     def _medical_inflation_factor(self) -> float:
         """Cumulative medical price level (CPI + premium) from the start year (cached per model)."""
         return medical_inflation_factor(self.model, self.model.year)
 
     def annual_premium(self) -> float:
-        """This year's total Medicare premium (Part B + Part D base + Part D IRMAA surcharge)."""
-        tier = self._tier(self.lookback_magi())
-        monthly = tier.part_b_monthly + self.config.part_d_base_monthly_premium + tier.part_d_monthly_surcharge
-        return monthly * 12 * self._medical_inflation_factor()
-
-    def pre_step(self):
-        if self.person.is_deceased or not self.is_eligible:
-            return
-        if not self._enrollment_logged:
-            self.model.event_log.add(Event(f"{self.person.name} enrolled in Medicare at age {self.person.age}"))
-            self._enrollment_logged = True
-        premium = self.annual_premium() / 12
-        self.stat_medical_costs = snap_money(self.stat_medical_costs + premium)
-        self.person.spending.add_expense(premium, category="medicare_premium")
+        """This year's total Medicare premium (:func:`medicare_annual_premium`)."""
+        return medicare_annual_premium(self.person)
 
     def _repr_html_(self):
         return (

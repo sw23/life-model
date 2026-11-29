@@ -277,6 +277,7 @@ class _SpecChecker:
         self.check_countries()
         self.check_states()
         self.check_residence()
+        self.check_country_hooks()
         self.check_situs()
         self.check_registered_accounts()
         self.check_markets()
@@ -981,6 +982,71 @@ class _SpecChecker:
                         "citizenship_unspecified",
                     )
         self.check_spouse_countries()
+
+    def _residence_countries(self) -> "dict[str, tuple[str, bool]]":
+        """Each registered country someone lives in, in the order found: ``(first path, someone there has stochastic
+        mortality)``."""
+        found: dict[str, tuple[str, bool]] = {}
+        known = {c.code for c in known_countries()}
+
+        def add(country: str | None, path: str, stochastic: bool) -> None:
+            code = country or US
+            if code not in known:
+                return
+            first, any_stochastic = found.get(code, (path, False))
+            found[code] = (first, any_stochastic or stochastic)
+
+        stochastic = {p.id: p.mortality == "stochastic" for p in self.spec.people}
+        for i, p in enumerate(self.spec.people):
+            add(p.country, f"people[{i}]", stochastic[p.id])
+            for k, entry in enumerate(p.residency or ()):
+                if isinstance(entry, s.ResidenceEntry):
+                    add(getattr(entry, "country", None), f"people[{i}].residency[{k}]", stochastic[p.id])
+        for i, event in enumerate(self.spec.events):
+            if isinstance(event, s.MoveEvent) and event.country is not None:
+                add(event.country, f"events[{i}]", any(stochastic.values()))
+        return found
+
+    def check_country_hooks(self) -> None:
+        """Warn once per country about a hook it does not define (Plan 38-D4): a residence country with no public
+        health model (``no_public_health_model``) or, where someone has stochastic mortality, no mortality table
+        (``no_mortality_table``), and a home's country with no property rules (``no_property_rules``)."""
+        for country, (path, stochastic) in self._residence_countries().items():
+            pack = get_country(country)
+            if pack.health_system is None:
+                self.warn(
+                    path,
+                    f"{pack.name} ({country}) has no public health model: nobody living there is covered or charged a "
+                    "public health premium, and its out-of-pocket costs and long-term-care program are none.",
+                    "model health costs explicitly (healthcare.medical_costs_annual, a health insurance policy), or "
+                    "accept the warning.",
+                    "no_public_health_model",
+                )
+            if stochastic and pack.mortality_table is None:
+                self.warn(
+                    path,
+                    f"{pack.name} ({country}) has no mortality table: stochastic mortality never dies while living "
+                    "there.",
+                    "use mortality: fixed_age with a death_age, or accept the warning.",
+                    "no_mortality_table",
+                )
+        warned: set[str] = set()
+        for path, item, owner_country in self._situs_items():
+            if not isinstance(item, s.Home):
+                continue
+            country = item.country or owner_country
+            if country in warned or country not in {c.code for c in known_countries()}:
+                continue
+            warned.add(country)
+            pack = get_country(country)
+            if pack.property_rules is None:
+                self.warn(
+                    path,
+                    f"{pack.name} ({country}) has no property rules: no mortgage insurance, transfer tax or probate "
+                    "is charged on a home there.",
+                    "add the costs to the home's closing costs or expenses, or accept the warning.",
+                    "no_property_rules",
+                )
 
     def _month(self, year: int, month: int) -> int:
         return year * 12 + month - 1

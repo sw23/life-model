@@ -28,12 +28,21 @@ HSA, the 529 plan and the inherited pre-tax account; their U.S. treatments are i
 
 Its public pension is Social Security, :class:`~life_model.countries.us.social_security.USSocialSecurity`
 (``"social_security"``), whose coverage record the U.S. tax system writes from U.S. jobs' pay.
+
+Its country hooks (Plan 38-D4): the health system :data:`~life_model.countries.us.health.US_HEALTH_SYSTEM`
+(Medicare with IRMAA, the ACA marketplace, Medicaid's long-term care), the mortality table
+:data:`~life_model.countries.us.mortality.US_MORTALITY_TABLE` (the SSA period life table) and the property rules
+:data:`~life_model.countries.us.property.US_PROPERTY_RULES` (PMI). The death rules (the §1014 step-up and the
+estate tax, :mod:`life_model.countries.us.estate`) and the home's tax items (§163(h), §121) are the tax system's.
 """
 
 from ...config.models import DEFAULT_STATE_KEY, US_STATE_CODES, USConfigModel
 from ...currency import get_currency
 from .. import Country, register_country
+from .health import US_HEALTH_SYSTEM
+from .mortality import US_MORTALITY_TABLE
 from .profile import USProfile
+from .property import US_PROPERTY_RULES
 from .social_security import US_SOCIAL_SECURITY
 from .spec import fragment as _spec_fragment
 from .tax_system import US_TAX_SYSTEM
@@ -59,5 +68,8 @@ US = register_country(
         profile_factory=USProfile,
         account_kinds=_account_kinds,
         public_pensions=(US_SOCIAL_SECURITY,),
+        health_system=US_HEALTH_SYSTEM,
+        property_rules=US_PROPERTY_RULES,
+        mortality_table=US_MORTALITY_TABLE,
     )
 )

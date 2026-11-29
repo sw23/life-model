@@ -46,6 +46,8 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
+    from .death import Charge, Estate
+    from .property_rules import HousingItems
     from .tax.income import IncomeEntry
 
 __all__ = [
@@ -797,6 +799,27 @@ class TaxSystem(Protocol):
         says so. Default False."""
         ...
 
+    def on_death(self, person: Any, month: YearMonth) -> None:
+        """``person``'s death rules in ``month`` (a deemed disposition, the final return), run first at a death with an
+        inheritor (:mod:`life_model.death`; Plan 38-D4)."""
+        ...
+
+    def basis_at_death(self, asset: Any, *, share: float = 1.0) -> float | None:
+        """How far the decedent's ``share`` of ``asset`` moves its basis toward its value at the death: the fraction
+        (1.0: to the full value, the U.S. §1014 step-up; 0.5 for a spouse's half of a joint account), or None to
+        carry the basis over."""
+        ...
+
+    def estate_tax(self, estate: "Estate") -> "Charge | None":
+        """The tax this system levies on ``estate`` (an :class:`~life_model.death.Estate`), or None."""
+        ...
+
+    def housing_items(self, home: Any, person: Any, year: int) -> "HousingItems":
+        """What this system allows ``person`` for ``home`` in ``year``
+        (:class:`~life_model.property_rules.HousingItems`: deductible mortgage interest, a sale's exclusion). ``home``
+        None figures the items over every home the person owns (a deduction limited per return)."""
+        ...
+
 
 class TaxSystemDefaults:
     """The protocol's optional methods, for a tax system class to inherit: moving is a no-op, there are no
@@ -882,3 +905,19 @@ class TaxSystemDefaults:
 
     def pays_separately(self, person: Any, year: int) -> bool:
         return False
+
+    # Death, estate and housing (Plan 38-D4): no death rules, a carried-over basis, no estate tax, nothing allowed.
+
+    def on_death(self, person: Any, month: YearMonth) -> None:
+        return None
+
+    def basis_at_death(self, asset: Any, *, share: float = 1.0) -> float | None:
+        return None
+
+    def estate_tax(self, estate: "Estate") -> "Charge | None":
+        return None
+
+    def housing_items(self, home: Any, person: Any, year: int) -> "HousingItems":
+        from .property_rules import HousingItems
+
+        return HousingItems()

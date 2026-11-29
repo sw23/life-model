@@ -25,6 +25,11 @@ item naming the program; without one nothing is taken from pay, and the coverage
 :data:`ZZ_PENSION_PCT` (1%) of the covered earnings for each year of coverage, a year (``1% x total covered
 earnings / 12`` a month), in ZZD.
 
+**Health and mortality** (Plan 38.4): :data:`ZZ_HEALTH_SYSTEM` covers every resident of ZZ, at every age, for a flat
+:data:`ZZ_HEALTH_PREMIUM` (1,200 ZZD) a year, charged under ``zz_health_premium``; it has no out-of-pocket curve and no
+long-term-care program. :data:`ZZ_MORTALITY_TABLE` is a stub table: ``q`` is :data:`ZZ_MORTALITY_Q` (1%) for men and
+half that for women below age 80, and 1.0 from 80 (a resident of 80 dies in the first month). ZZ has no property rules.
+
 ``register_zz(case)`` registers the country for one test; ``zz_country(system)`` is its registry entry.
 """
 
@@ -33,7 +38,9 @@ from dataclasses import dataclass, field
 
 from ...countries import Country, register_country, unregister_country
 from ...currency import Currency
+from ...health_system import Coverage, HealthSystemDefaults
 from ...ledger import FlowKind
+from ...mortality_table import PeriodLifeTable
 from ...people.payment_unit import BillLine
 from ...public_pension import PublicPensionDefaults
 from ...tax.income import IncomeType
@@ -56,6 +63,10 @@ __all__ = [
     "FOREIGN_TAX_CATEGORY",
     "ZZ_CALENDAR",
     "ZZ_CURRENCY",
+    "ZZ_HEALTH_PREMIUM",
+    "ZZ_HEALTH_SYSTEM",
+    "ZZ_MORTALITY_Q",
+    "ZZ_MORTALITY_TABLE",
     "ZZ_NONRESIDENT_PCT",
     "ZZ_NONRESIDENT_TYPES",
     "ZZ_PENSION",
@@ -63,6 +74,7 @@ __all__ = [
     "ZZ_PENSION_PCT",
     "ZZ_RESIDENT_PCT",
     "ZZCoveragePension",
+    "ZZHealthSystem",
     "ZZReturn",
     "ZZTaxSystem",
     "register_zz",
@@ -104,6 +116,34 @@ class ZZCoveragePension(PublicPensionDefaults):
 
 #: ZZ's one public pension program.
 ZZ_PENSION = ZZCoveragePension()
+
+#: ZZ's flat yearly public health premium (ZZD), and its coverage.
+ZZ_HEALTH_PREMIUM = 1200.0
+ZZ_COVERAGE = Coverage("ZZ", "zz_health", "zz_health_premium")
+
+
+class ZZHealthSystem(HealthSystemDefaults):
+    """ZZ's public health system: every resident is covered, for a flat :data:`ZZ_HEALTH_PREMIUM` a year."""
+
+    country = "ZZ"
+    currency = "ZZD"
+
+    def coverage(self, person, year, month):
+        return ZZ_COVERAGE if person.residence_at(year, month).country == self.country else None
+
+    def annual_premium(self, person, year):
+        return ZZ_HEALTH_PREMIUM
+
+
+#: ZZ's health system.
+ZZ_HEALTH_SYSTEM = ZZHealthSystem()
+
+#: The ZZ table's male ``q`` below age 80 (women: half), and the age from which ``q`` is 1.0.
+ZZ_MORTALITY_Q = 0.01
+ZZ_MORTALITY_TABLE = PeriodLifeTable(
+    "ZZ stub table",
+    [[age, ZZ_MORTALITY_Q, ZZ_MORTALITY_Q / 2] if age < 80 else [age, 1.0, 1.0] for age in range(81)],
+)
 
 
 @dataclass(frozen=True)
@@ -243,6 +283,8 @@ def zz_country(system: "ZZTaxSystem | None" = None) -> Country:
         tax_system=system or ZZTaxSystem(),
         account_kinds=ZZ_ACCOUNT_KINDS,
         public_pensions=(ZZ_PENSION,),
+        health_system=ZZ_HEALTH_SYSTEM,
+        mortality_table=ZZ_MORTALITY_TABLE,
     )
 
 

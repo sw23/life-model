@@ -14,5 +14,6 @@ settlement (withdrawal sizing, ``stat_money_spent``) rather than bypassing it.
 from .long_term_care import LongTermCare
 from .medical_costs import MedicalCosts
 from .medicare import Medicare
+from .public_coverage import PublicHealthCoverage
 
-__all__ = ["LongTermCare", "MedicalCosts", "Medicare"]
+__all__ = ["LongTermCare", "MedicalCosts", "Medicare", "PublicHealthCoverage"]

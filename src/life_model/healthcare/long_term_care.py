@@ -38,15 +38,19 @@ Documented simplifications:
   community spouse keeps the full resource allowance; no look-back period, home-equity limit or estate
   recovery. Income for the patient's share is last month's Social Security, pension, annuity and
   interest income.
+* The means-tested program is the health system's of the country the person lives in
+  (:meth:`~life_model.health_system.HealthSystem.long_term_care_program`, Plan 38-D4): U.S. Medicaid, which wraps
+  the asset test and patient pay below. A country without one pays nothing.
 """
 
 import math
 import random
 from typing import ClassVar, cast
 
+from ..health_system import active_health_system
 from ..insurance.general_insurance import InsuranceType
 from ..model import Event, LifeModel, LifeModelAgent, snap_money
-from ..people.mortality import monthly_hazard
+from ..mortality_table import monthly_hazard
 from ..people.person import Person
 from ..tax.income import IncomeType
 from .inflation import medical_inflation_factor
@@ -235,6 +239,10 @@ class LongTermCare(LifeModelAgent):
 
     # --- Medicaid ---
 
+    def means_tested_program(self):
+        """The means-tested program of the person's active health system (U.S. Medicaid), or None (Plan 38-D4)."""
+        return active_health_system(self.person).long_term_care_program(self.person)
+
     def _countable_assets(self, person: Person) -> float:
         """Financial accounts, annuity balances and cash the person owns (the home is exempt)."""
         from ..base_classes import FinancialAccount
@@ -304,15 +312,12 @@ class LongTermCare(LifeModelAgent):
         charged = gross
         paid = 0.0
         offset_pct = self.spending_offset_pct
-        if self.medicaid and self.medicaid_eligible():
-            spouse = self._community_spouse()
-            spouse_income = self._last_spouse_income if spouse is not None else None
-            charged = self.patient_pay(
-                gross, monthly_income=self._last_month_income, spouse_monthly_income=spouse_income
-            )
+        program = self.means_tested_program() if self.medicaid else None
+        if program is not None and program.eligible(self):
+            charged = program.patient_pay(self, gross)
             paid = gross - charged
             if paid > 0 and self.medicaid_paid_this_year == 0:
-                self.model.event_log.add(Event(f"Medicaid began paying {self.person.name}'s long-term care"))
+                self.model.event_log.add(Event(f"{program.name} began paying {self.person.name}'s long-term care"))
             self.medicaid_paid_this_year = snap_money(self.medicaid_paid_this_year + paid)
         # The facility's fee replaces the resident's living spending this month (charged with this month's
         # bills, after this stage). A Medicaid resident of a facility keeps only the personal needs
