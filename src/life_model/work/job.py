@@ -183,6 +183,7 @@ class Job(LifeModelAgent):
         sstb: bool = False,
         jurisdiction: "Jurisdiction | str | None" = None,
         currency: str | None = None,
+        remote_from: "Sequence[str] | None" = None,
     ):
         """Job
 
@@ -215,6 +216,10 @@ class Job(LifeModelAgent):
                 sign-on); sets ``salary.bonus_plan``.
             raises: ``[(year, percent), ...]``: the raise taking effect in each listed year (the salary's
                 ``yearly_increase`` applies to other years); sets ``salary.raises``.
+            jurisdiction, currency: The job's country (default: the owner's residence) and its pay's currency.
+            remote_from: Countries (ISO codes) the job can be worked from while it stays in its own country: a move
+                there keeps it (Plan 38-D5), where a move to any other country ends it. Pay into a bank in another
+                currency is converted (``ledger.post_inflow`` / ``post_transfer``).
 
         Every argument after ``owner`` is keyword-only.
         """
@@ -226,6 +231,8 @@ class Job(LifeModelAgent):
             raise ValueError("payroll deductions are for W-2 jobs")
         super().__init__(owner.model)
         assign_situs(self, owner, jurisdiction=jurisdiction, currency=currency)
+        #: The countries a move to keeps the job (worked remotely from there).
+        self.remote_from: tuple[str, ...] = tuple(remote_from or ())
         self.owner = owner
         self.company = company
         self.role = role
@@ -625,7 +632,8 @@ class Job(LifeModelAgent):
 
         owner = self.owner
         ledger = self.model.ledger
-        pay_to = owner.cash_destination
+        bank = owner.cash_destination
+        pay_to = self._pay_account(bank)
         true_up = self._booked_this_month() is not None
         when = f"{self.model.year}-{self.model.month:02d}"
         cause = f"{when} business profit true-up" if true_up else f"{when} business profit"
@@ -656,7 +664,9 @@ class Job(LifeModelAgent):
                 )
                 target.balance = snap_money(target.balance + match_in)
         take_home = delta.gross - contributed
-        if take_home >= 0:
+        if pay_to is not bank:
+            self._remit(take_home, pay_to, cause)
+        elif take_home >= 0:
             owner.deposit_into_bank_account(take_home, post=False)
         else:
             owner.add_debt(owner.deduct_from_bank_accounts(-take_home), to_account=pay_to, cause=cause)
@@ -670,6 +680,29 @@ class Job(LifeModelAgent):
         self.stat_retirement_contrib = snap_money(self.stat_retirement_contrib + delta.elective)
         self.stat_retirement_match = snap_money(self.stat_retirement_match + delta.match)
 
+    def _pay_account(self, bank):
+        """Where a paycheck is booked: the payee's bank (``bank``, the owner's ``cash_destination``), or, when it holds
+        another currency than the job's pay (a remote job, Plan 38-D5), this job's payroll clearing account
+        ``Payroll:<id>`` in the job's currency, from which :meth:`_remit` converts the take-home into the bank."""
+        ledger = self.model.ledger
+        if not ledger.converts(self, bank):
+            return bank
+        label = f"Payroll:{self.unique_id}"
+        ledger.name_label(label, f"{self.company} payroll", currency=self.currency)
+        return label
+
+    def _remit(self, take_home: float, clearing: str, cause: str) -> None:
+        """Move ``take_home`` (in the job's currency) from the payroll clearing account into the owner's bank,
+        converted; a negative take-home (a clawback) is drawn back from the banks, any shortfall carried as debt."""
+        owner = self.owner
+        if take_home >= 0:
+            owner.receive_cash(take_home, self.company, kind=FlowKind.TRANSFER, from_account=clearing, cause=cause)
+            return
+        short = owner.deduct_from_bank_accounts(
+            -take_home, kind=FlowKind.TRANSFER, to_account=clearing, cause=cause, currency=self.currency
+        )
+        owner.add_debt(short, to_account=clearing, cause=cause)
+
     def _apply_payroll(self, delta: "Payroll") -> None:
         """Move ``delta`` of payroll: take-home pay to the bank, deferrals and match to the 401k,
         wages to the income ledger and the public pension coverage records.
@@ -682,7 +715,8 @@ class Job(LifeModelAgent):
             return
         owner = self.owner
         ledger = self.model.ledger
-        pay_to = owner.cash_destination
+        bank = owner.cash_destination
+        pay_to = self._pay_account(bank)
         true_up = self._booked_this_month() is not None
         when = f"{self.model.year}-{self.model.month:02d}"
         cause = f"{when} payroll true-up" if true_up else f"{when} payroll"
@@ -732,7 +766,9 @@ class Job(LifeModelAgent):
             )
 
         take_home = delta.gross - delta.elective - delta.after_tax - delta.premiums - delta.hsa - delta.withheld
-        if take_home >= 0:
+        if pay_to is not bank:
+            self._remit(take_home, pay_to, cause)
+        elif take_home >= 0:
             # Deposit take-home pay into bank account
             owner.deposit_into_bank_account(take_home, post=False)
         else:
@@ -841,9 +877,10 @@ class Job(LifeModelAgent):
             return
         self._book_payroll()
 
-    def retire(self, *, message: str | None = None):
+    def retire(self, *, message: str | None = None, kind: EventKind = EventKind.RETIRED, **details):
         """Leave the job for good (unvested employer 401k money is forfeited). ``message`` words the
-        logged event (default: the owner retired from the company)."""
+        logged event (default: the owner retired from the company), of ``kind`` (``job_ended_by_move`` for a move,
+        with ``details``)."""
         if self.retired:
             return
         self.retired = True
@@ -851,10 +888,11 @@ class Job(LifeModelAgent):
             self.retirement_account.forfeit_unvested_match()
         self.model.event_log.add(
             Event(
-                EventKind.RETIRED,
+                kind,
                 person=self.owner,
                 cause=self.company,
                 message=message or f"{self.owner.name} retired from {self.company}",
+                **details,
             )
         )
 

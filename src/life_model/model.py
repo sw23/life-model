@@ -157,6 +157,17 @@ class EventKind(str, Enum):
     MORTGAGE_PREPAYMENT = "mortgage_prepayment"
     CASH_RESERVED = "cash_reserved"
     CLOSING_SHORTFALL = "closing_shortfall"
+    # A move between countries (Plan 38-D5), in the order Person.move posts them.
+    MOVED_COUNTRY = "moved_country"
+    EMIGRATED = "emigrated"
+    IMMIGRATED = "immigrated"
+    CONTRIBUTION_STOPPED = "contribution_stopped"
+    HEALTH_SYSTEM_SWITCHED = "health_system_switched"
+    MORTALITY_TABLE_SWITCHED = "mortality_table_switched"
+    SPENDING_CONVERTED = "spending_converted"
+    SPENDING_REPLACED = "spending_replaced"
+    JOB_ENDED_BY_MOVE = "job_ended_by_move"
+    JOB_KEPT_REMOTE = "job_kept_remote"
 
     @property
     def is_detail(self) -> bool:
@@ -196,6 +207,25 @@ EVENT_KIND_DOCS: dict[str, str] = {
     "closing_shortfall": "A cash-funded closing lacked the bank cash its terms require, so the purchase closed on the "
     "required down payment through the payment waterfall (amount: the bank cash missing; details: required, "
     "available).",
+    "moved_country": "A person moved to another country (details: from_country, to_country, residence); the move's "
+    "steps follow as the typed events below, in this order.",
+    "emigrated": "The old country's tax system ran its departure rules (on_emigrate; details: country).",
+    "immigrated": "The new country's tax system ran its arrival rules (on_immigrate; details: country).",
+    "contribution_stopped": "A move made the owner ineligible for an account kind, so its planned contribution was "
+    "closed (account; cause: the eligibility rule's reason; details: account_kind).",
+    "health_system_switched": "The person's public health system became the new country's (details: from_country, "
+    "to_country).",
+    "mortality_table_switched": "The person's mortality table became the new country's (details: from_country, "
+    "to_country, table: None for a country without one).",
+    "spending_converted": "The spending budget was converted into the new country's currency at the month's rate and "
+    "grows with that currency's inflation (amount: the new base; details: from_currency, to_currency, rate, "
+    "old_base).",
+    "spending_replaced": "The move's new_spending replaced the spending budget (base, growth, lines and schedule), in "
+    "the new country's currency (amount: the new base; details: from_currency, to_currency, rate, old_base).",
+    "job_ended_by_move": "A job in the old country ended because its owner moved to a country it is not remote_from "
+    "(cause: the company; details: country).",
+    "job_kept_remote": "A job in the old country continues after the move because it is remote_from the new country; "
+    "its pay is converted into the payee's bank currency (cause: the company; details: country).",
 }
 
 _DETAIL_KINDS = frozenset(

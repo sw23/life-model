@@ -775,6 +775,7 @@ class Job(SpecModel):
     """A W-2 job: base salary, raises and bonus. A 401k is a separate ``kind: 401k`` account."""
 
     CORE_CLASS = "Job + Salary"
+    _OMIT_WHEN_NONE = ("remote_from",)
 
     id: Identifier | None = _id_field("job")
     company: str = spec_field(description="Employer name.", core="Job.company")
@@ -828,6 +829,12 @@ class Job(SpecModel):
         core="Salary.raises",
     )
     payroll: Payroll | None = spec_field(None, description="Pre-tax payroll deductions.", core="Job.payroll")
+    remote_from: list[str] | None = spec_field(
+        None,
+        description="Countries (ISO 3166-1 alpha-2) the job can be worked from remotely: a move to one keeps the job, "
+        "a move to any other country ends it. Its pay is converted into the bank's currency.",
+        core="Job.remote_from",
+    )
 
 
 # --- Accounts ------------------------------------------------------------------------------------
@@ -3267,9 +3274,11 @@ class ChangeJobEvent(EventBase):
 
 
 class MoveEvent(EventBase):
-    """Move: change state of residence, end a rental, and/or buy or sell a home."""
+    """Move: change state (or country) of residence, end a rental, and/or buy or sell a home. A move to another
+    country also runs the move's country rules (departure and arrival, account eligibility, the health system, the
+    spending budget's currency, jobs that end or stay remote; see Countries)."""
 
-    _OMIT_WHEN_NONE = ("country",)
+    _OMIT_WHEN_NONE = ("country", "new_spending")
 
     action: Literal["move"]
     state: str | None = spec_field(None, description="New two-letter state (applies to the person and their spouse).")
@@ -3277,6 +3286,13 @@ class MoveEvent(EventBase):
         None,
         description="New country of residence (ISO 3166-1 alpha-2; applies to the person and their spouse); unset "
         "with 'state' is the United States. Its region goes in its own field (see Countries).",
+    )
+    new_spending: Spending | None = spec_field(
+        None,
+        description="On a move to another country: the mover's new living spending, in the new country's currency "
+        "(replacing their budget; the spouse's is converted). Unset, the budget is converted at that month's "
+        "exchange rate (the validator warns) and grows with the new currency's inflation after the move.",
+        core="Person.move",
     )
     end_rental: Identifier | None = spec_field(None, description="Id of a rental that ends.")
     sell_home: Identifier | None = spec_field(None, description="Id of a home that is sold.")

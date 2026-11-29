@@ -494,6 +494,162 @@ class Person(LifeModelAgent):
         self._residency = sorted(merged.items())
         self.connect_country(place.country)
 
+    def move(
+        self,
+        place: "Jurisdiction | str | None",
+        month: "tuple[int, int] | None" = None,
+        *,
+        new_spending: "SpendingBudget | None" = None,
+    ) -> None:
+        """Move to ``place`` (a :class:`~life_model.jurisdiction.Jurisdiction`, or a U.S. state code) in ``month``,
+        the current month (``(year, month)``; default: now). ``MoveEvent`` calls it for the person and the spouse.
+
+        The residence timeline changes as :meth:`move_to` changes it. A move within a country (a U.S. state change)
+        does nothing else. A move to another country then runs, in order (Plan 38-D5), each step posting a typed
+        event (``moved_country`` first):
+
+        1. the old country's tax system's ``on_emigrate`` (``emigrated``);
+        2. the new country's ``on_immigrate`` (``immigrated``);
+        3. each owned account kind's :meth:`~life_model.account.rules.AccountKind.on_owner_moved`: the year's room
+           re-figured, and a planned contribution the owner may no longer make closed (``contribution_stopped``);
+        4. the health-system switch (``health_system_switched``), and the mortality table of the new residence
+           (``mortality_table_switched``: the table is read from the residence each month);
+        5. the spending budget restated in the new country's currency at the month's rate, or replaced by
+           ``new_spending`` (a :class:`SpendingBudget` in that currency), growing with that currency's inflation after
+           (``spending_converted`` / ``spending_replaced``; nothing when the currency is unchanged and no budget is
+           given);
+        6. every job in the old country ends (``job_ended_by_move``) unless it is ``remote_from`` the new country
+           (``job_kept_remote``: its pay is converted into the payee's bank currency).
+
+        ``person.currency`` (the currency of the person's own pseudo-accounts) stays the construction residence's.
+        """
+        from ..health_system import switch_health_system
+
+        now = (self.model.year, self.model.month)
+        if month is not None and tuple(month) != now:
+            raise ValueError(
+                f"a move happens in the current month {now[0]}-{now[1]:02d}, not {month[0]}-{month[1]:02d}"
+            )
+        if new_spending is not None and new_spending.base_annual < 0:
+            raise ValueError("new_spending must not be negative")
+        place = _as_jurisdiction(place)  # a bare code, or None (the default state), is a U.S. residence
+        old = self.residence
+        self.move_to(place)
+        if place.country == old.country:
+            return
+        log = self.model.event_log.add
+        before, after = get_country(old.country), get_country(place.country)
+        details = {"from_country": old.country, "to_country": place.country}
+        log(
+            Event(
+                EventKind.MOVED_COUNTRY,
+                person=self,
+                message=f"{self.name} moved from {before.name} ({old.country}) to {after.name} ({place})",
+                residence=str(place),
+                **details,
+            )
+        )
+        # 1-2. Departure and arrival rules.
+        if before.tax_system is not None:
+            before.tax_system.on_emigrate(self, now)
+            log(Event(EventKind.EMIGRATED, person=self, country=old.country, message=f"{self.name} left {before.name}"))
+        if after.tax_system is not None:
+            after.tax_system.on_immigrate(self, now)
+            log(
+                Event(
+                    EventKind.IMMIGRATED,
+                    person=self,
+                    country=place.country,
+                    message=f"{self.name} became resident in {after.name}",
+                )
+            )
+        # 3. Account kinds: room and eligibility.
+        by_kind: dict = {}
+        for account in self.model.registries.accounts_by_kind.get_all_items(self):
+            by_kind.setdefault(account.kind, []).append(account)
+        for kind, accounts in by_kind.items():
+            for plan, reason in kind.on_owner_moved(self, accounts, old.country, place.country, now):
+                log(
+                    Event(
+                        EventKind.CONTRIBUTION_STOPPED,
+                        person=self,
+                        account=plan.account,
+                        cause=reason,
+                        account_kind=kind.code,
+                        message=f"{self.name}'s planned contribution to {kind.name or kind.code} stopped ({reason})",
+                    )
+                )
+        # 4. Health system and mortality table.
+        switch_health_system(self, old.country, place.country, now)
+        log(
+            Event(
+                EventKind.HEALTH_SYSTEM_SWITCHED,
+                person=self,
+                message=f"{self.name}'s public health system is {after.name}'s",
+                **details,
+            )
+        )
+        table = after.mortality_table
+        log(
+            Event(
+                EventKind.MORTALITY_TABLE_SWITCHED,
+                person=self,
+                table=None if table is None else getattr(table, "name", repr(table)),
+                message=f"{self.name}'s mortality is {after.name}'s"
+                + ("" if table is not None else f" ({after.name} has no mortality table)"),
+                **details,
+            )
+        )
+        # 5. The spending budget.
+        self._move_spending(place, after.currency.code, new_spending)
+        # 6. Jobs in the old country.
+        for job in list(self.jobs):
+            if job.retired or job.jurisdiction.country != old.country:
+                continue
+            if place.country in job.remote_from:
+                log(
+                    Event(
+                        EventKind.JOB_KEPT_REMOTE,
+                        person=self,
+                        cause=job.company,
+                        country=old.country,
+                        message=f"{self.name} keeps working for {job.company} remotely from {after.name}",
+                    )
+                )
+                continue
+            job.retire(
+                message=f"{self.name}'s job at {job.company} ended with the move to {after.name}",
+                kind=EventKind.JOB_ENDED_BY_MOVE,
+                country=old.country,
+            )
+
+    def _move_spending(self, place: "Jurisdiction", currency: str, new_spending: "SpendingBudget | None") -> None:
+        """Step 5 of :meth:`move`: restate the spending budget in ``currency`` (or replace its base)."""
+        spending = self.spending
+        if spending is None or spending.person is not self:
+            return
+        old = spending.currency
+        if old == currency and new_spending is None:
+            return
+        rate = 1.0 if old in (None, currency) else self.model.fx.rate(old, currency)
+        old_base = spending.base
+        spending.restate(currency, rate, budget=new_spending, jurisdiction=place)
+        kind = EventKind.SPENDING_CONVERTED if new_spending is None else EventKind.SPENDING_REPLACED
+        verb = "was converted" if new_spending is None else "was replaced"
+        self.model.event_log.add(
+            Event(
+                kind,
+                person=self,
+                amount=spending.base,
+                message=f"{self.name}'s spending budget {verb}: {old_base:,.2f} {old} a year is now "
+                f"{spending.base:,.2f} {currency}",
+                from_currency=old,
+                to_currency=currency,
+                rate=rate,
+                old_base=old_base,
+            )
+        )
+
     @property
     def residency(self) -> "list[tuple[str, str | Jurisdiction | None]]":
         """The residency timeline as ``[("YYYY-MM", residence), ...]``: a U.S. residence as its state code
@@ -2752,6 +2908,17 @@ class RecurringExpense(SpendingLine):
         super().__init__(amount, period, growth_pct, start_year, end_year, essential)
 
 
+@dataclass(frozen=True)
+class SpendingBudget:
+    """A replacement spending budget, in the new country's currency (``Person.move(new_spending=)``, Plan 38-D5):
+    :class:`Spending`'s own arguments. ``growth_pct`` None follows the new currency's inflation."""
+
+    base_annual: float
+    growth_pct: float | None = 0.0
+    categories: "dict[str, SpendingLine] | None" = None
+    schedule: "list[tuple[float, float]] | None" = None
+
+
 class Spending(LifeModelAgent):
     """A person's living spending: an annual ``base`` paid a twelfth a month, plus one-time expenses
     paid with the bills of the month they are added in (an expense added after the month's bills
@@ -2820,17 +2987,58 @@ class Spending(LifeModelAgent):
         self._month_offset: tuple[int, float, bool] | None = None
         #: Living spending not paid this year because a care facility's fee replaced it.
         self.facility_offset_this_year = 0.0
+        #: The currency whose inflation grows a line that follows the economy: None for the reporting currency's
+        #: (the top-level series); a move into another currency sets it to the new one (:meth:`restate`).
+        self.inflation_currency: str | None = None
 
     @property
     def yearly_increase(self) -> float:
-        """Yearly percentage increase: the explicit override if set, else the economy's inflation."""
+        """Yearly percentage increase: the explicit override if set, else the economy's inflation (of
+        :attr:`inflation_currency`)."""
         if self._yearly_increase_override is not None:
             return self._yearly_increase_override
-        return self.model.economy.inflation(self.model.year)
+        return self.model.economy.inflation(self.model.year, currency=self.inflation_currency)
 
     @yearly_increase.setter
     def yearly_increase(self, value: float | None) -> None:
         self._yearly_increase_override = value
+
+    def restate(
+        self,
+        currency: str,
+        rate: float,
+        *,
+        budget: "SpendingBudget | None" = None,
+        jurisdiction: "Jurisdiction | None" = None,
+    ) -> None:
+        """Restate the budget in ``currency`` (a move between countries, Plan 38-D5): the base and every line times
+        ``rate`` (units of ``currency`` per unit of the old one), or replaced by ``budget`` (its base, growth,
+        lines and schedule, already in ``currency``). The year's tallies and the unpaid one-time expenses are
+        converted either way. The lines that follow the economy grow with ``currency``'s inflation from now on
+        (:attr:`inflation_currency`; ``economy.currencies`` must configure it unless it is the reporting
+        currency)."""
+        if budget is None:
+            self.base *= rate
+            for line in self.categories.values():
+                line.amount *= rate
+        else:
+            self.base = float(budget.base_annual)
+            self._yearly_increase_override = budget.growth_pct
+            self.categories = dict(budget.categories or {})
+            self.schedule = sorted((float(a), float(p)) for a, p in (budget.schedule or []))
+            self._schedule_applied = None
+            self._start_schedule()
+        self._base_paid *= rate
+        self._category_paid = {name: amount * rate for name, amount in self._category_paid.items()}
+        self.one_time_expenses *= rate
+        self.one_time_by_category = {name: amount * rate for name, amount in self.one_time_by_category.items()}
+        self._unpaid_by_category = {name: amount * rate for name, amount in self._unpaid_by_category.items()}
+        self.facility_offset_this_year *= rate
+        self.currency = currency
+        if jurisdiction is not None:
+            self.jurisdiction = jurisdiction
+        self.inflation_currency = None if currency == self.model.reporting_currency else currency
+        self.model.register_currency(currency, self)
 
     def add_expense(self, amount: float, *, category: str = "one_time"):
         """Adds a one-time expense, paid with this month's bills (or next month's, when added after
@@ -3002,7 +3210,11 @@ class Spending(LifeModelAgent):
         # expenses added after December's bills stay unpaid and are paid in January.
         self.base += self.base * (self.yearly_increase / 100)
         for line in self.categories.values():
-            growth = self.model.economy.inflation(self.model.year) if line.growth_pct is None else line.growth_pct
+            growth = (
+                self.model.economy.inflation(self.model.year, currency=self.inflation_currency)
+                if line.growth_pct is None
+                else line.growth_pct
+            )
             line.amount *= 1 + growth / 100
         self.one_time_expenses = 0
         self.one_time_by_category = {}

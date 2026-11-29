@@ -251,6 +251,7 @@ Builds: `Job + Salary`.
 | `signon_bonus` | number | USD | `0.0` | `Bonus.signon` | One-time sign-on bonus with the first paycheck. |
 | `raises` | list[list[integer, number]] (optional) |  | — | `Salary.raises` | (year, raise percent) pairs: the raise taking effect in each listed year (raise_pct applies to the others). |
 | `payroll` | [Payroll](#payroll) (optional) |  | — | `Job.payroll` | Pre-tax payroll deductions. |
+| `remote_from` | list[string] (optional) |  | — | `Job.remote_from` | Countries (ISO 3166-1 alpha-2) the job can be worked from remotely: a move to one keeps the job, a move to any other country ends it. Its pay is converted into the bank's currency. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this job; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the job's amounts; default: the country's currency. It must be the country's currency (other currencies for this kind come with Plan 38). |
 
@@ -1246,7 +1247,7 @@ Change a job: new salary, stop (quit / layoff with optional severance), or start
 
 ## MoveEvent
 
-Move: change state of residence, end a rental, and/or buy or sell a home.
+Move: change state (or country) of residence, end a rental, and/or buy or sell a home. A move to another country also runs the move's country rules (departure and arrival, account eligibility, the health system, the spending budget's currency, jobs that end or stay remote; see Countries).
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
@@ -1257,6 +1258,7 @@ Move: change state of residence, end a rental, and/or buy or sell a home.
 | `action` | `"move"` |  | **required** |  |  |
 | `state` | string (optional) |  | — |  | New two-letter state (applies to the person and their spouse). |
 | `country` | string (optional) |  | — |  | New country of residence (ISO 3166-1 alpha-2; applies to the person and their spouse); unset with 'state' is the United States. Its region goes in its own field (see Countries). |
+| `new_spending` | [Spending](#spending) (optional) |  | — | `Person.move` | On a move to another country: the mover's new living spending, in the new country's currency (replacing their budget; the spouse's is converted). Unset, the budget is converted at that month's exchange rate (the validator warns) and grows with the new currency's inflation after the move. |
 | `end_rental` | string (optional) |  | — |  | Id of a rental that ends. |
 | `sell_home` | string (optional) |  | — |  | Id of a home that is sold. |
 | `buy_home` | [Home](#home) (optional) |  | — |  | A home bought now (always paid from accounts). |

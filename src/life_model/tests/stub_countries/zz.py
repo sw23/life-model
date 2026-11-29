@@ -165,12 +165,14 @@ class ZZTaxSystem(TaxSystemDefaults):
     ``settles_next_year`` (default True) accrues the year's tax in December and pays it in March; False pays it
     with December's bills. ``log``, when given, gets ``("ZZ", "settle", year, person id)`` for each settlement,
     so a test can see the order the coordinator runs the systems in. ``settled`` keeps each settlement's
-    ``(year, person id) -> (TaxResult, TaxInputs)``.
+    ``(year, person id) -> (TaxResult, TaxInputs)``. ``moves`` records each ``on_emigrate`` / ``on_immigrate`` call
+    as ``(hook, (year, month), person id)`` (``log`` gets ``("ZZ", hook, (year, month), person id)``).
     """
 
     settles_next_year: bool = True
     log: "list | None" = None
     settled: dict = field(default_factory=dict)
+    moves: list = field(default_factory=list)
 
     country = "ZZ"
     currency = "ZZD"
@@ -266,6 +268,19 @@ class ZZTaxSystem(TaxSystemDefaults):
 
     def instalments(self, unit, year, month):
         return []
+
+    # -- moves (Plan 38.5; the departure and arrival rules are Plan 40A's, so these only record the call) ---------
+
+    def on_emigrate(self, person, month):
+        self._record_move("emigrate", person, month)
+
+    def on_immigrate(self, person, month):
+        self._record_move("immigrate", person, month)
+
+    def _record_move(self, hook, person, month):
+        self.moves.append((hook, tuple(month), person.unique_id))
+        if self.log is not None:
+            self.log.append((self.country, hook, tuple(month), person.unique_id))
 
     def treatment(self, kind, person, year):
         return None

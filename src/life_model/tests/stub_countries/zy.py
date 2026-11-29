@@ -139,12 +139,13 @@ class ZYReturn:
 class ZYTaxSystem(TaxSystemDefaults):
     """ZY's tax system (see the module docstring).
 
-    ``settles_next_year``, ``log`` and ``settled`` are as for :class:`~.zz.ZZTaxSystem`.
+    ``settles_next_year``, ``log``, ``settled`` and ``moves`` are as for :class:`~.zz.ZZTaxSystem`.
     """
 
     settles_next_year: bool = True
     log: "list | None" = None
     settled: dict = field(default_factory=dict)
+    moves: list = field(default_factory=list)
 
     country = "ZY"
     currency = "ZYD"
@@ -221,6 +222,19 @@ class ZYTaxSystem(TaxSystemDefaults):
 
     def instalments(self, unit, year, month):
         return []
+
+    # -- moves (Plan 38.5; the departure and arrival rules are Plan 40A's, so these only record the call) ---------
+
+    def on_emigrate(self, person, month):
+        self._record_move("emigrate", person, month)
+
+    def on_immigrate(self, person, month):
+        self._record_move("immigrate", person, month)
+
+    def _record_move(self, hook, person, month):
+        self.moves.append((hook, tuple(month), person.unique_id))
+        if self.log is not None:
+            self.log.append((self.country, hook, tuple(month), person.unique_id))
 
     def treatment(self, kind, person, year):
         return None

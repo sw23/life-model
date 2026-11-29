@@ -530,6 +530,7 @@ class _Extractor:
                     end_year=_job_month(job.end, first=False) if job.end is not None else None,
                     stock_plan=self.stock_plan(job.stock_plan) if job.stock_plan is not None else None,
                     payroll=payroll,
+                    remote_from=list(job.remote_from) or None,
                     **self.situs(job),
                 )
             )

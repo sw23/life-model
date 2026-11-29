@@ -22,6 +22,7 @@ from ..people.person import Person, Spending
 from ..spec import build_model, spec_from_model, validate_spec
 from ..spec import schema as s
 from .spec_helpers import minimal, spec_of
+from .stub_currency_household import stub_config
 from .stub_residence import StublandResidence, register_stubland
 
 US_CA = Jurisdiction("US", "CA")
@@ -332,7 +333,11 @@ class TestSpousesInDifferentCountries(unittest.TestCase):
         ]
         found = validate_spec(data)
         self.assertNotIn("spouses_in_different_countries", _codes(found))
-        built = build_model(spec_of(data), check=False)
+        # A move to another currency converts the spending budget, which grows with that currency's inflation after
+        # (Plan 38.5): the run needs a USD/ZZD rate and ZZD series.
+        config = stub_config()
+        config.apply_scenario("zzd-economy", {"economy": {"currencies": {"ZZD": {}}}})
+        built = build_model(spec_of(data), check=False, config=config)
         built.run()
         for pid in ("alex", "sam"):
             person = built.household.people[pid]

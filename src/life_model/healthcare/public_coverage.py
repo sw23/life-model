@@ -9,7 +9,7 @@
 residence country's, :func:`~life_model.health_system.active_health_system`) for their
 :meth:`~life_model.health_system.HealthSystem.coverage`; in a covered month it charges a twelfth of the system's
 :meth:`~life_model.health_system.HealthSystem.annual_premium` through ``person.spending.add_expense`` (converted
-from the system's currency to the person's), so it settles with every other bill. A month without coverage (too
+from the system's currency to the spending's), so it settles with every other bill. A month without coverage (too
 young for it, or living in a country with no public health model) charges nothing. After a move the new country's
 system answers, so the same agent follows the person.
 
@@ -51,7 +51,9 @@ class PublicHealthCoverage(LifeModelAgent):
             return
         system.on_covered(person, coverage, (model.year, model.month))
         premium = system.annual_premium(person, model.year) / 12
-        if system.currency != person.currency:
-            premium = model.fx.convert(premium, system.currency, person.currency)
+        # Into the spending's currency, which its bills are paid in (a move restates it, Plan 38-D5).
+        currency = person.spending.currency or person.currency
+        if system.currency != currency:
+            premium = model.fx.convert(premium, system.currency, currency)
         self.stat_medical_costs = snap_money(self.stat_medical_costs + premium)
         person.spending.add_expense(premium, category=coverage.premium_category)

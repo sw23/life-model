@@ -541,6 +541,17 @@ class _Builder:
             return event.state
         return self.jurisdiction(event.country, regions)
 
+    def spending_budget(self, spending: s.Spending):
+        """A spec spending block as the core ``SpendingBudget`` a move's ``new_spending`` replaces a budget with."""
+        from ..people.person import SpendingBudget
+
+        return SpendingBudget(
+            base_annual=spending.amount_annual,
+            growth_pct=_growth(spending.growth_pct),
+            categories=_spending_lines(spending.categories),
+            schedule=[tuple(step) for step in spending.schedule] if spending.schedule else None,
+        )
+
     # --- jobs ---
 
     def build_job(self, person, job: s.Job):
@@ -577,6 +588,7 @@ class _Builder:
             payroll=payroll,
             start_year=job.start_year,
             end_year=job.end_year,
+            remote_from=job.remote_from,
             **_situs(job),
         )
 

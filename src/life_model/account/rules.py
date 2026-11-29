@@ -163,7 +163,8 @@ class RoomState:
 
     ``available`` is the room at January 1 of ``year`` (after the year's accrual, carry-forward and restored
     withdrawals); ``contributed`` and ``withdrawn`` are the year's so far; ``lifetime`` is every contribution
-    ever recorded; ``earned`` is the earned income recorded when each year closed (:class:`EarnedIncomeRoom`).
+    ever recorded; ``earned`` is the earned income recorded when each year closed (:class:`EarnedIncomeRoom`);
+    ``accrued`` is the year's new room inside ``available`` (what a move re-checks, :meth:`RoomModel.reaccrue`).
     """
 
     year: int
@@ -171,6 +172,7 @@ class RoomState:
     contributed: float = 0.0
     withdrawn: float = 0.0
     lifetime: float = 0.0
+    accrued: float = 0.0
     earned: dict[int, float] = field(default_factory=dict)
 
 
@@ -206,6 +208,11 @@ class RoomModel(Protocol):
         """Record what the next year's room depends on, while the year's income is still on the books."""
         ...
 
+    def reaccrue(self, state: RoomState, person: Any, year: int) -> None:
+        """Re-figure ``year``'s new room after the owner's residence timeline changed (a move, Plan 38-D5): the
+        room accrued at January 1 read the timeline as it was declared then."""
+        ...
+
 
 class _Room:
     """The bookkeeping every room model shares: a year's contributions against its January 1 room."""
@@ -216,15 +223,25 @@ class _Room:
 
     def open(self, person: Any, year: int, opening: float | None = None) -> RoomState:
         state = RoomState(year)
-        state.available = self.new_room(state, person, year) if opening is None else float(opening)
+        state.accrued = self.new_room(state, person, year)
+        state.available = state.accrued if opening is None else float(opening)
         return state
 
     def roll(self, state: RoomState, person: Any, year: int) -> None:
         while state.year < year:
             state.year += 1
-            state.available = self.carried(state) + self.new_room(state, person, state.year)
+            state.accrued = self.new_room(state, person, state.year)
+            state.available = self.carried(state) + state.accrued
             state.contributed = 0.0
             state.withdrawn = 0.0
+
+    def reaccrue(self, state: RoomState, person: Any, year: int) -> None:
+        """Re-figure the year's new room (only a room whose accrual reads the residence changes): ``available`` moves
+        by the difference from what accrued at January 1."""
+        self.roll(state, person, year)
+        accrued = self.new_room(state, person, year)
+        state.available += accrued - state.accrued
+        state.accrued = accrued
 
     def carried(self, state: RoomState) -> float:
         """What last year's room carries into the next (none by default)."""
@@ -474,6 +491,29 @@ class AccountKind:
         room = self.rules.room
         group = room.limit_group if room is not None else None
         return group if group is not None else self.code
+
+    def on_owner_moved(self, person: Any, accounts: "list[Any]", old: str, new: str, month: tuple[int, int]) -> list:
+        """``person``, who owns ``accounts`` of this kind, moved from country ``old`` to ``new`` in ``month`` (Plan
+        38-D5; their residence is already the new one).
+
+        Re-figures the year's room when one exists (its accrual may read the residence), then the eligibility; while
+        ineligible, every planned contribution (``ContributionPlan``) into these accounts is closed. Returns
+        ``[(plan, reason), ...]`` for the plans closed (the move posts a ``contribution_stopped`` event for each).
+        """
+        year = month[0]
+        room = self.rules.room
+        if room is not None and self.country in person.profiles:
+            state = person.profile(self.country).rooms.get(self.room_key())
+            if state is not None:
+                room.reaccrue(state, person, year)
+        eligible = self.rules.eligibility(person, year)
+        if eligible:
+            return []
+        reason = eligible.reason or "not eligible"
+        stopped = [(plan, reason) for plan in person.contribution_plans if any(plan.account is a for a in accounts)]
+        for plan, _ in stopped:
+            person.remove_contribution_plan(plan)
+        return stopped
 
 
 class KindedAccount:

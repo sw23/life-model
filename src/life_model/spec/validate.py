@@ -982,6 +982,108 @@ class _SpecChecker:
                         "citizenship_unspecified",
                     )
         self.check_spouse_countries()
+        self.check_moves()
+
+    def check_moves(self) -> None:
+        """A move between countries (Plan 38-D5): warn ``spending_converted_on_move`` for each budget converted into
+        the new currency, error when nothing converts it (``missing_fx_pair``) or grows it after the move
+        (``missing_spending_series``), and error on ``new_spending`` given to a move that does not change the country
+        (``new_spending_without_country_change``). A move into an unregistered country is ``check_place``'s
+        ``unknown_country`` (``unsupported_country`` for a registered country the engine cannot simulate)."""
+        known = {c.code for c in known_countries()}
+        jobs = [(f"people[{i}].jobs[{k}]", job) for i, p in enumerate(self.spec.people) for k, job in enumerate(p.jobs)]
+        jobs += [
+            (f"events[{i}].new_job", event.new_job)
+            for i, event in enumerate(self.spec.events)
+            if isinstance(event, s.ChangeJobEvent) and event.new_job is not None
+        ]
+        for path, job in jobs:
+            for k, code in enumerate(job.remote_from or ()):
+                if code not in known:
+                    self.error(
+                        f"{path}.remote_from[{k}]",
+                        f"unknown country {code!r} in remote_from",
+                        f"use one of {sorted(known)} (ISO 3166-1 alpha-2).",
+                        "unknown_country",
+                    )
+        by_id = {e.id: e for e in self.spec.events if e.id is not None}
+        people = {p.id: p for p in self.spec.people}
+        # Each person's country, as moves change it (a declared residency entry is residence history: it moves no
+        # budget); and the spouse a move takes along (marriages from the start, or marry events before it).
+        country = {p.id: p.country or US for p in self.spec.people}
+        spouses: dict[str, str] = {}
+        for marriage in self.spec.relationships.marriages:
+            if marriage.year is None or marriage.year <= self.start:
+                a, b = marriage.spouses
+                spouses[a], spouses[b] = b, a
+        dated = []
+        for i, event in enumerate(self.spec.events):
+            index = self._event_index(event, by_id)
+            if index is not None and isinstance(event, (s.MoveEvent, s.MarryEvent)):
+                dated.append((index, i, event))
+        coverage = None
+        for index, i, event in sorted(dated, key=lambda item: (item[0], item[1])):
+            if isinstance(event, s.MarryEvent):
+                spouses[event.person], spouses[event.spouse] = event.spouse, event.person
+                continue
+            if event.person not in people:
+                continue
+            regions = fragments.region_values(event)
+            destination = (event.country or US) if (event.country is not None or regions) else None
+            old = country[event.person]
+            if destination is None or destination == old or destination not in known or old not in known:
+                if event.new_spending is not None and (destination is None or destination == old):
+                    self.error(
+                        f"events[{i}].new_spending",
+                        "new_spending applies only to a move to another country: this move keeps the country, so "
+                        "the budget would not change.",
+                        "use a change_spending event for a new budget within a country.",
+                        "new_spending_without_country_change",
+                    )
+                continue
+            when = f"{index // 12}-{index % 12 + 1:02d}"
+            old_code, new_code = get_country(old).currency.code, get_country(destination).currency.code
+            movers = [event.person] + ([spouses[event.person]] if event.person in spouses else [])
+            for pid in movers:
+                if pid not in people:
+                    continue
+                country[pid] = destination
+                spending = people[pid].spending
+                if old_code == new_code or spending is None:
+                    continue
+                if coverage is None:
+                    coverage = self._economy_coverage()
+                reporting, currencies, pairs = coverage
+                replaced = pid == event.person and event.new_spending is not None
+                if not replaced:
+                    self.warn(
+                        f"events[{i}]",
+                        f"{people[pid].name}'s spending budget is converted from {old_code} to {new_code} at the "
+                        f"{when} exchange rate by the move to {destination}, and grows with {new_code} inflation after.",
+                        "give the mover's budget in the new currency with new_spending, or accept the conversion.",
+                        "spending_converted_on_move",
+                    )
+                    if f"{old_code}/{new_code}" not in pairs and f"{new_code}/{old_code}" not in pairs:
+                        self.error(
+                            f"events[{i}]",
+                            f"the move to {destination} converts {people[pid].name}'s spending from {old_code} to "
+                            f"{new_code}, but no exchange rate converts the two.",
+                            f"add economy.fx.pairs['{old_code}/{new_code}'] to the config or scenario, or give "
+                            "new_spending.",
+                            "missing_fx_pair",
+                        )
+                follows = spending.growth_pct == "economy" or any(
+                    line.growth_pct == "economy" for line in (spending.categories or {}).values()
+                )
+                if follows and new_code not in currencies:
+                    self.error(
+                        f"events[{i}]",
+                        f"{people[pid].name}'s spending follows inflation, which is {new_code}'s after the move to "
+                        f"{destination}, but the economy has no series for {new_code}.",
+                        f"add economy.currencies.{new_code} to the config or scenario (the top-level series are "
+                        f"{reporting or 'the reporting currency'}'s), or give the spending a fixed growth_pct.",
+                        "missing_spending_series",
+                    )
 
     def _residence_countries(self) -> "dict[str, tuple[str, bool]]":
         """Each registered country someone lives in, in the order found: ``(first path, someone there has stochastic
