@@ -84,6 +84,13 @@ class TestPersonResidence(unittest.TestCase):
         )
 
     def test_residence_years_counts_months_through_now(self):
+        # The April entry moves Alex to Stubland, which runs the move's steps (Plan 38.6): the budget is converted,
+        # so the model needs a USD/ZZD rate and ZZD series.
+        from .stub_currency_household import stub_config
+
+        config = stub_config()
+        config.apply_scenario("zzd-economy", {"economy": {"currencies": {"ZZD": {}}}})
+        self.model = LifeModel(start_year=2026, end_year=2032, config=config)
         person = _person(self.model, birth="1986-01", residency=[("2026-04", ZZ_N)])
         self.assertEqual(person.residence_years("US"), 1 / 12)
         for _ in range(11):  # through 2026-12
@@ -246,7 +253,8 @@ class TestSpecResidence(unittest.TestCase):
         self.assertIsInstance(spec.people[0].residency[0], StublandResidence)
         self.assertEqual(spec_of(json.loads(json.dumps(spec.model_dump(mode="json")))), spec)
         self.assertIn("district", s.json_schema()["$defs"]["Person"]["properties"])
-        built = self.build(data)
+        # The 2028-01 entry moves Alex to Texas, which converts the ZZD budget (Plan 38.6): it needs a USD/ZZD rate.
+        built = self.build({**data, "economy": {"fx": {"pairs": {"USD/ZZD": {"rate": 4.0}}}}})
         person = built.household.people["alex"]
         self.assertEqual(person.residence, ZZ_N)
         self.assertEqual(person.residence_at(2027, 4), Jurisdiction("ZZ", "S"))

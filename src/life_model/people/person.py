@@ -241,6 +241,17 @@ class Person(LifeModelAgent):
         #: The residency timeline: ``(month index, Jurisdiction)`` from that month on.
         self._residency: list[tuple[int, Jurisdiction]] = []
         self._set_residency(initial, timeline)
+        #: The months (``month_index``) in which a timeline entry changes the country: the move's steps run then
+        #: (:meth:`events`). The month of the last move between countries, so a month's steps run once.
+        from ..model import month_index
+
+        first = month_index(self.model.year, self.model.month)
+        self._timeline_moves: frozenset[int] = frozenset(
+            index
+            for (index, place), (_, before) in zip(self._residency[1:], self._residency, strict=False)
+            if index > first and place.country != before.country
+        )
+        self._moved_in: int | None = None
         #: The person's citizenships (Plan 36-D3), in the order given.
         self.citizenships: tuple[Citizenship, ...] = held
         # One CountryProfile per country the person connects to, in connection order (Plan 35 D19), and the
@@ -529,9 +540,9 @@ class Person(LifeModelAgent):
            (``job_kept_remote``: its pay is converted into the payee's bank currency).
 
         ``person.currency`` (the currency of the person's own pseudo-accounts) stays the construction residence's.
+        A dated entry of the residency timeline that changes the country runs the same steps in its month
+        (:meth:`events`).
         """
-        from ..health_system import switch_health_system
-
         now = (self.model.year, self.model.month)
         if month is not None and tuple(month) != now:
             raise ValueError(
@@ -544,6 +555,35 @@ class Person(LifeModelAgent):
         self.move_to(place)
         if place.country == old.country:
             return
+        self._run_move_hooks(old, place, now, new_spending)
+
+    def events(self):
+        """A dated ``residency`` entry that changes the country runs the move's steps in its month (Plan 38.6): the
+        timeline already holds the new residence, so this is :meth:`move` without the timeline change. An entry
+        within a country (a U.S. state change) only changes the timeline, as before."""
+        if not self._timeline_moves or self.is_deceased:
+            return
+        from ..model import month_index
+
+        year, month = self.model.year, self.model.month
+        now = month_index(year, month)
+        if now not in self._timeline_moves or self._moved_in == now:
+            return
+        previous = now - 1
+        old = self.residence_at(previous // 12, previous % 12 + 1)
+        place = self.residence
+        if old.country != place.country:
+            self._run_move_hooks(old, place, (year, month), None)
+
+    def _run_move_hooks(
+        self, old: "Jurisdiction", place: "Jurisdiction", now: tuple[int, int], new_spending: "SpendingBudget | None"
+    ) -> None:
+        """The steps of a move from ``old`` to ``place``, another country, in the current month ``now`` (see
+        :meth:`move`); the residence timeline already says ``place``."""
+        from ..health_system import switch_health_system
+        from ..model import month_index
+
+        self._moved_in = month_index(*now)
         log = self.model.event_log.add
         before, after = get_country(old.country), get_country(place.country)
         details = {"from_country": old.country, "to_country": place.country}

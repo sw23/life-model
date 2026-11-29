@@ -274,10 +274,48 @@ class _Extractor:
         return None if self.model.reporting_currency == implied else self.model.reporting_currency
 
     def economy(self) -> s.Economy | None:
-        from .builder import _ECONOMY_FIELDS
-
         current = self.config.economy
         baseline = FinancialConfig(scenario=self.config.scenario).economy
+        values = self._series(current, baseline)
+        # Other currencies' series and the exchange rates, where they differ from the config's (Plan 38.6).
+        currencies = {}
+        for code, block in current.currencies.items():
+            base = baseline.currencies.get(code)
+            if base is None:
+                base = type(block)()
+                changed = self._series(block, base) or {}
+                currencies[code] = s.CurrencyEconomy(**changed)
+            else:
+                changed = self._series(block, base)
+                if changed:
+                    currencies[code] = s.CurrencyEconomy(**changed)
+        if currencies:
+            values["currencies"] = currencies
+        fx: dict[str, Any] = {}
+        if current.fx.cost_pct != baseline.fx.cost_pct:
+            fx["cost_pct"] = current.fx.cost_pct
+        pairs = {}
+        for key, pair in current.fx.pairs.items():
+            if baseline.fx.pairs.get(key) == pair:
+                continue
+            pairs[key] = s.FxPair(
+                rate=pair.rate,
+                mode=None if pair.mode == "fixed" else pair.mode,
+                paths=dict(pair.paths) or None,
+                volatility_pct=pair.volatility or None,
+                equity_correlation=dict(pair.equity_correlation) or None,
+            )
+        if pairs:
+            fx["pairs"] = pairs
+        if fx:
+            values["fx"] = s.Fx(**fx)
+        return s.Economy(**values) if values else None
+
+    @staticmethod
+    def _series(current, baseline) -> dict[str, Any]:
+        """The spec fields of one currency's series that differ from ``baseline``'s."""
+        from .builder import _ECONOMY_FIELDS
+
         values: dict[str, Any] = {}
         if current.mode != baseline.mode:
             values["mode"] = current.mode
@@ -301,7 +339,7 @@ class _Extractor:
                 stochastic[key] = getattr(current.stochastic, name)
         if stochastic:
             values["stochastic"] = s.StochasticEconomy(**stochastic)
-        return s.Economy(**values) if values else None
+        return values
 
     def person(self, person) -> s.Person:
         pid = self.pid(person)

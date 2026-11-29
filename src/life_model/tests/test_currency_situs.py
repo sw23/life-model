@@ -129,6 +129,8 @@ class TestSpecSitus(unittest.TestCase):
                 {"kind": "brokerage", "balance": 500, "country": "ZZ"},
             ]
         )
+        # The ZZ brokerage follows the economy in its home market, ZZD's, which needs series (Plan 38.6).
+        data["economy"] = {"currencies": {"ZZD": {}}}
         model = build_model(s.HouseholdSpec.model_validate(data))
         person = model.household.people["alex"]
         banks = sorted(person.bank_accounts, key=lambda b: b.currency)

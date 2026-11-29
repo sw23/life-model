@@ -225,9 +225,40 @@ _ECONOMY_FIELDS = {
 
 
 def economy_overrides(economy: s.Economy | None) -> dict[str, Any]:
-    """Translate a spec ``economy`` block into config ``economy`` overrides (``_pct`` names dropped)."""
+    """Translate a spec ``economy`` block into config ``economy`` overrides (``_pct`` names dropped): the reporting
+    currency's series, each ``currencies.<CODE>`` block's and the ``fx`` rates (Plan 38.6)."""
     if economy is None:
         return {}
+    out = _series_overrides(economy)
+    if economy.currencies:
+        out["currencies"] = {code: _series_overrides(block) for code, block in economy.currencies.items()}
+    if economy.fx is not None:
+        fx: dict[str, Any] = {}
+        if economy.fx.cost_pct is not None:
+            fx["cost_pct"] = economy.fx.cost_pct
+        if economy.fx.pairs:
+            fx["pairs"] = {key: _fx_pair_overrides(pair) for key, pair in economy.fx.pairs.items()}
+        if fx:
+            out["fx"] = fx
+    return out
+
+
+def _fx_pair_overrides(pair: s.FxPair) -> dict[str, Any]:
+    """A spec FX pair as config ``economy.fx.pairs`` entry (``volatility_pct`` is the config's ``volatility``)."""
+    out: dict[str, Any] = {"rate": pair.rate}
+    if pair.mode is not None:
+        out["mode"] = pair.mode
+    if pair.paths is not None:
+        out["paths"] = dict(pair.paths)
+    if pair.volatility_pct is not None:
+        out["volatility"] = pair.volatility_pct
+    if pair.equity_correlation is not None:
+        out["equity_correlation"] = dict(pair.equity_correlation)
+    return out
+
+
+def _series_overrides(economy: "s.Economy | s.CurrencyEconomy") -> dict[str, Any]:
+    """One currency's spec series as config overrides."""
     out: dict[str, Any] = {}
     if economy.mode is not None:
         out["mode"] = economy.mode

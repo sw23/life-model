@@ -253,6 +253,15 @@ def validate_spec(
     return findings
 
 
+@dataclass(frozen=True)
+class _ResidencyMove:
+    """A dated ``people[].residency`` entry, as ``check_moves`` reads it: a move of ``person`` alone to ``country``."""
+
+    person: str
+    country: str
+    path: str
+
+
 class _SpecChecker:
     def __init__(self, spec: s.HouseholdSpec, config: FinancialConfig):
         self.spec = spec
@@ -280,6 +289,7 @@ class _SpecChecker:
         self.check_country_hooks()
         self.check_situs()
         self.check_registered_accounts()
+        self.check_economy_blocks()
         self.check_markets()
         self.check_births()
         self.check_people()
@@ -881,6 +891,10 @@ class _SpecChecker:
         economy = self.config.economy
         currencies = set(economy.currencies)
         pairs = set(economy.fx.pairs)
+        declared = self.spec.economy
+        if declared is not None:
+            currencies |= set(declared.currencies or {})
+            pairs |= set((declared.fx.pairs or {}) if declared.fx is not None else {})
         if meta.scenario is not None:
             from ..config.scenarios import get_scenario
 
@@ -894,6 +908,68 @@ class _SpecChecker:
             currencies.add(reporting)
         return reporting, currencies, pairs
 
+    def check_economy_blocks(self) -> None:
+        """``economy.currencies`` keys are known currencies other than the reporting one (whose series are the
+        top-level ones), and ``economy.fx.pairs`` keys are ``BASE/QUOTE`` pairs of two known currencies, each
+        listed once (Plan 38.6)."""
+        economy = self.spec.economy
+        if economy is None:
+            return
+        reporting = self._economy_coverage()[0]
+        for code in economy.currencies or {}:
+            path = f"economy.currencies.{code}"
+            try:
+                get_currency(code)
+            except UnknownCurrencyError as exc:
+                self.error(
+                    path,
+                    str(exc),
+                    f"use one of {[c.code for c in known_currencies()]} (ISO 4217).",
+                    "unknown_currency",
+                )
+                continue
+            if code == reporting:
+                self.error(
+                    path,
+                    f"{code} is the reporting currency: its series are economy's top-level fields.",
+                    "move these fields to the top of economy (inflation_pct, equity_return_pct, ...).",
+                    "reporting_currency_block",
+                )
+        pairs = (economy.fx.pairs or {}) if economy.fx is not None else {}
+        for key in pairs:
+            path = f"economy.fx.pairs.{key}"
+            parts = key.split("/")
+            if len(parts) != 2:
+                self.error(path, f"fx pair {key!r} is not 'BASE/QUOTE'.", "write it as 'USD/CAD'.", "invalid_fx_pair")
+                continue
+            unknown = []
+            for code in parts:
+                try:
+                    get_currency(code)
+                except UnknownCurrencyError:
+                    unknown.append(code)
+            if unknown:
+                self.error(
+                    path,
+                    f"fx pair {key!r} names an unknown currency ({', '.join(unknown)}).",
+                    f"use currencies from {[c.code for c in known_currencies()]} (ISO 4217).",
+                    "unknown_currency",
+                )
+            elif parts[0] == parts[1]:
+                self.error(
+                    path,
+                    f"fx pair {key!r} converts a currency to itself (that rate is always 1).",
+                    "remove it.",
+                    "invalid_fx_pair",
+                )
+            elif f"{parts[1]}/{parts[0]}" in pairs:
+                self.error(
+                    path,
+                    f"fx pairs {key!r} and its inverse are both listed.",
+                    "list one: the other is 1/rate.",
+                    "invalid_fx_pair",
+                )
+
     def check_markets(self) -> None:
         """An asset class that names a market (``equity:US``, Plan 36-D7) needs a registered country; when the
         account follows the economy, that country's currency needs economy series and, when it is not the
@@ -903,9 +979,32 @@ class _SpecChecker:
             keys = [(f"{path}.allocation_pct", key) for key in (getattr(item, "allocation_pct", None) or {})]
             if isinstance(item, s.Trust):
                 keys.append((f"{path}.asset_class", item.asset_class))
+            if not keys and getattr(item, "allocation_pct", "") is None:
+                keys.append((f"{path}.growth_pct", "equity"))  # no allocation: the home market's equity return
+            home_checked = False
             for key_path, key in keys:
                 _, _, market = key.partition(":")
                 if not market:
+                    # A class alone is the home market of the account's currency, which then needs its series.
+                    if home_checked or getattr(item, "growth_pct", "economy") != "economy":
+                        continue
+                    home_checked = True
+                    try:
+                        held = item.currency or get_country(item.country or owner_country).currency.code
+                    except UnknownCountryError:
+                        continue  # reported by check_situs
+                    if coverage is None:
+                        coverage = self._economy_coverage()
+                    reporting, currencies, _ = coverage
+                    if held not in currencies:
+                        self.error(
+                            key_path,
+                            f"{key!r} is the home market of the account's currency, {held}, but the economy has no "
+                            f"series for {held}.",
+                            f"add economy.currencies.{held} (the top-level series are "
+                            f"{reporting or 'the reporting currency'}'s), or name a market ('{key}:US').",
+                            "missing_market_series",
+                        )
                     continue
                 try:
                     country = get_country(market)
@@ -1008,8 +1107,9 @@ class _SpecChecker:
                     )
         by_id = {e.id: e for e in self.spec.events if e.id is not None}
         people = {p.id: p for p in self.spec.people}
-        # Each person's country, as moves change it (a declared residency entry is residence history: it moves no
-        # budget); and the spouse a move takes along (marriages from the start, or marry events before it).
+        # Each person's country, as moves and dated residency entries change it (an entry that changes the country
+        # runs the move's steps for that person: Plan 38.6); and the spouse a move takes along (marriages from the
+        # start, or marry events before it).
         country = {p.id: p.country or US for p in self.spec.people}
         spouses: dict[str, str] = {}
         for marriage in self.spec.relationships.marriages:
@@ -1021,6 +1121,17 @@ class _SpecChecker:
             index = self._event_index(event, by_id)
             if index is not None and isinstance(event, (s.MoveEvent, s.MarryEvent)):
                 dated.append((index, i, event))
+        first = self._month(self.start, self.start_month)
+        for i, p in enumerate(self.spec.people):
+            for k, entry in enumerate(p.residency or ()):
+                if isinstance(entry, s.ResidenceEntry):
+                    when, code = entry.from_, getattr(entry, "country", None) or US
+                else:
+                    when, code = entry[0], US
+                year, month = (int(part) for part in when.split("-"))
+                index = self._month(year, month)
+                if index > first:
+                    dated.append((index, -1, _ResidencyMove(p.id, code, f"people[{i}].residency[{k}]")))
         coverage = None
         for index, i, event in sorted(dated, key=lambda item: (item[0], item[1])):
             if isinstance(event, s.MarryEvent):
@@ -1028,10 +1139,19 @@ class _SpecChecker:
                 continue
             if event.person not in people:
                 continue
-            regions = fragments.region_values(event)
-            destination = (event.country or US) if (event.country is not None or regions) else None
+            entry = isinstance(event, _ResidencyMove)
+            path = event.path if entry else f"events[{i}]"
+            if entry:
+                destination = event.country
+            else:
+                regions = fragments.region_values(event)
+                destination = (event.country or US) if (event.country is not None or regions) else None
             old = country[event.person]
             if destination is None or destination == old or destination not in known or old not in known:
+                if entry:
+                    if destination in known:
+                        country[event.person] = destination
+                    continue
                 if event.new_spending is not None and (destination is None or destination == old):
                     self.error(
                         f"events[{i}].new_spending",
@@ -1043,7 +1163,8 @@ class _SpecChecker:
                 continue
             when = f"{index // 12}-{index % 12 + 1:02d}"
             old_code, new_code = get_country(old).currency.code, get_country(destination).currency.code
-            movers = [event.person] + ([spouses[event.person]] if event.person in spouses else [])
+            # A residency entry is the person's own (spouses apart are spouses_in_different_countries' error).
+            movers = [event.person] + ([spouses[event.person]] if event.person in spouses and not entry else [])
             for pid in movers:
                 if pid not in people:
                     continue
@@ -1054,19 +1175,21 @@ class _SpecChecker:
                 if coverage is None:
                     coverage = self._economy_coverage()
                 reporting, currencies, pairs = coverage
-                replaced = pid == event.person and event.new_spending is not None
+                replaced = not entry and pid == event.person and event.new_spending is not None
+                how = "residency entry" if entry else "move"
                 if not replaced:
                     self.warn(
-                        f"events[{i}]",
+                        path,
                         f"{people[pid].name}'s spending budget is converted from {old_code} to {new_code} at the "
-                        f"{when} exchange rate by the move to {destination}, and grows with {new_code} inflation after.",
-                        "give the mover's budget in the new currency with new_spending, or accept the conversion.",
+                        f"{when} exchange rate by the {how} to {destination}, and grows with {new_code} inflation after.",
+                        "give the mover's budget in the new currency with a move event's new_spending, or accept the "
+                        "conversion.",
                         "spending_converted_on_move",
                     )
                     if f"{old_code}/{new_code}" not in pairs and f"{new_code}/{old_code}" not in pairs:
                         self.error(
-                            f"events[{i}]",
-                            f"the move to {destination} converts {people[pid].name}'s spending from {old_code} to "
+                            path,
+                            f"the {how} to {destination} converts {people[pid].name}'s spending from {old_code} to "
                             f"{new_code}, but no exchange rate converts the two.",
                             f"add economy.fx.pairs['{old_code}/{new_code}'] to the config or scenario, or give "
                             "new_spending.",
@@ -1077,8 +1200,8 @@ class _SpecChecker:
                 )
                 if follows and new_code not in currencies:
                     self.error(
-                        f"events[{i}]",
-                        f"{people[pid].name}'s spending follows inflation, which is {new_code}'s after the move to "
+                        path,
+                        f"{people[pid].name}'s spending follows inflation, which is {new_code}'s after the {how} to "
                         f"{destination}, but the economy has no series for {new_code}.",
                         f"add economy.currencies.{new_code} to the config or scenario (the top-level series are "
                         f"{reporting or 'the reporting currency'}'s), or give the spending a fixed growth_pct.",

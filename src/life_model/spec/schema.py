@@ -309,13 +309,8 @@ EconomyRate = Literal[
 ]
 
 
-class Economy(SpecModel):
-    """Overrides of the packaged economy (config ``economy``); unset fields keep the defaults.
-
-    Same shape as the config block, with ``_pct`` names for the rates.
-    """
-
-    CORE_CLASS = "config.economy"
+class _EconomySeries(SpecModel):
+    """One currency's economic series (the fields :class:`Economy` and :class:`CurrencyEconomy` share)."""
 
     mode: Literal["fixed", "path", "stochastic"] | None = spec_field(
         None,
@@ -342,6 +337,76 @@ class Economy(SpecModel):
         description="Path mode: per-rate, per-year percentages, e.g. {equity_return_pct: {2027: -10}}.",
     )
     stochastic: StochasticEconomy | None = spec_field(None, description="Stochastic-mode distribution overrides.")
+
+
+class CurrencyEconomy(_EconomySeries):
+    """Overrides of another currency's economic series (config ``economy.currencies.<CODE>``, Plan 36-D5): the
+    inflation that grows a budget in that currency and the returns of its home market. Same fields as
+    :class:`Economy`'s series; unset fields keep the config's (or the packaged defaults)."""
+
+    CORE_CLASS = "config.economy.currencies"
+
+
+class FxPair(SpecModel):
+    """One exchange-rate series ``BASE/QUOTE`` (config ``economy.fx.pairs``): units of the quote currency per unit of
+    the base (``USD/CAD: {rate: 1.37}``: one U.S. dollar buys 1.37 Canadian dollars). The inverse pair is derived
+    as 1/rate, so list each pair once."""
+
+    CORE_CLASS = "config.economy.fx.pairs"
+
+    mode: Literal["fixed", "path", "realized", "stochastic"] | None = spec_field(
+        None,
+        description="'fixed' (the core default) every month at rate, 'path' listed years or months, 'realized' the "
+        "packaged FX history, 'stochastic' a monthly random walk from rate.",
+    )
+    rate: Annotated[float, Field(gt=0)] = spec_field(
+        description="Units of the quote currency per unit of the base (the fixed level, or where a path, history or "
+        "walk starts).",
+        unit="rate",
+    )
+    paths: dict[int | str, Annotated[float, Field(gt=0)]] | None = spec_field(
+        None, description="Path mode: the level of listed years (2027) or months ('2027-03')."
+    )
+    volatility_pct: NonNegativePercent | None = spec_field(
+        None, description="Stochastic mode: annual volatility of the log rate.", unit="percent"
+    )
+    equity_correlation: dict[str, Annotated[float, Field(ge=-1, le=1)]] | None = spec_field(
+        None,
+        description="Stochastic mode: the correlation of the rate's shock with each currency's equity shock "
+        "(-1..1, unitless), by currency code.",
+    )
+
+
+class Fx(SpecModel):
+    """Exchange rates between the model's currencies (config ``economy.fx``); unset fields keep the config's."""
+
+    CORE_CLASS = "config.economy.fx"
+
+    cost_pct: Annotated[float, Field(ge=0, lt=100)] | None = spec_field(
+        None, description="The spread a currency conversion costs, percent of the amount converted.", unit="percent"
+    )
+    pairs: dict[str, FxPair] | None = spec_field(
+        None, description="'BASE/QUOTE' -> its series, e.g. {USD/CAD: {rate: 1.37}}."
+    )
+
+
+class Economy(_EconomySeries):
+    """Overrides of the packaged economy (config ``economy``); unset fields keep the defaults.
+
+    Same shape as the config block, with ``_pct`` names for the rates. The top-level series are the reporting
+    currency's; ``currencies`` overrides another currency's series and ``fx`` the exchange rates (Plan 38.6).
+    """
+
+    CORE_CLASS = "config.economy"
+
+    currencies: dict[str, CurrencyEconomy] | None = spec_field(
+        None,
+        description="Another currency's series, by currency code (e.g. {CAD: {inflation_pct: 2}}): what a budget in "
+        "that currency grows with and its home market returns.",
+    )
+    fx: Fx | None = spec_field(None, description="Exchange rates between the model's currencies.")
+
+    _OMIT_WHEN_NONE = ("currencies", "fx")
 
 
 # --- Timing -------------------------------------------------------------------------------------

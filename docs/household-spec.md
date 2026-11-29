@@ -91,7 +91,7 @@ Builds: `LifeModel`.
 
 ## Economy
 
-Overrides of the packaged economy (config ``economy``); unset fields keep the defaults. Same shape as the config block, with ``_pct`` names for the rates.
+Overrides of the packaged economy (config ``economy``); unset fields keep the defaults. Same shape as the config block, with ``_pct`` names for the rates. The top-level series are the reporting currency's; ``currencies`` overrides another currency's series and ``fx`` the exchange rates (Plan 38.6).
 
 Builds: `config.economy`.
 
@@ -106,6 +106,8 @@ Builds: `config.economy`.
 | `home_appreciation_pct` | number (optional) | percent (typically > 1) | — |  | Annual home appreciation. |
 | `paths` | map[`"inflation_pct"` \\| `"wage_growth_pct"` \\| `"equity_return_pct"` \\| `"bond_return_pct"` \\| `"cash_yield_pct"` \\| `"home_appreciation_pct"` → map[integer → number]] (optional) |  | — |  | Path mode: per-rate, per-year percentages, e.g. {equity_return_pct: {2027: -10}}. |
 | `stochastic` | [StochasticEconomy](#stochasticeconomy) (optional) |  | — |  | Stochastic-mode distribution overrides. |
+| `currencies` | map[string → [CurrencyEconomy](#currencyeconomy)] (optional) |  | — |  | Another currency's series, by currency code (e.g. {CAD: {inflation_pct: 2}}): what a budget in that currency grows with and its home market returns. |
+| `fx` | [Fx](#fx) (optional) |  | — |  | Exchange rates between the model's currencies. |
 
 ## StochasticEconomy
 
@@ -130,6 +132,49 @@ Builds: `config.economy.stochastic`.
 | `equity_bond_correlation` | number (optional) |  | — |  | Equity/bond correlation (-1..1, unitless). |
 | `equity_inflation_correlation` | number (optional) |  | — |  | Equity/inflation correlation (-1..1, unitless). |
 | `bond_inflation_correlation` | number (optional) |  | — |  | Bond/inflation correlation (-1..1, unitless). |
+
+## CurrencyEconomy
+
+Overrides of another currency's economic series (config ``economy.currencies.<CODE>``, Plan 36-D5): the inflation that grows a budget in that currency and the returns of its home market. Same fields as :class:`Economy`'s series; unset fields keep the config's (or the packaged defaults).
+
+Builds: `config.economy.currencies`.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `mode` | `"fixed"` \\| `"path"` \\| `"stochastic"` (optional) |  | — |  | 'fixed' constants every year, 'path' per-year overrides, 'stochastic' seeded random draws. |
+| `inflation_pct` | number (optional) | percent (typically > 1) | — |  | Annual inflation. |
+| `wage_growth_pct` | number (optional) | percent (typically > 1) | — |  | Annual wage growth. |
+| `equity_return_pct` | number (optional) | percent (typically > 1) | — |  | Annual equity return. |
+| `bond_return_pct` | number (optional) | percent (typically > 1) | — |  | Annual bond return. |
+| `cash_yield_pct` | number (optional) | percent | — |  | Annual cash yield. |
+| `home_appreciation_pct` | number (optional) | percent (typically > 1) | — |  | Annual home appreciation. |
+| `paths` | map[`"inflation_pct"` \\| `"wage_growth_pct"` \\| `"equity_return_pct"` \\| `"bond_return_pct"` \\| `"cash_yield_pct"` \\| `"home_appreciation_pct"` → map[integer → number]] (optional) |  | — |  | Path mode: per-rate, per-year percentages, e.g. {equity_return_pct: {2027: -10}}. |
+| `stochastic` | [StochasticEconomy](#stochasticeconomy) (optional) |  | — |  | Stochastic-mode distribution overrides. |
+
+## Fx
+
+Exchange rates between the model's currencies (config ``economy.fx``); unset fields keep the config's.
+
+Builds: `config.economy.fx`.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `cost_pct` | number (optional) | percent | — |  | The spread a currency conversion costs, percent of the amount converted. |
+| `pairs` | map[string → [FxPair](#fxpair)] (optional) |  | — |  | 'BASE/QUOTE' -> its series, e.g. {USD/CAD: {rate: 1.37}}. |
+
+## FxPair
+
+One exchange-rate series ``BASE/QUOTE`` (config ``economy.fx.pairs``): units of the quote currency per unit of the base (``USD/CAD: {rate: 1.37}``: one U.S. dollar buys 1.37 Canadian dollars). The inverse pair is derived as 1/rate, so list each pair once.
+
+Builds: `config.economy.fx.pairs`.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `mode` | `"fixed"` \\| `"path"` \\| `"realized"` \\| `"stochastic"` (optional) |  | — |  | 'fixed' (the core default) every month at rate, 'path' listed years or months, 'realized' the packaged FX history, 'stochastic' a monthly random walk from rate. |
+| `rate` | number | rate | **required** |  | Units of the quote currency per unit of the base (the fixed level, or where a path, history or walk starts). |
+| `paths` | map[integer \\| string → number] (optional) |  | — |  | Path mode: the level of listed years (2027) or months ('2027-03'). |
+| `volatility_pct` | number (optional) | percent | — |  | Stochastic mode: annual volatility of the log rate. |
+| `equity_correlation` | map[string → number] (optional) |  | — |  | Stochastic mode: the correlation of the rate's shock with each currency's equity shock (-1..1, unitless), by currency code. |
 
 ## Person
 
