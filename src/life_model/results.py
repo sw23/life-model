@@ -320,7 +320,7 @@ class RunResult:
 
             frame = self._model.datacollector.get_model_vars_dataframe().reset_index(drop=True)
             if writes_neutral_columns(self._model):
-                # The neutral and country columns (Plan 38-D6), only for a model with another country or currency.
+                # The neutral and country columns, only for a model with another country or currency.
                 frame = frame.join(neutral_frame(self._model).set_index("Year"), on="Year")
             self._model_frame = frame
         return self._model_frame
@@ -917,7 +917,7 @@ class RunResult:
                     f"{_settlement_month_name(LEGACY_SYSTEM)} {r.year + 1}"
                 )
         # Every other system's returns, in the order the coordinator settled them: one paragraph each, from the
-        # neutral TaxResult (Plan 38-D6).
+        # neutral TaxResult.
         others = [(key, result) for key, result in self.tax_returns.results.items() if key[1] == year]
         for (code, _, unit_id), result in others:
             lines += _result_paragraph(code, unit_id, result, people, currency)

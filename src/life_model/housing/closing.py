@@ -123,7 +123,7 @@ def cash_funded_down_payment(
 def closing_transfer_tax(owner: "Person", price: float, *, jurisdiction=None) -> float:
     """The transfer tax at closing on a home bought by ``owner`` for ``price``, in whole cents of the owner's payment
     currency: the :meth:`~life_model.property_rules.PropertyRules.transfer_tax` of the home's country (its
-    ``jurisdiction``, by default the owner's residence; Plan 38-D4). 0.0 for a country without one (the U.S.)."""
+    ``jurisdiction``, by default the owner's residence). 0.0 for a country without one (the U.S.)."""
     from ..countries import get_country
     from ..model import round_money
     from ..situs import resolve_situs

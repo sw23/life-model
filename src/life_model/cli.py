@@ -105,7 +105,7 @@ def _run_arguments(parser: argparse.ArgumentParser, *, real_terms: bool = True) 
             "--real-dollars",
             dest="real_terms",
             action="store_true",
-            help="report money in start-year terms (--real-dollars is the older name)",
+            help="report money in start-year terms (--real-dollars is an alias)",
         )
 
 
@@ -156,7 +156,7 @@ def check_output_path(path: str | Path) -> Path:
 
 def _money(summary: dict[str, Any]):
     """``format_money`` in the summary's currency (``summary["currency"]``: set only when the run reports in another
-    currency than the default, so a U.S. summary formats exactly as before)."""
+    currency than the default; unset, the default currency's format)."""
     currency = summary.get("currency")
 
     def money(value: float, *, signed: bool = False) -> str:

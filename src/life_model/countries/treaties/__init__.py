@@ -3,14 +3,14 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""Tax treaties between two countries, looked up by the pair (Plan 37-D3).
+"""Tax treaties between two countries, looked up by the pair.
 
 A :class:`Treaty` is data only: the tax systems and the coordinator read it, and there is no
 treaty-specific code. With no treaty there is no tie-breaker: a resident of both countries is taxed as a
 resident by both, and each credits source-country tax under its own rules.
 
-Plan 37 reads :attr:`Treaty.ordering`, and the public pensions (Plan 38.3) :attr:`Treaty.totalization`.
-The other fields are typed placeholders that Plan 40A (40A-D1) fills in. The registry starts empty; tests
+The tax coordinator reads :attr:`Treaty.ordering`, and the public pensions :attr:`Treaty.totalization`.
+The other fields are typed but nothing reads them. The registry starts empty; tests
 register stub treaties with ``test_only=True`` and remove them with :func:`unregister_treaty`.
 """
 
@@ -30,22 +30,22 @@ class Treaty:
 
     #: The two country codes.
     pair: frozenset[str]
-    #: The order the coordinator runs the two systems in, overriding its default (Plan 37-D3); None keeps
+    #: The order the coordinator runs the two systems in, overriding its default; None keeps
     #: the default.
     ordering: tuple[str, ...] | None = None
-    #: Plan 40A: the residence tie-breaker tests, in the order they apply; None means no tie-breaker.
+    #: The residence tie-breaker tests, in the order they apply; None means no tie-breaker.
     tie_breaker: tuple[str, ...] | None = None
-    #: Plan 40A: income category -> its article (who may tax it, the source cap, the residence inclusion).
+    #: Income category -> its article (who may tax it, the source cap, the residence inclusion).
     articles: Mapping[str, Any] | None = None
-    #: Plan 40A: country code -> the foreign account classes it treats as deferred.
+    #: Country code -> the foreign account classes it treats as deferred.
     deferral_recognition: Mapping[str, tuple[str, ...]] | None = None
-    #: Plan 40A: the re-sourcing rule for a citizenship system after a residence system.
+    #: The re-sourcing rule for a citizenship system after a residence system.
     resourcing: Any | None = None
     #: The totalization agreement linking the two countries' public pensions, a
-    #: :class:`~life_model.public_pension.Totalization` (Plan 38.3 reads it, Plan 40A fills it in): a program short
+    #: :class:`~life_model.public_pension.Totalization` (no packaged treaty carries one): a program short
     #: of its own minimum counts a linked program's periods for eligibility.
     totalization: Any | None = None
-    #: Plan 40A: the estate-tax article.
+    #: The estate-tax article.
     estate: Any | None = None
 
     def __post_init__(self) -> None:

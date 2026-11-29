@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The one money formatter (Plan 36.2): ``format_money`` and the U.S. strings it renders.
+"""The one money formatter: ``format_money`` and the U.S. strings it renders.
 
 The goldens in ``goldens/money_strings/`` were captured before the formatters were merged into
 :func:`~life_model.currency.format_money`: each example's CLI ``run`` text, its ``explain()`` for a

@@ -293,7 +293,7 @@ class TaxReturn:
 
     def neutral_result(self) -> "TaxResult":
         """The return as a neutral :class:`~life_model.tax_system.TaxResult` in dollars (``detail`` is this record):
-        the totals ``explain()`` and the model frame's neutral columns read (Plan 38-D6).
+        the totals ``explain()`` and the model frame's neutral columns read.
 
         ``income_tax_national`` is the federal income tax before credits and the additional taxes, ``other_taxes``
         the net investment income tax and the additional taxes, ``payroll_employee`` Social Security, Medicare and
@@ -487,7 +487,7 @@ LEGACY_SYSTEM = "US"
 
 
 class TaxReturns(dict):
-    """Every settled return, by system (Plan 38-D6).
+    """Every settled return, by system.
 
     As a dict it is ``{(year, unit_id): TaxReturn}``: the U.S. returns, under their old keys (iteration, ``len`` and
     ``returns[(year, unit_id)]`` mean the U.S. system). ``returns[year]`` works when that year has a single U.S.

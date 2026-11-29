@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
 class TaxTreatment(Enum):
     """How a tax-advantaged account's contributions and withdrawals are taxed: the U.S. classes' convenience, each
-    value one of the U.S. treatments (``countries.us.treatment.BY_TAX_TREATMENT``; Plan 38-D1)."""
+    value one of the U.S. treatments (``countries.us.treatment.BY_TAX_TREATMENT``)."""
 
     PRETAX = "pretax"  # Traditional 401k/IRA: deduct on contribute, ordinary income on withdraw.
     ROTH = "roth"  # Roth 401k/IRA: no deduction; qualified withdrawals tax/penalty-free.
@@ -66,7 +66,7 @@ class FinancialAccount(LifeModelAgent, ABC):
     ):
         super().__init__(person.model)
         self.person = person
-        #: The account's situs and currency, from the owner's residence unless given (fixed; Plan 36-D4).
+        #: The account's situs and currency, from the owner's residence unless given (fixed).
         assign_situs(self, person, jurisdiction=jurisdiction, currency=currency)
         self._balance = float(balance)
         self.beneficiary = beneficiary

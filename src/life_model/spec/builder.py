@@ -226,7 +226,7 @@ _ECONOMY_FIELDS = {
 
 def economy_overrides(economy: s.Economy | None) -> dict[str, Any]:
     """Translate a spec ``economy`` block into config ``economy`` overrides (``_pct`` names dropped): the reporting
-    currency's series, each ``currencies.<CODE>`` block's and the ``fx`` rates (Plan 38.6)."""
+    currency's series, each ``currencies.<CODE>`` block's and the ``fx`` rates."""
     if economy is None:
         return {}
     out = _series_overrides(economy)
@@ -428,8 +428,8 @@ def _citizenships(entries: "list[str | s.Citizenship] | None") -> "list[Citizens
 
 
 def _situs(item: Any) -> dict[str, Any]:
-    """The ``jurisdiction=`` / ``currency=`` keywords for an item's optional ``country`` / ``currency`` (Plan 36.6):
-    only those set, so an item without them constructs exactly as before."""
+    """The ``jurisdiction=`` / ``currency=`` keywords for an item's optional ``country`` / ``currency``:
+    only those set, so an item without them constructs with the constructor's defaults."""
     out: dict[str, Any] = {}
     if getattr(item, "country", None) is not None:
         out["jurisdiction"] = item.country

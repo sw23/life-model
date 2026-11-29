@@ -11,7 +11,7 @@ names its own region field (``state`` for the U.S.), declared by its pack in
 (:func:`life_model.countries.parse_jurisdiction`). A ``Jurisdiction`` stores the pack's codes as
 given and does not consult the registry.
 
-A :class:`Citizenship` is one entry of a person's dated citizenship set (Plan 36-D3): a country, the
+A :class:`Citizenship` is one entry of a person's dated citizenship set: a country, the
 month it starts (None: held from before the run) and its kind, ``"citizen"`` or
 ``"permanent_resident"`` (a U.S. green card, which makes its holder a U.S. tax resident).
 """

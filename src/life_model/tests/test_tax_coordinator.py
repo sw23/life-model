@@ -3,12 +3,12 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The payment unit, the U.S. filing units and the tax coordinator (Plan 37.3).
+"""The payment unit, the U.S. filing units and the tax coordinator.
 
 The golden-wide test runs every household golden and the four examples once, with spies:
 
 * each month, the family's payment units and the U.S. filing units of all its members are the same sets of
-  people (Plan 37-D2);
+  people;
 * at each settlement's ``build_tax_return`` (the moment the ledgers hold exactly what the year was computed
   from, as in ``test_us_tax_system``), the coordinator's one U.S. filing unit is the return being settled, its
   ``tax_with()`` is the settled ``TaxesDue.total``, and computing through the coordinator gives an equal
@@ -67,7 +67,7 @@ class TestPaymentUnitIsTaxUnit(unittest.TestCase):
         full_year = [Segment(RESIDENT, 1, 12)]
         cases = {
             "citizen in the U.S.": (_person(model), full_year),
-            # Plan 40B tags a citizen's months abroad CITIZEN_ABROAD; until then the return taxes them as before.
+            # The U.S. does not tag a citizen's months abroad CITIZEN_ABROAD: the return taxes them as a resident.
             "citizen abroad": (_person(model, jurisdiction=ZZ_N, citizenships=["US"]), full_year),
             "permanent resident abroad": (
                 _person(model, jurisdiction=ZZ_N, citizenships=["ZZ", Citizenship("US", kind="permanent_resident")]),
@@ -178,8 +178,8 @@ class TestGoldens(unittest.TestCase):
 class TestComputeCount(unittest.TestCase):
     """The coordinator computes the U.S. return no more often than ``TaxUnit`` did."""
 
-    #: U.S. tax computations per year in the retiree couple example before Plan 37.3 (counted on ``b10cbd7``:
-    #: calls to ``TaxUnit.get_income_taxes_due``, all of them in December).
+    #: U.S. tax computations per year in the retiree couple example as ``TaxUnit`` made them (counted on
+    #: ``b10cbd7``: calls to ``TaxUnit.get_income_taxes_due``, all of them in December).
     BEFORE = {year: 7 for year in range(2026, 2044)} | {2044: 12}
 
     def test_retiree_couple(self):
@@ -278,13 +278,13 @@ class TestOrdering(unittest.TestCase):
 
     def test_a_non_calendar_tax_year_is_refused(self):
         self.register("ZZ", "ZZD", [Segment(RESIDENT)], calendar=TaxCalendar(tax_year_end_month=3, settlement_month=6))
-        with self.assertRaisesRegex(NotImplementedError, "37-D4"):
+        with self.assertRaisesRegex(NotImplementedError, "only calendar-year tax systems are supported"):
             self.order()
 
     def test_a_system_without_settlement_is_explicit(self):
         system = self.register("ZZ", "ZZD", [Segment(RESIDENT)])
         unit = FilingUnit("ZZ", 2030, (self.alex,), "individual")
-        with self.assertRaisesRegex(NotImplementedError, "37.4 and 37.6"):
+        with self.assertRaisesRegex(NotImplementedError, r"does not implement settle\(\)"):
             system.settle(unit, 2030, TaxInputs(), paid_as_you_go=False)
         self.assertEqual(system.preview(unit, 2030, TaxInputs()), 0.0)
         self.assertEqual(system.expected_unpaid(unit, 2030), 0.0)

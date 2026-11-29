@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""Currency on the ledger, the balance sheet and the conservation checks (Plan 36.6, 36-D5 and D6)."""
+"""Currency on the ledger, the balance sheet and the conservation checks."""
 
 import ast
 import json

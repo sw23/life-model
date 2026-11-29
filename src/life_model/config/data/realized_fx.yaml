@@ -15,5 +15,5 @@
 #   annual_average:     # the published annual average (used for a year without monthly rates)
 #     2025: 1.3978
 #
-# No history is packaged yet: Plan 39 adds the Bank of Canada USD/CAD series.
+# No history is packaged.
 {}

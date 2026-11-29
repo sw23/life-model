@@ -142,7 +142,7 @@ SLOTS: tuple[PolicySlot, ...] = (
 SLOT_NAMES: tuple[str, ...] = tuple(slot.name for slot in SLOTS)
 SLOT_BY_NAME: dict[str, PolicySlot] = {slot.name: slot for slot in SLOTS}
 #: Other names a caller may give a slot (:func:`slot_name`): ``claim_public_pension`` is the neutral name of the
-#: Social Security claim slot (Plan 38.3; ``Person.claim_public_pension``).
+#: Social Security claim slot (``Person.claim_public_pension``).
 SLOT_ALIASES: dict[str, str] = {"claim_public_pension": "claim_social_security"}
 #: The MultiDiscrete ``nvec``.
 NVEC: tuple[int, ...] = tuple(slot.size for slot in SLOTS)
@@ -151,8 +151,8 @@ NVEC: tuple[int, ...] = tuple(slot.size for slot in SLOTS)
 SPENDING_CHANGES: dict[str, float] = {"cut_10": -0.10, "cut_5": -0.05, "hold": 0.0, "raise_5": 0.05, "raise_10": 0.10}
 
 #: ``withdrawal_order`` value -> the household waterfall (every step of ``DEFAULT_WITHDRAWAL_ORDER``). The orders are
-#: spelled with the sources' older names, which the engine accepts as aliases of the treatment classes (Plan 38-D2:
-#: bank = cash, brokerage = taxable, roth_basis = tax_free_basis, pretax = tax_deferred, roth_earnings =
+#: spelled with the sources' legacy names, which the engine accepts as aliases of the treatment classes
+#: (bank = cash, brokerage = taxable, roth_basis = tax_free_basis, pretax = tax_deferred, roth_earnings =
 #: tax_free_earnings); :data:`WITHDRAWAL_ORDER_CLASSES` is each one in classes.
 WITHDRAWAL_ORDERS: dict[str, tuple[str, ...]] = {
     # bank, bonds, taxable, Roth basis (penalty-free young), pre-tax, Roth earnings, reserves.

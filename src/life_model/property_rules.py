@@ -3,9 +3,9 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The property-rules hook (Plan 38-D4): the rules of the country a home is in.
+"""The property-rules hook: the rules of the country a home is in.
 
-Property rules belong to the property's country (Plan 35 D3). A country pack supplies :class:`PropertyRules` as
+Property rules belong to the property's country. A country pack supplies :class:`PropertyRules` as
 ``Country.property_rules``; a home reads its country's (``Home.property_rules``, fixed at construction like its
 situs). They cover:
 
@@ -45,7 +45,7 @@ class HousingItems:
 
 @runtime_checkable
 class PropertyRules(Protocol):
-    """A country's property rules (Plan 38-D4). Packs implement them with plain classes (Plan 35 D17)."""
+    """A country's property rules. Packs implement them with plain classes."""
 
     #: The country code and the currency its charges are in.
     country: str

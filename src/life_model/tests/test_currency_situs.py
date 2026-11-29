@@ -4,7 +4,7 @@
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
 """Jurisdiction and currency on money holders, the spec's ``country`` / ``currency`` and income-entry
-currencies (Plan 36.6, 36-D4 and D7)."""
+currencies."""
 
 import unittest
 
@@ -63,7 +63,7 @@ class TestAgentSitus(unittest.TestCase):
         self.assertEqual(list(self.model.currencies), ["USD", "ZZD"])
         abroad = BankAccount(self.person, company="C", jurisdiction="ZZ")
         self.assertEqual((abroad.jurisdiction, abroad.currency), (Jurisdiction("ZZ"), "ZZD"))
-        self.assertIn("ZZ", self.person.profiles)  # naming a country connects it (Plan 35 D19)
+        self.assertIn("ZZ", self.person.profiles)  # naming a country connects it
         here = BankAccount(self.person, company="D", jurisdiction="US")
         self.assertEqual(here.jurisdiction, US_CA)  # the owner's own country keeps their region
         with self.assertRaises(UnknownCurrencyError):
@@ -129,7 +129,7 @@ class TestSpecSitus(unittest.TestCase):
                 {"kind": "brokerage", "balance": 500, "country": "ZZ"},
             ]
         )
-        # The ZZ brokerage follows the economy in its home market, ZZD's, which needs series (Plan 38.6).
+        # The ZZ brokerage follows the economy in its home market, ZZD's, which needs series.
         data["economy"] = {"currencies": {"ZZD": {}}}
         model = build_model(s.HouseholdSpec.model_validate(data))
         person = model.household.people["alex"]

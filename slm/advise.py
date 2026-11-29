@@ -122,7 +122,7 @@ def baseline_context_message(text: str) -> dict[str, str]:
     profile = household_profile_from_text(text)
     seed = zlib.crc32(text.encode()) & 0x7FFFFFFF
     spec = profile.to_household_spec()
-    require_tool("slm", spec)  # the adviser supports U.S. households only (Plan 38-D7)
+    require_tool("slm", spec)  # the adviser supports U.S. households only
     result = api.run(spec, seed=seed, checks="off")
     summary = api.summarize(result, yearly=False)
     totals = ", ".join(f"{name.lower()} ${value:,.0f}" for name, value in summary.get("totals", {}).items())

@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""Country spec fragments: the parts of the household spec a country pack contributes (Plan 36-D1a).
+"""Country spec fragments: the parts of the household spec a country pack contributes.
 
 A pack describes its part of the spec as a :class:`SpecFragment`:
 
@@ -14,7 +14,7 @@ A pack describes its part of the spec as a :class:`SpecFragment`:
 * ``person_block``: its person-level block model, the field ``people[].<block_field>``;
 * ``accounts``: its account kinds (models discriminated on ``kind``);
 * ``account_kinds``: the codes of its registered account kinds (``Country.account_kinds``) written with the
-  generic ``{kind: <code>, country: <cc>}`` entry (``schema.RegisteredAccount``, Plan 38-D1);
+  generic ``{kind: <code>, country: <cc>}`` entry (``schema.RegisteredAccount``);
 * ``events``: its events (models discriminated on ``action``, subclasses of ``EventBase``);
 * ``elections``: its elections (models discriminated on ``election``);
 * ``legacy_fields``: the spec paths of its fields that live outside its block, at the top level
@@ -24,7 +24,7 @@ A pack describes its part of the spec as a :class:`SpecFragment`:
 unions and the person blocks from :func:`fragments`, in registration order of the known countries,
 so the schema is deterministic. A built-in pack supplies its fragment through
 ``Country.spec_fragment`` (a zero-argument callable), which the schema loads at import; the U.S.
-fragment registers today's spec. A test registers a stub country's fragment with
+fragment registers the U.S. fields, account kinds and events. A test registers a stub country's fragment with
 ``register_fragment(fragment, test_only=True)``, which reassembles the schema, and removes it with
 :func:`unregister_fragment`. Production registration closes at the first :func:`life_model.spec.load`.
 """

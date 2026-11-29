@@ -885,7 +885,7 @@ INVARIANTS: dict[str, Invariant] = {
 }
 
 
-#: Old invariant names ``only=`` still accepts, and the invariant each one runs now.
+#: Legacy invariant names ``only=`` accepts, and the invariant each one runs.
 INVARIANT_ALIASES: dict[str, str] = {"fica_wage_base": "payroll_maximums"}
 
 
@@ -941,7 +941,7 @@ def _context(model: "LifeModel", year: int) -> YearContext:
 
 def check_year(model: "LifeModel", year: int, *, only: "list[str] | None" = None) -> list[Violation]:
     """Every invariant's violations for one simulated ``year`` (needs its balance sheets); ``only`` names the
-    invariants to run (an old name in :data:`INVARIANT_ALIASES` runs its successor)."""
+    invariants to run (a legacy name in :data:`INVARIANT_ALIASES` runs the invariant it maps to)."""
     if year not in model.balance_sheets:
         raise ValueError(f"No balance sheets were recorded for {year} (run with collect_data=True or checks on)")
     ctx = _context(model, year)

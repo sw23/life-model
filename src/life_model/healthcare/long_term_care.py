@@ -39,7 +39,7 @@ Documented simplifications:
   recovery. Income for the patient's share is last month's Social Security, pension, annuity and
   interest income.
 * The means-tested program is the health system's of the country the person lives in
-  (:meth:`~life_model.health_system.HealthSystem.long_term_care_program`, Plan 38-D4): U.S. Medicaid, which wraps
+  (:meth:`~life_model.health_system.HealthSystem.long_term_care_program`): U.S. Medicaid, which wraps
   the asset test and patient pay below. A country without one pays nothing.
 """
 
@@ -240,7 +240,7 @@ class LongTermCare(LifeModelAgent):
     # --- Medicaid ---
 
     def means_tested_program(self):
-        """The means-tested program of the person's active health system (U.S. Medicaid), or None (Plan 38-D4)."""
+        """The means-tested program of the person's active health system (U.S. Medicaid), or None."""
         return active_health_system(self.person).long_term_care_program(self.person)
 
     def _countable_assets(self, person: Person) -> float:

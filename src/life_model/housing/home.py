@@ -227,11 +227,11 @@ class Home(LifeModelAgent):
 
     def section_121_exclusion(self) -> float:
         """The gain a sale now excludes: the ``sale_exclusion`` of the owner's residence tax system's
-        :meth:`~life_model.tax_system.TaxSystem.housing_items` (Plan 38-D4). For the U.S. it is the §121 exclusion:
+        :meth:`~life_model.tax_system.TaxSystem.housing_items`. For the U.S. it is the §121 exclusion:
         the filing status's maximum, or 0 when the home was bought less than two years ago (the ownership test, IRC
         §121(a); the use test is assumed met, and the reduced exclusion of §121(c) is not modeled); a home owned
         before the run with no purchase year passes. A country without a tax system excludes nothing. (One gain is
-        booked for every system until gains are figured per system, Plan 35 D8.)"""
+        booked for every system: gains are not figured per system.)"""
         system = get_country(self.person.residence.country).tax_system
         if system is None:
             return 0.0
@@ -252,7 +252,7 @@ class Home(LifeModelAgent):
         if self._cash_only:
             closing_costs = round_money(closing_costs)
         cash_needed = self.down_payment + closing_costs
-        # A transfer tax at closing is the home's country's (Plan 38-D4; the U.S. has none).
+        # A transfer tax at closing is the home's country's (the U.S. has none).
         transfer = None if self.property_rules is None else self.property_rules.transfer_tax(self, self.purchase_price)
         if transfer is not None and transfer.amount > 0:
             cash_needed += self._transfer_tax_amount(transfer)
@@ -1104,7 +1104,7 @@ class Mortgage(Loan):
         """Bind this mortgage to its owner and register it as a model agent."""
         self.person = person
         LifeModelAgent.__init__(self, person.model)
-        # A mortgage sits where its home does, in its currency (Plan 36-D4).
+        # A mortgage sits where its home does, in its currency.
         home = getattr(self, "home", None)
         if home is not None:
             self.jurisdiction, self.currency = home.jurisdiction, home.currency
@@ -1141,7 +1141,7 @@ def qualified_residence_interest(person: Person, home: "Home | None" = None) -> 
     Interest on home-equity debt not used for the home is not deductible.
 
     With ``home``, the part of it on that home's mortgage and lines (the limit is still figured over every debt).
-    This is the U.S. rule behind ``USTaxSystem.housing_items`` (Plan 38-D4).
+    This is the U.S. rule behind ``USTaxSystem.housing_items``.
     """
     from ..debt.bridge import DatedBridgeLine
 

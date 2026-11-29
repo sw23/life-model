@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""Test pack: the stub country **ZY** (currency ZYD) and its tax system (Plan 37.6; Plan 38.7 extends it).
+"""Test pack: the stub country **ZY** (currency ZYD) and its tax system.
 
 The tax, per person (individual returns), on the income booked in the months the person lives in ZY (worldwide
 income), converted into ZYD at each entry's own month's rate: the brackets :data:`ZY_BRACKETS`, 10% up to 10,000
@@ -23,13 +23,13 @@ The tax year is the calendar year and settles in May (:data:`ZY_CALENDAR`): by d
 accrued in December to ``TaxDue:<id>:ZY`` (in ZYD) and paid in May of the next year. ZY takes nothing from pay and
 has no instalments.
 
-**The ZY pension** (Plan 38.3), :data:`ZY_PENSION` (``"zy_pension"``), is a residence pension like OAS: from age
+**The ZY pension**, :data:`ZY_PENSION` (``"zy_pension"``), is a residence pension like OAS: from age
 65, with :attr:`ZYResidencePension.minimum_years` (10) of residence after age 18, it pays 1/40 of
 :data:`ZY_PENSION_FULL_ANNUAL` (12,000 ZYD a year) for each whole year of ZY residence after 18 counted through the
 claim month (at most 40), monthly, in ZYD. The record is a :class:`~life_model.public_pension.ResidenceRecord` from
 the residence timeline (``prior_years`` holds residence before the run).
 
-**Country hooks** (Plan 38.4): ZY has no public health model and no mortality table (the validator warns
+**Country hooks.** ZY has no public health model and no mortality table (the validator warns
 ``no_public_health_model`` and ``no_mortality_table``). Its property rules (:class:`ZYPropertyRules`) levy a
 :data:`ZY_TRANSFER_TAX_PCT` (2%) transfer tax on a purchase, paid at closing, and a :data:`ZY_PROBATE_PCT` (1.5%)
 probate fee on the part of an estate in ZY. ZY's death rules step every brokerage account's basis up to its value
@@ -223,7 +223,7 @@ class ZYTaxSystem(TaxSystemDefaults):
     def instalments(self, unit, year, month):
         return []
 
-    # -- moves (Plan 38.5; the departure and arrival rules are Plan 40A's, so these only record the call) ---------
+    # -- moves (departure and arrival rules are not modeled, so these only record the call) ------------------------
 
     def on_emigrate(self, person, month):
         self._record_move("emigrate", person, month)

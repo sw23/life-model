@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""Neutral outputs (Plan 38-D6): the model frame's neutral columns, the country column registry, the per-system
+"""Neutral outputs: the model frame's neutral columns, the country column registry, the per-system
 ``tax_returns`` keys, ``explain()``'s per-system paragraphs and settlement months, and money sums converted into
 the reporting currency.
 

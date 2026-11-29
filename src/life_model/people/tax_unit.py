@@ -3,9 +3,9 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""``TaxUnit``, the payment unit's old name (Plan 37-D2).
+"""``TaxUnit``, an alias of the payment unit kept for compatibility.
 
-The tax unit was split in Plan 37.3: paying lives in :mod:`life_model.people.payment_unit`
+Paying and filing are separate: paying lives in :mod:`life_model.people.payment_unit`
 (:class:`~life_model.people.payment_unit.PaymentUnit`: the waterfall, bills, floors and the cash side of
 settlement) and filing in :mod:`life_model.countries.us.filing_unit`
 (:class:`~life_model.countries.us.filing_unit.USFilingUnit`: the U.S. return). ``TaxUnit`` is
@@ -31,7 +31,7 @@ from .payment_unit import (
     validate_withdrawal_order,
 )
 
-#: The payment unit under its old name (the same class).
+#: The payment unit under its legacy name (the same class).
 TaxUnit = PaymentUnit
 
 __all__ = [

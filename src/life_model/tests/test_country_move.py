@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""A move between countries (Plan 38.5, 38-D5): the hooks in order, each with its typed event.
+"""A move between countries: the hooks in order, each with its typed event.
 
 **The household.** Ann and Bo, both 40, are married and live in ZZ (ZZD) until they move to ZY (ZYD) in July 2027.
 Rates (fixed path, no spread): 2 ZYD per ZZD, except 2.5 in March 2027. ZZD spending grows with the reporting

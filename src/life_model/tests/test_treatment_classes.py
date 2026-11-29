@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The treatment-class waterfall (Plan 38-D2): class names and aliases, the classification rule, the 59.5 rule in
+"""The treatment-class waterfall: class names and aliases, the classification rule, the 59.5 rule in
 the U.S. treatment."""
 
 import unittest
@@ -194,7 +194,7 @@ class TestClassificationRule(unittest.TestCase):
         roth = us_treatment.ROTH_IRA_TREATMENT
         deferred = _treatment(("tax_deferred",))
         self.assertEqual(kind_treatments(US_ROTH_IRA, person, 2026, systems=[_Viewer(None), _Viewer(roth)]), [roth])
-        both = [_Viewer(roth), _Viewer(NotImplementedError("Plan 40")), _Viewer(deferred)]
+        both = [_Viewer(roth), _Viewer(NotImplementedError("not modeled")), _Viewer(deferred)]
         self.assertEqual(kind_classes(US_ROTH_IRA, person, 2026, systems=both), ("tax_deferred",))
         # No taxing system has a view: the kind's own country's treatment decides.
         self.assertEqual(kind_treatments(US_ROTH_IRA, person, 2026, systems=[_Viewer(None)]), [roth])

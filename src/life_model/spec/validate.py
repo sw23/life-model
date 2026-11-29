@@ -755,7 +755,7 @@ class _SpecChecker:
             if isinstance(event, s.MoveEvent) and event.country in (None, US):
                 check(event.state, f"events[{i}].state")
 
-    # --- residence and citizenship (Plan 36-D1/D2/D3) ---
+    # --- residence and citizenship ---
 
     def check_place(self, country: str | None, regions: dict[str, str], path: str) -> str | None:
         """Check one residence (a country and its region field); returns its country, or None when invalid.
@@ -789,7 +789,7 @@ class _SpecChecker:
             self.error(
                 f"{path}.country",
                 str(exc),
-                "only United States residences can be simulated until that country's tax system exists.",
+                "only United States residences can be simulated.",
                 "unsupported_country",
             )
             return None
@@ -811,7 +811,7 @@ class _SpecChecker:
 
     def check_situs(self) -> None:
         """An item's ``country`` must be a simulated country, its ``currency`` a known one, and a kind not marked
-        ``foreign_currency_ok`` must use its country's currency (Plan 36.6). An item without ``country`` is checked
+        ``foreign_currency_ok`` must use its country's currency. An item without ``country`` is checked
         against its owner's first residence country (one added later by an event follows the residence then)."""
         for path, item, owner_country in self._situs_items():
             country = owner_country
@@ -846,7 +846,7 @@ class _SpecChecker:
 
     def check_registered_accounts(self) -> None:
         """A registered account's ``kind`` must be one of its ``country``'s kinds, and its ``currency`` one the kind may
-        hold (Plan 38-D1). An unknown country is :meth:`check_situs`' ``unknown_country``."""
+        hold. An unknown country is :meth:`check_situs`' ``unknown_country``."""
         from ..account.rules import UnknownAccountKindError, kind_for
 
         for path, item, _owner in self._situs_items():
@@ -911,7 +911,7 @@ class _SpecChecker:
     def check_economy_blocks(self) -> None:
         """``economy.currencies`` keys are known currencies other than the reporting one (whose series are the
         top-level ones), and ``economy.fx.pairs`` keys are ``BASE/QUOTE`` pairs of two known currencies, each
-        listed once (Plan 38.6)."""
+        listed once."""
         economy = self.spec.economy
         if economy is None:
             return
@@ -971,7 +971,7 @@ class _SpecChecker:
                 )
 
     def check_markets(self) -> None:
-        """An asset class that names a market (``equity:US``, Plan 36-D7) needs a registered country; when the
+        """An asset class that names a market (``equity:US``) needs a registered country; when the
         account follows the economy, that country's currency needs economy series and, when it is not the
         account's currency, an exchange rate to it."""
         coverage = None
@@ -1084,7 +1084,7 @@ class _SpecChecker:
         self.check_moves()
 
     def check_moves(self) -> None:
-        """A move between countries (Plan 38-D5): warn ``spending_converted_on_move`` for each budget converted into
+        """A move between countries: warn ``spending_converted_on_move`` for each budget converted into
         the new currency, error when nothing converts it (``missing_fx_pair``) or grows it after the move
         (``missing_spending_series``), and error on ``new_spending`` given to a move that does not change the country
         (``new_spending_without_country_change``). A move into an unregistered country is ``check_place``'s
@@ -1108,7 +1108,7 @@ class _SpecChecker:
         by_id = {e.id: e for e in self.spec.events if e.id is not None}
         people = {p.id: p for p in self.spec.people}
         # Each person's country, as moves and dated residency entries change it (an entry that changes the country
-        # runs the move's steps for that person: Plan 38.6); and the spouse a move takes along (marriages from the
+        # runs the move's steps for that person); and the spouse a move takes along (marriages from the
         # start, or marry events before it).
         country = {p.id: p.country or US for p in self.spec.people}
         spouses: dict[str, str] = {}
@@ -1233,7 +1233,7 @@ class _SpecChecker:
         return found
 
     def check_country_hooks(self) -> None:
-        """Warn once per country about a hook it does not define (Plan 38-D4): a residence country with no public
+        """Warn once per country about a hook it does not define: a residence country with no public
         health model (``no_public_health_model``) or, where someone has stochastic mortality, no mortality table
         (``no_mortality_table``), and a home's country with no property rules (``no_property_rules``)."""
         for country, (path, stochastic) in self._residence_countries().items():
@@ -1355,7 +1355,7 @@ class _SpecChecker:
                         path,
                         f"{names} are married but live in different countries from {index // 12}-{index % 12 + 1:02d} "
                         f"({ca} and {cb}). Spouses in different countries are a known limitation of the model, not a "
-                        "mistake in the spec: a household's payment and filing units cannot span countries yet.",
+                        "mistake in the spec: a household's payment and filing units cannot span countries.",
                         "keep married spouses in the same country in every month (a move event moves both "
                         "spouses), or model the spouses as separate households.",
                         "spouses_in_different_countries",
@@ -2283,7 +2283,7 @@ class _SpecChecker:
 
     def check_public_pension_claim(self, event, path: str) -> None:
         """A ``claim_public_pension`` of a program other than Social Security: the program must be registered, and
-        no spec field gives a person a claim on another program yet."""
+        no spec field gives a person a claim on another program."""
         from ..public_pension import UnknownPublicPensionError, get_public_pension
 
         try:

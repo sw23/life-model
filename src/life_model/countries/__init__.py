@@ -63,10 +63,9 @@ class RegionFieldError(ValueError):
 
 
 class UnsupportedCountryError(ValueError):
-    """A residence in a registered country the engine cannot simulate yet.
+    """A residence in a registered country the engine cannot simulate.
 
-    Until Plan 37 (the tax-system protocol) a person can live only in the U.S. or in a stub country
-    that a test registered with ``test_only=True``.
+    A person can live only in the U.S. or in a stub country that a test registered with ``test_only=True``.
     """
 
 
@@ -74,8 +73,7 @@ class UnsupportedCountryError(ValueError):
 class Country:
     """A country pack's registry entry.
 
-    The fields after ``region_aliases`` are protocol slots that later plans fill (Plans 36.3, 37 and
-    38); they are None until then.
+    The fields after ``region_aliases`` are the pack's protocol slots; None where the pack has none.
     """
 
     #: ISO 3166-1 alpha-2 code (``"US"``).
@@ -91,33 +89,33 @@ class Country:
     regions: frozenset[str] = frozenset()
     #: Extra spellings accepted for a region, mapped to its code.
     region_aliases: Mapping[str, str] = field(default_factory=dict)
-    #: The country's config model, a ``CountryConfigModel`` subclass (Plan 36.3; ``USConfigModel`` for the U.S.).
+    #: The country's config model, a ``CountryConfigModel`` subclass (``USConfigModel`` for the U.S.).
     config_model: Any | None = None
-    #: The country's :class:`~life_model.tax_system.TaxSystem` (Plan 37), whose ``country`` is this code.
+    #: The country's :class:`~life_model.tax_system.TaxSystem`, whose ``country`` is this code.
     tax_system: TaxSystem | None = None
-    #: The country's account kinds (``life_model.account.rules.AccountKind``, Plan 38-D1): a tuple, or a zero-argument
+    #: The country's account kinds (``life_model.account.rules.AccountKind``): a tuple, or a zero-argument
     #: callable returning one (so the pack can import its rules lazily). Read through ``account.rules.account_kinds``.
     account_kinds: Any | None = None
     #: The country's public pension programs, :class:`~life_model.public_pension.PublicPension` objects whose
-    #: ``country`` is this code and whose ``program`` names are unique across countries (Plan 38-D3).
+    #: ``country`` is this code and whose ``program`` names are unique across countries.
     public_pensions: tuple[PublicPension, ...] | None = None
-    #: The country's :class:`~life_model.health_system.HealthSystem` (Plan 38-D4), for its residents; None: no public
+    #: The country's :class:`~life_model.health_system.HealthSystem`, for its residents; None: no public
     #: health model (``NoHealthSystem``, the validator's ``no_public_health_model``).
     health_system: Any | None = None
-    #: The country's :class:`~life_model.property_rules.PropertyRules` (Plan 38-D4), for homes in it; None: none.
+    #: The country's :class:`~life_model.property_rules.PropertyRules`, for homes in it; None: none.
     property_rules: Any | None = None
-    #: The country's :class:`~life_model.mortality_table.MortalityTable` (Plan 38-D4), read for the months a person
+    #: The country's :class:`~life_model.mortality_table.MortalityTable`, read for the months a person
     #: lives there; None: no mortality model.
     mortality_table: Any | None = None
-    #: The country's realized-economy series (Plan 36.7).
+    #: The country's realized-economy series.
     realized_economy: Any | None = None
-    #: A zero-argument callable returning the pack's ``life_model.spec.fragments.SpecFragment`` (Plan 36.4);
+    #: A zero-argument callable returning the pack's ``life_model.spec.fragments.SpecFragment``;
     #: the spec schema calls it at import, so it imports the schema lazily.
     spec_fragment: Any | None = None
-    #: ``(person, code) -> CountryProfile``: builds a person's part for this country (Plan 35 D19; the U.S.
-    #: ``USProfile``, Plan 37-D9). None gives the plain, empty ``life_model.people.country_profile.CountryProfile``.
+    #: ``(person, code) -> CountryProfile``: builds a person's part for this country (the U.S.
+    #: ``USProfile``). None gives the plain, empty ``life_model.people.country_profile.CountryProfile``.
     profile_factory: Any | None = None
-    #: The country's own model-frame columns (Plan 38-D6, :mod:`life_model.frame_columns`): a tuple, or a
+    #: The country's own model-frame columns (:mod:`life_model.frame_columns`): a tuple, or a
     #: zero-argument callable returning one, of core column titles the country owns (the U.S. keeps every current
     #: column) and ``FrameColumn`` objects appended for a model that involves the country. None: none.
     frame_columns: Any | None = None
@@ -158,7 +156,7 @@ class Country:
             raise ValueError(f"Country {self.code}: region aliases point at unknown regions {unknown}")
 
     def _check_hooks(self) -> None:
-        """The health system and property rules implement their protocols and are this country's (Plan 38-D4)."""
+        """The health system and property rules implement their protocols and are this country's."""
         from ..health_system import HealthSystem
         from ..mortality_table import MortalityTable
         from ..property_rules import PropertyRules
@@ -211,7 +209,7 @@ class Country:
 
 
 _COUNTRIES: dict[str, Country] = {}
-#: The real countries a person can live in (Plan 37 adds a country by giving it a tax system).
+#: The real countries a person can live in.
 _SIMULATED = frozenset({"US"})
 _TEST_ONLY: set[str] = set()
 _TEST_CURRENCIES: dict[str, str] = {}  # test country code -> the currency it registered
@@ -245,8 +243,8 @@ def register_country(country: Country, *, test_only: bool = False) -> Country:
     """Register ``country`` (and its currency, when the currency table lacks it) and return it.
 
     A code can be registered once. ``test_only`` marks a stub country that tests register and remove
-    (:func:`unregister_country`); later plans accept such a country where a real non-U.S. country is
-    not yet supported.
+    (:func:`unregister_country`); such a country can be lived in, where a real non-U.S. country is
+    refused.
     """
     if country.code in _COUNTRIES:
         raise ValueError(f"country {country.code} is already registered")
@@ -280,14 +278,14 @@ def require_supported(code: str) -> Country:
 
     Raises:
         UnknownCountryError: ``code`` is not registered.
-        UnsupportedCountryError: a real country other than the U.S. (Plan 37 adds its tax system);
+        UnsupportedCountryError: a real country other than the U.S.;
             a test-only country is allowed.
     """
     pack = get_country(code)
     if pack.code not in _SIMULATED and not is_test_only(pack.code):
         raise UnsupportedCountryError(
-            f"{pack.name} ({pack.code}) is registered but cannot be simulated yet: living outside the United "
-            "States needs its tax system (Plan 37)"
+            f"{pack.name} ({pack.code}) is registered but cannot be simulated: a person can live only in the "
+            "United States"
         )
     return pack
 

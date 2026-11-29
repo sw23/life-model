@@ -57,8 +57,7 @@ class Currency:
         return self.code
 
 
-#: The currencies the model supports, by code. ``CA$`` is the unambiguous international symbol; how
-#: ``explain()`` writes CAD amounts is an open question for the Canadian work (Plan 35).
+#: The currencies the model supports, by code. ``CA$`` is the unambiguous international symbol.
 _BUILT_IN: Final = (
     Currency("USD", "$", 2),
     Currency("CAD", "CA$", 2),

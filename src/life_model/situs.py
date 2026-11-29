@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""Where a money-holding agent sits: its jurisdiction and its currency (Plan 36-D4).
+"""Where a money-holding agent sits: its jurisdiction and its currency.
 
 Every agent that holds money or creates obligations (accounts, loans, jobs, homes, rentals, pensions,
 annuities, insurance, spending) carries two plain attributes, set once at construction by
@@ -77,7 +77,7 @@ def assign_situs(
     model: Any = None,
 ) -> None:
     """Set ``agent.jurisdiction`` and ``agent.currency`` (see :func:`resolve_situs`), record the currency on
-    the model, and connect an explicitly named country to the owner (its ``CountryProfile``, Plan 35 D19)."""
+    the model, and connect an explicitly named country to the owner (its ``CountryProfile``)."""
     place, code = resolve_situs(owner, jurisdiction=jurisdiction, currency=currency)
     agent.jurisdiction = place
     agent.currency = code

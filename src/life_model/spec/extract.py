@@ -129,7 +129,7 @@ class _Extractor:
         ]
 
     def situs(self, agent) -> dict[str, Any]:
-        """An item's ``country`` / ``currency`` (Plan 36.6), written only when they differ from what the builder
+        """An item's ``country`` / ``currency``, written only when they differ from what the builder
         defaults to: the owner's first-residence country and that country's currency."""
         owner = getattr(agent, "person", None) or getattr(agent, "owner", None) or getattr(agent, "grantor", None)
         place, currency = getattr(agent, "jurisdiction", None), getattr(agent, "currency", None)
@@ -144,7 +144,7 @@ class _Extractor:
         return out
 
     def registered_accounts(self, person) -> list:
-        """The person's accounts of registered kinds (Plan 38-D1), with the room as ``opening_room`` on the first
+        """The person's accounts of registered kinds, with the room as ``opening_room`` on the first
         account of each room when it differs from what the kind's rules figure."""
         out = []
         rooms_written: set[tuple[str, str]] = set()
@@ -277,7 +277,7 @@ class _Extractor:
         current = self.config.economy
         baseline = FinancialConfig(scenario=self.config.scenario).economy
         values = self._series(current, baseline)
-        # Other currencies' series and the exchange rates, where they differ from the config's (Plan 38.6).
+        # Other currencies' series and the exchange rates, where they differ from the config's.
         currencies = {}
         for code, block in current.currencies.items():
             base = baseline.currencies.get(code)

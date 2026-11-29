@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""Per-currency economy series, the FX service, the RNG rule and ``real_terms`` (Plan 36.7)."""
+"""Per-currency economy series, the FX service, the RNG rule and ``real_terms``."""
 
 import math
 import unittest

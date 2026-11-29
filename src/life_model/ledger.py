@@ -33,7 +33,7 @@ simulation created or destroyed without saying so.
 **Time.** Entries carry the ``year`` and ``month`` they were posted in and the ``stage`` that posted
 them.
 
-**Currency** (Plan 36-D5/D6). Every entry has a ``currency``: its endpoints' (an entry never mixes two).
+**Currency.** Every entry has a ``currency``: its endpoints' (an entry never mixes two).
 :meth:`CashFlowLedger.post_transfer` is the one way to move money between two household accounts. Between
 accounts in different currencies it posts the ``kind`` leg out of the source into that currency's FX
 clearing pseudo-account ``FX:<code>``, an :attr:`FlowKind.FX_CONVERSION` pair (an outflow in the source

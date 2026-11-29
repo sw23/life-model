@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The tax-system protocol's records, the U.S. calendar and the treaty registry (Plan 37.1)."""
+"""The tax-system protocol's records, the U.S. calendar and the treaty registry."""
 
 import dataclasses
 import datetime
@@ -173,7 +173,7 @@ class TestTaxCalendar(unittest.TestCase):
         for month in (0, 13, -1, 12.0, True, None):
             with self.subTest(month=month), self.assertRaises(ValueError):
                 TaxCalendar(tax_year_end_month=month)
-        for month in (1, 3, 6, 12):  # any month is valid here; the engine asserting 12 is Plan 37.3
+        for month in (1, 3, 6, 12):  # any month is valid here; the engine asserts 12 when it loads a system
             self.assertEqual(TaxCalendar(tax_year_end_month=month).tax_year_end_month, month)
 
     def test_settlement_and_instalment_validation(self):
@@ -268,7 +268,7 @@ class TestProtocol(unittest.TestCase):
         self.assertEqual(system.benefits(FilingUnit("ZZ", 2030, (object(),), "individual"), 2030), [])
 
     def test_country_tax_system_slot(self):
-        self.assertIsInstance(get_country("US").tax_system, TaxSystem)  # Plan 37.2 (test_us_tax_system.py)
+        self.assertIsInstance(get_country("US").tax_system, TaxSystem)  # see test_us_tax_system.py
         currency = Currency("ZZD", "Z$", 2)
         stub = Country(code="ZZ", name="Stubland", currency=currency, tax_system=StubTaxSystem())
         self.assertIsInstance(stub.tax_system, TaxSystem)

@@ -12,7 +12,7 @@ other bill. The curve captures chronic-care and general medical spend inside a s
 rather than modeling each condition separately (a documented simplification).
 
 The curve is the health system's of the country the person lives in that month
-(:meth:`~life_model.health_system.HealthSystem.out_of_pocket_bands`, Plan 38-D4; the U.S.: the configured
+(:meth:`~life_model.health_system.HealthSystem.out_of_pocket_bands`; the U.S.: the configured
 ``healthcare.medical_cost_bands``). A country without a curve charges nothing unless the person has their own
 ``annual_cost``.
 """

@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The RL environment refuses a household in a jurisdiction it was not built for (Plan 38-D7)."""
+"""The RL environment refuses a household in a jurisdiction it was not built for."""
 
 import unittest
 from unittest import mock

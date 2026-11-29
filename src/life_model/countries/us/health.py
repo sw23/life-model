@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The U.S. health system (Plan 38-D4): Medicare with IRMAA, the ACA marketplace and Medicaid's long-term care.
+"""The U.S. health system: Medicare with IRMAA, the ACA marketplace and Medicaid's long-term care.
 
 :data:`US_HEALTH_SYSTEM` is the U.S. pack's ``Country.health_system``. It wraps the existing U.S. code:
 
@@ -19,7 +19,7 @@
   :class:`~life_model.healthcare.long_term_care.LongTermCare`.
 
 The Medicare enrolment month is kept in the U.S. profile (``profile("US").health["medicare_enrolled"]``), so a move
-abroad and back finds it again (Plan 40 adds the Part B late-enrolment penalty on top of it).
+abroad and back finds it again. Not modeled: the Part B late-enrolment penalty.
 """
 
 from typing import Any

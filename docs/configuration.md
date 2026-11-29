@@ -551,7 +551,7 @@ economy:
   month falls back to its year's entry, then `rate`.
 - **`realized`**: the packaged history in `config/data/realized_fx.yaml` (a
   month's rate, else the year's annual average, else `rate`). No history is
-  packaged yet, so this mode is an error until one is added.
+  packaged, so this mode is an error.
 - **`stochastic`**: a monthly log random walk from `rate`. Each month's log
   change is the two currencies' inflation difference that month (relative
   purchasing power, so the real exchange rate has no drift), plus
@@ -560,7 +560,7 @@ economy:
   currencies whose own economy is stochastic contribute; the squares must sum to
   at most 1). The walk draws from `model.rng_for("fx:USD/CAD")`.
 
-`cost_pct` is read by the currency-conversion helper (Plan 36.6); it defaults to
+`cost_pct` is read by the currency-conversion helper; it defaults to
 `0.0`.
 
 ### Markets

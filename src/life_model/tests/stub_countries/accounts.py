@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The stub countries' account kinds (Plan 38.1; Plan 38.7 adds the rest), for ``RegisteredAccount`` tests.
+"""The stub countries' account kinds, for ``RegisteredAccount`` tests.
 
 * **ZZ ``zz_tfsa``** ("Zedland tax-free savings", ZZD): a :class:`~life_model.account.rules.CumulativeRoom` of
   :data:`ZZ_TFSA_ANNUAL` a year, accruing only for a year the owner lives in ZZ in at least one month, a withdrawal

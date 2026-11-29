@@ -3,9 +3,9 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The U.S. contribution limits, required minimum distributions and federal retirement age, under their old names.
+"""The U.S. contribution limits, required minimum distributions and federal retirement age, under their legacy names.
 
-They are U.S. account rules (Plan 38-D1) and live in :mod:`life_model.countries.us.accounts`; these are the same
+They are U.S. account rules and live in :mod:`life_model.countries.us.accounts`; these are the same
 objects.
 """
 

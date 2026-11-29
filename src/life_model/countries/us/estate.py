@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The U.S. death rules (Plan 38-D4): the §1014 basis step-up and the federal estate tax.
+"""The U.S. death rules: the §1014 basis step-up and the federal estate tax.
 
 The U.S. tax system reaches them through ``basis_at_death`` and ``estate_tax``, in the order
 :mod:`life_model.death` fixes. The U.S. has no death rule of its own besides the step-up (there is no deemed

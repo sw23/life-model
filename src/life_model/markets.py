@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""Asset classes and their markets (Plan 36-D7).
+"""Asset classes and their markets.
 
 An asset-class key is ``"equity"``, ``"bond"`` or ``"cash"``, meaning that class in the home market of the
 account's currency, or ``"<class>:<country>"`` (``"equity:US"``, ``"bond:CA"``), meaning the class in that

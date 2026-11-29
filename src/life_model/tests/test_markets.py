@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The market dimension of asset classes (Plan 36.7b, 36-D7): ``"equity:US"`` allocation keys, cross-market
+"""The market dimension of asset classes: ``"equity:US"`` allocation keys, cross-market
 growth through the exchange rate, drift and rebalancing with mixed markets, the spec and the validator.
 
 Stubland (``ZZ``, currency ``ZZD``) comes from :mod:`.stub_residence`. Its economy earns 10% on equity and 4% on

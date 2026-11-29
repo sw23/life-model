@@ -13,7 +13,7 @@ from ..model import Event, EventKind, snap_money
 from ..people.person import Person
 from ..tax.income import IncomeType
 
-# The IRA limit is a U.S. account rule (``countries.us.accounts.US_IRA_LIMIT``); re-exported here under its old names.
+# The IRA limit is a U.S. account rule (``countries.us.accounts.US_IRA_LIMIT``); re-exported here under the legacy names.
 __all__ = ["IRA_CATCH_UP_AGE", "TraditionalIRA", "ira_basis_ratio", "ira_contribution_limit", "ira_taxable_capacity"]
 
 

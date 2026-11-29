@@ -26,7 +26,7 @@ Documented simplifications:
   reassessment (form SSA-44), which can soften this in reality, is not modeled. This behavior is
   intentional and pinned by a test.
 * Employer coverage before 65 is not modeled.
-* Coverage is the U.S. health system's (:mod:`life_model.countries.us.health`, Plan 38-D4): Medicare covers a
+* Coverage is the U.S. health system's (:mod:`life_model.countries.us.health`): Medicare covers a
   person while they live in the U.S. The enrolment is recorded in the U.S. profile (``profile("US").health``),
   so it is logged once and kept across a move abroad and back.
 * Prescription-drug coverage is modeled only through the Part D premium (one configured base premium

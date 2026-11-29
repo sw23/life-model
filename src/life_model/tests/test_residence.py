@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""Residence and citizenship timelines (Plan 36.5, 36-D1/D2/D3), with a stub country whose region field is
+"""Residence and citizenship timelines, with a stub country whose region field is
 ``district`` (``tests/stub_residence.py``)."""
 
 import copy
@@ -84,7 +84,7 @@ class TestPersonResidence(unittest.TestCase):
         )
 
     def test_residence_years_counts_months_through_now(self):
-        # The April entry moves Alex to Stubland, which runs the move's steps (Plan 38.6): the budget is converted,
+        # The April entry moves Alex to Stubland, which runs the move's steps: the budget is converted,
         # so the model needs a USD/ZZD rate and ZZD series.
         from .stub_currency_household import stub_config
 
@@ -123,9 +123,9 @@ class TestPersonResidence(unittest.TestCase):
 
     def test_real_non_us_country_is_unsupported(self):
         with _real_country("ZZ"):
-            with self.assertRaisesRegex(UnsupportedCountryError, "Plan 37"):
+            with self.assertRaisesRegex(UnsupportedCountryError, "cannot be simulated"):
                 _person(self.model, country="ZZ")
-            with self.assertRaisesRegex(UnsupportedCountryError, "Plan 37"):
+            with self.assertRaisesRegex(UnsupportedCountryError, "cannot be simulated"):
                 _person(self.model, residency=[("2027-01", ZZ_N)])
 
     def test_moving_updates_only_the_timeline(self):
@@ -253,7 +253,7 @@ class TestSpecResidence(unittest.TestCase):
         self.assertIsInstance(spec.people[0].residency[0], StublandResidence)
         self.assertEqual(spec_of(json.loads(json.dumps(spec.model_dump(mode="json")))), spec)
         self.assertIn("district", s.json_schema()["$defs"]["Person"]["properties"])
-        # The 2028-01 entry moves Alex to Texas, which converts the ZZD budget (Plan 38.6): it needs a USD/ZZD rate.
+        # The 2028-01 entry moves Alex to Texas, which converts the ZZD budget: it needs a USD/ZZD rate.
         built = self.build({**data, "economy": {"fx": {"pairs": {"USD/ZZD": {"rate": 4.0}}}}})
         person = built.household.people["alex"]
         self.assertEqual(person.residence, ZZ_N)
@@ -309,14 +309,14 @@ class TestSpecResidence(unittest.TestCase):
         with _real_country("ZZ"):
             found = [f for f in validate_spec(data) if f.code == "unsupported_country"]
             self.assertEqual([f.path for f in found], ["people[0].country"])
-            self.assertIn("Plan 37", found[0].message)
-            with self.assertRaisesRegex(UnsupportedCountryError, "Plan 37"):
+            self.assertIn("cannot be simulated", found[0].message)
+            with self.assertRaisesRegex(UnsupportedCountryError, "cannot be simulated"):
                 build_model(spec_of(data), check=False)
             move = {
                 **minimal(),
                 "events": [{"action": "move", "person": "alex", "at": {"year": 2027}, "country": "ZZ"}],
             }
-            with self.assertRaisesRegex(UnsupportedCountryError, "Plan 37"):
+            with self.assertRaisesRegex(UnsupportedCountryError, "cannot be simulated"):
                 build_model(spec_of(move), check=False)
 
     def test_citizenship_unspecified_warns_only_with_more_than_one_country(self):
@@ -342,7 +342,7 @@ class TestSpousesInDifferentCountries(unittest.TestCase):
         found = validate_spec(data)
         self.assertNotIn("spouses_in_different_countries", _codes(found))
         # A move to another currency converts the spending budget, which grows with that currency's inflation after
-        # (Plan 38.5): the run needs a USD/ZZD rate and ZZD series.
+        # it: the run needs a USD/ZZD rate and ZZD series.
         config = stub_config()
         config.apply_scenario("zzd-economy", {"economy": {"currencies": {"ZZD": {}}}})
         built = build_model(spec_of(data), check=False, config=config)

@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""Test fixture: a U.S. household with one extra bank account in the stub currency ``ZZD`` (Plan 36.6).
+"""Test fixture: a U.S. household with one extra bank account in the stub currency ``ZZD``.
 
 Stubland (``ZZ``, currency ``ZZD``) comes from :mod:`.stub_residence`. The exchange rate is a fixed path:
 4 ZZD per USD, 5 in June and July 2026, 4.5 through 2027 and 4.2 in March 2027, so a run sees the rate move

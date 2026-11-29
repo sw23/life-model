@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""A person's public health coverage, charged by the health system of where they live (Plan 38-D4).
+"""A person's public health coverage, charged by the health system of where they live.
 
 ``PublicHealthCoverage`` is an opt-in per-person agent. Each month it asks the person's active health system (their
 residence country's, :func:`~life_model.health_system.active_health_system`) for their
@@ -51,7 +51,7 @@ class PublicHealthCoverage(LifeModelAgent):
             return
         system.on_covered(person, coverage, (model.year, model.month))
         premium = system.annual_premium(person, model.year) / 12
-        # Into the spending's currency, which its bills are paid in (a move restates it, Plan 38-D5).
+        # Into the spending's currency, which its bills are paid in (a move restates it).
         currency = person.spending.currency or person.currency
         if system.currency != currency:
             premium = model.fx.convert(premium, system.currency, currency)

@@ -3,13 +3,12 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The United States spec fragment (Plan 36-D1a).
+"""The United States spec fragment.
 
-The U.S. contributes today's spec in its *legacy placement*: its fields stay where they are, at the
-top level (``people[].state``, ``social_security``, ``filing_status``, ...), and every account kind and
-event of the schema is registered here in schema order, so the assembled unions, the JSON Schema and
-``docs/household-spec.md`` are what they were. Its residence entry is ``{from, country: US, state}``
-(Plan 36.5); it has no person block.
+The U.S. fragment uses the *legacy placement*: its fields sit at the top level (``people[].state``,
+``social_security``, ``filing_status``, ...), and every account kind and event of the schema is registered
+here in schema order, which sets the order of the assembled unions, the JSON Schema and
+``docs/household-spec.md``. Its residence entry is ``{from, country: US, state}``; it has no person block.
 
 The schema imports this lazily (``Country.spec_fragment``), after its models are defined.
 """

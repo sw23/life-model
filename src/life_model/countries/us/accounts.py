@@ -3,16 +3,16 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The United States account kinds and their product rules (Plan 38-D1).
+"""The United States account kinds and their product rules.
 
-Each U.S. account class is an assembler (Plan 35 D17): ``Job401kAccount``, ``TraditionalIRA``, ``RothIRA``,
+Each U.S. account class is an assembler: ``Job401kAccount``, ``TraditionalIRA``, ``RothIRA``,
 ``HealthSavingsAccount``, ``Plan529`` and ``InheritedPretaxAccount`` keep their constructors and carry ``kind``
 (one of the :class:`~life_model.account.rules.AccountKind`\\ s below) and ``rules``. Their limits, required minimum
 distributions and successors come from these rules; their penalties from the U.S. treatment
 (:mod:`life_model.countries.us.treatment`). The kind codes are the spec's ``kind`` literals.
 
 The functions here are the old ``life_model.limits`` and the IRA limit of ``account.traditional_IRA``, which keep
-re-exporting them under their old names.
+re-exporting them under their legacy names.
 """
 
 from typing import TYPE_CHECKING
@@ -60,7 +60,7 @@ __all__ = [
 
 
 # --------------------------------------------------------------------------------------------------
-# The limit functions (formerly ``life_model.limits``)
+# The limit functions (re-exported by ``life_model.limits``)
 # --------------------------------------------------------------------------------------------------
 
 

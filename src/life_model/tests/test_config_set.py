@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The config set: the neutral base, the U.S. tree and other countries' configs (Plan 36.3, 36-D8)."""
+"""The config set: the neutral base, the U.S. tree and other countries' configs."""
 
 import ast
 import re
@@ -312,9 +312,9 @@ class TestCountriesScenarioBlock(StubCountryCase):
 
 
 class TestNeutralModuleAudit(unittest.TestCase):
-    """Neutral modules read only the base config, never a country-only section (Plan 36.3).
+    """Neutral modules read only the base config, never a country-only section.
 
-    Plans 37 and 38 add modules here as they neutralize them. An entry is a module path relative to
+    A module belongs here once it reads only the base config. An entry is a module path relative to
     the package, or ``path::function`` for the neutral functions of a mixed module.
     """
 

@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The death and estate hooks (Plan 38-D4): the neutral records and the fixed order they run in.
+"""The death and estate hooks: the neutral records and the fixed order they run in.
 
 At a death with an inheritor, ``Person._transfer_estate`` values the estate (:class:`Estate`, with its parts by the
 country of each asset's situs) and runs, in this order:

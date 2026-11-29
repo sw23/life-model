@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""U.S. Social Security as a public pension program (Plan 38-D3), and the taxation of its benefits (§86).
+"""U.S. Social Security as a public pension program, and the taxation of its benefits (§86).
 
 :class:`USSocialSecurity` is the U.S. pack's one ``Country.public_pensions`` program, ``"social_security"``. A
 person's claim on it is :class:`~life_model.insurance.social_security.SocialSecurity`, whose constructor and spec

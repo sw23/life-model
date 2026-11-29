@@ -481,7 +481,7 @@ OFFSET_SETTINGS = [
 
 class TestFacilitySpendingOffset(unittest.TestCase):
     """A facility replaces the resident's housing, food, utilities and transport: their living spending is cut
-    by the setting's offset for each facility month (Plan 33 D1)."""
+    by the setting's offset for each facility month."""
 
     def _person(self, model, *, base=36000, name="P", family=None, balance=10_000_000, **spending):
         family = family or Family(model)

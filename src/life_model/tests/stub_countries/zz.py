@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""Test pack: the stub country **ZZ** (currency ZZD) and its tax system (Plan 37.6; Plan 38.7 extends it).
+"""Test pack: the stub country **ZZ** (currency ZZD) and its tax system.
 
 The tax, per person (individual returns), on the income booked each month, converted into ZZD at that month's rate:
 
@@ -18,14 +18,14 @@ in December to ``TaxDue:<id>:ZZ`` (in ZZD) and paid in March of the next year
 year: the final tax on a non-resident's pension is levied with the year's settlement, not from each payment. ZZ
 withholds no income tax and has no instalments.
 
-**The ZZ pension** (Plan 38.3), :data:`ZZ_PENSION` (``"zz_pension"``), is a coverage pension: every ZZ job's pay is
+**The ZZ pension**, :data:`ZZ_PENSION` (``"zz_pension"``), is a coverage pension: every ZZ job's pay is
 covered. A job with a withholding policy pays a :data:`ZZ_PENSION_CONTRIBUTION_PCT` (5%) contribution, a payroll
 item naming the program; without one nothing is taken from pay, and the coverage comes from ZZ's covered-wage rule
 (``ZZTaxSystem.covered_programs``). The benefit, from age 60 to 70 with a year of coverage, is
 :data:`ZZ_PENSION_PCT` (1%) of the covered earnings for each year of coverage, a year (``1% x total covered
 earnings / 12`` a month), in ZZD.
 
-**Health and mortality** (Plan 38.4): :data:`ZZ_HEALTH_SYSTEM` covers every resident of ZZ, at every age, for a flat
+**Health and mortality.** :data:`ZZ_HEALTH_SYSTEM` covers every resident of ZZ, at every age, for a flat
 :data:`ZZ_HEALTH_PREMIUM` (1,200 ZZD) a year, charged under ``zz_health_premium``; it has no out-of-pocket curve and no
 long-term-care program. :data:`ZZ_MORTALITY_TABLE` is a stub table: ``q`` is :data:`ZZ_MORTALITY_Q` (1%) for men and
 half that for women below age 80, and 1.0 from 80 (a resident of 80 dies in the first month). ZZ has no property rules.
@@ -269,7 +269,7 @@ class ZZTaxSystem(TaxSystemDefaults):
     def instalments(self, unit, year, month):
         return []
 
-    # -- moves (Plan 38.5; the departure and arrival rules are Plan 40A's, so these only record the call) ---------
+    # -- moves (departure and arrival rules are not modeled, so these only record the call) ------------------------
 
     def on_emigrate(self, person, month):
         self._record_move("emigrate", person, month)

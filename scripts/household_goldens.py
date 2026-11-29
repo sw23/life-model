@@ -1895,8 +1895,8 @@ def early_retiree_sale(year: int) -> tuple[float, float]:
 
 
 class UnsupportedJurisdictionError(ValueError):
-    """A golden whose household involves a country other than the U.S.: the script works U.S. forms only (Plan
-    38-D7). The name matches the library's own error in ``life_model.tools``, which this script does not import."""
+    """A golden whose household involves a country other than the U.S.: the script works U.S. forms only.
+    The name matches the library's own error in ``life_model.tools``, which this script does not import."""
 
 
 _COUNTRY_RE = re.compile(r"^\s*(?:-\s*)?country:\s*['\"]?([A-Za-z]{2})\b", re.MULTILINE)

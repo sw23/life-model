@@ -339,7 +339,7 @@ def run(
         scenario: Named scenario (``life_model.config.scenarios.list_scenarios()``), replacing
             ``meta.scenario``.
         real_terms: Return the result in start-year money (``RunResult.real_terms()``). ``real_dollars`` is
-            its older name, kept as an alias.
+            an alias.
         checks: ``"warn"`` (default): validator errors raise, validator warnings are emitted as
             ``SpecWarning``, invariant violations (:mod:`life_model.invariants`, checked every
             simulated year) as ``InvariantWarning`` and a failed money-conservation check as

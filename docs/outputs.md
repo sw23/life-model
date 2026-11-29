@@ -84,7 +84,7 @@ the U.S. keeps every current column under its name.
 
 ### Neutral columns
 
-Every model figures these (`life_model.frame_columns`, Plan 38-D6), in the reporting currency:
+Every model figures these (`life_model.frame_columns`), in the reporting currency:
 `RunResult.neutral_frame` has them, with `Year`. By the output-shape rule the model frame (and its
 JSON, CSV and Parquet) carries them only when the model involves more than one country or currency,
 after the columns above and before any country's own `FrameColumn`s; a U.S.-only model writes
@@ -129,7 +129,7 @@ escalators the same way.
 `TaxReturn` (`life_model.tax.return_record`) per tax unit per year, built from the numbers the
 year was settled with. `total_income - total_adjustments = agi`; `agi - deduction = taxable_income` (both floored at 0); `ordinary_tax + preferential_tax + niit + amt - total_credits + total_penalties = federal_tax`; `federal_tax + state_tax + social_security_tax + medicare_tax = total_tax`, which equals the ledger's tax and penalty outflows for the unit.
 
-Every system's returns are keyed `(system, year, unit_id)` (Plan 38-D6): `tax_returns[("ZZ", 2030,
+Every system's returns are keyed `(system, year, unit_id)`: `tax_returns[("ZZ", 2030,
 7)]` is that system's own record (its `TaxResult` when it keeps none), `tax_returns[("US", year,
 unit_id)]` the U.S. `TaxReturn`; `.result(key)` is any return's neutral `TaxResult`
 (`life_model.tax_system`; a U.S. return's comes from `TaxReturn.neutral_result()`),

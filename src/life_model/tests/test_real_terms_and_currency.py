@@ -4,7 +4,7 @@
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
 """``real_terms`` in the API and the CLI (``real_dollars`` and ``--real-dollars`` stay as aliases), and CLI
-summaries in the model's reporting currency when it is not the default (Plan 38.6).
+summaries in the model's reporting currency when it is not the default.
 
 A U.S. household reporting in Canadian dollars at a fixed 1.25 CAD per USD: every money column of its summary is
 1.25 times the U.S.-dollar run's, the summary names ``CAD``, and the text formats it as ``CA$``. A U.S. summary has

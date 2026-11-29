@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The U.S. filing unit (Plan 37-D2): one federal and state return, and the code that figures it.
+"""The U.S. filing unit: one federal and state return, and the code that figures it.
 
 :class:`USFilingUnit` is a U.S. :class:`~life_model.tax_system.FilingUnit`'s ``state``. It holds the members
 on the return (a single filer, a married couple filing jointly, a survivor with a spouse who died this year)

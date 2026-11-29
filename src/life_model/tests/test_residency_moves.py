@@ -3,8 +3,8 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""A dated ``residency`` entry that changes the country runs the move's steps (Plan 38.6), and the spec's own
-``economy.currencies`` and ``economy.fx`` blocks (the 36.7b follow-up).
+"""A dated ``residency`` entry that changes the country runs the move's steps, and the spec's own
+``economy.currencies`` and ``economy.fx`` blocks.
 
 Ann lives in ZZ with a ZZ job, a 24,000 ZZD budget that follows inflation and a ZZD bank; she moves to Texas in July
 2027. Written as a ``residency`` entry or as a ``move`` event, the run is the same: the same typed events in the same

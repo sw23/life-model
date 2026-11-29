@@ -126,7 +126,7 @@ def render() -> str:
         "",
         "### Neutral columns",
         "",
-        "Every model figures these (`life_model.frame_columns`, Plan 38-D6), in the reporting currency:",
+        "Every model figures these (`life_model.frame_columns`), in the reporting currency:",
         "`RunResult.neutral_frame` has them, with `Year`. By the output-shape rule the model frame (and its",
         "JSON, CSV and Parquet) carries them only when the model involves more than one country or currency,",
         "after the columns above and before any country's own `FrameColumn`s; a U.S.-only model writes",
@@ -184,7 +184,7 @@ def render() -> str:
             " + medicare_tax = total_tax`, which equals the ledger's tax and penalty outflows for the unit."
         ),
         "",
-        'Every system\'s returns are keyed `(system, year, unit_id)` (Plan 38-D6): `tax_returns[("ZZ", 2030,',
+        'Every system\'s returns are keyed `(system, year, unit_id)`: `tax_returns[("ZZ", 2030,',
         '7)]` is that system\'s own record (its `TaxResult` when it keeps none), `tax_returns[("US", year,',
         "unit_id)]` the U.S. `TaxReturn`; `.result(key)` is any return's neutral `TaxResult`",
         "(`life_model.tax_system`; a U.S. return's comes from `TaxReturn.neutral_result()`),",

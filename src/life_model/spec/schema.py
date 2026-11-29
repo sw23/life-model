@@ -103,8 +103,8 @@ class SpecModel(BaseModel):
     NOT_YET_SUPPORTED: ClassVar[str | None] = None
     #: The core class this model is built into (documentation only).
     CORE_CLASS: ClassVar[str | None] = None
-    #: Fields serialized only when set (the output-shape rule: a spec that does not use a newer field dumps
-    #: as it did before the field existed, so ``RunResult.to_json`` is unchanged).
+    #: Fields serialized only when set (the output-shape rule: an unset field is not written, so a spec that does not
+    #: use a field dumps the same whether or not the schema has it, and so does ``RunResult.to_json``).
     _OMIT_WHEN_NONE: ClassVar[tuple[str, ...]] = ()
     #: Field name -> its spec key, for a key that is not a Python name (``from_`` is written ``from``). The
     #: field declares the key as its ``alias``; a dump writes the key even without ``by_alias``.
@@ -153,12 +153,12 @@ def _id_field(what: str) -> Any:
     )
 
 
-#: Spec models that take the optional ``country`` / ``currency`` pair (Plan 36.6), by class name.
+#: Spec models that take the optional ``country`` / ``currency`` pair, by class name.
 SITUS_MODELS: list[str] = []
 
 
 def situs_fields(what: str, *, foreign_currency_ok: bool = False):
-    """Class decorator: append the optional ``country`` and ``currency`` fields to an item model (Plan 36-D4).
+    """Class decorator: append the optional ``country`` and ``currency`` fields to an item model.
 
     Both are omitted from the dump when unset (the output-shape rule). ``foreign_currency_ok`` marks a kind
     whose currency may differ from its country's (the validator's ``currency_mismatch`` rule).
@@ -169,7 +169,7 @@ def situs_fields(what: str, *, foreign_currency_ok: bool = False):
         currency_rule = (
             "may be another currency than the country's (an account held abroad or in a foreign-currency deposit)"
             if foreign_currency_ok
-            else "must be the country's currency (other currencies for this kind come with Plan 38)"
+            else "must be the country's currency (only bank, brokerage and fixed-income accounts may hold another)"
         )
         model.__pydantic_fields__["country"] = FieldInfo.from_annotated_attribute(
             str | None,
@@ -240,7 +240,7 @@ class Meta(SpecModel):
     )
     default_country: str | None = spec_field(
         None,
-        description="ISO 3166-1 alpha-2 code of the country that supplies the household's defaults (today: "
+        description="ISO 3166-1 alpha-2 code of the country that supplies the household's defaults ("
         "the reporting currency). Defaults to US. An unknown code is an error. A residence without a "
         "'country' is still in the U.S., so 'state' keeps meaning a U.S. state.",
     )
@@ -340,7 +340,7 @@ class _EconomySeries(SpecModel):
 
 
 class CurrencyEconomy(_EconomySeries):
-    """Overrides of another currency's economic series (config ``economy.currencies.<CODE>``, Plan 36-D5): the
+    """Overrides of another currency's economic series (config ``economy.currencies.<CODE>``): the
     inflation that grows a budget in that currency and the returns of its home market. Same fields as
     :class:`Economy`'s series; unset fields keep the config's (or the packaged defaults)."""
 
@@ -394,7 +394,7 @@ class Economy(_EconomySeries):
     """Overrides of the packaged economy (config ``economy``); unset fields keep the defaults.
 
     Same shape as the config block, with ``_pct`` names for the rates. The top-level series are the reporting
-    currency's; ``currencies`` overrides another currency's series and ``fx`` the exchange rates (Plan 38.6).
+    currency's; ``currencies`` overrides another currency's series and ``fx`` the exchange rates.
     """
 
     CORE_CLASS = "config.economy"
@@ -904,7 +904,7 @@ class Job(SpecModel):
 
 # --- Accounts ------------------------------------------------------------------------------------
 
-#: An asset class in a named country's market: "equity:US", "bond:CA" (Plan 36-D7).
+#: An asset class in a named country's market: "equity:US", "bond:CA".
 MarketAssetClass = Annotated[str, Field(pattern=r"^(equity|bond|cash):[A-Z]{2}$")]
 #: An asset class: "equity", "bond" or "cash" in the home market of the account's currency, or
 #: "<class>:<country>" for that class in a country's market.
@@ -3768,7 +3768,7 @@ class DieEvent(EventBase):
 
 
 #: Payment sources of the household waterfall: the treatment classes (``people.tax_unit.DEFAULT_WITHDRAWAL_ORDER``)
-#: and their older names (``account.classes.SOURCE_ALIASES``).
+#: and their legacy names (``account.classes.SOURCE_ALIASES``).
 WithdrawalSource = Literal[
     "cash",
     "fixed_income",
@@ -3808,7 +3808,7 @@ class HouseholdSpec(SpecModel):
         description="Household payment waterfall: the order the treatment classes are drawn to pay bills and taxes, "
         "across every member. Each source exactly once, starting with 'cash'. Defaults to cash, fixed_income, taxable, "
         "tax_free_basis, tax_deferred, tax_free_earnings, reserve (fixed_income and reserve may be left out: they then "
-        "take those places). The older names bank, brokerage, roth_basis, pretax and roth_earnings are aliases of "
+        "take those places). The legacy names bank, brokerage, roth_basis, pretax and roth_earnings are aliases of "
         "cash, taxable, tax_free_basis, tax_deferred and tax_free_earnings.",
         core="Family.withdrawal_order",
     )
@@ -3865,8 +3865,8 @@ def json_schema() -> dict[str, Any]:
 # --- Country fragments ---------------------------------------------------------------------------
 #
 # The unions below are built from the registered country fragments (``spec.fragments``), in registration
-# order of the known countries. The U.S. fragment registers today's account kinds and events in their
-# schema order, so the assembled schema is the static one it replaced. Registering a test fragment later
+# order of the known countries. The U.S. fragment registers the U.S. account kinds and events in schema
+# order, which sets the order of the assembled unions. Registering a test fragment later
 # reassembles them and rebuilds the models that hold them.
 
 from . import fragments as _fragments
@@ -3949,7 +3949,7 @@ def _assemble() -> None:
     events = [model for fragment in found for model in fragment.events]
     accounts = [model for fragment in found for model in fragment.accounts]
     registered = tuple(code for fragment in found for code in fragment.account_kinds)
-    # The generic registered-account entry, with the registered kinds' codes as its ``kind`` literal (Plan 38-D1).
+    # The generic registered-account entry, with the registered kinds' codes as its ``kind`` literal.
     _set_registered_kinds(registered)
     if registered:
         accounts.append(RegisteredAccount)

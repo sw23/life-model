@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The U.S. region packs: state income tax behind the U.S. tax system (Plan 37-D6).
+"""The U.S. region packs: state income tax behind the U.S. tax system.
 
 A U.S. state is a region pack of the U.S. tax system. The packs keep their format
 (:class:`~life_model.config.models.StateTaxPack`, year-keyed in ``config/data/financial_defaults.yaml``) and

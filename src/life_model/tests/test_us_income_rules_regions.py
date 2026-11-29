@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The U.S. income groupings and region packs behind the U.S. tax system (Plan 37-D5 and D6).
+"""The U.S. income groupings and region packs behind the U.S. tax system.
 
 The groupings of the shared income vocabulary (``PREFERENTIAL_TYPES``, ``NON_TAXABLE_TYPES``,
 ``NET_INVESTMENT_TYPES``, the state Treasury-interest exemption) live in ``countries/us/income_rules.py`` and
@@ -134,7 +134,7 @@ class TestRegionPacks(unittest.TestCase):
             warnings.simplefilter("always")
             PaymentUnit.build(family)
         (warning,) = [w for w in caught if "different states" in str(w.message)]
-        # It points at the payment unit's builder, as it did before it moved.
+        # It points at the payment unit's builder.
         self.assertTrue(warning.filename.endswith("payment_unit.py"))
 
 

@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The health, mortality, death and property hooks (Plan 38.4, 38-D4).
+"""The health, mortality, death and property hooks.
 
 ZZ has its own mortality table (``q`` = 1% for men below 80, 1.0 from 80) and a health system with a flat 1,200 ZZD
 premium; ZY has no health model or mortality table, a 2% transfer tax at purchase and a 1.5% probate fee. Worked
@@ -193,7 +193,7 @@ class TestHealth(unittest.TestCase):
             model.step()
         self.assertEqual(person._us.health["medicare_enrolled"], (2026, 1))
         self.assertTrue(medicare._enrollment_logged)
-        # The enrolment stays in the U.S. profile through a switch away and back (Plan 38.5 runs the switch).
+        # The enrolment stays in the U.S. profile through a switch away and back (the switch a move runs).
         switch_health_system(person, "US", "ZZ", (2026, 2))
         switch_health_system(person, "ZZ", "US", (2027, 2))
         self.assertEqual(person._us.health["medicare_enrolled"], (2026, 1))

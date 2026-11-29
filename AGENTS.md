@@ -79,7 +79,7 @@ fixtures use only synthetic names (a test enforces an allowlist).
   (`countries/us/tax_system.py`) files joint or separate, head of household and qualifying surviving
   spouse; a `FilingUnit`'s `state` is a `USFilingUnit` (`countries/us/filing_unit.py`), which owns the
   return. For a U.S. household the payment unit and its one U.S. filing unit hold the same people.
-  `TaxUnit` (`people/tax_unit.py`) is `PaymentUnit` under its old name; its U.S. return methods (`agi`,
+  `TaxUnit` (`people/tax_unit.py`) is an alias of `PaymentUnit`; its U.S. return methods (`agi`,
   `get_income_taxes_due`, ...) forward to the U.S. filing unit, but new code calls the filing unit
   or the coordinator. The waterfall asks the coordinator its tax questions (`tax_with`, the year's tax
   with a prospective draw or sale; `marginal_cost`), and December settlement runs each system's
@@ -100,7 +100,7 @@ fixtures use only synthetic names (a test enforces an allowlist).
 - **Settlement.** Each payment unit pays the month's bills, and in December the
   year's taxes, through one **household waterfall** (`Family(withdrawal_order=, withdrawal_floors=)`,
   by treatment class, default cash -> fixed_income -> taxable -> tax_free_basis -> tax_deferred (sized for its
-  own tax and penalty) -> tax_free_earnings -> reserve; the older names bank, brokerage, roth_basis, pretax and
+  own tax and penalty) -> tax_free_earnings -> reserve; the legacy names bank, brokerage, roth_basis, pretax and
   roth_earnings are aliases, and the draw events keep them) across every member. Each kinded account's class comes
   from the treatments of every system taxing its owner, the most-taxed winning (`account/classes.py`; the U.S. 59.5
   rule is the Roth treatment's `roth_qualified`); optional household-wide
@@ -157,7 +157,7 @@ fixtures use only synthetic names (a test enforces an allowlist).
   `tax_returns` (`TaxReturn` per unit and year), the cash-flow `ledger` (every money movement),
   typed `events`, balance sheets, `real_terms()` (alias `real_dollars()`), `explain(year)`,
   `conservation()`, and `to_json/to_csv/to_parquet/load`. `MonteCarlo` (`montecarlo.py`) runs seeded trials.
-  Neutral outputs (Plan 38-D6): `frame_columns.py` figures the neutral columns (`Income Tax`, `Payroll
+  Neutral outputs: `frame_columns.py` figures the neutral columns (`Income Tax`, `Payroll
   Contributions`, `Foreign Tax Credit`, `Tax-Deferred Balance`, `Tax-Free Balance`, reporting currency) for every
   model (`RunResult.neutral_frame`), written to the model frame only when `model.multi_country` or
   `model.multi_currency`; `Country.frame_columns` registers a country's own columns (the U.S. keeps every current
@@ -322,7 +322,7 @@ notes go in the git-ignored `CLAUDE.local.md`.
 - Money holders carry a fixed `jurisdiction` and `currency` (`life_model/situs.py`, from the owner's residence at
   construction). A movement between two household accounts is posted with `ledger.post_transfer(amount,
   from_account, to_account, kind, ...)`, which posts the FX legs across currencies and returns what reaches the
-  destination (deposit that: every converting site does, Plan 38.2); a direct `ledger.post` naming both accounts
+  destination (deposit that: every converting site does); a direct `ledger.post` naming both accounts
   fails an audit test. Outside money in a currency other than the bank's goes through `receive_cash(...,
   currency=)` / `ledger.post_inflow`; `ledger.source_amount_for` is the gross-up for "what must leave to deliver
   X". Bill lines carry a `currency` (spending's, home's, loan's, tax system's), and in a multi-currency model the

@@ -53,7 +53,7 @@ U.S. outputs byte-identical.
 
 ## The protocols and who owns which rule
 
-**Rule ownership** (Plan 35 D3). A rule belongs to whoever makes it:
+**Rule ownership.** A rule belongs to whoever makes it:
 
 - a **tax system** owns how it taxes people: their connections, returns, credits, payroll contributions and
   withholding, the treatment of every account kind it has a view of, deaths (deemed dispositions, step-ups, estate
@@ -86,11 +86,11 @@ Paying and filing are separate.
 
 - A **payment unit** (`PaymentUnit`, `people/payment_unit.py`) is a single person, or a married couple who pool
   their money. It pays the month's bills and, at the year's end, every system's tax, through one household
-  waterfall. `TaxUnit` is the same class under its old name. Grouping is the household's rule, not any tax
+  waterfall. `TaxUnit` is an alias of the same class. Grouping is the household's rule, not any tax
   system's: `Family(shared_waterfall=)` is True (a couple always shares one waterfall), False (each member pays
   alone) or None, the default: a couple shares one unless an election of a system covering them keeps their money
   apart (`TaxSystem.pays_separately`; the U.S. married-filing-separately election, for spouses the U.S. taxes as
-  residents or citizens). So a U.S. couple filing separately pays separately, as before, and a couple in a country
+  residents or citizens). So a U.S. couple filing separately pays separately, and a couple in a country
   that files everyone individually (the ZY stub, Canada) shares one waterfall.
 - A **filing unit** (`FilingUnit`) is the people who file one return in one system for one year. Each system
   groups the people it taxes its own way: the U.S. files joint or separate, head of household or qualifying
@@ -122,7 +122,7 @@ the optional methods.
 | `housing_items(home, person, year)` | A home's tax items, `HousingItems(deductible_interest, sale_exclusion)` (the U.S.: §163(h)(3) and §121). |
 | `on_payment_unit(unit)` | A check when a payment unit is built (the U.S. warns when spouses declare different states). |
 | `treatment(kind, person, year)` | How the system taxes an account kind, as an `AccountTreatment` (see [Account kinds](#account-kinds)). |
-| `capital_gain`, `benefits`, `on_emigrate`, `on_immigrate` | Gains, benefits paid through the tax system and moves (later plans fill these in). |
+| `capital_gain`, `benefits`, `on_emigrate`, `on_immigrate` | Gains, benefits paid through the tax system and moves (the defaults: no benefits, moves do nothing; the U.S. figures gains on its return). |
 
 `TaxInputs` is what the coordinator passes besides the recorded income: `hypothetical` additions (a
 prospective draw or sale, as `(member, IncomeEntry)` pairs), the `foreign_tax` earlier systems levied
@@ -166,7 +166,7 @@ and another country's regional tax is its own code.
 
 ## Account kinds
 
-An account's *kind* is a country's product, and its rules belong to that country (Plan 35 D3): a TFSA is Canadian
+An account's *kind* is a country's product, and its rules belong to that country: a TFSA is Canadian
 wherever its owner lives. A pack declares its kinds as `Country.account_kinds`, a tuple of
 `AccountKind(code, country, rules)` (`life_model/account/rules.py`); codes are unique across countries.
 `AccountRules` describes the product:
@@ -201,8 +201,8 @@ room, eligibility and required minimum from the kind's rules and holds one of it
 In the spec a pack lists its registered kinds' codes in its fragment (`SpecFragment.account_kinds`), and each
 account is written `{kind: <code>, country: <cc>}` (the `RegisteredAccount` entry); the validator checks that the kind
 is the country's (`unknown_account_kind`) and that its currency is allowed (`currency_not_allowed`). A registered
-account books no income itself. It has a treatment class (below), but the waterfall does not draw it yet: drawing
-it with income per treatment, and paying its required minimum, come with the exit-test packs (Plan 38.7).
+account books no income itself. It has a treatment class (below), but the waterfall does not draw it. Not modeled:
+drawing it with income per treatment, and paying its required minimum.
 
 `registries.accounts_by_kind` lists every kinded account by `(country, code)`, and
 `registries.by_treatment_class(cls, owner, year)` those the classification rule below puts in a waterfall class.
@@ -211,8 +211,8 @@ it with income per treatment, and paying its required minimum, come with the exi
 
 The household waterfall (`Family(withdrawal_order=)`) draws by **treatment class**, in this default order:
 `cash` (bank accounts), `fixed_income`, `taxable` (brokerage), `tax_free_basis`, `tax_deferred`,
-`tax_free_earnings`, `reserve`. The older names are aliases, accepted everywhere a source is named (the spec's
-`withdrawal_order` and `withdrawal_floors`, `Family`, the RL env's orders); the draw events keep the older names:
+`tax_free_earnings`, `reserve`. The legacy names are aliases, accepted everywhere a source is named (the spec's
+`withdrawal_order` and `withdrawal_floors`, `Family`, the RL env's orders); the draw events use the legacy names:
 
 | Alias | Class |
 |---|---|
@@ -236,15 +236,15 @@ system that taxes its owner this year (`TaxSystem.treatment(kind, person, year)`
 has no separate basis class. That is where the U.S. 59.5 rule lives: the U.S. Roth IRA treatment's `roth_qualified`,
 so a Roth IRA's basis is drawn as `tax_free_basis` before 59.5 and with the rest of the account as
 `tax_free_earnings` from 59.5. A system with no view of the kind (`treatment` returns None, or a foreign kind whose
-treatment is Plan 40's) does not vote; with no vote at all, the kind's own country's treatment decides. A treatment
+treatment it does not model) does not vote; with no vote at all, the kind's own country's treatment decides. A treatment
 with no classes (a 529 plan) is not a waterfall source.
 
 *Example.* A U.S. citizen living in a country that taxes Roth IRA withdrawals as ordinary income is taxed by both
 systems. The U.S. treatment says `tax_free_basis` and `tax_free_earnings`; the other says `tax_deferred`. Rule 1
 makes the account `tax_deferred` for that person while both tax them, so neither tax-free step draws it. The same
-person back in the United States alone draws it as before. (No pack gives a U.S. kind a foreign view yet: those views,
-and drawing a reclassified U.S. account in its new step, are Plan 40's. The waterfall gates the Roth IRA's two
-tax-free steps on its classes today.)
+person back in the United States alone draws it in its U.S. classes. (No packaged country gives a U.S. kind a foreign
+view, and drawing a reclassified U.S. account in its new step is not modeled. The waterfall gates the Roth IRA's two
+tax-free steps on its classes.)
 
 **Sizing across returns.** The waterfall sizes its taxable steps against `TaxCoordinator.tax_with`, the year's tax
 summed over every system taxing the members. When one system files every member on one return (every U.S. household,
@@ -301,7 +301,7 @@ benefit_years)`.
 - **The tax year is the calendar year.** The coordinator refuses a system whose tax year does not end in
   December (`NotImplementedError`). Every system's year-end runs in the model's December.
 - **Settlement happens in each system's own month and currency.** When a unit pays as it goes
-  (`pays_during_year`: withholding or instalments; today the decision is the whole unit's, so one such system
+  (`pays_during_year`: withholding or instalments; the decision is the whole unit's, so one such system
   is enough), each system's balance is accrued in December to that system's labels, `TaxDue:<id>:<cc>` (a liability) or `TaxRefund:<id>:<cc>` (an asset), in the system's
   currency. The balance is paid or received in the system's `settlement_month` of the next year, from the
   payment unit's banks at that month's exchange rate. The U.S. keeps its bare labels, `TaxDue:<id>` and
@@ -351,8 +351,8 @@ program). At a death, each program both spouses claim floors the survivor's bene
 (`countries/us/social_security.py`, applied by the U.S. filing unit).
 
 **Totalization.** `Treaty.totalization` is a `Totalization` linking program pairs: a program short of its minimum
-counts the linked program's periods (`totalized_periods`); the benefit stays the program's own rule. No treaty
-carries the data yet.
+counts the linked program's periods (`totalized_periods`); the benefit stays the program's own rule. No packaged
+treaty carries the data.
 
 **U.S. Social Security** is `USSocialSecurity` (`countries/us/social_security.py`). The person's claim is
 `SocialSecurity` (`insurance/social_security.py`): its constructor and the spec's `people[].social_security` are the
@@ -380,7 +380,7 @@ a country without one).
 | `on_covered(person, coverage, month)` | Called each covered month before the premium (the U.S. logs the Medicare enrolment once). |
 | `out_of_pocket_bands(model)` | The age-banded out-of-pocket cost curve, or None. |
 | `long_term_care_program(person)` | The means-tested program that pays long-term care (a `MeansTestedCare`: `eligible(care)`, `patient_pay(care, cost)`), or None. |
-| `on_enter`, `on_leave` | A move here or away (`switch_health_system(person, old, new, month)`, which Plan 38.5's move runs). |
+| `on_enter`, `on_leave` | A move here or away (`switch_health_system(person, old, new, month)`, which a move runs). |
 
 The opt-in health agents ask the active system: `PublicHealthCoverage` (`healthcare/public_coverage.py`) charges a
 twelfth of the premium each covered month, `MedicalCosts` reads the out-of-pocket curve and `LongTermCare` asks the
@@ -488,7 +488,7 @@ columns.
 
 **Money sums.** In a model with more than one currency every model-frame money column converts each owner's value into
 the reporting currency before summing (a flow at the year's average rate, a balance at the month's); a person's own
-stats are kept in the reporting currency as they accrue. A one-currency model sums raw values, as before.
+stats are kept in the reporting currency as they accrue. A one-currency model sums raw values.
 
 **Returns.** `model.tax_returns[(system, year, unit_id)]` is any system's return (its detail record, or its
 `TaxResult`); the two-part `(year, unit_id)` keys, iteration and `len` are the U.S. returns. `.result(key)` is the
@@ -508,14 +508,14 @@ anything else, including a U.S. household with one foreign item.
 ## Limitations
 
 - **Spouses in different countries.** A married couple must live in the same country every month: the payment and
-  filing units cannot span countries yet. The validator errors `spouses_in_different_countries` (a known limitation,
+  filing units cannot span countries. The validator errors `spouses_in_different_countries` (a known limitation,
   not a spec mistake); a move event moves both spouses.
 - **The tax year is the calendar year** for every system (the coordinator refuses another `tax_year_end_month`).
 - **Paying as you go is decided for the whole payment unit**: if any system is paid during the year, every system's
   balance is accrued to its settlement month.
 - **Cross-border tax** (foreign tax credits on the U.S. return, treaties' tie-breakers, citizens abroad,
-  non-resident withholding beyond the stubs) is Plan 40's; the U.S. refuses foreign tax inputs.
-- **Currencies.** Inheritance transfers at a death are not converted (same-currency by construction today); a
+  non-resident withholding beyond the stubs) is not modeled; the U.S. refuses foreign tax inputs.
+- **Currencies.** Inheritance transfers at a death are not converted (same-currency by construction); a
   person's U.S. tax stats are in dollars whatever the reporting currency; `explain()`'s ledger sections add amounts in
   their own currencies.
 - **A spending budget that never moved** grows with the reporting currency's inflation, even in a foreign currency;
@@ -533,7 +533,7 @@ Two stub countries in the test packs (`life_model/tests/stub_countries/`) exerci
   foreign tax up to the ZY tax on the same income (one category). It settles in May. Its residence pension
   (`zy_pension`) pays 1/40 of 12,000 ZYD a year per whole year of residence after 18, with ten years needed.
 
-Their hooks (Plan 38.4): ZZ has a stub mortality table (`q` 1% for men, half for women, below 80; 1.0 from 80) and a
+Their hooks: ZZ has a stub mortality table (`q` 1% for men, half for women, below 80; 1.0 from 80) and a
 health system covering every resident for a flat 1,200 ZZD a year. ZY has no health model or mortality table, a 2%
 transfer tax at purchase and a 1.5% probate fee; its death rules step brokerage bases up.
 `tests/test_country_hooks.py` runs them, including a ZY death whose hooks run in order.

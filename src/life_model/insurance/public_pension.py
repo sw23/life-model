@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""A person's claim on a public pension program (Plan 38-D3): the agent that pays its benefit.
+"""A person's claim on a public pension program: the agent that pays its benefit.
 
 :class:`PublicPensionClaim` is the generic claim, for any program a country pack lists
 (``Country.public_pensions``, a :class:`~life_model.public_pension.PublicPension`). The program decides the

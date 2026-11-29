@@ -43,7 +43,7 @@ class Family(LifeModelAgent):
                 spill to the next source; statutory RMDs, HSA medical reimbursements, Roth
                 conversions, contribution plans and explicit events still run. Keyword-only.
             shared_waterfall (bool, optional): How married members pay (the household's grouping into payment
-                units, Plan 38.2): True, a couple always shares one waterfall; False, every member pays from their own
+                units): True, a couple always shares one waterfall; False, every member pays from their own
                 (joint accounts stay usable by both); None (the default), a couple shares one unless an election of a
                 tax system covering them keeps their money apart (``TaxSystem.pays_separately``: the U.S.
                 married-filing-separately election). Keyword-only.

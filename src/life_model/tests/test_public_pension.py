@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The public-pension protocol (Plan 38.3, 38-D3): programs, coverage and residence records, claims.
+"""The public-pension protocol: programs, coverage and residence records, claims.
 
 Worksheet (the stub programs, ``tests/stub_countries``; every run 2026-2027 with strict checks):
 

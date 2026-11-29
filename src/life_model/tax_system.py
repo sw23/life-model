@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The tax-system protocol and its neutral records (Plan 37).
+"""The tax-system protocol and its neutral records.
 
 Each country pack supplies one :class:`TaxSystem` (``Country.tax_system``). A tax system says who it
 taxes and how (:meth:`TaxSystem.connections`), groups the people it taxes into filing
@@ -16,13 +16,13 @@ The records here are country-neutral: a country's own detail goes in :attr:`TaxR
 ``TaxReturn``) and :attr:`FilingUnit.state`. Amounts are in the system's currency unless a field says
 otherwise. Months are 1-12; a ``(year, month)`` pair is a calendar month.
 
-Besides the return itself, a system answers the payment unit's settlement questions (Plan 37.3):
+Besides the return itself, a system answers the payment unit's settlement questions:
 :meth:`TaxSystem.preview` (the waterfall's sizing question, without the return's detail),
 :meth:`TaxSystem.prepare_year_end` and :meth:`TaxSystem.realize_gains` (the year-end ledger steps), and
 :meth:`TaxSystem.settle`, which records the year's return and hands the payment unit a
 :class:`YearEndSettlement` to pay.
 
-Payroll and payments during the year go through the systems too (Plan 37.4, 37-D4 and D7). A job asks its work
+Payroll and payments during the year go through the systems too. A job asks its work
 country's system for the payroll contributions on each payment (:meth:`TaxSystem.payroll`, a :class:`Pay` in,
 :class:`PayrollItem` records out) and its owner's residence system for the income tax withheld
 (:meth:`TaxSystem.withholding`, a :class:`WithheldTax`). A system that taxes as it goes
@@ -31,7 +31,7 @@ country's system for the payroll contributions on each payment (:meth:`TaxSystem
 in its calendar's ``settlement_month``; its instalments are :meth:`TaxSystem.instalments`. The
 ``payroll_maximums`` invariant reads :meth:`TaxSystem.payroll_checks`.
 
-The work system also says which public pension programs cover a job's pay (Plan 38.3):
+The work system also says which public pension programs cover a job's pay:
 :meth:`TaxSystem.covered_earnings` turns each payment's covered wages into :class:`CoveredEarnings`, which the job
 writes to the owner's coverage records (:mod:`life_model.public_pension`), with or without a withholding policy.
 """
@@ -107,7 +107,7 @@ def _frozen_mapping(value: Mapping) -> Mapping:
 
 
 class ConnectionKind(str, Enum):
-    """How a tax system connects to a person in a month (Plan 35 D6)."""
+    """How a tax system connects to a person in a month."""
 
     #: Taxed on worldwide income as a resident.
     RESIDENT = "resident"
@@ -187,7 +187,7 @@ class FilingUnit:
     """The people who file one return in tax system ``system`` for ``year``.
 
     ``kind`` is the system's own name for the return (``"married_filing_jointly"``); ``state`` is the
-    system's own object for the unit (the U.S. filing unit, Plan 37.3).
+    system's own object for the unit (the U.S. filing unit).
     """
 
     system: str
@@ -284,7 +284,7 @@ _RESULT_MAPPINGS = ("by_member", "foreign_tax_paid_out", "detail")
 
 @dataclass
 class YearEndSettlement:
-    """One filing unit's year-end settlement in one system, for its payment unit to pay (Plan 37.3).
+    """One filing unit's year-end settlement in one system, for its payment unit to pay.
 
     * ``lines``: the payment unit's bill lines (:class:`~life_model.people.payment_unit.BillLine`), in posting
       order. For a unit that pays a December lump they are the year's taxes, paid from the banks; for one that
@@ -295,7 +295,7 @@ class YearEndSettlement:
     * ``result``: the neutral :class:`TaxResult` when the system figures one (the next system's foreign-tax
       input), else None.
     * ``system``: the country code of the system that settled (the coordinator fills it in when a system leaves
-      it None), which names the balance labels a paid-as-you-go unit accrues the lines to (Plan 37.4).
+      it None), which names the balance labels a paid-as-you-go unit accrues the lines to.
     """
 
     currency: str
@@ -308,8 +308,8 @@ class YearEndSettlement:
 
 @dataclass(frozen=True)
 class RegionPack:
-    """A regional tax that applies to a filing unit this year (Plan 37-D6): a U.S. state, later a Canadian
-    province.
+    """A regional tax that applies to a filing unit this year: a U.S. state, or a province or similar region of
+    another country.
 
     The neutral layer only asks which apply (:meth:`TaxSystem.region_packs`): ``region`` is the country's region
     code, ``months`` the months of the year it applies to (the head lived there) and ``pack`` the country's own
@@ -342,10 +342,10 @@ def _check_day(owner: str, name: str, month: int, day: int) -> None:
 
 @dataclass(frozen=True)
 class TaxCalendar:
-    """A tax system's year (Plan 37-D4).
+    """A tax system's year.
 
     * ``tax_year_end_month``: the month tax year ``Y`` ends in (in calendar year ``Y``). The engine supports
-      only 12 for now and asserts it when a system is loaded (Plan 37.3).
+      only 12 and asserts it when a system is loaded.
     * ``settlement_month`` / ``settlement_day``: when the balance due is paid and a refund arrives, the first
       such date after the tax year ends.
     * ``instalment_dates``: the instalment due dates, ``(year offset, month, day)`` relative to the tax year
@@ -407,7 +407,7 @@ class Instalment:
     revenue agency, a ledger sink) and ``description`` the ledger cause. An instalment for a tax year that has
     ended (``tax_year`` before the model's year: its return is already accrued) is applied to the payer's
     balance on that return instead: it pays the balance due first, and the rest is refunded with it in the
-    settlement month (Plan 37.4).
+    settlement month.
     """
 
     tax_year: int
@@ -447,7 +447,7 @@ class ScheduledPayment:
 
 @dataclass(frozen=True)
 class Disposition:
-    """A sale or deemed sale of an asset, in the holder's ``currency`` (Plan 35 D8).
+    """A sale or deemed sale of an asset, in the holder's ``currency``.
 
     ``asset`` names what was sold (``"brokerage_lot"``, ``"home"``). ``acquired`` is the acquisition month,
     None when unknown; ``disposed`` the sale month. ``cost_basis`` is the engine's basis; a system applies
@@ -495,7 +495,7 @@ class Gain:
 @dataclass(frozen=True)
 class Pay:
     """One payment of wages by a job (a paycheck, or an RSU vest's supplemental wages), in the job's
-    ``currency``: what :meth:`TaxSystem.payroll` and :meth:`TaxSystem.withholding` are asked about (Plan 37.4).
+    ``currency``: what :meth:`TaxSystem.payroll` and :meth:`TaxSystem.withholding` are asked about.
 
     * ``regular`` / ``supplemental``: the payment's taxable regular and supplemental (bonus, vest) wages;
     * ``payroll_wages``: the wages payroll contributions are figured on (gross less the cafeteria-plan items);
@@ -515,10 +515,11 @@ class Pay:
 @dataclass(frozen=True)
 class PayrollItem:
     """One amount withheld from one payment, in the withholding system's currency: a payroll contribution
-    (``"social_security"``, ``"medicare"``; CPP and EI later) or, inside a :class:`WithheldTax`, income tax.
+    (``"social_security"``, ``"medicare"``; another country's, such as CPP and EI) or, inside a
+    :class:`WithheldTax`, income tax.
 
     * ``program``: the program a contribution pays into (``"social_security"`` for FICA's OASDI part), which
-      Plan 38.3 writes coverage records from; None for income tax.
+      the job writes coverage records from; None for income tax.
     * ``system``: the country code of the system it is withheld for.
     * ``sink``: where it is paid (a ledger sink; None: ``"<system>: <name>"``), ``description`` the ledger cause
       (None: the name).
@@ -553,7 +554,7 @@ class PayrollItem:
 
 @dataclass(frozen=True)
 class CoveredEarnings:
-    """Earnings one payment adds to a public pension program's coverage record (Plan 38.3), in the program's
+    """Earnings one payment adds to a public pension program's coverage record, in the program's
     currency: ``amount`` of covered earnings and, for a program that counts them, ``months`` of contributions."""
 
     program: str
@@ -563,7 +564,7 @@ class CoveredEarnings:
 
 @dataclass(frozen=True)
 class WithheldTax:
-    """The income tax a residence system withholds from one payment (Plan 37-D7), in its currency: the
+    """The income tax a residence system withholds from one payment, in its currency: the
     ``national`` part, posted before the payment's payroll contributions, and the ``regional`` part (a U.S.
     state's, a Canadian province's), posted after them. Either may be None."""
 
@@ -573,12 +574,12 @@ class WithheldTax:
 
 @dataclass(frozen=True)
 class PayrollCheck:
-    """One worker's year of one payroll item, for the ``payroll_maximums`` invariant (Plan 37-D7).
+    """One worker's year of one payroll item, for the ``payroll_maximums`` invariant.
 
     With ``exact`` the contribution must be ``rate_pct`` of the wages up to ``maximum`` (None: no maximum);
     otherwise it must be at least ``rate_pct`` of all the wages (a surtax may add to it), and nothing without
     wages. ``label`` names the item in the message (``"Social Security tax"``); ``rule`` is the invariant name
-    its violations are reported under (the U.S. keeps ``fica_wage_base``, the name it had before Plan 37.4).
+    its violations are reported under (the U.S. uses ``fica_wage_base``).
     """
 
     system: str
@@ -595,10 +596,10 @@ class PayrollCheck:
 
 
 # --------------------------------------------------------------------------------------------------
-# Account treatments (Plan 38-D1)
+# Account treatments
 # --------------------------------------------------------------------------------------------------
 
-#: The waterfall's treatment classes, in the default draw order (Plan 35 D9; Plan 38.2 draws by them).
+#: The waterfall's treatment classes, in the default draw order.
 TREATMENT_CLASSES = (
     "cash",
     "fixed_income",
@@ -637,7 +638,7 @@ class WithdrawalTax:
 
 @dataclass(frozen=True)
 class AccountTreatment:
-    """How one tax system taxes one account kind (``TaxSystem.treatment(kind, person, year)``, Plan 38-D1).
+    """How one tax system taxes one account kind (``TaxSystem.treatment(kind, person, year)``).
 
     ``treatment_classes`` are the waterfall classes (:data:`TREATMENT_CLASSES`) the kind's money falls in for this
     system: a Roth's basis and earnings are two classes; an empty tuple is not a household waterfall source (a 529
@@ -669,7 +670,7 @@ class AccountTreatment:
         return self.penalty_rate_rule(person, year)
 
     def classes_for(self, person: Any, year: int) -> tuple[str, ...]:
-        """The waterfall classes ``person``'s money in the kind falls in now (Plan 38-D2).
+        """The waterfall classes ``person``'s money in the kind falls in now.
 
         :attr:`treatment_classes`, except that a qualified withdrawal (``withdrawal.qualified(person, year)``: its
         earnings come out exempt) has no separate basis class: the whole balance is ``tax_free_earnings``, drawn
@@ -688,7 +689,7 @@ class AccountTreatment:
 
 @runtime_checkable
 class TaxSystem(Protocol):
-    """A country's tax system (Plan 37-D1). Packs implement it with plain classes (Plan 35 D17).
+    """A country's tax system. Packs implement it with plain classes.
 
     ``job`` is the engine's job and ``pay`` a :class:`Pay`; :meth:`treatment` returns an :class:`AccountTreatment`.
     """
@@ -735,7 +736,7 @@ class TaxSystem(Protocol):
 
     def treatment(self, kind: Any, person: Any, year: int) -> "AccountTreatment | None":
         """How this system taxes an account of ``kind`` (an :class:`~life_model.account.rules.AccountKind`) held by
-        ``person`` in ``year`` (Plan 38-D1); None when the system has no view of the kind."""
+        ``person`` in ``year``; None when the system has no view of the kind."""
         ...
 
     def capital_gain(self, disposition: Disposition, person: Any) -> Gain:
@@ -808,7 +809,7 @@ class TaxSystem(Protocol):
         ...
 
     def region_packs(self, unit: FilingUnit, year: int) -> list[RegionPack]:
-        """The regional taxes that apply to ``unit``'s return for ``year`` (Plan 37-D6), in the order lived in."""
+        """The regional taxes that apply to ``unit``'s return for ``year``, in the order lived in."""
         ...
 
     def on_payment_unit(self, unit: Any) -> None:
@@ -825,7 +826,7 @@ class TaxSystem(Protocol):
 
     def on_death(self, person: Any, month: YearMonth) -> None:
         """``person``'s death rules in ``month`` (a deemed disposition, the final return), run first at a death with an
-        inheritor (:mod:`life_model.death`; Plan 38-D4)."""
+        inheritor (:mod:`life_model.death`)."""
         ...
 
     def basis_at_death(self, asset: Any, *, share: float = 1.0) -> float | None:
@@ -851,12 +852,12 @@ class TaxSystemDefaults:
     for unpaid tax. A job's pay is asked about (:meth:`~TaxSystem.withholds_from` is True) and nothing is
     recorded of it; the year is not paid as it goes and there are no instalments; the balance labels carry the
     country code; nothing is checked against a payroll maximum; there are no region packs and nothing to check
-    when a payment unit is built. :meth:`settle` has no default: the stub systems
-    (Plan 37.6) implement it."""
+    when a payment unit is built. :meth:`settle` has no default: each system
+    implements its own (the stub systems do)."""
 
     #: Whether the system's :class:`TaxResult` ``payroll_employee`` includes the payroll contributions withheld from
     #: pay (the U.S. return settles all FICA). When False the contributions withheld for it are added to the model
-    #: frame's neutral ``Payroll Contributions`` column as they are posted (Plan 38-D6).
+    #: frame's neutral ``Payroll Contributions`` column as they are posted.
     payroll_on_return: bool = False
 
     def withholds_from(self, job: Any) -> bool:
@@ -911,7 +912,7 @@ class TaxSystemDefaults:
 
     def settle(self, unit: FilingUnit, year: int, inputs: TaxInputs, *, paid_as_you_go: bool) -> YearEndSettlement:
         raise NotImplementedError(
-            f"{type(self).__name__} cannot settle a year yet: per-system settlement arrives in Plans 37.4 and 37.6"
+            f"{type(self).__name__} cannot settle a year: the tax system does not implement settle()"
         )
 
     def expected_unpaid(self, unit: FilingUnit, year: int) -> float:
@@ -935,7 +936,7 @@ class TaxSystemDefaults:
     def pays_separately(self, person: Any, year: int) -> bool:
         return False
 
-    # Death, estate and housing (Plan 38-D4): no death rules, a carried-over basis, no estate tax, nothing allowed.
+    # Death, estate and housing: no death rules, a carried-over basis, no estate tax, nothing allowed.
 
     def on_death(self, person: Any, month: YearMonth) -> None:
         return None

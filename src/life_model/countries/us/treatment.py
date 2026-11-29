@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""How the United States taxes its own account kinds (Plan 38-D1): ``USTaxSystem.treatment(kind, person, year)``.
+"""How the United States taxes its own account kinds: ``USTaxSystem.treatment(kind, person, year)``.
 
 A treatment says whether contributions are deductible, whether growth is taxed each year, how a withdrawal's basis
 and earnings are taxed (with the qualification test), and the additional tax on an early or non-qualified
@@ -17,7 +17,7 @@ withdrawal. The penalties of the U.S. classes are these treatments' :meth:`~Acco
 * inherited pre-tax money: none (the death exception).
 
 ``TaxTreatment`` (``PRETAX``, ``ROTH``, ``HSA``) stays as the U.S. classes' convenience; :data:`BY_TAX_TREATMENT`
-maps it to these treatments. Foreign kinds' U.S. treatment is Plan 40.
+maps it to these treatments. Foreign kinds' U.S. treatment is not modeled.
 """
 
 from typing import Any
@@ -240,13 +240,13 @@ def us_treatment(kind: Any) -> AccountTreatment:
     """The U.S. treatment of the U.S. ``kind`` (an ``AccountKind`` or its code).
 
     Raises:
-        NotImplementedError: a foreign kind (the U.S. treatment of foreign kinds is Plan 40).
+        NotImplementedError: a foreign kind (the U.S. treatment of foreign kinds is not modeled).
         ValueError: an unknown U.S. kind.
     """
     code = getattr(kind, "code", kind)
     country = getattr(kind, "country", "US")
     if country != "US":
-        raise NotImplementedError(f"the U.S. treatment of {country} account kinds ({code}) arrives in Plan 40")
+        raise NotImplementedError(f"the U.S. treatment of {country} account kinds ({code}) is not modeled")
     try:
         return US_TREATMENTS[code]
     except KeyError:

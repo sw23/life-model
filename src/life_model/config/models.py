@@ -1717,10 +1717,10 @@ def deep_merge(base: dict[str, Any], overrides: dict[str, Any]) -> dict[str, Any
 
 
 class BaseFinancialConfigModel(StrictModel):
-    """The country-neutral config sections (Plan 36-D8): what neutral code may read.
+    """The country-neutral config sections: what neutral code may read.
 
     The economy (home appreciation defaults included), the bank and brokerage account sections, debt,
-    the neutral housing keys and payroll timing. There is no money-rounding section yet: amounts round
+    the neutral housing keys and payroll timing. There is no money-rounding section: amounts round
     by their currency's decimals. Every model has one base, carried by the U.S. tree
     (:class:`USConfigModel` extends this class and the packaged ``financial_defaults.yaml`` holds both),
     so ``model.config.economy`` and the other neutral paths are unchanged. Other countries' configs
@@ -1735,7 +1735,7 @@ class BaseFinancialConfigModel(StrictModel):
 
 
 class CountryConfigModel(StrictModel):
-    """Base for a country pack's config model (``Country.config_model``, Plan 36-D8).
+    """Base for a country pack's config model (``Country.config_model``).
 
     A country config holds the country's own sections and year-keyed table, and says how a simulated
     year is projected: which years are published, whether the years after the last one are indexed by

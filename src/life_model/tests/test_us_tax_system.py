@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The U.S. tax system as a wrapper over today's return (Plan 37.2).
+"""The U.S. tax system as a wrapper over the U.S. return code.
 
 The key test runs every household golden and the four examples with a spy on the settlement's
 ``build_tax_return`` call: at that moment the members' ledgers hold exactly what the year's ``TaxesDue``
@@ -76,12 +76,12 @@ class TestUSTaxSystem(unittest.TestCase):
         self.assertIs(system.calendar, US_TAX_CALENDAR)
 
     def test_later_tasks_are_explicit(self):
-        # Plan 38.1 implemented ``treatment`` for U.S. kinds; a foreign kind's U.S. treatment is Plan 40.
+        # ``treatment`` covers U.S. kinds; a foreign kind's U.S. treatment is not modeled.
         from ..account.rules import AccountKind, AccountRules
 
         unit = FilingUnit("US", 2030, (object(),), "single")
         foreign = AccountKind("zz_savings", "ZZ", AccountRules())
-        for call, task in ((lambda: US_TAX_SYSTEM.treatment(foreign, object(), 2030), "Plan 40"),):
+        for call, task in ((lambda: US_TAX_SYSTEM.treatment(foreign, object(), 2030), "is not modeled"),):
             with self.subTest(task=task), self.assertRaisesRegex(NotImplementedError, task):
                 call()
         self.assertEqual(US_TAX_SYSTEM.benefits(unit, 2030), [])
@@ -255,9 +255,9 @@ class TestComputeFields(unittest.TestCase):
             US_TAX_SYSTEM.compute(
                 filing, year, TaxInputs(hypothetical=((unit.members[0], IncomeEntry(IncomeType.WAGES, 1.0)),))
             )
-        with self.assertRaisesRegex(NotImplementedError, "Plan 40"):
+        with self.assertRaisesRegex(NotImplementedError, "foreign tax credit is not modeled"):
             US_TAX_SYSTEM.compute(filing, year, TaxInputs(foreign_tax={("CA", "pension"): 10.0}))
-        with self.assertRaisesRegex(NotImplementedError, "37.3"):
+        with self.assertRaisesRegex(NotImplementedError, "read by the filing units"):
             US_TAX_SYSTEM.compute(filing, year, TaxInputs(elections={"joint": True}))
 
 

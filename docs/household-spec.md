@@ -63,7 +63,7 @@ A complete household: metadata, optional economy overrides, people, relationship
 | `economy` | [Economy](#economy) (optional) |  | — |  | Economy overrides. |
 | `people` | list[[Person](#person)] |  | **required** |  | The people in the household (one family). |
 | `relationships` | [Relationships](#relationships) |  | {} |  | Marriages. |
-| `withdrawal_order` | list[`"cash"` \\| `"fixed_income"` \\| `"taxable"` \\| `"tax_free_basis"` \\| `"tax_deferred"` \\| `"tax_free_earnings"` \\| `"reserve"` \\| `"bank"` \\| `"brokerage"` \\| `"roth_basis"` \\| `"pretax"` \\| `"roth_earnings"`] (optional) |  | — | `Family.withdrawal_order` | Household payment waterfall: the order the treatment classes are drawn to pay bills and taxes, across every member. Each source exactly once, starting with 'cash'. Defaults to cash, fixed_income, taxable, tax_free_basis, tax_deferred, tax_free_earnings, reserve (fixed_income and reserve may be left out: they then take those places). The older names bank, brokerage, roth_basis, pretax and roth_earnings are aliases of cash, taxable, tax_free_basis, tax_deferred and tax_free_earnings. |
+| `withdrawal_order` | list[`"cash"` \\| `"fixed_income"` \\| `"taxable"` \\| `"tax_free_basis"` \\| `"tax_deferred"` \\| `"tax_free_earnings"` \\| `"reserve"` \\| `"bank"` \\| `"brokerage"` \\| `"roth_basis"` \\| `"pretax"` \\| `"roth_earnings"`] (optional) |  | — | `Family.withdrawal_order` | Household payment waterfall: the order the treatment classes are drawn to pay bills and taxes, across every member. Each source exactly once, starting with 'cash'. Defaults to cash, fixed_income, taxable, tax_free_basis, tax_deferred, tax_free_earnings, reserve (fixed_income and reserve may be left out: they then take those places). The legacy names bank, brokerage, roth_basis, pretax and roth_earnings are aliases of cash, taxable, tax_free_basis, tax_deferred and tax_free_earnings. |
 | `withdrawal_floors` | map[`"fixed_income"` \\| `"taxable"` \\| `"tax_deferred"` \\| `"tax_free"` \\| `"reserve"` \\| `"brokerage"` \\| `"pretax"` \\| `"roth"` → number] (optional) | USD | — | `Family.withdrawal_floors` | Household-wide minimum combined balance to keep in each named non-bank waterfall source ('tax_free', or 'roth', covers both tax-free classes against the combined Roth balance; 'brokerage' and 'pretax' are aliases of 'taxable' and 'tax_deferred'). Waterfall draws for bills and taxes stop at each floor and spill to the next source; statutory RMDs, HSA medical reimbursements, Roth conversions, contribution plans and explicit events still run. For cash floors, use a reserve bank account or SavingsPolicy.cash_floor. |
 | `events` | list[one of: [MarryEvent](#marryevent), [DivorceEvent](#divorceevent), [RetireEvent](#retireevent), [ChangeJobEvent](#changejobevent), [MoveEvent](#moveevent), [BuyHomeEvent](#buyhomeevent), [SellHomeEvent](#sellhomeevent), [OneTimeExpenseEvent](#onetimeexpenseevent), [RecurringExpenseEvent](#recurringexpenseevent), [ChangeSpendingEvent](#changespendingevent), [AddAccountEvent](#addaccountevent), [ReserveCashEvent](#reservecashevent), [ContributeEvent](#contributeevent), [StopContributionEvent](#stopcontributionevent), [ChangeContributionEvent](#changecontributionevent), [ConvertToRothEvent](#converttorothevent), [ClaimSocialSecurityEvent](#claimsocialsecurityevent), [ClaimPublicPensionEvent](#claimpublicpensionevent), [DieEvent](#dieevent), [RefinanceEvent](#refinanceevent), [MortgageRenewalEvent](#mortgagerenewalevent), [MortgageMaturityEvent](#mortgagematurityevent), [MortgagePrepaymentEvent](#mortgageprepaymentevent), [HelocDrawEvent](#helocdrawevent), [DrawBridgeEvent](#drawbridgeevent), [RepayBridgeEvent](#repaybridgeevent), [DisabilityEvent](#disabilityevent)] |  | [] |  | Dated life events. |
 | `actuals` | map[integer → [ActualRecords](#actualrecords)] (optional) |  | — |  | What the household's real documents say, by tax year (filed 1040 lines, W-2s, 1099s, statement balances): read by 'life-model reconcile' and the backtest, ignored by the builder. Keep real documents in my-models/ (git-ignored). |
@@ -85,13 +85,13 @@ Builds: `LifeModel`.
 | `seed` | integer (optional) |  | — | `LifeModel.seed` | Random seed (stochastic economy and mortality draws). |
 | `scenario` | string (optional) |  | — | `LifeModel.scenario` | Named economic/regulatory scenario from life_model.config.scenarios (e.g. 'recession'). |
 | `default_state` | string (optional) |  | — | `config.tax.state.default_state` | Two-letter state of residence for people without their own 'state'. Must have a state tax pack (unknown codes are errors, never a silent flat 6%). |
-| `default_country` | string (optional) |  | — |  | ISO 3166-1 alpha-2 code of the country that supplies the household's defaults (today: the reporting currency). Defaults to US. An unknown code is an error. A residence without a 'country' is still in the U.S., so 'state' keeps meaning a U.S. state. |
+| `default_country` | string (optional) |  | — |  | ISO 3166-1 alpha-2 code of the country that supplies the household's defaults (the reporting currency). Defaults to US. An unknown code is an error. A residence without a 'country' is still in the U.S., so 'state' keeps meaning a U.S. state. |
 | `reporting_currency` | string (optional) |  | — | `LifeModel.reporting_currency` | ISO 4217 code of the currency the results are reported in. Defaults to the default country's currency (USD). An unknown code is an error. |
 | `accepted_warnings` | list[string] (optional) |  | — |  | Validator warning codes the household keeps on purpose (e.g. [default_child_costs, cash_not_invested]): the validator drops them, so they do not fail --checks strict. Record why with the assumptions you report. Errors cannot be accepted. |
 
 ## Economy
 
-Overrides of the packaged economy (config ``economy``); unset fields keep the defaults. Same shape as the config block, with ``_pct`` names for the rates. The top-level series are the reporting currency's; ``currencies`` overrides another currency's series and ``fx`` the exchange rates (Plan 38.6).
+Overrides of the packaged economy (config ``economy``); unset fields keep the defaults. Same shape as the config block, with ``_pct`` names for the rates. The top-level series are the reporting currency's; ``currencies`` overrides another currency's series and ``fx`` the exchange rates.
 
 Builds: `config.economy`.
 
@@ -135,7 +135,7 @@ Builds: `config.economy.stochastic`.
 
 ## CurrencyEconomy
 
-Overrides of another currency's economic series (config ``economy.currencies.<CODE>``, Plan 36-D5): the inflation that grows a budget in that currency and the returns of its home market. Same fields as :class:`Economy`'s series; unset fields keep the config's (or the packaged defaults).
+Overrides of another currency's economic series (config ``economy.currencies.<CODE>``): the inflation that grows a budget in that currency and the returns of its home market. Same fields as :class:`Economy`'s series; unset fields keep the config's (or the packaged defaults).
 
 Builds: `config.economy.currencies`.
 
@@ -298,7 +298,7 @@ Builds: `Job + Salary`.
 | `payroll` | [Payroll](#payroll) (optional) |  | — | `Job.payroll` | Pre-tax payroll deductions. |
 | `remote_from` | list[string] (optional) |  | — | `Job.remote_from` | Countries (ISO 3166-1 alpha-2) the job can be worked from remotely: a move to one keeps the job, a move to any other country ends it. Its pay is converted into the bank's currency. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this job; default: the owner's country of residence when it is created. Fixed after. |
-| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the job's amounts; default: the country's currency. It must be the country's currency (other currencies for this kind come with Plan 38). |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the job's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## StockPlan
 
@@ -431,7 +431,7 @@ Builds: `CashReserve`.
 | `release_on` | date |  | **required** |  | Calendar date when the balance becomes available. |
 | `interest_pct` | number | percent | `0.0` |  | Annual interest rate accrued using actual days/365 (compounded at calendar month ends and booked through release_on); taxed as ordinary interest. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the owner's country of residence when it is created. Fixed after. |
-| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It must be the country's currency (other currencies for this kind come with Plan 38). |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## FixedIncomeAccount
 
@@ -519,7 +519,7 @@ Builds: `Job401kAccount`.
 | `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this plan; default: the owner's country of residence when it is created. Fixed after. |
-| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the plan's amounts; default: the country's currency. It must be the country's currency (other currencies for this kind come with Plan 38). |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the plan's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## MatchTier
 
@@ -547,7 +547,7 @@ Builds: `TraditionalIRA`.
 | `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the owner's country of residence when it is created. Fixed after. |
-| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It must be the country's currency (other currencies for this kind come with Plan 38). |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## RothIRA
 
@@ -567,7 +567,7 @@ Builds: `RothIRA`.
 | `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the owner's country of residence when it is created. Fixed after. |
-| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It must be the country's currency (other currencies for this kind come with Plan 38). |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## HealthSavingsAccount
 
@@ -588,7 +588,7 @@ Builds: `HealthSavingsAccount`.
 | `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the owner's country of residence when it is created. Fixed after. |
-| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It must be the country's currency (other currencies for this kind come with Plan 38). |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## Plan529
 
@@ -610,7 +610,7 @@ Builds: `Plan529`.
 | `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this plan; default: the owner's country of residence when it is created. Fixed after. |
-| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the plan's amounts; default: the country's currency. It must be the country's currency (other currencies for this kind come with Plan 38). |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the plan's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## InheritedPretaxAccount
 
@@ -626,7 +626,7 @@ Builds: `InheritedPretaxAccount`.
 | `decedent_name` | string |  | **required** | `InheritedPretaxAccount.decedent_name` | Name of the decedent. |
 | `years` | integer | years | `10` | `InheritedPretaxAccount.years` | Distribution window. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the owner's country of residence when it is created. Fixed after. |
-| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It must be the country's currency (other currencies for this kind come with Plan 38). |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## Pension
 
@@ -660,7 +660,7 @@ Builds: `Pension`.
 | `lump_sum_rate_pct` | number (optional) | percent | — | `Pension.lump_sum_rate_pct` | Interest rate for the lump sum's present value (configured default when unset). |
 | `rollover_account` | string (optional) |  | — | `Pension.rollover_account` | Id of the owner's traditional_ira the lump sum rolls into (untaxed); else it is paid to the bank and taxed. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this pension; default: the owner's country of residence when it is created. Fixed after. |
-| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the pension's amounts; default: the country's currency. It must be the country's currency (other currencies for this kind come with Plan 38). |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the pension's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## Annuity
 
@@ -689,7 +689,7 @@ Builds: `Annuity`.
 | `in_payout` | boolean |  | `False` | `Annuity.in_payout` | Already paying (an existing SPIA): payout_monthly is paid for life by the insurer (no reserve on the balance sheet; balance must be 0). |
 | `cola_pct` | number | percent | `0.0` | `Annuity.cola_percent` | Yearly payout increase in payout (a COLA rider). |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this annuity; default: the owner's country of residence when it is created. Fixed after. |
-| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the annuity's amounts; default: the country's currency. It must be the country's currency (other currencies for this kind come with Plan 38). |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the annuity's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## DonorAdvisedFund
 
@@ -707,7 +707,7 @@ Builds: `DonorAdvisedFund`.
 | `management_fee_pct` | number | percent | `0.6` | `DonorAdvisedFund.management_fee` | Annual fee. |
 | `distribution_pct` | number | percent (typically > 1) | `5.0` | `DonorAdvisedFund.distribution_rate` | Share granted to charity each year. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this fund; default: the owner's country of residence when it is created. Fixed after. |
-| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the fund's amounts; default: the country's currency. It must be the country's currency (other currencies for this kind come with Plan 38). |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the fund's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## Trust
 
@@ -726,7 +726,7 @@ Builds: `Trust`.
 | `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `Trust.growth_rate` | Annual return; 'economy' follows the asset class. |
 | `asset_class` | `"equity"` \\| `"bond"` \\| `"cash"` \\| string |  | `"equity"` | `Trust.asset_class` | Asset class. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this trust; default: the owner's country of residence when it is created. Fixed after. |
-| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the trust's amounts; default: the country's currency. It must be the country's currency (other currencies for this kind come with Plan 38). |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the trust's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## CarLoan
 
@@ -751,7 +751,7 @@ Builds: `CarLoan`.
 | `id` | string (optional) |  | — |  | Optional identifier for this debt, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `name` | string |  | `"Car"` | `CarLoan.name` | Vehicle (make/model). |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this loan; default: the owner's country of residence when it is created. Fixed after. |
-| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the loan's amounts; default: the country's currency. It must be the country's currency (other currencies for this kind come with Plan 38). |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the loan's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## StudentLoan
 
@@ -781,7 +781,7 @@ Builds: `StudentLoan`.
 | `deferment_until` | integer (optional) | year | — | `StudentLoan.deferment_until` | Last deferment year (inclusive): no payments through that December (unsubsidized interest capitalizes), then repayment over the months left. |
 | `qualifying_payments` | integer |  | `0` | `StudentLoan.qualifying_payments` | Forgiveness-qualifying payments already made under an income-driven plan. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this loan; default: the owner's country of residence when it is created. Fixed after. |
-| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the loan's amounts; default: the country's currency. It must be the country's currency (other currencies for this kind come with Plan 38). |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the loan's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## CreditCard
 
@@ -803,7 +803,7 @@ Builds: `CreditCard`.
 | `payment_monthly` | number | USD/month | `0.0` | `CreditCard.fixed_payment` | Monthly payment for the 'fixed' strategy. |
 | `spending_charged_pct` | number | percent | `0.0` | `CreditCard.spending_charge_pct` | Percent of the owner's monthly living spending charged to the card (up to the available credit) instead of paid from the bank; 'full_balance' then pays it each month with no interest. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this card; default: the owner's country of residence when it is created. Fixed after. |
-| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the card's amounts; default: the country's currency. It must be the country's currency (other currencies for this kind come with Plan 38). |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the card's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## HomeEquityLine
 
@@ -868,7 +868,7 @@ Builds: `Home`.
 | `pmi_monthly` | number (optional) | USD/month | — | `Home.pmi_monthly` | The statement's PMI premium (instead of the configured rate times the balance). PMI ends at 80% of the original value (by request), 78% by the original schedule, or the term's midpoint. |
 | `closing_cost_pct` | number (optional) | percent | — | `Home.closing_cost_percent` | Closing costs of a purchase, percent of the price (configured default when unset). |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this home; default: the owner's country of residence when it is created. Fixed after. |
-| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the home's amounts; default: the country's currency. It must be the country's currency (other currencies for this kind come with Plan 38). |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the home's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## Mortgage
 
@@ -960,7 +960,7 @@ Builds: `Apartment`.
 | `rent_monthly` | number | USD/month | **required** | `Apartment.monthly_rent` | Monthly rent. |
 | `rent_growth_pct` | number \\| `"economy"` | percent (typically > 1) | `5.0` | `Apartment.yearly_increase` | Yearly rent increase; 'economy' follows inflation. The core default is 5 (the validator warns when it is left unset). |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this rental; default: the owner's country of residence when it is created. Fixed after. |
-| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the rental's amounts; default: the country's currency. It must be the country's currency (other currencies for this kind come with Plan 38). |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the rental's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## LifeInsurance
 
@@ -989,7 +989,7 @@ Builds: `LifeInsurance`.
 | `premiums_paid` | number (optional) | USD | — | `LifeInsurance.premiums_paid` | Premiums paid so far: the policy's cost basis on a surrender (defaults to cash_value). |
 | `group` | boolean |  | `False` |  | Employer group life. NOT YET SUPPORTED (employer group life is not modeled): rejected by the validator. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this policy; default: the owner's country of residence when it is created. Fixed after. |
-| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the policy's amounts; default: the country's currency. It must be the country's currency (other currencies for this kind come with Plan 38). |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the policy's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## GeneralInsurance
 
@@ -1021,7 +1021,7 @@ Builds: `Insurance`.
 | `lifetime_benefit_max` | number (optional) | USD | — | `Insurance.lifetime_benefit_max` | ltc: the policy's lifetime benefit pool (unlimited when unset). |
 | `waive_premium_in_claim` | boolean |  | `True` | `Insurance.waive_premium_in_claim` | ltc: no premium for a year that starts while benefits are being paid. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this policy; default: the owner's country of residence when it is created. Fixed after. |
-| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the policy's amounts; default: the country's currency. It must be the country's currency (other currencies for this kind come with Plan 38). |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the policy's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## Marketplace
 

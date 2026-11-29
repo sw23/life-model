@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""Reusable test packs: two stub countries with their own tax systems (Plan 37.6; Plan 38.7 extends them).
+"""Reusable test packs: two stub countries with their own tax systems.
 
 * :mod:`.zz`: **ZZ** (currency ZZD), a flat 10% tax on residents and a 15% final tax on the ``PENSION`` and
   ``PRETAX_DISTRIBUTION`` income non-residents draw from ZZ; settled in March. Its coverage pension
@@ -11,7 +11,7 @@
 * :mod:`.zy`: **ZY** (currency ZYD), 10% and 30% brackets, crediting foreign tax up to the ZY tax on the same
   income (one category); settled in May. Its residence pension (``"zy_pension"``) pays 1/40 of a flat amount per
   year of residence after 18.
-* :mod:`.accounts`: their account kinds (Plan 38.1): ZZ's ``zz_tfsa`` (cumulative room with a residence condition)
+* :mod:`.accounts`: their account kinds: ZZ's ``zz_tfsa`` (cumulative room with a residence condition)
   and ZY's ``zy_rrsp`` (earned-income room), and their spec fragments.
 
 Both systems file individually, tax the income booked in the months the person is connected to them (each entry

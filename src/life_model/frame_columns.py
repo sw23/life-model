@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The model frame's neutral columns and each country's own columns (Plan 35 D14, Plan 38-D6).
+"""The model frame's neutral columns and each country's own columns.
 
 **Neutral columns** (:data:`NEUTRAL_COLUMNS`) describe any country's household, in the reporting currency:
 

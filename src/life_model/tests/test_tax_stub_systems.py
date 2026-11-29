@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""Two stub tax systems through the tax coordinator (Plan 37.6; the packs are in :mod:`.stub_countries`).
+"""Two stub tax systems through the tax coordinator (the packs are in :mod:`.stub_countries`).
 
 ZZ (ZZD) taxes residents at a flat 10% and non-residents at a 15% final tax on ZZ-source pensions and pre-tax
 draws, settling in March. ZY (ZYD) taxes residents at 10% up to 10,000 ZYD and 30% above, credits foreign tax up
@@ -38,8 +38,8 @@ Worksheet (2026)
   is 10,000 ZYD, so ZY's income is 110,000, its tax 1,000 + 30% x 100,000 = 31,000, the limit 31,000 - 1,600 =
   29,400 and the credit still 14,400 (ZZ's 7,200 ZZD at December's 2): ZY 2027 = **16,600 ZYD**.
 
-(The ZY pension is paid into the primary bank, the ZZD one, at its face amount: the engine does not yet convert
-income received into a bank in another currency, which leaves the tax figures untouched.)
+(The ZY pension is paid into the primary bank, the ZZD one, converted into ZZD; the deposit leaves the tax figures
+untouched.)
 
 **The marginal cost of a 1,000 ZZD draw from the ZZ pension**, for that ZY resident in July 2026 (six months
 booked: 24,000 ZZD and 6,000 ZYD), in the payment currency, ZYD:

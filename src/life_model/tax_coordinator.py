@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The tax coordinator (Plan 35 D6, Plan 37-D3): who taxes a payment unit's members this year, and in which order.
+"""The tax coordinator: who taxes a payment unit's members this year, and in which order.
 
 A :class:`TaxCoordinator` belongs to one :class:`~life_model.people.payment_unit.PaymentUnit`. For the model's
 current year it:
@@ -25,8 +25,8 @@ the draw or sale itself costs), and runs the year-end steps of every system (:me
 one filing unit, and every question is passed straight to it, so it computes the same floats in the same order.
 
 A coordinator is rebuilt with its payment unit (every month); within a year it keeps its systems and filing
-units. The months a member is connected to a system do not change what a system computes yet: Plan 40 taxes
-part-year residents by their segments.
+units. The months a member is connected to a system do not change what a system computes: part-year residence
+is not modeled.
 """
 
 from typing import TYPE_CHECKING, Any
@@ -119,7 +119,7 @@ class TaxCoordinator:
                 if system.calendar.tax_year_end_month != 12:
                     raise NotImplementedError(
                         f"{code}'s tax year ends in month {system.calendar.tax_year_end_month}: only calendar-year "
-                        "tax systems are supported (Plan 37-D4)"
+                        "tax systems are supported"
                     )
                 segments = [segment for link in links for segment in link.segments]
                 resident = [segment.start_month for segment in segments if segment.kind is RESIDENT]
@@ -169,7 +169,7 @@ class TaxCoordinator:
     def region_packs(self) -> "dict[str, list[RegionPack]]":
         """The regional taxes that apply this year, by system in computing order: each system's answer for each of
         its filing units (:meth:`~life_model.tax_system.TaxSystem.region_packs`; a U.S. return's states). The
-        neutral layer asks only which apply; computing them is the system's (Plan 37-D6)."""
+        neutral layer asks only which apply; computing them is the system's."""
         year = self.year
         return {
             system.country: [pack for unit in units for pack in system.region_packs(unit, year)]
@@ -297,7 +297,7 @@ class TaxCoordinator:
                 if settlement.system is None:
                     settlement.system = system.country
                 if settlement.result is not None:
-                    # Every system's return is kept by (system, year, unit) (Plan 38-D6); the U.S. records its own.
+                    # Every system's return is kept by (system, year, unit); the U.S. records its own.
                     unit.members[0].model.tax_returns.record(
                         system.country, unit.members[0].unique_id, settlement.result
                     )
@@ -310,7 +310,7 @@ class TaxCoordinator:
 
     def pays_during_year(self) -> bool:
         """Whether any system taxing the members is paid as it goes this year (withholding or instalments): the
-        unit's December settlement then accrues every system's balance to its settlement month (Plan 37.4)."""
+        unit's December settlement then accrues every system's balance to its settlement month."""
         year = self.year
         return any(system.pays_during_year(unit, year) for system, units in self._systems_and_units() for unit in units)
 

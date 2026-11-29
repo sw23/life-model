@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""U.S. payroll: FICA and income tax withheld from a job's pay (Plan 37-D7), behind ``USTaxSystem``.
+"""U.S. payroll: FICA and income tax withheld from a job's pay, behind ``USTaxSystem``.
 
 A job asks its work country's system for the payroll contributions on each payment and its owner's residence
 system for the income tax withheld (:class:`~life_model.tax_system.Pay` in). For the U.S. both are the job's
@@ -132,7 +132,7 @@ def _amount(amounts: dict, name: str) -> float:
 def payroll_checks(model: Any, year: int) -> list[PayrollCheck]:
     """Each worker's Social Security tax (exactly the rate on the wages up to the wage base) and Medicare tax (at
     least the base rate on all wages, none without wages) on the year's U.S. returns, reported under the
-    invariant's pre-Plan-37.4 name ``fica_wage_base``."""
+    invariant name ``fica_wage_base``."""
     rates = model.config_for_year(year).tax.fica
     checks = []
     for tax_return in model.tax_returns.for_year(year):

@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The U.S. tax system (Plan 37-D1): the federal and state return behind the neutral protocol.
+"""The U.S. tax system: the federal and state return behind the neutral protocol.
 
 :class:`USTaxSystem` is the U.S. pack's ``Country.tax_system``. It says whom the U.S. taxes
 (:meth:`USTaxSystem.connections`), groups them into returns with their filing statuses
@@ -101,11 +101,10 @@ class USTaxSystem(TaxSystemDefaults):
     def connections(self, person: Any, year: int) -> list[Segment]:
         """The months of ``year`` the U.S. taxes ``person``.
 
-        A U.S. citizen or permanent resident (in that month) is ``RESIDENT``: taxed on worldwide income. Plan 40B
-        tags the months such a person lives abroad ``CITIZEN_ABROAD``; until then they are ``RESIDENT`` too,
-        as the return has always taxed them. Anyone else is ``RESIDENT`` in the months they live in the U.S.
-        and ``NONRESIDENT`` (taxed on U.S.-source income only) otherwise. A person without a residence
-        timeline is a full-year resident.
+        A U.S. citizen or permanent resident (in that month) is ``RESIDENT``: taxed on worldwide income,
+        in the months they live abroad too (the U.S. does not tag those months ``CITIZEN_ABROAD``). Anyone else
+        is ``RESIDENT`` in the months they live in the U.S. and ``NONRESIDENT`` (taxed on U.S.-source income
+        only) otherwise. A person without a residence timeline is a full-year resident.
         """
         if not hasattr(person, "residence_at"):
             return [Segment(RESIDENT)]
@@ -162,14 +161,14 @@ class USTaxSystem(TaxSystemDefaults):
         return self.result(unit, self.us_return(unit, year, inputs))
 
     def us_return(self, unit: FilingUnit, year: int, inputs: TaxInputs) -> USReturn:
-        """The U.S. figures :meth:`compute` summarizes: today's ``get_income_taxes_due`` and, without
+        """The U.S. figures :meth:`compute` summarizes: the filing unit's ``get_income_taxes_due`` and, without
         hypothetical additions, the year's payments, Form 2210 and ``TaxReturn``, as December settlement
         figures them for a return built now.
 
         ``inputs.hypothetical`` entries are summed by income type onto ``get_income_taxes_due``'s
         keywords (:data:`HYPOTHETICAL_KEYWORDS`). Each entry's member must be on the return; the
         early-withdrawal penalty of a hypothetical pre-tax draw is split across members in the order the
-        waterfall draws, as today. With hypothetical additions there is no Form 2210 (the waterfall's
+        waterfall draws. With hypothetical additions there is no Form 2210 (the waterfall's
         previews have none) and no ``TaxReturn``.
         """
         tax_unit = self._tax_unit(unit, year)
@@ -284,11 +283,10 @@ class USTaxSystem(TaxSystemDefaults):
     @staticmethod
     def _check_inputs(inputs: TaxInputs) -> None:
         if inputs.foreign_tax:
-            raise NotImplementedError("the U.S. foreign tax credit is not modeled yet (Plan 40)")
+            raise NotImplementedError("the U.S. foreign tax credit is not modeled")
         if inputs.elections:
             raise NotImplementedError(
-                "U.S. elections are the members' filing statuses, read by the filing units (Plan 37.3), "
-                "not TaxInputs.elections"
+                "U.S. elections are the members' filing statuses, read by the filing units, not TaxInputs.elections"
             )
 
     def _tax_unit(self, unit: FilingUnit, year: int) -> "USFilingUnit":
@@ -315,13 +313,13 @@ class USTaxSystem(TaxSystemDefaults):
             if keyword is None:
                 raise NotImplementedError(
                     f"USTaxSystem.compute previews only {sorted(t.value for t in HYPOTHETICAL_KEYWORDS)} "
-                    f"income, not {entry.income_type.value!r} (Plan 37.3)"
+                    f"income, not {entry.income_type.value!r}"
                 )
             additions[keyword] = additions.get(keyword, 0.0) + entry.amount
         return additions
 
     # ----------------------------------------------------------------------------------------------
-    # Payroll and payments during the year (Plan 37.4)
+    # Payroll and payments during the year
     # ----------------------------------------------------------------------------------------------
 
     def withholds_from(self, job: Any) -> bool:
@@ -345,7 +343,7 @@ class USTaxSystem(TaxSystemDefaults):
     def covered_earnings(
         self, job: Any, wages: float, items: "tuple[PayrollItem, ...]" = (), *, kind: str = "wages"
     ) -> "list[CoveredEarnings]":
-        """Social Security coverage (Plan 38.3): the payment's FICA wages, or net earnings from self-employment, on
+        """Social Security coverage: the payment's FICA wages, or net earnings from self-employment, on
         every payment (``countries.us.social_security.covered_earnings``; the FICA items, present only under a
         withholding policy, name the same program)."""
         from .social_security import covered_earnings
@@ -360,7 +358,7 @@ class USTaxSystem(TaxSystemDefaults):
         return any(_pays_during_year(member) for member in unit.members)
 
     def balance_labels(self, person: Any) -> tuple[str, str]:
-        """``TaxDue:<id>`` and ``TaxRefund:<id>``: the U.S. balances keep the labels they had before Plan 37.4."""
+        """``TaxDue:<id>`` and ``TaxRefund:<id>``: the U.S. balance labels carry no country code."""
         from ...people.payment_unit import tax_due_label, tax_refund_label
 
         return tax_due_label(person), tax_refund_label(person)
@@ -417,7 +415,7 @@ class USTaxSystem(TaxSystemDefaults):
         return payroll.payroll_checks(model, year)
 
     # ----------------------------------------------------------------------------------------------
-    # Region packs (Plan 37-D6)
+    # Region packs
     # ----------------------------------------------------------------------------------------------
 
     def region_packs(self, unit: FilingUnit, year: int) -> "list[RegionPack]":
@@ -440,21 +438,21 @@ class USTaxSystem(TaxSystemDefaults):
         return any(segment.kind is not NONRESIDENT for segment in self.connections(person, year))
 
     # ----------------------------------------------------------------------------------------------
-    # Later tasks
+    # Account treatments and gains
     # ----------------------------------------------------------------------------------------------
 
     def treatment(self, kind: Any, person: Any, year: int) -> Any:
         """The U.S. treatment of a U.S. account kind (:func:`~life_model.countries.us.treatment.us_treatment`; a
-        foreign kind's is Plan 40)."""
+        foreign kind's U.S. treatment is not modeled)."""
         from .treatment import us_treatment
 
         return us_treatment(kind)
 
     def capital_gain(self, disposition: Disposition, person: Any) -> Gain:
-        raise NotImplementedError("capital gains through the tax system arrive in Plan 38 (Plan 35 D8)")
+        raise NotImplementedError("the U.S. return figures capital gains itself (realize_gains), not capital_gain")
 
     # ----------------------------------------------------------------------------------------------
-    # Death, estate and housing (Plan 38-D4)
+    # Death, estate and housing
     # ----------------------------------------------------------------------------------------------
 
     def basis_at_death(self, asset: Any, *, share: float = 1.0) -> float | None:

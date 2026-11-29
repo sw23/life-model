@@ -17,9 +17,9 @@ Income producers append typed entries via :meth:`IncomeLedger.add`; nothing writ
 The tax computation reads ``ordinary_taxable`` (income tax base) and ``fica_wages`` (payroll tax
 base) off the ledger, so income tax and payroll tax each see the correct base.
 
-:class:`IncomeType` is the vocabulary every country shares (Plan 35 D7). How the U.S. groups it
+:class:`IncomeType` is the vocabulary every country shares. How the U.S. groups it
 (``PREFERENTIAL_TYPES``, ``NON_TAXABLE_TYPES``, ``NET_INVESTMENT_TYPES``, the state Treasury-interest
-exemption) is U.S. law and lives in :mod:`life_model.countries.us.income_rules` (Plan 37-D5); the names stay
+exemption) is U.S. law and lives in :mod:`life_model.countries.us.income_rules`; the names stay
 importable from here. The ledger properties that apply those groupings delegate to the U.S. rules; the raw
 :attr:`IncomeLedger.entries` and :meth:`IncomeLedger.totals_by_type` are the neutral API.
 """
@@ -83,7 +83,7 @@ class IncomeEntry:
     #: income to the state of residence that month.
     month: int | None = None
     #: ISO 4217 code of the currency ``amount``, ``fica_wages`` and ``gross`` are in: the producing agent's
-    #: (Plan 35 D7). None for an entry recorded without one, read as the tax system's currency.
+    #: None for an entry recorded without one, read as the tax system's currency.
     currency: str | None = None
     #: Where the income arises (the producing agent's jurisdiction country), when it comes from one.
     source_country: str | None = None
@@ -94,10 +94,7 @@ class IncomeEntry:
     def amount_in(self, currency: str, fx=None, *, field: str = "amount") -> float:
         """``field`` (``"amount"``, ``"fica_wages"`` or ``"gross"``) in ``currency``, converted by ``fx`` (an
         :class:`~life_model.fx.FxService`) at the rate of the entry's month. The identity for an entry in
-        ``currency`` (or recorded without one).
-
-        A temporary helper for the U.S. tax path (Plan 36.6): Plan 37 moves the conversion rule into the U.S.
-        tax system.
+        ``currency`` (or recorded without one). The U.S. tax path converts entries with it (:func:`entry_in_usd`).
         """
         value = getattr(self, field)
         if self.currency is None or self.currency == currency:
@@ -110,8 +107,7 @@ class IncomeEntry:
 
 def entry_in_usd(entry: IncomeEntry, fx) -> IncomeEntry:
     """``entry`` with its amounts in the U.S. return's currency, converted by :meth:`IncomeEntry.amount_in`
-    at the entry's month: the entry itself when it already is (a temporary helper; Plan 37 moves the rule into
-    the U.S. tax system)."""
+    at the entry's month: the entry itself when it already is."""
     if entry.currency is None or entry.currency == US_TAX_CURRENCY:
         return entry
     return replace(
@@ -185,7 +181,7 @@ class IncomeLedger:
         """Append an income entry (``source`` labels it for the tax return; keyword-only).
 
         ``origin`` is the agent that produced it: the entry takes its ``currency`` and its jurisdiction's
-        country as ``source_country`` (Plan 35 D7). ``currency`` / ``source_country`` set them directly (an
+        country as ``source_country``. ``currency`` / ``source_country`` set them directly (an
         amount the U.S. return figures itself, such as a deduction, is in :data:`US_TAX_CURRENCY`).
         """
         self.append(self._entry(income_type, amount, fica_wages, 0.0, source, origin, currency, source_country))
@@ -371,7 +367,7 @@ class IncomeLedger:
 
     def totals_by_type(self, currency: str | None = None) -> "dict[IncomeType, float]":
         """Taxable amount contributed by each income type, preferential types included: the neutral total every
-        tax system can read (Plan 37-D5).
+        tax system can read.
 
         ``currency`` is the currency to total in, each entry converted at the rate of its own month
         (:meth:`IncomeEntry.amount_in`); None is the U.S. return's, :data:`US_TAX_CURRENCY`.
@@ -393,7 +389,7 @@ class IncomeLedger:
         return totals
 
 
-# The U.S. groupings of the vocabulary (Plan 37-D5) live in the U.S. pack; the names stay importable from here.
+# The U.S. groupings of the vocabulary live in the U.S. pack; the names stay importable from here.
 # Imported last: the U.S. rules module reads ``IncomeType`` from this one.
 from ..countries.us import income_rules as _us_rules
 from ..countries.us.income_rules import (  # noqa: F401

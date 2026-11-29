@@ -218,7 +218,7 @@ class Job(LifeModelAgent):
                 ``yearly_increase`` applies to other years); sets ``salary.raises``.
             jurisdiction, currency: The job's country (default: the owner's residence) and its pay's currency.
             remote_from: Countries (ISO codes) the job can be worked from while it stays in its own country: a move
-                there keeps it (Plan 38-D5), where a move to any other country ends it. Pay into a bank in another
+                there keeps it, where a move to any other country ends it. Pay into a bank in another
                 currency is converted (``ledger.post_inflow`` / ``post_transfer``).
 
         Every argument after ``owner`` is keyword-only.
@@ -381,7 +381,7 @@ class Job(LifeModelAgent):
         return self.payroll.withholding if self.payroll is not None else None
 
     def _tax_systems(self) -> tuple:
-        """``(work system, residence system)`` for this month's pay (Plan 37-D7): the tax system of the job's
+        """``(work system, residence system)`` for this month's pay: the tax system of the job's
         country, which takes the payroll contributions, and of the owner's residence this month, which
         withholds income tax (None for a country without one)."""
         from ..countries import get_country
@@ -402,7 +402,7 @@ class Job(LifeModelAgent):
         return work
 
     def record_coverage(self, wages: float, *, kind: str = "wages", items: tuple = ()) -> None:
-        """Write one payment's public pension coverage to the owner's records (Plan 38.3): the work system's
+        """Write one payment's public pension coverage to the owner's records: the work system's
         :meth:`TaxSystem.covered_earnings <life_model.tax_system.TaxSystem.covered_earnings>` of ``wages`` (payroll
         wages, or the self-employment profit with ``kind="self_employment"``) and of the system's payroll ``items``
         on the payment. Every payment is recorded, with or without a withholding policy."""
@@ -501,7 +501,7 @@ class Job(LifeModelAgent):
 
     def _book_payroll_contributions(self, system, items) -> None:
         """Add the payroll contributions in ``items`` (those naming a program) to the year's neutral ``Payroll
-        Contributions`` column, in the reporting currency at this month's rate (Plan 38-D6)."""
+        Contributions`` column, in the reporting currency at this month's rate."""
         amount = sum(item.employee for item in items if item.program is not None)
         if not amount:
             return
@@ -696,7 +696,7 @@ class Job(LifeModelAgent):
 
     def _pay_account(self, bank):
         """Where a paycheck is booked: the payee's bank (``bank``, the owner's ``cash_destination``), or, when it holds
-        another currency than the job's pay (a remote job, Plan 38-D5), this job's payroll clearing account
+        another currency than the job's pay (a remote job), this job's payroll clearing account
         ``Payroll:<id>`` in the job's currency, from which :meth:`_remit` converts the take-home into the bank."""
         ledger = self.model.ledger
         if not ledger.converts(self, bank):

@@ -65,7 +65,7 @@ def _check_residence(model: LifeModel, place: Jurisdiction) -> None:
     """Refuse a residence the engine cannot simulate.
 
     A U.S. state needs a tax pack (:class:`~life_model.config.models.UnknownStateError`). Another country
-    must be registered and simulated (until Plan 37, only test-only countries), with a region from its table.
+    must be registered and simulated (only test-only stub countries are), with a region from its table.
     """
     if place.country == _US:
         if place.region is not None:
@@ -121,7 +121,7 @@ class Person(LifeModelAgent):
     )
 
     #: A person's stats are kept in the reporting currency (their tallies are converted as they accrue in a model
-    #: with more than one currency), so model sums do not convert them again (Plan 38-D6; ``MoneyStat``).
+    #: with more than one currency), so model sums do not convert them again (``MoneyStat``).
     STATS_IN_REPORTING_CURRENCY: ClassVar[bool] = True
 
     # Mortality is drawn in pre_step after the month's income and benefits arrived (0), so a death in
@@ -179,7 +179,7 @@ class Person(LifeModelAgent):
                 or ``"US"`` is the United States, with ``state`` as its region. Another country is
                 given alone (a country-level residence) or through ``jurisdiction``; with ``state`` it is
                 a :class:`~life_model.countries.RegionFieldError` (the message names the country's own
-                region field). Until Plan 37 only the U.S. and test-only countries can be lived in
+                region field). Only the U.S. and test-only countries can be lived in
                 (:class:`~life_model.countries.UnsupportedCountryError`).
             jurisdiction (Jurisdiction, optional): The residence as a
                 :class:`~life_model.jurisdiction.Jurisdiction` (keyword-only), in place of ``state`` and
@@ -252,9 +252,9 @@ class Person(LifeModelAgent):
             if index > first and place.country != before.country
         )
         self._moved_in: int | None = None
-        #: The person's citizenships (Plan 36-D3), in the order given.
+        #: The person's citizenships, in the order given.
         self.citizenships: tuple[Citizenship, ...] = held
-        # One CountryProfile per country the person connects to, in connection order (Plan 35 D19), and the
+        # One CountryProfile per country the person connects to, in connection order, and the
         # profiles made before their country connected (adopted by connect_country).
         self._profiles: dict[str, CountryProfile] = {}
         self._unconnected_profiles: dict[str, CountryProfile] = {}
@@ -264,11 +264,11 @@ class Person(LifeModelAgent):
         for citizenship in held:
             self.connect_country(citizenship.country)
             self.model.register_country(citizenship.country)
-        # The U.S. record behind the legacy tax properties (filing_status, agi_history, ...; Plan 37-D9). Every
+        # The U.S. record behind the legacy tax properties (filing_status, agi_history, ...). Every
         # person has one; for a person the U.S. never connected to it waits aside until it does.
         self._us = self._profiles.get(_US) or self._unconnected_profile(_US)
         #: The currency of the person's own pseudo-accounts (cash outside a bank, unpaid-bills debt, a return's
-        #: balance due or refund): the currency of the residence at construction, fixed after (Plan 36-D4).
+        #: balance due or refund): the currency of the residence at construction, fixed after.
         self.currency: str = get_country(self.residence.country).currency.code
         self.model.register_currency(self.currency, self)
         if spending.person is self and spending.currency is None:
@@ -278,7 +278,7 @@ class Person(LifeModelAgent):
         # The U.S. tax state (filing status, returns, carryforwards, payments, balances) is in self._us.
         self._us.estimated_payments = estimated_payments
         #: The balances due and refunds receivable on other tax systems' returns, by balance label
-        #: (``TaxDue:<id>:<cc>``, ``TaxRefund:<id>:<cc>``), each in its system's currency (Plan 37.4).
+        #: (``TaxDue:<id>:<cc>``, ``TaxRefund:<id>:<cc>``), each in its system's currency.
         self.tax_balances: dict[str, float] = {}
         self.gender = gender
         self.mortality_mode = mortality_mode
@@ -310,7 +310,7 @@ class Person(LifeModelAgent):
         # Medical costs reimbursed tax-free from HSAs this year (reset at year end).
         self.hsa_medical_reimbursed = 0.0
         self.social_security: SocialSecurity | None = None
-        #: The person's claims on public pension programs, by program (Plan 38-D3): ``SocialSecurity`` under
+        #: The person's claims on public pension programs, by program: ``SocialSecurity`` under
         #: ``"social_security"``, a ``PublicPensionClaim`` for any other program.
         self.public_pension_claims: dict[str, Any] = {}
         self.retirement_triggered = False
@@ -498,7 +498,7 @@ class Person(LifeModelAgent):
     def move_to(self, place: "Jurisdiction") -> None:
         """Live in ``place`` from the current month on (later entries of the timeline are kept).
 
-        Only the residence timeline changes (Plan 38.5 adds the mechanics of a move between countries).
+        Only the residence timeline changes (:meth:`move` runs the steps of a move between countries).
         A country the person had not connected to gets its :class:`CountryProfile` now.
         """
         from ..model import month_index
@@ -523,7 +523,7 @@ class Person(LifeModelAgent):
         the current month (``(year, month)``; default: now). ``MoveEvent`` calls it for the person and the spouse.
 
         The residence timeline changes as :meth:`move_to` changes it. A move within a country (a U.S. state change)
-        does nothing else. A move to another country then runs, in order (Plan 38-D5), each step posting a typed
+        does nothing else. A move to another country then runs, in order, each step posting a typed
         event (``moved_country`` first):
 
         1. the old country's tax system's ``on_emigrate`` (``emigrated``);
@@ -558,9 +558,9 @@ class Person(LifeModelAgent):
         self._run_move_hooks(old, place, now, new_spending)
 
     def events(self):
-        """A dated ``residency`` entry that changes the country runs the move's steps in its month (Plan 38.6): the
+        """A dated ``residency`` entry that changes the country runs the move's steps in its month: the
         timeline already holds the new residence, so this is :meth:`move` without the timeline change. An entry
-        within a country (a U.S. state change) only changes the timeline, as before."""
+        within a country (a U.S. state change) only changes the timeline."""
         if not self._timeline_moves or self.is_deceased:
             return
         from ..model import month_index
@@ -762,7 +762,7 @@ class Person(LifeModelAgent):
         person reaches ``from_age`` when later, through the current month (or the ``(year, month)``
         ``through``).
 
-        The timeline starts at the model's first month: residence before the run is not recorded yet.
+        The timeline starts at the model's first month: residence before the run is not recorded.
         """
         from ..model import month_index
 
@@ -839,7 +839,7 @@ class Person(LifeModelAgent):
         """Every :class:`CountryProfile`, by country, in connection order."""
         return dict(self._profiles)
 
-    # The U.S. tax state under its old names (Plan 37-D9): each property reads and writes the U.S. profile.
+    # The U.S. tax state under its legacy names: each property reads and writes the U.S. profile.
 
     @property
     def filing_status(self) -> "FilingStatus":
@@ -959,7 +959,7 @@ class Person(LifeModelAgent):
         return self.model.year
 
     def _income_fx(self):
-        """The model's exchange rates, for income entries in another currency (Plan 36.6)."""
+        """The model's exchange rates, for income entries in another currency."""
         return self.model.fx
 
     @property
@@ -1516,7 +1516,7 @@ class Person(LifeModelAgent):
 
         In a multi-currency model ``amount`` is in the bank's currency: accounts in that currency are drawn first, each
         other account is asked for what converts into the amount still wanted, and the bank receives what
-        ``post_transfer`` delivers (Plan 38-D2)."""
+        ``post_transfer`` delivers."""
         destination = self.cash_destination
         ledger = self.model.ledger
         # The caller's reason (e.g. "fund 2031 bills and taxes") wins over the generic one.
@@ -1738,7 +1738,7 @@ class Person(LifeModelAgent):
     def early_withdrawal_penalty(self, amount: float) -> float:
         """Additional tax a pre-tax distribution of ``amount`` would incur at this person's age.
 
-        The pre-tax 401(k) kind's treatment's penalty (Plan 38-D2; the U.S.: IRC §72(t), the configured additional
+        The pre-tax 401(k) kind's treatment's penalty (the U.S.: IRC §72(t), the configured additional
         tax before the federal retirement age, 59.5, ``countries.us.treatment.early_distribution_penalty``).
         """
         treatment = self._kind_treatment(Job401kAccount.kind)
@@ -2180,7 +2180,7 @@ class Person(LifeModelAgent):
 
     def annual_mortality_chance(self) -> float:
         """This year's probability of death: the ``q`` at the person's age in the mortality table of the country they
-        live in this month (``Country.mortality_table``, Plan 38-D4; ``OTHER`` blends the sexes; 0 in a country
+        live in this month (``Country.mortality_table``; ``OTHER`` blends the sexes; 0 in a country
         without a table), raised by long-term care to ``1 - (1 - q) ** m`` (a hazard ratio of the care setting's
         multiplier ``m``)."""
         table = get_country(self.residence.country).mortality_table
@@ -2474,7 +2474,7 @@ class Person(LifeModelAgent):
         return systems
 
     def _step_up_taxable_basis(self):
-        """Each death tax system's death rules (Plan 38-D4, :mod:`life_model.death`, step 1): its
+        """Each death tax system's death rules (:mod:`life_model.death`, step 1): its
         :meth:`~life_model.tax_system.TaxSystem.on_death`, then the basis of each asset by
         :meth:`~life_model.tax_system.TaxSystem.basis_at_death` (the U.S.: reset to fair market value, IRC §1014).
 
@@ -2821,8 +2821,8 @@ class Person(LifeModelAgent):
 
     def _apply_estate_tax(self, inheritor: "Person", taxable_base: float, estate=None):
         """Each death tax system's estate tax on the estate (``taxable_base``: the gross estate net of the marital
-        share, final expenses and debts), then probate in each country the estate holds property in (Plan 38-D4,
-        :mod:`life_model.death`, steps 3 and 4). The U.S. estate tax is
+        share, final expenses and debts), then probate in each country the estate holds property in
+        (:mod:`life_model.death`, steps 3 and 4). The U.S. estate tax is
         :func:`~life_model.countries.us.estate.us_estate_tax`.
 
         Each charge is paid by the residual inheritor (documented simplification: no
@@ -2906,7 +2906,7 @@ class Person(LifeModelAgent):
 
     def on_year_end(self):
         # After the year's return was settled: next year's ledger and limits start empty. The invariant checker's
-        # currency_consistency rule reads the year's income entries without a currency first (Plan 36.6).
+        # currency_consistency rule reads the year's income entries without a currency first.
         snapshot = self.model._invariant_snapshots.get(self.model.year)
         if snapshot is not None and self.model.multi_currency:
             snapshot.setdefault("income_without_currency", []).extend(
@@ -2970,7 +2970,7 @@ class RecurringExpense(SpendingLine):
 
 @dataclass(frozen=True)
 class SpendingBudget:
-    """A replacement spending budget, in the new country's currency (``Person.move(new_spending=)``, Plan 38-D5):
+    """A replacement spending budget, in the new country's currency (``Person.move(new_spending=)``):
     :class:`Spending`'s own arguments. ``growth_pct`` None follows the new currency's inflation."""
 
     base_annual: float
@@ -3014,7 +3014,7 @@ class Spending(LifeModelAgent):
                 person is created count as applied (the entered amounts are today's).
             jurisdiction, currency (optional): Where the spending happens and its currency, for the spending
                 and all its lines (keyword-only). Unset, both follow the person's residence when the person
-                is created (Plan 36-D4); fixed after.
+                is created; fixed after.
         """
         super().__init__(model)
         #: Set when the person is known (``Person`` calls :func:`~life_model.situs.assign_situs`).
@@ -3071,7 +3071,7 @@ class Spending(LifeModelAgent):
         budget: "SpendingBudget | None" = None,
         jurisdiction: "Jurisdiction | None" = None,
     ) -> None:
-        """Restate the budget in ``currency`` (a move between countries, Plan 38-D5): the base and every line times
+        """Restate the budget in ``currency`` (a move between countries): the base and every line times
         ``rate`` (units of ``currency`` per unit of the old one), or replaced by ``budget`` (its base, growth,
         lines and schedule, already in ``currency``). The year's tallies and the unpaid one-time expenses are
         converted either way. The lines that follow the economy grow with ``currency``'s inflation from now on

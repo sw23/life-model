@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""``RegisteredAccount``: the generic account of a country's registered kind (Plan 38-D1, Plan 35 D17).
+"""``RegisteredAccount``: the generic account of a country's registered kind.
 
 A new country needs no account classes: an RRSP, a TFSA or an FHSA is a ``RegisteredAccount(owner,
 kind=...)`` whose behavior comes from its :class:`~life_model.account.rules.AccountKind`'s rules:
@@ -18,8 +18,8 @@ kind=...)`` whose behavior comes from its :class:`~life_model.account.rules.Acco
   ``ineligible_contribution`` rule applies to an ineligible one.
 * **Eligibility.** A planned contribution while the rules say the owner is ineligible is refused (0.0).
 * **Required withdrawals.** The year's minimum (``rules.required_withdrawals``) is figured at the year start as
-  :attr:`rmd_for_year`; paying it out, and the income of every draw, come with the treatment-class waterfall
-  (Plan 38.2) and the country packs (Plans 38.7 and 39).
+  :attr:`rmd_for_year`. Not modeled: paying it out, and drawing the account in the waterfall with the income of
+  each draw.
 * **Taxation** is the tax systems' (``TaxSystem.treatment``): a registered account books no income itself.
 
 Growth is the :class:`~life_model.base_classes.Investment` growth in the account's currency.
@@ -171,15 +171,15 @@ class RegisteredAccount(KindedAccount, Investment):
         otherwise it is posted as new money from ``source``.
 
         Raises:
-            NotImplementedError: ``from_account`` holds another currency (converted contributions arrive with the
-                currency-aware waterfall, Plan 38.2).
+            NotImplementedError: ``from_account`` holds another currency (converted contributions are not
+                supported).
         """
         if amount <= 0:
             return 0.0
         source_currency = getattr(from_account, "currency", None)
         if source_currency is not None and source_currency != self.currency:
             raise NotImplementedError(
-                f"contributing {source_currency} to a {self.currency} {self.kind.code} account arrives with Plan 38.2"
+                f"contributing {source_currency} to a {self.currency} {self.kind.code} account is not supported"
             )
         year = self.model.year
         eligible = self.eligibility(year)

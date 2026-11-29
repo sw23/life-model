@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""Payment-unit grouping as a household rule (``Family(shared_waterfall=)``, Plan 38.2) and draw sizing across
+"""Payment-unit grouping as a household rule (``Family(shared_waterfall=)``) and draw sizing across
 several returns.
 
 **Grouping.** By default a married couple shares one waterfall unless an election of a tax system covering them keeps

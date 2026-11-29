@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The U.S. per-person tax state lives in ``person.profile("US")`` (Plan 37-D9, task 37.5).
+"""The U.S. per-person tax state lives in ``person.profile("US")``.
 
 ``Person`` keeps its old attribute names as properties over the :class:`USProfile`. A stub country's profile
 on the same person, written to every month under the same attribute names, leaves every U.S. result unchanged;
@@ -253,7 +253,7 @@ class TestUSProfileAcrossAMove(unittest.TestCase):
         self.assertEqual(list(person.profiles), ["ZZ"])
         with self.assertRaises(KeyError):
             person.profile("US")
-        # The legacy names still work, on the record kept aside for the U.S.
+        # The legacy names work, on the record kept aside for the U.S.
         self.assertEqual(person.filing_status, FilingStatus.SINGLE)
         person.capital_loss_carryforward = 1500.0
         record = us_profile(person)

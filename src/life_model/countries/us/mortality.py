@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The U.S. mortality table (Plan 38-D4): the SSA period life table, :data:`US_MORTALITY_TABLE`.
+"""The U.S. mortality table: the SSA period life table, :data:`US_MORTALITY_TABLE`.
 
 It is the U.S. pack's ``Country.mortality_table``, read for the months a person lives in the U.S.
 ``life_model.people.mortality`` re-exports :data:`mortality_rates` and keeps its functions, which read this table.

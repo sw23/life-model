@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The U.S. property rules (Plan 38-D4) and the U.S. tax rules for a home.
+"""The U.S. property rules and the U.S. tax rules for a home.
 
 :data:`US_PROPERTY_RULES` is the U.S. pack's ``Country.property_rules``:
 

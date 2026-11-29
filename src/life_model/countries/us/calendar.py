@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The U.S. federal tax calendar (Plan 37-D4).
+"""The U.S. federal tax calendar.
 
 The tax year is the calendar year. The return is due April 15 of the next year, when the model pays the
 balance due and a refund arrives. Estimated tax is due on the Form 1040-ES dates: April 15, June 15 and

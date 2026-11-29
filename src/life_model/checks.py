@@ -16,7 +16,7 @@ simulated month (when it collects data), along with the range of ledger entries 
 so the check also works on a finished run. The monthly check (``monthly=True``) is the finer guard:
 every month's change in net worth must equal that month's ledger flows.
 
-**Currencies** (Plan 36-D6). In a model with more than one currency, money is conserved in each currency on
+**Currencies.** In a model with more than one currency, money is conserved in each currency on
 its own (that currency's balance-sheet lines against its entries, an ``fx_conversion`` leg counting as an
 external flow) and in the reporting currency (every entry converted at its month's rate, plus the
 ``fx_revaluation`` entries that carry the rate changes). ``currency=`` selects one currency's records.

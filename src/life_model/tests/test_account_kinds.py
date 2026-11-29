@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The U.S. account kinds and their rules, and ``RegisteredAccount`` for a stub country's kinds (Plan 38.1).
+"""The U.S. account kinds and their rules, and ``RegisteredAccount`` for a stub country's kinds.
 
 The ZZ resident in :class:`TestRegisteredAccountSimulation` has a ZZD bank of 50,000 and a ``zz_tfsa`` account (5,000
 of room a year while resident in ZZ, a withdrawal restored the next January 1), with a bank contribution plan of
@@ -199,7 +199,7 @@ class TestUSKinds(unittest.TestCase):
         self.assertEqual(roth.treatment_classes, ("tax_free_basis", "tax_free_earnings"))
         with self.assertRaisesRegex(ValueError, "unknown U.S. account kind 'ira'"):
             US_TAX_SYSTEM.treatment("ira", None, 2030)
-        with self.assertRaisesRegex(NotImplementedError, "Plan 40"):
+        with self.assertRaisesRegex(NotImplementedError, "is not modeled"):
             US_TAX_SYSTEM.treatment(AccountKind("x", "ZZ", AccountRules()), None, 2030)
 
 
@@ -215,7 +215,7 @@ class TestRegisteredAccount(unittest.TestCase):
         self.assertEqual((account.jurisdiction.country, account.currency), ("ZZ", "ZZD"))
         self.assertEqual(account.contribution_basis, 1_000.0)
         self.assertIs(account.rules, ZZ_TFSA.rules)
-        self.assertIsNone(account.treatment())  # the stub system has no view of its kinds yet (Plan 38.7)
+        self.assertIsNone(account.treatment())  # the stub system has no view of its kinds
         self.assertEqual(self.model.registries.registered_accounts.get_items(self.person), [account])
         self.assertEqual(self.model.registries.accounts_by_kind.get_items(("ZZ", "zz_tfsa")), [account])
         self.assertEqual(self.model.registries.by_treatment_class("tax_free_basis"), [])
@@ -265,10 +265,10 @@ class TestRegisteredAccount(unittest.TestCase):
         self.assertEqual(account.remaining_contribution_room(), 0.0)  # no room accrues abroad
         self.assertEqual(account.excess_contributions(), 1_000.0)
 
-    def test_cross_currency_contributions_wait_for_38_2(self):
+    def test_cross_currency_contributions_are_refused(self):
         bank = BankAccount(self.person, company="Bank", balance=1_000.0, currency="ZZD")
         account = RegisteredAccount(self.person, ZY_RRSP, opening_room=500.0)
-        with self.assertRaisesRegex(NotImplementedError, "Plan 38.2"):
+        with self.assertRaisesRegex(NotImplementedError, "is not supported"):
             account.contribute(100.0, from_account=bank)
 
     def test_a_kind_without_room_and_with_required_withdrawals(self):

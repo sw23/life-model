@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The room models of ``account.rules`` (Plan 38.1), with hand-worked tables.
+"""The room models of ``account.rules``, with hand-worked tables.
 
 **CumulativeRoom** (the TFSA shape): 5,000 a year, accruing only in a year the owner lives in ZZ for at least one
 month; resident in 2026, 2027 and 2029, abroad all of 2028. A withdrawal is restored on the next January 1.

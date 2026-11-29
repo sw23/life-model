@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The SLM adviser refuses a household in a jurisdiction it was not trained on (Plan 38-D7)."""
+"""The SLM adviser refuses a household in a jurisdiction it was not trained on."""
 
 import unittest
 

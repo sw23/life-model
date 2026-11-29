@@ -98,7 +98,7 @@ class Stat:
             flow (bool, optional): A flow over the year (income, taxes, spending) rather than a balance
                 read at year end. Flow stats accumulate month by month and are reset to 0 after each
                 year's row is collected (keyword-only).
-            country (str, optional): The country whose column this is (``"US"`` for the U.S. columns, Plan 38-D6),
+            country (str, optional): The country whose column this is (``"US"`` for the U.S. columns),
                 None for a neutral column (keyword-only; see :mod:`life_model.frame_columns`).
         """
         self.name = name
@@ -142,8 +142,8 @@ class MoneyStat(Stat):
     def model_reporter(self, model: "LifeModel"):
         """The stat's sum, as :meth:`Stat.model_reporter`; in a model that holds more than one currency, each owner's
         value is first converted from its currency (``model.agent_currencies``) into the reporting currency: a flow
-        at the year's average rate, a balance at the current month's rate (Plan 38-D6). A one-currency model adds
-        the raw values, as before."""
+        at the year's average rate, a balance at the current month's rate. A one-currency model adds
+        the raw values."""
         if not model.multi_currency:
             return super().model_reporter(model)
         name, reporting, currencies = self.name, model.reporting_currency, model.agent_currencies
@@ -202,7 +202,7 @@ class EventKind(str, Enum):
     MORTGAGE_PREPAYMENT = "mortgage_prepayment"
     CASH_RESERVED = "cash_reserved"
     CLOSING_SHORTFALL = "closing_shortfall"
-    # A move between countries (Plan 38-D5), in the order Person.move posts them.
+    # A move between countries, in the order Person.move posts them.
     MOVED_COUNTRY = "moved_country"
     EMIGRATED = "emigrated"
     IMMIGRATED = "immigrated"
@@ -799,7 +799,7 @@ class LifeModel(mesa.Model):
         #: The countries the model involves (residences, citizenships, agents' jurisdictions), in first-use order.
         self.countries: dict[str, None] = {}
         #: True once the model involves more than one country: with :attr:`multi_currency`, the model frame then
-        #: gains the neutral columns (Plan 38-D6, :mod:`life_model.frame_columns`).
+        #: gains the neutral columns (:mod:`life_model.frame_columns`).
         self.multi_country = False
         # What the neutral frame columns are figured from, captured at each year end (see frame_columns).
         self.neutral_marks: dict = {}
@@ -981,7 +981,7 @@ class LifeModel(mesa.Model):
         checking = self.checks != "off"
         track = self.datacollector is not None or checking or self.collect_positions
         if self._fx_marks:
-            # Last month end's foreign-currency balances, revalued to this month's rates (Plan 36-D6). Posted
+            # Last month end's foreign-currency balances, revalued to this month's rates. Posted
             # before the month opens, so it falls between months (and between years in January).
             self.ledger.post_revaluation(self._fx_marks)
             self._fx_marks = {}
@@ -1565,7 +1565,7 @@ class LifeModelAgent(mesa.Agent):
         """Post-step phase. Called for all agents after the step phase."""
 
     #: True when the agent's stats are already in the reporting currency (a person's), so model sums do not convert
-    #: them from the agent's currency (Plan 38-D6).
+    #: them from the agent's currency.
     STATS_IN_REPORTING_CURRENCY: ClassVar[bool] = False
 
     def remove(self):

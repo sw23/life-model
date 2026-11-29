@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""Which tools support a household's jurisdictions (Plan 35 D16, Plan 38-D7).
+"""Which tools support a household's jurisdictions.
 
 The simulator, ``explain``, ``compare``, Monte Carlo and the validator work for every registered country. Some tools
 are built on one country's law or data and refuse anything else: the RL environment (``deepqlearning/``) and the SLM

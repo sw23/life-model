@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The U.S. groupings of the shared income vocabulary (Plan 35 D7, Plan 37-D5).
+"""The U.S. groupings of the shared income vocabulary.
 
 :class:`~life_model.tax.income.IncomeType` is every country's vocabulary; how the U.S. groups it is U.S. law
 and lives here:

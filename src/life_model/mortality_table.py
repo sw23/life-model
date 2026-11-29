@@ -3,10 +3,10 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The mortality-table hook (Plan 38-D4): each country's table of annual death probabilities.
+"""The mortality-table hook: each country's table of annual death probabilities.
 
-A person's chance of death in a month comes from the table of the country they live in that month (Plan 35 D3:
-the mortality table belongs to the country of residence), ``Country.mortality_table``. A table answers
+A person's chance of death in a month comes from the table of the country they live in that month (the
+mortality table belongs to the country of residence), ``Country.mortality_table``. A table answers
 :meth:`MortalityTable.annual_probability`, the probability ``q`` of dying within a year at an age; the person turns
 it into a monthly hazard (:func:`monthly_hazard`). A country without a table has no mortality model: its residents'
 ``q`` is 0 (the validator warns ``no_mortality_table``), and the month's draw is still taken, so the random stream

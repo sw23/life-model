@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The config set (Plan 36-D8): the neutral base plus one config per country.
+"""The config set: the neutral base plus one config per country.
 
 Every model has one base, :class:`~life_model.config.models.BaseFinancialConfigModel`: the economy, the
 bank and brokerage sections, debt, the neutral housing keys and payroll timing. The U.S. tree

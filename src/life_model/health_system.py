@@ -3,9 +3,9 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The health-system hook (Plan 38-D4): a country's public health coverage.
+"""The health-system hook: a country's public health coverage.
 
-Public health coverage belongs to the country of residence (Plan 35 D3). A country pack supplies a
+Public health coverage belongs to the country of residence. A country pack supplies a
 :class:`HealthSystem` as ``Country.health_system``; the person's *active* system is their residence country's that
 month (:func:`active_health_system`). It answers:
 
@@ -21,9 +21,9 @@ month (:func:`active_health_system`). It answers:
 A country that defines no health system has none: :class:`NoHealthSystem` covers nobody and charges nothing, and
 the validator warns ``no_public_health_model`` once per such country.
 
-**State and moves.** What a system remembers about a person (an enrolment, for a later late-enrolment penalty) lives
+**State and moves.** What a system remembers about a person (an enrolment month, for example) lives
 in the person's profile for its country (``person.profile(cc).health``), so it is kept after a move and found again
-on a return. :func:`switch_health_system` is the switch a move runs (Plan 38.5): the old system's
+on a return. :func:`switch_health_system` is the switch a move runs: the old system's
 :meth:`~HealthSystem.on_leave`, then the new one's :meth:`~HealthSystem.on_enter`.
 
 The U.S. system (:mod:`life_model.countries.us.health`) wraps Medicare with IRMAA, the ACA marketplace and Medicaid's
@@ -77,7 +77,7 @@ class MeansTestedCare(Protocol):
 
 @runtime_checkable
 class HealthSystem(Protocol):
-    """A country's public health system (Plan 38-D4). Packs implement it with plain classes (Plan 35 D17)."""
+    """A country's public health system. Packs implement it with plain classes."""
 
     #: The country code and the currency its premiums are in.
     country: str
@@ -171,7 +171,7 @@ def active_health_system(person: Any) -> HealthSystem:
 
 
 def switch_health_system(person: Any, old: str, new: str, month: YearMonth) -> None:
-    """Switch ``person`` from country ``old``'s health system to ``new``'s in ``month`` (a move, Plan 38.5): the old
+    """Switch ``person`` from country ``old``'s health system to ``new``'s in ``month`` (a move): the old
     system's :meth:`~HealthSystem.on_leave`, then the new one's :meth:`~HealthSystem.on_enter`. Each system's state
     stays in the person's profile for its country, so a return finds it again."""
     if old == new:

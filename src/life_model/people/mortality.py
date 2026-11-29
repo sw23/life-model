@@ -5,7 +5,7 @@
 
 """Mortality functions on the U.S. table (their earlier home).
 
-The SSA period life table is the U.S. pack's (:mod:`life_model.countries.us.mortality`, Plan 38-D4): a person's
+The SSA period life table is the U.S. pack's (:mod:`life_model.countries.us.mortality`): a person's
 mortality is read from their country of residence's ``Country.mortality_table``. :data:`mortality_rates` is
 re-exported here, and these functions read the U.S. table. :func:`monthly_hazard` is
 :func:`life_model.mortality_table.monthly_hazard`.

@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""Account kinds and their product rules (Plan 38-D1; Plan 35 D9 and D17).
+"""Account kinds and their product rules.
 
 An account's *kind* is a country's product: a U.S. traditional IRA, a Canadian TFSA. Each country declares its
 kinds as :class:`AccountKind` ``(code, country, rules)``, and :class:`AccountRules` describes the product, not
@@ -31,7 +31,7 @@ How a kind is taxed is each tax system's answer, ``TaxSystem.treatment(kind, per
 belongs to the treatment.
 
 A kind's per-person room lives in the owner's profile for the kind's country (``person.profile(cc).rooms``, a
-:class:`RoomState` keyed by the room's ``limit_group`` or the kind's code, Plan 35 D19), so it follows the person
+:class:`RoomState` keyed by the room's ``limit_group`` or the kind's code), so it follows the person
 across accounts and years. The U.S. classes keep their own per-account counters and read only the limits from
 their rules (:mod:`life_model.countries.us.accounts`).
 
@@ -178,7 +178,7 @@ class RoomState:
 
 @runtime_checkable
 class RoomModel(Protocol):
-    """A kind's contribution room (Plan 38-D1). Every amount is in the account's currency."""
+    """A kind's contribution room. Every amount is in the account's currency."""
 
     #: Kinds of one owner with the same non-None group share one room.
     limit_group: str | None
@@ -209,7 +209,7 @@ class RoomModel(Protocol):
         ...
 
     def reaccrue(self, state: RoomState, person: Any, year: int) -> None:
-        """Re-figure ``year``'s new room after the owner's residence timeline changed (a move, Plan 38-D5): the
+        """Re-figure ``year``'s new room after the owner's residence timeline changed (a move): the
         room accrued at January 1 read the timeline as it was declared then."""
         ...
 
@@ -422,7 +422,7 @@ class RequiredWithdrawals:
 @dataclass(frozen=True)
 class Conversion:
     """The kind becomes ``to_kind`` (a code of the same country) by the end of the year the owner reaches ``by_age``
-    (an RRSP becomes a RRIF at 71; Plan 39 wires it)."""
+    (an RRSP becomes a RRIF at 71). The engine does not apply a conversion: the rule is data only."""
 
     to_kind: str
     by_age: float
@@ -455,7 +455,7 @@ class Successor:
 
 @dataclass(frozen=True)
 class AccountRules:
-    """A kind's product rules (Plan 38-D1). ``currencies`` None means the kind's country's currency only."""
+    """A kind's product rules. ``currencies`` None means the kind's country's currency only."""
 
     room: RoomModel | None = None
     eligibility: Callable[[Any, int], Eligibility] = always_eligible
@@ -493,8 +493,8 @@ class AccountKind:
         return group if group is not None else self.code
 
     def on_owner_moved(self, person: Any, accounts: "list[Any]", old: str, new: str, month: tuple[int, int]) -> list:
-        """``person``, who owns ``accounts`` of this kind, moved from country ``old`` to ``new`` in ``month`` (Plan
-        38-D5; their residence is already the new one).
+        """``person``, who owns ``accounts`` of this kind, moved from country ``old`` to ``new`` in ``month``
+        (their residence is already the new one).
 
         Re-figures the year's room when one exists (its accrual may read the residence), then the eligibility; while
         ineligible, every planned contribution (``ContributionPlan``) into these accounts is closed. Returns
@@ -547,7 +547,7 @@ class KindedAccount:
 
     def classes(self, year: int | None = None) -> tuple[str, ...]:
         """The waterfall classes this account falls in for its owner now: every system taxing the owner votes and
-        the most-taxed treatment wins (:func:`~life_model.account.classes.account_classes`, Plan 38-D2)."""
+        the most-taxed treatment wins (:func:`~life_model.account.classes.account_classes`)."""
         from .classes import account_classes
 
         return account_classes(self, year)

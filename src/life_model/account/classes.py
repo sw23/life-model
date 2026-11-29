@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""Treatment classes (Plan 38-D2): the household waterfall's sources, their aliases, and each account's class.
+"""Treatment classes: the household waterfall's sources, their aliases, and each account's class.
 
 The waterfall draws by **treatment class** (:data:`~life_model.tax_system.TREATMENT_CLASSES`): ``cash`` (bank
 accounts), ``fixed_income``, ``taxable`` (brokerage), ``tax_free_basis``, ``tax_deferred``, ``tax_free_earnings``
@@ -16,7 +16,7 @@ gives it (``TaxSystem.treatment(kind, person, year)`` → :meth:`AccountTreatmen
 (:func:`combine_classes`): if any system draws ordinary income from it, it is ``tax_deferred``; else if any taxes
 its gains, ``taxable``; else it is tax-free, with a separate ``tax_free_basis`` class only when every system lets
 the basis out free before the earnings. A system with no view of the kind (``treatment`` returns None, or a foreign
-kind whose treatment is Plan 40's) does not vote; when no taxing system has a view, the kind's own country's
+kind whose treatment it does not model) does not vote; when no taxing system has a view, the kind's own country's
 treatment decides. Bank, brokerage and fixed-income holdings have no kind: they are ``cash``, ``taxable``,
 ``fixed_income`` (or ``reserve``).
 """
@@ -44,7 +44,7 @@ __all__ = [
     "taxing_systems",
 ]
 
-#: The waterfall sources' older names -> their treatment classes (Plan 38-D2).
+#: The waterfall sources' legacy names -> their treatment classes.
 SOURCE_ALIASES: dict[str, str] = {
     "bank": "cash",
     "brokerage": "taxable",
@@ -102,7 +102,7 @@ def taxing_systems(person: Any, year: int) -> "list[TaxSystem]":
 def _view(system: "TaxSystem", kind: Any, person: Any, year: int) -> "AccountTreatment | None":
     try:
         return system.treatment(kind, person, year)
-    except NotImplementedError:  # a foreign kind's treatment in that system is a later plan's (Plan 40)
+    except NotImplementedError:  # the system does not model a foreign kind's treatment
         return None
 
 

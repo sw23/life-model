@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The currency-aware waterfall (Plan 38-D2): bills in their currencies, banks in another currency converted, income
+"""The currency-aware waterfall: bills in their currencies, banks in another currency converted, income
 deposited converted, the tax hold-back across systems.
 
 **The household.** Rae, 70, lives in ZZ (payment currency ZZD) and spends 30,000 ZZD a year (2,500 a month). She has a

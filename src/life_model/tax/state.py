@@ -15,7 +15,7 @@ Two code paths coexist:
   (exempting retirement distributions and/or Social Security where the state does) before applying
   the pack's flat rate or brackets.
 
-The states are the U.S. tax system's region packs (Plan 37-D6): :mod:`life_model.countries.us.regions` wraps
+The states are the U.S. tax system's region packs: :mod:`life_model.countries.us.regions` wraps
 this module for the U.S. return and owns the federal filing-status keys a pack's tables are read by
 (``STATE_STATUS_KEYS``, importable here as ``_STATUS_KEYS``); the Treasury-interest exemption is
 :func:`life_model.countries.us.income_rules.state_exempt_interest`.
@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..config.financial_config import resolve_financial_config as _fin
 from ..countries.us.income_rules import state_exempt_interest
-from ..countries.us.regions import STATE_STATUS_KEYS as _STATUS_KEYS  # noqa: F401 - the old name
+from ..countries.us.regions import STATE_STATUS_KEYS as _STATUS_KEYS  # noqa: F401 - the legacy name
 from ..countries.us.regions import status_keys as _us_status_keys
 from .brackets import apply_brackets, bracket_slices
 from .income import IncomeType

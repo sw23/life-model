@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The payment unit (Plan 35 D5, Plan 37-D2): who pays a household's bills and taxes, through one waterfall.
+"""The payment unit: who pays a household's bills and taxes, through one waterfall.
 
 A :class:`PaymentUnit` is a single person, or a married couple who pool their money. It pays the month's bills
 and, at the year's end, the taxes every tax system that taxes a member figures, through one household
@@ -12,7 +12,7 @@ tax system (through the country registry) to group the members into filing units
 For a U.S. household the payment unit and its U.S. filing unit
 (:class:`~life_model.countries.us.filing_unit.USFilingUnit`) hold the same people.
 
-``TaxUnit`` (``people/tax_unit.py``) is this class under its old name: its U.S. return methods (``agi``,
+``TaxUnit`` (``people/tax_unit.py``) is an alias of this class: its U.S. return methods (``agi``,
 ``get_income_taxes_due``, ``federal_deductions``, ...) forward to the unit's U.S. filing unit.
 """
 
@@ -42,11 +42,11 @@ if TYPE_CHECKING:
     from .family import Family
     from .person import Person
 
-#: The country whose filing unit ``TaxUnit``'s old return methods forward to (Plan 37-D2's delegators).
+#: The country whose filing unit ``TaxUnit``'s legacy return methods forward to.
 _RETURN_COUNTRY = "US"
 
-#: The household payment waterfall, in draw order: the treatment classes (Plan 38-D2,
-#: :data:`~life_model.tax_system.TREATMENT_CLASSES`). ``cash`` is money already in members' bank accounts
+#: The household payment waterfall, in draw order: the treatment classes
+#: (:data:`~life_model.tax_system.TREATMENT_CLASSES`). ``cash`` is money already in members' bank accounts
 #: (emergency-reserve accounts excluded); ``fixed_income`` redeems non-reserve CDs, Treasuries, I bonds and bond
 #: funds; ``taxable`` sells brokerage holdings (gains taxed this year); ``tax_free_basis`` draws the basis of
 #: accounts whose earnings are not yet qualified (a U.S. Roth IRA, by its treatment), tax- and penalty-free;
@@ -54,7 +54,7 @@ _RETURN_COUNTRY = "US"
 #: traditional IRAs, HSAs as non-medical distributions; plus any penalty); ``tax_free_earnings`` draws the remaining
 #: tax-free money (Roth 401(k) buckets, and whole Roth IRAs once qualified); ``reserve`` draws emergency-reserve bank
 #: accounts and reserve fixed-income holdings, only once everything else is spent. Each account's class comes from
-#: the treatments of the systems taxing its owner (:mod:`life_model.account.classes`). The older names (``bank``,
+#: the treatments of the systems taxing its owner (:mod:`life_model.account.classes`). The legacy names (``bank``,
 #: ``brokerage``, ``roth_basis``, ``pretax``, ``roth_earnings``) are accepted everywhere as aliases.
 DEFAULT_WITHDRAWAL_ORDER: tuple[str, ...] = TREATMENT_CLASSES
 
@@ -100,7 +100,7 @@ def _spelled_order(order) -> tuple[str, ...]:
 
 
 #: Non-bank waterfall sources that accept a per-source balance floor: the floor classes
-#: (:data:`~life_model.account.classes.FLOOR_CLASSES`) and their older names. ``"tax_free"`` (``"roth"``) covers
+#: (:data:`~life_model.account.classes.FLOOR_CLASSES`) and their legacy names. ``"tax_free"`` (``"roth"``) covers
 #: both ``"tax_free_basis"`` and ``"tax_free_earnings"`` against the combined tax-free balance.
 WITHDRAWAL_FLOOR_SOURCES: tuple[str, ...] = (*FLOOR_CLASSES, *FLOOR_ALIASES)
 
@@ -112,7 +112,7 @@ def _floor_key(source: str) -> str:
 def validate_withdrawal_floors(floors: Mapping[str, float] | None) -> dict[str, float]:
     """Return ``floors`` as a normalized ``{source: floor}`` mapping (keyed as given), or ``{}`` when None.
 
-    Keys must name non-bank sources in :data:`WITHDRAWAL_FLOOR_SOURCES` (a class or its older name, each class at
+    Keys must name non-bank sources in :data:`WITHDRAWAL_FLOOR_SOURCES` (a class or its legacy name, each class at
     most once); values must be finite and non-negative. Zero floors are omitted.
     """
     if floors is None:
@@ -292,7 +292,7 @@ class PaymentUnit:
                 seen.add(member.unique_id)
         return units
 
-    #: ``TaxUnit``'s old name for :meth:`build`.
+    #: ``TaxUnit``'s legacy name for :meth:`build`.
     build_units = build
 
     @classmethod
@@ -510,7 +510,7 @@ class PaymentUnit:
         return self._payer_account()
 
     def _pay_lines_converting(self, lines: "list[BillLine]", cause: str, debt_cause: str, *, raise_cash: bool) -> None:
-        """Pay ``lines`` in a multi-currency model, currency by currency (Plan 38-D2): each currency's total from the
+        """Pay ``lines`` in a multi-currency model, currency by currency: each currency's total from the
         banks in draw order, a bank in another currency converted; when ``raise_cash``, each later source of the
         waterfall raises what is still unpaid (in the payment currency). A currency whose lines net to a refund is
         deposited in a bank in that currency (the highest-yield one; else the highest-yield bank, converted). Each
@@ -712,7 +712,7 @@ class PaymentUnit:
                 member.stat_forced_sales += drawn
             elif source == "tax_deferred":
                 member.stat_pretax_withdrawals += drawn
-            # The event keeps the source's older name (``brokerage``, ``pretax``, ...): the outputs do not move.
+            # The event names the source by its legacy name (``brokerage``, ``pretax``, ...), as the outputs do.
             model.event_log.add(
                 Event(
                     kind,
@@ -1190,7 +1190,7 @@ class PaymentUnit:
         return total
 
     def _tax_line_amount(self, amount: float, paid: float, system) -> "tuple[float, str | None]":
-        """A tax line's amount and currency: in a multi-currency model the system's own (Plan 38-D2), else ``paid``
+        """A tax line's amount and currency: in a multi-currency model the system's own, else ``paid``
         (``amount`` in the payment currency)."""
         if self.members[0].model.multi_currency:
             return amount, system.currency
@@ -1247,7 +1247,7 @@ class PaymentUnit:
         settlements = coordinator.settle(paid_as_you_go=False)
         bill_lines = [line for settlement in settlements for line in settlement.lines]
         if model.multi_currency:
-            # Each system's lines are in its currency; pay them currency by currency (Plan 38-D2).
+            # Each system's lines are in its currency; pay them currency by currency.
             for settlement in settlements:
                 for line in settlement.lines:
                     if line.currency is None:
@@ -1422,7 +1422,7 @@ class PaymentUnit:
         return taxable + max(0.0, remaining)
 
     # ------------------------------------------------------------------
-    # TaxUnit's U.S. return methods, forwarded to the U.S. filing unit (Plan 37-D2)
+    # TaxUnit's U.S. return methods, forwarded to the U.S. filing unit
     # ------------------------------------------------------------------
 
     def _return_unit(self):
@@ -1551,7 +1551,7 @@ class BillLine:
         currency=None,
     ):
         self.amount = amount
-        #: The bill's currency (Plan 38-D2): the spending's, the home's, the loan's, the tax system's; None is the
+        #: The bill's currency: the spending's, the home's, the loan's, the tax system's; None is the
         #: payment unit's.
         self.currency = currency
         self.kind = kind

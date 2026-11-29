@@ -251,7 +251,7 @@ class TestSlotsSetEngineObjects(unittest.TestCase):
         self.assertEqual(masks["claim_social_security"].tolist(), [True, False, False])
 
     def test_claim_public_pension_is_an_alias_of_the_claim_slot(self):
-        """Plan 38.3: the neutral name sets the same slot, and claiming goes through ``Person.claim_social_security``."""
+        """The neutral name sets the same slot, and claiming goes through ``Person.claim_social_security``."""
         np.testing.assert_array_equal(
             encode_policy_action({"claim_public_pension": "now"}),
             encode_policy_action({"claim_social_security": "now"}),

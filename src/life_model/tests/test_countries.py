@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The country registry, currencies, jurisdictions and the spec's country meta (Plan 36.1)."""
+"""The country registry, currencies, jurisdictions and the spec's country meta."""
 
 import re
 import unittest
@@ -293,7 +293,7 @@ class TestReportingCurrency(StubCountryCase):
         self.assertIn("did you mean 'US'", finding.message)
 
     def test_unset_fields_are_not_serialized(self):
-        """The output-shape rule: a spec without the new fields dumps exactly as before."""
+        """The output-shape rule: a spec that does not set the optional fields dumps without them."""
         spec = spec_of(minimal())
         dumped = spec.model_dump(mode="json")["meta"]
         self.assertNotIn("default_country", dumped)

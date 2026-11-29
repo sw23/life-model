@@ -3,14 +3,14 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The U.S. part of a person (Plan 37-D9): the federal tax state that follows them across years.
+"""The U.S. part of a person: the federal tax state that follows them across years.
 
 :class:`USProfile` is the U.S. pack's ``Country.profile_factory``, so ``person.profile("US")`` is one. It
 holds the filing election, the returns and the AGI by year, the carryforwards (capital losses, charitable
 gifts, the minimum tax credit), the saver's-credit distribution lookback, the estimated-payment policy, the
 year's withholding and estimated payments, and the balance due or refund of the last return.
 
-``Person`` keeps properties with the old names (``person.filing_status``, ``person.agi_history``, ...) that
+``Person`` keeps properties with the legacy names (``person.filing_status``, ``person.agi_history``, ...) that
 read and write this record, so callers did not change. Every person has one, even a person the U.S. never
 connected to (``person.profile("US")`` then raises a KeyError): the record is kept aside and becomes the
 person's U.S. profile if they connect later.
@@ -30,7 +30,7 @@ __all__ = ["USProfile", "us_profile"]
 
 
 class USProfile(CountryProfile):
-    """A person's U.S. tax state (Plan 37-D9)."""
+    """A person's U.S. tax state."""
 
     def __init__(self, person: "Person", country: str = "US"):
         super().__init__(person, country)

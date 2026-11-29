@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The public-pension protocol and its records (Plan 38-D3, Plan 35 D10).
+"""The public-pension protocol and its records.
 
 A country pack lists its public pension programs in ``Country.public_pensions``. Each is a
 :class:`PublicPension`: a program (``"social_security"``) of one country, paying in one currency, with its
@@ -26,7 +26,7 @@ A person's claim on a program is an agent that pays the benefit: U.S. Social Sec
 
 **Totalization.** A treaty may link two programs (``Treaty.totalization``, a :class:`Totalization`):
 :meth:`PublicPensionDefaults.eligible` then counts the other program's periods when the program's own are short
-(:func:`totalized_periods`). No treaty carries the data yet (Plan 40); without it a program counts only its own
+(:func:`totalized_periods`). No packaged treaty carries the data; without it a program counts only its own
 record.
 
 Taxing a benefit is each tax system's job (the U.S. §86 is in the U.S. filing unit): a benefit is booked as
@@ -197,7 +197,7 @@ class ResidenceRecord:
 
 @runtime_checkable
 class PublicPension(Protocol):
-    """A country's public pension program (Plan 38-D3). Packs implement it with plain classes (Plan 35 D17).
+    """A country's public pension program. Packs implement it with plain classes.
 
     ``claim`` is a person's claim on the program: an agent with ``person``, ``claim_age``, ``claim_period``
     (the first benefit's ``(year, month)``), ``statement_estimate`` and ``survivor_floor``.
@@ -347,7 +347,8 @@ def record_covered_earnings(person: Any, credits: Iterable[Any], year: int) -> N
 
 @dataclass(frozen=True)
 class Totalization:
-    """A totalization agreement's data on a :class:`~life_model.countries.treaties.Treaty` (Plan 40 fills it).
+    """A totalization agreement's data on a :class:`~life_model.countries.treaties.Treaty` (no packaged treaty
+    carries one).
 
     ``programs`` lists the linked program pairs (each pair order-free). A program short of its own minimum then
     counts the linked program's periods for eligibility; the benefit is prorated by the program's own rule.
@@ -364,8 +365,8 @@ class Totalization:
 
 
 def totalization_between(program_a: PublicPension, program_b: PublicPension) -> Totalization | None:
-    """The totalization agreement linking two programs of different countries, or None (the default: no treaty
-    carries one yet)."""
+    """The totalization agreement linking two programs of different countries, or None (the default:
+    no packaged treaty carries one)."""
     if program_a.country == program_b.country:
         return None
     from .countries.treaties import treaty_for

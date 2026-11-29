@@ -207,11 +207,11 @@ class TrustRegistry(PersonRegistry["Trust"]):
 
 
 class RegisteredAccountRegistry(PersonRegistry["RegisteredAccount"]):
-    """Registry for generic accounts of a country's registered kind (``RegisteredAccount``, Plan 38-D1)"""
+    """Registry for generic accounts of a country's registered kind (``RegisteredAccount``)"""
 
 
 class KindRegistry:
-    """Every account of a kind (Plan 38-D1), by ``(country, code)``, in construction order.
+    """Every account of a kind, by ``(country, code)``, in construction order.
 
     Owner-agnostic: an account changes hands by its ``person`` (death, a designation), which :meth:`get_items` reads,
     so the estate transfer needs no bookkeeping here. It is not one of :meth:`ModelRegistries.iter_registries` (those
@@ -286,7 +286,7 @@ class ModelRegistries:
         self.fixed_income = FixedIncomeRegistry()
         self.registered_accounts = RegisteredAccountRegistry()
         #: Every account of a kind (the U.S. tax-advantaged classes, 529s, inherited pre-tax and registered accounts),
-        #: by kind (Plan 38-D1). Owner-agnostic, so not in :meth:`iter_registries`.
+        #: by kind. Owner-agnostic, so not in :meth:`iter_registries`.
         self.accounts_by_kind = KindRegistry()
         # Trusts are keyed by their grantor. They are deliberately kept out of iter_registries so
         # the generic estate reassignment does not move them; death handling for trusts is explicit
@@ -363,7 +363,7 @@ class ModelRegistries:
         ``tax_system.TREATMENT_CLASSES``) in ``year`` (the model's year when None), kind by kind.
 
         Each account's classes come from every tax system taxing its owner, the most-taxed treatment winning
-        (:func:`~life_model.account.classes.account_classes`, Plan 38-D2). Bank, brokerage and fixed-income accounts
+        (:func:`~life_model.account.classes.account_classes`). Bank, brokerage and fixed-income accounts
         have no kind, so they are not listed.
         """
         from .account.classes import account_classes

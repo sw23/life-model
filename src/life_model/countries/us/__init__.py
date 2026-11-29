@@ -13,7 +13,7 @@ the config still raises :class:`~life_model.config.models.UnknownStateError` for
 Its config model is :class:`~life_model.config.models.USConfigModel`, the packaged
 ``config/data/financial_defaults.yaml`` that also carries the neutral base (``model.config``).
 
-Its spec fragment (:mod:`life_model.countries.us.spec`) is today's spec, in its legacy placement.
+Its spec fragment (:mod:`life_model.countries.us.spec`) holds the U.S. fields, in their legacy placement.
 
 Its tax system is :class:`~life_model.countries.us.tax_system.USTaxSystem`, on the U.S. calendar
 (:data:`~life_model.countries.us.calendar.US_TAX_CALENDAR`). Its returns are figured by the U.S. filing
@@ -29,14 +29,14 @@ HSA, the 529 plan and the inherited pre-tax account; their U.S. treatments are i
 Its public pension is Social Security, :class:`~life_model.countries.us.social_security.USSocialSecurity`
 (``"social_security"``), whose coverage record the U.S. tax system writes from U.S. jobs' pay.
 
-Its country hooks (Plan 38-D4): the health system :data:`~life_model.countries.us.health.US_HEALTH_SYSTEM`
+Its country hooks: the health system :data:`~life_model.countries.us.health.US_HEALTH_SYSTEM`
 (Medicare with IRMAA, the ACA marketplace, Medicaid's long-term care), the mortality table
 :data:`~life_model.countries.us.mortality.US_MORTALITY_TABLE` (the SSA period life table) and the property rules
 :data:`~life_model.countries.us.property.US_PROPERTY_RULES` (PMI). The death rules (the §1014 step-up and the
 estate tax, :mod:`life_model.countries.us.estate`) and the home's tax items (§163(h), §121) are the tax system's.
 
-Its model-frame columns (:mod:`life_model.countries.us.frame`, Plan 38-D6) are every current column that names a U.S.
-form, program or product, kept under its name and in its place.
+Its model-frame columns (:mod:`life_model.countries.us.frame`) are every core column that names a U.S.
+form, program or product, each under its name and in its place.
 """
 
 from ...config.models import DEFAULT_STATE_KEY, US_STATE_CODES, USConfigModel

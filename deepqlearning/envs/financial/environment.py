@@ -405,7 +405,7 @@ class FinancialLifeEnv(gym.Env):
         # The household is generated, not user-written: skip the validator's per-reset cost (the
         # sampler's households are validated in tests); not-yet-supported fields are still rejected.
         built = populate_model(self.model, self.episode_spec, check=False)
-        # The environment is trained on U.S. households: refuse any other jurisdiction (Plan 38-D7).
+        # The environment is trained on U.S. households: refuse any other jurisdiction.
         require_tool("rl_env", self.model)
         self.family = built.family
 

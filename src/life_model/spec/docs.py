@@ -130,7 +130,7 @@ def _models_in_order() -> list[type[BaseModel]]:
             visit(arg)
 
     visit(s.HouseholdSpec)
-    for fragment in fragments.fragments():  # models no spec field holds yet
+    for fragment in fragments.fragments():  # models no spec field holds
         for model in (fragment.residence, *fragment.elections):
             if model is not None:
                 visit(model)

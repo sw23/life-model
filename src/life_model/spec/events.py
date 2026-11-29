@@ -385,7 +385,7 @@ def _change_job(builder: "_Builder", person, event: s.ChangeJobEvent) -> None:
 
 def _move(builder: "_Builder", person, event: s.MoveEvent, day: int | None, place) -> None:
     # ``place`` is the new residence (``_Builder.move_destination``): a U.S. state code, a Jurisdiction, or None.
-    # ``Person.move`` runs a move between countries' rules (Plan 38-D5); within a country only the residence changes.
+    # ``Person.move`` runs a move between countries' rules; within a country only the residence changes.
     if place is not None:
         spouse = person.spouse
         budget = builder.spending_budget(event.new_spending) if event.new_spending is not None else None

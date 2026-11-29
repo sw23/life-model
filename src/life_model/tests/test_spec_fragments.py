@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""Spec fragments (Plan 36-D1a): the schema is assembled from each country pack's fragment."""
+"""Spec fragments: the schema is assembled from each country pack's fragment."""
 
 import json
 import unittest
@@ -123,7 +123,7 @@ class TestUSFragment(unittest.TestCase):
         self.assertEqual(s.EVENT_ACTIONS[-1], "disability")
         self.assertEqual(len(s.EVENT_ACTIONS), len(set(s.EVENT_ACTIONS)))
         self.assertIsNone(us.person_block)
-        self.assertIs(us.residence, s.USResidence)  # Plan 36.5: the U.S. residence entry
+        self.assertIs(us.residence, s.USResidence)  # the U.S. residence entry
 
     def test_assembled_unions_keep_their_discriminators(self):
         assert_discriminated(self)
@@ -206,7 +206,7 @@ class TestStubFragment(unittest.TestCase):
         self.assertIn("### Stubland (ZZ)", docs)
         self.assertIn("Person block: `people[].stubland` ([StubBlock](#stubblock)).", docs)
         self.assertIn("Account kinds: `stub_savings`.", docs)
-        self.assertIn("## StubResidence", docs)  # held by no field yet, still documented
+        self.assertIn("## StubResidence", docs)  # held by no field, still documented
         self.assertIn("## StubElection", docs)
 
     def test_unregistering_restores_the_schema(self):

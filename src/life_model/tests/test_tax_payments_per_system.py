@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""Payroll, withholding, instalments and tax balances per tax system (Plan 37.4, 37-D4 and D7).
+"""Payroll, withholding, instalments and tax balances per tax system.
 
 A stub country, Paystub (``ZZ``, currency ``ZZD``), has its own tax system: a flat 10% income tax on wages,
 withheld from pay at a chosen rate; a 5% pension contribution on each employer's wages up to 40,000 ZZD a year
