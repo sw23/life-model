@@ -843,8 +843,9 @@ class Mortgage(Loan):
         self.stat_principal_payment_history.append(principal)
         self.stat_interest_payment_history.append(interest_due)
         self._record_month(principal, interest_due)
-        person.stat_housing_costs = snap_money(person.stat_housing_costs + payoff)
-        person.stat_interest_paid = snap_money(person.stat_interest_paid + interest_due)
+        currency = getattr(self, "currency", None)
+        person.stat_housing_costs = snap_money(person.stat_housing_costs + person.in_reporting(payoff, currency))
+        person.stat_interest_paid = snap_money(person.stat_interest_paid + person.in_reporting(interest_due, currency))
         event = Event(
             EventKind.MORTGAGE_PAID_AT_MATURITY,
             person=person,
@@ -895,7 +896,9 @@ class Mortgage(Loan):
             self._record_month(paid, 0.0)
             if self.stat_principal_payment_history:
                 self.stat_principal_payment_history[-1] += paid
-            person.stat_housing_costs = snap_money(person.stat_housing_costs + paid)
+            person.stat_housing_costs = snap_money(
+                person.stat_housing_costs + person.in_reporting(paid, getattr(self, "currency", None))
+            )
             if privilege is not None:
                 privilege.record(when, Decimal(str(snap_money(paid))))
         event = Event(

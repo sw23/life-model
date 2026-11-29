@@ -335,6 +335,7 @@ class TestNeutralModuleAudit(unittest.TestCase):
         "debt/heloc.py",
         "debt/terms.py",
         "economy.py",
+        "frame_columns.py",
         "fx.py",
         "health_system.py",
         "healthcare/public_coverage.py",
@@ -354,6 +355,7 @@ class TestNeutralModuleAudit(unittest.TestCase):
         "results.py",
         "tax_coordinator.py",
         "tax_system.py",
+        "tools.py",
     )
 
     #: ``config.tax``, ``year_config.retirement``, ``config_for_year(y).social_security``, the year table.

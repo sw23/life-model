@@ -91,6 +91,8 @@ class USTaxSystem(TaxSystemDefaults):
     country = "US"
     currency = "USD"
     calendar = US_TAX_CALENDAR
+    #: The return settles all payroll tax, withheld or not (``TaxReturn.neutral_result``).
+    payroll_on_return = True
 
     # ----------------------------------------------------------------------------------------------
     # Who the U.S. taxes, and their returns

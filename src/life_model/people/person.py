@@ -120,6 +120,10 @@ class Person(LifeModelAgent):
         }
     )
 
+    #: A person's stats are kept in the reporting currency (their tallies are converted as they accrue in a model
+    #: with more than one currency), so model sums do not convert them again (Plan 38-D6; ``MoneyStat``).
+    STATS_IN_REPORTING_CURRENCY: ClassVar[bool] = True
+
     # Mortality is drawn in pre_step after the month's income and benefits arrived (0), so a death in
     # month m stops wages and benefits from month m+1; before stock vests (5) and premiums (10). The
     # year-end resets run after the tax settlement (0) and the escalators (10).
@@ -245,8 +249,10 @@ class Person(LifeModelAgent):
         self._unconnected_profiles: dict[str, CountryProfile] = {}
         for _, place in self._residency:
             self.connect_country(place.country)
+            self.model.register_country(place.country)
         for citizenship in held:
             self.connect_country(citizenship.country)
+            self.model.register_country(citizenship.country)
         # The U.S. record behind the legacy tax properties (filing_status, agi_history, ...; Plan 37-D9). Every
         # person has one; for a person the U.S. never connected to it waits aside until it does.
         self._us = self._profiles.get(_US) or self._unconnected_profile(_US)
@@ -493,6 +499,7 @@ class Person(LifeModelAgent):
         merged[now] = place
         self._residency = sorted(merged.items())
         self.connect_country(place.country)
+        self.model.register_country(place.country)
 
     def move(
         self,
@@ -2838,11 +2845,24 @@ class Person(LifeModelAgent):
         self.remove()
 
     def collect_stats(self):
-        """Year-end balances (after December's bills and the year's taxes)."""
+        """Year-end balances (after December's bills and the year's taxes); in a model with more than one currency,
+        each account at this month's rate into the reporting currency."""
         if self.is_deceased:
+            return
+        if self.model.multi_currency:
+            self.stat_bank_balance = sum(self.in_reporting(x.balance, x.currency) for x in self.bank_accounts)
+            self.stat_brokerage_balance = sum(self.in_reporting(x.balance, x.currency) for x in self.brokerage_accounts)
             return
         self.stat_bank_balance = self.bank_account_balance
         self.stat_brokerage_balance = self.brokerage_balance
+
+    def in_reporting(self, amount: float, currency: str | None) -> float:
+        """``amount`` of ``currency`` (None: the reporting currency) in the reporting currency at this month's rate:
+        how the person's stats are kept (``amount`` itself in a one-currency model)."""
+        model = self.model
+        if not model.multi_currency or currency is None or currency == model.reporting_currency or not amount:
+            return amount
+        return model.fx.convert(amount, currency, model.reporting_currency)
 
     def on_year_end(self):
         # After the year's return was settled: next year's ledger and limits start empty. The invariant checker's

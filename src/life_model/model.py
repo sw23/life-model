@@ -83,6 +83,7 @@ class Stat:
         description: str = "",
         default=0,
         flow: bool = False,
+        country: str | None = None,
     ):
         """Stat
 
@@ -97,6 +98,8 @@ class Stat:
             flow (bool, optional): A flow over the year (income, taxes, spending) rather than a balance
                 read at year end. Flow stats accumulate month by month and are reset to 0 after each
                 year's row is collected (keyword-only).
+            country (str, optional): The country whose column this is (``"US"`` for the U.S. columns, Plan 38-D6),
+                None for a neutral column (keyword-only; see :mod:`life_model.frame_columns`).
         """
         self.name = name
         self.title = title or name
@@ -105,6 +108,7 @@ class Stat:
         self.description = description
         self.default = default
         self.flow = flow
+        self.country = country
 
     def model_reporter(self, model: "LifeModel"):
         """Aggregate the stat over the agents whose class declares it in ``STATS_OWNED``.
@@ -124,8 +128,49 @@ class Stat:
 
 
 class MoneyStat(Stat):
-    def __init__(self, name: str, title: str | None = None, description: str = "", *, flow: bool = False):
-        super().__init__(name, title, FMT_MONEY, description=description, flow=flow)
+    def __init__(
+        self,
+        name: str,
+        title: str | None = None,
+        description: str = "",
+        *,
+        flow: bool = False,
+        country: str | None = None,
+    ):
+        super().__init__(name, title, FMT_MONEY, description=description, flow=flow, country=country)
+
+    def model_reporter(self, model: "LifeModel"):
+        """The stat's sum, as :meth:`Stat.model_reporter`; in a model that holds more than one currency, each owner's
+        value is first converted from its currency (``model.agent_currencies``) into the reporting currency: a flow
+        at the year's average rate, a balance at the current month's rate (Plan 38-D6). A one-currency model adds
+        the raw values, as before."""
+        if not model.multi_currency:
+            return super().model_reporter(model)
+        name, reporting, currencies = self.name, model.reporting_currency, model.agent_currencies
+        fx, year, month = model.fx, model.year, model.month
+        rates: dict[str, float] = {}
+        values = []
+        for agent in model.agents:
+            if name not in agent.STATS_OWNED:
+                continue
+            value = getattr(agent, name)
+            currency = reporting if agent.STATS_IN_REPORTING_CURRENCY else currencies.get(agent.unique_id, reporting)
+            if currency != reporting and value:
+                rate = rates.get(currency)
+                if rate is None:
+                    rate = rates[currency] = (
+                        fx.annual_average(currency, reporting, year)
+                        if self.flow
+                        else fx.rate(currency, reporting, year, month)
+                    )
+                value = value * rate
+            values.append(value)
+        departed = model._departed_flows.get(name) if self.flow else None
+        if departed:
+            values.append(departed)
+        if not values:
+            return self.default
+        return self.aggregator(values)
 
 
 class EventKind(str, Enum):
@@ -751,6 +796,16 @@ class LifeModel(mesa.Model):
         #: True once the model holds a currency besides the reporting one: the ledger then posts FX legs and
         #: revaluation, and outputs gain their ``currency`` fields (the output-shape rule).
         self.multi_currency = False
+        #: The countries the model involves (residences, citizenships, agents' jurisdictions), in first-use order.
+        self.countries: dict[str, None] = {}
+        #: True once the model involves more than one country: with :attr:`multi_currency`, the model frame then
+        #: gains the neutral columns (Plan 38-D6, :mod:`life_model.frame_columns`).
+        self.multi_country = False
+        # What the neutral frame columns are figured from, captured at each year end (see frame_columns).
+        self.neutral_marks: dict = {}
+        # Payroll contributions withheld for systems that do not settle them on the return, by year, in the
+        # reporting currency (the neutral "Payroll Contributions" column).
+        self.payroll_withheld: dict[int, float] = {}
         self.event_log = EventLog(self)
         #: Every settled return, keyed ``(year, unit_id)``; ``tax_returns[year]`` works when the year
         #: has one return (see :class:`~life_model.tax.return_record.TaxReturns`).
@@ -987,6 +1042,9 @@ class LifeModel(mesa.Model):
                 )
                 # Collect after the stages so row Year=Y holds year-Y flows and balances.
                 if self.datacollector is not None:
+                    from .frame_columns import capture_year_end
+
+                    capture_year_end(self)
                     for record in self.ledger.to_records(self._year_ledger_start):
                         self.datacollector.add_table_row("Ledger", record)
                     self.datacollector.collect(self)
@@ -1107,6 +1165,14 @@ class LifeModel(mesa.Model):
         if code not in self.currencies:
             self.currencies[code] = None
             self.multi_currency = True
+
+    def register_country(self, code: str) -> None:
+        """Record that the model involves country ``code`` (called when a person connects to a country and when an
+        agent gets its jurisdiction); a second country sets :attr:`multi_country`."""
+        if code not in self.countries:
+            self.countries[code] = None
+            if len(self.countries) > 1:
+                self.multi_country = True
 
     def format_money(self, value: float, *, cents: bool = False, signed: bool = False) -> str:
         """``value`` formatted by :func:`~life_model.currency.format_money` in the model's reporting currency."""
@@ -1498,15 +1564,26 @@ class LifeModelAgent(mesa.Agent):
     def post_step(self):
         """Post-step phase. Called for all agents after the step phase."""
 
+    #: True when the agent's stats are already in the reporting currency (a person's), so model sums do not convert
+    #: them from the agent's currency (Plan 38-D6).
+    STATS_IN_REPORTING_CURRENCY: ClassVar[bool] = False
+
     def remove(self):
         """Remove the agent from the model, keeping this year's flow stats (income, spending, taxes,
         ...) it accumulated in the year's model totals."""
         model = self.model
         departed = getattr(model, "_departed_flows", None)
         if departed is not None:
+            rate = None
             for name in model._flow_stat_names() & self.STATS_OWNED:
                 value = getattr(self, name, 0) or 0
                 if value:
+                    if model.multi_currency and not self.STATS_IN_REPORTING_CURRENCY:
+                        # Kept in the reporting currency, at the year's average rate (as MoneyStat sums flows).
+                        if rate is None:
+                            currency = model.agent_currencies.get(self.unique_id, model.reporting_currency)
+                            rate = model.fx.annual_average(currency, model.reporting_currency, model.year)
+                        value = value * rate
                     departed[name] = departed.get(name, 0.0) + value
         super().remove()
 

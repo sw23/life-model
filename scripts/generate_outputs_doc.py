@@ -76,6 +76,7 @@ def _type_text(annotation: object) -> str:
 
 def render() -> str:
     _import_all_modules()
+    from life_model.frame_columns import NEUTRAL_COLUMNS, column_country
     from life_model.ledger import FLOW_KIND_DOCS, LEDGER_CURRENCY_COLUMNS, LedgerEntry
     from life_model.model import EVENT_COLUMNS, EVENT_KIND_DOCS, EventKind, LifeModel, MoneyStat
     from life_model.results import BALANCE_SHEET_COLUMNS, MONTHLY_BALANCE_SHEET_COLUMNS, MONTHLY_POSITION_COLUMNS
@@ -89,8 +90,9 @@ def render() -> str:
         "Everything a run produces, column by column. `LifeModel.run()` returns a `RunResult`",
         "(`life_model.results`) holding all of it: `model_frame`, `agent_frame`, `tax_returns`, `ledger`,",
         "`events`, `balance_sheets`, `monthly_balance_sheets`, `monthly_frame`, `monthly_positions`, `seed`, `spec`; `to_json` /",
-        "`to_csv` / `to_parquet` / `load`, `real_dollars()` (money in start-year dollars) and",
-        "`explain(year)`. Money is nominal dollars unless a result is `real`; rates are percents.",
+        "`to_csv` / `to_parquet` / `load`, `real_terms()` (money in start-year terms; `real_dollars()` is its",
+        "alias) and `explain(year)`. Money is nominal, in the model's reporting currency (dollars unless",
+        "`meta.reporting_currency` says otherwise), unless a result is `real`; rates are percents.",
         "",
         "The engine steps one month at a time (`LifeModel.step()`); a year is the reporting cadence.",
         "Rows are collected at each year end (December), after the year's taxes are settled.",
@@ -103,19 +105,41 @@ def render() -> str:
         "`get_yearly_stat_df`; `EXTRA_STATS` are collected too. A **flow** stat (income, spending, taxes)",
         "accumulates month by month over the year and restarts at 0 each January (an agent removed during",
         "the year, such as a decedent, keeps its flows in that year's total); the others are balances read",
-        "at the year end.",
+        "at the year end. In a model that holds more than one currency, each owner's money is converted into",
+        "the reporting currency before it is summed (a flow at the year's average rate, a balance at the",
+        "month's rate; a person's own stats are kept in the reporting currency as they accrue). The",
+        "**Country** column names the country that registered a column as its own (`Country.frame_columns`);",
+        "the U.S. keeps every current column under its name.",
         "",
-        "| Column | Attribute | Set | Owners | Aggregate | Money | Flow | Description |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- |",
-        "| Year | `year` | | LifeModel | | no | | The simulated year. |",
+        "| Column | Attribute | Set | Owners | Aggregate | Money | Flow | Country | Description |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| Year | `year` | | LifeModel | | no | | | The simulated year. |",
     ]
     for group, stats in (("STATS", LifeModel.STATS), ("EXTRA_STATS", LifeModel.EXTRA_STATS)):
         for stat in stats:
             out.append(
                 f"| {stat.title} | `{stat.name}` | {group} | {', '.join(_owners(stat.name))} | "
                 f"{stat.aggregator.__name__} | {'yes' if isinstance(stat, MoneyStat) else 'no'} | "
-                f"{'yes' if stat.flow else ''} | {_escape(stat.description)} |"
+                f"{'yes' if stat.flow else ''} | {column_country(stat.title) or ''} | {_escape(stat.description)} |"
             )
+    out += [
+        "",
+        "### Neutral columns",
+        "",
+        "Every model figures these (`life_model.frame_columns`, Plan 38-D6), in the reporting currency:",
+        "`RunResult.neutral_frame` has them, with `Year`. By the output-shape rule the model frame (and its",
+        "JSON, CSV and Parquet) carries them only when the model involves more than one country or currency,",
+        "after the columns above and before any country's own `FrameColumn`s; a U.S.-only model writes",
+        "exactly the columns above. Tax amounts convert at the year's average rate, balances at December's.",
+        "",
+        "| Column | Money | Flow | Description |",
+        "| --- | --- | --- | --- |",
+    ]
+    for column in NEUTRAL_COLUMNS:
+        out.append(
+            f"| {column.title} | {'yes' if column.money else 'no'} | {'yes' if column.flow else ''} | "
+            f"{_escape(column.description)} |"
+        )
     out += [
         "",
         '## Monthly frame (one row per month, `collect="month"`)',
@@ -151,7 +175,7 @@ def render() -> str:
         "## Tax returns",
         "",
         "`model.tax_returns[(year, unit_id)]` (or `[year]` when the year has one return; `.for_year(year)`),",
-        "`person.tax_returns[year]`, `RunResult.tax_returns`: one",
+        "`person.tax_returns[year]`, `RunResult.tax_returns`: the U.S. returns, one",
         "`TaxReturn` (`life_model.tax.return_record`) per tax unit per year, built from the numbers the",
         (
             "year was settled with. `total_income - total_adjustments = agi`; `agi - deduction ="
@@ -159,6 +183,16 @@ def render() -> str:
             " total_credits + total_penalties = federal_tax`; `federal_tax + state_tax + social_security_tax"
             " + medicare_tax = total_tax`, which equals the ledger's tax and penalty outflows for the unit."
         ),
+        "",
+        'Every system\'s returns are keyed `(system, year, unit_id)` (Plan 38-D6): `tax_returns[("ZZ", 2030,',
+        '7)]` is that system\'s own record (its `TaxResult` when it keeps none), `tax_returns[("US", year,',
+        "unit_id)]` the U.S. `TaxReturn`; `.result(key)` is any return's neutral `TaxResult`",
+        "(`life_model.tax_system`; a U.S. return's comes from `TaxReturn.neutral_result()`),",
+        "`.system_keys()` lists every key and `.results_for_year(year)` a year's results across systems. The",
+        "two-part keys, iteration and `len` stay the U.S. view. Other systems' results are written as",
+        "`tax_results` in `result.json` and `meta.json` only when there are any (the output-shape rule).",
+        "`explain(year)` gives each other system's return a paragraph of neutral totals in its currency,",
+        "with each system's settlement month from its calendar.",
         "",
         "| Field | Type | Description |",
         "| --- | --- | --- |",
@@ -198,7 +232,11 @@ def render() -> str:
         "the DataCollector table `Ledger`. An entry with only `to_account` is an inflow (raises net",
         "worth), one with only `from_account` an outflow, one with both a transfer between household",
         "accounts. Account labels are `<Class>:<unique_id>`, plus `Cash:<person>` (cash held outside",
-        "banks) and `Debt:<person>` (unpaid bills carried as debt, a liability).",
+        "banks) and `Debt:<person>` (unpaid bills carried as debt, a liability). A model with more than one",
+        "currency also uses `FX:<cc>` (the conversion counterparty) and `Payroll:<job id>`, a clearing label",
+        "in the job's currency through which a paycheck paid into a bank in another currency passes (wages,",
+        "deferrals, withholding and premiums post there; the take-home moves on converted); and",
+        "`TaxDue:<id>:<cc>` / `TaxRefund:<id>:<cc>`, another system's balance due or refund in its currency.",
         "",
         "| Column | Description |",
         "| --- | --- |",

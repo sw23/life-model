@@ -492,10 +492,24 @@ class Job(LifeModelAgent):
             system = get_country(code).tax_system if code is not None else None
             if system is not None:
                 system.record_withholding(self, tuple(mine))
+                if not getattr(system, "payroll_on_return", False):
+                    self._book_payroll_contributions(system, mine)
         book = self._withholding_year()
         book["supplemental"] += supplemental
         book["payroll_wages"] += payroll_wages
         return sum(item.employee for item in items)
+
+    def _book_payroll_contributions(self, system, items) -> None:
+        """Add the payroll contributions in ``items`` (those naming a program) to the year's neutral ``Payroll
+        Contributions`` column, in the reporting currency at this month's rate (Plan 38-D6)."""
+        amount = sum(item.employee for item in items if item.program is not None)
+        if not amount:
+            return
+        model = self.model
+        currency = getattr(system, "currency", model.reporting_currency)
+        if currency != model.reporting_currency:
+            amount = model.fx.convert(amount, currency, model.reporting_currency)
+        model.payroll_withheld[model.year] = model.payroll_withheld.get(model.year, 0.0) + amount
 
     def _with_benefits(self, payroll: "Payroll", booked: "Payroll") -> "Payroll":
         """Add this month's pre-tax benefits (premiums, health FSA, HSA, commuter) to ``payroll``."""

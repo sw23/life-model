@@ -85,3 +85,4 @@ def assign_situs(
         owner.connect_country(place.country)
     model = model if model is not None else agent.model
     model.register_currency(code, agent)
+    model.register_country(place.country)

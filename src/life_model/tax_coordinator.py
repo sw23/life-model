@@ -296,6 +296,11 @@ class TaxCoordinator:
                 settlement = system.settle(unit, year, inputs, paid_as_you_go=paid_as_you_go)
                 if settlement.system is None:
                     settlement.system = system.country
+                if settlement.result is not None:
+                    # Every system's return is kept by (system, year, unit) (Plan 38-D6); the U.S. records its own.
+                    unit.members[0].model.tax_returns.record(
+                        system.country, unit.members[0].unique_id, settlement.result
+                    )
                 settled.append(settlement)
             for settlement in settled:
                 if settlement.result is not None:

@@ -133,7 +133,9 @@ class DatedBridgeLine(HomeEquityLine):
         self.balance = float(self.drawn_principal + self.capitalized_interest + _cents(interest))
         charged = float(increment)
         self.interest_paid_this_year += charged
-        self.person.stat_interest_paid = snap_money(self.person.stat_interest_paid + charged)
+        self.person.stat_interest_paid = snap_money(
+            self.person.stat_interest_paid + self.person.in_reporting(charged, getattr(self, "currency", None))
+        )
         self.model.ledger.post(
             charged,
             FlowKind.DEBT_SERVICE,

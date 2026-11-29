@@ -596,6 +596,10 @@ def run_for_reconciliation(
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         built = build_household(spec, seed=seed, config=config, check=checks != "off")
+        # Reconciliation compares U.S. forms: refuse a household in another jurisdiction (Plan 38-D7).
+        from .tools import require_tool
+
+        require_tool("reconcile", built.model)
         built.model.checks = checks
         built.model.run()
     return _Year(built.model, year, built)

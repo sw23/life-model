@@ -34,11 +34,15 @@ Its country hooks (Plan 38-D4): the health system :data:`~life_model.countries.u
 :data:`~life_model.countries.us.mortality.US_MORTALITY_TABLE` (the SSA period life table) and the property rules
 :data:`~life_model.countries.us.property.US_PROPERTY_RULES` (PMI). The death rules (the §1014 step-up and the
 estate tax, :mod:`life_model.countries.us.estate`) and the home's tax items (§163(h), §121) are the tax system's.
+
+Its model-frame columns (:mod:`life_model.countries.us.frame`, Plan 38-D6) are every current column that names a U.S.
+form, program or product, kept under its name and in its place.
 """
 
 from ...config.models import DEFAULT_STATE_KEY, US_STATE_CODES, USConfigModel
 from ...currency import get_currency
 from .. import Country, register_country
+from .frame import US_FRAME_COLUMNS
 from .health import US_HEALTH_SYSTEM
 from .mortality import US_MORTALITY_TABLE
 from .profile import USProfile
@@ -71,5 +75,6 @@ US = register_country(
         health_system=US_HEALTH_SYSTEM,
         property_rules=US_PROPERTY_RULES,
         mortality_table=US_MORTALITY_TABLE,
+        frame_columns=US_FRAME_COLUMNS,
     )
 )

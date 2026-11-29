@@ -117,6 +117,10 @@ class Country:
     #: ``(person, code) -> CountryProfile``: builds a person's part for this country (Plan 35 D19; the U.S.
     #: ``USProfile``, Plan 37-D9). None gives the plain, empty ``life_model.people.country_profile.CountryProfile``.
     profile_factory: Any | None = None
+    #: The country's own model-frame columns (Plan 38-D6, :mod:`life_model.frame_columns`): a tuple, or a
+    #: zero-argument callable returning one, of core column titles the country owns (the U.S. keeps every current
+    #: column) and ``FrameColumn`` objects appended for a model that involves the country. None: none.
+    frame_columns: Any | None = None
 
     def __post_init__(self) -> None:
         Jurisdiction(self.code)  # validates the code's shape

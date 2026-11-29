@@ -128,6 +128,10 @@ class HouseholdProfile(StrictModel):
         Social Security claiming age, and ``meta.scenario`` as the economic outlook. The plan context
         (``scenario`` label, match offer, retirement spending ratio) is passed in.
         """
+        from life_model.tools import require_tool
+
+        # The adviser is trained on U.S. households: refuse any other jurisdiction (Plan 38-D7).
+        require_tool("slm", spec)
         if len(spec.people) != 1:
             raise ValueError(f"HouseholdProfile describes one person; the spec has {len(spec.people)}")
         (person,) = spec.people

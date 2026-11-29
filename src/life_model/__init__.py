@@ -26,6 +26,7 @@ from .montecarlo import MonteCarlo, MonteCarloResult
 from .people.family import Family
 from .people.person import GenderAtBirth, MortalityMode, Person, Spending
 from .tax.federal import FilingStatus
+from .tools import UnsupportedJurisdictionError, supported_tools
 from .work.job import Job, Salary
 
 try:
@@ -48,10 +49,12 @@ __all__ = [
     "Person",
     "Salary",
     "Spending",
+    "UnsupportedJurisdictionError",
     "__version__",
     "compare",
     "explain",
     "reconcile",
     "run",
+    "supported_tools",
     "validate",
 ]

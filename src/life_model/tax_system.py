@@ -39,7 +39,7 @@ writes to the owner's coverage records (:mod:`life_model.public_pension`), with 
 import calendar as _calendar
 import datetime
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from enum import Enum
 from itertools import pairwise
 from types import MappingProxyType
@@ -256,6 +256,30 @@ class TaxResult:
     def __post_init__(self) -> None:
         object.__setattr__(self, "by_member", _frozen_mapping(self.by_member))
         object.__setattr__(self, "foreign_tax_paid_out", _frozen_mapping(self.foreign_tax_paid_out))
+
+
+def tax_result_to_dict(result: TaxResult) -> dict[str, Any]:
+    """``result`` as a JSON-ready dict (``by_member`` keys as strings, ``foreign_tax_paid_out`` keys as
+    ``"category|country"``); ``detail`` is left out unless it has a ``to_dict``."""
+    data = {f.name: getattr(result, f.name) for f in fields(result) if f.name not in _RESULT_MAPPINGS}
+    data["by_member"] = {str(k): v for k, v in result.by_member.items()}
+    data["foreign_tax_paid_out"] = {f"{c}|{cc}": v for (c, cc), v in result.foreign_tax_paid_out.items()}
+    detail = result.detail
+    data["detail"] = detail.to_dict() if hasattr(detail, "to_dict") else None
+    return data
+
+
+def tax_result_from_dict(data: dict[str, Any]) -> TaxResult:
+    """Rebuild a :class:`TaxResult` from :func:`tax_result_to_dict` output (``detail`` stays the plain dict)."""
+    data = dict(data)
+    data["by_member"] = {int(k): v for k, v in (data.get("by_member") or {}).items()}
+    data["foreign_tax_paid_out"] = {
+        tuple(key.split("|", 1)): v for key, v in (data.get("foreign_tax_paid_out") or {}).items()
+    }
+    return TaxResult(**data)
+
+
+_RESULT_MAPPINGS = ("by_member", "foreign_tax_paid_out", "detail")
 
 
 @dataclass
@@ -829,6 +853,11 @@ class TaxSystemDefaults:
     country code; nothing is checked against a payroll maximum; there are no region packs and nothing to check
     when a payment unit is built. :meth:`settle` has no default: the stub systems
     (Plan 37.6) implement it."""
+
+    #: Whether the system's :class:`TaxResult` ``payroll_employee`` includes the payroll contributions withheld from
+    #: pay (the U.S. return settles all FICA). When False the contributions withheld for it are added to the model
+    #: frame's neutral ``Payroll Contributions`` column as they are posted (Plan 38-D6).
+    payroll_on_return: bool = False
 
     def withholds_from(self, job: Any) -> bool:
         return True

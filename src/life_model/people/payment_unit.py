@@ -881,7 +881,9 @@ class PaymentUnit:
             if not due:
                 continue
             interest = due * rate
-            interest_by_member[member.unique_id] = interest_by_member.get(member.unique_id, 0.0) + interest
+            interest_by_member[member.unique_id] = interest_by_member.get(member.unique_id, 0.0) + member.in_reporting(
+                interest, member.currency
+            )
             carried = due + interest
             total += carried
             lines.append(
@@ -915,7 +917,9 @@ class PaymentUnit:
             currency = _currency_of(member.spending, member.currency)
             month = member.spending.take_month_lines()
             amount = sum(month.values())
-            spending_by_member[member.unique_id] = spending_by_member.get(member.unique_id, 0.0) + amount
+            spending_by_member[member.unique_id] = spending_by_member.get(member.unique_id, 0.0) + member.in_reporting(
+                amount, currency
+            )
             # Cards that take a share of the month's spending are charged; the rest is a bill.
             charged = 0.0
             for card in member.credit_cards:
@@ -948,16 +952,29 @@ class PaymentUnit:
         (car loans, credit cards, student loans: one payment each)."""
         lines: list[BillLine] = []
         total = 0.0
+        multi = self.members[0].model.multi_currency
         for member in self.living_members:
             uid = member.unique_id
             housing = 0.0
             interest = 0.0
+            # The stats' tallies, in the reporting currency (the same floats in a one-currency model).
+            housing_stat = interest_stat = 0.0
             for home in member.homes:
-                housing += home.make_monthly_payment()
-                interest += home.year_payment.get("mortgage_interest", 0.0)
+                payment = home.make_monthly_payment()
+                mortgage_interest = home.year_payment.get("mortgage_interest", 0.0)
+                housing += payment
+                interest += mortgage_interest
+                if multi:
+                    home_currency = _currency_of(home, member.currency)
+                    housing_stat += member.in_reporting(payment, home_currency)
+                    interest_stat += member.in_reporting(mortgage_interest, home_currency)
                 lines.extend(self._housing_lines(member, home))
             for apartment in member.apartments:
                 housing += apartment.monthly_rent
+                if multi:
+                    housing_stat += member.in_reporting(
+                        apartment.monthly_rent, _currency_of(apartment, member.currency)
+                    )
                 rent = f"rent: {apartment.name}"
                 lines.append(
                     BillLine(
@@ -973,9 +990,13 @@ class PaymentUnit:
             for debt, paid, debt_interest, before, after in member.debt_service.service_month_detail():
                 debt_paid += paid
                 interest += debt_interest
+                if multi:
+                    interest_stat += member.in_reporting(debt_interest, _currency_of(debt, member.currency))
                 lines.extend(_loan_lines(member, debt, paid, debt_interest, before, after, FlowKind.DEBT_SERVICE))
-            housing_by_member[uid] = housing_by_member.get(uid, 0.0) + housing
-            interest_by_member[uid] = interest_by_member.get(uid, 0.0) + interest
+            if not multi:
+                housing_stat, interest_stat = housing, interest
+            housing_by_member[uid] = housing_by_member.get(uid, 0.0) + housing_stat
+            interest_by_member[uid] = interest_by_member.get(uid, 0.0) + interest_stat
             total += housing + debt_paid
         return lines, total
 

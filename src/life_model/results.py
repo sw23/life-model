@@ -27,7 +27,8 @@ import pandas as pd
 
 from .currency import format_money
 from .ledger import LEDGER_COLUMNS
-from .tax.return_record import TaxReturn, TaxReturns
+from .tax.return_record import LEGACY_SYSTEM, TaxReturn, TaxReturns
+from .tax_system import TaxResult, tax_result_from_dict, tax_result_to_dict
 
 if TYPE_CHECKING:
     from .checks import ConservationRecord
@@ -86,6 +87,115 @@ _INCOME_KINDS = (
 )
 
 
+#: The money fields of a :class:`~life_model.tax_system.TaxResult` (scaled by ``RunResult.real_terms``).
+_RESULT_MONEY = (
+    "income_tax_national",
+    "income_tax_regional",
+    "payroll_employee",
+    "credits_nonrefundable_used",
+    "credits_refundable",
+    "foreign_tax_credit",
+    "other_taxes",
+    "total",
+    "withheld",
+    "instalments_paid",
+    "balance_due",
+)
+
+
+def scaled_tax_result(result: TaxResult, divisor: float) -> TaxResult:
+    """A copy of ``result`` with its money divided by ``divisor`` (rates and identifiers unchanged)."""
+    from dataclasses import replace
+
+    return replace(
+        result,
+        **{name: getattr(result, name) / divisor for name in _RESULT_MONEY},
+        by_member={k: v / divisor for k, v in result.by_member.items()},
+        foreign_tax_paid_out={k: v / divisor for k, v in result.foreign_tax_paid_out.items()},
+    )
+
+
+def _label_system(label: str) -> str:
+    """The system of a tax balance label: ``TaxDue:<id>`` is the U.S. return's, ``TaxDue:<id>:<cc>`` country cc's."""
+    parts = label.split(":")
+    return parts[2] if len(parts) > 2 else LEGACY_SYSTEM
+
+
+def _sum_by_system(rows: pd.DataFrame, column: str) -> dict[str, float]:
+    sums: dict[str, float] = {}
+    for label, amount in zip(rows[column].fillna(""), rows["amount"], strict=True):
+        code = _label_system(label)
+        sums[code] = sums.get(code, 0.0) + amount
+    return sums
+
+
+def _tax_system_of(code: str) -> Any:
+    from .countries import UnknownCountryError, get_country
+
+    try:
+        return get_country(code).tax_system
+    except UnknownCountryError:
+        return None
+
+
+def _settlement_month_name(code: str) -> str:
+    """The name of the month system ``code`` settles a year's balance in (its ``TaxCalendar``)."""
+    import calendar
+
+    system = _tax_system_of(code)
+    month = getattr(getattr(system, "calendar", None), "settlement_month", None)
+    return calendar.month_name[month] if month else "its settlement month"
+
+
+def _country_name(code: str) -> str:
+    from .countries import UnknownCountryError, get_country
+
+    try:
+        return get_country(code).name
+    except UnknownCountryError:
+        return code
+
+
+def _system_currency(code: str, default: str | None) -> str | None:
+    system = _tax_system_of(code)
+    return getattr(system, "currency", default)
+
+
+def _result_paragraph(code: str, unit_id: int, result: TaxResult, people: dict, reporting: str | None) -> list[str]:
+    """``explain()``'s paragraph for another system's return: neutral totals in the system's currency, then the
+    system's own detail lines (``result.detail.explain_lines()``) when its record has them."""
+
+    def money(value: float) -> str:
+        return format_money(value, result.currency)
+
+    ids = list(result.by_member) or [unit_id]
+    names = ", ".join(str(people.get(i) or people.get(str(i)) or i) for i in ids)
+    credits = result.credits_nonrefundable_used + result.credits_refundable
+    income_tax = result.total - result.payroll_employee
+    lines = [f"### {names} ({_country_name(code)}, {code})"]
+    lines.append(
+        f"- income tax: national {money(result.income_tax_national)} + regional {money(result.income_tax_regional)} "
+        f"+ other {money(result.other_taxes)} − credits {money(credits)} − foreign tax credit "
+        f"{money(result.foreign_tax_credit)} = {money(income_tax)}"
+    )
+    lines.append(f"- payroll contributions on the return {money(result.payroll_employee)}; total {money(result.total)}")
+    lines.append(f"- marginal rate {result.marginal_rate:.0f}%")
+    if result.balance_due > 0:
+        due = f"balance due {money(result.balance_due)}"
+    elif result.balance_due < 0:
+        due = f"refund {money(-result.balance_due)}"
+    else:
+        due = "nothing due"
+    lines.append(
+        f"- paid during the year: withheld {money(result.withheld)}, instalments {money(result.instalments_paid)}; "
+        f"{due}, settled in {_settlement_month_name(code)} {result.year + 1}"
+    )
+    detail = result.detail
+    if hasattr(detail, "explain_lines"):
+        lines += list(detail.explain_lines())
+    return lines
+
+
 def _require_parquet() -> None:
     try:
         import pyarrow  # noqa: F401
@@ -139,6 +249,7 @@ class RunResult:
         model_frame: pd.DataFrame | None = None,
         agent_frame: pd.DataFrame | None = None,
         tax_returns: "dict[tuple[int, int], TaxReturn] | None" = None,
+        tax_results: "dict[tuple[str, int, int], TaxResult] | None" = None,
         ledger: pd.DataFrame | None = None,
         events: pd.DataFrame | None = None,
         balance_sheets: pd.DataFrame | None = None,
@@ -154,7 +265,11 @@ class RunResult:
         self._model: LifeModel | None = None
         self._model_frame = model_frame
         self._agent_frame = agent_frame
-        self.tax_returns: TaxReturns = TaxReturns(tax_returns or {})
+        #: Every return (:class:`~life_model.tax.return_record.TaxReturns`): ``[(year, unit_id)]`` for the U.S.
+        #: returns, ``[(system, year, unit_id)]`` for any system's.
+        self.tax_returns: TaxReturns = TaxReturns(
+            tax_returns or {}, results=tax_results if tax_results is not None else getattr(tax_returns, "results", None)
+        )
         self._ledger = ledger
         self._events = events
         self._balance_sheets = balance_sheets
@@ -174,8 +289,12 @@ class RunResult:
     @classmethod
     def from_model(cls, model: "LifeModel", *, spec: Any | None = None) -> "RunResult":
         """A result reading ``model`` (frames are built on first use)."""
+        from .frame_columns import money_titles, writes_neutral_columns
         from .model import MoneyStat
 
+        money_columns = [s.title for s in (*model.STATS, *model.EXTRA_STATS) if isinstance(s, MoneyStat)]
+        if writes_neutral_columns(model):
+            money_columns += money_titles(model)
         result = cls(
             tax_returns=model.tax_returns,
             seed=model.initial_seed if model.initial_seed is not None else getattr(model, "_seed", None),
@@ -184,7 +303,7 @@ class RunResult:
                 year: model.economy.cumulative_inflation(year, currency=model.reporting_currency)
                 for year in model.simulated_years
             },
-            money_columns=[s.title for s in (*model.STATS, *model.EXTRA_STATS) if isinstance(s, MoneyStat)],
+            money_columns=money_columns,
         )
         result._model = model
         return result
@@ -197,8 +316,31 @@ class RunResult:
     def model_frame(self) -> pd.DataFrame | None:
         """Yearly model-level stats (one row per year; ``None`` when the model did not collect data)."""
         if self._model_frame is None and self._model is not None and self._model.datacollector is not None:
-            self._model_frame = self._model.datacollector.get_model_vars_dataframe().reset_index(drop=True)
+            from .frame_columns import neutral_frame, writes_neutral_columns
+
+            frame = self._model.datacollector.get_model_vars_dataframe().reset_index(drop=True)
+            if writes_neutral_columns(self._model):
+                # The neutral and country columns (Plan 38-D6), only for a model with another country or currency.
+                frame = frame.join(neutral_frame(self._model).set_index("Year"), on="Year")
+            self._model_frame = frame
         return self._model_frame
+
+    @property
+    def neutral_frame(self) -> pd.DataFrame | None:
+        """The neutral columns (``Income Tax``, ``Payroll Contributions``, ``Foreign Tax Credit``, ``Tax-Deferred
+        Balance``, ``Tax-Free Balance``, in the reporting currency) and the involved countries' own columns, one row
+        per year with ``Year`` first: always available from a model, whether or not :attr:`model_frame` carries them
+        (see :mod:`life_model.frame_columns`). From a loaded result, the columns its model frame carries (None when
+        it carries none)."""
+        from .frame_columns import NEUTRAL_COLUMNS, neutral_frame
+
+        if self._model is not None and self._model.datacollector is not None and not self.real:
+            return neutral_frame(self._model)
+        frame = self.model_frame
+        titles = [c.title for c in NEUTRAL_COLUMNS]
+        if frame is None or not all(t in frame.columns for t in titles):
+            return None
+        return frame[["Year", *titles]].copy()
 
     @property
     def agent_frame(self) -> pd.DataFrame | None:
@@ -404,6 +546,10 @@ class RunResult:
             tax_returns={
                 key: tax_return.scaled(deflator.get(key[0], 1.0)) for key, tax_return in self.tax_returns.items()
             },
+            tax_results={
+                key: scaled_tax_result(result, deflator.get(key[1], 1.0))
+                for key, result in self.tax_returns.results.items()
+            },
             ledger=deflate(self.ledger, ["amount"], "year"),
             events=deflate(self.events, ["amount"], "year"),
             balance_sheets=self._deflate_balance_sheets(),
@@ -456,6 +602,11 @@ class RunResult:
             "spec": spec,
             "tax_returns": [self.tax_returns[key].to_dict() for key in sorted(self.tax_returns)],
         }
+        if self.tax_returns.results:
+            # Other systems' returns (the output-shape rule: only a model with them writes the key).
+            meta["tax_results"] = [
+                {"unit_id": key[2], **tax_result_to_dict(result)} for key, result in self.tax_returns.results.items()
+            ]
         if self.monthly_positions is not None:
             meta["has_monthly_positions"] = True
         return meta
@@ -546,10 +697,17 @@ class RunResult:
         for record in meta.get("tax_returns", []):
             tax_return = TaxReturn.from_dict(record)
             tax_returns[(tax_return.year, tax_return.unit_id)] = tax_return
+        tax_results = {}
+        for record in meta.get("tax_results", []):
+            record = dict(record)
+            unit_id = record.pop("unit_id")
+            result = tax_result_from_dict(record)
+            tax_results[(result.system, result.year, unit_id)] = result
         return cls(
             model_frame=read("model"),
             agent_frame=read("agents"),
             tax_returns=tax_returns,
+            tax_results=tax_results,
             ledger=read("ledger"),
             events=read("events"),
             balance_sheets=read("balance_sheets"),
@@ -668,30 +826,49 @@ class RunResult:
                 drawn += amount
                 lines.append(f"- from {source}{why}: {money(amount)}")
         borrowed = rows[(rows["kind"] == "borrow") & rows["from_account"].fillna("").str.startswith("Debt:")]
-        # A return's balance due (or refund) accrued in December is settled in April of the next year.
-        accrued = taxes[taxes["from_account"].fillna("").str.startswith(("TaxDue:", "TaxRefund:"))]["amount"].sum()
-        settled = transfers[
+        # A return's balance due (or refund) accrued in December is settled in its system's settlement month of the
+        # next year (the U.S.: April; another system's labels end in its country code, TaxDue:<id>:<cc>).
+        accrued_rows = taxes[taxes["from_account"].fillna("").str.startswith(("TaxDue:", "TaxRefund:"))]
+        settled_rows = transfers[
             (transfers["kind"] == "tax")
             & transfers["to_account"].fillna("").str.startswith("TaxDue:")
             & transfers["cause"].fillna("").str.contains("balance due")
-        ]["amount"].sum()
+        ]
+        refunded_rows = transfers[
+            (transfers["kind"] == "tax") & transfers["from_account"].fillna("").str.startswith("TaxRefund:")
+        ]
+        accrued = accrued_rows["amount"].sum()
+        settled = settled_rows["amount"].sum()
         paid_total = bills["amount"].sum() + taxes["amount"].sum() + principal["amount"].sum() - accrued + settled
         new_debt = borrowed["amount"].sum()
         cash = paid_total - drawn - new_debt
         lines.append(f"- from cash on hand (income and bank balances): {money(cash)}")
         if new_debt:
             lines.append(f"- carried as new debt: {money(new_debt)}")
-        refunded = transfers[
-            (transfers["kind"] == "tax") & transfers["from_account"].fillna("").str.startswith("TaxRefund:")
-        ]["amount"].sum()
-        if settled:
-            lines.append(f"- last year's balance due, paid in April: {money(settled)}")
-        if refunded:
-            lines.append(f"- last year's refund, received in April: {money(refunded)}")
-        if accrued > 0:
-            lines.append(f"- this year's balance due, payable next April: {money(accrued)}")
-        elif accrued < 0:
-            lines.append(f"- this year's refund, due next April: {money(-accrued)}")
+        by_system = {
+            "accrued": _sum_by_system(accrued_rows, "from_account"),
+            "settled": _sum_by_system(settled_rows, "to_account"),
+            "refunded": _sum_by_system(refunded_rows, "from_account"),
+        }
+        systems = sorted({code for sums in by_system.values() for code in sums}, key=lambda c: (c != LEGACY_SYSTEM, c))
+        for code in systems:
+            settled = by_system["settled"].get(code, 0.0)
+            refunded = by_system["refunded"].get(code, 0.0)
+            accrued = by_system["accrued"].get(code, 0.0)
+            month = _settlement_month_name(code)
+            whose = "" if code == LEGACY_SYSTEM else f"{_country_name(code)} "
+
+            def in_system(value: float, code: str = code) -> str:
+                return money(value) if code == LEGACY_SYSTEM else format_money(value, _system_currency(code, currency))
+
+            if settled:
+                lines.append(f"- last year's {whose}balance due, paid in {month}: {in_system(settled)}")
+            if refunded:
+                lines.append(f"- last year's {whose}refund, received in {month}: {in_system(refunded)}")
+            if accrued > 0:
+                lines.append(f"- this year's {whose}balance due, payable next {month}: {in_system(accrued)}")
+            elif accrued < 0:
+                lines.append(f"- this year's {whose}refund, due next {month}: {in_system(-accrued)}")
         contributions = transfers[transfers["kind"].isin(["contribution", "rmd"])]
         if not contributions.empty:
             lines += ["", "## Savings moves"]
@@ -736,9 +913,15 @@ class RunResult:
                 )
                 lines.append(
                     f"- paid during the year: federal withholding {money(r.federal_income_tax_withheld)}, estimated "
-                    f"payments {money(r.estimated_tax_payments)}; {due}{penalty}, settled in April {r.year + 1}"
+                    f"payments {money(r.estimated_tax_payments)}; {due}{penalty}, settled in "
+                    f"{_settlement_month_name(LEGACY_SYSTEM)} {r.year + 1}"
                 )
-        if not returns:
+        # Every other system's returns, in the order the coordinator settled them: one paragraph each, from the
+        # neutral TaxResult (Plan 38-D6).
+        others = [(key, result) for key, result in self.tax_returns.results.items() if key[1] == year]
+        for (code, _, unit_id), result in others:
+            lines += _result_paragraph(code, unit_id, result, people, currency)
+        if not returns and not others:
             lines.append("- none")
 
         sheet = self.balance_sheets
