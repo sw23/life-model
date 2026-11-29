@@ -21,6 +21,15 @@ Besides the return itself, a system answers the payment unit's settlement questi
 :meth:`TaxSystem.prepare_year_end` and :meth:`TaxSystem.realize_gains` (the year-end ledger steps), and
 :meth:`TaxSystem.settle`, which records the year's return and hands the payment unit a
 :class:`YearEndSettlement` to pay.
+
+Payroll and payments during the year go through the systems too (Plan 37.4, 37-D4 and D7). A job asks its work
+country's system for the payroll contributions on each payment (:meth:`TaxSystem.payroll`, a :class:`Pay` in,
+:class:`PayrollItem` records out) and its owner's residence system for the income tax withheld
+(:meth:`TaxSystem.withholding`, a :class:`WithheldTax`). A system that taxes as it goes
+(:meth:`TaxSystem.pays_during_year`) has its year's balance accrued to its own balance labels
+(:meth:`TaxSystem.balance_labels`: ``TaxDue:<id>:<cc>`` and ``TaxRefund:<id>:<cc>``, in its currency) and settled
+in its calendar's ``settlement_month``; its instalments are :meth:`TaxSystem.instalments`. The
+``payroll_maximums`` invariant reads :meth:`TaxSystem.payroll_checks`.
 """
 
 import calendar as _calendar
@@ -44,6 +53,8 @@ __all__ = [
     "FilingUnit",
     "Gain",
     "Instalment",
+    "Pay",
+    "PayrollCheck",
     "PayrollItem",
     "ScheduledPayment",
     "Segment",
@@ -53,6 +64,7 @@ __all__ = [
     "TaxResult",
     "TaxSystem",
     "TaxSystemDefaults",
+    "WithheldTax",
     "YearEndSettlement",
 ]
 
@@ -244,6 +256,8 @@ class YearEndSettlement:
     * ``finish``: called once the lines are paid (the system's per-member statistics), or None.
     * ``result``: the neutral :class:`TaxResult` when the system figures one (the next system's foreign-tax
       input), else None.
+    * ``system``: the country code of the system that settled (the coordinator fills it in when a system leaves
+      it None), which names the balance labels a paid-as-you-go unit accrues the lines to (Plan 37.4).
     """
 
     currency: str
@@ -251,6 +265,7 @@ class YearEndSettlement:
     lines: list = field(default_factory=list)
     finish: Callable[[], None] | None = None
     result: TaxResult | None = None
+    system: str | None = None
 
 
 # --------------------------------------------------------------------------------------------------
@@ -325,11 +340,21 @@ class TaxCalendar:
 
 @dataclass(frozen=True)
 class Instalment:
-    """A payment toward tax year ``tax_year``'s tax, due on ``due``, in the system's currency."""
+    """A payment toward tax year ``tax_year``'s tax, due on ``due``, in the system's currency.
+
+    ``member`` is the person who pays it (None: the payment unit's head). ``sink`` is where it is paid (the
+    revenue agency, a ledger sink) and ``description`` the ledger cause. An instalment for a tax year that has
+    ended (``tax_year`` before the model's year: its return is already accrued) is applied to the payer's
+    balance on that return instead: it pays the balance due first, and the rest is refunded with it in the
+    settlement month (Plan 37.4).
+    """
 
     tax_year: int
     due: datetime.date
     amount: float
+    member: Any = None
+    sink: str | None = None
+    description: str | None = None
 
     def __post_init__(self) -> None:
         if self.amount < 0:
@@ -407,13 +432,95 @@ class Gain:
 
 
 @dataclass(frozen=True)
+class Pay:
+    """One payment of wages by a job (a paycheck, or an RSU vest's supplemental wages), in the job's
+    ``currency``: what :meth:`TaxSystem.payroll` and :meth:`TaxSystem.withholding` are asked about (Plan 37.4).
+
+    * ``regular`` / ``supplemental``: the payment's taxable regular and supplemental (bonus, vest) wages;
+    * ``payroll_wages``: the wages payroll contributions are figured on (gross less the cafeteria-plan items);
+    * ``prior_payroll_wages``: the payroll wages this employer paid the worker earlier in the year (a yearly
+      maximum applies per employer);
+    * ``prior_supplemental``: this employer's supplemental wages earlier in the year.
+    """
+
+    regular: float
+    supplemental: float
+    payroll_wages: float
+    prior_payroll_wages: float = 0.0
+    prior_supplemental: float = 0.0
+    currency: str | None = None
+
+
+@dataclass(frozen=True)
 class PayrollItem:
-    """One payroll contribution on one paycheck (``"social_security"``, ``"medicare"``; CPP and EI later),
-    in the work system's currency."""
+    """One amount withheld from one payment, in the withholding system's currency: a payroll contribution
+    (``"social_security"``, ``"medicare"``; CPP and EI later) or, inside a :class:`WithheldTax`, income tax.
+
+    * ``program``: the program a contribution pays into (``"social_security"`` for FICA's OASDI part), which
+      Plan 38.3 writes coverage records from; None for income tax.
+    * ``system``: the country code of the system it is withheld for.
+    * ``sink``: where it is paid (a ledger sink; None: ``"<system>: <name>"``), ``description`` the ledger cause
+      (None: the name).
+    * ``parts``: the system's own breakdown of ``employee`` (the U.S. Additional Medicare Tax inside Medicare).
+    * ``wages``: the wages a contribution is figured on (up to its maximum, for the coverage records).
+    """
 
     name: str
     employee: float
     employer: float = 0.0
+    program: str | None = None
+    system: str | None = None
+    sink: str | None = None
+    description: str | None = None
+    parts: Mapping[str, float] = field(default_factory=dict)
+    wages: float = 0.0
+
+    def __post_init__(self) -> None:
+        if self.parts:
+            object.__setattr__(self, "parts", _frozen_mapping(self.parts))
+
+    @property
+    def paid_to(self) -> str:
+        """The ledger sink the amount is paid to."""
+        return self.sink if self.sink is not None else f"{self.system}: {self.name}"
+
+    @property
+    def cause(self) -> str:
+        """The ledger cause of the withholding."""
+        return self.description if self.description is not None else self.name
+
+
+@dataclass(frozen=True)
+class WithheldTax:
+    """The income tax a residence system withholds from one payment (Plan 37-D7), in its currency: the
+    ``national`` part, posted before the payment's payroll contributions, and the ``regional`` part (a U.S.
+    state's, a Canadian province's), posted after them. Either may be None."""
+
+    national: PayrollItem | None = None
+    regional: PayrollItem | None = None
+
+
+@dataclass(frozen=True)
+class PayrollCheck:
+    """One worker's year of one payroll item, for the ``payroll_maximums`` invariant (Plan 37-D7).
+
+    With ``exact`` the contribution must be ``rate_pct`` of the wages up to ``maximum`` (None: no maximum);
+    otherwise it must be at least ``rate_pct`` of all the wages (a surtax may add to it), and nothing without
+    wages. ``label`` names the item in the message (``"Social Security tax"``); ``rule`` is the invariant name
+    its violations are reported under (the U.S. keeps ``fica_wage_base``, the name it had before Plan 37.4).
+    """
+
+    system: str
+    item: str
+    label: str
+    person_id: int | None
+    name: str
+    wages: float
+    contribution: float
+    rate_pct: float
+    maximum: float | None = None
+    exact: bool = True
+    rule: str = "payroll_maximums"
 
 
 # --------------------------------------------------------------------------------------------------
@@ -425,8 +532,8 @@ class PayrollItem:
 class TaxSystem(Protocol):
     """A country's tax system (Plan 37-D1). Packs implement it with plain classes (Plan 35 D17).
 
-    ``job`` and ``pay`` are the engine's job and paycheck (37.4 defines the paycheck record);
-    :meth:`treatment` returns Plan 38's ``AccountTreatment``.
+    ``job`` is the engine's job and ``pay`` a :class:`Pay`; :meth:`treatment` returns Plan 38's
+    ``AccountTreatment``.
     """
 
     #: The country code (``"US"``).
@@ -477,16 +584,47 @@ class TaxSystem(Protocol):
         """This system's gain on ``disposition``."""
         ...
 
-    def payroll(self, job: Any, pay: Any) -> list[PayrollItem]:
-        """The payroll contributions on one paycheck from a job in this country."""
+    def withholds_from(self, job: Any) -> bool:
+        """Whether this system takes anything from ``job``'s pay (payroll contributions or income tax): a cheap
+        check before a paycheck's :class:`Pay` is figured. False skips :meth:`payroll` and :meth:`withholding`."""
         ...
 
-    def withholding(self, job: Any, pay: Any) -> float:
-        """The income tax withheld from one paycheck."""
+    def payroll(self, job: Any, pay: Pay) -> list[PayrollItem]:
+        """The payroll contributions withheld from one payment by a job in this country (the work system),
+        in posting order. Contributions the system settles on the return instead are not listed."""
         ...
 
-    def instalments(self, unit: FilingUnit, year: int, prior: TaxResult | None) -> list[Instalment]:
-        """The instalments ``unit`` pays toward ``year``'s tax, given last year's result."""
+    def withholding(self, job: Any, pay: Pay) -> WithheldTax:
+        """The income tax withheld from one payment by ``job``, its owner's residence system's."""
+        ...
+
+    def record_withholding(self, job: Any, items: "tuple[PayrollItem, ...]") -> None:
+        """Record ``items`` (this system's, from :meth:`payroll` and :meth:`withholding`), once posted, toward
+        the year's return. A paycheck's later true-up records its differences."""
+        ...
+
+    def pays_during_year(self, unit: FilingUnit, year: int) -> bool:
+        """Whether ``unit`` pays this system's tax as it goes (withholding or instalments): its year's balance is
+        then accrued at the tax year's end and settled in the calendar's ``settlement_month``."""
+        ...
+
+    def balance_labels(self, person: Any) -> tuple[str, str]:
+        """The ledger labels of ``person``'s balance due (a liability) and refund (an asset) on this system's
+        return, ``("TaxDue:<id>:<cc>", "TaxRefund:<id>:<cc>")``."""
+        ...
+
+    def pays_instalments(self, person: Any) -> bool:
+        """Whether ``person`` pays this system instalments: a cheap check before the filing units are built."""
+        ...
+
+    def instalments(self, unit: FilingUnit, year: int, month: int) -> list[Instalment]:
+        """The instalments ``unit``'s members pay this system in ``year``-``month`` (one of the calendar's
+        instalment months), recorded toward their tax years as they are figured (a later member's amount may
+        depend on an earlier one's). The payment unit pays them with the month's bills."""
+        ...
+
+    def payroll_checks(self, model: Any, year: int) -> list[PayrollCheck]:
+        """The year's payroll items to check against their maximums (the ``payroll_maximums`` invariant)."""
         ...
 
     def on_emigrate(self, person: Any, month: YearMonth) -> None:
@@ -505,8 +643,29 @@ class TaxSystem(Protocol):
 class TaxSystemDefaults:
     """The protocol's optional methods, for a tax system class to inherit: moving is a no-op, there are no
     benefits, a preview is ``compute``'s total, there are no year-end ledger steps and nothing is held back
-    for unpaid tax. :meth:`settle` has no default: settling in a system's own month and currency arrives with
-    per-system tax balances (Plan 37.4) and the stub systems (Plan 37.6)."""
+    for unpaid tax. A job's pay is asked about (:meth:`~TaxSystem.withholds_from` is True) and nothing is
+    recorded of it; the year is not paid as it goes and there are no instalments; the balance labels carry the
+    country code; nothing is checked against a payroll maximum. :meth:`settle` has no default: the stub systems
+    (Plan 37.6) implement it."""
+
+    def withholds_from(self, job: Any) -> bool:
+        return True
+
+    def record_withholding(self, job: Any, items: "tuple[PayrollItem, ...]") -> None:
+        return None
+
+    def pays_during_year(self, unit: FilingUnit, year: int) -> bool:
+        return False
+
+    def balance_labels(self, person: Any) -> tuple[str, str]:
+        code = self.country  # type: ignore[attr-defined]
+        return f"TaxDue:{person.unique_id}:{code}", f"TaxRefund:{person.unique_id}:{code}"
+
+    def pays_instalments(self, person: Any) -> bool:
+        return False
+
+    def payroll_checks(self, model: Any, year: int) -> list[PayrollCheck]:
+        return []
 
     def preview(self, unit: FilingUnit, year: int, inputs: TaxInputs) -> float:
         return self.compute(unit, year, inputs).total  # type: ignore[attr-defined]

@@ -26,7 +26,7 @@ from ..ledger import FlowKind, debt_label
 from ..model import Event, EventKind, round_money, snap_money
 from ..tax.federal import FilingStatus
 from ..tax.income import IncomeEntry, IncomeType
-from ..tax_coordinator import TaxCoordinator
+from ..tax_coordinator import TaxCoordinator, registered_tax_systems
 
 if TYPE_CHECKING:
     from ..tax.tax import TaxesDue
@@ -840,115 +840,133 @@ class PaymentUnit:
 
     @property
     def pays_during_year(self) -> bool:
-        """Whether the unit pays taxes as it goes (withholding or estimated payments): its balance due or
-        refund is then settled in April of the next year instead of in December."""
-        return any(_pays_during_year(m) for m in self.members)
+        """Whether the unit pays a tax system's tax as it goes (withholding or instalments,
+        :meth:`TaxCoordinator.pays_during_year <life_model.tax_coordinator.TaxCoordinator.pays_during_year>`):
+        each system's balance due or refund is then settled in its settlement month of the next year instead of
+        in December."""
+        return self.coordinator.pays_during_year()
 
     def _receive_refunds(self) -> None:
-        """April: last year's refunds arrive in the highest-yield bank."""
-        from ..tax.payments import SETTLEMENT_MONTH
-
+        """In each tax system's settlement month, last year's refunds on its returns arrive in the highest-yield
+        bank (converted when the bank is in another currency)."""
         model = self.members[0].model
-        if model.month != SETTLEMENT_MONTH:
-            return
-        for member in self.living_members:
-            refund = member.tax_refund_due
-            if refund <= 0:
+        month = model.month
+        for system in registered_tax_systems():
+            if system.calendar.settlement_month != month:
                 continue
-            accounts = self._bank_accounts_in_draw_order()
-            target = accounts[-1] if accounts else member.cash_destination
-            if isinstance(target, str):
-                member.cash += refund
-            else:
-                target.balance += refund
-            model.ledger.post_transfer(
-                refund,
-                tax_refund_label(member),
-                target,
-                FlowKind.TAX,
-                cause=f"{model.year - 1} tax refund",
-                agent=member,
-            )
-            member.tax_refund_due = 0.0
+            for member in self.living_members:
+                label = system.balance_labels(member)[1]
+                refund = tax_balance(member, label)
+                if refund <= 0:
+                    continue
+                accounts = self._bank_accounts_in_draw_order()
+                target = accounts[-1] if accounts else member.cash_destination
+                arrived = model.ledger.post_transfer(
+                    refund,
+                    label,
+                    target,
+                    FlowKind.TAX,
+                    cause=f"{model.year - 1} tax refund",
+                    agent=member,
+                )
+                if isinstance(target, str):
+                    member.cash += arrived
+                else:
+                    target.balance += arrived
+                set_tax_balance(member, label, 0.0)
 
     def _tax_payment_lines(self) -> "tuple[list[BillLine], float]":
-        """This month's tax payments, paid with the month's bills: April's balance due on last year's
-        return, and the estimated tax installments due this month (April, June, September; January's pays
-        the previous year)."""
-        from ..tax.payments import SETTLEMENT_MONTH, installment_index, payments_for
-
+        """This month's tax payments, paid with the month's bills: in each tax system's settlement month the
+        balance due on last year's return, then the instalments each system has due this month
+        (:meth:`TaxSystem.instalments <life_model.tax_system.TaxSystem.instalments>`; the U.S.: April, June,
+        September, and January's for the previous year)."""
         model = self.members[0].model
         year, month = model.year, model.month
         lines: list[BillLine] = []
         total = 0.0
-        if month == SETTLEMENT_MONTH:
+        systems = registered_tax_systems()
+        for system in systems:
+            if system.calendar.settlement_month != month:
+                continue
             for member in self.living_members:
-                owed = member.taxes_owed
+                label = system.balance_labels(member)[0]
+                owed = tax_balance(member, label)
                 if owed > 0:
+                    paid = self._in_payment_currency(owed, system.currency)
                     lines.append(
                         BillLine(
-                            owed,
+                            paid,
                             FlowKind.TAX,
                             member,
                             f"{year - 1} balance due",
-                            to_account=tax_due_label(member),
-                            on_post=_clear_owed(member, owed),
+                            to_account=label,
+                            on_post=_clear_balance(member, label, owed),
                         )
                     )
-                    total += owed
-        index = installment_index(month)
-        if index is None:
-            return lines, total
-        head = self.members[0]
-        for member in self.living_members:
-            policy = getattr(member, "estimated_payments", None)
-            if policy is None:
+                    total += paid
+        for system in systems:
+            if month not in system.calendar.instalment_months:
                 continue
-            tax_year = year - 1 if index == 3 else year
-            if index == 3:
-                amount = member.__dict__.pop("_estimated_q4", (None, 0.0))
-                amount = amount[1] if amount[0] == tax_year else 0.0
-            else:
-                amount = self._installment(member, policy, index)
-            if amount < 0.005:
-                continue
-            payments_for(member, tax_year).estimated.append((index, amount))
-            cause = f"{tax_year} Q{index + 1} estimated tax"
-            if index == 3:
-                # The year's return is already accrued: the payment reduces the balance due on it (any excess
-                # is refunded in April).
-                owed_part = min(amount, max(0.0, head.taxes_owed))
-                if owed_part > 0:
-                    lines.append(
-                        BillLine(
-                            owed_part,
-                            FlowKind.TAX,
-                            member,
-                            cause,
-                            to_account=tax_due_label(head),
-                            on_post=_clear_owed(head, owed_part),
-                        )
-                    )
-                if amount - owed_part > 0:
-                    lines.append(
-                        BillLine(
-                            amount - owed_part,
-                            FlowKind.TAX,
-                            member,
-                            cause,
-                            to_account=tax_refund_label(head),
-                            on_post=_add_refund(head, amount - owed_part),
-                        )
-                    )
-            else:
-                lines.append(BillLine(amount, FlowKind.TAX, member, cause, sink="IRS: federal income tax"))
-            total += amount
+            if any(system.pays_instalments(member) for member in self.living_members):
+                total += self._instalment_lines(system, lines)
         return lines, total
 
-    def _installment(self, member: "Person", policy, index: int) -> float:
-        """The estimated tax installment ``index`` (0-2) ``member``'s policy pays now (the U.S. filing unit's
-        figure until instalments move behind the tax system, Plan 37.4)."""
-        return self._return_unit()._installment(member, policy, index)
+    def _instalment_lines(self, system, lines: "list[BillLine]") -> float:
+        """Add ``system``'s instalments due this month to ``lines``; their total in the payment currency.
+
+        An instalment for a tax year that has ended was accrued with that year's return: it pays the head's
+        balance due on the return first and adds the rest to the refund. Any other is paid to the system."""
+        model = self.members[0].model
+        year, month = model.year, model.month
+        head = self.members[0]
+        due_label, refund_label = system.balance_labels(head)
+        total = 0.0
+        for unit in self.coordinator.filing_units(system.country):
+            for instalment in system.instalments(unit, year, month):
+                payer = instalment.member if instalment.member is not None else head
+                amount = instalment.amount
+                cause = instalment.description or f"{instalment.tax_year} {system.country} instalment"
+                if instalment.tax_year < year:
+                    owed_part = min(amount, max(0.0, tax_balance(head, due_label)))
+                    if owed_part > 0:
+                        lines.append(
+                            BillLine(
+                                self._in_payment_currency(owed_part, system.currency),
+                                FlowKind.TAX,
+                                payer,
+                                cause,
+                                to_account=due_label,
+                                on_post=_clear_balance(head, due_label, owed_part),
+                            )
+                        )
+                    if amount - owed_part > 0:
+                        lines.append(
+                            BillLine(
+                                self._in_payment_currency(amount - owed_part, system.currency),
+                                FlowKind.TAX,
+                                payer,
+                                cause,
+                                to_account=refund_label,
+                                on_post=_add_balance(head, refund_label, amount - owed_part),
+                            )
+                        )
+                else:
+                    lines.append(
+                        BillLine(
+                            self._in_payment_currency(amount, system.currency),
+                            FlowKind.TAX,
+                            payer,
+                            cause,
+                            sink=instalment.sink or f"{system.country}: income tax instalment",
+                        )
+                    )
+                total += self._in_payment_currency(amount, system.currency)
+        return total
+
+    def _in_payment_currency(self, amount: float, currency: str) -> float:
+        if currency == self.currency:
+            return amount
+        return self.coordinator.in_payment_currency(amount, currency)
 
     def expected_unpaid_tax(self) -> float:
         """The tax this year's income so far still owes beyond what has been paid toward it, across every tax
@@ -1024,30 +1042,44 @@ class PaymentUnit:
         _finish(settlements)
 
     def _settle_year_paid_as_you_go(self) -> None:
-        """December settlement of a unit that withholds or pays estimates: each system figures its return
-        without a waterfall draw (nothing is paid now) and hands back what is still owed on each of its lines,
-        net of what was paid during the year. The balance due (or refund) is accrued to the head's tax balance
-        and paid (received) in April of the next year."""
-        model = self.members[0].model
+        """December settlement of a unit that pays as it goes: each system figures its return without a waterfall
+        draw (nothing is paid now) and hands back what is still owed on each of its lines, net of what was paid
+        during the year. Each system's balance due (or refund) is accrued to the head's balance on that system's
+        return (:meth:`TaxSystem.balance_labels <life_model.tax_system.TaxSystem.balance_labels>`, in its
+        currency) and paid (received) in its settlement month of the next year."""
+        from ..countries import get_country
+
         head = self.members[0]
         settlements = self.coordinator.settle(paid_as_you_go=True)
-        lines = [line for settlement in settlements for line in settlement.lines]
+        by_system: dict = {}
+        for settlement in settlements:
+            by_system.setdefault(settlement.system, []).extend(settlement.lines)
+        for code, lines in by_system.items():
+            self._accrue(get_country(code).tax_system, head, lines)
+        _finish(settlements)
+
+    def _accrue(self, system, head: "Person", lines: "list[BillLine]") -> None:
+        """Accrue ``system``'s remaining ``lines`` (in its currency) to ``head``'s balance on its return."""
+        ledger = self.members[0].model.ledger
         # Remainders to the cent (withholding was computed exactly; float residue is not a balance).
         for line in lines:
             line.amount = round(line.amount, 2)
         lines = [line for line in lines if line.amount != 0.0]
         net = round(sum(line.amount for line in lines), 2)
-        label = tax_due_label(head) if net >= 0 else tax_refund_label(head)
-        model.ledger.name_label(tax_due_label(head), f"{head.name}'s taxes owed")
-        model.ledger.name_label(tax_refund_label(head), f"{head.name}'s tax refund due")
+        due_label, refund_label = system.balance_labels(head)
+        label = due_label if net >= 0 else refund_label
+        own = due_label == tax_due_label(head)
+        currency = None if own else system.currency
+        what = "" if own else f"{system.country} "
+        ledger.name_label(due_label, f"{head.name}'s {what}taxes owed", currency=currency)
+        ledger.name_label(refund_label, f"{head.name}'s {what}tax refund due", currency=currency)
         for line in lines:
             line.from_account = label
-            line.post(model.ledger, None)
+            line.post(ledger, None)
         if net >= 0:
-            head.taxes_owed += net
+            set_tax_balance(head, due_label, tax_balance(head, due_label) + net)
         else:
-            head.tax_refund_due += -net
-        _finish(settlements)
+            set_tax_balance(head, refund_label, tax_balance(head, refund_label) + -net)
 
     def _housing_lines(self, member: "Person", home) -> "list[BillLine]":
         """The ledger lines of a home's last payment (``home.year_payment``: a month's)."""
@@ -1307,34 +1339,67 @@ def _loan_lines(
 
 
 def tax_due_label(person) -> str:
-    """Label of a person's balance due on a filed return, payable in April (a liability)."""
+    """Label of a person's own balance due on a filed return (a liability): the U.S. return's
+    (``USTaxSystem.balance_labels``); other systems' carry their country code (``TaxDue:<id>:<cc>``)."""
     return f"TaxDue:{person.unique_id}"
 
 
 def tax_refund_label(person) -> str:
-    """Label of a person's tax refund receivable in April (an asset)."""
+    """Label of a person's own tax refund receivable (an asset), ``TaxRefund:<id>`` (see :func:`tax_due_label`)."""
     return f"TaxRefund:{person.unique_id}"
 
 
-def _clear_owed(person, amount: float):
+def _balance_attribute(person, label: str) -> str | None:
+    """The person attribute holding ``label``'s balance: ``taxes_owed`` / ``tax_refund_due`` for the person's own
+    labels (:func:`tax_due_label`, :func:`tax_refund_label`), None for another system's (``tax_balances``)."""
+    if label == f"TaxDue:{person.unique_id}":
+        return "taxes_owed"
+    if label == f"TaxRefund:{person.unique_id}":
+        return "tax_refund_due"
+    return None
+
+
+def tax_balance(person, label: str) -> float:
+    """``person``'s balance (positive) on tax balance label ``label``: a balance due or a refund receivable."""
+    attribute = _balance_attribute(person, label)
+    if attribute is not None:
+        return getattr(person, attribute)
+    return person.tax_balances.get(label, 0.0)
+
+
+def set_tax_balance(person, label: str, amount: float) -> None:
+    """Set ``person``'s balance on tax balance label ``label`` (a zero balance on another system's label is dropped)."""
+    attribute = _balance_attribute(person, label)
+    if attribute is not None:
+        setattr(person, attribute, amount)
+    elif amount:
+        person.tax_balances[label] = amount
+    else:
+        person.tax_balances.pop(label, None)
+
+
+def _clear_balance(person, label: str, amount: float):
     def apply() -> None:
-        person.taxes_owed = snap_money(person.taxes_owed - amount)
+        set_tax_balance(person, label, snap_money(tax_balance(person, label) - amount))
 
     return apply
+
+
+def _add_balance(person, label: str, amount: float):
+    def apply() -> None:
+        set_tax_balance(person, label, snap_money(tax_balance(person, label) + amount))
+
+    return apply
+
+
+def _clear_owed(person, amount: float):
+    """Clear ``amount`` of the person's own balance due (:func:`tax_due_label`) when posted."""
+    return _clear_balance(person, tax_due_label(person), amount)
 
 
 def _add_refund(person, amount: float):
-    def apply() -> None:
-        person.tax_refund_due = snap_money(person.tax_refund_due + amount)
-
-    return apply
-
-
-def _pays_during_year(member: "Person") -> bool:
-    """A member who withholds (a job with a withholding policy), pays estimates or has paid any tax for a year."""
-    if getattr(member, "estimated_payments", None) is not None or getattr(member, "tax_payments", None):
-        return True
-    return any(getattr(job, "withholding", None) is not None for job in member.jobs)
+    """Add ``amount`` to the person's own refund receivable (:func:`tax_refund_label`) when posted."""
+    return _add_balance(person, tax_refund_label(person), amount)
 
 
 def _finish(settlements) -> None:

@@ -301,9 +301,16 @@ class CashFlowLedger:
             self._label_currencies[account] = found
         return found
 
-    def name_label(self, label: str, name: str) -> None:
-        """Give a pseudo-account label (``Cash:``/``Debt:``) a readable name."""
+    def name_label(self, label: str, name: str, *, currency: str | None = None) -> None:
+        """Give a pseudo-account label (``Cash:``/``Debt:``) a readable name, and with ``currency`` the currency
+        its amounts are in (a tax system's balance labels, ``TaxDue:<id>:<cc>``)."""
         self.names.setdefault(label, name)
+        if currency is not None:
+            self._label_currencies[label] = currency
+
+    def label_currency(self, label: str) -> str | None:
+        """The currency a label was named or first posted with (None when it has none recorded yet)."""
+        return self._label_currencies.get(label)
 
     def post(
         self,
@@ -684,6 +691,10 @@ def balance_sheet_lines(agent: Any) -> list[tuple[str, float, Any]]:
             lines.append((f"TaxDue:{agent.unique_id}", -agent.taxes_owed, agent))
         if getattr(agent, "tax_refund_due", 0.0):
             lines.append((f"TaxRefund:{agent.unique_id}", agent.tax_refund_due, agent))
+        # Other tax systems' balances (``TaxDue:<id>:<cc>`` liabilities, ``TaxRefund:<id>:<cc>`` assets).
+        for label, amount in getattr(agent, "tax_balances", {}).items():
+            if amount:
+                lines.append((label, -amount if label.startswith("TaxDue:") else amount, agent))
         return lines
     if isinstance(agent, FinancialAccount):
         if not agent.IN_NET_WORTH:
@@ -746,7 +757,7 @@ def household_balance_sheet(
             lines[label] = lines.get(label, 0.0) + value
             owners[label] = owner_id
             if currencies is not None:
-                currencies[label] = getattr(agent, "currency", None) or reporting
+                currencies[label] = model.ledger.label_currency(label) or getattr(agent, "currency", None) or reporting
             if details is not None:
                 joint = None if agent is owner else getattr(agent, "joint_owner", None)
                 details[label] = PositionIdentity(

@@ -32,13 +32,17 @@ from ...tax_system import (
     FilingUnit,
     Gain,
     Instalment,
+    Pay,
+    PayrollCheck,
     PayrollItem,
     Segment,
     TaxInputs,
     TaxResult,
     TaxSystemDefaults,
+    WithheldTax,
     YearEndSettlement,
 )
+from . import payroll
 from .calendar import US_TAX_CALENDAR
 
 if TYPE_CHECKING:
@@ -78,7 +82,8 @@ _US_PERSON_KINDS = ("citizen", "permanent_resident")
 
 
 class USTaxSystem(TaxSystemDefaults):
-    """The United States federal and state income tax, with payroll tax settled on the return."""
+    """The United States federal and state income tax, with payroll tax settled on the return (and withheld from
+    pay under a job's withholding policy), Form 1040-ES estimated tax and the April balance due or refund."""
 
     country = "US"
     currency = "USD"
@@ -311,6 +316,91 @@ class USTaxSystem(TaxSystemDefaults):
         return additions
 
     # ----------------------------------------------------------------------------------------------
+    # Payroll and payments during the year (Plan 37.4)
+    # ----------------------------------------------------------------------------------------------
+
+    def withholds_from(self, job: Any) -> bool:
+        """A job withholds U.S. tax only under a withholding policy (``PayrollDeductions(withholding=...)``):
+        without one its FICA and income tax are settled on the return."""
+        return payroll.withholds_from(job)
+
+    def payroll(self, job: Any, pay: Pay) -> list[PayrollItem]:
+        """FICA withheld from ``pay`` (``countries.us.payroll.fica``): Social Security, paying into Social
+        Security, and Medicare with the Additional Medicare Tax as its part."""
+        return payroll.fica(job, pay)
+
+    def withholding(self, job: Any, pay: Pay) -> WithheldTax:
+        """Federal income tax by Pub. 15-T (national) and state income tax (regional) withheld from ``pay``."""
+        return payroll.income_tax_withheld(job, pay)
+
+    def record_withholding(self, job: Any, items: "tuple[PayrollItem, ...]") -> None:
+        """Add the withheld ``items`` to the owner's payments for the year (``TaxPayments``)."""
+        payroll.record(job, items)
+
+    def pays_during_year(self, unit: FilingUnit, year: int) -> bool:
+        """A return whose members withhold, pay estimates or have paid tax toward a year settles its balance in
+        April; otherwise the year's tax is a December lump."""
+        from .filing_unit import _pays_during_year
+
+        return any(_pays_during_year(member) for member in unit.members)
+
+    def balance_labels(self, person: Any) -> tuple[str, str]:
+        """``TaxDue:<id>`` and ``TaxRefund:<id>``: the U.S. balances keep the labels they had before Plan 37.4."""
+        from ...people.payment_unit import tax_due_label, tax_refund_label
+
+        return tax_due_label(person), tax_refund_label(person)
+
+    def pays_instalments(self, person: Any) -> bool:
+        """A person with an estimated tax policy (``Person(estimated_payments=EstimatedPayments(...))``)."""
+        return getattr(person, "estimated_payments", None) is not None
+
+    def instalments(self, unit: FilingUnit, year: int, month: int) -> list[Instalment]:
+        """The Form 1040-ES installments ``unit``'s living members pay in ``month``, each recorded on the payer's
+        payments for its tax year as it is figured (a spouse's later installment counts it).
+
+        April, June and September pay this year's: the policy's fixed quarter, or the share of the year's
+        required payment due by now less the withholding expected and the estimates already paid
+        (``USFilingUnit._installment``). January pays the previous year's fourth installment, decided at
+        December's settlement on the year's actual tax; its return is accrued, so the payment unit applies it to
+        the balance due. Installments under half a cent are not paid."""
+        from ...tax.payments import installment_index, payments_for
+
+        index = installment_index(month)
+        if index is None:
+            return []
+        tax_unit = self._tax_unit(unit, year)
+        tax_year = year - 1 if index == 3 else year
+        due = self.calendar.instalment_due_dates(tax_year)[index]
+        found = []
+        for member in tax_unit.living_members:
+            policy = getattr(member, "estimated_payments", None)
+            if policy is None:
+                continue
+            if index == 3:
+                amount = member.__dict__.pop("_estimated_q4", (None, 0.0))
+                amount = amount[1] if amount[0] == tax_year else 0.0
+            else:
+                amount = tax_unit._installment(member, policy, index)
+            if amount < 0.005:
+                continue
+            payments_for(member, tax_year).estimated.append((index, amount))
+            found.append(
+                Instalment(
+                    tax_year,
+                    due,
+                    amount,
+                    member=member,
+                    sink="IRS: federal income tax",
+                    description=f"{tax_year} Q{index + 1} estimated tax",
+                )
+            )
+        return found
+
+    def payroll_checks(self, model: Any, year: int) -> list[PayrollCheck]:
+        """Each worker's Social Security and Medicare tax on the year's returns (``payroll.payroll_checks``)."""
+        return payroll.payroll_checks(model, year)
+
+    # ----------------------------------------------------------------------------------------------
     # Later tasks
     # ----------------------------------------------------------------------------------------------
 
@@ -319,15 +409,6 @@ class USTaxSystem(TaxSystemDefaults):
 
     def capital_gain(self, disposition: Disposition, person: Any) -> Gain:
         raise NotImplementedError("capital gains through the tax system arrive in Plan 38 (Plan 35 D8)")
-
-    def payroll(self, job: Any, pay: Any) -> list[PayrollItem]:
-        raise NotImplementedError("payroll through the tax system arrives in Plan 37.4")
-
-    def withholding(self, job: Any, pay: Any) -> float:
-        raise NotImplementedError("withholding through the tax system arrives in Plan 37.4")
-
-    def instalments(self, unit: FilingUnit, year: int, prior: TaxResult | None) -> list[Instalment]:
-        raise NotImplementedError("estimated payments through the tax system arrive in Plan 37.4")
 
 
 #: The U.S. pack's tax system.

@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING
 
 from ...ledger import FlowKind
 from ...model import Event, EventKind
-from ...people.payment_unit import BillLine, _pays_during_year, members_in_draw_order
+from ...people.payment_unit import BillLine, members_in_draw_order
 from ...tax.deductions import additional_standard_deduction, charitable_deduction, salt_cap, senior_deduction
 from ...tax.federal import FilingStatus, get_federal_standard_deduction
 from ...tax.household import (
@@ -54,6 +54,13 @@ if TYPE_CHECKING:
     from ...tax.payments import Form2210
 
 __all__ = ["USFilingUnit", "tax_for_estimates", "unmarried_status", "us_filing_units"]
+
+
+def _pays_during_year(member: "Person") -> bool:
+    """A member who withholds (a job with a withholding policy), pays estimates or has paid any tax for a year."""
+    if getattr(member, "estimated_payments", None) is not None or getattr(member, "tax_payments", None):
+        return True
+    return any(getattr(job, "withholding", None) is not None for job in member.jobs)
 
 
 def unmarried_status(member: "Person") -> "FilingStatus | None":

@@ -13,7 +13,7 @@ settlement) and filing in :mod:`life_model.countries.us.filing_unit`
 unit's U.S. filing unit. New code uses the payment unit and its filing units.
 """
 
-from ..countries.us.filing_unit import tax_for_estimates
+from ..countries.us.filing_unit import _pays_during_year, tax_for_estimates
 from .payment_unit import (
     _OPTIONAL_SOURCES,
     DEFAULT_WITHDRAWAL_ORDER,
@@ -25,7 +25,6 @@ from .payment_unit import (
     _clear_owed,
     _floor_key,
     _loan_lines,
-    _pays_during_year,
     tax_due_label,
     tax_refund_label,
     validate_withdrawal_floors,

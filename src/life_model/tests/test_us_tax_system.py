@@ -77,12 +77,7 @@ class TestUSTaxSystem(unittest.TestCase):
 
     def test_later_tasks_are_explicit(self):
         unit = FilingUnit("US", 2030, (object(),), "single")
-        for call, task in (
-            (lambda: US_TAX_SYSTEM.payroll(None, None), "37.4"),
-            (lambda: US_TAX_SYSTEM.withholding(None, None), "37.4"),
-            (lambda: US_TAX_SYSTEM.instalments(unit, 2030, None), "37.4"),
-            (lambda: US_TAX_SYSTEM.treatment("ira", object(), 2030), "Plan 38"),
-        ):
+        for call, task in ((lambda: US_TAX_SYSTEM.treatment("ira", object(), 2030), "Plan 38"),):
             with self.subTest(task=task), self.assertRaisesRegex(NotImplementedError, task):
                 call()
         self.assertEqual(US_TAX_SYSTEM.benefits(unit, 2030), [])

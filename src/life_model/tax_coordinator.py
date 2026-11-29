@@ -46,7 +46,7 @@ if TYPE_CHECKING:
     from .tax.income import IncomeEntry
     from .tax_system import TaxSystem
 
-__all__ = ["TaxCoordinator"]
+__all__ = ["TaxCoordinator", "registered_tax_systems"]
 
 #: A hypothetical addition: the member it belongs to and the income entry.
 Hypothetical = tuple[Any, "IncomeEntry"]
@@ -277,12 +277,21 @@ class TaxCoordinator:
             settled = []
             for unit in units:
                 inputs = self._inputs(unit, (), foreign, system.currency)
-                settled.append(system.settle(unit, year, inputs, paid_as_you_go=paid_as_you_go))
+                settlement = system.settle(unit, year, inputs, paid_as_you_go=paid_as_you_go)
+                if settlement.system is None:
+                    settlement.system = system.country
+                settled.append(settlement)
             for settlement in settled:
                 if settlement.result is not None:
                     _collect_foreign_tax(foreign, system.country, settlement.result)
             settlements.extend(settled)
         return settlements
+
+    def pays_during_year(self) -> bool:
+        """Whether any system taxing the members is paid as it goes this year (withholding or instalments): the
+        unit's December settlement then accrues every system's balance to its settlement month (Plan 37.4)."""
+        year = self.year
+        return any(system.pays_during_year(unit, year) for system, units in self._systems_and_units() for unit in units)
 
     def in_payment_currency(self, amount: float, currency: str) -> float:
         """``amount`` in ``currency`` converted to the payment unit's currency at this month's rate."""
@@ -310,6 +319,14 @@ class TaxCoordinator:
             for key, (source, amount) in foreign.items()
         }
         return TaxInputs(hypothetical=hypothetical, foreign_tax=converted)
+
+
+def registered_tax_systems() -> "list[TaxSystem]":
+    """Every registered country's tax system, in registry order (the systems a person may hold a balance in or
+    pay instalments to, whether or not one taxes them this year)."""
+    from .countries import known_countries
+
+    return [country.tax_system for country in known_countries() if country.tax_system is not None]
 
 
 def _collect_foreign_tax(foreign: dict, country: str, result: TaxResult) -> None:

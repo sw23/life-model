@@ -24,8 +24,10 @@ produces those results. They run once a year, at the year end (after December's 
 * ``contribution_limits``: 401(k) elective deferrals (402(g) + catch-up), 415(c) annual additions per
   plan, IRA and HSA contributions stay within the year's limits;
 * ``no_income_after_job_end``: no wages, bonus or vests from an employer after the job ended;
-* ``fica_wage_base``: Social Security tax is 6.2% of wages up to the year's wage base, per worker,
-  and no payroll tax is charged on a member without wages;
+* ``payroll_maximums``: each payroll item is its rate on the wages up to its yearly maximum, per worker and
+  as each tax system parameterizes it (the U.S.: Social Security tax is 6.2% of wages up to the year's wage
+  base, Medicare at least 1.45%, reported as ``fica_wage_base``, which ``only=`` still accepts), and no payroll
+  tax is charged on a member without wages;
 * ``rmd_minimum``: from the start age, each pre-tax IRA/401(k) paid out at least the prior year-end
   pre-tax balance over the Uniform Lifetime Table divisor;
 * ``taxes_non_negative``: no tax line is negative, and federal tax is negative only by refundable
@@ -640,34 +642,44 @@ def no_income_after_job_end(ctx: YearContext) -> list[Violation]:
     return violations
 
 
-def fica_wage_base(ctx: YearContext) -> list[Violation]:
-    """Per worker: Social Security tax = rate x min(wages, wage base); Medicare tax at least the base
-    rate on all wages; no payroll tax on a member without wages."""
-    fica = ctx.config.tax.fica
+def payroll_maximums(ctx: YearContext) -> list[Violation]:
+    """Per worker and payroll item, as each registered tax system parameterizes it
+    (:meth:`~life_model.tax_system.TaxSystem.payroll_checks`): an item with a yearly maximum is exactly its rate
+    on the wages up to the maximum; an item without one at least its rate on all wages (a surtax may add to it),
+    and no payroll tax is charged on a member without wages. The U.S. checks Social Security (the wage base)
+    and Medicare, and reports them as ``fica_wage_base``."""
+    from .tax_coordinator import registered_tax_systems
+
     violations = []
-    for tax_return in ctx.returns:
-        for line in tax_return.fica:
-            expected_ss = min(max(line.wages, 0.0), fica.social_security_max_income) * fica.social_security_rate / 100
-            if abs(line.social_security - expected_ss) > MONEY_TOLERANCE:
-                violations.append(
-                    Violation(
-                        ctx.year,
-                        "fica_wage_base",
-                        f"{line.name}: Social Security tax {line.social_security:,.2f} on wages {line.wages:,.2f}; "
-                        f"expected {expected_ss:,.2f} (wage base {fica.social_security_max_income:,})",
-                        amount=line.social_security - expected_ss,
-                        person_id=line.person_id,
+    for system in registered_tax_systems():
+        for check in system.payroll_checks(ctx.model, ctx.year):
+            wages = max(check.wages, 0.0)
+            if check.exact:
+                expected = (min(wages, check.maximum) if check.maximum is not None else wages) * check.rate_pct / 100
+                if abs(check.contribution - expected) > MONEY_TOLERANCE:
+                    limit = f" (wage base {check.maximum:,})" if check.maximum is not None else ""
+                    violations.append(
+                        Violation(
+                            ctx.year,
+                            check.rule,
+                            f"{check.name}: {check.label} {check.contribution:,.2f} on wages {check.wages:,.2f}; "
+                            f"expected {expected:,.2f}{limit}",
+                            amount=check.contribution - expected,
+                            person_id=check.person_id,
+                        )
                     )
-                )
-            base_medicare = max(line.wages, 0.0) * fica.medicare_rate / 100
-            if line.medicare < base_medicare - MONEY_TOLERANCE or (line.wages <= 0 and line.medicare > MONEY_TOLERANCE):
+                continue
+            floor = wages * check.rate_pct / 100
+            if check.contribution < floor - MONEY_TOLERANCE or (
+                check.wages <= 0 and check.contribution > MONEY_TOLERANCE
+            ):
                 violations.append(
                     Violation(
                         ctx.year,
-                        "fica_wage_base",
-                        f"{line.name}: Medicare tax {line.medicare:,.2f} on wages {line.wages:,.2f}",
-                        amount=line.medicare - base_medicare,
-                        person_id=line.person_id,
+                        check.rule,
+                        f"{check.name}: {check.label} {check.contribution:,.2f} on wages {check.wages:,.2f}",
+                        amount=check.contribution - floor,
+                        person_id=check.person_id,
                     )
                 )
     return violations
@@ -858,13 +870,23 @@ INVARIANTS: dict[str, Invariant] = {
     "no_draw_above_cash_floor": no_draw_above_cash_floor,
     "contribution_limits": contribution_limits,
     "no_income_after_job_end": no_income_after_job_end,
-    "fica_wage_base": fica_wage_base,
+    "payroll_maximums": payroll_maximums,
     "rmd_minimum": rmd_minimum,
     "taxes_non_negative": taxes_non_negative,
     "deduction_choice": deduction_choice,
     "return_identities": return_identities,
     "currency_consistency": currency_consistency,
 }
+
+
+#: Old invariant names ``only=`` still accepts, and the invariant each one runs now.
+INVARIANT_ALIASES: dict[str, str] = {"fica_wage_base": "payroll_maximums"}
+
+
+def _selected(only: "list[str] | None") -> "set[str] | None":
+    if only is None:
+        return None
+    return {INVARIANT_ALIASES.get(name, name) for name in only}
 
 
 # --------------------------------------------------------------------------------------------------
@@ -912,13 +934,15 @@ def _context(model: "LifeModel", year: int) -> YearContext:
 
 
 def check_year(model: "LifeModel", year: int, *, only: "list[str] | None" = None) -> list[Violation]:
-    """Every invariant's violations for one simulated ``year`` (needs its balance sheets)."""
+    """Every invariant's violations for one simulated ``year`` (needs its balance sheets); ``only`` names the
+    invariants to run (an old name in :data:`INVARIANT_ALIASES` runs its successor)."""
     if year not in model.balance_sheets:
         raise ValueError(f"No balance sheets were recorded for {year} (run with collect_data=True or checks on)")
     ctx = _context(model, year)
     violations: list[Violation] = []
+    selected = _selected(only)
     for name, invariant in INVARIANTS.items():
-        if only is None or name in only:
+        if selected is None or name in selected:
             violations.extend(invariant(ctx))
     return violations
 

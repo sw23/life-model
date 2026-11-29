@@ -261,6 +261,9 @@ class Person(LifeModelAgent):
         #: receivable in April (an asset, ``TaxRefund:<id>``).
         self.taxes_owed = 0.0
         self.tax_refund_due = 0.0
+        #: The balances due and refunds receivable on other tax systems' returns, by balance label
+        #: (``TaxDue:<id>:<cc>``, ``TaxRefund:<id>:<cc>``), each in its system's currency (Plan 37.4).
+        self.tax_balances: dict[str, float] = {}
         self.gender = gender
         self.mortality_mode = mortality_mode
         self.death_age = death_age
@@ -2291,6 +2294,17 @@ class Person(LifeModelAgent):
                 self.model.ledger.post_transfer(
                     amount, ends[0], ends[1], FlowKind.INHERITANCE, cause=cause, agent=inheritor
                 )
+        # So do the balances on other tax systems' returns (``TaxDue:<id>:<cc>``), each in its own currency.
+        ledger = self.model.ledger
+        for label, amount in list(self.tax_balances.items()):
+            del self.tax_balances[label]
+            prefix, _, code = label.split(":", 2)
+            heir = f"{prefix}:{inheritor.unique_id}:{code}"
+            what = "taxes owed" if prefix == "TaxDue" else "tax refund due"
+            ledger.name_label(heir, f"{inheritor.name}'s {code} {what}", currency=ledger.currency_of(label))
+            inheritor.tax_balances[heir] = inheritor.tax_balances.get(heir, 0.0) + amount
+            ends = (heir, label) if prefix == "TaxDue" else (label, heir)
+            ledger.post_transfer(amount, ends[0], ends[1], FlowKind.INHERITANCE, cause=cause, agent=inheritor)
         if self.debt:
             debt = self.debt
             self.debt = 0
@@ -2333,6 +2347,7 @@ class Person(LifeModelAgent):
         self.debt = 0
         self.taxes_owed = 0.0
         self.tax_refund_due = 0.0
+        self.tax_balances.clear()
 
     def _settle_trusts_on_death(self, inheritor: Optional["Person"]):
         """Settle this person's trusts at death: revocable trusts pay out to their beneficiaries

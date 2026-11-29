@@ -336,6 +336,7 @@ class TestNeutralModuleAudit(unittest.TestCase):
         "invariants.py::monthly_conservation",
         "invariants.py::continuity",
         "invariants.py::no_negative_balances",
+        "invariants.py::payroll_maximums",
         "jurisdiction.py",
         "ledger.py",
         "people/payment_unit.py",
@@ -390,7 +391,7 @@ class TestNeutralModuleAudit(unittest.TestCase):
 
     def test_audit_is_not_vacuous(self):
         for entry, sample in (
-            ("invariants.py::fica_wage_base", "ctx.config.tax.fica"),
+            ("countries/us/payroll.py::payroll_checks", "model.config_for_year(year).tax.fica"),
             ("invariants.py::contribution_limits", "tax_params_for_year"),
             ("housing/home.py", "year_config.tax.federal"),
         ):

@@ -53,13 +53,10 @@ class Payroll:
     hsa_employer: float = 0.0
     #: Qualified transportation benefit excluded from wages (within the §132(f) limit).
     commuter: float = 0.0
-    #: Taxes withheld: federal income tax, Social Security, Medicare (with the Additional
-    #: Medicare Tax, ``additional_medicare`` of it) and state income tax.
-    federal_withheld: float = 0.0
-    ss_withheld: float = 0.0
-    medicare_withheld: float = 0.0
-    additional_medicare_withheld: float = 0.0
-    state_withheld: float = 0.0
+    #: What the tax systems withheld, in posting order (:class:`~life_model.tax_system.PayrollItem`): the
+    #: residence system's national income tax, the work system's payroll contributions, the residence system's
+    #: regional income tax (for a U.S. job: federal income tax, Social Security, Medicare, state income tax).
+    withheld_items: tuple = ()
 
     @property
     def elective(self) -> float:
@@ -68,8 +65,8 @@ class Payroll:
 
     @property
     def withheld(self) -> float:
-        """All taxes withheld from the paycheck (``additional_medicare_withheld`` is part of Medicare's)."""
-        return self.federal_withheld + self.ss_withheld + self.medicare_withheld + self.state_withheld
+        """All taxes withheld from the paycheck."""
+        return sum(item.employee for item in self.withheld_items)
 
     @property
     def wage_exclusions(self) -> float:
@@ -78,16 +75,72 @@ class Payroll:
 
     def is_close(self, other: "Payroll", tolerance: float = 1e-6) -> bool:
         """Whether every component matches ``other`` within ``tolerance`` dollars."""
-        return all(abs(getattr(self, name) - getattr(other, name)) <= tolerance for name in _PAYROLL_FIELDS)
+        if not all(abs(getattr(self, name) - getattr(other, name)) <= tolerance for name in _PAYROLL_FIELDS):
+            return False
+        if not self.withheld_items and not other.withheld_items:
+            return True
+        difference = _combine_items(self.withheld_items, other.withheld_items, subtract=True)
+        return all(
+            abs(item.employee) <= tolerance and all(abs(part) <= tolerance for part in item.parts.values())
+            for item in difference
+        )
 
     def __add__(self, other: "Payroll") -> "Payroll":
-        return Payroll(**{name: getattr(self, name) + getattr(other, name) for name in _PAYROLL_FIELDS})
+        return Payroll(
+            **{name: getattr(self, name) + getattr(other, name) for name in _PAYROLL_FIELDS},
+            withheld_items=_combine_items(self.withheld_items, other.withheld_items, subtract=False),
+        )
 
     def __sub__(self, other: "Payroll") -> "Payroll":
-        return Payroll(**{name: getattr(self, name) - getattr(other, name) for name in _PAYROLL_FIELDS})
+        return Payroll(
+            **{name: getattr(self, name) - getattr(other, name) for name in _PAYROLL_FIELDS},
+            withheld_items=_combine_items(self.withheld_items, other.withheld_items, subtract=True),
+        )
 
 
-_PAYROLL_FIELDS = tuple(Payroll.__dataclass_fields__)
+#: The numeric components (``withheld_items`` is combined item by item).
+_PAYROLL_FIELDS = tuple(name for name in Payroll.__dataclass_fields__ if name != "withheld_items")
+
+
+def _combine_items(first: tuple, second: tuple, *, subtract: bool) -> tuple:
+    """``first`` plus (or minus) ``second``, item by item (by system and name, in ``first``'s order and then
+    ``second``'s): the employee amounts and their parts."""
+    if not second:
+        return first
+    if not first and not subtract:
+        return second
+    from ..tax_system import PayrollItem
+
+    others = {(item.system, item.name): item for item in second}
+    combined = []
+    for item in first:
+        other = others.pop((item.system, item.name), None)
+        if other is None:
+            combined.append(item)
+            continue
+        combined.append(_item_with(item, other, PayrollItem, subtract))
+    for other in others.values():
+        if subtract:
+            zero = PayrollItem(other.name, 0.0, 0.0, other.program, other.system, other.sink, other.description, {})
+            combined.append(_item_with(zero, other, PayrollItem, True))
+        else:
+            combined.append(other)
+    return tuple(combined)
+
+
+def _item_with(item, other, item_type, subtract: bool):
+    """``item`` with ``other``'s amounts added (or subtracted); the sink and description are ``item``'s."""
+    if subtract:
+        employee, employer = item.employee - other.employee, item.employer - other.employer
+        wages = item.wages - other.wages
+        parts = {key: item.parts.get(key, 0.0) - other.parts.get(key, 0.0) for key in {**item.parts, **other.parts}}
+    else:
+        employee, employer = item.employee + other.employee, item.employer + other.employer
+        wages = item.wages + other.wages
+        parts = {key: item.parts.get(key, 0.0) + other.parts.get(key, 0.0) for key in {**item.parts, **other.parts}}
+    return item_type(
+        item.name, employee, employer, item.program, item.system, item.sink, item.description, parts, wages
+    )
 
 
 class Job(LifeModelAgent):
@@ -311,51 +364,67 @@ class Job(LifeModelAgent):
         )
         if self.payroll is not None or self.owner.payroll_contribution_plans(self):
             payroll = self._with_benefits(payroll, booked)
-        if self.withholding is not None:
+        if self.withholds():
             payroll = self._with_withholding(payroll, booked)
         return payroll
 
     @property
     def withholding(self):
-        """The job's withholding policy, or None."""
+        """The job's withholding policy (``PayrollDeductions.withholding``), or None."""
         return self.payroll.withholding if self.payroll is not None else None
 
+    def _tax_systems(self) -> tuple:
+        """``(work system, residence system)`` for this month's pay (Plan 37-D7): the tax system of the job's
+        country, which takes the payroll contributions, and of the owner's residence this month, which
+        withholds income tax (None for a country without one)."""
+        from ..countries import get_country
+
+        work = self.__dict__.get("_work_system", False)
+        if work is False:
+            work = self._work_system = get_country(self.jurisdiction.country).tax_system
+        country = self.owner.residence.country
+        if country == self.jurisdiction.country:
+            return work, work
+        return work, get_country(country).tax_system
+
+    def withholds(self) -> bool:
+        """Whether a tax system takes anything from this job's pay (:meth:`TaxSystem.withholds_from
+        <life_model.tax_system.TaxSystem.withholds_from>`; for a U.S. job, a withholding policy)."""
+        work, home = self._tax_systems()
+        if work is not None and work.withholds_from(self):
+            return True
+        return home is not None and home is not work and home.withholds_from(self)
+
     def _withholding_year(self) -> dict:
-        """This year's withholding bookkeeping beyond the paychecks: supplemental wages and FICA wages paid
+        """This year's withholding bookkeeping beyond the paychecks: supplemental wages and payroll wages paid
         through other channels (RSU vests) by this employer."""
         book = getattr(self, "_wh_book", None)
         if book is None or book["year"] != self.model.year:
-            book = self._wh_book = {"year": self.model.year, "supplemental": 0.0, "fica_wages": 0.0}
+            book = self._wh_book = {"year": self.model.year, "supplemental": 0.0, "payroll_wages": 0.0}
         return book
 
-    def withhold(self, regular: float, supplemental: float, fica_wages: float, prior_fica_wages: float) -> dict:
-        """Taxes withheld from a payment by this employer (see :mod:`life_model.tax.payments`):
-        ``regular`` and ``supplemental`` taxable wages, ``fica_wages`` of FICA wages with the year's FICA
-        wages paid before it ``prior_fica_wages``. Returns ``federal``, ``ss``, ``medicare``,
-        ``additional`` (the Additional Medicare Tax part of ``medicare``) and ``state``."""
-        from ..countries.us.filing_unit import unmarried_status
-        from ..tax.payments import federal_withholding, state_withholding_monthly, supplemental_withholding, w4_status
+    def withhold(self, regular: float, supplemental: float, payroll_wages: float, prior_payroll_wages: float) -> tuple:
+        """What the tax systems withhold from a payment by this employer: ``regular`` and ``supplemental``
+        taxable wages, ``payroll_wages`` of payroll wages with the year's payroll wages paid before it
+        ``prior_payroll_wages``. The work system gives the payroll contributions
+        (:meth:`TaxSystem.payroll <life_model.tax_system.TaxSystem.payroll>`) and the owner's residence system
+        the income tax (:meth:`TaxSystem.withholding <life_model.tax_system.TaxSystem.withholding>`). Returns the
+        :class:`~life_model.tax_system.PayrollItem` records in posting order: the national income tax, the
+        contributions, the regional income tax."""
+        from ..tax_system import Pay
 
-        policy = self.withholding
-        config = self.model.year_config
-        owner = self.owner
-        status = owner.filing_status
-        if status.name == "SINGLE":
-            status = unmarried_status(owner) or status
+        work, home = self._tax_systems()
         book = self._withholding_year()
-        federal = federal_withholding(regular, policy, w4_status(status), config)
-        federal += supplemental_withholding(supplemental, book["supplemental"], config)
-        fica = config.tax.fica
-        base = fica.social_security_max_income
-        ss = (min(base, prior_fica_wages + fica_wages) - min(base, prior_fica_wages)) * fica.social_security_rate / 100
-        threshold = (
-            config.tax.federal.withholding.additional_medicare_threshold if config.tax.federal.withholding else 200000
-        )
-        over = max(0.0, prior_fica_wages + fica_wages - threshold) - max(0.0, prior_fica_wages - threshold)
-        additional = over * fica.medicare_additional_rate / 100
-        medicare = fica_wages * fica.medicare_rate / 100 + additional
-        state = state_withholding_monthly(regular, supplemental, status, owner.state, config)
-        return {"federal": federal, "ss": ss, "medicare": medicare, "additional": additional, "state": state}
+        pay = Pay(regular, supplemental, payroll_wages, prior_payroll_wages, book["supplemental"], self.currency)
+        taxes = home.withholding(self, pay) if home is not None and home.withholds_from(self) else None
+        items = []
+        if taxes is not None and taxes.national is not None:
+            items.append(taxes.national)
+        if work is not None and work.withholds_from(self):
+            items.extend(work.payroll(self, pay))
+        if taxes is not None and taxes.regional is not None:
+            items.append(taxes.regional)
+        return tuple(items)
 
     def _with_withholding(self, payroll: "Payroll", booked: "Payroll") -> "Payroll":
         """Add this paycheck's withholding: the bonus is supplemental wages, the rest regular."""
@@ -365,46 +434,39 @@ class Job(LifeModelAgent):
         supplemental = max(0.0, min(payroll.bonus, taxable))
         regular = max(0.0, taxable - supplemental)
         prior = self._ytd - booked
-        prior_fica = prior.gross - prior.wage_exclusions + self._withholding_year()["fica_wages"]
-        taxes = self.withhold(regular, supplemental, payroll.gross - payroll.wage_exclusions, prior_fica)
-        return replace(
-            payroll,
-            federal_withheld=taxes["federal"],
-            ss_withheld=taxes["ss"],
-            medicare_withheld=taxes["medicare"],
-            additional_medicare_withheld=taxes["additional"],
-            state_withheld=taxes["state"],
-        )
+        prior_wages = prior.gross - prior.wage_exclusions + self._withholding_year()["payroll_wages"]
+        items = self.withhold(regular, supplemental, payroll.gross - payroll.wage_exclusions, prior_wages)
+        return replace(payroll, withheld_items=items)
 
     def post_withholding(
-        self, taxes: dict, pay_to, cause: str, *, supplemental: float = 0.0, fica_wages: float = 0.0
+        self, items: tuple, pay_to, cause: str, *, supplemental: float = 0.0, payroll_wages: float = 0.0
     ) -> float:
-        """Post withheld ``taxes`` (from :meth:`withhold` or a paycheck delta) out of ``pay_to`` and record them
-        on the owner's payments for the year. Returns the total withheld."""
-        from ..tax.payments import payments_for
+        """Post the withheld ``items`` (from :meth:`withhold` or a paycheck delta) out of ``pay_to`` and record them
+        with the systems they were withheld for. Returns the total withheld."""
+        from ..countries import get_country
 
         ledger = self.model.ledger
         owner = self.owner
-        state = owner.state
-        for amount, sink, what in (
-            (taxes["federal"], "IRS: federal income tax", "federal income tax withheld"),
-            (taxes["ss"], "IRS: social security tax", "social security tax withheld"),
-            (taxes["medicare"], "IRS: medicare tax", "medicare tax withheld"),
-            (taxes["state"], f"state income tax ({state})", "state income tax withheld"),
-        ):
-            ledger.post(amount, FlowKind.TAX, from_account=pay_to, sink=sink, cause=f"{what} ({cause})", agent=owner)
-        payments_for(owner, self.model.year).add_withholding(
-            self.company,
-            federal=taxes["federal"],
-            ss=taxes["ss"],
-            medicare=taxes["medicare"] - taxes["additional"],
-            additional=taxes["additional"],
-            state=taxes["state"],
-        )
+        for item in items:
+            ledger.post(
+                item.employee,
+                FlowKind.TAX,
+                from_account=pay_to,
+                sink=item.paid_to,
+                cause=f"{item.cause} ({cause})",
+                agent=owner,
+            )
+        by_system: dict = {}
+        for item in items:
+            by_system.setdefault(item.system, []).append(item)
+        for code, mine in by_system.items():
+            system = get_country(code).tax_system if code is not None else None
+            if system is not None:
+                system.record_withholding(self, tuple(mine))
         book = self._withholding_year()
         book["supplemental"] += supplemental
-        book["fica_wages"] += fica_wages
-        return taxes["federal"] + taxes["ss"] + taxes["medicare"] + taxes["state"]
+        book["payroll_wages"] += payroll_wages
+        return sum(item.employee for item in items)
 
     def _with_benefits(self, payroll: "Payroll", booked: "Payroll") -> "Payroll":
         """Add this month's pre-tax benefits (premiums, health FSA, HSA, commuter) to ``payroll``."""
@@ -637,15 +699,9 @@ class Job(LifeModelAgent):
                 delta.after_tax, pay_to, account, FlowKind.CONTRIBUTION, cause=AFTER_TAX_401K_CAUSE, agent=owner
             )
         self._apply_benefits(delta, pay_to)
-        if delta.withheld or delta.federal_withheld:
+        if delta.withheld or any(item.employee for item in delta.withheld_items):
             self.post_withholding(
-                {
-                    "federal": delta.federal_withheld,
-                    "ss": delta.ss_withheld,
-                    "medicare": delta.medicare_withheld,
-                    "additional": delta.additional_medicare_withheld,
-                    "state": delta.state_withheld,
-                },
+                delta.withheld_items,
                 pay_to,
                 cause,
                 supplemental=max(0.0, min(delta.bonus, delta.gross - delta.pretax - delta.wage_exclusions)),

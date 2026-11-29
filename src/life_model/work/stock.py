@@ -519,22 +519,22 @@ class StockPlan(LifeModelAgent):
             grant.vested_fraction += fraction
         return total
 
-    def _vest_withholding(self, vested: float) -> "dict | None":
+    def _vest_withholding(self, vested: float) -> "tuple | None":
         """Taxes withheld from a vest of ``vested`` under the job's withholding policy (None without one)."""
         job = self.job
-        if job.withholding is None:
+        if not job.withholds():
             return None
         ytd = job._ytd if job._ytd_year == self.model.year else None
-        prior_fica = (ytd.gross - ytd.wage_exclusions) if ytd is not None else 0.0
-        prior_fica += job._withholding_year()["fica_wages"]
-        return job.withhold(0.0, vested, vested, prior_fica)
+        prior_wages = (ytd.gross - ytd.wage_exclusions) if ytd is not None else 0.0
+        prior_wages += job._withholding_year()["payroll_wages"]
+        return job.withhold(0.0, vested, vested, prior_wages)
 
-    def _post_vest_withholding(self, taxes: "dict | None", account, vested: float) -> float:
+    def _post_vest_withholding(self, taxes: "tuple | None", account, vested: float) -> float:
         if taxes is None:
             return 0.0
-        return self.job.post_withholding(taxes, account, "RSU vest", supplemental=vested, fica_wages=vested)
+        return self.job.post_withholding(taxes, account, "RSU vest", supplemental=vested, payroll_wages=vested)
 
-    def _withhold_from_cash(self, taxes: "dict | None", vested: float, withheld: float) -> None:
+    def _withhold_from_cash(self, taxes: "tuple | None", vested: float, withheld: float) -> None:
         """Take a cash-settled vest's withholding back out of where the vest was paid."""
         if taxes is None:
             return
@@ -545,7 +545,7 @@ class StockPlan(LifeModelAgent):
         else:
             destination.balance -= withheld
 
-    def _dispose(self, vested: float, taxes: "dict | None" = None) -> None:
+    def _dispose(self, vested: float, taxes: "tuple | None" = None) -> None:
         """Sell the vested shares for cash, or hold them in a taxable brokerage account.
 
         Selling at vest realizes exactly zero capital gain: basis is fair market value at vest, so
@@ -553,7 +553,7 @@ class StockPlan(LifeModelAgent):
         with a holding period starting now, so only post-vest appreciation is ever taxed as a gain.
         """
         company = self.job.company
-        withheld = 0.0 if taxes is None else taxes["federal"] + taxes["ss"] + taxes["medicare"] + taxes["state"]
+        withheld = 0.0 if taxes is None else sum(item.employee for item in taxes)
         if self.disposition == "sell":
             self.owner.receive_cash(vested, source=company, kind=FlowKind.VEST, cause="RSU vest (sold at vest)")
             self._withhold_from_cash(taxes, vested, withheld)

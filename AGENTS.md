@@ -107,6 +107,11 @@ fixtures use only synthetic names (a test enforces an allowlist).
   RSU vests as supplemental wages), `Person(estimated_payments=EstimatedPayments(...))` pays quarterly; such a
   unit's December settlement figures the return and accrues the balance due (`TaxDue:<id>`, a liability) or
   refund (`TaxRefund:<id>`, an asset), paid in April. Without either the year settles as a December lump.
+  These run through the tax systems: a job asks its work country's `TaxSystem.payroll` for the payroll items
+  (FICA) and its owner's residence system's `withholding` for the income tax (`countries/us/payroll.py`), and
+  the payment unit asks each system for its `instalments` and settles each system's balance in its calendar's
+  `settlement_month`, in its currency (another system's labels are `TaxDue:<id>:<cc>` / `TaxRefund:<id>:<cc>`,
+  held in `Person.tax_balances`).
   Filing statuses: head of household for a dependent child or a qualifying relative
   (`Dependent`), qualifying surviving spouse for two years after a spouse's death. Self-employment is
   `Job(kind="self_employed")` (profit paid monthly; the SEP via `sep_account`, or a solo 401(k) via a
