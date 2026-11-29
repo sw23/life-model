@@ -1,0 +1,68 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""The U.S. part of a person (Plan 37-D9): the federal tax state that follows them across years.
+
+:class:`USProfile` is the U.S. pack's ``Country.profile_factory``, so ``person.profile("US")`` is one. It
+holds the filing election, the returns and the AGI by year, the carryforwards (capital losses, charitable
+gifts, the minimum tax credit), the saver's-credit distribution lookback, the estimated-payment policy, the
+year's withholding and estimated payments, and the balance due or refund of the last return.
+
+``Person`` keeps properties with the old names (``person.filing_status``, ``person.agi_history``, ...) that
+read and write this record, so callers did not change. Every person has one, even a person the U.S. never
+connected to (``person.profile("US")`` then raises a KeyError): the record is kept aside and becomes the
+person's U.S. profile if they connect later.
+"""
+
+from typing import TYPE_CHECKING
+
+from ...people.country_profile import CountryProfile
+from ...tax.federal import FilingStatus
+
+if TYPE_CHECKING:
+    from ...people.person import Person
+    from ...tax.payments import EstimatedPayments
+    from ...tax.return_record import TaxReturn
+
+__all__ = ["USProfile", "us_profile"]
+
+
+class USProfile(CountryProfile):
+    """A person's U.S. tax state (Plan 37-D9)."""
+
+    def __init__(self, person: "Person", country: str = "US"):
+        super().__init__(person, country)
+        #: The filing status the person files under (the joint/separate election for a married person).
+        self.filing_status: FilingStatus = FilingStatus.SINGLE
+        #: Federal estimated tax payments policy (:class:`~life_model.tax.payments.EstimatedPayments`).
+        self.estimated_payments: EstimatedPayments | None = None
+        #: Tax payments by tax year (withholding, estimated payments): ``TaxPayments`` records.
+        self.tax_payments: dict = {}
+        #: The balance due on a filed return, payable in April (a liability, ``TaxDue:<id>``), and a refund
+        #: receivable in April (an asset, ``TaxRefund:<id>``).
+        self.taxes_owed: float = 0.0
+        self.tax_refund_due: float = 0.0
+        #: The person's share of the return's AGI by year (Medicare IRMAA reads it with a two-year lookback).
+        self.agi_history: dict[int, float] = {}
+        #: The return the person was on each year (shared by both spouses of a joint return).
+        self.tax_returns: dict[int, TaxReturn] = {}
+        #: Cash charitable gifts above the AGI limit, carried forward as ``(year given, amount)``.
+        self.charitable_carryforwards: list[tuple[int, float]] = []
+        #: Appreciated-property gifts above the 30% limit, carried forward as ``(year given, amount)``.
+        self.charitable_property_carryforwards: list[tuple[int, float]] = []
+        #: Capital losses beyond the year's ordinary offset, carried to later years.
+        self.capital_loss_carryforward: float = 0.0
+        #: The minimum tax credit carried to later years (Form 8801), held by a return's head.
+        self.amt_credit_carryforward: float = 0.0
+        #: Taxable retirement distributions by year, for the saver's-credit testing period (Form 8880).
+        self.retirement_distribution_history: dict[int, float] = {}
+        #: The fourth estimated-tax installment decided at December's settlement, ``(tax year, amount)``,
+        #: paid in January.
+        self.estimated_q4: tuple[int, float] | None = None
+
+
+def us_profile(person: "Person") -> USProfile:
+    """The person's U.S. record, whether or not the U.S. is connected to them (see the module docstring)."""
+    return person._us

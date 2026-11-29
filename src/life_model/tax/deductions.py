@@ -154,7 +154,7 @@ class CharitableDeduction:
 
 def _property_carryforwards(member: "Person") -> list:
     """The member's appreciated-property carryforwards ``[(year given, amount), ...]`` (30% bucket)."""
-    return member.__dict__.setdefault("charitable_property_carryforwards", [])
+    return member.charitable_property_carryforwards
 
 
 def _gifts(members: "list[Person]") -> tuple[float, float, float]:

@@ -239,12 +239,17 @@ class Person(LifeModelAgent):
         self._set_residency(initial, timeline)
         #: The person's citizenships (Plan 36-D3), in the order given.
         self.citizenships: tuple[Citizenship, ...] = held
-        # One CountryProfile per country the person connects to, in connection order (Plan 35 D19).
+        # One CountryProfile per country the person connects to, in connection order (Plan 35 D19), and the
+        # profiles made before their country connected (adopted by connect_country).
         self._profiles: dict[str, CountryProfile] = {}
+        self._unconnected_profiles: dict[str, CountryProfile] = {}
         for _, place in self._residency:
             self.connect_country(place.country)
         for citizenship in held:
             self.connect_country(citizenship.country)
+        # The U.S. record behind the legacy tax properties (filing_status, agi_history, ...; Plan 37-D9). Every
+        # person has one; for a person the U.S. never connected to it waits aside until it does.
+        self._us = self._profiles.get(_US) or self._unconnected_profile(_US)
         #: The currency of the person's own pseudo-accounts (cash outside a bank, unpaid-bills debt, a return's
         #: balance due or refund): the currency of the residence at construction, fixed after (Plan 36-D4).
         self.currency: str = get_country(self.residence.country).currency.code
@@ -253,14 +258,8 @@ class Person(LifeModelAgent):
             assign_situs(spending, self, **spending._situs_request)
         #: The year this person's spouse died (qualifying surviving spouse for two years after, IRC §2(a)).
         self.spouse_death_year: int | None = widowed_year
-        #: Federal estimated tax payments policy.
-        self.estimated_payments = estimated_payments
-        #: Tax payments by tax year (withholding, estimated payments).
-        self.tax_payments: dict = {}
-        #: The balance due on a filed return, payable in April (a liability, ``TaxDue:<id>``), and a refund
-        #: receivable in April (an asset, ``TaxRefund:<id>``).
-        self.taxes_owed = 0.0
-        self.tax_refund_due = 0.0
+        # The U.S. tax state (filing status, returns, carryforwards, payments, balances) is in self._us.
+        self._us.estimated_payments = estimated_payments
         #: The balances due and refunds receivable on other tax systems' returns, by balance label
         #: (``TaxDue:<id>:<cc>``, ``TaxRefund:<id>:<cc>``), each in its system's currency (Plan 37.4).
         self.tax_balances: dict[str, float] = {}
@@ -291,21 +290,8 @@ class Person(LifeModelAgent):
         # payroll tax and income tax each see the correct base (see tax/income.py).
         self.income = IncomeLedger(clock=self._income_month, year_clock=self._income_year, fx=self._income_fx)
         self.spouse = None
-        # Per-year record of this member's share of the tax unit's AGI, stamped during
-        # ``TaxUnit.settle_year``. Medicare/IRMAA reads this with a two-year lookback.
-        self.agi_history: dict[int, float] = {}
-        #: The return this person was on each year (a :class:`~life_model.tax.return_record.TaxReturn`,
-        #: shared by both spouses of a joint return), stamped during ``TaxUnit.settle_year``.
-        self.tax_returns: dict = {}
         # Medical costs reimbursed tax-free from HSAs this year (reset at year end).
         self.hsa_medical_reimbursed = 0.0
-        # Charitable gifts above the AGI limit, carried forward as (year given, amount).
-        self.charitable_carryforwards: list[tuple[int, float]] = []
-        # Capital losses beyond the year's $3,000 ordinary offset, carried to future years. The
-        # income ledger is cleared every post_step and tax units are rebuilt every year, so the
-        # person is the only durable home for it.
-        self.capital_loss_carryforward = 0.0
-        self.filing_status = FilingStatus.SINGLE
         self.social_security: SocialSecurity | None = None
         self.retirement_triggered = False
         self._retirement_age_event_logged = False
@@ -590,10 +576,28 @@ class Person(LifeModelAgent):
         return [c for c in self.citizenships if c.held_at(year, month)]
 
     def connect_country(self, country: str) -> CountryProfile:
-        """The person's :class:`CountryProfile` for ``country``, created at the first connection."""
+        """The person's :class:`CountryProfile` for ``country``, created at the first connection.
+
+        The country pack's ``profile_factory`` builds it (a plain :class:`CountryProfile` without one). A
+        profile made before the country connected (the U.S. record behind the legacy tax properties) is
+        adopted, with whatever it holds.
+        """
         profile = self._profiles.get(country)
         if profile is None:
-            profile = self._profiles[country] = CountryProfile(self, country)
+            profile = self._unconnected_profiles.pop(country, None) or self._new_profile(country)
+            self._profiles[country] = profile
+        return profile
+
+    def _new_profile(self, country: str) -> CountryProfile:
+        """A new profile for ``country``, from its pack's ``profile_factory`` (through the registry)."""
+        factory = get_country(country).profile_factory or CountryProfile
+        return factory(self, country)
+
+    def _unconnected_profile(self, country: str) -> CountryProfile:
+        """The profile ``country`` will have, made now without connecting it (see :meth:`connect_country`)."""
+        profile = self._unconnected_profiles.get(country)
+        if profile is None:
+            profile = self._unconnected_profiles[country] = self._new_profile(country)
         return profile
 
     def profile(self, country: str) -> CountryProfile:
@@ -609,6 +613,117 @@ class Person(LifeModelAgent):
     def profiles(self) -> "dict[str, CountryProfile]":
         """Every :class:`CountryProfile`, by country, in connection order."""
         return dict(self._profiles)
+
+    # The U.S. tax state under its old names (Plan 37-D9): each property reads and writes the U.S. profile.
+
+    @property
+    def filing_status(self) -> "FilingStatus":
+        """The U.S. filing status (the joint/separate election when married); in ``profile("US")``."""
+        return self._us.filing_status
+
+    @filing_status.setter
+    def filing_status(self, value: "FilingStatus") -> None:
+        self._us.filing_status = value
+
+    @property
+    def estimated_payments(self) -> "EstimatedPayments | None":
+        """Federal estimated tax payments policy; in ``profile("US")``."""
+        return self._us.estimated_payments
+
+    @estimated_payments.setter
+    def estimated_payments(self, value: "EstimatedPayments | None") -> None:
+        self._us.estimated_payments = value
+
+    @property
+    def tax_payments(self) -> dict:
+        """U.S. tax payments by tax year (withholding, estimated payments); in ``profile("US")``."""
+        return self._us.tax_payments
+
+    @tax_payments.setter
+    def tax_payments(self, value: dict) -> None:
+        self._us.tax_payments = value
+
+    @property
+    def taxes_owed(self) -> float:
+        """The balance due on the last U.S. return, payable in April (``TaxDue:<id>``); in ``profile("US")``."""
+        return self._us.taxes_owed
+
+    @taxes_owed.setter
+    def taxes_owed(self, value: float) -> None:
+        self._us.taxes_owed = value
+
+    @property
+    def tax_refund_due(self) -> float:
+        """The last U.S. return's refund, receivable in April (``TaxRefund:<id>``); in ``profile("US")``."""
+        return self._us.tax_refund_due
+
+    @tax_refund_due.setter
+    def tax_refund_due(self, value: float) -> None:
+        self._us.tax_refund_due = value
+
+    @property
+    def agi_history(self) -> dict[int, float]:
+        """The person's share of the return's AGI by year (IRMAA's lookback); in ``profile("US")``."""
+        return self._us.agi_history
+
+    @agi_history.setter
+    def agi_history(self, value: dict[int, float]) -> None:
+        self._us.agi_history = value
+
+    @property
+    def tax_returns(self) -> dict:
+        """The U.S. return (a ``TaxReturn``) the person was on, by year; in ``profile("US")``."""
+        return self._us.tax_returns
+
+    @tax_returns.setter
+    def tax_returns(self, value: dict) -> None:
+        self._us.tax_returns = value
+
+    @property
+    def charitable_carryforwards(self) -> list[tuple[int, float]]:
+        """Cash charitable gifts carried forward; in ``profile("US")``."""
+        return self._us.charitable_carryforwards
+
+    @charitable_carryforwards.setter
+    def charitable_carryforwards(self, value: list[tuple[int, float]]) -> None:
+        self._us.charitable_carryforwards = value
+
+    @property
+    def charitable_property_carryforwards(self) -> list[tuple[int, float]]:
+        """Property gifts carried forward; in ``profile("US")``."""
+        return self._us.charitable_property_carryforwards
+
+    @charitable_property_carryforwards.setter
+    def charitable_property_carryforwards(self, value: list[tuple[int, float]]) -> None:
+        self._us.charitable_property_carryforwards = value
+
+    @property
+    def capital_loss_carryforward(self) -> float:
+        """U.S. capital losses carried to later years; in ``profile("US")``."""
+        return self._us.capital_loss_carryforward
+
+    @capital_loss_carryforward.setter
+    def capital_loss_carryforward(self, value: float) -> None:
+        self._us.capital_loss_carryforward = value
+
+    @property
+    def retirement_distribution_history(self) -> dict[int, float]:
+        """Taxable retirement distributions by year, for the saver's-credit lookback (Form 8880); in
+        ``profile("US")``."""
+        return self._us.retirement_distribution_history
+
+    @retirement_distribution_history.setter
+    def retirement_distribution_history(self, value: dict[int, float]) -> None:
+        self._us.retirement_distribution_history = value
+
+    @property
+    def amt_credit_carryforward(self) -> float:
+        """The minimum tax credit carried forward (Form 8801); in ``profile("US")``."""
+        return self._us.amt_credit_carryforward
+
+    @amt_credit_carryforward.setter
+    def amt_credit_carryforward(self, value: float) -> None:
+        self._us.amt_credit_carryforward = value
 
     def _income_month(self) -> int:
         """The month income booked now belongs to (stamped on income entries for part-year returns)."""

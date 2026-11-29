@@ -155,11 +155,11 @@ def investment_income(unit: "TaxUnit", additional_preferential: float = 0.0, add
 
 
 def amt_credit_carryforward(member: "Person") -> float:
-    return member.__dict__.get("amt_credit_carryforward", 0.0)
+    return member.amt_credit_carryforward
 
 
 def _distribution_history(member: "Person") -> dict:
-    return member.__dict__.setdefault("retirement_distribution_history", {})
+    return member.retirement_distribution_history
 
 
 def retirement_distributions(member: "Person") -> float:
@@ -661,7 +661,7 @@ def record_year_end(unit: "TaxUnit", taxes: "TaxesDue", agi: float) -> None:
     used = taxes.credits_nonrefundable.get("minimum_tax_credit", 0.0)
     carried = sum(amt_credit_carryforward(m) for m in unit.members)
     for member in unit.members:
-        member.__dict__.pop("amt_credit_carryforward", None)
+        member.amt_credit_carryforward = 0.0
     remaining = max(0.0, carried - used) + taxes.amt_credit_generated
     if remaining > 0:
         head.amt_credit_carryforward = remaining

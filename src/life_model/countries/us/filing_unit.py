@@ -48,6 +48,7 @@ from ...tax.state import (
 )
 from ...tax.tax import TaxesDue, compute_taxes
 from ...tax_system import FilingUnit, YearEndSettlement
+from .profile import us_profile
 
 if TYPE_CHECKING:
     from ...people.person import Person
@@ -859,7 +860,7 @@ class USFilingUnit:
         # January's installment (decided now, on the year's actual tax) and the underpayment penalty.
         installments, estimated_q4, form2210 = self._estimated_tax_figures(taxes)
         for member, q4 in installments:
-            member._estimated_q4 = (year, q4)
+            us_profile(member).estimated_q4 = (year, q4)
         records = [payments_of(m, year) for m in self.members]
         taxes.estimated_tax_penalty = form2210.penalty
         tax_return = build_tax_return(self, taxes, self._payments_summary(taxes, form2210, estimated_q4))

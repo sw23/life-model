@@ -18,11 +18,15 @@ Its spec fragment (:mod:`life_model.countries.us.spec`) is today's spec, in its 
 Its tax system is :class:`~life_model.countries.us.tax_system.USTaxSystem`, on the U.S. calendar
 (:data:`~life_model.countries.us.calendar.US_TAX_CALENDAR`). Its returns are figured by the U.S. filing
 unit (:mod:`life_model.countries.us.filing_unit`), reached through each payment unit's tax coordinator.
+
+Its person profile is :class:`~life_model.countries.us.profile.USProfile` (``person.profile("US")``): the
+U.S. tax state that follows a person across years.
 """
 
 from ...config.models import DEFAULT_STATE_KEY, US_STATE_CODES, USConfigModel
 from ...currency import get_currency
 from .. import Country, register_country
+from .profile import USProfile
 from .spec import fragment as _spec_fragment
 from .tax_system import US_TAX_SYSTEM
 
@@ -37,5 +41,6 @@ US = register_country(
         config_model=USConfigModel,
         tax_system=US_TAX_SYSTEM,
         spec_fragment=_spec_fragment,
+        profile_factory=USProfile,
     )
 )

@@ -140,6 +140,11 @@ fixtures use only synthetic names (a test enforces an allowlist).
   `tax_returns` (`TaxReturn` per unit and year), the cash-flow `ledger` (every money movement),
   typed `events`, balance sheets, `real_terms()` (alias `real_dollars()`), `explain(year)`,
   `conservation()`, and `to_json/to_csv/to_parquet/load`. `MonteCarlo` (`montecarlo.py`) runs seeded trials.
+- **Country profiles.** Per-person state that belongs to one country lives in `person.profile(cc)`, a
+  `CountryProfile` made by the pack's `Country.profile_factory` when the country first connects to the person
+  (residence, citizenship, an account or job), and kept after they leave. The U.S. one, `USProfile`
+  (`countries/us/profile.py`), holds the filing status, returns, AGI history, carryforwards, estimated-payment
+  policy, payment records and the April balance; `Person` keeps those old attribute names as properties over it.
 - **Registries and stats.** Ownership links live in per-type registries (`registry.py`) keyed by
   person `unique_id`, exposed as `Person` properties. Stats are `stat_*` attributes each agent class
   declares in `STATS_OWNED`; model reporters sum only over owners (a suite-wide fixture rejects

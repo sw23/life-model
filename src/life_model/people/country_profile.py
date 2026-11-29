@@ -11,8 +11,10 @@ room, a public-pension record, elections. It lives in ``person.profile(cc)``, no
 today; accounts and jobs from Plan 36.6), and keeps it after they leave, so the state is still there
 when they come back.
 
-The container starts empty. Plan 37 moves the U.S. state into the U.S. profile, behind properties
-with the old names; a country pack may then supply its own profile class.
+A country pack supplies its profile class as ``Country.profile_factory`` (``(person, code) -> profile``);
+without one a profile is this empty container. The U.S. pack's is
+:class:`~life_model.countries.us.profile.USProfile` (Plan 37-D9), which holds the U.S. tax state that
+``Person`` still exposes under its old attribute names.
 """
 
 from typing import TYPE_CHECKING
@@ -24,7 +26,7 @@ __all__ = ["CountryProfile"]
 
 
 class CountryProfile:
-    """One country's part of a person (empty until Plan 37)."""
+    """One country's part of a person (a pack subclasses it for its own state)."""
 
     def __init__(self, person: "Person", country: str):
         #: The person it belongs to.

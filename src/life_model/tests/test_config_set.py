@@ -339,6 +339,7 @@ class TestNeutralModuleAudit(unittest.TestCase):
         "invariants.py::payroll_maximums",
         "jurisdiction.py",
         "ledger.py",
+        "people/country_profile.py",
         "people/payment_unit.py",
         "results.py",
         "tax_coordinator.py",

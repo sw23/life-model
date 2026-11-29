@@ -44,6 +44,7 @@ from ...tax_system import (
 )
 from . import payroll
 from .calendar import US_TAX_CALENDAR
+from .profile import us_profile
 
 if TYPE_CHECKING:
     from .filing_unit import USFilingUnit
@@ -377,8 +378,9 @@ class USTaxSystem(TaxSystemDefaults):
             if policy is None:
                 continue
             if index == 3:
-                amount = member.__dict__.pop("_estimated_q4", (None, 0.0))
-                amount = amount[1] if amount[0] == tax_year else 0.0
+                profile = us_profile(member)
+                stashed, profile.estimated_q4 = profile.estimated_q4, None
+                amount = stashed[1] if stashed is not None and stashed[0] == tax_year else 0.0
             else:
                 amount = tax_unit._installment(member, policy, index)
             if amount < 0.005:
