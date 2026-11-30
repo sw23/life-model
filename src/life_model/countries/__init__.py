@@ -30,7 +30,7 @@ without one and the source of the reporting currency; a model fixes its own at c
 import importlib
 import pkgutil
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from types import MappingProxyType
@@ -56,7 +56,9 @@ __all__ = [
     "is_test_only",
     "item_block",
     "known_countries",
+    "on_register",
     "parse_jurisdiction",
+    "region_field_country",
     "register_country",
     "require_supported",
     "set_default_country",
@@ -294,6 +296,7 @@ class Country:
 _COUNTRIES: dict[str, Country] = {}
 _TEST_ONLY: set[str] = set()
 _TEST_CURRENCIES: dict[str, str] = {}  # test country code -> the currency it registered
+_ON_REGISTER: list[Callable[[Country], None]] = []
 
 
 def get_country(code: str) -> Country:
@@ -333,6 +336,8 @@ def register_country(country: Country, *, test_only: bool = False) -> Country:
     clashes = sorted(p.program for p in (country.public_pensions or ()) if p.program in taken)
     if clashes:
         raise ValueError(f"country {country.code}: public pension programs {clashes} are already registered")
+    for callback in _ON_REGISTER:
+        callback(country)
     new_currency = country.currency.code not in {c.code for c in known_currencies()}
     register_currency(country.currency, test_only=test_only)
     _COUNTRIES[country.code] = country
@@ -341,6 +346,22 @@ def register_country(country: Country, *, test_only: bool = False) -> Country:
         if new_currency:
             _TEST_CURRENCIES[country.code] = country.currency.code
     return country
+
+
+def on_register(callback: Callable[[Country], None]) -> None:
+    """Call ``callback(country)`` for every registered country now and for each one registered later, before it joins
+    the registry (a callback that raises refuses the registration): how a neutral class gains what a pack declares,
+    such as ``Person``'s region properties."""
+    for country in _COUNTRIES.values():
+        callback(country)
+    _ON_REGISTER.append(callback)
+
+
+def region_field_country(name: str) -> str | None:
+    """The code of the one registered country whose region field is ``name`` (``"state"``: the U.S.), or None when no
+    country or more than one uses it."""
+    owners = [country.code for country in _COUNTRIES.values() if country.region_field == name]
+    return owners[0] if len(owners) == 1 else None
 
 
 def unregister_country(code: str) -> None:

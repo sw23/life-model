@@ -30,7 +30,18 @@ test packs ZZ and ZY (`life_model/tests/stub_countries/`) are small ones, regist
    default reporting currency and the currency of an amount or record given none. `set_default_country(code)`, and
    the context manager `default_country_as(code)` for tests, name another. A model fixes its own at construction
    (`LifeModel(default_country=)`, from the spec's `meta.default_country`; `model.default_country`), and the neutral
-   defaults read it. `countries.DEFAULT_COUNTRY` reads `default_country()`.
+   defaults read it. `countries.DEFAULT_COUNTRY` reads `default_country()`. A residence given without a country is
+   in the model's default country (`Person(country=None)`; in a spec, `meta.default_country`, else the registry's),
+   except that a region field in its legacy placement names its own country: `state: CA` (and `Person(state="CA")`,
+   and a bare `[YYYY-MM, state]` residency pair) is California whatever the default; any other region field goes
+   with its `country` or with a default country that uses it (`spec/residence.py`, shared by the builder, the
+   validator, the extractor and `tools`). `check_region=` (`(model, region) -> None`) is the pack's check of a region
+   a person lives in (a U.S. state needs a state tax pack); without one a region must be a code of the table, not an
+   alias. Each region field is a `Person` property (`person.state`, `person.province`): the region while the person
+   lives in a country that uses the field, else None; setting it moves within that country. A field that names
+   another `Person` attribute refuses the registration. `person.region_at(cc, year, month)` and
+   `person.regions_in_year(cc, year)` read any country's regions; `state_at` and `states_in_year` are their U.S.
+   spellings.
 2. **Config.** A `CountryConfigModel` subclass (`config_model=`) with the year-keyed constants and their
    `# vintage:` comments. Neutral code reads it through `model.country_config(cc)` and `model.year_config_for(cc,
    year)`, never `model.config` (which stays the U.S. view). A scenario patches it under `countries: {CC: ...}`.
@@ -74,10 +85,9 @@ test packs ZZ and ZY (`life_model/tests/stub_countries/`) are small ones, regist
     and an exchange rate to the reporting currency (`economy.fx.pairs`; two other currencies convert through it). A
     spec can override both (`economy.currencies`, `economy.fx`).
 11. **Registry slots the engine does not read.** The registry checks and keeps these, and no engine code reads
-    them: `check_region` (`(model, region) -> None`, the pack's check of a region a person lives in),
-    `reconciler` (a reconciliation with the forms filed there), `frame_replaces_neutral` and `legacy_return_keys`
-    (legacy output shapes), `aliases` (legacy attribute names on neutral classes), and the config model's
-    `cost_levels()` (None by default).
+    them: `reconciler` (a reconciliation with the forms filed there), `frame_replaces_neutral` and
+    `legacy_return_keys` (legacy output shapes), `aliases` (legacy attribute names on neutral classes), and the config
+    model's `cost_levels()` (None by default).
 12. **Tests and docs.** A hand-worked worksheet test in the style of the household goldens, strict checks with
     conservation per currency, and a section here. Run the neutral audit (`tests/test_neutral_audit.py`): no
     module outside the packs may import the pack, name its country or currency code, or read its config paths.

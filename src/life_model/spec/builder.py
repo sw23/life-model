@@ -52,13 +52,14 @@ from datetime import date
 from typing import Any, cast
 
 from ..config.financial_config import FinancialConfig
-from ..countries import DEFAULT_COUNTRY, default_country, get_country, parse_jurisdiction, require_supported
+from ..countries import default_country, get_country, parse_jurisdiction, require_supported
 from ..currency import get_currency
 from ..jurisdiction import Citizenship, Jurisdiction
 from ..model import LifeModel, LifeModelAgent
 from ..people.family import Family
 from . import fragments
 from . import schema as s
+from .residence import default_region_country, pair_country, residence_country
 
 
 class SpecValidationError(ValueError):
@@ -464,6 +465,8 @@ class _Builder:
             withdrawal_floors=spec.withdrawal_floors,
         )
         self.built = BuiltHousehold(model=model, family=self.family, spec=spec)
+        #: The country of a residence the spec gives without one: ``meta.default_country``, else the model's.
+        self.default_country: str = spec.meta.default_country or model.default_country
 
     # --- helpers ---
 
@@ -565,25 +568,31 @@ class _Builder:
     # --- residence ---
 
     def initial_residence(self, p: s.Person) -> dict[str, Any]:
-        """``Person``'s residence keywords: ``state=`` for the U.S. (``meta.default_state`` when unset), else
-        ``jurisdiction=`` (the region given in the country's own field)."""
+        """``Person``'s residence keywords: ``state=`` (``meta.default_state`` when unset) and ``country=`` for a
+        residence in the country whose fragment keeps ``meta.default_state`` (the U.S.), else ``jurisdiction=`` (the
+        region given in the country's own field). Without ``country`` the person lives in the household's default
+        country, or in the country of a region field in its legacy placement (``state``: the U.S.)."""
         regions = fragments.region_values(p)
-        if p.country in (None, DEFAULT_COUNTRY) and set(regions) <= {"state"}:
-            return {"state": p.state if p.state is not None else self.spec.meta.default_state}
-        return {"jurisdiction": self.jurisdiction(p.country, regions)}
+        country = residence_country(p.country, regions, self.default_country)
+        if country == default_region_country() and set(regions) <= {fragments.region_field(country)}:
+            region = regions.get(fragments.region_field(country))
+            return {"state": region if region is not None else self.spec.meta.default_state, "country": country}
+        return {"jurisdiction": self.jurisdiction(country, regions)}
 
     def residency_entry(self, entry: Any) -> tuple:
-        """A ``Person`` residency entry: the U.S. pair as it is, an object entry parsed by its country."""
+        """A ``Person`` residency entry: the bare pair as it is (a U.S. state), an object entry parsed by its
+        country."""
         if not isinstance(entry, s.ResidenceEntry):
             return tuple(entry)
         country = getattr(entry, "country", None)
         return (entry.from_, self.jurisdiction(country, fragments.region_values(entry)))
 
     def jurisdiction(self, country: str | None, regions: dict[str, str]):
-        """The jurisdiction for ``country`` and its region field (a U.S. residence without a state is in
-        ``meta.default_state``). A real country other than the U.S. raises ``UnsupportedCountryError``."""
-        place = parse_jurisdiction(country, **regions)
-        if place.country == DEFAULT_COUNTRY:
+        """The jurisdiction for ``country`` (unset: :func:`~life_model.spec.residence.residence_country`'s) and its
+        region field (a residence without a region in the country whose fragment keeps ``meta.default_state`` is in
+        that state). A real country the engine cannot simulate raises ``UnsupportedCountryError``."""
+        place = parse_jurisdiction(residence_country(country, regions, self.default_country), **regions)
+        if place.country == default_region_country():
             return Jurisdiction(
                 place.country, place.region if place.region is not None else self.spec.meta.default_state
             )
@@ -591,10 +600,16 @@ class _Builder:
         return place
 
     def move_destination(self, event: s.MoveEvent):
-        """A move's new residence: None when it names none, a bare ``state`` as its code, else a jurisdiction."""
+        """A move's new residence: None when it names none, a bare region of the country whose fragment keeps the bare
+        residency pairs (a U.S. state) as its code, else a jurisdiction."""
         regions = fragments.region_values(event)
-        if event.country is None and set(regions) <= {"state"}:
-            return event.state
+        if event.country is None:
+            if not regions:
+                return None
+            country = residence_country(None, regions, self.default_country)
+            field = fragments.region_field(country)
+            if country == pair_country(self.default_country) and set(regions) <= {field}:
+                return regions[field]
         return self.jurisdiction(event.country, regions)
 
     def spending_budget(self, spending: s.Spending):

@@ -71,6 +71,7 @@ KNOWN_CYCLES = frozenset(
         ("life_model.spec.core_fragment", "life_model.spec.schema"),
         ("life_model.spec.events", "life_model.spec"),
         ("life_model.spec.extract", "life_model.spec"),
+        ("life_model.spec.residence", "life_model.spec"),
         ("life_model.spec.schema", "life_model.spec"),
         ("life_model.spec.validate", "life_model.spec"),
         ("life_model.tax.return_record", "life_model.tax.income"),

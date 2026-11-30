@@ -105,13 +105,18 @@ def _model_jurisdictions(model: Any) -> dict[str, str]:
 
 
 def _spec_jurisdictions(spec: dict) -> dict[str, str]:
+    """A residence without ``country`` is in the spec's default country, or in the country of a region field in its
+    legacy placement (:func:`~life_model.spec.residence.residence_country`); a bare residency pair is a U.S. state."""
+    from .spec.residence import household_default, pair_country, residence_country
+
+    default = household_default(spec.get("meta") or {})
     found: dict[str, str] = {}
     for person in spec.get("people") or []:
         name = person.get("name") or person.get("id") or "a person"
-        found.setdefault(person.get("country") or "US", f"{name}'s residence")
+        found.setdefault(residence_country(person.get("country"), person, default), f"{name}'s residence")
         for entry in person.get("residency") or []:
-            if isinstance(entry, dict):
-                found.setdefault(entry.get("country") or "US", f"{name}'s residence")
+            country = (entry.get("country") or default) if isinstance(entry, dict) else pair_country(default)
+            found.setdefault(country, f"{name}'s residence")
         for entry in person.get("citizenship") or []:
             code = entry if isinstance(entry, str) else (entry or {}).get("country")
             if code:

@@ -114,9 +114,9 @@ class TestStubDefaultCountry(unittest.TestCase):
 
     @pytest.mark.xfail(
         strict=True,
-        reason="waits for residences that follow the default country, a neutral base config that stands alone with "
-        "the U.S. tree loaded only when involved, country profiles made only on connection, the model frame by "
-        "involvement, explain() wording from the currency and neutral validator wording",
+        reason="waits for a neutral base config that stands alone with the U.S. tree loaded only when involved, country "
+        "profiles made only on connection, the model frame by involvement, explain() wording from the currency and "
+        "neutral validator wording",
     )
     def test_a_stub_default_country_needs_nothing_from_the_us(self):
         from ..config.models import USConfigModel
@@ -148,11 +148,14 @@ class TestStubDefaultCountry(unittest.TestCase):
                 texts["result.json"] = result.to_json(Path(directory) / "result.json").read_text(encoding="utf-8")
                 for path in sorted(result.to_csv(Path(directory) / "csv").glob("*.csv")):
                     texts[path.name] = path.read_text(encoding="utf-8")
-            for name, text in texts.items():
-                with self.subTest(name):
-                    self.assertNotRegex(text, r"\bUSD?\b")
-                    if name.startswith("explain"):
-                        self.assertNotRegex(text, r"(?i)(?<![a-z])\$|dollars|federal|\bAGI\b|\bIRS\b")
+            # Collected rather than checked in subtests, whose failures an expected failure does not absorb.
+            us_named = [name for name, text in texts.items() if re.search(r"\bUSD?\b", text)]
+            us_worded = [
+                name
+                for name, text in texts.items()
+                if name.startswith("explain") and re.search(r"(?i)(?<![a-z])\$|dollars|federal|\bAGI\b|\bIRS\b", text)
+            ]
+            self.assertEqual((us_named, us_worded), ([], []))
             loads.assert_not_called()
             year_config.assert_not_called()
             for person in model.household.people.values():
@@ -182,8 +185,8 @@ case.doCleanups()
 class TestWithoutTheUSPack(unittest.TestCase):
     @pytest.mark.xfail(
         strict=True,
-        reason="waits for residences that follow the default country, a neutral base config that names no pack, and "
-        "neutral modules that import nothing from the U.S. pack (the account base classes first)",
+        reason="waits for a neutral base config that names no pack, and neutral modules that import nothing from the "
+        "U.S. pack (the account base classes first)",
     )
     def test_an_interpreter_without_the_us_pack_runs_the_household(self):
         done = subprocess.run(

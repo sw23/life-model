@@ -50,6 +50,7 @@ from ..currency import UnknownCurrencyError, get_currency, known_currencies
 from ..health_system import coverage_gap_months
 from . import fragments
 from . import schema as s
+from .residence import default_region_country, household_default, pair_country, residence_country
 
 Level = Literal["error", "warning"]
 ERROR: Level = "error"
@@ -70,9 +71,6 @@ ASSUMPTION_CODES = frozenset(
     }
 )
 
-#: The country of the legacy residence fields (``state``, the ``[YYYY-MM, state]`` pair): with no ``country``,
-#: a residence is in the United States.
-US = "US"
 #: Adults (for the "two adults not married" warning) are at least this old.
 ADULT_AGE = 18
 #: Relative difference between an entered mortgage balance and the amortized one that warns.
@@ -298,6 +296,9 @@ class _SpecChecker:
         self.start_month = int(spec.meta.start.split("-")[1]) if spec.meta.start is not None else 1
         self.end = spec.meta.end_year if spec.meta.end_year is not None else self.start + 50
         self.people = {p.id: p for p in spec.people}
+        #: The country of a residence given without one (``meta.default_country`` when registered, else the
+        #: registry's; :mod:`life_model.spec.residence`).
+        self.default_country = household_default(spec.meta)
         self.person_index = {p.id: i for i, p in enumerate(spec.people)}
         #: The currency pairs already reported ``missing_fx_pair`` (each pair once).
         self.missing_pairs: set[frozenset[str]] = set()
@@ -781,29 +782,51 @@ class _SpecChecker:
                 )
 
         check(self.spec.meta.default_state, "meta.default_state")
+        states = default_region_country()
         for i, p in enumerate(self.spec.people):
-            if p.country in (None, US):  # another country's 'state' is a region-field error (check_residence)
+            if p.country in (None, states):  # another country's 'state' is a region-field error (check_residence)
                 check(p.state, f"people[{i}].state")
             for k, entry in enumerate(p.residency or ()):
                 if not isinstance(entry, s.ResidenceEntry):
                     check(entry[1], f"people[{i}].residency[{k}]")
-                elif getattr(entry, "country", None) == US:
+                elif getattr(entry, "country", None) == states:
                     check(getattr(entry, "state", None), f"people[{i}].residency[{k}].state")
         for i, event in enumerate(self.spec.events):
-            if isinstance(event, s.MoveEvent) and event.country in (None, US):
+            if isinstance(event, s.MoveEvent) and event.country in (None, states):
                 check(event.state, f"events[{i}].state")
 
     # --- residence and citizenship ---
 
+    def first_country(self, p: s.Person) -> str:
+        """The country ``p`` lives in in the first month (:func:`~life_model.spec.residence.residence_country`)."""
+        return residence_country(p.country, fragments.region_values(p), self.default_country)
+
+    def entry_country(self, entry: Any) -> str:
+        """The country of a residency entry: an object entry's ``country``, a bare pair's (a U.S. state)."""
+        if isinstance(entry, s.ResidenceEntry):
+            return getattr(entry, "country", None) or self.default_country
+        return pair_country(self.default_country)
+
+    def move_country(self, event: s.MoveEvent) -> str | None:
+        """The country a move event moves to, or None when it names no residence."""
+        regions = fragments.region_values(event)
+        if event.country is None and not regions:
+            return None
+        return residence_country(event.country, regions, self.default_country)
+
     def check_place(self, country: str | None, regions: dict[str, str], path: str) -> str | None:
-        """Check one residence (a country and its region field); returns its country, or None when invalid.
+        """Check one residence (a country and its region field); returns its country, or None when invalid. Without
+        ``country`` it is the household's default country, or the country of a region field in its legacy placement
+        (:func:`~life_model.spec.residence.residence_country`).
 
         A U.S. state is checked against the state packs by :meth:`check_states`, not here.
         """
-        if country is None and set(regions) <= {"state"}:
-            return US
+        states = default_region_country()
+        place = residence_country(country, regions, self.default_country)
+        if country is None and place == states and set(regions) <= {fragments.region_field(place)}:
+            return place
         try:
-            parse_jurisdiction(country, **regions)
+            parse_jurisdiction(place, **regions)
         except UnknownCountryError as exc:
             self.error(
                 f"{path}.country",
@@ -813,16 +836,16 @@ class _SpecChecker:
             )
             return None
         except RegionFieldError as exc:
-            field = fragments.region_field(country or US)
+            field = fragments.region_field(place)
             fix = f"give the region as '{field}'." if field else "leave the region out."
             self.error(path, str(exc), fix, "wrong_region_field")
             return None
         except UnknownRegionError as exc:
-            if country != US:  # a U.S. state without a pack is check_states' unknown_state
+            if place != states:  # a U.S. state without a pack is check_states' unknown_state
                 self.error(path, str(exc), None, "unknown_region")
                 return None
         try:
-            require_supported(country or US)
+            require_supported(place)
         except UnsupportedCountryError as exc:
             self.error(
                 f"{path}.country",
@@ -831,11 +854,11 @@ class _SpecChecker:
                 "unsupported_country",
             )
             return None
-        return country or US
+        return place
 
     def _situs_items(self):
         """``(path, item, owner's first-residence country)`` for every item that takes ``country`` / ``currency``."""
-        owners = {p.id: p.country or US for p in self.spec.people}
+        owners = {p.id: self.first_country(p) for p in self.spec.people}
         for i, p in enumerate(self.spec.people):
             for collection in ("jobs", "accounts", "debts", "housing", "insurance"):
                 for k, item in enumerate(getattr(p, collection)):
@@ -845,7 +868,7 @@ class _SpecChecker:
             for name in ("account", "home"):
                 item = getattr(event, name, None)
                 if item is not None and type(item).__name__ in s.SITUS_MODELS:
-                    yield f"events[{i}].{name}", item, owners.get(getattr(event, "person", None), US)
+                    yield f"events[{i}].{name}", item, owners.get(getattr(event, "person", None), self.default_country)
 
     def check_situs(self) -> None:
         """An item's ``country`` must be a simulated country, its ``currency`` a known one, and a kind not marked
@@ -919,12 +942,13 @@ class _SpecChecker:
         entries and every move event, which moves a spouse along) and the citizenships whose country taxes citizens
         abroad."""
         p = self.spec.people[index]
-        countries = {p.country or US}
+        countries = {self.first_country(p)}
         for entry in p.residency or ():
-            countries.add((getattr(entry, "country", None) if isinstance(entry, s.ResidenceEntry) else US) or US)
+            countries.add(self.entry_country(entry))
         for event in self.spec.events:
-            if isinstance(event, s.MoveEvent) and (event.country is not None or fragments.region_values(event)):
-                countries.add(event.country or US)
+            destination = self.move_country(event) if isinstance(event, s.MoveEvent) else None
+            if destination is not None:
+                countries.add(destination)
         for entry in p.citizenship or ():
             code = entry if isinstance(entry, str) else entry.country
             if _taxes_citizens_abroad(code):
@@ -1150,7 +1174,7 @@ class _SpecChecker:
 
         def add(country: str | None, path: str, currency: str | None = None) -> None:
             try:
-                code = get_country(country or US).code
+                code = get_country(country or self.default_country).code
                 held = get_currency(currency).code if currency is not None else get_country(code).currency.code
             except (UnknownCountryError, UnknownCurrencyError):
                 return
@@ -1158,18 +1182,18 @@ class _SpecChecker:
             currencies.setdefault(held, path)
 
         for i, p in enumerate(self.spec.people):
-            add(p.country, f"people[{i}]")
+            add(self.first_country(p), f"people[{i}]")
             for k, entry in enumerate(p.residency or ()):
-                country = getattr(entry, "country", None) if isinstance(entry, s.ResidenceEntry) else US
-                add(country, f"people[{i}].residency[{k}]")
+                add(self.entry_country(entry), f"people[{i}].residency[{k}]")
             for k, entry in enumerate(p.citizenship or ()):
                 # A citizenship involves its country only when that country taxes its citizens abroad.
                 code = entry if isinstance(entry, str) else entry.country
                 if _taxes_citizens_abroad(code):
                     add(code, f"people[{i}].citizenship[{k}]")
         for i, event in enumerate(self.spec.events):
-            if isinstance(event, s.MoveEvent) and (event.country is not None or fragments.region_values(event)):
-                add(event.country, f"events[{i}]")
+            destination = self.move_country(event) if isinstance(event, s.MoveEvent) else None
+            if destination is not None:
+                add(destination, f"events[{i}]")
         for path, item, owner_country in self._situs_items():
             add(item.country or owner_country, path, item.currency)
         return currencies, countries
@@ -1276,14 +1300,14 @@ class _SpecChecker:
         countries: set[str] = set()
         for i, p in enumerate(self.spec.people):
             path = f"people[{i}]"
-            countries.add(self.check_place(p.country, fragments.region_values(p), path) or US)
+            countries.add(self.check_place(p.country, fragments.region_values(p), path) or self.default_country)
             for k, entry in enumerate(p.residency or ()):
                 if isinstance(entry, s.ResidenceEntry):
                     entry_path = f"{path}.residency[{k}]"
                     found = self.check_place(
                         getattr(entry, "country", None), fragments.region_values(entry), entry_path
                     )
-                    countries.add(found or US)
+                    countries.add(found or self.default_country)
             for k, entry in enumerate(p.citizenship or ()):
                 code = entry if isinstance(entry, str) else entry.country
                 try:
@@ -1297,11 +1321,11 @@ class _SpecChecker:
             if isinstance(event, s.MoveEvent):
                 regions = fragments.region_values(event)
                 if event.country is not None or regions:
-                    countries.add(self.check_place(event.country, regions, f"events[{i}]") or US)
+                    countries.add(self.check_place(event.country, regions, f"events[{i}]") or self.default_country)
         if len(countries) > 1:
             for i, p in enumerate(self.spec.people):
                 if p.citizenship is None:
-                    first = p.country or US
+                    first = self.first_country(p)
                     self.warn(
                         f"people[{i}].citizenship",
                         f"{p.name} has no citizenship: the household involves {', '.join(sorted(countries))}, so "
@@ -1339,7 +1363,7 @@ class _SpecChecker:
         # Each person's country, as moves and dated residency entries change it (an entry that changes the country
         # runs the move's steps for that person); and the spouse a move takes along (marriages from the
         # start, or marry events before it).
-        country = {p.id: p.country or US for p in self.spec.people}
+        country = {p.id: self.first_country(p) for p in self.spec.people}
         spouses: dict[str, str] = {}
         for marriage in self.spec.relationships.marriages:
             if marriage.year is None or marriage.year <= self.start:
@@ -1353,10 +1377,8 @@ class _SpecChecker:
         first = self._month(self.start, self.start_month)
         for i, p in enumerate(self.spec.people):
             for k, entry in enumerate(p.residency or ()):
-                if isinstance(entry, s.ResidenceEntry):
-                    when, code = entry.from_, getattr(entry, "country", None) or US
-                else:
-                    when, code = entry[0], US
+                when = entry.from_ if isinstance(entry, s.ResidenceEntry) else entry[0]
+                code = self.entry_country(entry)
                 year, month = (int(part) for part in when.split("-"))
                 index = self._month(year, month)
                 if index > first:
@@ -1373,8 +1395,7 @@ class _SpecChecker:
             if entry:
                 destination = event.country
             else:
-                regions = fragments.region_values(event)
-                destination = (event.country or US) if (event.country is not None or regions) else None
+                destination = self.move_country(event)
             old = country[event.person]
             if destination is None or destination == old or destination not in known or old not in known:
                 if entry:
@@ -1459,7 +1480,7 @@ class _SpecChecker:
         known = {c.code for c in known_countries()}
 
         def add(country: str | None, path: str, stochastic: bool) -> None:
-            code = country or US
+            code = country or self.default_country
             if code not in known:
                 return
             first, any_stochastic = found.get(code, (path, False))
@@ -1467,7 +1488,7 @@ class _SpecChecker:
 
         stochastic = {p.id: p.mortality == "stochastic" for p in self.spec.people}
         for i, p in enumerate(self.spec.people):
-            add(p.country, f"people[{i}]", stochastic[p.id])
+            add(self.first_country(p), f"people[{i}]", stochastic[p.id])
             for k, entry in enumerate(p.residency or ()):
                 if isinstance(entry, s.ResidenceEntry):
                     add(getattr(entry, "country", None), f"people[{i}].residency[{k}]", stochastic[p.id])
@@ -1537,12 +1558,10 @@ class _SpecChecker:
         by_id = {e.id: e for e in self.spec.events if e.id is not None}
         timelines: dict[str, dict[int, str]] = {}
         for p in self.spec.people:
-            entries = [(start, p.country or US)]
+            entries = [(start, self.first_country(p))]
             for entry in p.residency or ():
-                if isinstance(entry, s.ResidenceEntry):
-                    when, country = entry.from_, getattr(entry, "country", US)
-                else:
-                    when, country = entry[0], US
+                when = entry.from_ if isinstance(entry, s.ResidenceEntry) else entry[0]
+                country = self.entry_country(entry)
                 year, month = (int(part) for part in when.split("-"))
                 entries.append((self._month(year, month), country))
             entries.sort(key=lambda item: item[0])  # as Person: from the start, a later entry for a month wins
@@ -1565,9 +1584,9 @@ class _SpecChecker:
             elif isinstance(event, s.DieEvent):
                 endings.append((index, {event.person}))
             elif isinstance(event, s.MoveEvent):
-                regions = fragments.region_values(event)
-                if event.country is not None or regions:
-                    moves.append((index, event.person, event.country or US))
+                destination = self.move_country(event)
+                if destination is not None:
+                    moves.append((index, event.person, destination))
         spans = []
         for path, (a, b), begins in marriages:
             if a not in timelines or b not in timelines or a == b:

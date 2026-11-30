@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Optional
 
 from ..account.job401k import Job401kAccount
-from ..countries import get_country
+from ..countries import get_country, on_register, region_field_country
 from ..jurisdiction import Citizenship, Jurisdiction
 from ..ledger import FlowKind, cash_label, debt_label
 from ..limits import federal_retirement_age
@@ -34,47 +34,62 @@ if TYPE_CHECKING:
     from ..tax.payments import EstimatedPayments
 
 
-#: The United States' country code: ``Person.state`` and the legacy residence forms are U.S. states.
+#: The country of the U.S. record behind the legacy tax properties (``filing_status``, ``agi_history``, ...).
 _US = "US"
+#: The region field of ``Person(state=)``, the bare residency entries and the ``state_at`` / ``states_in_year``
+#: spellings: they name the one registered country whose region field it is (the U.S.).
+_STATE_FIELD = "state"
+
+
+def _state_country() -> str:
+    """The country whose region field is ``state``."""
+    code = region_field_country(_STATE_FIELD)
+    if code is None:
+        raise ValueError(f"no one registered country has the region field {_STATE_FIELD!r}")
+    return code
 
 
 def _as_jurisdiction(place: "str | Jurisdiction | None") -> Jurisdiction:
-    """A residence entry as a :class:`Jurisdiction`: a bare code (or None) is a U.S. state."""
+    """A residence entry as a :class:`Jurisdiction`: a bare code (or None) is a region of the country whose region
+    field is ``state`` (a U.S. state)."""
     if isinstance(place, Jurisdiction):
         return place
     if place is None or isinstance(place, str):
-        return Jurisdiction(_US, place)
+        return Jurisdiction(_state_country(), place)
     raise TypeError(f"a residence is a U.S. state code, None or a Jurisdiction, got {place!r}")
 
 
-def _initial_residence(state: str | None, country: str | None, jurisdiction: "Jurisdiction | None") -> Jurisdiction:
-    """The first residence from ``Person``'s ``state`` / ``country`` / ``jurisdiction`` arguments."""
+def _initial_residence(
+    state: str | None, country: str | None, jurisdiction: "Jurisdiction | None", default: str
+) -> Jurisdiction:
+    """The first residence from ``Person``'s ``state`` / ``country`` / ``jurisdiction`` arguments; with none of them,
+    the model's default country ``default``."""
     from ..countries import parse_jurisdiction
 
     if jurisdiction is not None:
         if state is not None or country is not None:
             raise ValueError("give jurisdiction= alone, not with state= or country=")
         return _as_jurisdiction(jurisdiction)
-    if country is None or country == _US:
-        return Jurisdiction(_US, state)
+    if country is None:
+        country = default if state is None else (region_field_country(_STATE_FIELD) or default)
+    if state is not None and get_country(country).region_field == _STATE_FIELD:
+        return Jurisdiction(country, state)  # checked by the country's check_region
     # A U.S. state given with another country: the error names the country's own region field.
     return parse_jurisdiction(country) if state is None else parse_jurisdiction(country, state=state)
 
 
 def _check_residence(model: LifeModel, place: Jurisdiction) -> None:
-    """Refuse a residence the engine cannot simulate.
-
-    A U.S. state needs a tax pack (:class:`~life_model.config.models.UnknownStateError`). Another country
-    must be registered and simulated (only test-only stub countries are), with a region from its table.
-    """
-    if place.country == _US:
-        if place.region is not None:
-            model.config.tax.state.resolve_state_code(place.region)
-        return
+    """Refuse a residence the engine cannot simulate: its country must be registered and simulated (or a test-only
+    stub), and its region pass the country's ``check_region`` (a U.S. state needs a tax pack:
+    :class:`~life_model.config.models.UnknownStateError`), or without one be a code of its table, not an alias."""
     from ..countries import require_supported
 
     pack = require_supported(place.country)
-    if place.region is not None and pack.parse_region(place.region) != place.region:
+    if place.region is None:
+        return
+    if pack.check_region is not None:
+        pack.check_region(model, place.region)
+    elif pack.parse_region(place.region) != place.region:
         raise ValueError(f"{place}: use {pack.name}'s code {pack.parse_region(place.region)!r}, not an alias")
 
 
@@ -186,16 +201,17 @@ class Person(LifeModelAgent):
             mortality_mode (MortalityMode, optional): How death is determined each year. Defaults to
                 ``IMMORTAL`` (the person never dies), which keeps runs deterministic.
             death_age (int, optional): Age of death when ``mortality_mode`` is ``FIXED_AGE``.
-            state (str, optional): Two-letter state of residence for state income tax (a state with a
-                tax pack, or ``"DEFAULT"`` for the flat default rate). Defaults to ``None``, which falls
-                back to ``config.tax.state.default_state``. A code without a pack raises
-                :class:`~life_model.config.models.UnknownStateError`. A U.S. state, whatever ``country``
-                says: ``state="CA"`` is California.
-            country (str, optional): The country of residence (ISO 3166-1 alpha-2; keyword-only). None
-                or ``"US"`` is the United States, with ``state`` as its region. Another country is
-                given alone (a country-level residence) or through ``jurisdiction``; with ``state`` it is
-                a :class:`~life_model.countries.RegionFieldError` (the message names the country's own
-                region field). Only the U.S. and test-only countries can be lived in
+            state (str, optional): Two-letter U.S. state of residence for state income tax (a state with a
+                tax pack, or ``"DEFAULT"`` for the flat default rate); ``state`` is the U.S. region field, so
+                ``state="CA"`` is California whatever the model's default country. Defaults to ``None``: a U.S.
+                resident without a state files in ``config.tax.state.default_state``. A code without a pack
+                raises :class:`~life_model.config.models.UnknownStateError`.
+            country (str, optional): The country of residence (ISO 3166-1 alpha-2; keyword-only). None is
+                the model's default country (``LifeModel.default_country``), or the United States with
+                ``state``. A country is given alone (a country-level residence) or through ``jurisdiction``;
+                another country than the U.S. with ``state`` is a
+                :class:`~life_model.countries.RegionFieldError` (the message names the country's own region
+                field). Only simulated and test-only countries can be lived in
                 (:class:`~life_model.countries.UnsupportedCountryError`).
             jurisdiction (Jurisdiction, optional): The residence as a
                 :class:`~life_model.jurisdiction.Jurisdiction` (keyword-only), in place of ``state`` and
@@ -205,7 +221,7 @@ class Person(LifeModelAgent):
             residency (optional): The residency timeline ``[("YYYY-MM", residence), ...]`` (keyword-only):
                 the residence from each month on, a U.S. state code (``"CA"`` is California), None (the
                 default state) or a :class:`~life_model.jurisdiction.Jurisdiction`. Before its first
-                entry the person lives in ``state``. A unit files in its head's state each month: a year
+                entry the person lives in the residence ``state`` / ``country`` / ``jurisdiction`` give. A unit files in its head's state each month: a year
                 with moves files part-year returns (wages by the months worked in each state, other income
                 by residence at receipt).
             citizenships (optional): The person's citizenships (keyword-only):
@@ -222,7 +238,7 @@ class Person(LifeModelAgent):
             raise ValueError("Opening unpaid-bills debt must be finite and non-negative")
         # A state without a tax pack (or a country the engine cannot simulate) is refused before the person
         # joins the model.
-        initial = _initial_residence(state, country, jurisdiction)
+        initial = _initial_residence(state, country, jurisdiction, family.model.default_country)
         timeline = [(when, _as_jurisdiction(code)) for when, code in residency or ()]
         for place in [initial, *(place for _, place in timeline)]:
             _check_residence(family.model, place)
@@ -499,17 +515,6 @@ class Person(LifeModelAgent):
         if code is not None:
             self.model.config.tax.state.resolve_state_code(code)
 
-    @property
-    def state(self) -> str | None:
-        """The U.S. state of residence this month (from the residency timeline); None while living outside
-        the U.S. (and for a U.S. resident with no state, who files in ``config.tax.state.default_state``)."""
-        return self.state_at(self.model.year, self.model.month)
-
-    @state.setter
-    def state(self, value: str | None) -> None:
-        """Move to U.S. state ``value`` from the current month on (later entries of the timeline are kept)."""
-        self.move_to(Jurisdiction(_US, value))
-
     def move_to(self, place: "Jurisdiction") -> None:
         """Live in ``place`` from the current month on (later entries of the timeline are kept).
 
@@ -765,8 +770,9 @@ class Person(LifeModelAgent):
     def residency(self) -> "list[tuple[str, str | Jurisdiction | None]]":
         """The residency timeline as ``[("YYYY-MM", residence), ...]``: a U.S. residence as its state code
         (None for the default state), any other as its :class:`~life_model.jurisdiction.Jurisdiction`."""
+        bare = region_field_country(_STATE_FIELD)
         return [
-            (f"{index // 12}-{index % 12 + 1:02d}", place.region if place.country == _US else place)
+            (f"{index // 12}-{index % 12 + 1:02d}", place.region if place.country == bare else place)
             for index, place in self._residency
         ]
 
@@ -787,10 +793,16 @@ class Person(LifeModelAgent):
             current = place
         return current
 
-    def state_at(self, year: int, month: int = 12) -> str | None:
-        """The U.S. state of residence in ``year``-``month`` (None while living outside the U.S.)."""
+    def region_at(self, country: str, year: int, month: int = 12) -> str | None:
+        """The region of residence in ``country`` in ``year``-``month`` (None while living elsewhere, or there without a
+        region)."""
         place = self.residence_at(year, month)
-        return place.region if place.country == _US else None
+        return place.region if place.country == country else None
+
+    def state_at(self, year: int, month: int = 12) -> str | None:
+        """The U.S. state of residence in ``year``-``month`` (None while living outside the U.S.):
+        :meth:`region_at` for the country whose region field is ``state``."""
+        return self.region_at(_state_country(), year, month)
 
     def jurisdictions_in_year(self, year: int) -> "list[Jurisdiction]":
         """Every residence during ``year``, in order (one entry for a full-year resident)."""
@@ -801,15 +813,20 @@ class Person(LifeModelAgent):
                 places.append(place)
         return places
 
-    def states_in_year(self, year: int) -> "list[str | None]":
-        """The U.S. states lived in during ``year``, in order (one entry for a full-year resident; the months
-        spent outside the U.S. are left out, so a year lived wholly abroad has none)."""
-        states: list[str | None] = []
+    def regions_in_year(self, country: str, year: int) -> "list[str | None]":
+        """The regions of ``country`` lived in during ``year``, in order (one entry for a full-year resident; the months
+        spent outside ``country`` are left out, so a year lived wholly elsewhere has none)."""
+        regions: list[str | None] = []
         for month in range(1, 13):
             place = self.residence_at(year, month)
-            if place.country == _US and (not states or states[-1] != place.region):
-                states.append(place.region)
-        return states
+            if place.country == country and (not regions or regions[-1] != place.region):
+                regions.append(place.region)
+        return regions
+
+    def states_in_year(self, year: int) -> "list[str | None]":
+        """The U.S. states lived in during ``year``, in order: :meth:`regions_in_year` for the country whose region
+        field is ``state``."""
+        return self.regions_in_year(_state_country(), year)
 
     def residence_countries(self, year: int) -> "list[str]":
         """The countries lived in during ``year``, in order of first arrival."""
@@ -3089,6 +3106,78 @@ class Person(LifeModelAgent):
         self.hsa_medical_reimbursed = 0.0
         self._elective_deferrals_ytd = 0.0
         self.roth_conversions_ytd = 0.0
+
+
+def _region_property(name: str) -> property:
+    """``Person.<name>`` for the region field ``name`` (``state``, ``province``): the region while the person lives in a
+    country whose region field it is, else None; setting it moves within that country from the current month on."""
+
+    def get(self: Person) -> str | None:
+        place = self.residence
+        return place.region if get_country(place.country).region_field == name else None
+
+    def set_(self: Person, value: str | None) -> None:
+        country = self.residence.country
+        if get_country(country).region_field != name:
+            found = region_field_country(name)
+            if found is None:
+                raise ValueError(
+                    f"{self.name} lives in {country}, and {name!r} is not one country's region field: move with "
+                    "move_to(Jurisdiction(country, region))"
+                )
+            country = found
+        self.move_to(Jurisdiction(country, value))
+
+    return property(
+        get,
+        set_,
+        doc=f"The ``{name}`` of residence this month: the region while living in a country whose region field is "
+        f"``{name}``, else None (and None for a resident there without one). Setting it moves within that country "
+        f"(from elsewhere, to the one country whose region field it is) from the current month on.",
+    )
+
+
+#: The region properties installed on ``Person``, by field name.
+_REGION_PROPERTIES: set[str] = set()
+
+
+def _assigned_attributes(cls: type) -> frozenset[str]:
+    """The attribute names ``cls``'s own functions assign (``self.name = ...``): the instance attributes a property
+    of the same name would capture."""
+    import dis
+
+    names: set[str] = set()
+    codes = []
+    for value in vars(cls).values():
+        for func in (
+            value,
+            getattr(value, "fget", None),
+            getattr(value, "fset", None),
+            getattr(value, "__func__", None),
+        ):
+            code = getattr(func, "__code__", None)
+            if code is not None:
+                codes.append(code)
+    while codes:
+        code = codes.pop()
+        names.update(op.argval for op in dis.get_instructions(code) if op.opname == "STORE_ATTR")
+        codes.extend(const for const in code.co_consts if hasattr(const, "co_code"))
+    return frozenset(names)
+
+
+def _install_region_property(country: Any) -> None:
+    """Give ``Person`` a property for ``country``'s region field (one per field name, shared by the countries using
+    it); a field that names another ``Person`` attribute refuses the country's registration."""
+    name = country.region_field
+    if name is None or name in _REGION_PROPERTIES:
+        return
+    if hasattr(Person, name) or name in _assigned_attributes(Person):
+        raise ValueError(f"country {country.code}: region field {name!r} is already a Person attribute")
+    setattr(Person, name, _region_property(name))
+    _REGION_PROPERTIES.add(name)
+
+
+on_register(_install_region_property)
 
 
 @dataclass

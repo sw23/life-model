@@ -13,7 +13,9 @@ import warnings
 from unittest import mock
 
 from .. import countries
+from ..config.models import UnknownStateError
 from ..countries import RegionFieldError, UnknownCountryError, UnknownRegionError, UnsupportedCountryError
+from ..currency import Currency
 from ..jurisdiction import Citizenship, Jurisdiction
 from ..model import LifeModel
 from ..people.country_profile import CountryProfile
@@ -328,6 +330,109 @@ class TestSpecResidence(unittest.TestCase):
             "citizenship_unspecified",
             _codes(validate_spec({**data, "people": [{**data["people"][0], "citizenship": ["US"]}]})),
         )
+
+
+class TestResidenceFollowsTheDefaultCountry(unittest.TestCase):
+    """A residence given without a country is in the default country; ``state`` keeps naming a U.S. state."""
+
+    def setUp(self):
+        register_stubland(self)
+
+    def test_a_person_without_a_country_lives_in_the_models_default_country(self):
+        model = LifeModel(start_year=2026, end_year=2027, default_country="ZZ")
+        self.assertEqual(_person(model).residence, Jurisdiction("ZZ"))
+        self.assertEqual(_person(model, state="CA").residence, US_CA)  # state is the U.S. region field
+        self.assertEqual(_person(model, residency=[("2027-01", "TX")]).residence_at(2027, 1), Jurisdiction("US", "TX"))
+        self.assertEqual(_person(LifeModel(start_year=2026, end_year=2027)).residence, Jurisdiction("US"))
+        with countries.default_country_as("ZZ"):
+            self.assertEqual(_person(LifeModel(start_year=2026, end_year=2027)).residence, Jurisdiction("ZZ"))
+
+    def test_each_region_field_is_a_person_property(self):
+        model = LifeModel(start_year=2026, end_year=2032)
+        person = _person(model, jurisdiction=ZZ_N, residency=[("2027-01", "TX")])
+        self.assertEqual((person.district, person.state), ("N", None))
+        self.assertEqual((person.region_at("ZZ", 2026), person.region_at("US", 2026)), ("N", None))
+        self.assertEqual(person.region_at("US", 2027), "TX")
+        self.assertEqual(person.regions_in_year("ZZ", 2026), ["N"])
+        self.assertEqual(person.regions_in_year("US", 2026), [])
+        person.district = "S"  # moves within Stubland
+        self.assertEqual(person.residence, Jurisdiction("ZZ", "S"))
+        person.state = "CA"  # from abroad, to the one country whose region field is 'state'
+        self.assertEqual((person.residence, person.state, person.district), (US_CA, "CA", None))
+        self.assertEqual(person.state_at(2026), person.region_at("US", 2026))
+        self.assertEqual(person.states_in_year(2027), person.regions_in_year("US", 2027))
+
+    def test_a_region_field_that_is_another_person_attribute_refuses_the_country(self):
+        for field in ("name", "residence"):  # an instance attribute, a class attribute
+            clash = countries.Country(
+                code="ZW", name="Westland", currency=Currency("ZWD", "W$", 2), region_field=field, regions={"A"}
+            )
+            with self.assertRaisesRegex(ValueError, f"region field '{field}' is already a Person attribute"):
+                countries.register_country(clash, test_only=True)
+            self.assertNotIn("ZW", [c.code for c in countries.known_countries()])
+
+    def test_a_us_region_needs_the_us_packs_check(self):
+        model = LifeModel(start_year=2026, end_year=2027)
+        with self.assertRaises(UnknownStateError):
+            _person(model, state="ZZ")
+        with self.assertRaisesRegex(ValueError, "not an alias"):
+            _person(model, jurisdiction=Jurisdiction("ZZ", "NORTH"))
+
+    def default_zz(self, **person) -> dict:
+        data = minimal(**person)
+        data["meta"]["default_country"] = "ZZ"
+        return data
+
+    def test_spec_people_and_moves_without_a_country_follow_meta_default_country(self):
+        data = self.default_zz(residency=[{"from": "2027-01", "country": "ZZ", "district": "S"}, ["2028-01", "TX"]])
+        data["events"] = [{"action": "move", "person": "alex", "at": {"year": 2029}, "district": "N"}]
+        data["economy"] = {"currencies": {"USD": {}}, "fx": {"pairs": {"USD/ZZD": {"rate": 4.0}}}}
+        self.assertEqual(
+            [f for f in validate_spec(data) if f.code in ("wrong_region_field", "unknown_country", "unknown_region")],
+            [],
+        )
+        built = build_model(spec_of(data))
+        person = built.household.people["alex"]
+        self.assertEqual(built.default_country, "ZZ")
+        self.assertEqual(person.residence_at(2026, 1), Jurisdiction("ZZ"))
+        self.assertEqual(person.residence_at(2028, 1), Jurisdiction("US", "TX"))
+        self.assertEqual(person.citizenships, (Citizenship("ZZ"),))
+        extracted = spec_from_model(built).people[0]
+        self.assertEqual((extracted.country, extracted.state, extracted.district), (None, None, None))
+        self.assertEqual(
+            [e if isinstance(e, list | tuple) else e.model_dump(by_alias=True) for e in extracted.residency],
+            [
+                {"from": "2027-01", "country": "ZZ", "district": "S"},
+                {"from": "2028-01", "country": "US", "state": "TX"},
+            ],
+        )
+        built.run()
+        self.assertEqual(person.residence_at(2029, 1), ZZ_N)  # the move's district is the default country's
+
+    def test_a_us_state_without_a_country_stays_in_the_us_whatever_the_default(self):
+        data = self.default_zz(state="CA")
+        data["economy"] = {"currencies": {"USD": {}}, "fx": {"pairs": {"USD/ZZD": {"rate": 4.0}}}}
+        built = build_model(spec_of(data))
+        self.assertEqual(built.household.people["alex"].residence, US_CA)
+        extracted = spec_from_model(built).people[0]
+        self.assertEqual((extracted.country, extracted.state), ("US", "CA"))
+        found = [f for f in validate_spec(self.default_zz(district="N")) if f.code == "wrong_region_field"]
+        self.assertEqual(found, [])  # the default country's own field
+        found = [f for f in validate_spec(minimal(district="N")) if f.code == "wrong_region_field"]
+        self.assertEqual([f.path for f in found], ["people[0]"])  # not a legacy field: it goes with its country
+
+    def test_a_model_given_its_default_country_writes_it_to_the_spec(self):
+        model = LifeModel(start_year=2026, end_year=2027, default_country="ZZ")
+        _person(model)
+        self.assertEqual(spec_from_model(model).meta.default_country, "ZZ")
+
+    def test_tools_read_the_spec_default_country(self):
+        from ..tools import jurisdictions
+
+        self.assertEqual(list(jurisdictions(self.default_zz())), ["ZZ"])
+        self.assertEqual(list(jurisdictions(self.default_zz(state="CA"))), ["US"])
+        self.assertEqual(list(jurisdictions(minimal(residency=[["2027-01", "TX"]], country="ZZ"))), ["ZZ", "US"])
+        self.assertEqual(list(jurisdictions(minimal())), ["US"])
 
 
 class TestSpousesInDifferentCountries(unittest.TestCase):

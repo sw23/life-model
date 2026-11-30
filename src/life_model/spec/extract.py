@@ -32,7 +32,7 @@ from typing import Any, Literal, cast
 
 from ..account.bank import COMPOUNDING_PERIODS
 from ..config.financial_config import FinancialConfig
-from ..countries import DEFAULT_COUNTRY, get_country
+from ..countries import default_country, get_country
 from ..jurisdiction import Citizenship
 from . import fragments
 from . import schema as s
@@ -44,6 +44,7 @@ from .builder import (
     _sorted,
 )
 from .events import CLAIM_ACTIONS, SOCIAL_SECURITY
+from .residence import default_region_country, pair_country
 
 
 def _growth(override: float | None) -> float | Literal["economy"]:
@@ -85,35 +86,43 @@ class _Extractor:
         return self.start, self.model.month
 
     def residency(self, person) -> "list[Any] | None":
-        """The moves still ahead of the spec's start (the residency timeline after the first month): a U.S. state
-        as the ``[YYYY-MM, state]`` pair, any other residence as its country's object entry."""
+        """The moves still ahead of the spec's start (the residency timeline after the first month): a region of the
+        default country, when that is the country of the bare pairs (a U.S. state), as the ``[YYYY-MM, state]`` pair,
+        any other residence as its country's object entry."""
         from ..model import month_index
 
         first = month_index(*self._first_period())
+        default = self.model.default_country
+        bare = pair_country(default)
         moves: list[Any] = []
-        abroad = person.residence_at(*self._first_period()).country != DEFAULT_COUNTRY
+        abroad = person.residence_at(*self._first_period()).country != default
         for index, place in getattr(person, "_residency", []):
             if index <= first:
                 continue
             when = f"{index // 12}-{index % 12 + 1:02d}"
-            if place.country != DEFAULT_COUNTRY:
+            if place.country != default or place.country != bare:
                 moves.append(_residence_entry(when, place))
                 abroad = True
             elif place.region is not None:
                 moves.append((when, place.region))
-            elif abroad:  # back to the U.S. default state from abroad
+            elif abroad:  # back to the default state from abroad
                 moves.append(_residence_entry(when, place))
         return moves or None
 
     @staticmethod
-    def residence(person, first: "tuple[int, int]", default_state: str | None) -> dict[str, Any]:
-        """The spec person's ``state`` / ``country`` / region field for the residence in the first month."""
+    def residence(person, first: "tuple[int, int]", default_state: str | None, default: str) -> dict[str, Any]:
+        """The spec person's ``state`` / ``country`` / region field for the residence in the first month: ``country``
+        only when it is not ``default`` (the model's default country), and no region where ``meta.default_state``
+        gives it."""
         place = person.residence_at(*first)
-        if place.country == DEFAULT_COUNTRY:
-            return {"state": None if place.region == default_state else place.region}
-        fields: dict[str, Any] = {"state": None, "country": place.country}
-        if place.region is not None:
-            fields[fragments.region_field(place.country)] = place.region
+        region = place.region
+        if region is not None and region == default_state and place.country == default_region_country():
+            region = None
+        fields: dict[str, Any] = {"state": None}
+        if place.country != default:
+            fields["country"] = place.country
+        if region is not None:
+            fields[fragments.region_field(place.country)] = region
         return fields
 
     @staticmethod
@@ -261,17 +270,24 @@ class _Extractor:
             seed=src.seed if src is not None else None,
             scenario=self.config.scenario,
             default_state=src.default_state if src is not None else None,
-            default_country=src.default_country if src is not None else None,
+            default_country=self.default_country(),
             reporting_currency=self.reporting_currency(),
             accepted_warnings=src.accepted_warnings if src is not None else None,
         )
+
+    def default_country(self) -> str | None:
+        """``meta.default_country``: the source spec's, else the model's unless it is the registry's."""
+        src = self.source_meta
+        if src is not None:
+            return src.default_country
+        return None if self.model.default_country == default_country() else self.model.default_country
 
     def reporting_currency(self) -> str | None:
         """``meta.reporting_currency``: the model's, unless it is the default the meta would give anyway."""
         src = self.source_meta
         if src is not None and src.reporting_currency is not None:
             return self.model.reporting_currency
-        implied = get_country((src.default_country if src is not None else None) or DEFAULT_COUNTRY).currency.code
+        implied = get_country(self.default_country() or default_country()).currency.code
         return None if self.model.reporting_currency == implied else self.model.reporting_currency
 
     def economy(self) -> s.Economy | None:
@@ -378,7 +394,7 @@ class _Extractor:
             else f"{person.birth_year:04d}-{person.birth_month:02d}",
             gender=person.gender.value,
             retirement_age=person.retirement_age,
-            **self.residence(person, self._first_period(), default_state),
+            **self.residence(person, self._first_period(), default_state, self.model.default_country),
             residency=self.residency(person),
             citizenship=self.citizenship(person, self._first_period()),
             widowed_year=person.spouse_death_year

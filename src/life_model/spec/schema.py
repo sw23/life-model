@@ -249,9 +249,9 @@ class Meta(SpecModel):
     )
     default_country: str | None = spec_field(
         None,
-        description="ISO 3166-1 alpha-2 code of the country that supplies the household's defaults ("
-        "the reporting currency). Defaults to US. An unknown code is an error. A residence without a "
-        "'country' is still in the U.S., so 'state' keeps meaning a U.S. state.",
+        description="ISO 3166-1 alpha-2 code of the country that supplies the household's defaults: the "
+        "reporting currency and the country of a residence given without one. Defaults to US. An unknown code is an "
+        "error. 'state' keeps meaning a U.S. state whatever the default.",
     )
     reporting_currency: str | None = spec_field(
         None,
@@ -3188,9 +3188,10 @@ class Person(SpecModel):
     )
     country: str | None = spec_field(
         None,
-        description="Country of residence in the first month (ISO 3166-1 alpha-2); unset or 'US' is the United "
-        "States, whose region field is 'state'. Another country's region is given in its own field (see Countries), "
-        "and a U.S. state with another country is an error.",
+        description="Country of residence in the first month (ISO 3166-1 alpha-2); unset is meta.default_country "
+        "(the United States unless set), and unset with 'state' is the United States, whose region field is 'state'. "
+        "Another country's region is given in its own field (see Countries), and a U.S. state with another country is "
+        "an error.",
         core="Person.country",
     )
     residency: list["ResidencyEntry"] | None = spec_field(
@@ -3406,7 +3407,8 @@ class MoveEvent(EventBase):
     country: str | None = spec_field(
         None,
         description="New country of residence (ISO 3166-1 alpha-2; applies to the person and their spouse); unset "
-        "with 'state' is the United States. Its region goes in its own field (see Countries).",
+        "with 'state' is the United States, unset with another region field meta.default_country. Its region goes in "
+        "its own field (see Countries).",
     )
     new_spending: Spending | None = spec_field(
         None,

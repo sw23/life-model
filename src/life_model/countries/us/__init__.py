@@ -43,8 +43,11 @@ Its invariants (:mod:`life_model.countries.us.invariants`) check the contributio
 distributions and the return's lines. The tools built on U.S. law or data support it (``supported_tools``): the RL
 environment, the SLM adviser, ``reconcile``, the household goldens script and the dashboard.
 
-Its currency is the U.S. dollar (:data:`USD`). It is the first pack (``order`` 0), and a person may live in it.
+Its currency is the U.S. dollar (:data:`USD`). It is the first pack (``order`` 0), and a person may live in it; a
+state they live in needs a state tax pack (``check_region``).
 """
+
+from typing import Any
 
 from ...config.models import DEFAULT_STATE_KEY, US_STATE_CODES, USConfigModel
 from ...currency import Currency
@@ -64,6 +67,12 @@ def _account_kinds():
     from .accounts import US_ACCOUNT_KINDS
 
     return US_ACCOUNT_KINDS
+
+
+def _check_state(model: Any, region: str) -> None:
+    """A state a person lives in needs a state tax pack: raises
+    :class:`~life_model.config.models.UnknownStateError` otherwise (``Country.check_region``)."""
+    model.config.tax.state.resolve_state_code(region)
 
 
 #: The U.S. dollar.
@@ -90,6 +99,7 @@ COUNTRY = Country(
     simulated=True,
     invariants=US_INVARIANTS,
     supported_tools=frozenset({"rl_env", "slm", "reconcile", "household_goldens", "dashboard"}),
+    check_region=_check_state,
 )
 
 #: :data:`COUNTRY` under the pack's own name.

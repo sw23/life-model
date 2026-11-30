@@ -266,7 +266,7 @@ class TestReportingCurrency(StubCountryCase):
         self.assertIsNone(meta.reporting_currency)
 
     def test_default_country_supplies_the_reporting_currency(self):
-        data = minimal()
+        data = minimal(country="US")
         data["meta"]["default_country"] = "ZZ"
         # The U.S. household's dollars need a rate to ZZD, and the U.S. table past its last year the USD series.
         data["economy"] = {"currencies": {"USD": {}}, "fx": {"pairs": {"USD/ZZD": {"rate": 4}}}}
