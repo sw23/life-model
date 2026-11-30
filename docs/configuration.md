@@ -313,6 +313,7 @@ retirement-limits notice for the IRA and Roth phase-outs, saver's credit ceiling
 | `limit_401k_catch_up_60_63` | §414(v)(2)(E) catch-up at ages 60-63 ($11,250 in 2025 and 2026; the regular catch-up otherwise) | IRS Notices 2024-80, 2025-67 |
 | `limit_health_fsa` | §125(i) health FSA salary-reduction limit ($3,200 / $3,300 / $3,400 for 2024-2026) | Rev. Procs. 2023-34 §3.16, 2024-40, 2025-32 |
 | `limit_commuter_monthly` | §132(f) monthly transit / parking exclusion ($315 / $325 / $340) | Rev. Procs. 2023-34 §3.17, 2024-40, 2025-32 |
+| `foreign_earned_income_exclusion` | §911(b)(2)(D) foreign earned income exclusion, Form 2555 ($112,000 / $120,000 / $126,500 / $130,000 / $132,900 for 2022-2026; projected rounded down to $100) | Rev. Procs. 2021-45, 2022-38, 2023-34, 2024-40, 2025-32 |
 
 `limit_ira_catch_up` (§219(b)(5)(B), $1,000; $1,100 from 2026) is added to the IRA limit from age 50.
 Statutory rules sit in the code: the §423(b)(8) $25,000 ESPP limit and the §423(b)(6) 15%

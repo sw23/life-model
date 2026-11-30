@@ -49,6 +49,13 @@ def person_block() -> Any:
             "worldwide income. Made by either spouse. Without it a U.S. person married to a non-resident alien "
             "files separately.",
         )
+        feie: bool = s.spec_field(
+            False,
+            description="Elect the foreign earned income exclusion (Form 2555): foreign-source wages and "
+            "self-employment income of the months abroad, up to the year's limit prorated by those months, are left "
+            "out of U.S. taxable income and the rest is taxed at the rates it would bear on top of them; the foreign "
+            "tax on the excluded part is not creditable. Without it the foreign tax credit (Form 1116) applies.",
+        )
         section_3121l_affiliates: list[str] = s.spec_field(
             default_factory=list,
             description="Countries (ISO 3166-1 alpha-2) of the foreign employers, affiliates of an American "

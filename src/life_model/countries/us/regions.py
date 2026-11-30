@@ -129,6 +129,10 @@ def state_tax_detail(
     draw) belong to the December state.
     """
     states = _states_in_year(unit, year)
+    head = unit.members[0]
+    if head.model.multi_country and any(head.state_at(year, month) is None for month in range(1, 13)):
+        prospective = (additional_income, additional_preferential, additional_short_term)
+        return _abroad_state_tax_detail(unit, year, states, legacy_agi, household, prospective)
     if len(set(states)) > 1:
         allocations = state_allocations(unit, year, states, additional_income)
         allocations[unit.state][IncomeType.LONG_TERM_CAPITAL_GAIN] += additional_preferential
@@ -143,6 +147,42 @@ def state_tax_detail(
         )
     return _state_tax.state_income_tax_detail(
         totals, unit.filing_status, unit.state, legacy_agi, unit.config, household=household
+    )
+
+
+def _abroad_state_tax_detail(unit, year, states, legacy_agi, household, prospective) -> "StateTaxDetail":
+    """The state tax of a year the head lived outside the U.S. in some months: no state taxes the income of those
+    months; each state the head lived in taxes its share by the part-year method; none at all for a year lived
+    wholly abroad. Prospective amounts belong to the current month's state."""
+    if not states:
+        return _state_tax.StateTaxDetail(
+            state="", method="abroad", income=0.0, subtractions=0.0, deduction=0.0, taxable_income=0.0,
+            flat_rate=None, brackets=(), tax=0.0,
+        )  # fmt: skip
+    head = unit.members[0]
+    allocations: dict = {code: {income_type: 0.0 for income_type in IncomeType} for code in states}
+    allocations.setdefault(None, {income_type: 0.0 for income_type in IncomeType})
+    for member in unit.members:
+        for month, totals in member.income.totals_by_type_and_month().items():
+            code = head.state_at(year, month if month is not None else head.model.month)
+            bucket = allocations.setdefault(code, {income_type: 0.0 for income_type in IncomeType})
+            for income_type, amount in totals.items():
+                bucket[income_type] += amount
+    now = allocations.setdefault(head.state_at(year, head.model.month), {t: 0.0 for t in IncomeType})
+    for income_type, amount in zip(
+        (IncomeType.PRETAX_DISTRIBUTION, IncomeType.LONG_TERM_CAPITAL_GAIN, IncomeType.SHORT_TERM_CAPITAL_GAIN),
+        prospective,
+        strict=True,
+    ):
+        now[income_type] += amount
+    return _state_tax.part_year_state_tax_detail(
+        allocations,
+        unit.filing_status,
+        legacy_agi,
+        unit.config,
+        household=household,
+        final_state=unit.config.tax.state.resolve_state_code(states[-1]),
+        untaxed=(None,),
     )
 
 

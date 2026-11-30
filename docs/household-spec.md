@@ -1241,6 +1241,7 @@ U.S. elections of a person whose life crosses the U.S. border (people[].us).
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `us_joint_election` | boolean |  | `False` |  | The election to treat a non-resident alien spouse as a U.S. resident for the whole year (IRC §6013(g), or §6013(h) in the year of arrival), so the couple files a joint return on their worldwide income. Made by either spouse. Without it a U.S. person married to a non-resident alien files separately. |
+| `feie` | boolean |  | `False` |  | Elect the foreign earned income exclusion (Form 2555): foreign-source wages and self-employment income of the months abroad, up to the year's limit prorated by those months, are left out of U.S. taxable income and the rest is taxed at the rates it would bear on top of them; the foreign tax on the excluded part is not creditable. Without it the foreign tax credit (Form 1116) applies. |
 | `section_3121l_affiliates` | list[string] |  | [] |  | Countries (ISO 3166-1 alpha-2) of the foreign employers, affiliates of an American employer, whose §3121(l) agreement brings this U.S. person's wages under FICA. Unset: FICA applies only to U.S. jobs. |
 
 ## CanadaPerson

@@ -519,6 +519,8 @@ class USFilingUnit:
             se_incomes=se_profits(self),
             ss_wage_incomes=ss_wages(self),
         )
+        if self.abroad is not None:
+            self.abroad.stack(taxes, self.filing_status, self.config)
         taxes.state_detail = state_detail
         taxes.standard_deduction = standard
         taxes.itemized_deduction = plan.itemized

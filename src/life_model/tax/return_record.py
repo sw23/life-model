@@ -308,6 +308,7 @@ class TaxReturn:
             + self.state_withheld
         )
         payroll = self.social_security_tax + self.medicare_tax + self.self_employment_tax
+        foreign_credit = self.credits_nonrefundable.get("foreign_tax_credit", 0.0)
         return TaxResult(
             system="US",
             year=self.year,
@@ -315,8 +316,11 @@ class TaxReturn:
             income_tax_national=self.federal_tax - self.niit - self.total_penalties + self.total_credits,
             income_tax_regional=self.state_tax,
             payroll_employee=payroll,
-            credits_nonrefundable_used=self.nonrefundable_credits,
+            credits_nonrefundable_used=(
+                self.nonrefundable_credits - foreign_credit if foreign_credit else self.nonrefundable_credits
+            ),
             credits_refundable=self.refundable_credits,
+            foreign_tax_credit=foreign_credit,
             other_taxes=self.niit + self.total_penalties,
             total=self.total_tax,
             withheld=withheld,

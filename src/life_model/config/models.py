@@ -1298,6 +1298,8 @@ class YearlyTaxParameters(StrictModel):
     premium_tax_credit: PremiumTaxCreditYear | None = None
     #: IRC §152(d)(1)(B): a qualifying relative's gross income must be less than this.
     qualifying_relative_income_limit: float | None = Field(default=None, ge=0)
+    #: IRC §911(b)(2)(D): the foreign earned income exclusion's annual maximum (Form 2555). None: no exclusion.
+    foreign_earned_income_exclusion: int | None = Field(default=None, ge=0)
 
 
 class StochasticEconomyConfig(StrictModel):
@@ -2118,6 +2120,11 @@ class USConfigModel(BaseFinancialConfigModel, CountryConfigModel):
         if data.get("limit_health_fsa") is not None:
             # §125(i)(2): indexed, rounded down to a multiple of $50.
             data["limit_health_fsa"] = math.floor(data["limit_health_fsa"] * factor / 50) * 50
+        if data.get("foreign_earned_income_exclusion") is not None:
+            # §911(b)(2)(D)(ii): indexed, rounded down to a multiple of $100.
+            data["foreign_earned_income_exclusion"] = (
+                math.floor(data["foreign_earned_income_exclusion"] * factor / 100) * 100
+            )
         if data.get("limit_commuter_monthly") is not None:
             # §132(f)(6): indexed, rounded down to a multiple of $5.
             data["limit_commuter_monthly"] = math.floor(data["limit_commuter_monthly"] * factor / 5) * 5

@@ -90,9 +90,9 @@ class USTaxSystem(TaxSystemDefaults):
     calendar = US_TAX_CALENDAR
     #: The return settles all payroll tax, withheld or not (``TaxReturn.neutral_result``).
     payroll_on_return = True
-    #: The U.S. foreign tax credit is not modeled, so the coordinator passes no later system's source tax and no
-    #: residence system's tax to the U.S. return.
-    credits_foreign_tax = False
+    #: The U.S. return credits foreign tax (Form 1116): the coordinator passes it the other systems' source tax and,
+    #: for a citizen abroad, the residence system's tax.
+    credits_foreign_tax = True
     #: A U.S. citizen or permanent resident is taxed on worldwide income wherever they live (``connections``).
     taxes_citizens_abroad = True
 
@@ -168,7 +168,7 @@ class USTaxSystem(TaxSystemDefaults):
         previews have none) and no ``TaxReturn``.
         """
         tax_unit = self._tax_unit(unit, year)
-        self._check_inputs(inputs)
+        self._check_inputs(inputs, tax_unit)
         additions = self._additions(tax_unit, inputs)
         taxes = tax_unit.get_income_taxes_due(**additions)
         if additions:
@@ -228,9 +228,13 @@ class USTaxSystem(TaxSystemDefaults):
             income_tax_national=taxes.federal - taxes.penalties,
             income_tax_regional=taxes.state,
             payroll_employee=taxes.ss + taxes.medicare + taxes.se_tax,
-            credits_nonrefundable_used=taxes.nonrefundable_credits,
+            credits_nonrefundable_used=(
+                taxes.nonrefundable_credits - taxes.foreign_tax_credit
+                if taxes.foreign_tax_credit
+                else taxes.nonrefundable_credits
+            ),
             credits_refundable=taxes.refundable_credits,
-            foreign_tax_credit=0.0,
+            foreign_tax_credit=taxes.foreign_tax_credit,
             other_taxes=taxes.niit + taxes.penalties,
             total=total,
             foreign_tax_paid_out={
@@ -242,7 +246,17 @@ class USTaxSystem(TaxSystemDefaults):
             marginal_rate=reached[-1][2] if reached else 0.0,
             by_member={uid: share * total for uid, share in shares.items()},
             detail=figures.tax_return,
+            taxed_by_source=self._taxed_by_source(tax_unit, taxes),
         )
+
+    @staticmethod
+    def _taxed_by_source(tax_unit: "USFilingUnit", taxes: TaxesDue) -> dict:
+        """A return abroad's federal income tax by income category and source, after its foreign tax credit (for a
+        citizenship system's relief); empty otherwise."""
+        if tax_unit.abroad is None:
+            return {}
+        before = taxes.ordinary_tax + taxes.preferential_tax + taxes.kiddie_tax + taxes.amt
+        return tax_unit.abroad.taxed_by_source(before)
 
     # ----------------------------------------------------------------------------------------------
     # The payment unit's questions
@@ -254,7 +268,7 @@ class USTaxSystem(TaxSystemDefaults):
         settlement will net it (``USFilingUnit.taxes_with_sale``); other additions map onto the keywords as in
         :meth:`us_return`."""
         tax_unit = self._tax_unit(unit, year)
-        self._check_inputs(inputs)
+        self._check_inputs(inputs, tax_unit)
         hypothetical = inputs.hypothetical
         if hypothetical and all(entry.income_type in _SALE_TYPES for _, entry in hypothetical):
             return tax_unit.taxes_with_sale(hypothetical)
@@ -269,10 +283,14 @@ class USTaxSystem(TaxSystemDefaults):
         self._tax_unit(unit, year)._apply_capital_loss_netting()
 
     def settle(self, unit: FilingUnit, year: int, inputs: TaxInputs, *, paid_as_you_go: bool) -> YearEndSettlement:
-        """The year's return, recorded, and its tax lines (``USFilingUnit.settle``)."""
+        """The year's return, recorded, and its tax lines (``USFilingUnit.settle``); a return abroad records its
+        foreign tax credit carryovers."""
         tax_unit = self._tax_unit(unit, year)
-        self._check_inputs(inputs)
-        return tax_unit.settle(paid_as_you_go=paid_as_you_go)
+        self._check_inputs(inputs, tax_unit)
+        settlement = tax_unit.settle(paid_as_you_go=paid_as_you_go)
+        if tax_unit.abroad is not None:
+            tax_unit.abroad.record(year)
+        return settlement
 
     def expected_unpaid(self, unit: FilingUnit, year: int) -> float:
         """The projected year's tax accrued so far, less withholding and estimates paid
@@ -280,9 +298,14 @@ class USTaxSystem(TaxSystemDefaults):
         return self._tax_unit(unit, year).expected_unpaid_tax()
 
     @staticmethod
-    def _check_inputs(inputs: TaxInputs) -> None:
-        if inputs.foreign_tax:
-            raise NotImplementedError("the U.S. foreign tax credit is not modeled")
+    def _check_inputs(inputs: TaxInputs, tax_unit: "USFilingUnit | None" = None) -> None:
+        """Refuse inputs the U.S. return does not read, and hand the cross-border inputs (foreign tax, re-sourced
+        income) to the return's :class:`~life_model.countries.us.cross_border.USReturnAbroad`."""
+        abroad = getattr(tax_unit, "abroad", None)
+        if abroad is not None:
+            abroad.inputs = inputs
+        elif inputs.foreign_tax or inputs.resourced:
+            raise NotImplementedError("foreign tax reaches a U.S. return only in a model with more than one country")
         if inputs.elections:
             raise NotImplementedError(
                 "U.S. elections are the members' filing statuses, read by the filing units, not TaxInputs.elections"

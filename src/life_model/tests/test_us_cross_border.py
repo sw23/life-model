@@ -14,6 +14,38 @@ re-sources.
 Worksheet
 =========
 
+**A U.S. citizen lives in ZY** (:class:`TestAUSCitizenInZY`). Sam (born 1966-01, single), a U.S. citizen, lives in ZY
+all of 2026. A ZY job pays 1,200,000 ZYD ($150,000); a U.S. brokerage account of $50,000 pays a 4% qualified dividend
+($500 a quarter, $2,000); he takes $12,000 from a U.S. traditional IRA in June; a ZY pension pays 12,000 ZYD ($1,500).
+ZY credits foreign tax by category (passive: dividends and interest); ZY runs first (residence), the U.S. second
+(citizen abroad).
+
+* **ZY**: income 1,200,000 + 16,000 + 96,000 + 12,000 = 1,324,000 ZYD; tax 1,000 + 30% x 1,314,000 = 395,200. The
+  U.S. tax on its own source income at the treaty's 15% cap: dividends 2,400 (limit 395,200 x 16/1,324 = 4,775.83),
+  the IRA 14,400 (limit 28,654.98): credit 16,800, ZY **378,400 ZYD**. Its tax by source after the credit: wages
+  358,187.31, the ZY pension 3,581.87, dividends 4,775.83 - 2,400 = 2,375.83, the IRA 28,654.98 - 14,400 =
+  14,254.98.
+* **U.S., Form 1116**: income 150,000 + 12,000 + 1,500 + 2,000 = 165,500; less the 16,100 standard deduction:
+  149,400, of which 2,000 qualified dividends. Tax 1,240 + 4,560 + 22% x 55,300 + 24% x 41,700 = **27,974** on the
+  ordinary 147,400, plus 15% x 2,000 = 300: **28,274**. The treaty re-sources the dividend and the IRA, so all
+  income is foreign-source: general (wages, pensions) 150,000 + 1,500 + 12,000 = 163,500, passive 2,000. Limits
+  28,274 x 163,500 / 165,500 = 27,932.32 and 28,274 x 2,000 / 165,500 = 341.68. ZY's tax in dollars: general
+  (358,187.31 + 3,581.87 + 14,254.98) / 8 = 47,003.02, credit 27,932.32, **19,070.70 carried forward**; passive
+  2,375.83 / 8 = 296.98, all credited, 44.70 of the limit unused (kept for a carryback). Credit **28,229.30**, U.S.
+  tax **$44.70**. No FICA: the ZY job is a foreign employer's.
+* **U.S., Form 2555 instead**: the $132,900 limit (2026, twelve months abroad) excludes 132,900 of the wages. Income
+  165,500 - 132,900 = 32,600, taxable 16,500 (14,500 ordinary). Stacked: tax(14,500 + 132,900) - tax(132,900) =
+  27,974 - 24,494 = **3,480**, plus 300 on the dividends: **3,780**. The wage tax on the excluded 132,900/150,000 is
+  not creditable: general (44,773.41 x 17,100/150,000 + 447.73 + 1,781.87) = 7,333.78 against a limit of 3,780 x
+  30,600 / 32,600 = 3,548.10; passive 296.98 against 231.90. Credit 3,780: U.S. tax **0**.
+* **Leaving in July** (:meth:`TestAUSCitizenInZY.test_a_citizen_leaving_in_july_credits_the_new_residence_tax`):
+  Al earns $60,000 a year in Texas until June, then 240,000 ZYD a year in ZY. ZY: 120,000 ZYD, 1,000 + 30% x 110,000
+  = 34,000 ZYD ($4,250). The U.S. runs after ZY (its months abroad credit ZY's tax): income 30,000 + 15,000 = 45,000,
+  taxable 28,900, tax 1,240 + 12% x 16,500 = 3,220; limit 3,220 x 15/45 = 1,073.33, all credited (4,250 paid): income
+  tax **2,146.67**, FICA 7.65% x 30,000 = 2,295.
+* **An IRA contribution with every wage excluded** (a 480,000 ZYD, $60,000, job) is over the U.S.-taxable
+  compensation (0) and is returned.
+
 **A ZY citizen moves to the U.S. in July** (:class:`TestAZYCitizenMovesToTheUSInJuly`). Zoe, a ZY citizen, lives in ZY
 until June 2026 and in Texas from July. A ZY job pays 72,000 ZYD a year until June, a U.S. job $120,000 a year from
 July. A U.S. pension pays her $1,000 a month and a ZY pension 1,000 ZYD a month, all year. ZY runs first (resident
@@ -49,11 +81,13 @@ import warnings
 from ..account.bank import BankAccount
 from ..account.brokerage import BrokerageAccount, Lot
 from ..account.pension import Pension
+from ..account.roth_IRA import RothIRA
+from ..account.traditional_IRA import TraditionalIRA
 from ..checks import assert_conservation
 from ..countries.treaties import Article, Resourcing, Treaty, register_treaty, unregister_treaty
 from ..countries.us.cross_border import US_NONRESIDENT, joint_filing_allowed, us_kinds
 from ..countries.us.filing_unit import us_filing_units
-from ..cross_border import SeenEntry
+from ..cross_border import ForeignTaxCredit, SeenEntry
 from ..jurisdiction import Jurisdiction
 from ..model import LifeModel
 from ..people.family import Family
@@ -172,6 +206,97 @@ class TestAZYCitizenMovesToTheUSInJuly(unittest.TestCase):
         self.assertAlmostEqual(result.income_tax_national, 25_000.0, places=6)
         self.assertAlmostEqual(result.foreign_tax_credit, 7_200.0, places=6)
         self.assertAlmostEqual(result.total, 17_800.0, places=6)
+
+
+class TestAUSCitizenInZY(unittest.TestCase):
+    def _run(self, *, feie: bool = False, roth: bool = False, wages: float = 1_200_000):
+        _, zy = register_stub_countries(
+            self,
+            zy=ZYTaxSystem(
+                foreign_tax_credit=ForeignTaxCredit({"passive": {"dividends", "interest"}, "general": None})
+            ),
+        )
+        register_us_zy_treaty(self)
+        model = _model()
+        sam = _person(model, "Sam", 60, 67, country="ZY", citizenships=["US"], birth="1966-01")
+        BankAccount(sam, company="ZY Bank", balance=500_000, interest_pct=0.0)
+        BankAccount(sam, company="US Bank", balance=10_000, interest_pct=0.0, jurisdiction="US", currency="USD")
+        Job(sam, company="ZY Works", salary=Salary(model, base_annual=wages))
+        BrokerageAccount(
+            sam, company="US Broker", lots=[Lot(50_000, 50_000, "2020-01")], growth_pct=0.0, dividend_yield_pct=4.0,
+            jurisdiction="US", currency="USD",
+        )  # fmt: skip
+        TraditionalIRA(owner=sam, balance=100_000, growth_pct=0, jurisdiction="US", currency="USD")
+        Pension(sam, company="ZY Plan", vesting_years=0, benefit_annual=12_000, start_age=50, jurisdiction="ZY")
+        account = RothIRA(owner=sam, balance=0, growth_pct=0, jurisdiction="US", currency="USD") if roth else None
+        if feie:
+            sam.connect_country("US").elections["feie"] = True
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            while (model.year, model.month) < (2026, 6):
+                model.step()
+            sam.withdraw_from_traditional_iras(96_000)  # $12,000, asked for in the bank's ZYD
+            if account is not None:
+                account.contribute(7_000)
+        _run(self, model)
+        return model, sam, zy, account
+
+    def test_form_1116_with_re_sourcing(self):
+        model, sam, zy, _ = self._run()
+        result, inputs = zy.settled[(2026, sam.unique_id)]
+        self.assertEqual(dict(inputs.source_caps), {("US", "pension"): 15.0, ("US", "dividends"): 15.0})
+        self.assertAlmostEqual(result.income_tax_national, 395_200.0, places=6)
+        self.assertAlmostEqual(result.foreign_tax_credit, 16_800.0, places=6)
+        self.assertAlmostEqual(result.total, 378_400.0, places=6)
+        us = model.tax_returns[(2026, sam.unique_id)]
+        self.assertAlmostEqual(us.total_income, 165_500.0, places=6)
+        self.assertAlmostEqual(us.taxable_income, 149_400.0, places=6)
+        self.assertAlmostEqual(us.ordinary_tax, 27_974.0, places=6)
+        self.assertAlmostEqual(us.preferential_tax, 300.0, places=6)
+        self.assertAlmostEqual(us.credits["foreign_tax_credit"], 28_229.30, places=2)
+        self.assertAlmostEqual(us.federal_tax, 44.70, places=2)
+        self.assertEqual((us.social_security_tax, us.medicare_tax, us.state_tax), (0.0, 0.0, 0.0))
+        profile = sam.profile("US")
+        self.assertEqual(set(profile.foreign_tax_carryovers), {"general"})
+        self.assertAlmostEqual(profile.foreign_tax_carryovers["general"][2026], 19_070.70, places=2)
+        self.assertAlmostEqual(profile.foreign_tax_unused_limits["passive"][2026], 44.70, places=2)
+
+    def test_the_foreign_earned_income_exclusion_instead(self):
+        model, sam, _zy, _ = self._run(feie=True)
+        us = model.tax_returns[(2026, sam.unique_id)]
+        self.assertAlmostEqual(us.total_income, 32_600.0, places=6)
+        self.assertAlmostEqual(us.taxable_income, 16_500.0, places=6)
+        self.assertAlmostEqual(us.ordinary_tax, 3_480.0, places=6)
+        self.assertAlmostEqual(us.preferential_tax, 300.0, places=6)
+        self.assertAlmostEqual(us.credits["foreign_tax_credit"], 3_780.0, places=6)
+        self.assertAlmostEqual(us.federal_tax, 0.0, places=6)
+        carried = sam.profile("US").foreign_tax_carryovers
+        self.assertAlmostEqual(carried["general"][2026], 7_333.78 - 3_548.10, places=1)
+        self.assertAlmostEqual(carried["passive"][2026], 296.98 - 231.90, places=1)
+
+    def test_a_citizen_leaving_in_july_credits_the_new_residence_tax(self):
+        _, zy = register_stub_countries(self, zy=ZYTaxSystem(foreign_tax_credit=ForeignTaxCredit()))
+        register_us_zy_treaty(self)
+        model = _model()
+        al = _person(model, "Al", 40, state="TX", residency=[("2026-07", Jurisdiction("ZY"))])
+        BankAccount(al, company="US Bank", balance=50_000, interest_pct=0.0)
+        Job(al, company="US Works", salary=Salary(model, base_annual=60_000), end_year="2026-06")
+        Job(al, company="ZY Works", salary=Salary(model, base_annual=240_000), start_year="2026-07", jurisdiction="ZY")
+        _run(self, model)
+        self.assertAlmostEqual(zy.settled[(2026, al.unique_id)][0].total, 34_000.0, places=6)
+        us = model.tax_returns[(2026, al.unique_id)]
+        self.assertAlmostEqual(us.ordinary_tax, 3_220.0, places=6)
+        self.assertAlmostEqual(us.credits["foreign_tax_credit"], 3_220.0 / 3, places=6)
+        self.assertAlmostEqual(us.federal_tax, 3_220.0 * 2 / 3, places=6)
+        self.assertAlmostEqual(us.social_security_tax + us.medicare_tax, 2_295.0, places=6)
+
+    def test_an_ira_contribution_needs_us_taxable_compensation(self):
+        model, _sam, _zy, roth = self._run(feie=True, roth=True, wages=480_000)
+        self.assertEqual(roth.balance, 0.0)
+        frame = model.ledger.to_frame()
+        returned = frame[frame.cause == "excess Roth IRA contribution returned (MAGI over the limit)"]
+        out = returned[(returned.kind == "withdrawal") & (returned.currency == "USD")]
+        self.assertAlmostEqual(out.amount.sum(), 7_000.0, places=6)
 
 
 class TestFicaCoverage(unittest.TestCase):

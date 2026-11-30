@@ -518,7 +518,8 @@ class ZYTaxSystem(TaxSystemDefaults):
 
     def _credit(self, member, year, inputs, tax, income, by_source, excluded):
         """The foreign tax credit against ``tax`` (after the personal credit) on ``income``: foreign-source income by
-        category (less the excluded wages), with the income a treaty re-sources, against the foreign tax passed in."""
+        category (less the excluded wages), with the income a treaty re-sources, against the foreign tax passed in and
+        a citizenship country's tax on its own source income at the treaty's cap (``TaxInputs.source_caps``)."""
         ftc = self.foreign_tax_credit
         foreign_income: dict = {}
         for (category, source), amount in by_source.items():
@@ -532,6 +533,8 @@ class ZYTaxSystem(TaxSystemDefaults):
             basket = ftc.category_of(category)
             foreign_income[basket] = foreign_income.get(basket, 0.0) + amount
         paid = [(category, amount) for (_country, category), amount in inputs.foreign_tax.items()]
+        for (country, category), cap in inputs.source_caps.items():
+            paid.append((category, by_source.get((category, country), 0.0) * cap / 100))
         if excluded:
             before: dict = {}
             for (category, source), amount in by_source.items():

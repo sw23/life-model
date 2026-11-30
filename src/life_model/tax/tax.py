@@ -137,6 +137,10 @@ class TaxesDue:
         #: category.
         self.nonresident_tax = 0.0
         self.nonresident_by_category: dict[str, float] = {}
+        #: The foreign tax credit (Form 1116; a nonrefundable credit) and the foreign earned income excluded (Form
+        #: 2555; the regular tax is stacked on it).
+        self.foreign_tax_credit = 0.0
+        self.foreign_earned_income_excluded = 0.0
 
     @property
     def penalties(self) -> float:

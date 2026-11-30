@@ -255,7 +255,7 @@ class TestComputeFields(unittest.TestCase):
             US_TAX_SYSTEM.compute(
                 filing, year, TaxInputs(hypothetical=((unit.members[0], IncomeEntry(IncomeType.WAGES, 1.0)),))
             )
-        with self.assertRaisesRegex(NotImplementedError, "foreign tax credit is not modeled"):
+        with self.assertRaisesRegex(NotImplementedError, "more than one country"):
             US_TAX_SYSTEM.compute(filing, year, TaxInputs(foreign_tax={("CA", "pension"): 10.0}))
         with self.assertRaisesRegex(NotImplementedError, "read by the filing units"):
             US_TAX_SYSTEM.compute(filing, year, TaxInputs(elections={"joint": True}))

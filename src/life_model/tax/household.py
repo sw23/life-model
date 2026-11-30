@@ -419,6 +419,15 @@ def finish_federal(
         taxes.ptc_detail = dict(ptc)
         taxes.excess_advance_ptc = ptc["repayment"]
         taxes.federal += ptc["repayment"]
+    # Form 1116 (Schedule 3 line 1): the first nonrefundable credit, limited by the regular tax and the AMT; the
+    # other credits are limited by what it leaves.
+    foreign_credit = carried_back = 0.0
+    abroad = getattr(unit, "abroad", None)
+    if abroad is not None:
+        figures = abroad.foreign_tax_credit(regular_tax + taxes.amt, taxes.total_income)
+        if figures is not None:
+            foreign_credit = min(figures.credit, regular_tax + taxes.amt)
+            carried_back = figures.carried_back
     earned = earned_incomes(unit, taxes)
     taxes.earned_income = sum(earned)
     benefits = sum(m.income.dependent_care_benefits for m in unit.members)
@@ -428,8 +437,12 @@ def finish_federal(
         year=unit.members[0].model.year,
         filing_status=status,
         agi=agi,
-        tax_before_credits=regular_tax + taxes.amt + taxes.excess_advance_ptc,
-        regular_tax=regular_tax,
+        tax_before_credits=(
+            regular_tax + taxes.amt + taxes.excess_advance_ptc - foreign_credit
+            if foreign_credit
+            else regular_tax + taxes.amt + taxes.excess_advance_ptc
+        ),
+        regular_tax=max(0.0, regular_tax - foreign_credit) if foreign_credit else regular_tax,
         tentative_minimum_tax=tentative,
         earned_income=earned,
         # Ages at the end of the tax year (the EIC's 25-64 test, the saver's credit's 18).
@@ -458,6 +471,16 @@ def finish_federal(
         if line.refundable:
             taxes.credits_refundable[line.name] = line.refundable
         taxes.credit_details[line.name] = dict(line.detail)
+    if foreign_credit or carried_back:
+        taxes.foreign_tax_credit = foreign_credit
+        taxes.credits += foreign_credit + carried_back
+        taxes.nonrefundable_credits += foreign_credit
+        taxes.refundable_credits += carried_back
+        taxes.credits_detail["foreign_tax_credit"] = foreign_credit + carried_back
+        if foreign_credit:
+            taxes.credits_nonrefundable["foreign_tax_credit"] = foreign_credit
+        if carried_back:
+            taxes.credits_refundable["foreign_tax_credit"] = carried_back
 
 
 # --------------------------------------------------------------------------------------------------
@@ -505,10 +528,18 @@ def _apply_ira_phaseouts(unit: "TaxUnit") -> None:
     magi = unit.agi() + deducted
     from ..account.traditional_IRA import ira_contribution_limit
 
+    abroad = getattr(unit, "abroad", None)
     for member in unit.members:
         # The phase-out reduces the member's own limit, the age-50 catch-up included (Pub. 590-A worksheets).
         limit = ira_contribution_limit(member, member.model.year)
         contributed = _ira_contributions(member, "traditional")
+        if abroad is not None:
+            # §219(b)(1)(B): at most the U.S.-taxable compensation; wages the exclusion leaves out do not count
+            # (§911(d)(9)). An excess traditional contribution is returned with its deduction.
+            limit = min(limit, abroad.taxable_compensation(member))
+            if contributed - limit > 0.005:
+                _return_excess_traditional(member, contributed - limit)
+                contributed = limit
         if contributed > 0:
             spouse_covered = any(active_participant(m) for m in unit.members if m is not member)
             if active_participant(member):
@@ -557,6 +588,32 @@ def _add_nondeductible_basis(member: "Person", amount: float) -> None:
         if take > 0:
             ira.nondeductible_basis = getattr(ira, "nondeductible_basis", 0.0) + take
             remaining -= take
+
+
+def _return_excess_traditional(member: "Person", excess: float) -> None:
+    """A traditional IRA contribution over the compensation limit is withdrawn before the due date (a corrective
+    distribution; its earnings are ignored): its deduction is reversed and the money lands back in the bank."""
+    from ..ledger import FlowKind
+
+    remaining = excess
+    for ira in member.traditional_iras:
+        take = min(remaining, ira.contributions_ytd, ira.balance)
+        if take <= 0:
+            continue
+        ira.balance -= take
+        ira.contributions_ytd -= take
+        destination = member.cash_destination
+        arrived = member.model.ledger.post_transfer(
+            take,
+            ira,
+            destination,
+            FlowKind.WITHDRAWAL,
+            cause="excess traditional IRA contribution returned (over U.S.-taxable compensation)",
+            agent=member,
+        )
+        member.receive_cash(arrived, post=False)
+        member.income.add(IncomeType.ORDINARY, take, source="ira_deduction", currency=US_TAX_CURRENCY)
+        remaining -= take
 
 
 def _return_excess_roth(member: "Person", excess: float) -> None:

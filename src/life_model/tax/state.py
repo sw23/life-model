@@ -395,9 +395,13 @@ def part_year_state_tax_detail(
     *,
     household: StateHousehold | None = None,
     final_state: str | None = None,
+    untaxed: "tuple[str | None, ...]" = (),
 ) -> StateTaxDetail:
     """State tax for a year with more than one state of residence, by the income-ratio method
     of the part-year returns of California (Form 540NR) and New York (IT-203), which many states share.
+
+    ``untaxed`` names allocations that are in the whole year's income but taxed by no state (``None``: the months
+    lived outside the U.S.).
 
     ``allocations`` maps each state of residence (in the order lived in) to the income received while
     living there: wages by the months worked there, investment and other income by residency when it was
@@ -412,6 +416,8 @@ def part_year_state_tax_detail(
             totals[income_type] += amount
     parts = []
     for code, allocated in allocations.items():
+        if code in untaxed:
+            continue
         full = state_income_tax_detail(totals, filing_status, code, legacy_agi_base, config, household=household)
         state_config = _fin(config).tax.state
         pack = state_config.get_pack(code)
