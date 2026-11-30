@@ -5,7 +5,8 @@
 
 """The U.S. validator checks (the U.S. fragment's ``SpecFragment.checks``), for a U.S. person whose life crosses the
 border. A U.S. person is a person with a U.S. citizenship or green card, or with none given whose first residence is
-the U.S. (the default citizenship).
+the U.S. (the default citizenship). A residence that names no country is in the household's default country, as the
+neutral validator and the builder read it (:mod:`life_model.spec.residence`).
 
 * ``pfic_simplified`` (a warning): a U.S. person holds a brokerage account outside the U.S. Its funds are taxed by
   mark-to-market each year as ordinary income (the PFIC default); a real filing may differ (the §1291 excess
@@ -29,32 +30,43 @@ US = "US"
 _NOT_FINANCIAL = frozenset({"Pension", "Annuity", "Trust"})
 
 
-def _citizenships(p: Any) -> "list[tuple[str, str]]":
+def _first_country(p: Any, default: str) -> str:
+    """The country the spec person lives in in the first month (``default``: the household's default country)."""
+    from ...spec.fragments import region_values
+    from ...spec.residence import residence_country
+
+    return residence_country(p.country, region_values(p), default)
+
+
+def _citizenships(p: Any, default: str) -> "list[tuple[str, str]]":
     """``(country, kind)`` of each citizenship the spec person lists (the default: their first residence country)."""
     listed = getattr(p, "citizenship", None)
     if not listed:
-        return [(p.country or US, "citizen")]
+        return [(_first_country(p, default), "citizen")]
     return [(c, "citizen") if isinstance(c, str) else (c.country, c.kind) for c in listed]
 
 
-def _us_person(p: Any) -> bool:
-    return any(country == US for country, _ in _citizenships(p))
+def _us_person(p: Any, default: str) -> bool:
+    return any(country == US for country, _ in _citizenships(p, default))
 
 
-def _residences(spec: Any, index: int) -> "list[tuple[int, str]]":
+def _residences(spec: Any, index: int, default: str) -> "list[tuple[int, str]]":
     """``(month index, country)`` of each residence of ``people[index]`` from the run's start, in order: the first
-    residence, its dated entries and the move events (which move a spouse along)."""
+    residence, its dated entries and the move events that name a residence (which move a spouse along)."""
     from ...model import month_index
+    from ...spec.fragments import region_values
+    from ...spec.residence import pair_country, residence_country
 
     p = spec.people[index]
     meta = spec.meta
     start_month = int(meta.start.split("-")[1]) if meta.start is not None else 1
-    found = [(month_index(meta.start_year, start_month), p.country or US)]
+    found = [(month_index(meta.start_year, start_month), _first_country(p, default))]
     for entry in p.residency or ():
         if isinstance(entry, (list, tuple)):
-            when, country = entry[0], US
+            when, country = entry[0], pair_country(default)
         else:
-            when, country = getattr(entry, "from_", None), getattr(entry, "country", None) or US
+            country = residence_country(getattr(entry, "country", None), region_values(entry), default)
+            when = getattr(entry, "from_", None)
         if when is not None:
             year, month = (int(part) for part in str(when).split("-")[:2])
             found.append((month_index(year, month), country))
@@ -69,22 +81,27 @@ def _residences(spec: Any, index: int) -> "list[tuple[int, str]]":
         year = getattr(getattr(event, "at", None), "year", None)
         if year is None:
             continue  # an event at an age or relative to another: its month is the builder's to resolve
+        regions = region_values(event)
+        if getattr(event, "country", None) is None and not regions:
+            continue  # a move that names no residence (a home bought where the person lives)
         month = getattr(event.at, "month", None) or 1
-        found.append((month_index(int(year), int(month)), getattr(event, "country", None) or US))
+        found.append((month_index(int(year), int(month)), residence_country(event.country, regions, default)))
     return sorted(found, key=lambda item: item[0])
 
 
 def check_spec(spec: Any, config: Any) -> "Iterator[Any]":
     """The U.S. findings of ``spec`` (see the module docstring)."""
     from ...model import month_index
+    from ...spec.residence import household_default
     from ...spec.validate import WARNING, Finding
 
     meta = spec.meta
+    default = household_default(meta)
     end_year = meta.end_year if meta.end_year is not None else meta.start_year + 50
     for i, p in enumerate(spec.people):
-        if not _us_person(p):
+        if not _us_person(p, default):
             continue
-        home = p.country or US
+        home = _first_country(p, default)
         for k, item in enumerate(p.accounts):
             country = getattr(item, "country", None) or home
             if country == US:
@@ -116,7 +133,7 @@ def check_spec(spec: Any, config: Any) -> "Iterator[Any]":
         else:
             born = month_index(meta.start_year - p.age, 1)
         sixty_five = born + 65 * 12
-        residences = _residences(spec, i)
+        residences = _residences(spec, i, default)
         for n, (start, country) in enumerate(residences):
             end = residences[n + 1][0] if n + 1 < len(residences) else month_index(end_year, 12) + 1
             if country != US and end > sixty_five and start <= month_index(end_year, 12):

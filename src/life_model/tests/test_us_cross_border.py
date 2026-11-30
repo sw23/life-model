@@ -535,6 +535,33 @@ class TestTheValidator(unittest.TestCase):
         self.assertIn(("medicare_part_b_gap", "people[0]"), codes)
         self.assertNotIn(("fbar_fatca_reporting", "people[0].accounts[0]"), codes)
 
+    def test_a_person_without_a_country_lives_in_the_household_default(self):
+        """Under ``meta.default_country: ZZ`` a person who names no country lives in ZZ: without a citizenship they are
+        not a U.S. person (no U.S. finding for their ZZ fund), and a U.S. citizen there is warned about it."""
+        from ..spec import loads
+        from ..spec.validate import validate_spec
+
+        register_stub_countries(self, fragments=True)
+        spec = """
+meta: {name: ZZ default, start_year: 2030, end_year: 2032, default_country: ZZ}
+people:
+  - id: zed
+    name: Zed
+    age: 50
+    retirement_age: 65
+    spending: {amount_annual: 12000, growth_pct: 0}
+    accounts:
+      - {kind: bank, id: zed_bank, company: ZZ Bank, balance: 1000, interest_pct: 0}
+      - {kind: brokerage, id: zed_fund, company: ZZ Fund, country: ZZ, balance: 1000}
+"""
+        us_codes = {"pfic_simplified", "fbar_fatca_reporting", "medicare_part_b_gap"}
+        findings = validate_spec(loads(spec))
+        self.assertEqual([f for f in findings if f.code in us_codes], [])
+        citizen = spec.replace("    retirement_age: 65\n", "    retirement_age: 65\n    citizenship: [US]\n")
+        codes = {(f.code, f.path) for f in validate_spec(loads(citizen))}
+        self.assertIn(("pfic_simplified", "people[0].accounts[1]"), codes)
+        self.assertIn(("fbar_fatca_reporting", "people[0].accounts[0]"), codes)
+
 
 class TestAUSCitizenDiesAbroad(unittest.TestCase):
     def test_the_worldwide_estate_in_dollars_at_the_death_months_rate(self):
