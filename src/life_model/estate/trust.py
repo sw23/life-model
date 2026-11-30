@@ -99,8 +99,10 @@ class Trust(LifeModelAgent):
             ) from None
         self.asset_class = asset_class
         self._resolved_market: tuple[str, tuple[str, str]] | None = None
-        # Gifts into the trust this calendar year (for the annual gift-exclusion accounting).
+        # Gifts into the trust this calendar year (for the annual gift-exclusion accounting), in the trust's currency.
         self.contributions_this_year = 0.0
+        # Each of this year's gifts, ``(amount, year, month)``, to convert into a tax system's currency at its month.
+        self._gifts_this_year: list[tuple[float, int, int]] = []
         self.stat_balance_history: list[float] = []
         self.model.registries.trusts.register(grantor, self)
         if self.trust_type == TrustType.REVOCABLE:
@@ -128,8 +130,8 @@ class Trust(LifeModelAgent):
         (:func:`~life_model.account.classes.taxing_systems`) counts the year's contributions above its annual
         gift exclusion (:meth:`~life_model.tax_system.TaxSystem.gift_exclusion`) against the grantor's lifetime
         exemption in its own record (:meth:`~life_model.tax_system.TaxSystem.record_taxable_gift`; the U.S.:
-        ``grantor.estate_exemption_used``, the unified estate-tax exemption); a system without a gift tax counts
-        none of it. A revocable trust is transparent, so funding it has no gift consequence.
+        ``grantor.estate_exemption_used``, the unified estate-tax exemption), in its own currency (each gift converted
+        at its month); a system without a gift tax counts none of it. A revocable trust is transparent, so funding it has no gift consequence.
 
         Args:
             amount: Amount to move in (limited by the grantor's available bank balance).
@@ -155,23 +157,34 @@ class Trust(LifeModelAgent):
         before = self.contributions_this_year
         self.contributions_this_year += transferred
         if self.trust_type == TrustType.IRREVOCABLE:
-            self._record_taxable_gift(before, self.contributions_this_year)
+            self._record_taxable_gift(before, transferred)
         return transferred
 
-    def _record_taxable_gift(self, before: float, after: float) -> None:
-        """Have each system taxing the grantor this year count the part of the year's contributions, ``before`` and
-        ``after`` this one, that newly exceeds its gift exclusion."""
+    def _record_taxable_gift(self, before: float, gift: float) -> None:
+        """Have each system taxing the grantor this year count the part of the year's contributions that ``gift``
+        (after ``before``, both in the trust's currency) takes newly above its gift exclusion. The exclusion and the
+        recorded excess are in the system's currency: the year's gifts are converted into it, each at its month."""
         from ..account.classes import taxing_systems
 
-        grantor, year = self.grantor, self.model.year
+        grantor, model = self.grantor, self.model
+        year = model.year
+        earlier = self._gifts_this_year
         for system in taxing_systems(grantor, year):
             exclusion = system.gift_exclusion(grantor, year)
             if exclusion is None:
                 continue
-            prior_excess = max(0.0, before - exclusion)
+            currency = system.currency
+            if currency == self.currency:
+                prior, after = before, before + gift
+            else:
+                fx = model.fx
+                prior = sum(fx.convert(amount, self.currency, currency, when=(y, m)) for amount, y, m in earlier)
+                after = prior + fx.convert(gift, self.currency, currency)
+            prior_excess = max(0.0, prior - exclusion)
             new_excess = max(0.0, after - exclusion)
             if new_excess > prior_excess:
                 system.record_taxable_gift(grantor, year, new_excess - prior_excess)
+        earlier.append((gift, year, model.month))
 
     def distribute(self, amount: float, beneficiary: Person) -> float:
         """Distribute cash from the trust to a beneficiary (tax-free basis, a simplification).
@@ -282,6 +295,7 @@ class Trust(LifeModelAgent):
     def on_year_end(self):
         self.stat_balance_history.append(self.balance)
         self.contributions_this_year = 0.0
+        self._gifts_this_year = []
 
     def collect_stats(self):
         self.stat_trust_balance = self.balance

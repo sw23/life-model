@@ -1088,29 +1088,30 @@ class TaxSystem(Protocol):
 
     def housing_items(self, home: Any, person: Any, year: int) -> "HousingItems":
         """What this system allows ``person`` for ``home`` in ``year``
-        (:class:`~life_model.property_rules.HousingItems`: deductible mortgage interest, a sale's exclusion). ``home``
-        None figures the items over every home the person owns (a deduction limited per return)."""
+        (:class:`~life_model.property_rules.HousingItems`: deductible mortgage interest, a sale's exclusion), in this
+        system's currency. ``home`` None figures the items over every home the person owns (a deduction limited per
+        return)."""
         ...
 
     def dependent_income_limit(self, dependent: Any, year: int) -> float | None:
         """The gross income (``Dependent.gross_income``) at or above which ``dependent`` is not a qualifying relative of
-        a person this system taxes in ``year`` (the U.S.: the §152(d)(1)(B) exemption amount); asked by
-        ``Dependent.qualifies``. The default is None: no income test."""
+        a person this system taxes in ``year`` (the U.S.: the §152(d)(1)(B) exemption amount), in this system's
+        currency; asked by ``Dependent.qualifies``, which converts the income. The default is None: no income test."""
         ...
 
     def gift_exclusion(self, donor: Any, year: int) -> float | None:
         """The gifts to one recipient in ``year`` that use none of ``donor``'s lifetime exemption (the U.S.: the annual
-        exclusion), compared with what the donor gave; asked by ``Trust.fund`` of every system connected to the donor
-        that year (``account.classes.taxing_systems``). None, the default, is no gift tax on this donor (a system
-        whose gift tax reaches only its residents or citizens answers None for anyone else), so a gift uses none of
-        it."""
+        exclusion), in this system's currency; asked by ``Trust.fund`` of every system taxing the donor that year
+        (``account.classes.taxing_systems``), which compares it with the year's gifts converted into that currency.
+        None, the default, is no gift tax on this donor (a system whose gift tax reaches only its residents or
+        citizens answers None for a donor it taxes as a non-resident), so a gift uses none of it."""
         ...
 
     def record_taxable_gift(self, donor: Any, year: int, amount: float) -> None:
-        """Count ``amount``, the part of ``donor``'s gifts in ``year`` above :meth:`gift_exclusion`, against the
-        donor's lifetime exemption in this system's own record (the U.S.: ``estate_exemption_used`` on the donor's U.S.
-        record, which the estate tax subtracts). Asked only of a system whose exclusion is not None. The default
-        records nothing."""
+        """Count ``amount`` (in this system's currency), the part of ``donor``'s gifts in ``year`` above
+        :meth:`gift_exclusion`, against the donor's lifetime exemption in this system's own record (the U.S.:
+        ``estate_exemption_used`` on the donor's U.S. record, which the estate tax subtracts). Asked only of a system
+        whose exclusion is not None. The default records nothing."""
         ...
 
     def mortgage_grandfather_month(self, mortgage: Any) -> "tuple[int, int] | None":

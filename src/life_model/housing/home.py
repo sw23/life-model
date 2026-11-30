@@ -240,11 +240,15 @@ class Home(LifeModelAgent):
         the filing status's maximum, or 0 when the home was bought less than two years ago (the ownership test, IRC
         §121(a); the use test is assumed met, and the reduced exclusion of §121(c) is not modeled); a home owned
         before the run with no purchase year passes. A country without a tax system excludes nothing. (One gain is
-        booked for every system: gains are not figured per system.)"""
+        booked for every system: gains are not figured per system.) The exclusion, in the system's currency, is
+        returned in the home's at this month's rate."""
         system = get_country(self.person.residence.country).tax_system
         if system is None:
             return 0.0
-        return system.housing_items(self, self.person, self.model.year).sale_exclusion
+        exclusion = system.housing_items(self, self.person, self.model.year).sale_exclusion
+        if not exclusion or system.currency == self.currency:
+            return exclusion
+        return self.model.fx.convert(exclusion, system.currency, self.currency)
 
     def buy(self):
         """Withdraw the down payment and closing costs from the owner's household.

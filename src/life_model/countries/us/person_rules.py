@@ -32,7 +32,7 @@ from ...ledger import FlowKind
 from ...tax.income import IncomeType
 from ...tax_system import EXEMPT
 from .accounts import US_401K, federal_retirement_age
-from .income_rules import ledger_fica_wages, ledger_ordinary_taxable, ledger_preferential_income
+from .income_rules import US_TAX_CURRENCY, ledger_fica_wages, ledger_ordinary_taxable, ledger_preferential_income
 from .profile import us_profile
 from .tax.deductions import deductible_charity, deductible_insurance_premiums, salt_cap, senior_deduction
 from .tax.federal import FilingStatus, get_federal_standard_deduction
@@ -600,11 +600,13 @@ def qualified_residence_interest(person: "Person", home: "Home | None" = None) -
     Interest on home-equity debt not used for the home is not deductible.
 
     With ``home``, the part of it on that home's mortgage and lines (the limit is still figured over every debt).
-    This is the U.S. rule behind ``USTaxSystem.housing_items``.
+    This is the U.S. rule behind ``USTaxSystem.housing_items``. The result is in dollars: a debt in another
+    currency has its interest and balances converted at the year's average rate before the dollar limits apply.
     """
     from ...debt.bridge import DatedBridgeLine
 
-    federal = person.model.year_config.tax.federal
+    model = person.model
+    federal = model.year_config.tax.federal
     share = 0.5 if us_profile(person).filing_status == FilingStatus.MARRIED_FILING_SEPARATELY else 1.0
     debts = [home.mortgage for home in person.homes if getattr(home, "mortgage", None) is not None]
     debts += [line for line in person.home_equity_lines if not isinstance(line, DatedBridgeLine)]
@@ -617,6 +619,10 @@ def qualified_residence_interest(person: "Person", home: "Home | None" = None) -
         average = debt.average_balance_this_year
         acq, old = debt.acquisition_split("US")
         part = debt_interest * (acq / average if average > 0 else 1.0)
+        currency = getattr(debt, "currency", US_TAX_CURRENCY)
+        if currency != US_TAX_CURRENCY:
+            rate = model.fx.annual_average(currency, US_TAX_CURRENCY, model.year)
+            part, acq, old = part * rate, acq * rate, old * rate
         interest += part
         if home is not None and getattr(debt, "home", None) is home:
             own += part

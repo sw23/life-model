@@ -85,14 +85,32 @@ class Dependent(LifeModelAgent):
         return self.gross_income_annual * self.model.economy.cumulative_inflation(year)
 
     def qualifies(self, year: int, country: str | None = None) -> bool:
-        """Whether the dependent is a qualifying relative in ``year`` for the tax system of ``country`` (default: the
-        supporter's residence country): gross income below the system's limit
-        (:meth:`~life_model.tax_system.TaxSystem.dependent_income_limit`; the U.S.: the §152(d)(1)(B) exemption
-        amount). A system without a limit, or a country without a tax system, has no income test."""
-        code = self.person.residence.country if country is None else country
-        system = get_country(code).tax_system
-        limit = None if system is None else system.dependent_income_limit(self, year)
-        return limit is None or self.gross_income(year) < limit
+        """Whether the dependent is a qualifying relative in ``year`` for the tax system of ``country``: gross income
+        below the system's limit (:meth:`~life_model.tax_system.TaxSystem.dependent_income_limit`; the U.S.: the
+        §152(d)(1)(B) exemption amount). A system without a limit, or a country without a tax system, has no income
+        test. ``country`` None asks every system taxing the supporter that year
+        (:func:`~life_model.account.classes.taxing_systems`): the dependent qualifies when each finds the income under
+        its limit. The income, in the supporter's currency, is compared in the system's at the year's average rate."""
+        if country is None:
+            from ..account.classes import taxing_systems
+
+            systems = taxing_systems(self.person, year)
+        else:
+            system = get_country(country).tax_system
+            systems = [] if system is None else [system]
+        for system in systems:
+            limit = system.dependent_income_limit(self, year)
+            if limit is not None and self._income_in(system.currency, year) >= limit:
+                return False
+        return True
+
+    def _income_in(self, currency: str, year: int) -> float:
+        """:meth:`gross_income` in ``currency``, at ``year``'s average rate from the supporter's currency."""
+        income = self.gross_income(year)
+        own = self.person.currency
+        if currency == own:
+            return income
+        return income * self.model.fx.annual_average(own, currency, year)
 
     def pre_step(self):
         """Charge this month's support to the supporter's spending."""

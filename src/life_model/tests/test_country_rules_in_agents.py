@@ -8,9 +8,11 @@
 grandfathered by (``TaxSystem.mortgage_grandfather_month``) and the loan-to-value percents that end mortgage insurance
 (``PropertyRules.mortgage_insurance_ltv``).
 
-Each is asked of the relevant country: the supporter's, the grantor's and the borrower's residence country, the home's
-country. The U.S. answers are its tables' (the same arithmetic as the agents had); ZZ and ZY answer their own fixed
-values; the defaults are no rule.
+A question a system's own return asks (a dependent, a mortgage's grandfathered balance) is that system's; a question
+neutral code asks for every system (a gift) goes to each system taxing the person; mortgage insurance follows the
+home's country. Each answer is in the answering system's currency, and the agent converts. The U.S. answers are its
+tables' (the same arithmetic as the agents had); ZZ and ZY answer their own fixed values; the defaults are no rule.
+A country the model does not involve is asked nothing.
 """
 
 import unittest
@@ -119,8 +121,12 @@ class TestTheUSRules(unittest.TestCase):
 
 
 class TestAUSCitizenAbroad(unittest.TestCase):
-    """A U.S. citizen living in ZZ gets the U.S. treatment a U.S. resident gets: a gift above the U.S. exclusion uses
-    the U.S. exemption, and a mortgage originated before 2017-12-16 keeps the $1,000,000 limit on the U.S. return."""
+    """A U.S. citizen living in ZZ gets the U.S. treatment a U.S. resident gets, in dollars: a gift above the U.S.
+    exclusion once converted uses the U.S. exemption, a dependent's income is measured against the U.S. limit in
+    dollars, and a mortgage originated before 2017-12-16 keeps the $1,000,000 limit on the U.S. return. ZZD converts
+    at 4 ZZD a dollar."""
+
+    ZZD_PER_USD = 4.0
 
     def setUp(self):
         register_stub_countries(self)
@@ -128,41 +134,78 @@ class TestAUSCitizenAbroad(unittest.TestCase):
         self.resident = _person(self.model, "Res")
         self.abroad = _person(self.model, "Abe", country="ZZ", citizenships=["US", "ZZ"])
 
-    def test_a_gift_uses_the_us_exemption_wherever_the_citizen_lives(self):
+    def test_a_gift_counts_against_the_us_exemption_in_dollars(self):
         exclusion = self.model.tax_params_for_year(2026).gift_exclusion
         for person, currency in ((self.resident, "USD"), (self.abroad, "ZZD")):
             BankAccount(person, company="Bank", balance=exclusion + 50_000, interest_pct=0, currency=currency)
             Trust(person, TrustType.IRREVOCABLE, []).fund(exclusion + 1_000)
-            self.assertAlmostEqual(us_record(person).estate_exemption_used, 1_000)
-            self.assertAlmostEqual(person.estate_exemption_used, 1_000)
-        # ZZ taxes only the citizen living there, on its own exclusion and record.
+        self.assertAlmostEqual(us_record(self.resident).estate_exemption_used, 1_000)
+        self.assertAlmostEqual(self.resident.estate_exemption_used, 1_000)
+        # The citizen's gift is ZZD: a quarter of it in dollars, under the U.S. exclusion.
+        self.assertEqual(us_record(self.abroad).estate_exemption_used, 0.0)
+        # ZZ taxes only the citizen living there, on its own exclusion and record, in ZZD.
         self.assertAlmostEqual(self.abroad.profile("ZZ").gift_exemption_used, exclusion + 1_000 - ZZ_GIFT_EXCLUSION)
         self.assertNotIn("ZZ", self.resident.profiles)
 
-    def _mortgage(self, person, origination, currency):
+    def test_a_gift_above_the_us_exclusion_once_converted_uses_the_exemption(self):
+        exclusion = self.model.tax_params_for_year(2026).gift_exclusion
+        given = (exclusion + 1_000) * self.ZZD_PER_USD
+        BankAccount(self.abroad, company="Bank", balance=given + 50_000, interest_pct=0, currency="ZZD")
+        trust = Trust(self.abroad, TrustType.IRREVOCABLE, [])
+        trust.fund(given - 8_000)  # $2,000 under the exclusion
+        self.assertEqual(us_record(self.abroad).estate_exemption_used, 0.0)
+        trust.fund(8_000)
+        self.assertAlmostEqual(us_record(self.abroad).estate_exemption_used, 1_000)
+        self.assertAlmostEqual(self.abroad.profile("ZZ").gift_exemption_used, given - ZZ_GIFT_EXCLUSION)
+
+    def test_a_dependent_s_income_is_measured_in_dollars(self):
+        limit = self.model.tax_params_for_year(2026).qualifying_relative_income_limit
+        # The U.S. limit's number in ZZD is a quarter of it in dollars: under the U.S. limit, over ZZ's.
+        under = Dependent(self.abroad, "Pat", gross_income_annual=limit)
+        self.assertTrue(under.qualifies(2026, "US"))
+        self.assertFalse(under.qualifies(2026, "ZZ"))
+        self.assertFalse(under.qualifies(2026))  # every system taxing the supporter: ZZ's test fails
+        over = Dependent(self.abroad, "Lou", gross_income_annual=limit * self.ZZD_PER_USD)
+        self.assertFalse(over.qualifies(2026, "US"))
+
+    def _mortgage(self, person, origination, currency, amount=900_000):
         BankAccount(person, company="Bank", balance=200_000, interest_pct=0, currency=currency)
         year = int(origination[:4])
         mortgage = Mortgage(
-            original_amount=900_000, term_years=30, rate_pct=5.0, origination=origination, start_year=year
+            original_amount=amount, term_years=30, rate_pct=5.0, origination=origination, start_year=year
         )
-        Home(person, "House", 1_200_000, 0.0, 100_000, mortgage, _expenses(self.model))
+        Home(person, "House", amount * 4 / 3, 0.0, 100_000, mortgage, _expenses(self.model))
         return mortgage
 
     def test_an_old_mortgage_keeps_the_us_limit_wherever_the_citizen_lives(self):
-        for person, currency in ((self.resident, "USD"), (self.abroad, "ZZD")):
+        for person, currency, rate in ((self.resident, "USD", 1.0), (self.abroad, "ZZD", 1 / self.ZZD_PER_USD)):
             mortgage = self._mortgage(person, "2017-12", currency)
             self.assertEqual(mortgage.grandfathered_cap, mortgage.principal)
             self.assertEqual(mortgage.grandfathered_caps["US"], mortgage.principal)
-            # Grandfathered under $1,000,000: the U.S. return deducts all of the interest.
-            self.assertAlmostEqual(qualified_residence_interest(person), mortgage.interest_paid_this_year, places=6)
+            # Grandfathered under $1,000,000: the U.S. return deducts all of the interest, in dollars.
+            self.assertAlmostEqual(
+                qualified_residence_interest(person), mortgage.interest_paid_this_year * rate, places=6
+            )
 
-    def test_a_later_mortgage_is_held_to_the_current_us_limit(self):
+    def test_a_later_mortgage_is_held_to_the_current_us_limit_in_dollars(self):
+        rate = 1 / self.ZZD_PER_USD
+        # 900,000 ZZD is $225,000, under the $750,000 limit: all of the interest, in dollars.
         mortgage = self._mortgage(self.abroad, "2018-01", "ZZD")
         self.assertEqual(mortgage.grandfathered_cap, 0.0)
+        self.assertAlmostEqual(
+            qualified_residence_interest(self.abroad), mortgage.interest_paid_this_year * rate, places=6
+        )
+
+    def test_a_large_later_mortgage_is_limited_in_dollars(self):
+        rate = 1 / self.ZZD_PER_USD
+        # 4,000,000 ZZD is $1,000,000, over the $750,000 limit.
+        mortgage = self._mortgage(self.abroad, "2018-01", "ZZD", amount=4_000_000)
         limit = self.model.config.tax.federal.mortgage_interest_debt_limit
         acquisition, _ = mortgage.acquisition_split("US")
         self.assertAlmostEqual(
-            qualified_residence_interest(self.abroad), mortgage.interest_paid_this_year * limit / acquisition, places=6
+            qualified_residence_interest(self.abroad),
+            mortgage.interest_paid_this_year * rate * limit / (acquisition * rate),
+            places=6,
         )
 
 
