@@ -107,7 +107,7 @@ class _Extractor:
     def __init__(self, model):
         self.model = model
         #: The model's config: its scenario name.
-        self.config = model.config
+        self.config = model.financial_config
         #: The neutral sections, read without loading a country's tree.
         self.base = model.base_config
         household = getattr(model, "household", None)

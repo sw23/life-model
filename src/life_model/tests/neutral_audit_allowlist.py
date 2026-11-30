@@ -36,8 +36,6 @@ ALLOWLIST = (
     ("reconciliation.py", "<module>", "import", "life_model.countries.us.reconcile.reconciliation", 1, "an alias module: the legacy import path"),
     ("services/payment_service.py", "<module>", "import", "life_model.countries.us.services.payment_service", 1, "an alias module: the legacy import path"),
     ("services/tax_calculation_service.py", "<module>", "import", "life_model.countries.us.services.tax_calculation_service", 1, "an alias module: the legacy import path"),
-    ("spec/builder.py", "populate_model", "config", "model.config", 1, "passes the model's config to the validator"),
-    ("spec/extract.py", "_Extractor", "config", "model.config", 1, "reads the scenario name off the model's config"),
     ("tax/amt.py", "<module>", "import", "life_model.countries.us.tax.amt", 1, "an alias module: the legacy import path"),
     ("tax/credits.py", "<module>", "import", "life_model.countries.us.tax.credits", 1, "an alias module: the legacy import path"),
     ("tax/deductions.py", "<module>", "import", "life_model.countries.us.tax.deductions", 1, "an alias module: the legacy import path"),

@@ -1448,7 +1448,7 @@ def populate_model(model: LifeModel, spec: s.HouseholdSpec, *, check: bool = Tru
     Returns:
         The agent handles; also stored as ``model.household``.
     """
-    _check(spec, model.config, check)
+    _check(spec, model.financial_config, check)
     return _populate(model, spec)
 
 
