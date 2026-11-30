@@ -8,11 +8,15 @@
 The U.S. fragment uses the *legacy placement*: its fields sit at the top level (``people[].state``,
 ``social_security``, ``filing_status``, ...), and every account kind and event of the schema is registered
 here in schema order, which sets the order of the assembled unions, the JSON Schema and
-``docs/household-spec.md``. Its residence entry is ``{from, country: US, state}``; it has no person block.
+``docs/household-spec.md``. Its residence entry is ``{from, country: US, state}``. Its person block,
+``people[].us`` (:func:`person_block`), holds the U.S. elections of a person whose life crosses the border; the
+builder delivers it to the person's U.S. profile, where :func:`~life_model.countries.us.cross_border.us_setting`
+reads it.
 
 The schema imports this lazily (``Country.spec_fragment``), after its models are defined.
 """
 
+from functools import cache
 from typing import Any
 
 #: The U.S. fields placed outside a country block, by spec path (documentation and the docs section).
@@ -30,6 +34,31 @@ LEGACY_FIELDS = (
 )
 
 
+@cache
+def person_block() -> Any:
+    """The ``people[].us`` block model (built once, after the schema's models)."""
+    from ...spec import schema as s
+
+    class USPerson(s.SpecModel):
+        """U.S. elections of a person whose life crosses the U.S. border (people[].us)."""
+
+        us_joint_election: bool = s.spec_field(
+            False,
+            description="The election to treat a non-resident alien spouse as a U.S. resident for the whole year "
+            "(IRC §6013(g), or §6013(h) in the year of arrival), so the couple files a joint return on their "
+            "worldwide income. Made by either spouse. Without it a U.S. person married to a non-resident alien "
+            "files separately.",
+        )
+        section_3121l_affiliates: list[str] = s.spec_field(
+            default_factory=list,
+            description="Countries (ISO 3166-1 alpha-2) of the foreign employers, affiliates of an American "
+            "employer, whose §3121(l) agreement brings this U.S. person's wages under FICA. Unset: FICA applies "
+            "only to U.S. jobs.",
+        )
+
+    return USPerson
+
+
 def fragment() -> Any:
     """The U.S. :class:`~life_model.spec.fragments.SpecFragment`."""
     from ...spec import schema as s
@@ -38,6 +67,8 @@ def fragment() -> Any:
     return SpecFragment(
         country="US",
         residence=s.USResidence,
+        person_block=person_block(),
+        block_field="us",
         accounts=(
             s.BankAccount,
             s.CashReserveAccount,

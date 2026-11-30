@@ -314,10 +314,15 @@ class TaxCoordinator:
         year = self.year
         settlements = []
         foreign = _Passed()
-        for system, units in self._systems_and_units():
+        plan = self._systems_and_units()
+        for index, (system, units) in enumerate(plan):
             settled = []
             for unit, inputs in self._system_inputs(system, units, (), foreign):
                 settlement = system.settle(unit, year, inputs, paid_as_you_go=paid_as_you_go)
+                if settlement.result is None and index < len(plan) - 1:
+                    # A system that keeps its own records (the U.S.) returns no result; a later system still
+                    # needs what it passes on, so it is figured from the ledger the settlement used.
+                    _collect_foreign_tax(foreign, system.country, system.compute(unit, year, inputs), unit)
                 if settlement.system is None:
                     settlement.system = system.country
                 if settlement.result is not None:

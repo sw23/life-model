@@ -88,19 +88,38 @@ def us_filing_units(people: "list[Person]", year: int, household=None) -> "list[
       back to single.
 
     A spouse who died this year while the survivor files jointly is on the survivor's return.
+
+    In a model with more than one country, each person's U.S. view of their income is installed
+    (:func:`~life_model.countries.us.cross_border.install_views`), a couple with a non-resident alien spouse files
+    separately unless the joint-filing election is made, and a return whose members' year crosses the border carries
+    its :class:`~life_model.countries.us.cross_border.USReturnAbroad`.
     """
     people = list(people)
+    multi_country = bool(people) and people[0].model.multi_country
+    if multi_country:
+        from .cross_border import install_views
+
+        install_views(people)
     if household is None:
-        return [USFilingUnit(people, people[0].filing_status).filing_unit(year)]
+        return [_with_abroad(USFilingUnit(people, people[0].filing_status), year, multi_country).filing_unit(year)]
     units: list[FilingUnit] = []
     seen = set()
     for member in people:
         if member.unique_id in seen:
             continue
         spouse = member.spouse
-        if member.filing_status == FilingStatus.MARRIED_FILING_JOINTLY and spouse is not None and spouse in people:
+        joint = member.filing_status == FilingStatus.MARRIED_FILING_JOINTLY and spouse is not None and spouse in people
+        if joint and multi_country:
+            from .cross_border import joint_filing_allowed
+
+            joint = joint_filing_allowed(member, spouse, year)
+        if joint:
             members = [member, spouse]
             status = member.filing_status
+        elif member.filing_status == FilingStatus.MARRIED_FILING_JOINTLY and spouse is not None and spouse in people:
+            # A married couple who may not file jointly (a non-resident alien spouse) files separately.
+            members = [member]
+            status = FilingStatus.MARRIED_FILING_SEPARATELY
         else:
             members = [member]
             status = member.filing_status
@@ -115,8 +134,18 @@ def us_filing_units(people: "list[Person]", year: int, household=None) -> "list[
             ):
                 members.append(decedent)
         seen.update(m.unique_id for m in members)
-        units.append(USFilingUnit(members, status).filing_unit(year))
+        units.append(_with_abroad(USFilingUnit(members, status), year, multi_country).filing_unit(year))
     return units
+
+
+def _with_abroad(unit: "USFilingUnit", year: int, multi_country: bool) -> "USFilingUnit":
+    """``unit`` with its :class:`~life_model.countries.us.cross_border.USReturnAbroad` when a member's year crosses
+    the border."""
+    if multi_country:
+        from .cross_border import USReturnAbroad
+
+        unit.abroad = USReturnAbroad.for_unit(unit)
+    return unit
 
 
 class USFilingUnit:
@@ -139,6 +168,9 @@ class USFilingUnit:
         self.record: FilingUnit | None = None
         #: The number of times :meth:`get_income_taxes_due` has run on this return (the compute-count guard).
         self.computations = 0
+        #: The return's cross-border figures (:class:`~life_model.countries.us.cross_border.USReturnAbroad`) when a
+        #: member's year crosses the border; None otherwise.
+        self.abroad = None
 
     def filing_unit(self, year: int) -> FilingUnit:
         """This return's :class:`~life_model.tax_system.FilingUnit` record for ``year`` (made once)."""
@@ -239,6 +271,9 @@ class USFilingUnit:
         standard_deduction = get_federal_standard_deduction(self.filing_status, self.config)
         if self.filing_status == FilingStatus.MARRIED_FILING_SEPARATELY:
             standard_deduction = self.members[0].standard_deduction
+        if self.abroad is not None and self.abroad.dual_status:
+            # A non-resident alien in any month of the year takes no standard deduction (Pub. 519).
+            standard_deduction = 0.0
         if standard_deduction > 0:
             standard_deduction += additional_standard_deduction(self.members, self.filing_status, self.config)
         allocation = self._prospective_withdrawal_allocation(additional_income) if additional_income > 0 else None
@@ -521,6 +556,8 @@ class USFilingUnit:
             taxes.federal += prospective
             if prospective > 0:
                 taxes.penalties_detail["early_withdrawal (prospective)"] = prospective
+        if self.abroad is not None:
+            self.abroad.finish(taxes)
         return taxes
 
     def taxes_with_sale(self, entries) -> float:

@@ -132,6 +132,11 @@ class TaxesDue:
         self.excess_advance_ptc = 0.0
         #: Form 8962's figures (a dict), when the return has marketplace coverage.
         self.ptc_detail: dict[str, float] | None = None
+        # --- A return whose year crosses the border ---
+        #: A non-resident alien's tax on the non-resident months' FDAP income (in ``federal``), and by income
+        #: category.
+        self.nonresident_tax = 0.0
+        self.nonresident_by_category: dict[str, float] = {}
 
     @property
     def penalties(self) -> float:

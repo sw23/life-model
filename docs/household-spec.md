@@ -48,6 +48,7 @@ A country's *registered account kinds* (an RRSP, a TFSA) have no model of their 
 Region field: `state`. Currency: USD.
 
 - Residence entry: [USResidence](#usresidence).
+- Person block: `people[].us` ([USPerson](#usperson)).
 - Legacy placement: `meta.default_state`, `people[].state`, `people[].residency`, `people[].widowed_year`, `people[].estimated_payments`, `people[].social_security`, `people[].healthcare`, `people[].self_employment`, `people[].roth_conversion`, `relationships.marriages[].filing_status`.
 - Account kinds: `bank`, `cash_reserve`, `fixed_income`, `brokerage`, `401k`, `traditional_ira`, `roth_ira`, `hsa`, `529`, `inherited_pretax`, `pension`, `annuity`, `daf`, `trust`.
 - Events: `marry`, `divorce`, `retire`, `change_job`, `move`, `buy_home`, `sell_home`, `one_time_expense`, `recurring_expense`, `change_spending`, `add_account`, `reserve_cash`, `contribute`, `stop_contribution`, `change_contribution`, `convert_to_roth`, `claim_social_security`, `claim_public_pension`, `die`, `refinance`, `renew_mortgage`, `pay_mortgage_at_maturity`, `prepay_mortgage`, `heloc_draw`, `draw_bridge`, `repay_bridge`, `disability`.
@@ -224,6 +225,7 @@ Builds: `Person`.
 | `savings_policy` | [SavingsPolicy](#savingspolicy) (optional) |  | — | `SavingsPolicy` | Surplus sweep above a cash floor (person.savings_policy). |
 | `roth_conversion` | [RothConversion](#rothconversion) (optional) |  | — | `RothConversionPolicy` | A standing yearly Roth conversion (person.roth_conversion_policy). |
 | `province` | string (optional) |  | — |  | Region of residence in the first month with country CA: the province code (see Countries). |
+| `us` | [USPerson](#usperson) (optional) |  | — |  | United States (US) fields of this person. |
 | `canada` | [CanadaPerson](#canadaperson) (optional) |  | — |  | Canada (CA) fields of this person. |
 
 ## USResidence
@@ -1231,6 +1233,15 @@ Builds: `RothConversionPolicy`.
 | `source` | string (optional) |  | — |  | Source account id (a traditional IRA, or a 401k in plan); default every traditional IRA. |
 | `target` | string (optional) |  | — |  | Roth IRA id (default the first, opened if needed). |
 | `until_age` | integer (optional) |  | — |  | Stop converting once the person reaches this age. |
+
+## USPerson
+
+U.S. elections of a person whose life crosses the U.S. border (people[].us).
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `us_joint_election` | boolean |  | `False` |  | The election to treat a non-resident alien spouse as a U.S. resident for the whole year (IRC §6013(g), or §6013(h) in the year of arrival), so the couple files a joint return on their worldwide income. Made by either spouse. Without it a U.S. person married to a non-resident alien files separately. |
+| `section_3121l_affiliates` | list[string] |  | [] |  | Countries (ISO 3166-1 alpha-2) of the foreign employers, affiliates of an American employer, whose §3121(l) agreement brings this U.S. person's wages under FICA. Unset: FICA applies only to U.S. jobs. |
 
 ## CanadaPerson
 

@@ -150,6 +150,10 @@ class IncomeLedger:
         # Dependent care benefits (a dependent-care FSA, W-2 box 10) left out of wages this year; the
         # tax unit adds back any part over the Form 2441 exclusion at settlement.
         self.dependent_care_benefits = 0.0
+        #: What the U.S. return sees of the entries, when a person's year crosses a border
+        #: (:class:`~life_model.countries.us.cross_border.USIncomeView`): called on the entries (in dollars) by
+        #: :meth:`usd_entries`, with a ``keeps(entry)`` test. None: every entry, unchanged.
+        self.view = None
         #: Bumped by every change to the ledger's contents (an entry, a penalty, an AMT adjustment, a clear; not
         #: the taxable share of Social Security a tax computation records), so a cached tax answer can tell
         #: the ledger moved (``TaxCoordinator.marginal_cost``). Code that edits ``entries`` directly calls
@@ -233,11 +237,14 @@ class IncomeLedger:
 
     def usd_entries(self) -> "list[IncomeEntry]":
         """The entries with their amounts in the U.S. return's currency (:func:`entry_in_usd`): the entries
-        themselves until one in another currency arrives, so a one-currency ledger pays nothing for it."""
+        themselves until one in another currency arrives, so a one-currency ledger pays nothing for it. With a
+        :attr:`view`, the entries it lets the U.S. return see."""
         if not self._foreign:
-            return self.entries
-        fx = self.fx
-        return [entry_in_usd(entry, fx) for entry in self.entries]
+            entries = self.entries
+        else:
+            fx = self.fx
+            entries = [entry_in_usd(entry, fx) for entry in self.entries]
+        return entries if self.view is None else self.view(entries)
 
     def add_social_security(
         self, gross: float, *, origin=None, currency: str | None = None, source_country: str | None = None
@@ -264,7 +271,11 @@ class IncomeLedger:
         """Set the taxable portion of this year's benefits, spread over the benefit entries in
         proportion to their gross (entries without a gross, e.g. ones added directly with an
         amount, are left alone)."""
-        benefit_entries = [e for e in self.entries if e.income_type == IncomeType.SS_BENEFIT and e.gross > 0]
+        benefit_entries = [
+            e
+            for e in self.entries
+            if e.income_type == IncomeType.SS_BENEFIT and e.gross > 0 and (self.view is None or self.view.keeps(e))
+        ]
         gross = sum(e.gross for e in benefit_entries)
         for entry in benefit_entries:
             entry.amount = taxable * entry.gross / gross if gross > 0 else 0.0

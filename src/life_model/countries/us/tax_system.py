@@ -80,9 +80,6 @@ class USReturn:
 #: The hypothetical income types of a previewed sale (``USFilingUnit.taxes_with_sale``).
 _SALE_TYPES = (IncomeType.LONG_TERM_CAPITAL_GAIN, IncomeType.SHORT_TERM_CAPITAL_GAIN)
 
-#: The citizenship kinds the U.S. taxes on worldwide income wherever the person lives.
-_US_PERSON_KINDS = ("citizen", "permanent_resident")
-
 
 class USTaxSystem(TaxSystemDefaults):
     """The United States federal and state income tax, with payroll tax settled on the return (and withheld from
@@ -104,25 +101,19 @@ class USTaxSystem(TaxSystemDefaults):
     # ----------------------------------------------------------------------------------------------
 
     def connections(self, person: Any, year: int) -> list[Segment]:
-        """The months of ``year`` the U.S. taxes ``person``.
+        """The months of ``year`` the U.S. taxes ``person`` (:func:`~life_model.countries.us.cross_border.us_kinds`).
 
-        A U.S. citizen or permanent resident (in that month) is ``RESIDENT``: taxed on worldwide income,
-        in the months they live abroad too (the U.S. does not tag those months ``CITIZEN_ABROAD``). Anyone else
-        is ``RESIDENT`` in the months they live in the U.S. and ``NONRESIDENT`` (taxed on U.S.-source income
-        only) otherwise. A person without a residence timeline is a full-year resident.
+        A U.S. citizen or permanent resident (in that month) is ``RESIDENT`` in the months they live in the U.S. and
+        ``CITIZEN_ABROAD`` in the others: taxed on worldwide income, after the residence country. Anyone else is
+        ``RESIDENT`` in the months they live in the U.S. and ``NONRESIDENT`` (taxed on U.S.-source income only)
+        otherwise, unless the joint-filing election makes them a U.S. person for the year. A person without a
+        residence timeline is a full-year resident.
         """
         if not hasattr(person, "residence_at"):
             return [Segment(RESIDENT)]
-        citizenships = [c for c in getattr(person, "citizenships", ()) if c.country == self.country]
-        kinds = []
-        for month in range(1, 13):
-            if (
-                any(c.kind in _US_PERSON_KINDS and c.held_at(year, month) for c in citizenships)
-                or person.residence_at(year, month).country == self.country
-            ):
-                kinds.append(RESIDENT)
-            else:
-                kinds.append(NONRESIDENT)
+        from .cross_border import us_kinds
+
+        kinds = us_kinds(person, year)
         segments = []
         start = 1
         for month in range(2, 14):
@@ -242,6 +233,9 @@ class USTaxSystem(TaxSystemDefaults):
             foreign_tax_credit=0.0,
             other_taxes=taxes.niit + taxes.penalties,
             total=total,
+            foreign_tax_paid_out={
+                (category, self.country): amount for category, amount in taxes.nonresident_by_category.items() if amount
+            },
             withheld=withheld,
             instalments_paid=instalments,
             balance_due=total + taxes.estimated_tax_penalty - withheld - instalments,
@@ -342,8 +336,27 @@ class USTaxSystem(TaxSystemDefaults):
         return payroll.income_tax_withheld(job, pay)
 
     def record_withholding(self, job: Any, items: "tuple[PayrollItem, ...]") -> None:
-        """Add the withheld ``items`` to the owner's payments for the year (``TaxPayments``)."""
+        """Add the withheld ``items`` to the owner's payments for the year (``TaxPayments``): a job's FICA and income
+        tax, or the non-resident alien tax a U.S. pension withheld (credited as federal withholding)."""
+        if items and all(item.name == "nonresident_tax" for item in items):
+            from ...tax.payments import payments_for
+
+            person = getattr(job, "owner", None) or job.person
+            amount = sum(item.employee for item in items)
+            if job.currency not in (None, self.currency):
+                amount = person.model.fx.convert(amount, job.currency, self.currency)
+            payments_for(person, person.model.year).add_withholding(job.company, federal=amount)
+            return
         payroll.record(job, items)
+
+    def payment_withholding(self, payer: Any, person: Any, amount: float, category: str) -> "list[PayrollItem]":
+        """The tax on a non-resident alien withheld when a U.S. pension pays them: 30% of the payment, or the treaty's
+        cap (:data:`~life_model.countries.us.cross_border.US_NONRESIDENT`)."""
+        from ...account.pension import Pension
+        from .cross_border import US_NONRESIDENT
+
+        kind = "pension" if isinstance(payer, Pension) else "public_pension"
+        return US_NONRESIDENT.withhold(self, kind, person, amount, category)
 
     def covered_earnings(
         self, job: Any, wages: float, items: "tuple[PayrollItem, ...]" = (), *, kind: str = "wages"

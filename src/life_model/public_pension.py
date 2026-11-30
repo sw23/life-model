@@ -390,12 +390,19 @@ class Totalization:
 
     ``programs`` lists the linked program pairs (each pair order-free). A program short of its own minimum then
     counts the linked program's periods for eligibility; the benefit is prorated by the program's own rule.
+
+    ``coverage`` is the agreement's rule for which country's payroll contributions cover a worker whose job is in one
+    country while they live in the other: ``"residence"`` (the country they live and work in) or ``"employer"`` (the
+    job's country, a detached worker); None leaves each country's own law (the payroll systems read it).
     """
 
     programs: frozenset[frozenset[str]] = frozenset()
+    coverage: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "programs", frozenset(frozenset(pair) for pair in self.programs))
+        if self.coverage not in (None, "residence", "employer"):
+            raise ValueError(f"Totalization.coverage must be 'residence', 'employer' or None, got {self.coverage!r}")
 
     def links(self, program_a: str, program_b: str) -> bool:
         """Whether the agreement links the two programs."""

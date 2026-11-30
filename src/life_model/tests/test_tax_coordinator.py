@@ -65,13 +65,14 @@ class TestPaymentUnitIsTaxUnit(unittest.TestCase):
         register_stubland(self)
         model = LifeModel(start_year=2030, end_year=2031)
         full_year = [Segment(RESIDENT, 1, 12)]
+        abroad = [Segment(CITIZEN_ABROAD, 1, 12)]
         cases = {
             "citizen in the U.S.": (_person(model), full_year),
-            # The U.S. does not tag a citizen's months abroad CITIZEN_ABROAD: the return taxes them as a resident.
-            "citizen abroad": (_person(model, jurisdiction=ZZ_N, citizenships=["US"]), full_year),
+            # A U.S. person's months abroad are CITIZEN_ABROAD: taxed on worldwide income, after the residence country.
+            "citizen abroad": (_person(model, jurisdiction=ZZ_N, citizenships=["US"]), abroad),
             "permanent resident abroad": (
                 _person(model, jurisdiction=ZZ_N, citizenships=["ZZ", Citizenship("US", kind="permanent_resident")]),
-                full_year,
+                abroad,
             ),
             "non-citizen who leaves in July": (
                 _person(model, state="CA", citizenships=["ZZ"], residency=[("2030-07", ZZ_N)]),
@@ -79,7 +80,7 @@ class TestPaymentUnitIsTaxUnit(unittest.TestCase):
             ),
             "naturalized in June while abroad": (
                 _person(model, jurisdiction=ZZ_N, citizenships=["ZZ", Citizenship("US", start="2030-06")]),
-                [Segment(NONRESIDENT, 1, 5), Segment(RESIDENT, 6, 12)],
+                [Segment(NONRESIDENT, 1, 5), Segment(CITIZEN_ABROAD, 6, 12)],
             ),
             "non-citizen abroad": (_person(model, jurisdiction=ZZ_N), [Segment(NONRESIDENT, 1, 12)]),
         }
