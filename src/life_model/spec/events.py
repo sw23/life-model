@@ -574,6 +574,7 @@ def _buy_home(builder: "_Builder", person, home: s.Home, cash_funding: s.HomeCas
             }
         )
     agent = builder.build_home(person, home, purchase=True, cash_only=cash_only)
+    builder.deliver_item_blocks(home, agent)
     if home.id is not None:
         builder.built.items[home.id] = agent
         agent.spec_id = home.id

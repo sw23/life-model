@@ -23,7 +23,7 @@ import warnings
 from dataclasses import replace
 from typing import Literal
 
-from ..countries import register_country, unregister_country
+from ..countries import item_block, register_country, unregister_country
 from ..insurance.public_pension import PublicPensionClaim
 from ..ledger import FlowKind
 from ..public_pension import PublicPensionDefaults
@@ -185,6 +185,38 @@ def build(spec):
 def errors(spec) -> list[str]:
     """The error codes of ``spec`` validated against the config :func:`build` uses."""
     return [f.code for f in validate_spec(spec, config=stub_fx_config()) if f.level == "error"]
+
+
+class ZedlandJob(s.SpecModel):
+    """A test block on a job: ``jobs[].zedland``."""
+
+    union_member: bool = False
+
+
+class TestCountryBlocksOnItems(unittest.TestCase):
+    def setUp(self):
+        register_fragments(self, zz={"item_blocks": {"Job": ZedlandJob, "Home": ZedlandJob}})
+
+    def test_a_block_on_a_job_reaches_the_job_and_round_trips(self):
+        job = {"id": "work", "company": "ZZ Works", "salary_annual": 40000, "zedland": {"union_member": True}}
+        spec = spec_with({"jobs": [job], "retirement_age": 70})
+        self.assertEqual(errors(spec), [])
+        model = build(spec)
+        work = next(a for a in model.agents if getattr(a, "spec_id", None) == "work")
+        self.assertEqual(item_block(work, "ZZ"), ZedlandJob(union_member=True))
+        self.assertIsNone(item_block(work, "ZY"))
+        (extracted,), _ids = _Extractor(model).jobs(model.household.people["rae"])
+        self.assertEqual(extracted.zedland, ZedlandJob(union_member=True))
+
+    def test_an_item_without_a_block_writes_nothing(self):
+        spec = spec_with(
+            {"jobs": [{"id": "work", "company": "ZZ Works", "salary_annual": 40000}], "retirement_age": 70}
+        )
+        self.assertNotIn("zedland", spec.model_dump(mode="json")["people"][0]["jobs"][0])
+
+    def test_item_blocks_need_the_block_field(self):
+        with self.assertRaisesRegex(ValueError, "item_blocks need block_field"):
+            fragments.SpecFragment(country="ZY", item_blocks={"Job": ZedlandJob})
 
 
 class TestCountryBlocks(unittest.TestCase):

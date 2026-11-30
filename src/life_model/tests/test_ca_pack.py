@@ -191,6 +191,9 @@ class TestCountryDataIncomplete(unittest.TestCase):
     def test_what_each_input_needs(self):
         cases = {
             "payroll": {"jobs": [{"id": "job", "company": "Co", "salary_annual": 80000}]},
+            "rrsp ": {
+                "jobs": [{"id": "job", "company": "Co", "salary_annual": 80000, "canada": {"pension_adjustment": 5000}}]
+            },
             "payroll ": {
                 "accounts": [
                     {"kind": "pension", "company": "Co", "vesting_years": 0, "benefit_annual": 12000, "start_age": 65}
@@ -211,6 +214,37 @@ class TestCountryDataIncomplete(unittest.TestCase):
         for feature, overrides in cases.items():
             with self.subTest(feature=feature):
                 self.assertIn(feature.strip(), incomplete(validate_spec(ca_spec(**overrides))))
+
+    def test_canadian_fields_of_a_non_residents_job_need_cross_border(self):
+        data = minimal()
+        data["people"][0]["jobs"] = [
+            {"id": "job", "company": "Co", "salary_annual": 80000, "canada": {"pension_adjustment": 5000}}
+        ]
+        self.assertEqual(set(incomplete(validate_spec(data))), {"cross_border"})
+
+    def test_a_home_block_reaches_the_home(self):
+        """``housing[].canada`` is delivered to the built home, where the housing feature reads it."""
+        from ..countries import item_block
+
+        fill(self, *MINIMAL_FEATURES, "housing")
+        home = {
+            "kind": "home",
+            "id": "flat",
+            "name": "Flat",
+            "purchase_price": 500000,
+            "down_payment": 500000,
+            "expenses": {"property_tax_pct": 0, "insurance_pct": 0},
+            "canada": {"first_time_buyer": True, "municipality": "Toronto"},
+        }
+        spec = loads(_minimal(person={"housing": [home]}))
+        self.assertNotIn("country_data_incomplete", codes(validate_spec(spec)))
+        from ..spec.builder import build_model
+
+        model = build_model(spec, seed=1, check=False)
+        flat = next(a for a in model.agents if getattr(a, "spec_id", None) == "flat")
+        self.assertEqual(
+            (item_block(flat, "CA").first_time_buyer, item_block(flat, "CA").municipality), (True, "Toronto")
+        )
 
     def test_a_non_resident_with_a_canadian_account_needs_cross_border(self):
         data = minimal()
@@ -282,6 +316,7 @@ class TestTheCodeRaisesUntilFilled(unittest.TestCase):
             (lambda: CA_OAS.record_for(person), "oas"),
             (lambda: CA_HEALTH_SYSTEM.coverage(person, 2026, 1), "health"),
             (lambda: CA_PROPERTY_RULES.transfer_tax(None, 1.0), "housing"),
+            (lambda: CA_PROPERTY_RULES.financed_premium(None, 1.0, 1.0), "housing"),
             (lambda: CA_PROPERTY_RULES.probate(None), "death"),
             (lambda: CA_MORTALITY_TABLE.annual_probability(40, GenderAtBirth.FEMALE), "life_table"),
             (lambda: person.profile("CA").acb_pools.record(None), "non_registered_acb"),

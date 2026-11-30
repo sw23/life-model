@@ -68,11 +68,21 @@ class CAPropertyRules(PropertyRulesDefaults):
 
     def mortgage_insurance(self, home: Any, year: int) -> float:
         """Raises until the ``housing`` feature is filled in (CMHC insurance is a premium added to the principal at
-        purchase, so it fills this in as none and adds the premium there)."""
+        purchase, :meth:`financed_premium`, so it fills this in as none)."""
         raise missing("housing")
 
     def transfer_tax(self, home: Any, price: float) -> "Charge | None":
-        """Raises until the ``housing`` feature is filled in."""
+        """Ontario land transfer tax, with Toronto's municipal tax and the first-time-buyer refunds (the home's
+        ``housing[].canada`` block: ``first_time_buyer``, ``municipality``; ``countries.item_block(home, "CA")``).
+
+        Raises until the ``housing`` feature is filled in."""
+        raise missing("housing")
+
+    def financed_premium(self, home: Any, price: float, loan: float) -> "Charge | None":
+        """CMHC mortgage-default insurance on a purchase with less than the insured down payment, added to the
+        principal at closing (and the surcharge on a longer amortization).
+
+        Raises until the ``housing`` feature is filled in."""
         raise missing("housing")
 
     def probate(self, estate_in_country: "EstateInCountry") -> "Charge | None":

@@ -418,6 +418,19 @@ class _Extractor:
         )
 
     @staticmethod
+    def item_blocks(agent, model_name: str) -> dict[str, Any]:
+        """Each country block on the item ``agent`` was built from (``agent.country_blocks``), by its spec field, for
+        the fragments with a block on ``model_name``."""
+        held = getattr(agent, "country_blocks", None)
+        if not held:
+            return {}
+        return {
+            fragment.block_field: held[fragment.country]
+            for fragment in fragments.fragments()
+            if model_name in fragment.item_blocks and fragment.country in held
+        }
+
+    @staticmethod
     def country_blocks(person) -> dict[str, Any]:
         """Each country block the person's profiles hold (``CountryProfile.spec_block``), by its spec field."""
         blocks = {}
@@ -582,6 +595,7 @@ class _Extractor:
                     payroll=payroll,
                     remote_from=list(job.remote_from) or None,
                     **self.situs(job),
+                    **self.item_blocks(job, "Job"),
                 )
             )
         return _sorted(jobs), ids
@@ -1174,6 +1188,7 @@ class _Extractor:
                     pmi_monthly=home.pmi_monthly,
                     closing_cost_pct=home.closing_cost_percent,
                     **self.situs(home),
+                    **self.item_blocks(home, "Home"),
                 )
             )
         for apartment in person.apartments:

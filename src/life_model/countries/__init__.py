@@ -40,6 +40,7 @@ __all__ = [
     "UnsupportedCountryError",
     "get_country",
     "is_test_only",
+    "item_block",
     "known_countries",
     "parse_jurisdiction",
     "register_country",
@@ -49,6 +50,13 @@ __all__ = [
 
 #: The country a residence belongs to when none is given (and the spec's ``meta.default_country``).
 DEFAULT_COUNTRY = "US"
+
+
+def item_block(agent: Any, country: str) -> Any:
+    """Country ``country``'s block on the item ``agent`` was built from (a job's ``jobs[].canada``: the fragment's
+    ``item_blocks``), or None."""
+    blocks = getattr(agent, "country_blocks", None)
+    return None if not blocks else blocks.get(country)
 
 
 class UnknownCountryError(ValueError):

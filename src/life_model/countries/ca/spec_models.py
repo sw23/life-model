@@ -33,6 +33,8 @@ class CASpecModels(NamedTuple):
     CanadaCPP: Any
     CanadaOAS: Any
     CanadaPerson: Any
+    CanadaHome: Any
+    CanadaJob: Any
     ConvertRrspToRrifEvent: Any
     HbpWithdrawalEvent: Any
 
@@ -98,6 +100,32 @@ def models() -> CASpecModels:
             "50). Unset: auto. Read by the federal_tax feature.",
         )
 
+    class CanadaHome(s.SpecModel):
+        """Canadian fields of a home (housing[].canada, and a buy_home event's home.canada). Read by the housing
+        feature; a spec that sets one is refused (country_data_incomplete) until it is filled in."""
+
+        first_time_buyer: bool | None = s.spec_field(
+            None,
+            description="The buyer qualifies as a first-time home buyer (the land transfer tax refunds). Read by the "
+            "housing feature.",
+        )
+        municipality: str | None = s.spec_field(
+            None,
+            description="The municipality the home is in, for a municipal land transfer tax (Toronto's). Read by the "
+            "housing feature.",
+        )
+
+    class CanadaJob(s.SpecModel):
+        """Canadian fields of a job (jobs[].canada). Read by the feature each names; a spec that sets one is refused
+        (country_data_incomplete) until that feature is filled in."""
+
+        pension_adjustment: s.NonNegativeMoney | None = s.spec_field(
+            None,
+            description="The pension adjustment a year (box 52 of the T4) of the job's registered pension plan, which "
+            "reduces the next year's RRSP room. Read by the rrsp feature.",
+            unit="money",
+        )
+
     class ConvertRrspToRrifEvent(s.EventBase):
         """Convert an RRSP to a RRIF in the event's month (feature rrif)."""
 
@@ -116,4 +144,13 @@ def models() -> CASpecModels:
             None, description="The qualifying home (the id of the home a buy_home event buys)."
         )
 
-    return CASpecModels(CAResidence, CanadaCPP, CanadaOAS, CanadaPerson, ConvertRrspToRrifEvent, HbpWithdrawalEvent)
+    return CASpecModels(
+        CAResidence,
+        CanadaCPP,
+        CanadaOAS,
+        CanadaPerson,
+        CanadaHome,
+        CanadaJob,
+        ConvertRrspToRrifEvent,
+        HbpWithdrawalEvent,
+    )

@@ -119,6 +119,8 @@ def _involves_canada(spec) -> bool:
         for collection in ("jobs", "accounts", "debts", "housing", "insurance"):
             if any(getattr(item, "country", None) == CA for item in getattr(person, collection)):
                 return True
+        if any(getattr(item, "canada", None) is not None for item in (*person.jobs, *person.housing)):
+            return True
     for event in spec.events:
         if getattr(event, "country", None) == CA or getattr(getattr(event, "account", None), "country", None) == CA:
             return True
@@ -165,6 +167,10 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
                         need("cross_border", f"{path}.{collection}[{k}]", "a Canadian item of a non-resident")
             if getattr(person, "canada", None) is not None:
                 need("cross_border", f"{path}.canada", "Canadian fields of a non-resident")
+            for collection in ("jobs", "housing"):
+                for k, item in enumerate(getattr(person, collection)):
+                    if getattr(item, "canada", None) is not None:
+                        need("cross_border", f"{path}.{collection}[{k}].canada", "Canadian fields of a non-resident")
             continue
 
         need("federal_tax", path, "a Canadian resident")
@@ -175,6 +181,10 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
                     need(tax_feature, place_path, f"a resident of {PROVINCES[province].name}")
         if person.jobs or person.self_employment is not None:
             need("payroll", f"{path}.jobs" if person.jobs else f"{path}.self_employment", "work in Canada")
+        for k, job in enumerate(person.jobs):
+            block = getattr(job, "canada", None)
+            if block is not None and block.pension_adjustment is not None:
+                need("rrsp", f"{path}.jobs[{k}].canada.pension_adjustment", "a pension adjustment")
         if person.social_security is not None:
             need("cross_border", f"{path}.social_security", "U.S. Social Security")
         block = getattr(person, "canada", None)

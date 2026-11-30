@@ -3895,6 +3895,10 @@ Election: Any = None
 EVENT_ACTIONS: tuple[str, ...] = ()
 #: The person block fields ``_assemble`` added to ``Person``.
 _PERSON_BLOCKS: tuple[str, ...] = ()
+#: The country blocks the schema added to neutral item models: ``(model, field name)``.
+_ITEM_BLOCKS: tuple[tuple[type, str], ...] = ()
+#: Every model a country block was ever added to (rebuilt at each assembly, so a removed block is gone too).
+_ITEM_BLOCK_MODELS: dict[type, None] = {}
 #: The region fields ``_assemble`` added to ``Person`` and ``MoveEvent`` (a country's region field that is not
 #: already one of their fields, such as a stub country's ``district``).
 _REGION_FIELDS: tuple[str, ...] = ()
@@ -3998,8 +4002,38 @@ def _assemble() -> None:
         _PERSON_BLOCKS += (name,)
     # Person's own optional fields, then the region fields, then the blocks
     Person._OMIT_WHEN_NONE = own + _REGION_FIELDS + _PERSON_BLOCKS
-    for model in (Person, MoveEvent, AddAccountEvent, HouseholdSpec):
+    _assemble_item_blocks(found)
+    containers = (ChangeJobEvent, BuyHomeEvent, Person, MoveEvent, AddAccountEvent, HouseholdSpec)
+    for model in (*_ITEM_BLOCK_MODELS, *containers):
         model.model_rebuild(force=True)
+
+
+def _assemble_item_blocks(found) -> None:
+    """Add each fragment's blocks on neutral items (``SpecFragment.item_blocks``) to their models, after removing the
+    previous assembly's."""
+    global _ITEM_BLOCKS
+    for model, name in _ITEM_BLOCKS:
+        model.__pydantic_fields__.pop(name, None)
+        model._OMIT_WHEN_NONE = tuple(field for field in model._OMIT_WHEN_NONE if field != name)
+    _ITEM_BLOCKS = ()
+    for fragment in found:
+        for model_name, block in fragment.item_blocks.items():
+            target = globals().get(model_name)
+            if not (isinstance(target, type) and issubclass(target, SpecModel)):
+                raise _fragments.FragmentRegistrationError(
+                    f"fragment {fragment.country}: no spec model {model_name!r} to add its block to"
+                )
+            name = fragment.block_field
+            if name in target.__pydantic_fields__:
+                raise _fragments.FragmentRegistrationError(
+                    f"fragment {fragment.country}: {name!r} is already a field of {model_name}"
+                )
+            target.__pydantic_fields__[name] = FieldInfo.from_annotated_attribute(
+                block | None, spec_field(None, description=_fragments.item_block_description(fragment, model_name))
+            )
+            target._OMIT_WHEN_NONE = (*target._OMIT_WHEN_NONE, name)
+            _ITEM_BLOCKS += ((target, name),)
+            _ITEM_BLOCK_MODELS[target] = None
 
 
 _fragments.load_pack_fragments()

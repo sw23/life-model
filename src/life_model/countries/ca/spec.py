@@ -11,6 +11,8 @@ Canada contributes:
   ``people[]`` and the ``move`` event);
 * the person block ``people[].canada`` (``CanadaPerson``): the CPP statement, OAS residence before the run, TFSA
   and RRSP room, the pension-split election;
+* the blocks on a home (``housing[].canada``, ``CanadaHome``: the first-time buyer, the municipality) and on a job
+  (``jobs[].canada``, ``CanadaJob``: the pension adjustment), delivered to the built home or job;
 * the registered account kinds ``rrsp``, ``spousal_rrsp``, ``rrif``, ``tfsa``, ``fhsa``, ``lira`` and ``rpp_dc``,
   written ``{kind: <code>, country: CA}``;
 * the events ``convert_rrsp_to_rrif`` and ``hbp_withdrawal``, with their builders
@@ -39,6 +41,7 @@ def fragment() -> Any:
         residence=m.CAResidence,
         person_block=m.CanadaPerson,
         block_field="canada",
+        item_blocks={"Home": m.CanadaHome, "Job": m.CanadaJob},
         account_kinds=tuple(kind.code for kind in CA_ACCOUNT_KINDS),
         events=(m.ConvertRrspToRrifEvent, m.HbpWithdrawalEvent),
         event_builders=EVENT_BUILDERS,

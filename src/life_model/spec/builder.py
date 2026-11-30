@@ -469,6 +469,7 @@ class _Builder:
     def _register(self, person_spec: s.Person, collection: str, index: int, item: Any, agent: Any) -> None:
         key = getattr(item, "id", None) or f"{person_spec.id}.{collection}[{index}]"
         self.built.items[key] = agent
+        self.deliver_item_blocks(item, agent)
         if getattr(item, "id", None) is not None:
             agent.spec_id = item.id
         if getattr(item, "primary", False):
@@ -548,6 +549,17 @@ class _Builder:
             block = getattr(p, fragment.block_field, None) if fragment.block_field is not None else None
             if block is not None:
                 person.connect_country(fragment.country).spec_block = block
+
+    @staticmethod
+    def deliver_item_blocks(item: Any, agent: Any) -> None:
+        """Give each country block the spec item sets (``SpecFragment.item_blocks``: ``jobs[].canada``) to the agent
+        built from it, as ``agent.country_blocks[<country>]`` (:func:`life_model.countries.item_block`)."""
+        for fragment in fragments.fragments():
+            if not fragment.item_blocks or agent is None:
+                continue
+            block = getattr(item, fragment.block_field, None)
+            if block is not None:
+                agent.__dict__.setdefault("country_blocks", {})[fragment.country] = block
 
     # --- residence ---
 

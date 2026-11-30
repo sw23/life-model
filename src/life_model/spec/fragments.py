@@ -13,6 +13,11 @@ A pack describes its part of the spec as a :class:`SpecFragment`:
   field (``Country.region_field``) to ``people[]`` and the ``move`` event when it is not already there;
 * ``person_block``: its person-level block model, the field ``people[].<block_field>``. The builder delivers a
   person's block to their profile for the country (``CountryProfile.spec_block``), where the pack reads it;
+* ``item_blocks``: its blocks on neutral items, ``{schema model name: block model}`` (``{"Home": ..., "Job":
+  ...}``), each the field ``<block_field>`` of that model (``housing[].canada``, ``jobs[].canada``, and so a
+  ``buy_home`` event's ``home.canada``), written only when set. The builder delivers an item's block to the agent
+  built from it (``agent.country_blocks[<country>]``, read with :func:`life_model.countries.item_block`) and the
+  extractor writes it back;
 * ``accounts``: its account kinds (models discriminated on ``kind``);
 * ``account_kinds``: the codes of its registered account kinds (``Country.account_kinds``) written with the
   generic ``{kind: <code>, country: <cc>}`` entry (``schema.RegisteredAccount``);
@@ -80,8 +85,10 @@ class SpecFragment:
     #: The person-level block model, placed at ``people[].<block_field>``; a person's block is delivered to their
     #: profile for the country (``CountryProfile.spec_block``) when the household is built.
     person_block: type[BaseModel] | None = None
-    #: The person field name of the block (``"canada"``); given exactly when ``person_block`` is.
+    #: The person field name of the block (``"canada"``); given when ``person_block`` or ``item_blocks`` is.
     block_field: str | None = None
+    #: Blocks on neutral items: ``{schema model name: block model}``, each placed at ``<block_field>`` of that model.
+    item_blocks: Mapping[str, type[BaseModel]] = field(default_factory=dict, hash=False)
     #: Account kind models, each with a ``kind`` literal.
     accounts: tuple[type[BaseModel], ...] = ()
     #: Codes of the country's registered account kinds that use the generic ``RegisteredAccount`` entry.
@@ -101,8 +108,13 @@ class SpecFragment:
     checks: tuple[Callable[[Any, Any], Any], ...] = ()
 
     def __post_init__(self) -> None:
-        if (self.person_block is None) != (self.block_field is None):
+        if self.person_block is not None and self.block_field is None:
             raise ValueError(f"fragment {self.country}: person_block and block_field must be given together")
+        if self.item_blocks and self.block_field is None:
+            raise ValueError(f"fragment {self.country}: item_blocks need block_field (the blocks' field name)")
+        if self.block_field is not None and self.person_block is None and not self.item_blocks:
+            raise ValueError(f"fragment {self.country}: person_block and block_field must be given together")
+        object.__setattr__(self, "item_blocks", MappingProxyType(dict(self.item_blocks)))
         for name in ("accounts", "account_kinds", "events", "elections", "legacy_fields", "checks"):
             object.__setattr__(self, name, tuple(getattr(self, name)))
         object.__setattr__(self, "event_builders", MappingProxyType(dict(self.event_builders)))
@@ -140,6 +152,12 @@ def block_description(fragment: SpecFragment) -> str:
     """The description of the fragment's ``people[].<block_field>`` field."""
     country = get_country(fragment.country)
     return f"{country.name} ({country.code}) fields of this person."
+
+
+def item_block_description(fragment: SpecFragment, model_name: str) -> str:
+    """The description of the fragment's block on items of the schema model ``model_name``."""
+    country = get_country(fragment.country)
+    return f"{country.name} ({country.code}) fields of this {model_name.lower()}."
 
 
 def region_field(country: str) -> str | None:

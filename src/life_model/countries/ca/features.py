@@ -133,11 +133,12 @@ FEATURES: tuple[Feature, ...] = (
         "RRSP and spousal RRSP room (earned income, the pension adjustment, carry-forward, the over-contribution "
         "allowance and its monthly tax), the deduction, withholding on withdrawals, spousal attribution, and "
         "defined-contribution registered pension plans.",
-        "An rrsp, spousal_rrsp or rpp_dc account; people[].canada.rrsp_room.",
+        "An rrsp, spousal_rrsp or rpp_dc account; people[].canada.rrsp_room; jobs[].canada.pension_adjustment.",
         ("tax_years.<year>.accounts.rrsp",),
         (
             "accounts: rrsp, spousal_rrsp, rpp_dc rules",
-            "the rrsp room: EarnedIncomeRoom with accrues_without_account, its adjustment the pension adjustment",
+            "the rrsp room: EarnedIncomeRoom with accrues_without_account",
+            "the rrsp room's adjustment: the pension adjustment (jobs[].canada.pension_adjustment)",
             "spousal_rrsp: its contributors (the spouse's room, s.146(5.1)) and attribution (s.146(8.3)) rules",
             "the monthly over-contribution tax on RoomState.highest_excess",
             "CATaxSystem.treatment",
@@ -257,9 +258,14 @@ FEATURES: tuple[Feature, ...] = (
         "CMHC mortgage-default insurance added to the principal, Ontario land transfer tax with Toronto's municipal "
         "tax and the first-time-buyer refunds, no mortgage-interest deduction, and the principal residence "
         "exemption on a sale.",
-        "A home a Canadian resident owns or buys.",
+        "A home a Canadian resident owns or buys; housing[].canada.",
         ("tax_years.<year>.housing",),
-        ("CAPropertyRules.mortgage_insurance", "CAPropertyRules.transfer_tax", "CATaxSystem.housing_items"),
+        (
+            "CAPropertyRules.mortgage_insurance",
+            "CAPropertyRules.financed_premium",
+            "CAPropertyRules.transfer_tax (reads housing[].canada)",
+            "CATaxSystem.housing_items",
+        ),
     ),
     Feature(
         "death",

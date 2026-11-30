@@ -322,6 +322,7 @@ Builds: `Job + Salary`.
 | `remote_from` | list[string] (optional) |  | — | `Job.remote_from` | Countries (ISO 3166-1 alpha-2) the job can be worked from remotely: a move to one keeps the job, a move to any other country ends it. Its pay is converted into the bank's currency. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this job; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the job's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
+| `canada` | [CanadaJob](#canadajob) (optional) |  | — |  | Canada (CA) fields of this job. |
 
 ## StockPlan
 
@@ -417,6 +418,14 @@ Builds: `W4`.
 | `other_income_annual` | number | USD/year | `0.0` | `W4.other_income_annual` | Step 4(a): other income. |
 | `deductions_annual` | number | USD/year | `0.0` | `W4.deductions_annual` | Step 4(b): deductions beyond the standard deduction. |
 | `extra_monthly` | number | USD/month | `0.0` | `W4.extra_monthly` | Step 4(c): extra withholding each (monthly) paycheck. |
+
+## CanadaJob
+
+Canadian fields of a job (jobs[].canada). Read by the feature each names; a spec that sets one is refused (country_data_incomplete) until that feature is filled in.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `pension_adjustment` | number (optional) | USD | — |  | The pension adjustment a year (box 52 of the T4) of the job's registered pension plan, which reduces the next year's RRSP room. Read by the rrsp feature. |
 
 ## BankAccount
 
@@ -912,6 +921,7 @@ Builds: `Home`.
 | `closing_cost_pct` | number (optional) | percent | — | `Home.closing_cost_percent` | Closing costs of a purchase, percent of the price (configured default when unset). |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this home; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the home's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
+| `canada` | [CanadaHome](#canadahome) (optional) |  | — |  | Canada (CA) fields of this home. |
 
 ## Mortgage
 
@@ -988,6 +998,15 @@ Builds: `HomeExpenses`.
 | `improvement_growth_pct` | number \\| `"economy"` | percent | `0.0` | `HomeExpenses.improvement_increase` | Yearly increase of improvements; 'economy' follows inflation. |
 | `hoa_monthly` | number | USD/month | `0.0` | `HomeExpenses.hoa_amount` | HOA dues per month (core stores the annual amount). |
 | `hoa_growth_pct` | number \\| `"economy"` | percent | `0.0` | `HomeExpenses.hoa_increase` | Yearly increase of HOA dues; 'economy' follows inflation. |
+
+## CanadaHome
+
+Canadian fields of a home (housing[].canada, and a buy_home event's home.canada). Read by the housing feature; a spec that sets one is refused (country_data_incomplete) until it is filled in.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `first_time_buyer` | boolean (optional) |  | — |  | The buyer qualifies as a first-time home buyer (the land transfer tax refunds). Read by the housing feature. |
+| `municipality` | string (optional) |  | — |  | The municipality the home is in, for a municipal land transfer tax (Toronto's). Read by the housing feature. |
 
 ## Rental
 
