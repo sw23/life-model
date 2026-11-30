@@ -510,7 +510,10 @@ currency=)`, `monthly_rate`, `monthly_rates` and
 the reporting one that has no block is an error
 (`MissingCurrencyEconomyError`), and so is a block for the reporting currency
 itself. A country's year table past its last published year is indexed by its
-own currency's CPI.
+own currency's CPI. The U.S. table is built for every model (it carries the
+neutral sections); in a model with no U.S. connection its dollar amounts tax no
+one, and it is indexed by the reporting currency's CPI instead, so such a
+household needs no USD series.
 
 A currency's `stochastic` mode draws from its own random generator, seeded from
 the model seed and the series name (`model.rng_for("economy:CAD")`). Only the

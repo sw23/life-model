@@ -419,8 +419,7 @@ class TestEngineGaps(unittest.TestCase):
             case = unittest.TestCase()
             fill(case, "federal_tax", "ontario_tax", "gst_credit", **parts)
             try:
-                # The USD series: the U.S. year config past its table is projected by U.S. inflation (another gap).
-                spec = _minimal(meta={"end_year": 2027}, economy={"currencies": {"USD": {}}})
+                spec = _minimal(meta={"end_year": 2027})
                 model = build(spec, seed=1, checks="strict")
                 model.run()
                 return next(a for a in model.agents if getattr(a, "company", None) == "Lakeshore Bank").balance
@@ -453,10 +452,9 @@ class TestEngineGaps(unittest.TestCase):
         build(spec, seed=1, checks="strict").run()
         self.assertTrue(asked)
 
-    @unittest.expectedFailure
     def test_a_canadian_household_needs_no_us_series(self):
-        """Every model builds the U.S. year config each year, projected past the U.S. table by the USD series, so a
-        Canadian household reporting in CAD fails in the first year after the U.S. table without a USD series."""
+        """Every model builds the U.S. year config each year; with no U.S. connection it is projected past the U.S.
+        table by the reporting currency's inflation, so a Canadian household reporting in CAD needs no USD series."""
         fill(self, "federal_tax", "ontario_tax", "gst_credit")
         build(_minimal(meta={"end_year": 2027}), seed=1, checks="strict").run()
 
