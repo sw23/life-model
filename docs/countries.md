@@ -326,7 +326,8 @@ benefit_years)`.
   is enough), each system's balance is accrued in December to that system's labels, `TaxDue:<id>:<cc>` (a liability) or `TaxRefund:<id>:<cc>` (an asset), in the system's
   currency. The balance is paid or received in the system's `settlement_month` of the next year, from the
   payment unit's banks at that month's exchange rate. The U.S. keeps its bare labels, `TaxDue:<id>` and
-  `TaxRefund:<id>`, settled in April. A unit that pays nothing during the year settles every system as a
+  `TaxRefund:<id>`, settled in April and kept in dollars (also for a person whose own currency is another; they pass
+  to an heir in dollars too). A unit that pays nothing during the year settles every system as a
   December lump.
 - **Instalments** are due in the calendar's instalment months; the payment unit pays them with the month's
   bills.
@@ -508,7 +509,7 @@ into the bank converted (`FX:<cc>` is the conversion counterparty). Withholding 
 currency: a system that taxes in another currency converts the pay and its items itself (the U.S. figures FICA and
 Pub. 15-T withholding on the pay in dollars at the month's rate, posts each item back in the job's currency and
 records the dollars on the W-2). `person.currency`, the currency of the person's own pseudo-accounts (cash,
-unpaid-bills debt, return balances), stays the construction residence's.
+unpaid-bills debt), stays the construction residence's; a tax system's balance labels are in its own currency.
 
 ## Outputs
 

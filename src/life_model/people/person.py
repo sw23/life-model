@@ -2815,20 +2815,22 @@ class Person(LifeModelAgent):
         if self.cash:
             inheritor.receive_cash(self.cash, kind=FlowKind.INHERITANCE, from_account=cash_label(self), cause=cause)
             self.cash = 0.0
-        # A return's balance due or refund passes with the estate.
+        # A return's balance due or refund passes with the estate, in the currency its label is in.
+        ledger = self.model.ledger
         for attribute, prefix in (("taxes_owed", "TaxDue"), ("tax_refund_due", "TaxRefund")):
             amount = getattr(self, attribute)
             if amount:
                 setattr(self, attribute, 0.0)
                 setattr(inheritor, attribute, getattr(inheritor, attribute) + amount)
                 ends = (f"{prefix}:{inheritor.unique_id}", f"{prefix}:{self.unique_id}")
+                currency = ledger.label_currency(ends[1])
+                if currency is not None:
+                    what = "taxes owed" if prefix == "TaxDue" else "tax refund due"
+                    ledger.name_label(ends[0], f"{inheritor.name}'s {what}", currency=currency)
                 if prefix == "TaxRefund":
                     ends = ends[::-1]
-                self.model.ledger.post_transfer(
-                    amount, ends[0], ends[1], FlowKind.INHERITANCE, cause=cause, agent=inheritor
-                )
+                ledger.post_transfer(amount, ends[0], ends[1], FlowKind.INHERITANCE, cause=cause, agent=inheritor)
         # So do the balances on other tax systems' returns (``TaxDue:<id>:<cc>``), each in its own currency.
-        ledger = self.model.ledger
         for label, amount in list(self.tax_balances.items()):
             del self.tax_balances[label]
             prefix, _, code = label.split(":", 2)

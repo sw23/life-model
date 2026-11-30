@@ -1381,8 +1381,10 @@ class PaymentUnit:
         _finish(settlements)
 
     def _accrue(self, system, head: "Person", lines: "list[BillLine]") -> None:
-        """Accrue ``system``'s remaining ``lines`` (in its currency) to ``head``'s balance on its return."""
-        ledger = self.members[0].model.ledger
+        """Accrue ``system``'s remaining ``lines`` (in its currency) to ``head``'s balance on its return. The balance
+        labels are in the system's currency; the person's own bare labels register none in a one-currency model."""
+        model = self.members[0].model
+        ledger = model.ledger
         # Remainders to the cent (withholding was computed exactly; float residue is not a balance).
         for line in lines:
             line.amount = round(line.amount, 2)
@@ -1391,7 +1393,7 @@ class PaymentUnit:
         due_label, refund_label = system.balance_labels(head)
         label = due_label if net >= 0 else refund_label
         own = due_label == tax_due_label(head)
-        currency = None if own else system.currency
+        currency = None if own and not model.multi_currency else system.currency
         what = "" if own else f"{system.country} "
         ledger.name_label(due_label, f"{head.name}'s {what}taxes owed", currency=currency)
         ledger.name_label(refund_label, f"{head.name}'s {what}tax refund due", currency=currency)
