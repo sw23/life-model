@@ -5,8 +5,6 @@
 
 """The config set: the neutral base, the U.S. tree and other countries' configs."""
 
-import ast
-import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -31,8 +29,6 @@ from ..countries import Country, UnknownCountryError, get_country, register_coun
 from ..currency import Currency
 from ..model import LifeModel
 from .spec_helpers import FIXTURE_CONFIG
-
-PACKAGE = Path(__file__).resolve().parents[1]
 
 
 class StubConfigModel(CountryConfigModel):
@@ -309,123 +305,6 @@ class TestCountriesScenarioBlock(StubCountryCase):
             model = LifeModel(start_year=2026, end_year=2030, scenario="zz_reform")
         self.assertEqual(model.config.economy.inflation, 4.0)
         self.assertEqual(model.country_config("ZZ").pension_age, 63)
-
-
-class TestNeutralModuleAudit(unittest.TestCase):
-    """Neutral modules read only the base config, never a country-only section.
-
-    A module belongs here once it reads only the base config. An entry is a module path relative to
-    the package, or ``path::function`` for the neutral functions of a mixed module.
-    """
-
-    NEUTRAL = (
-        "account/bank.py",
-        "account/brokerage.py",
-        "account/registered.py",
-        "account/rules.py",
-        "account/classes.py",
-        "checks.py",
-        "countries/treaties/__init__.py",
-        "cross_border/__init__.py",
-        "cross_border/accounts.py",
-        "cross_border/fx_rules.py",
-        "cross_border/income.py",
-        "cross_border/moves.py",
-        "cross_border/relief.py",
-        "cross_border/withholding.py",
-        "currency.py",
-        "death.py",
-        "debt/__init__.py",
-        "debt/bridge.py",
-        "debt/car_loan.py",
-        "debt/credit_card.py",
-        "debt/heloc.py",
-        "debt/terms.py",
-        "economy.py",
-        "frame_columns.py",
-        "fx.py",
-        "health_system.py",
-        "healthcare/public_coverage.py",
-        "insurance/public_pension.py",
-        "invariants.py::conservation",
-        "invariants.py::monthly_conservation",
-        "invariants.py::continuity",
-        "invariants.py::no_negative_balances",
-        "invariants.py::payroll_maximums",
-        "jurisdiction.py",
-        "ledger.py",
-        "mortality_table.py",
-        "people/country_profile.py",
-        "people/payment_unit.py",
-        "property_rules.py",
-        "public_pension.py",
-        "results.py",
-        "tax_coordinator.py",
-        "tax_system.py",
-        "tools.py",
-    )
-
-    #: Modules that still read the U.S. view of the config (``model.config``, which stays the U.S. view) but import no
-    #: country pack: the model and the person (moves, deaths, the waterfall's draws).
-    NO_PACK_IMPORTS = ("model.py", "people/person.py")
-
-    #: ``config.tax``, ``year_config.retirement``, ``config_for_year(y).social_security``, the year table.
-    COUNTRY_ONLY = re.compile(
-        r"config\w*(?:\([^)]*\))?\.(?:tax|social_security|retirement|healthcare)\b"
-        r"|\btax_years\b|\btax_params_for_year\b|\.tax_year\("
-    )
-
-    @staticmethod
-    def _source(entry: str) -> str:
-        path, _, function = entry.partition("::")
-        text = (PACKAGE / path).read_text(encoding="utf-8")
-        if not function:
-            return text
-        for node in ast.walk(ast.parse(text)):
-            if isinstance(node, ast.FunctionDef) and node.name == function:
-                return ast.get_source_segment(text, node) or ""
-        raise AssertionError(f"{entry}: no function {function!r}")
-
-    def test_neutral_modules_read_no_country_only_config(self):
-        readers = {}
-        for entry in self.NEUTRAL:
-            hits = self.COUNTRY_ONLY.findall(self._source(entry))
-            if hits:
-                readers[entry] = hits
-        self.assertEqual(readers, {})
-
-    def test_neutral_modules_import_no_country_pack(self):
-        """A neutral module reaches a country only through the registry (``countries``), never its pack."""
-        importers = {}
-        for entry in self.NEUTRAL + self.NO_PACK_IMPORTS:
-            path = entry.partition("::")[0]
-            for node in ast.walk(ast.parse((PACKAGE / path).read_text(encoding="utf-8"))):
-                if isinstance(node, ast.ImportFrom):
-                    names = [node.module or ""] if node.level == 0 else [("." * node.level) + (node.module or "")]
-                    names += [f"{names[0]}.{alias.name}" for alias in node.names]
-                elif isinstance(node, ast.Import):
-                    names = [alias.name for alias in node.names]
-                else:
-                    continue
-                for name in names:
-                    if re.search(r"(^|\.)countries\.(?!treaties\b)[a-z]{2}\b", name):
-                        importers.setdefault(entry, []).append(name)
-        self.assertEqual(importers, {})
-        self.assertRegex("..countries.us.filing_unit", r"(^|\.)countries\.(?!treaties\b)[a-z]{2}\b")
-
-    def test_audit_is_not_vacuous(self):
-        for entry, sample in (
-            ("countries/us/payroll.py::payroll_checks", "model.config_for_year(year).tax.fica"),
-            ("invariants.py::contribution_limits", "tax_params_for_year"),
-            ("housing/home.py", "year_config.tax.federal"),
-        ):
-            with self.subTest(entry=entry):
-                self.assertIn(sample, self._source(entry))
-                self.assertTrue(self.COUNTRY_ONLY.search(self._source(entry)))
-        for sample in ("model.config.social_security.x", "fin.config_for_year(y).retirement", "cfg.tax_years"):
-            self.assertRegex(sample, self.COUNTRY_ONLY)
-        for sample in ("model.config.economy", "config.debt.credit_card", "taxes_paid"):
-            self.assertNotRegex(sample, self.COUNTRY_ONLY)
 
 
 if __name__ == "__main__":

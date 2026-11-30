@@ -57,8 +57,8 @@ U.S. pack (`countries/us/__init__.py`) is the worked example; the test packs ZZ 
     and an exchange rate to the reporting currency (`economy.fx.pairs`; two other currencies convert through it). A
     spec can override both (`economy.currencies`, `economy.fx`).
 11. **Tests and docs.** A hand-worked worksheet test in the style of the household goldens, strict checks with
-    conservation per currency, and a section here. Run the neutral audits (`tests/test_config_set.py`): no
-    neutral module may import the pack or read its config paths.
+    conservation per currency, and a section here. Run the neutral audit (`tests/test_neutral_audit.py`): no
+    module outside the packs may import the pack, name its country or currency code, or read its config paths.
 
 If a step needs an engine change outside the pack, that is a Phase A gap: fix it in the engine separately, keeping
 U.S. outputs byte-identical.
