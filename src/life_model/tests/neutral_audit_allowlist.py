@@ -53,3 +53,23 @@ ALLOWLIST = (
     ("work/payroll.py", "<module>", "import", "life_model.countries.us.payroll_deductions", 1, "an alias module: the legacy import path"),
 )
 # fmt: on
+
+#: Names in a pack's alias table that neutral classes also define for themselves, so the Tier B scan cannot tell a
+#: neutral use from the legacy spelling by the name alone: ``{name: reason}``. Each must be an alias name that a neutral
+#: class defines (the audit checks both).
+TIER_B_SHARED = {
+    "grandfathered_cap": "a home-equity line's own cap (always 0) and the spec's mortgage renewal state's field",
+    "pay_bills": "PaymentUnit.pay_bills, the household's payment; the person's spelling is the pack's alias",
+    "state": "FilingUnit.state, a system's own record of a filing unit; the payment unit's spelling is the pack's alias",
+    "tax_returns": "LifeModel.tax_returns and RunResult.tax_returns, every system's returns",
+    "wages": "the wages field of a payroll item and of a payroll check",
+}
+
+#: The uses of a pack's alias name (Tier B) in neutral code that are still allowed: ``(module, scope, name, count,
+#: reason)``, as :data:`ALLOWLIST`. The list only shrinks.
+# fmt: off
+TIER_B_ALLOWLIST = (
+    ("config/financial_config.py", "FinancialConfig", "standard_deduction", 1, "the tree's own config field, read by the container's legacy helper"),
+    ("people/person.py", "Person", "estimated_payments", 1, "the legacy constructor argument, kept on the person's record through its alias"),
+)
+# fmt: on

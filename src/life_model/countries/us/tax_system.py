@@ -604,6 +604,23 @@ class USTaxSystem(TaxSystemDefaults):
 
         return parse_origination(mortgage.model.config.tax.federal.mortgage_interest_grandfather_date)
 
+    def annuity_withdrawal(self, annuity: Any, taxable: float) -> None:
+        """The §72(q) additional tax on the taxable part, at the rate and age of the pre-tax 401(k)'s §72(t) penalty
+        (``person_rules.early_withdrawal_penalty``), on the owner's ledger."""
+        from .person_rules import early_withdrawal_penalty
+
+        person = annuity.person
+        person.income.add_penalty(early_withdrawal_penalty(person, taxable), source="annuity_early_distribution")
+
+    def adjusted_income(self, person: Any, year: int) -> float | None:
+        """The AGI of the person's last return filed before ``year``, else ``year``'s AGI so far."""
+        from .person_rules import agi
+
+        history = {filed: amount for filed, amount in us_profile(person).agi_history.items() if filed < year}
+        if history:
+            return history[max(history)]
+        return agi(person)
+
 
 #: The U.S. pack's tax system.
 US_TAX_SYSTEM = USTaxSystem()

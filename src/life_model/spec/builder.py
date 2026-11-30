@@ -116,8 +116,8 @@ class PersonBuild:
     spec: Any
     #: The built ``Person`` (None at the ``person`` stage, before it is made).
     person: Any = None
-    #: The stage's spec item: the job (``job``), the policy (``insurance``), the marriage's ``filing_status``
-    #: (``marriage``); None at the other stages.
+    #: The stage's spec item: the job (``job``), the policy (``insurance``), the marriage (``marriage``: the
+    #: ``relationships.marriages`` entry or the ``marry`` event); None at the other stages.
     item: Any = None
     #: The spouse (``marriage``).
     spouse: Any = None
@@ -1273,11 +1273,11 @@ class _Builder:
 
     # --- marriages ---
 
-    def marry(self, head, spouse, filing_status: str, *, log_event: bool = True) -> None:
+    def marry(self, head, spouse, marriage: Any, *, log_event: bool = True) -> None:
         """Marry ``head`` and ``spouse``, then each country's part of the marriage (the ``marriage`` build stage, with
-        the marriage's ``filing_status`` as written)."""
+        the spec's marriage: its ``relationships.marriages`` entry or its ``marry`` event)."""
         head.get_married(spouse, log_event=log_event)
-        self.build_stage("marriage", self.spec.person(head.spec_id), head, item=filing_status, spouse=spouse)
+        self.build_stage("marriage", self.spec.person(head.spec_id), head, item=marriage, spouse=spouse)
 
     # --- driver ---
 
@@ -1389,7 +1389,7 @@ class _Builder:
                 head, spouse = (self.person(pid) for pid in marriage.spouses)
                 # A marriage before the first simulated year (or undated) is starting state, not an event of
                 # the run; one dated in the start year is logged as that year's event.
-                self.marry(head, spouse, marriage.filing_status, log_event=marriage.year == self.model.start_year)
+                self.marry(head, spouse, marriage, log_event=marriage.year == self.model.start_year)
 
         life_events = ev.compile_events(self, timing)
         if life_events:

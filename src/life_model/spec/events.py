@@ -255,7 +255,7 @@ def compile_events(builder: "_Builder", timing: EventTiming) -> list[LifeEvent]:
         if marriage.year is not None and marriage.year > start:
             head, spouse = (builder.person(pid) for pid in marriage.spouses)
             name = f"{head.name} and {spouse.name} marry"
-            le = _life_event(marriage.year, name, marriage, builder.marry, head, spouse, marriage.filing_status)
+            le = _life_event(marriage.year, name, marriage, builder.marry, head, spouse, marriage)
             compiled.append(((marriage.year, 0, 1, 0, -1, index), le))
 
     for index, event in enumerate(spec.events):
@@ -287,7 +287,7 @@ def _compile_one(builder: "_Builder", timing: EventTiming, event, year: int) -> 
     if action == "marry":
         spouse = builder.person(event.spouse)
         name = _name(event, f"{person.name} and {spouse.name} marry")
-        return [_life_event(year, name, event, builder.marry, person, spouse, event.filing_status)]
+        return [_life_event(year, name, event, builder.marry, person, spouse, event)]
 
     if action == "retire":
         return [_life_event(year, _name(event, f"{person.name} retires"), event, _retire, person)]

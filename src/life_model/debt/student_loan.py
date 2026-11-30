@@ -216,11 +216,18 @@ class StudentLoan(Loan):
         return self.model.config.debt.student_loan.repayment_assistance_plan
 
     def _borrower_agi(self) -> float:
-        """AGI from the borrower's most recent filed return, else this year's AGI so far."""
-        history = {year: agi for year, agi in self.person.agi_history.items() if year < self.model.year}
-        if history:
-            return history[max(history)]
-        return self.person.agi()
+        """The borrower's income the plan measures: the adjusted income (``TaxSystem.adjusted_income``) the loan's
+        country's tax system reports, from the most recent filed return, else this year's so far."""
+        from ..countries import get_country
+
+        system = get_country(self.jurisdiction.country).tax_system
+        income = None if system is None else system.adjusted_income(self.person, self.model.year)
+        if income is None:
+            raise ValueError(
+                f"{self.person.name}'s Repayment Assistance Plan needs the adjusted income of "
+                f"{self.jurisdiction.country}'s tax system, which reports none"
+            )
+        return income
 
     def rap_annual_payment(self, agi: float | None = None) -> float:
         """Required yearly payment under the Repayment Assistance Plan."""

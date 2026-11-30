@@ -1124,6 +1124,19 @@ class TaxSystem(Protocol):
         (the answer depends on the loan, not on where the borrower lives). The default is None: no such rule."""
         ...
 
+    def annuity_withdrawal(self, annuity: Any, taxable: float) -> None:
+        """Record the additional tax this system levies on a deferred annuity's withdrawal before it is annuitized,
+        whose taxable part is ``taxable`` (in the annuity's currency); the U.S.: the §72(q) additional tax on an early
+        distribution, on the owner's ledger. Asked of every system taxing the owner that year
+        (``account.classes.taxing_systems``). The default records nothing."""
+        ...
+
+    def adjusted_income(self, person: Any, year: int) -> float | None:
+        """The income ``person``'s income-tested programs measure in ``year``, in this system's currency: the last
+        return filed before ``year``, else ``year``'s so far (the U.S.: adjusted gross income); asked by a student
+        loan's income-driven repayment plan of its country's system. The default is None: no such measure."""
+        ...
+
 
 class TaxSystemDefaults:
     """The protocol's optional methods, for a tax system class to inherit: moving is a no-op, there are no
@@ -1280,6 +1293,12 @@ class TaxSystemDefaults:
         return None
 
     def mortgage_grandfather_month(self, mortgage: Any) -> "tuple[int, int] | None":
+        return None
+
+    def annuity_withdrawal(self, annuity: Any, taxable: float) -> None:
+        return None
+
+    def adjusted_income(self, person: Any, year: int) -> float | None:
         return None
 
     def record_basis(self, change: BasisChange) -> None:

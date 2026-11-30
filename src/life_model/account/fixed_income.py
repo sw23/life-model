@@ -305,7 +305,10 @@ class FixedIncomeHolding(FinancialAccount):
         if self.kind == "cd" and not self.is_mature_now and self.early_withdrawal_penalty_months:
             lost = min(take, take * self.rate_pct / 12 / 100 * self.early_withdrawal_penalty_months)
             if lost > 0:
-                self.person.income.add_deduction(lost, source="early_withdrawal_penalty")
+                # The forfeited interest is deductible: negative ordinary income in the holding's currency.
+                self.person.income.add(
+                    IncomeType.ORDINARY, -lost, source="early_withdrawal_penalty", currency=self.currency
+                )
         elif self.kind == "i_bond":
             interest = self.accrued_interest * fraction
             if self.months_held < I_BOND_PENALTY_YEARS * 12:

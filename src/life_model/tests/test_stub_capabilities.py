@@ -5,15 +5,16 @@
 
 """The stub packs use every slot and tax-system hook the U.S. pack uses, each with a simple rule.
 
-ZZ: its preview is its figures' total; it records the year-end steps, the successor-rule calls and the payment units
-built; it rebuilds a return from its fields; it checks the pension contribution against the wages it was taken
-from; its explain section adds its rates; its balance labels carry its code; and behind options it holds back the
-tax owed so far, takes a June instalment and keeps a married resident's money apart.
+ZZ: its preview is its figures' total; it records the year-end steps, the successor-rule calls, the payment units
+built and the annuity withdrawals; its adjusted income is its last return's; it rebuilds a return from its fields; it
+checks the pension contribution against the wages it was taken from; its explain section adds its rates; its balance
+labels carry its code; and behind options it holds back the tax owed so far, takes a June instalment and keeps a
+married resident's money apart.
 
 ZY: no pay is covered (its pension counts residence); its region packs are the head's provinces; a pension recovers
-the basis over 240 payments; behind an option a home sale exempts part of its gain; it refuses a province it does not
-simulate; and a model that involves it gains a resident count column. Both supply their spec fragments through
-``Country.spec_fragment``.
+the basis over 240 payments; behind an option a home sale exempts part of its gain; it reports no adjusted income; it
+refuses a province it does not simulate; and a model that involves it gains a resident count column. Both supply their
+spec fragments through ``Country.spec_fragment``.
 """
 
 import dataclasses
@@ -24,6 +25,8 @@ from ..account.bank import BankAccount
 from ..account.pension import Pension
 from ..account.registered import RegisteredAccount
 from ..countries import get_country, register_country, unregister_country
+from ..debt.student_loan import StudentLoan, StudentLoanRepaymentPlan, StudentLoanType
+from ..insurance.annuity import Annuity, AnnuityType
 from ..invariants import check_model
 from ..jurisdiction import Jurisdiction
 from ..model import LifeModel
@@ -140,6 +143,27 @@ class TestZZ(unittest.TestCase):
         person._inherit_deferred(child, [account, bank])
         self.assertEqual(system.inherited, [(person.unique_id, child.unique_id, ("zz_rsp",))])
 
+    def test_an_annuity_withdrawal_is_reported_to_zz(self):
+        system = self._register()
+        model = _model()
+        person = _person(model)
+        BankAccount(person, company="ZZ Bank", balance=1_000, interest_pct=0.0, currency="ZZD")
+        annuity = Annuity(person, annuity_type=AnnuityType.DEFERRED, balance=10_000, rate_pct=3.0, basis=4_000)
+        annuity.withdraw(2_000)
+        ((owner, taxable),) = system.annuity_withdrawals
+        self.assertEqual(owner, person.unique_id)
+        self.assertGreater(taxable, 0)
+
+    def test_the_adjusted_income_is_the_last_zz_return_s(self):
+        system = self._register(settles_next_year=False)
+        model = _model()
+        person = _worker(model)
+        _run(model)
+        self.assertEqual(system.adjusted_income(person, 2026), 0.0)
+        figures = model.tax_returns.results[("ZZ", 2026, person.unique_id)].detail
+        self.assertGreater(figures.resident_income, 0)
+        self.assertEqual(system.adjusted_income(person, 2027), figures.resident_income + figures.nonresident_income)
+
     def test_a_return_is_rebuilt_from_its_fields(self):
         system = ZZTaxSystem()
         saved = ZZReturn(resident_income=60_000.0, resident_tax=6_000.0, withheld=500.0)
@@ -242,6 +266,21 @@ class TestZY(unittest.TestCase):
         _person(model, jurisdiction=Jurisdiction("ZY", "S"))
         with self.assertRaisesRegex(ValueError, "ZY province 'W' is not simulated"):
             _person(model, "Wes", jurisdiction=Jurisdiction("ZY", "W"))
+
+    def test_an_income_driven_plan_needs_its_country_s_adjusted_income(self):
+        model = _model()
+        person = _person(model, country="ZY")
+        loan = StudentLoan(
+            person,
+            loan_type=StudentLoanType.FEDERAL_UNSUBSIDIZED,
+            original_amount=20_000,
+            rate_pct=5.0,
+            term_years=10,
+            school_name="ZY U",
+            repayment_plan=StudentLoanRepaymentPlan.REPAYMENT_ASSISTANCE_PLAN,
+        )
+        with self.assertRaisesRegex(ValueError, "ZY's tax system, which reports none"):
+            loan.rap_annual_payment()
 
     def test_a_model_that_involves_zy_counts_its_residents(self):
         model = _model(end_year=2026)

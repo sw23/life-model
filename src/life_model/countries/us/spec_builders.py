@@ -337,7 +337,7 @@ def marry(context: Any) -> None:
     from .profile import us_profile
     from .tax.federal import FilingStatus
 
-    if context.item == "separate":
+    if context.item.filing_status == "separate":
         separate = FilingStatus.MARRIED_FILING_SEPARATELY
         us_profile(context.person).filing_status = us_profile(context.spouse).filing_status = separate
 

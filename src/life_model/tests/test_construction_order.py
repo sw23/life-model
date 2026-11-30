@@ -375,11 +375,7 @@ def run_spec_shuffled_construction(name: str, seed: int | None):
     for marriage in spec.relationships.marriages:
         if marriage.year is None or marriage.year <= model.start_year:
             head, spouse = marriage.spouses
-            steps.append(
-                lambda m=marriage, h=head, w=spouse: builder.marry(
-                    builder.person(h), builder.person(w), m.filing_status
-                )
-            )
+            steps.append(lambda m=marriage, h=head, w=spouse: builder.marry(builder.person(h), builder.person(w), m))
 
     def social_security_and_events():
         timing = ev.EventTiming(builder)

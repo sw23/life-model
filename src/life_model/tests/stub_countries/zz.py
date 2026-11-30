@@ -406,6 +406,8 @@ class ZZTaxSystem(TaxSystemDefaults):
     inherited: list = field(default_factory=list)
     #: The member ids of each payment unit built while ZZ is registered.
     payment_units: list = field(default_factory=list)
+    #: Each annuity withdrawal ZZ was told of: ``(owner id, taxable part)``.
+    annuity_withdrawals: list = field(default_factory=list)
 
     country = "ZZ"
     currency = "ZZD"
@@ -642,6 +644,19 @@ class ZZTaxSystem(TaxSystemDefaults):
     def record_taxable_gift(self, donor, year, amount):
         """Count the excess on the donor's ZZ record (``ZZProfile.gift_exemption_used``)."""
         donor.connect_country(self.country).gift_exemption_used += amount
+
+    def annuity_withdrawal(self, annuity, taxable):
+        """Record the call: ZZ levies nothing more on an annuity's withdrawal."""
+        self.annuity_withdrawals.append((annuity.person.unique_id, taxable))
+
+    def adjusted_income(self, person, year):
+        """The income (resident and non-resident) on the person's last ZZ return before ``year``; 0.0 before one."""
+        results = person.model.tax_returns.results
+        filed = [y for system, y, unit in results if system == self.country and unit == person.unique_id and y < year]
+        if not filed:
+            return 0.0
+        figures = results[(self.country, max(filed), person.unique_id)].detail
+        return figures.resident_income + figures.nonresident_income
 
     # -- the year end ---------------------------------------------------------------------------------
 

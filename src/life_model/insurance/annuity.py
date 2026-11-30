@@ -552,16 +552,17 @@ class Annuity(LifeModelAgent):
         return net_withdrawal
 
     def _tax_distribution(self, taxable: float) -> None:
-        """Record a pre-annuitization distribution's gain: ordinary income, plus the 10% additional
-        tax before the federal retirement age (IRC §72(q), same rate as §72(t))."""
+        """Record a pre-annuitization distribution's gain: ordinary income, plus whatever additional tax each
+        system taxing the owner levies on it (``TaxSystem.annuity_withdrawal``; the U.S.: IRC §72(q))."""
         if taxable <= 0:
             return
         income_type = IncomeType.PENSION if self.qualified else IncomeType.ORDINARY
         self.person.income.add(income_type, taxable, source="annuity", origin=self)
         self.stat_taxable_payouts += taxable
-        self.person.income.add_penalty(
-            self.person.early_withdrawal_penalty(taxable), source="annuity_early_distribution"
-        )
+        from ..account.classes import taxing_systems
+
+        for system in taxing_systems(self.person, self.model.year):
+            system.annuity_withdrawal(self, taxable)
 
     def _joint_life(self) -> Person:
         """The joint annuitant for a JOINT_AND_SURVIVOR contract (defaults to the living spouse)."""

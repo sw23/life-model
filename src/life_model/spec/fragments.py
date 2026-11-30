@@ -125,8 +125,8 @@ class FragmentRegistrationError(RuntimeError):
 #: * ``public_pensions``: after the claims applied when the household is built are resolved (``claims``); a builder
 #:   removes the claims it builds, and the builder makes a ``PublicPensionClaim`` for each claim left;
 #: * ``policies``: after the person's contribution plans and savings sweep;
-#: * ``marriage``: when the person marries, at the start or by an event (``spouse``; ``item``: the marriage's
-#:   ``filing_status`` as written).
+#: * ``marriage``: when the person marries, at the start or by an event (``spouse``; ``item``: the spec's marriage,
+#:   its ``relationships.marriages`` entry or its ``marry`` event).
 BUILD_STAGES = (
     "person",
     "job",
