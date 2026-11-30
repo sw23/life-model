@@ -24,6 +24,7 @@ importable from here. The ledger properties that apply those groupings delegate 
 :attr:`IncomeLedger.entries` and :meth:`IncomeLedger.totals_by_type` are the neutral API.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from enum import Enum
 
@@ -90,6 +91,9 @@ class IncomeEntry:
     #: The year the entry was booked in, stamped on an entry in another currency than the U.S. return's, so
     #: :meth:`amount_in` converts it at its own month.
     year: int | None = None
+    #: The producer's own description of the income, for the tax systems that read it (None: none):
+    #: ``{"payment": "periodic"}`` or ``{"payment": "lump_sum"}`` for a pension or plan payment.
+    attributes: "Mapping[str, str] | None" = None
 
     def amount_in(self, currency: str, fx=None, *, field: str = "amount") -> float:
         """``field`` (``"amount"``, ``"fica_wages"`` or ``"gross"``) in ``currency``, converted by ``fx`` (an
@@ -177,14 +181,19 @@ class IncomeLedger:
         origin=None,
         currency: str | None = None,
         source_country: str | None = None,
+        attributes: "Mapping[str, str] | None" = None,
     ) -> None:
         """Append an income entry (``source`` labels it for the tax return; keyword-only).
 
         ``origin`` is the agent that produced it: the entry takes its ``currency`` and its jurisdiction's
         country as ``source_country``. ``currency`` / ``source_country`` set them directly (an
         amount the U.S. return figures itself, such as a deduction, is in :data:`US_TAX_CURRENCY`).
+        ``attributes`` is the producer's description of the income (:attr:`IncomeEntry.attributes`).
         """
-        self.append(self._entry(income_type, amount, fica_wages, 0.0, source, origin, currency, source_country))
+        entry = self._entry(income_type, amount, fica_wages, 0.0, source, origin, currency, source_country)
+        if attributes is not None:
+            entry.attributes = attributes
+        self.append(entry)
 
     def _entry(self, income_type, amount, fica_wages, gross, source, origin, currency, source_country) -> IncomeEntry:
         if origin is not None:

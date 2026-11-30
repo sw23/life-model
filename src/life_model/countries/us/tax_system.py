@@ -93,6 +93,9 @@ class USTaxSystem(TaxSystemDefaults):
     calendar = US_TAX_CALENDAR
     #: The return settles all payroll tax, withheld or not (``TaxReturn.neutral_result``).
     payroll_on_return = True
+    #: The U.S. foreign tax credit is not modeled, so the coordinator passes no later system's source tax and no
+    #: residence system's tax to the U.S. return.
+    credits_foreign_tax = False
 
     # ----------------------------------------------------------------------------------------------
     # Who the U.S. taxes, and their returns

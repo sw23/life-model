@@ -23,6 +23,7 @@ see `AGENTS.md <https://github.com/sw23/life-model/blob/main/AGENTS.md>`_.
    Household spec <household-spec.md>
    Units and conventions <units-and-conventions.md>
    Countries and tax systems <countries.md>
+   Moving between countries <moving-between-countries.md>
    Constructor cheat sheet <constructor-cheatsheet.md>
    Outputs glossary <outputs.md>
    Checking the model: reconciliation, goldens, invariants, backtests <reconciliation.md>

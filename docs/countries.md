@@ -81,7 +81,7 @@ U.S. outputs byte-identical.
 | `HealthSystem` (+ `HealthSystemDefaults`) | `health_system.py` | `health_system` | Public coverage, premiums, out-of-pocket bands, long-term care. |
 | `MortalityTable` | `mortality_table.py` | `mortality_table` | The year's probability of death by age and sex. |
 | `PropertyRules` (+ `PropertyRulesDefaults`) | `property_rules.py` | `property_rules` | Mortgage insurance, transfer tax, probate. |
-| `Treaty`, `Totalization` | `countries/treaties/` | (registered per pair) | System ordering and linked pension periods. |
+| `Treaty`, `Totalization` | `countries/treaties/` | (registered per pair) | System ordering, articles, deferral recognition, re-sourcing and linked pension periods ([moving-between-countries.md](moving-between-countries.md)). |
 | `SpecFragment` | `spec/fragments.py` | `spec_fragment` | The country's spec models. |
 | `CountryProfile` | `people/country_profile.py` | `profile_factory` | A person's state for the country. |
 | `FrameColumn` | `frame_columns.py` | `frame_columns` | The country's own model-frame columns. |
@@ -308,6 +308,8 @@ For the model's current year, a payment unit's coordinator:
    share of it), so a residence country can credit the tax a source country levied on that person. A system that
    files the members on more than one return runs its `household_pass` first; after a system settles, its
    `benefits` are scheduled. With no treaty there is no tie-breaker: a resident of both countries is taxed as a resident by both.
+   A later system's non-resident tax, and a residence system's tax for a citizen abroad, are passed on too
+   ([moving-between-countries.md](moving-between-countries.md#the-order-the-systems-are-computed-in)).
 
 The waterfall's questions are in the payment unit's currency: `tax_with(entries)` is the year's tax across every
 system with a prospective draw or sale on top, and `marginal_cost(member, entries)` is what the entries
@@ -554,8 +556,9 @@ anything else, including a U.S. household with one foreign item.
 - **The tax year is the calendar year** for every system (the coordinator refuses another `tax_year_end_month`).
 - **Paying as you go is decided for the whole payment unit**: if any system is paid during the year, every system's
   balance is accrued to its settlement month.
-- **Cross-border tax** (foreign tax credits on the U.S. return, treaties' tie-breakers, citizens abroad,
-  non-resident withholding beyond the stubs) is not modeled; the U.S. refuses foreign tax inputs.
+- **Cross-border tax.** Treaties, segments, citizens abroad and re-sourcing are described in
+  [moving-between-countries.md](moving-between-countries.md); the U.S. side (foreign tax credits on the U.S. return,
+  citizens abroad) is not modeled, and the U.S. refuses foreign tax inputs.
 - **Currencies.** A person's U.S. tax stats are in dollars whatever the reporting currency; `explain()`'s ledger
   sections add amounts in their own currencies. The cost bands of children, dependants and long-term care come from
   the configuration in the spending's currency (an entered cost is the spending's); medical cost bands are in the
@@ -564,9 +567,6 @@ anything else, including a U.S. household with one foreign item.
   inherited ten-year account keeps the currency of the account it came from.
 - **A spending budget that never moved** grows with the reporting currency's inflation, even in a foreign currency;
   only a moved budget follows its currency's CPI.
-- **Two residence systems in one year, with no treaty**, run in the order the person became resident in each: the
-  first gives no credit for the tax the second levies (a person who leaves one country for another mid-year is taxed
-  by the first without a credit for the second's withholding that year).
 - **Sizing a tax-deferred draw across returns** reads hypothetical pre-tax entries without their account kind, so a
   system's penalty or withholding on a kind is not in the sizing (it is on the return the draw books). Withdrawal
   withholding is figured on each account's draw; a waterfall step that pays as it goes (the monthly bills) is exact.

@@ -8,7 +8,9 @@
 The tax, per person (individual returns), on the income booked in the months the person lives in ZY (worldwide
 income), converted into ZYD at each entry's own month's rate, less the year's contributions to the kinds ZY deducts
 (``zy_rrsp``, :mod:`.treatments`): the brackets :data:`ZY_BRACKETS`, 10% up to 10,000 ZYD and 30% above. ZY does not
-tax non-residents.
+tax non-residents. With ``taxes_citizens_abroad`` (off by default and in :func:`full_zy_system`), a ZY citizen living
+abroad is connected ``CITIZEN_ABROAD`` in those months and taxed on worldwide income, as a resident is; the
+coordinator then runs ZY after the residence system and passes it the residence tax as foreign tax.
 
 **The foreign tax credit (one category).** The foreign tax earlier systems levied on the person's income
 (``TaxInputs.foreign_tax``, already in ZYD) is credited up to the ZY tax on the same income: the ZY tax on the
@@ -81,6 +83,7 @@ from ...public_pension import PublicPensionDefaults, ResidenceRecord
 from ...tax.brackets import apply_brackets
 from ...tax.income import IncomeType
 from ...tax_system import (
+    CITIZEN_ABROAD,
     RESIDENT,
     FilingUnit,
     PayrollItem,
@@ -259,6 +262,8 @@ class ZYTaxSystem(TaxSystemDefaults):
     child_benefit: "tuple[float, float, float] | None" = None
     average_cost: bool = False
     departure_tax_pct: float | None = None
+    #: Tax a ZY citizen living abroad on worldwide income (``CITIZEN_ABROAD`` months), crediting the residence tax.
+    taxes_citizens_abroad: bool = False
     #: ZY's average-cost pools: ``id(account) -> [account, cost]``, ZYD of the account's currency.
     pools: dict = field(default_factory=dict)
     #: ``(person id, year) -> [(month, gain), ...]``: sales on the pools, and deemed dispositions on emigration.
@@ -275,9 +280,24 @@ class ZYTaxSystem(TaxSystemDefaults):
         return self.average_cost or self.departure_tax_pct is not None
 
     def connections(self, person, year):
-        """Resident in the months the person lives in ZY; not connected otherwise."""
+        """Resident in the months the person lives in ZY; with ``taxes_citizens_abroad``, a ZY citizen abroad in the
+        other months; not connected otherwise."""
         months = resident_months(person, year, self.country)
-        return segments([RESIDENT if m in months else None for m in range(1, 13)])
+        abroad = CITIZEN_ABROAD if self.taxes_citizens_abroad else None
+        return segments(
+            [
+                RESIDENT if m in months else (abroad if abroad and person.is_citizen(self.country, year, m) else None)
+                for m in range(1, 13)
+            ]
+        )
+
+    def _taxed_months(self, person, year) -> frozenset:
+        """The months ZY taxes ``person``'s worldwide income: resident, or a citizen abroad."""
+        if not self.taxes_citizens_abroad:
+            return resident_months(person, year, self.country)
+        return frozenset(
+            m for segment in self.connections(person, year) for m in range(segment.start_month, segment.end_month + 1)
+        )
 
     def filing_units(self, people, year, household):
         return [FilingUnit(self.country, year, (person,), "individual") for person in people]
@@ -285,8 +305,9 @@ class ZYTaxSystem(TaxSystemDefaults):
     # -- the return -----------------------------------------------------------------------------------
 
     def _income(self, member, unit, inputs, year) -> "tuple[float, float, float, float]":
-        """``(income, foreign part, ZY pension gross, pool gains)`` booked in the months ``member`` lives in ZY."""
-        months = resident_months(member, year, self.country)
+        """``(income, foreign part, ZY pension gross, pool gains)`` booked in the months ZY taxes ``member``'s
+        worldwide income."""
+        months = self._taxed_months(member, year)
         income = foreign = pension = 0.0
         fx = member.model.fx
         for item in booked(member, unit, inputs, self.currency):

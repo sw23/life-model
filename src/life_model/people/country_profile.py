@@ -48,6 +48,15 @@ class CountryProfile:
         #: The person's block of this country's fields in the household spec (``people[].<block_field>``, the
         #: country fragment's ``person_block`` model), which the spec builder delivers here; None without one.
         self.spec_block: Any = None
+        #: The person's elections in the country's tax system, by name (``True`` when made): a foreign income
+        #: exclusion, a treaty election that makes a foreign account deferred.
+        self.elections: dict[str, Any] = {}
+        #: Foreign tax the country's credit could not use, by credit category and the year it was paid:
+        #: ``{category: {year: amount}}`` in the country's currency (:class:`~life_model.cross_border.ForeignTaxCredit`
+        #: carries it back and forward).
+        self.foreign_tax_carryovers: dict[str, dict[int, float]] = {}
+        #: The credit limit a year left unused, ``{category: {year: amount}}``, for a later year's carryback.
+        self.foreign_tax_unused_limits: dict[str, dict[int, float]] = {}
 
     def __repr__(self) -> str:
         return f"CountryProfile({self.country!r}, person={self.person.name!r})"

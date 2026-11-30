@@ -213,18 +213,28 @@ class TaxInputs:
     * ``elections``: the unit's elections by name (U.S. joint or separate, Canadian pension splitting).
     * ``household``: the system's own answer for this unit from its household pass
       (:meth:`TaxSystem.household_pass`: a credit moved from a spouse, a split pension), empty without one.
+    * ``resourced``: income a treaty's re-sourcing rule makes foreign-source for this (citizenship) system,
+      ``{income category: amount}`` in this system's currency: income sourced in this system's country that a
+      residence system taxed (:class:`~life_model.countries.treaties.Resourcing`).
+    * ``source_caps``: for a residence system whose member a citizenship system also taxes, the treaty's cap on
+      that country's tax on income sourced there, ``{(country, income category): percent}``: the residence system
+      credits that percent of the income as the other country's tax.
     """
 
     hypothetical: tuple[tuple[Any, "IncomeEntry"], ...] = ()
     foreign_tax: Mapping[tuple[str, str], float] = field(default_factory=dict)
     elections: Mapping[str, Any] = field(default_factory=dict)
     household: Mapping[str, Any] = field(default_factory=dict)
+    resourced: Mapping[str, float] = field(default_factory=dict)
+    source_caps: Mapping[tuple[str, str], float] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "hypothetical", tuple(self.hypothetical))
         object.__setattr__(self, "foreign_tax", _frozen_mapping(self.foreign_tax))
         object.__setattr__(self, "elections", _frozen_mapping(self.elections))
         object.__setattr__(self, "household", _frozen_mapping(self.household))
+        object.__setattr__(self, "resourced", _frozen_mapping(self.resourced))
+        object.__setattr__(self, "source_caps", _frozen_mapping(self.source_caps))
 
 
 @dataclass(frozen=True)
@@ -233,8 +243,10 @@ class TaxResult:
 
     ``balance_due`` is negative for a refund. ``by_member`` maps each member's ``unique_id`` to their share
     of ``total``. ``foreign_tax_paid_out`` is the tax this system levied on income sourced here from
-    non-residents, ``{(category, source_country): amount}``, for the next system's credit. ``detail`` is
-    the country's own record (the U.S. ``TaxReturn``).
+    non-residents, ``{(category, source_country): amount}``, for the next system's credit. ``taxed_by_source`` is
+    a resident's income and this system's tax on it after its credits, ``{(income category, source_country):
+    (income, tax)}``, for a citizenship system's relief (a system that does not report it leaves it empty; it is
+    not serialized). ``detail`` is the country's own record (the U.S. ``TaxReturn``).
     """
 
     system: str
@@ -257,10 +269,12 @@ class TaxResult:
     by_member: Mapping[int, float] = field(default_factory=dict)
     foreign_tax_paid_out: Mapping[tuple[str, str], float] = field(default_factory=dict)
     detail: Any = None
+    taxed_by_source: Mapping[tuple[str, str], tuple[float, float]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "by_member", _frozen_mapping(self.by_member))
         object.__setattr__(self, "foreign_tax_paid_out", _frozen_mapping(self.foreign_tax_paid_out))
+        object.__setattr__(self, "taxed_by_source", _frozen_mapping(self.taxed_by_source))
 
 
 def tax_result_to_dict(result: TaxResult) -> dict[str, Any]:
@@ -302,7 +316,7 @@ def tax_result_from_dict(data: dict[str, Any]) -> TaxResult:
     return TaxResult(**data)
 
 
-_RESULT_MAPPINGS = ("by_member", "foreign_tax_paid_out", "detail")
+_RESULT_MAPPINGS = ("by_member", "foreign_tax_paid_out", "detail", "taxed_by_source")
 
 
 @dataclass
@@ -485,6 +499,8 @@ class Disposition:
     acquired: YearMonth | None = None
     selling_costs: float = 0.0
     source_country: str | None = None
+    #: The engine's object for what was sold (a brokerage account), for a system that keeps its own basis of it.
+    holding: Any = None
 
     def __post_init__(self) -> None:
         _check_year_month("Disposition", "disposed", self.disposed)
@@ -920,6 +936,14 @@ class TaxSystem(Protocol):
         recorded with :meth:`record_withholding`, with the account as the payer."""
         ...
 
+    def payment_withholding(self, payer: Any, person: Any, amount: float, category: str) -> "list[PayrollItem]":
+        """The tax withheld from a payment of ``amount`` (gross, in the payer's currency) that ``payer``, a pension or
+        a public pension claim of this system's country, makes to ``person``. ``category`` is the payment's income
+        category (``"pension"``, ``"pension_lump_sum"``, ``"public_pension"``). Each item is in the payer's
+        currency: the payer pays it to the item's sink out of the payment, and the items are recorded with
+        :meth:`record_withholding`, with the payer as the payer."""
+        ...
+
     def basis_at_death(self, asset: Any, *, share: float = 1.0) -> float | None:
         """How far the decedent's ``share`` of ``asset`` moves its basis toward its value at the death: the fraction
         (1.0: to the full value, the U.S. §1014 step-up; 0.5 for a spouse's half of a joint account), or None to
@@ -953,6 +977,9 @@ class TaxSystemDefaults:
     #: Whether the system keeps its own basis record for taxable accounts (:meth:`record_basis` is then told of every
     #: purchase, sale, gift and step-up). The default reads the engine's lots alone.
     keeps_basis: bool = False
+    #: Whether the system credits foreign tax it is passed beyond the earlier systems' non-resident tax: a later
+    #: system's non-resident tax in a year both tax the person, and a residence system's tax for a citizen abroad.
+    credits_foreign_tax: bool = True
 
     def withholds_from(self, job: Any) -> bool:
         return True
@@ -1056,3 +1083,17 @@ class TaxSystemDefaults:
 
     def withdrawal_withholding(self, account: Any, amount: float, *, required: bool = False) -> "list[PayrollItem]":
         return []
+
+    def payment_withholding(self, payer: Any, person: Any, amount: float, category: str) -> "list[PayrollItem]":
+        return []
+
+    def treatment_source(self, kind: Any, person: Any, year: int) -> str | None:
+        """Where this system's treatment of ``kind`` comes from: ``"own"`` (its own rule), ``"treaty"`` (a treaty
+        recognizes the kind's class as deferred), ``"default"`` (the system's foreign-account default) or None (no
+        view). The validator warns ``foreign_account_default_treatment`` for ``"default"``. Without the foreign
+        account rule (:func:`~life_model.cross_border.foreign_treatment`) a view is the system's own."""
+        try:
+            treatment = self.treatment(kind, person, year)  # type: ignore[attr-defined]
+        except NotImplementedError:
+            return None
+        return None if treatment is None else "own"

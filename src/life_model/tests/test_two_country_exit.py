@@ -73,9 +73,13 @@ net 12 x 1,000 + 8,705.88 / 2 (Alex's ZY balance, passed to Blair) + 150 = 16,50
 20,000 x 1.1^2.5 = 25,381.18), a gain of 11,779.40 ZZD = **23,558.81 ZYD**, taxed at 30%: **7,067.64 ZYD**. The ZYD
 fund's gain is 0. ZZ steps the ZZD fund's two lots up to their value, 18,580.29 each. Blair's ZZ TFSA room, frozen at
 9,000 while she lived in ZY (5,000 - 2,400 + 5,000 - 2,400 + 5,000 - 1,200), accrues 2036's 5,000 on her return:
-**14,000**. (In 2036 both systems tax her as a resident for part of the year; with no treaty the coordinator runs ZY
-first, resident since January, so ZY gives no credit for the non-resident tax ZZ withholds from her January-June
-draws.)
+**14,000**.
+
+**Two residence systems in 2036.** Both systems tax Blair as a resident for part of the year; ZY, resident since
+January, runs first and ZZ second, and ZZ's non-resident tax on her January-June draws still reaches ZY's credit. The
+draws are 8,720.34 ZZD gross; ZZ withholds 15%, **1,308.05**, and taxes July-December's 6,000 of draws at 10%: ZZ
+**1,908.05**. ZY: income 2 x 8,720.34 = 17,440.67 ZYD; tax 1,000 + 30% x 7,440.67 = 3,232.20, less the 1,000 credit;
+foreign tax credit min(2 x 1,308.05 = 2,616.10, 2,232.20) = **2,232.20**; with the departure tax, ZY **7,067.64**.
 """
 
 import unittest
@@ -404,6 +408,16 @@ class TestTwoCountryMovers(unittest.TestCase):
             self.assertAlmostEqual(basis, FUND_AT_RETURN / 2, places=4)
         # The engine's lots keep their basis.
         self.assertEqual(sorted(lot.cost_basis for lot in fund.lots), [4_000.0, 8_000.0])
+
+    def test_the_return_year_credits_zzs_tax_in_zy(self):
+        zz, zy = self.zz_return(2036, self.blair), self.zy_return(2036, self.blair)
+        self.assertAlmostEqual(zz.detail.nonresident_tax, 1_308.05, places=2)
+        self.assertAlmostEqual(zz.total, 1_908.05, places=2)
+        inputs = self.zy.settled[(2036, self.blair.unique_id)][1]
+        self.assertAlmostEqual(inputs.foreign_tax[("ZZ", "general")], 2 * zz.detail.nonresident_tax, places=6)
+        self.assertAlmostEqual(zy.income_tax_national, 3_232.20, places=2)
+        self.assertAlmostEqual(zy.foreign_tax_credit, 2_232.20, places=2)
+        self.assertAlmostEqual(zy.total, 7_067.64, places=2)
 
     def test_tfsa_room_was_frozen_abroad_and_accrues_on_return(self):
         state = self.blair.profile("ZZ").rooms["zz_tfsa"]
