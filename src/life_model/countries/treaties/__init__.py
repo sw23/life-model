@@ -127,8 +127,10 @@ class Resourcing:
 
     Income sourced in the citizenship country that the residence system taxed (net of its credit for the
     citizenship country's tax, at most the article's cap) is treated by the citizenship system as foreign-source in
-    the same category, so it credits the residence system's tax on it. ``categories`` limits the rule to those
-    income categories (None: every category).
+    the same category, so it credits the residence system's tax on it. Only a category an article caps is re-sourced
+    (an article only the residence country may tax caps it at 0): for any other the residence system credits the
+    citizenship country's whole tax. ``categories`` limits the rule to those income categories (None: every
+    category).
     """
 
     categories: frozenset[str] | None = None

@@ -122,6 +122,7 @@ country.
 
 import unittest
 import warnings
+from math import inf
 
 from ..account.bank import BankAccount
 from ..account.brokerage import BrokerageAccount, Lot
@@ -795,6 +796,86 @@ class TestANonresidentAliensFDAP(unittest.TestCase):
         self.assertAlmostEqual(US_NONRESIDENT.tax_on(seen, ann, 2026).total, 2_550.0, places=6)
         register_us_zy_treaty(self, articles={"public_pension": Article("residence")})
         self.assertEqual(US_NONRESIDENT.tax_on(seen, ann, 2026).total, 0.0)
+
+
+#: The 2026 single brackets: ``(upper bound, percent)``.
+SINGLE_2026 = ((12_400, 10), (50_400, 12), (105_700, 22), (201_775, 24), (256_225, 32), (640_600, 35), (inf, 37))
+
+
+def single_tax(taxable: float) -> float:
+    """The 2026 tax on ``taxable`` dollars of a single filer's ordinary income."""
+    tax = lower = 0.0
+    for upper, rate in SINGLE_2026:
+        tax += max(0.0, min(taxable, upper) - lower) * rate / 100
+        lower = upper
+    return tax
+
+
+def zy_tax(income: float) -> float:
+    """ZY's tax on ``income`` ZYD: 10% to 10,000 and 30% above."""
+    return 0.1 * min(income, 10_000) + 0.3 * max(0.0, income - 10_000)
+
+
+class TestAUSCitizensUSInterestInZY(unittest.TestCase):
+    """U.S. interest of a U.S. citizen living in ZY: neither country credits the other's tax on the same income.
+
+    Sam, a U.S. citizen, lives in ZY all of 2026, earns 800,000 ZYD ($100,000) from a ZY job and holds $500,000 in a
+    U.S. bank at 2%, compounded monthly: interest I = 500,000 x ((1 + 0.02/12)^12 - 1) = 10,092.18. ZY credits by
+    category (passive: dividends and interest). The treaty re-sources.
+
+    * U.S. tax before credits: T = tax(100,000 + I - 16,100) = 1,240 + 4,560 + 22% x 43,592.18 = 15,390.28; the
+      interest's share T x I / (100,000 + I) = 1,410.83.
+    * ZY tax: 1,000 + 30% x (800,000 + 8 I - 10,000) = 262,221.23 ZYD.
+
+    **The interest article leaves interest to the residence country** (``taxed_by="residence"``): the U.S. may not tax
+    a ZY resident's interest at source, so ZY's credit for the U.S. tax on it is capped at 0 (``source_caps``), and the
+    U.S. re-sources it and credits ZY's tax: ZY **262,221.23 ZYD**; the U.S. credit covers its whole tax (ZY's tax on
+    the interest, 262,221.23 x 8 I / (800,000 + 8 I) / 8 = 3,004.74 dollars, is over its 1,410.83 limit): **0**.
+
+    **No interest article**: the U.S. is the interest's source country without a cap, so ZY credits the U.S. tax on it
+    in full and the U.S. does not re-source it: U.S. **1,410.83**; ZY 262,221.23 - 8 x 1,410.83 = **250,934.58 ZYD**.
+
+    Either way the interest bears ZY's rate. Re-sourcing the uncapped interest too would have each country credit the
+    other's tax on it, leaving 1,616.82 dollars on it, less than either country's tax.
+    """
+
+    def _run(self, articles):
+        _, zy = register_stub_countries(
+            self,
+            zy=ZYTaxSystem(
+                foreign_tax_credit=ForeignTaxCredit({"passive": {"dividends", "interest"}, "general": None})
+            ),
+        )
+        register_us_zy_treaty(self, articles=articles)
+        model = _model()
+        sam = _person(model, "Sam", 50, 67, country="ZY", citizenships=["US"])
+        BankAccount(sam, company="ZY Bank", balance=500_000, interest_pct=0.0)
+        BankAccount(sam, company="US Bank", balance=500_000, interest_pct=2.0, jurisdiction="US", currency="USD")
+        Job(sam, company="ZY Works", salary=Salary(model, base_annual=800_000))
+        _run(self, model)
+        interest = 500_000 * ((1 + 0.02 / 12) ** 12 - 1)
+        us = model.tax_returns[(2026, sam.unique_id)]
+        self.assertAlmostEqual(us.total_income, 100_000 + interest, places=6)
+        tax = single_tax(100_000 + interest - 16_100)
+        self.assertAlmostEqual(us.ordinary_tax, tax, places=6)
+        result, inputs = zy.settled[(2026, sam.unique_id)]
+        self.assertAlmostEqual(result.income_tax_national, zy_tax(800_000 + 8 * interest), places=6)
+        return us, result, inputs, tax * interest / (100_000 + interest)
+
+    def test_a_residence_only_article_caps_the_zy_credit_at_nothing(self):
+        us, zy, inputs, _share = self._run({"interest": {"taxed_by": "residence"}})
+        self.assertEqual(dict(inputs.source_caps), {("US", "interest"): 0.0})
+        self.assertEqual(dict(inputs.foreign_tax), {})
+        self.assertAlmostEqual(zy.total, 262_221.23, places=2)
+        self.assertAlmostEqual(us.federal_tax, 0.0, places=6)
+
+    def test_without_an_article_zy_credits_the_us_tax_and_the_us_does_not_re_source(self):
+        us, zy, inputs, share = self._run({})
+        self.assertAlmostEqual(share, 1_410.83, places=2)
+        self.assertAlmostEqual(inputs.foreign_tax[("US", "interest")], 8 * share, places=6)
+        self.assertAlmostEqual(zy.total, 262_221.23 - 8 * share, places=2)
+        self.assertAlmostEqual(zy.total, 250_934.58, places=2)
+        self.assertAlmostEqual(us.federal_tax, share, places=6)
 
 
 if __name__ == "__main__":

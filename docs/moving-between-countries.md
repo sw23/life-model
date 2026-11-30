@@ -92,14 +92,16 @@ treaty's `ordering` overrides the default for its pair. Then it computes them in
   is passed the residence system's tax on the person's income by category and source
   (`TaxResult.taxed_by_source`).
 - **Re-sourcing.** Under a treaty with a `Resourcing` rule, the residence system's tax on income sourced in the
-  citizenship country counts as foreign tax too, and that income is passed as `TaxInputs.resourced`: foreign-source
-  for the citizenship system's limit. The residence system, computed first, is passed the treaty's caps on the
-  citizenship country's tax on that income (`TaxInputs.source_caps`) and credits the capped amount.
+  citizenship country, in a category an article caps, counts as foreign tax too, and that income is passed as
+  `TaxInputs.resourced`: foreign-source for the citizenship system's limit. The residence system, computed first, is
+  passed the treaty's caps on the citizenship country's tax on that income (`TaxInputs.source_caps`) and credits the
+  capped amount. Income of a category no article caps is not re-sourced (the residence system credits the citizenship
+  country's whole tax on it, below), so the two systems never credit each other's tax on the same income.
 - **The citizenship country as a source.** A residence system credits the treaty's cap on a citizenship country's tax
-  on its own source income (`source_caps`), with or without a re-sourcing rule. Where no treaty article caps a
-  category, the citizenship system is computed first with no foreign tax, and its tax on that income
-  (`taxed_by_source`) is passed to the residence system as foreign tax: the citizenship country is the source country
-  there.
+  on its own source income (`source_caps`), with or without a re-sourcing rule; an article only the residence country
+  may tax (`taxed_by="residence"`) caps it at 0. Where no treaty article caps a category, the citizenship system is
+  computed first with no foreign tax, and its tax on that income (`taxed_by_source`) is passed to the residence system
+  as foreign tax: the citizenship country is the source country there.
 
 A system that does not credit foreign tax says so (`credits_foreign_tax = False`) and is passed neither a later
 system's source tax nor a residence system's tax.

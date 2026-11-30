@@ -27,13 +27,14 @@ current year it:
 
 **Citizens abroad.** A system connected to a member as ``CITIZEN_ABROAD`` runs after the residence systems and is
 also passed their tax on the member's income by source (:attr:`~life_model.tax_system.TaxResult.taxed_by_source`)
-as foreign tax. Under a treaty with a :class:`~life_model.countries.treaties.Resourcing` rule, the residence tax on
-income sourced in the citizenship country counts too, and that income is passed as
-:attr:`~life_model.tax_system.TaxInputs.resourced` (foreign-source for the citizenship system's limit); the
-residence system, computed first, is passed the treaty's caps on the citizenship country's tax on its own source
-income (:attr:`~life_model.tax_system.TaxInputs.source_caps`), which it credits, with or without a re-sourcing rule;
-for a category no treaty caps it is passed the citizenship system's tax on that income (computed first, with no
-foreign tax of its own) as foreign tax.
+as foreign tax. The residence system, computed first, is passed the treaty's caps on the citizenship country's tax on
+its own source income (:attr:`~life_model.tax_system.TaxInputs.source_caps`; an article only the residence country
+may tax caps it at 0), which it credits, with or without a re-sourcing rule; for a category no treaty caps it is
+passed the citizenship system's tax on that income (computed first, with no foreign tax of its own) as foreign tax.
+Under a treaty with a :class:`~life_model.countries.treaties.Resourcing` rule, the residence tax on income of a capped
+category sourced in the citizenship country counts too, and that income is passed as
+:attr:`~life_model.tax_system.TaxInputs.resourced` (foreign-source for the citizenship system's limit). Income of an
+uncapped category is not re-sourced: the residence system has credited the citizenship country's whole tax on it.
 
 It answers the payment unit's tax questions in the payment currency: :meth:`tax_with` (the year's tax with a
 prospective draw or sale, which the waterfall sizes its taxable steps against) and :meth:`marginal_cost` (what
@@ -593,9 +594,17 @@ class TaxCoordinator:
 
             for country, category, source_country, source, income, tax, shares in foreign.relief:
                 if source_country == system.country:
+                    # Only income whose source tax the residence system credits up to a treaty cap is re-sourced:
+                    # the residence system credits the whole of an uncapped category's tax, so crediting its tax
+                    # back would have each system credit the other's tax on the same income.
                     treaty = treaty_for(country, system.country)
                     rule = treaty.resourcing if treaty is not None else None
-                    if rule is None or not rule.covers(category) or tax <= 0:
+                    if (
+                        rule is None
+                        or not rule.covers(category)
+                        or category not in self._capped_categories(country, system.country)
+                        or tax <= 0
+                    ):
                         continue
                     moved = mine_of(income, source, shares)
                     if moved is not None:
@@ -609,17 +618,9 @@ class TaxCoordinator:
 
     @staticmethod
     def _capped_categories(residence: str, citizenship: str) -> "frozenset[str]":
-        """The income categories whose source tax the treaty between the two countries caps."""
-        from .countries.treaties import treaty_for
-
-        treaty = treaty_for(residence, citizenship)
-        if treaty is None:
-            return frozenset()
-        return frozenset(
-            category
-            for category, article in (treaty.articles or {}).items()
-            if article.source_cap_pct is not None and article.taxed_by != "residence"
-        )
+        """The income categories whose source tax the treaty between the two countries caps (an article only the
+        residence country may tax caps it at nothing)."""
+        return frozenset(_treaty_caps(residence, citizenship))
 
     def _source_caps(self, system, unit: FilingUnit) -> "dict[tuple[str, str], float]":
         """For a residence system: the treaty caps on the tax of each citizenship system computed after it that taxes
@@ -627,19 +628,13 @@ class TaxCoordinator:
         plan = self._systems_and_units()
         if len(plan) < 2 or not any(RESIDENT in self._kinds(system.country, m) for m in unit.members):
             return {}
-        from .countries.treaties import treaty_for
-
         caps: dict[tuple[str, str], float] = {}
         index = next(i for i, (s, _) in enumerate(plan) if s is system)
         for other, _units in plan[index + 1 :]:
             if not any(CITIZEN_ABROAD in self._kinds(other.country, m) for m in unit.members):
                 continue
-            treaty = treaty_for(system.country, other.country)
-            if treaty is None:
-                continue
-            for category, article in (treaty.articles or {}).items():
-                if article.source_cap_pct is not None and article.taxed_by != "residence":
-                    caps[(other.country, category)] = article.source_cap_pct
+            for category, cap in _treaty_caps(system.country, other.country).items():
+                caps[(other.country, category)] = cap
         return caps
 
 
@@ -685,6 +680,24 @@ def _collect_foreign_tax(foreign: _Passed, country: str, result: TaxResult, unit
     if relief:
         for (category, source), (income, tax) in result.taxed_by_source.items():
             foreign.relief.append((country, category, source, result.currency, income, tax, shares))
+
+
+def _treaty_caps(residence: str, citizenship: str) -> "dict[str, float]":
+    """The treaty between the two countries' cap on the citizenship country's tax on income sourced there, by income
+    category, in percent: an article's ``source_cap_pct``, or 0 for an article only the residence country may tax.
+    A category with no article, or an article without a cap, is not capped."""
+    from .countries.treaties import RESIDENCE, treaty_for
+
+    treaty = treaty_for(residence, citizenship)
+    if treaty is None:
+        return {}
+    caps = {}
+    for category, article in (treaty.articles or {}).items():
+        if article.taxed_by == RESIDENCE:
+            caps[category] = 0.0
+        elif article.source_cap_pct is not None:
+            caps[category] = article.source_cap_pct
+    return caps
 
 
 def _treaty_order(systems: list) -> list:
