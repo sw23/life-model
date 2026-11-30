@@ -16,7 +16,6 @@ Frames are built lazily from the model on first use, so ``run()`` stays cheap fo
 ignore its return value.
 """
 
-import functools
 import json
 import os
 import re
@@ -188,13 +187,22 @@ def _require_parquet() -> None:
         ) from exc
 
 
-@functools.cache
+#: ``_spec_kinds``' answer, with the registry and fragment generations it was read at.
+_SPEC_KINDS: tuple[tuple[int, int], dict[str, str]] = ((-1, -1), {})
+
+
 def _spec_kinds() -> dict[str, str]:
-    """The household spec ``kind`` of each core class a spec item builds (from ``CORE_CLASS``)."""
+    """The household spec ``kind`` of each core class a spec item builds (from ``CORE_CLASS``), read again after a
+    country or a spec fragment registers or leaves."""
+    global _SPEC_KINDS
     from typing import get_args
 
-    from .spec import schema
+    from .countries import registry_generation
+    from .spec import fragments, schema
 
+    key = (registry_generation(), fragments.generation())
+    if _SPEC_KINDS[0] == key:
+        return _SPEC_KINDS[1]
     kinds: dict[str, str] = {}
     pending = [schema.SpecModel]
     while pending:
@@ -205,6 +213,7 @@ def _spec_kinds() -> dict[str, str]:
         values = get_args(field.annotation) if field is not None else ()
         if core is not None and len(values) == 1:
             kinds[core] = values[0]
+    _SPEC_KINDS = (key, kinds)
     return kinds
 
 

@@ -92,6 +92,7 @@ __all__ = [
     "extractor_functions",
     "fragment_for",
     "fragments",
+    "generation",
     "holds_legacy_field",
     "load_pack_fragments",
     "on_change",
@@ -364,6 +365,7 @@ _FRAGMENTS: dict[str | None, SpecFragment] = {}
 _TEST_ONLY: set[str] = set()
 _CLOSED = False
 _ASSEMBLERS: list[Callable[[], None]] = []
+_GENERATION = 0
 
 
 def fragments() -> tuple[SpecFragment, ...]:
@@ -512,7 +514,15 @@ def on_change(assembler: Callable[[], None]) -> None:
     _ASSEMBLERS.append(assembler)
 
 
+def generation() -> int:
+    """A number that changes whenever a fragment is registered or removed: a key for caching an answer read off the
+    registered fragments or the spec models."""
+    return _GENERATION
+
+
 def _reassemble() -> None:
+    global _GENERATION
+    _GENERATION += 1
     for assembler in _ASSEMBLERS:
         assembler()
 

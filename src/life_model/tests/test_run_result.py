@@ -359,6 +359,27 @@ class TestMonthlyPositions(unittest.TestCase):
                 loaded = RunResult.load(detailed.to_parquet(folder / "parquet"))
                 pd.testing.assert_frame_equal(loaded.monthly_positions, positions, check_dtype=False)
 
+    def test_a_kind_a_fragment_registers_after_the_first_lookup_is_known(self):
+        from typing import Literal
+
+        from ..countries import Country, register_country, unregister_country
+        from ..currency import Currency
+        from ..results import position_type
+        from ..spec import fragments
+        from ..spec import schema as s
+
+        register_country(Country(code="ZZ", name="Stubland", currency=Currency("ZZD", "Z$", 2)), test_only=True)
+        self.addCleanup(unregister_country, "ZZ")
+        self.assertEqual(position_type("StubVault:Alex's vault"), "stub_vault")  # no spec item builds it yet
+
+        class StubVaultAccount(s.SpecModel):
+            CORE_CLASS = "StubVault"
+            kind: Literal["zz_vault"]
+
+        fragments.register_fragment(fragments.SpecFragment("ZZ", accounts=(StubVaultAccount,)), test_only=True)
+        self.addCleanup(fragments.unregister_fragment, "ZZ")
+        self.assertEqual(position_type("StubVault:Alex's vault"), "zz_vault")
+
     def test_positions_use_spec_kinds_home_ids_for_mortgages_and_joint_owners(self):
         spec = minimal(
             accounts=[
