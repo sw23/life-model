@@ -2506,7 +2506,7 @@ class _SpecChecker:
                         "invalid_recurrence_day",
                     )
             if isinstance(event, s.ClaimPublicPensionEvent) and not _claims_social_security(event):
-                self.check_public_pension_claim(event, path)
+                self.check_public_pension_claim(event, path, year)
             if _claims_social_security(event):
                 person = self.people.get(event.person)
                 if person is not None and person.social_security is None:
@@ -2523,16 +2523,39 @@ class _SpecChecker:
                         "ss_claim_too_early",
                     )
 
-    def check_public_pension_claim(self, event, path: str) -> None:
+    def check_public_pension_claim(self, event, path: str, year: int | None) -> None:
         """A ``claim_public_pension`` of a program other than Social Security, which gives the person a claim on it:
-        the program must be registered (``Country.public_pensions``). Its country's own checks
-        (``SpecFragment.checks``) cover what else the claim needs."""
+        the program must be registered (``Country.public_pensions``), and the person's age at the claim (``year``:
+        the year it resolves to) within the program's claim ages (``PublicPension.claim_ages``, when the program
+        can say them without a person). Its country's own checks (``SpecFragment.checks``) cover what else the
+        claim needs, including a rule its pack has not filled in."""
+        from ..countries import CountryRuleMissing
         from ..public_pension import UnknownPublicPensionError, get_public_pension
 
         try:
-            get_public_pension(event.program)
+            program = get_public_pension(event.program)
         except UnknownPublicPensionError as exc:
             self.error(f"{path}.program", str(exc), "claim a registered program.", "unknown_public_pension")
+            return
+        try:
+            ages = program.claim_ages(self.config)
+        except CountryRuleMissing:
+            return
+        person = self.people.get(event.person)
+        if ages is None or person is None:
+            return
+        own_age = event.at.person is None or event.at.person == event.person
+        age = event.at.age if own_age else None
+        if age is None and year is not None:
+            age = person.age + (year - self.start)
+        earliest, latest = ages
+        if age is not None and not earliest <= age <= latest:
+            self.error(
+                f"{path}.at",
+                f"{program.name} is claimed from age {earliest:g} to {latest:g}; {person.name} would be {age:g}.",
+                f"claim between {earliest:g} and {latest:g}.",
+                "claim_age_out_of_range",
+            )
 
     def _cycle(self, event, by_id: dict) -> bool:
         seen = set()

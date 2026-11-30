@@ -39,6 +39,9 @@ class _MissingRules(PublicPensionDefaults):
     def claim_range(self, person: Any) -> tuple[float, float]:
         raise missing(self.feature)
 
+    def claim_ages(self, config: Any) -> tuple[float, float] | None:
+        raise missing(self.feature)
+
     def adjustment(self, claim: Any) -> float:
         raise missing(self.feature)
 

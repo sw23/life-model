@@ -212,6 +212,20 @@ class TestCountryDataIncomplete(unittest.TestCase):
         data["people"][0]["accounts"].append({"kind": "bank", "company": "Lakeshore Bank", "country": "CA"})
         self.assertEqual(set(incomplete(validate_spec(data))), {"cross_border"})
 
+    def test_a_non_residents_claim_on_a_canadian_pension_needs_the_pension_and_cross_border(self):
+        data = minimal()
+        data["events"] = [
+            {
+                "action": "claim_public_pension",
+                "person": data["people"][0]["id"],
+                "at": {"age": 66},
+                "program": "ca_cpp",
+            }
+        ]
+        self.assertEqual(set(incomplete(validate_spec(data))), {"cpp", "cross_border"})
+        data["events"][0]["program"] = "ca_oas"
+        self.assertEqual(set(incomplete(validate_spec(data))), {"oas", "cross_border"})
+
     def test_a_filled_feature_is_let_through_and_a_partial_one_warns(self):
         spec = ca_spec(accounts=[{"kind": "tfsa", "country": "CA"}])
         fill(self, "tfsa")

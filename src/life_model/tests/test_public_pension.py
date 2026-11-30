@@ -356,3 +356,32 @@ class TestTheSpecEvent(unittest.TestCase):
         self.assertEqual(
             (john.public_pension("zz_pension").claim_age, john.social_security.withdrawal_start_age), (66, 67)
         )
+
+    def test_a_claim_outside_the_programs_claim_ages_is_an_error(self):
+        """The validator checks a claim against the program's claim ages (``claim_ages``, read from the config
+        alone): ZZ's pension is claimed from 60 to 70, so 58 is refused before the build raises, and a year-dated
+        claim is checked at the person's age that year."""
+        register_stub_countries(self)
+        early = self._spec(
+            {"action": "claim_public_pension", "program": "zz_pension", "person": "john", "at": {"age": 58}}
+        )
+        (finding,) = [f for f in validate_spec(early) if f.code == "claim_age_out_of_range"]
+        self.assertEqual(finding.path, f"events[{len(early.events) - 1}].at")
+        self.assertIn("60 to 70", finding.message)
+        john_age = next(p for p in early.people if p.id == "john").age
+        late = self._spec(
+            {
+                "action": "claim_public_pension",
+                "program": "zz_pension",
+                "person": "john",
+                "at": {"year": early.meta.start_year + 71 - john_age},
+            }
+        )
+        self.assertIn("claim_age_out_of_range", [f.code for f in validate_spec(late)])
+        self.assertEqual(ZZ_PENSION.claim_ages(early_config()), (60.0, 70.0))
+
+
+def early_config():
+    from ..config.financial_config import FinancialConfig
+
+    return FinancialConfig()

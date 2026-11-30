@@ -348,6 +348,7 @@ A country lists its public pension programs in `Country.public_pensions`. Each i
 | `record_for(person)` | The person's record in the program, created when first asked for. |
 | `eligible(person, year)` | Whether the record (or, under a totalization agreement, a linked program's periods) qualifies for a benefit. |
 | `claim_range(person)`, `adjustment(claim)` | The earliest and latest claim ages, and the factor for the claim age (early reduction, delayed credit). |
+| `claim_ages(config)` | The claim ages from the config alone, without a person: the validator checks a spec's claim against them (`claim_age_out_of_range`); None when they depend on the person. A pack whose rule is not filled in raises `CountryRuleMissing`, and the validator leaves the claim to the pack's own checks. |
 | `benefit(claim)`, `spousal(claim)`, `survivor(deceased)` | This month's own benefit, the spousal benefit on top, and the floor a surviving spouse's benefit gets. |
 | `indexation(year, currency)`, `statement_estimate(claim)` | The yearly increase (percent), and the program's own estimate of the benefit. |
 
@@ -626,8 +627,8 @@ The features and their status (generated from `features.py` by `scripts/generate
 | `fhsa` (First Home Savings Account) | missing | The annual and lifetime limits with carry-forward, deductible contributions, the tax-free qualifying withdrawal for a first home, the transfer to an RRSP, and closure at the plan's time limit. | An fhsa account. |
 | `hbp` (Home Buyers' Plan) | missing | RRSP withdrawals for a first home up to the limit, repayment over the repayment period, and a shortfall added to income. | An hbp_withdrawal event. |
 | `non_registered_acb` (Non-registered accounts (adjusted cost base)) | missing | Gains on the average cost of identical properties across all of a taxpayer's accounts (the ACB pool), the superficial-loss rule, and foreign-currency holdings at each transaction's rate. | A brokerage account of a Canadian resident. |
-| `cpp` (Canada Pension Plan) | missing | The retirement pension from a statement estimate or the contributory record, the early and late adjustments, the post-retirement benefit, survivor rules, the death benefit and indexation. | people[].canada.cpp; a claim on ca_cpp. |
-| `oas` (Old Age Security) | missing | The OAS pension by years of residence, deferral, the increase at the later age, the recovery tax on the return, and the residence rule for payment abroad. | people[].canada.oas; a claim on ca_oas. |
+| `cpp` (Canada Pension Plan) | missing | The retirement pension from a statement estimate or the contributory record, the early and late adjustments, the post-retirement benefit, survivor rules, the death benefit and indexation. | people[].canada.cpp; a claim on ca_cpp (by a non-resident too, with cross_border). |
+| `oas` (Old Age Security) | missing | The OAS pension by years of residence, deferral, the increase at the later age, the recovery tax on the return, and the residence rule for payment abroad. | people[].canada.oas; a claim on ca_oas (by a non-resident too, with cross_border). |
 | `ccb` (Canada Child Benefit) | missing | The benefit per child by age band, phased out on adjusted family net income, paid monthly over the July-to-June benefit year. | A Canadian resident household with a child. |
 | `gst_credit` (GST/HST credit) | missing | The credit on adjusted family net income, paid quarterly over the July-to-June benefit year. | Every Canadian resident household (a warning: a credit the household may receive is left out). |
 | `housing` (Housing) | missing | CMHC mortgage-default insurance added to the principal, Ontario land transfer tax with Toronto's municipal tax and the first-time-buyer refunds, no mortgage-interest deduction, and the principal residence exemption on a sale. | A home a Canadian resident owns or buys. |
@@ -635,7 +636,7 @@ The features and their status (generated from `features.py` by `scripts/generate
 | `health` (Health) | missing | OHIP, the Ontario Drug Benefit, out-of-pocket cost bands, long-term care co-payments and the medical expense credit's inputs. | Health costs for a Canadian resident (people[].healthcare). |
 | `life_table` (Life table) | missing | The Statistics Canada period life table, for stochastic mortality while living in Canada. | Stochastic mortality for a Canadian resident. |
 | `indexation` (Indexation) | missing | Projecting the year table past its last published year by the CAD CPI, each amount rounded as its statute says. | A run past the last year in tax_years (once the table has a year). |
-| `cross_border` (Cross-border) | missing | Part-year and non-resident returns, the departure and arrival rules, Canada's view of foreign registered plans, and the foreign tax credit. | A Canadian connection in a month the person does not live in Canada (an account there, or a move); a Canadian resident's U.S. account, U.S. job or Social Security. |
+| `cross_border` (Cross-border) | missing | Part-year and non-resident returns, the departure and arrival rules, Canada's view of foreign registered plans, and the foreign tax credit. | A Canadian connection in a month the person does not live in Canada (an account there, or a move); a Canadian resident's U.S. account, U.S. job or Social Security; a non-resident's claim on ca_cpp or ca_oas. |
 
 <!-- END: Canada feature status -->
 

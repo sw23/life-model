@@ -310,9 +310,14 @@ class TestPensionClaims(unittest.TestCase):
     def test_an_unknown_program_is_an_error(self):
         self.assertIn("unknown_public_pension", errors(spec_with(events=[self.claim("zq_pension", {"age": 65})])))
 
-    def test_a_claim_age_the_program_refuses_fails_the_build(self):
-        with self.assertRaisesRegex(ValueError, "ZY pension can be claimed from age 65.0 to 70.0, not 64"):
-            build(spec_with(events=[self.claim("zy_pension", {"year": 2026})]))
+    def test_a_claim_age_the_program_refuses_is_an_error_and_fails_the_build(self):
+        """The validator refuses it from the program's claim ages; built without the checks, the claim raises."""
+        spec = spec_with(events=[self.claim("zy_pension", {"year": 2026})])
+        self.assertIn("claim_age_out_of_range", errors(spec))
+        refused = self.assertRaisesRegex(ValueError, "ZY pension can be claimed from age 65.0 to 70.0, not 64")
+        with refused, warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            build_model(spec, seed=1, config=stub_fx_config(), check=False)
 
     def test_the_extractor_reads_the_claim_back(self):
         spec = spec_with({"zedland": {"flat_monthly": 100}}, [self.claim("zz_flat", {"age": 65})])

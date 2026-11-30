@@ -168,6 +168,12 @@ class USSocialSecurity(PublicPensionDefaults):
         config = person.model.config
         return float(get_min_early_retirement_age(config)), float(get_max_delayed_retirement_credit_age(config))
 
+    def claim_ages(self, config: Any) -> tuple[float, float]:
+        """The same ages from ``config`` (a ``FinancialConfig``)."""
+        from ...insurance.social_security import get_max_delayed_retirement_credit_age, get_min_early_retirement_age
+
+        return float(get_min_early_retirement_age(config)), float(get_max_delayed_retirement_credit_age(config))
+
     def adjustment(self, claim: Any) -> float:
         """The early-reduction or delayed-credit factor for the claim's age."""
         return claim.claim_adjustment()

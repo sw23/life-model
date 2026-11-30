@@ -50,6 +50,13 @@ _WARN_ONLY = frozenset({"gst_credit"})
 #: The Canadian events that name an RRSP (``account``), and the kinds it may be.
 _RRSP_EVENTS = ("convert_rrsp_to_rrif", "hbp_withdrawal")
 _RRSP_KINDS = ("rrsp", "spousal_rrsp")
+#: The feature a claim on each Canadian public pension needs, by program.
+_PENSION_FEATURES = {"ca_cpp": "cpp", "ca_oas": "oas"}
+
+
+def _claimed_program(event: Any) -> str | None:
+    """The program a ``claim_public_pension`` event claims (None for another event)."""
+    return getattr(event, "program", None) if getattr(event, "action", None) == "claim_public_pension" else None
 
 
 @lru_cache(maxsize=1)
@@ -114,6 +121,8 @@ def _involves_canada(spec) -> bool:
                 return True
     for event in spec.events:
         if getattr(event, "country", None) == CA or getattr(getattr(event, "account", None), "country", None) == CA:
+            return True
+        if _claimed_program(event) in _PENSION_FEATURES:
             return True
     return False
 
@@ -203,9 +212,13 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
 
     for i, event in enumerate(spec.events):
         path = f"events[{i}]"
+        program = _claimed_program(event)
         if event.person not in residents:
             if isinstance(event, s.MoveEvent) and event.country == CA:
                 need("cross_border", path, "a move to Canada")
+            if program in _PENSION_FEATURES:
+                need("cross_border", path, f"a non-resident's claim on {program}")
+                need(_PENSION_FEATURES[program], path, f"a claim on {program}")
             continue
         action = event.action
         if action == "convert_rrsp_to_rrif":
@@ -216,8 +229,8 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
             need("death", path, "a die event")
         elif action == "buy_home":
             need("housing", path, "a home purchase")
-        elif action == "claim_public_pension" and event.program in ("ca_cpp", "ca_oas"):
-            need("cpp" if event.program == "ca_cpp" else "oas", path, f"a claim on {event.program}")
+        elif program in _PENSION_FEATURES:
+            need(_PENSION_FEATURES[program], path, f"a claim on {program}")
         account = getattr(event, "account", None)
         if account is not None and not isinstance(account, str):
             for code, why in _account_features(account):

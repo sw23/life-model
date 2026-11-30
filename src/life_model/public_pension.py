@@ -232,6 +232,13 @@ class PublicPension(Protocol):
         """The earliest and latest claim ages."""
         ...
 
+    def claim_ages(self, config: Any) -> "tuple[float, float] | None":
+        """The earliest and latest claim ages from ``config`` (a ``FinancialConfig``) alone, without a person: what
+        the validator checks a spec's claim against. None when they depend on the person (the validator then leaves
+        the claim age to the build). A pack whose rule is not filled in raises
+        :class:`~life_model.countries.CountryRuleMissing`."""
+        ...
+
     def adjustment(self, claim: Any) -> float:
         """The factor on the benefit for claiming at ``claim.claim_age`` (early reduction, delayed credit)."""
         ...
@@ -332,6 +339,9 @@ class PublicPensionDefaults:
         return self.periods(person, year) >= self.abroad_minimum_years
 
     def claim_range(self, person: Any) -> tuple[float, float]:
+        return self.earliest_claim_age, self.latest_claim_age
+
+    def claim_ages(self, config: Any) -> "tuple[float, float] | None":
         return self.earliest_claim_age, self.latest_claim_age
 
     def adjustment(self, claim: Any) -> float:

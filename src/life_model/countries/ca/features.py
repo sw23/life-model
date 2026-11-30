@@ -28,6 +28,8 @@ There are no placeholder numbers anywhere in the pack: a value that looks real b
 
 from dataclasses import dataclass
 
+from .. import CountryRuleMissing
+
 __all__ = [
     "DONE",
     "FEATURES",
@@ -185,18 +187,23 @@ FEATURES: tuple[Feature, ...] = (
         "Canada Pension Plan",
         "The retirement pension from a statement estimate or the contributory record, the early and late "
         "adjustments, the post-retirement benefit, survivor rules, the death benefit and indexation.",
-        "people[].canada.cpp; a claim on ca_cpp.",
+        "people[].canada.cpp; a claim on ca_cpp (by a non-resident too, with cross_border).",
         ("tax_years.<year>.pensions.cpp_*",),
-        ("CanadaPensionPlan (ca_cpp)",),
+        ("CanadaPensionPlan (ca_cpp)", "CanadaPensionPlan.claim_range", "CanadaPensionPlan.claim_ages"),
     ),
     Feature(
         "oas",
         "Old Age Security",
         "The OAS pension by years of residence, deferral, the increase at the later age, the recovery tax on the "
         "return, and the residence rule for payment abroad.",
-        "people[].canada.oas; a claim on ca_oas.",
+        "people[].canada.oas; a claim on ca_oas (by a non-resident too, with cross_border).",
         ("tax_years.<year>.pensions.oas_*",),
-        ("OldAgeSecurity (ca_oas)", "the OAS recovery tax in CATaxSystem.federal_tax"),
+        (
+            "OldAgeSecurity (ca_oas)",
+            "OldAgeSecurity.claim_range",
+            "OldAgeSecurity.claim_ages",
+            "the OAS recovery tax in CATaxSystem.federal_tax",
+        ),
     ),
     Feature(
         "ccb",
@@ -267,7 +274,7 @@ FEATURES: tuple[Feature, ...] = (
         "Part-year and non-resident returns, the departure and arrival rules, Canada's view of foreign registered "
         "plans, and the foreign tax credit.",
         "A Canadian connection in a month the person does not live in Canada (an account there, or a move); a "
-        "Canadian resident's U.S. account, U.S. job or Social Security.",
+        "Canadian resident's U.S. account, U.S. job or Social Security; a non-resident's claim on ca_cpp or ca_oas.",
         (),
         (
             "CATaxSystem.connections (non-resident months)",
@@ -279,11 +286,11 @@ FEATURES: tuple[Feature, ...] = (
 )
 
 
-class CountryFeatureMissing(RuntimeError):
+class CountryFeatureMissing(CountryRuleMissing):
     """A Canadian rule that is not filled in yet: ``feature`` is the :class:`Feature` code.
 
-    Deliberately not a ``NotImplementedError``, which some neutral code reads as "this system has no view": a
-    missing Canadian rule must stop the run, never be skipped.
+    A :class:`~life_model.countries.CountryRuleMissing`, deliberately not a ``NotImplementedError``, which some
+    neutral code reads as "this system has no view": a missing Canadian rule must stop the run, never be skipped.
     """
 
     def __init__(self, feature_code: str):

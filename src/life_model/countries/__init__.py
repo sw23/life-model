@@ -33,6 +33,7 @@ from ..tax_system import TaxSystem
 __all__ = [
     "DEFAULT_COUNTRY",
     "Country",
+    "CountryRuleMissing",
     "RegionFieldError",
     "UnknownCountryError",
     "UnknownRegionError",
@@ -60,6 +61,14 @@ class UnknownRegionError(ValueError):
 
 class RegionFieldError(ValueError):
     """A region given under a field the country does not use (``{country: CA, state: ON}``)."""
+
+
+class CountryRuleMissing(RuntimeError):
+    """A country pack's rule that is not filled in yet (a pack raises a subclass naming what is missing).
+
+    Deliberately not a ``NotImplementedError``, which some neutral code reads as "this system has no view": a
+    missing rule must stop a run. Code that only *inspects* a pack (the validator asking a program's claim ages)
+    catches it and leaves the finding to the pack's own checks."""
 
 
 class UnsupportedCountryError(ValueError):
