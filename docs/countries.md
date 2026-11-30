@@ -39,7 +39,10 @@ test packs ZZ and ZY (`life_model/tests/stub_countries/`) are small ones, regist
    and written back by the extractor. Each event needs a builder (`SpecFragment.event_builders`, by action): given a `FragmentEventContext` (the
    event, its person's agent, its year, lookups of built agents by spec id), it returns the `LifeEvent`s that carry
    the event out, dated by the event's `at` (`context.life_event(name, fn, *args)`), or none when it applies the
-   event at once. Fragment `checks` add the country's validator checks.
+   event at once. Fragment `checks` add the country's validator checks. The account kinds and events every
+   country shares (a bank, a brokerage, `marry`, `move`, ...) are the core fragment's (`spec/core_fragment.py`),
+   registered first; a fragment's own models follow them in the assembled unions, or go where its `after` says
+   (`{kind or action: the kind or action it follows}`).
 4. **Tax system** (`tax_system=`): a `TaxSystem` (below), usually inheriting `TaxSystemDefaults`. Start with
    `connections`, `filing_units`, `compute` and `settle`; add `payroll` / `withholding` / `covered_earnings` for its
    jobs, `instalments` and `balance_labels` for paying as it goes, `treatment` for account kinds, `on_death` /

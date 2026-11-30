@@ -294,7 +294,16 @@ def _countries_section() -> list[str]:
             "and its rules are the kind's.\n"
         ),
     ]
+    core = fragments.fragment_for(None)
+    if core is not None:
+        lines.append(
+            "The account kinds and events every country shares come from the core fragment "
+            f"(`life_model.spec.core_fragment`): account kinds {_literals(core.accounts, 'kind')}; events "
+            f"{_literals(core.events, 'action')}.\n"
+        )
     for fragment in fragments.fragments():
+        if fragment.country is None:
+            continue
         country = get_country(fragment.country)
         lines.append(f"### {country.name} ({country.code})\n")
         region = f"`{country.region_field}`" if country.region_field else "none"

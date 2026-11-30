@@ -3126,17 +3126,6 @@ class ResidenceEntry(SpecModel):
     from_: YearMonth = spec_field(alias="from", description="The month the residence starts (YYYY-MM).", unit="YYYY-MM")
 
 
-class USResidence(ResidenceEntry):
-    """A residence in the United States: {from: YYYY-MM, country: US, state: XX}."""
-
-    country: Literal["US"] = spec_field(description="The United States.")
-    state: str | None = spec_field(
-        None,
-        description="Two-letter state with a state tax pack, or 'DEFAULT'; defaults to meta.default_state. A state "
-        "without a pack is an error.",
-    )
-
-
 class Citizenship(SpecModel):
     """A citizenship, or a permanent residence (a U.S. green card), held from a month on."""
 
@@ -3882,10 +3871,10 @@ def json_schema() -> dict[str, Any]:
 
 # --- Country fragments ---------------------------------------------------------------------------
 #
-# The unions below are built from the registered country fragments (``spec.fragments``), in registration
-# order of the known countries. The U.S. fragment registers the U.S. account kinds and events in schema
-# order, which sets the order of the assembled unions. Registering a test fragment later
-# reassembles them and rebuilds the models that hold them.
+# The unions below are built from the registered fragments (``spec.fragments``): the core fragment's neutral
+# account kinds and events first, then each country's in registration order of the known countries, placed among
+# them where the country's fragment says (``SpecFragment.after``). Registering a test fragment later reassembles
+# them and rebuilds the models that hold them.
 
 from . import fragments as _fragments
 
@@ -3937,7 +3926,7 @@ def _region_fields(found: tuple) -> dict[str, list[str]]:
     native = {path.removeprefix("people[].") for fragment in found for path in fragment.legacy_fields}
     out: dict[str, list[str]] = {}
     for fragment in found:
-        name = _fragments.region_field(fragment.country)
+        name = None if fragment.country is None else _fragments.region_field(fragment.country)
         if name is None or name in native:
             continue
         for model in (Person, MoveEvent):
@@ -3968,8 +3957,8 @@ def _assemble() -> None:
     """Build the fragment unions, region fields and person blocks, and rebuild the models that hold them."""
     global Account, Event, Residence, ResidencyEntry, Election, EVENT_ACTIONS, _PERSON_BLOCKS, _REGION_FIELDS
     found = _fragments.fragments()
-    events = [model for fragment in found for model in fragment.events]
-    accounts = [model for fragment in found for model in fragment.accounts]
+    events = _fragments.union_members("events", "action")
+    accounts = _fragments.union_members("accounts", "kind")
     registered = tuple(code for fragment in found for code in fragment.account_kinds)
     # The generic registered-account entry, with the registered kinds' codes as its ``kind`` literal.
     _set_registered_kinds(registered)
@@ -4044,6 +4033,18 @@ def _assemble_item_blocks(found) -> None:
             _ITEM_BLOCK_MODELS[target] = None
 
 
+def __getattr__(name: str) -> Any:
+    """A registered country's residence entry model by its class name (``USResidence``): each is defined in its
+    country's pack."""
+    for fragment in _fragments.fragments():
+        if fragment.residence is not None and fragment.residence.__name__ == name:
+            return fragment.residence
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+from . import core_fragment as _core_fragment  # (imported here: its fragment holds the models defined above)
+
+_fragments.register_fragment(_core_fragment.fragment())
 _fragments.load_pack_fragments()
 _assemble()
 _fragments.on_change(_assemble)

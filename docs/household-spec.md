@@ -45,6 +45,8 @@ Each country pack contributes its part of the spec as a fragment (`life_model.sp
 
 A country's *registered account kinds* (an RRSP, a TFSA) have no model of their own: each is written with the generic [RegisteredAccount](#registeredaccount) entry, `{kind: <code>, country: <country>}`, and its rules are the kind's.
 
+The account kinds and events every country shares come from the core fragment (`life_model.spec.core_fragment`): account kinds `bank`, `cash_reserve`, `fixed_income`, `brokerage`, `pension`, `annuity`, `daf`, `trust`; events `marry`, `divorce`, `retire`, `change_job`, `move`, `buy_home`, `sell_home`, `one_time_expense`, `recurring_expense`, `change_spending`, `add_account`, `reserve_cash`, `contribute`, `stop_contribution`, `change_contribution`, `claim_public_pension`, `die`, `refinance`, `renew_mortgage`, `pay_mortgage_at_maturity`, `prepay_mortgage`, `heloc_draw`, `draw_bridge`, `repay_bridge`, `disability`.
+
 ### United States (US)
 
 Region field: `state`. Currency: USD.
@@ -52,8 +54,8 @@ Region field: `state`. Currency: USD.
 - Residence entry: [USResidence](#usresidence).
 - Person block: `people[].us` ([USPerson](#usperson)).
 - Legacy placement: `meta.default_state`, `people[].state`, `people[].residency`, `people[].widowed_year`, `people[].estimated_payments`, `people[].social_security`, `people[].healthcare`, `people[].self_employment`, `people[].roth_conversion`, `people[].jobs[].payroll`, `relationships.marriages[].filing_status`, `actuals`.
-- Account kinds: `bank`, `cash_reserve`, `fixed_income`, `brokerage`, `401k`, `traditional_ira`, `roth_ira`, `hsa`, `529`, `inherited_pretax`, `pension`, `annuity`, `daf`, `trust`.
-- Events: `marry`, `divorce`, `retire`, `change_job`, `move`, `buy_home`, `sell_home`, `one_time_expense`, `recurring_expense`, `change_spending`, `add_account`, `reserve_cash`, `contribute`, `stop_contribution`, `change_contribution`, `convert_to_roth`, `claim_social_security`, `claim_public_pension`, `die`, `refinance`, `renew_mortgage`, `pay_mortgage_at_maturity`, `prepay_mortgage`, `heloc_draw`, `draw_bridge`, `repay_bridge`, `disability`, `expatriate`.
+- Account kinds: `401k`, `traditional_ira`, `roth_ira`, `hsa`, `529`, `inherited_pretax`.
+- Events: `convert_to_roth`, `claim_social_security`, `expatriate`.
 
 ### Canada (CA)
 
@@ -442,7 +444,7 @@ Builds: `BankAccount`.
 | `id` | string (optional) |  | — |  | Optional identifier for this account, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `company` | string |  | `"Bank"` | `BankAccount.company` | Bank name. |
 | `type` | string |  | `"Checking"` | `BankAccount.type` | Account type label (Checking, Savings, ...). |
-| `balance` | number | USD | `0.0` | `BankAccount.balance` | Balance at the as-of date. |
+| `balance` | number | money | `0.0` | `BankAccount.balance` | Balance at the as-of date. |
 | `interest_pct` | number \\| `"economy"` | percent | `"economy"` | `BankAccount.interest_rate` | Annual interest rate (APR, compounded per 'compounding'); 'economy' (the core default) follows the economy's cash yield. Interest is taxed as ordinary income. |
 | `primary` | boolean |  | `False` |  | Receives income and pays bills first. Exactly one per person when they have several bank accounts; otherwise the first in canonical order is primary. |
 | `compounding` | `"monthly"` \\| `"annual"` (optional) |  | — | `BankAccount.compounding` | How interest_pct compounds: 'monthly' (an APR) or 'annual' (enter an APY). Defaults to the configured convention. |
@@ -462,7 +464,7 @@ Builds: `CashReserve`.
 | `kind` | `"cash_reserve"` |  | **required** |  |  |
 | `id` | string (optional) |  | — |  | Optional identifier for this account, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `name` | string |  | `"Earmarked cash"` |  | Label used on the ledger. |
-| `balance` | number | USD | **required** |  | Starting earmarked balance. |
+| `balance` | number | money | **required** |  | Starting earmarked balance. |
 | `release_on` | date |  | **required** |  | Calendar date when the balance becomes available. |
 | `interest_pct` | number | percent | `0.0` |  | Annual interest rate accrued using actual days/365 (compounded at calendar month ends and booked through release_on); taxed as ordinary interest. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the owner's country of residence when it is created. Fixed after. |
@@ -480,7 +482,7 @@ Builds: `FixedIncomeHolding`.
 | `id` | string (optional) |  | — |  | Optional identifier for this account, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `instrument` | `"cd"` \\| `"treasury"` \\| `"i_bond"` \\| `"bond_fund"` |  | **required** | `FixedIncomeHolding.kind` | Instrument type. |
 | `name` | string (optional) |  | — | `FixedIncomeHolding.name` | Issuer or fund name. |
-| `face` | number | USD | **required** | `FixedIncomeHolding.face` | Current value on the statement (a Treasury's face). |
+| `face` | number | money | **required** | `FixedIncomeHolding.face` | Current value on the statement (a Treasury's face). |
 | `rate_pct` | number | percent | **required** | `FixedIncomeHolding.rate_pct` | A CD's APR, a Treasury's coupon, an I bond's fixed rate, or a fund's distribution yield. |
 | `maturity` | string (optional) | YYYY-MM | — | `FixedIncomeHolding.maturity` | Maturity month (unset: never; an I bond's is 30 years). |
 | `purchased` | string (optional) | YYYY-MM | — | `FixedIncomeHolding.purchased` | Purchase / issue month (an I bond's lock, penalty and rate resets; a fund's holding period). Defaults to the first simulated month. |
@@ -488,8 +490,8 @@ Builds: `FixedIncomeHolding`.
 | `tax_exempt` | boolean |  | `False` | `FixedIncomeHolding.tax_exempt` | Interest exempt from federal tax (a municipal fund). |
 | `early_withdrawal_penalty_months` | integer |  | `0` | `FixedIncomeHolding.early_withdrawal_penalty_months` | CD penalty in months of interest. |
 | `reserve` | boolean |  | `True` | `FixedIncomeHolding.reserve` | Not drawn by the waterfall unless all else is exhausted (false: drawn right after the bank). |
-| `accrued_interest` | number | USD | `0.0` | `FixedIncomeHolding.accrued_interest` | An I bond's interest included in face (taxed at redemption). A CD's interest earned before the start that face (the statement's principal) leaves out, e.g. from the purchase month to the start: added to the value and taxed when paid (at maturity). |
-| `cost_basis` | number (optional) | USD | — | `FixedIncomeHolding.cost_basis` | A bond fund's cost basis (defaults to face). |
+| `accrued_interest` | number | money | `0.0` | `FixedIncomeHolding.accrued_interest` | An I bond's interest included in face (taxed at redemption). A CD's interest earned before the start that face (the statement's principal) leaves out, e.g. from the purchase month to the start: added to the value and taxed when paid (at maturity). |
+| `cost_basis` | number (optional) | money | — | `FixedIncomeHolding.cost_basis` | A bond fund's cost basis (defaults to face). |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this holding; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the holding's amounts; default: the country's currency. It may be another currency than the country's (an account held abroad or in a foreign-currency deposit). |
 
@@ -504,7 +506,7 @@ Builds: `BrokerageAccount`.
 | `kind` | `"brokerage"` |  | **required** |  |  |
 | `id` | string (optional) |  | — |  | Optional identifier for this account, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `company` | string |  | `"Brokerage"` | `BrokerageAccount.company` | Brokerage name. |
-| `balance` | number (optional) | USD | — | `BrokerageAccount.balance` | Balance, seeded as one lot with basis equal to the balance (no embedded gain). Mutually exclusive with lots. |
+| `balance` | number (optional) | money | — | `BrokerageAccount.balance` | Balance, seeded as one lot with basis equal to the balance (no embedded gain). Mutually exclusive with lots. |
 | `lots` | list[[TaxLot](#taxlot)] (optional) |  | — | `BrokerageAccount.lots` | Opening tax lots (value, cost basis, acquired year and month). |
 | `security` | string (optional) |  | — | `BrokerageAccount.security` | The security the account holds (a fund's ticker), carried by its lots: a tax system that pools identical property (Canada's adjusted cost base) pools the person's accounts that name the same security. Unset: the account is its own fund. |
 | `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `BrokerageAccount.growth_pct` | Total annual return; 'economy' follows the equity return (and varies under stochastic runs). |
@@ -522,8 +524,8 @@ One brokerage tax lot.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `value` | number | USD | **required** |  | Market value at the as-of date. |
-| `cost_basis` | number | USD | **required** |  | Cost basis. |
+| `value` | number | money | **required** |  | Market value at the as-of date. |
+| `cost_basis` | number | money | **required** |  | Cost basis. |
 | `acquired_year` | integer (optional) | year | — |  | Year acquired (long-term once held a year). Defaults to the start year. |
 | `acquired_month` | integer (optional) |  | — |  | Month acquired (defaults to January of an earlier year, else the first simulated month). |
 
@@ -676,23 +678,23 @@ Builds: `Pension`.
 | `id` | string (optional) |  | — |  | Optional identifier for this account, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `company` | string |  | **required** | `Pension.company` | Plan sponsor. |
 | `vesting_years` | integer | years | **required** | `Pension.vesting_years` | Years of service to vest. |
-| `benefit_annual` | number | USD/year | `0.0` | `Pension.benefit_amount` | Flat annual benefit (ignored when the formula is given). |
+| `benefit_annual` | number | money/year | `0.0` | `Pension.benefit_amount` | Flat annual benefit (ignored when the formula is given). |
 | `start_age` | number (optional) | age | — | `Pension.start_age` | Benefit start age (defaults to the retirement age). |
 | `cola_pct` | number | percent | `0.0` | `Pension.cola_percent` | Annual cost-of-living adjustment once in pay. |
 | `survivor_pct` | number | percent (typically > 1) | `0.0` | `Pension.survivor_percent` | Share continued to a surviving spouse (50 = joint-and-50%). |
 | `years_of_service` | integer (optional) | years | — | `Pension.years_of_service` | Credited service (defaults to vesting_years). |
 | `benefit_multiplier_pct` | number (optional) | percent | — | `Pension.benefit_multiplier` | Percent of final salary accrued per year of service (with final_salary_annual). |
-| `final_salary_annual` | number (optional) | USD/year | — | `Pension.final_salary` | Final(-average) salary for the formula. |
+| `final_salary_annual` | number (optional) | money/year | — | `Pension.final_salary` | Final(-average) salary for the formula. |
 | `job` | string (optional) |  | — | `Pension.job` | Id of the owner's sponsoring job. Defaults to the owner's job whose company equals 'company' (if any). |
 | `accrues_service` | boolean |  | `True` | `Pension.accrues_service` | A year of service (and vesting) accrues for each year the sponsoring job books payroll; a formula benefit's final salary follows that job. |
-| `salary_history_annual` | map[integer → number] (optional) | USD/year | — | `Pension.salary_history` | Covered pay by year from the plan statement (the formula's final salary comes from it when final_salary_annual is unset; the sponsoring job's pay is added as service accrues). |
+| `salary_history_annual` | map[integer → number] (optional) | money/year | — | `Pension.salary_history` | Covered pay by year from the plan statement (the formula's final salary comes from it when final_salary_annual is unset; the sponsoring job's pay is added as service accrues). |
 | `final_average_years` | integer (optional) | years | — | `Pension.final_average_years` | Final-average-pay window: the highest average of this many consecutive years. |
 | `normal_retirement_age` | number (optional) | age | — | `Pension.normal_retirement_age` | The plan's normal retirement age. |
 | `early_retirement_reduction_pct` | number (optional) | percent | — | `Pension.early_reduction_pct_per_year` | Reduction per year the benefit starts before normal_retirement_age (prorated by month). |
 | `survivor_reduction_pct` | number \\| `"actuarial"` (optional) | percent | — | `Pension.survivor_reduction` | How the survivor election reduces the retiree's own benefit: the plan's percent (10 = a 90% joint-and-survivor factor) or 'actuarial' (equal present value with the spouse's age). Unset: no reduction. |
-| `employee_basis` | number | USD | `0.0` | `Pension.employee_basis` | After-tax employee contributions, recovered tax-free over the Simplified Method's payments. |
+| `employee_basis` | number | money | `0.0` | `Pension.employee_basis` | After-tax employee contributions, recovered tax-free over the Simplified Method's payments. |
 | `lump_sum_option` | boolean |  | `False` | `Pension.lump_sum` | Take the benefit as a lump sum at the start age. |
-| `lump_sum_amount` | number (optional) | USD | — | `Pension.lump_sum_amount` | The plan's stated lump sum (else the present value of the life annuity at lump_sum_rate_pct). |
+| `lump_sum_amount` | number (optional) | money | — | `Pension.lump_sum_amount` | The plan's stated lump sum (else the present value of the life annuity at lump_sum_rate_pct). |
 | `lump_sum_rate_pct` | number (optional) | percent | — | `Pension.lump_sum_rate_pct` | Interest rate for the lump sum's present value (configured default when unset). |
 | `rollover_account` | string (optional) |  | — | `Pension.rollover_account` | Id of the owner's traditional_ira the lump sum rolls into (untaxed); else it is paid to the bank and taxed. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this pension; default: the owner's country of residence when it is created. Fixed after. |
@@ -709,17 +711,17 @@ Builds: `Annuity`.
 | `kind` | `"annuity"` |  | **required** |  |  |
 | `id` | string (optional) |  | — |  | Optional identifier for this account, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `annuity_type` | `"fixed"` \\| `"variable"` \\| `"immediate"` \\| `"deferred"` |  | **required** | `Annuity.annuity_type` | Contract type. |
-| `balance` | number | USD | `0.0` | `Annuity.initial_balance` | Contract value. |
+| `balance` | number | money | `0.0` | `Annuity.initial_balance` | Contract value. |
 | `interest_pct` | number (optional) | percent (typically > 1) | — | `Annuity.interest_rate` | Crediting rate; defaults to the configured rate. |
 | `payout_type` | `"life_only"` \\| `"life_with_period_certain"` \\| `"joint_and_survivor"` \\| `"lump_sum"` |  | `"life_only"` | `Annuity.payout_type` | Payout option. |
 | `payout_start_age` | integer (optional) | age | — | `Annuity.payout_start_age` | Age the contract annuitizes. Unset: an immediate annuity pays now, a deferred one at the configured age, and a fixed or variable one stays in accumulation. |
-| `payout_monthly` | number (optional) | USD/month | — | `Annuity.monthly_payout` | Fixed monthly payout (computed when unset). |
+| `payout_monthly` | number (optional) | money/month | — | `Annuity.monthly_payout` | Fixed monthly payout (computed when unset). |
 | `period_certain_years` | integer (optional) | years | — | `Annuity.period_certain_years` | Guaranteed years for period certain. |
 | `surrender_charge_years` | integer (optional) | years | — | `Annuity.surrender_charge_years` | Years surrender charges apply. |
 | `surrender_charge_pct` | number (optional) | percent | — | `Annuity.surrender_charge_rate` | Surrender charge rate. |
 | `joint_annuitant` | string (optional) |  | — | `Annuity.joint_annuitant` | Person id of the second life (joint_and_survivor). |
 | `survivor_pct` | number | percent | `100.0` | `Annuity.survivor_percent` | Share continued to the joint annuitant. |
-| `basis` | number (optional) | USD | — | `Annuity.basis` | Cost basis of an existing contract (after-tax money paid in; defaults to balance). |
+| `basis` | number (optional) | money | — | `Annuity.basis` | Cost basis of an existing contract (after-tax money paid in; defaults to balance). |
 | `purchase_year` | integer (optional) | year | — | `Annuity.purchase_year` | Year purchased (the surrender-charge clock and period-certain guarantee count from it). |
 | `qualified` | boolean |  | `False` | `Annuity.qualified` | Held in a qualified plan or IRA (pre-tax money): no basis, every payout taxable. |
 | `in_payout` | boolean |  | `False` | `Annuity.in_payout` | Already paying (an existing SPIA): payout_monthly is paid for life by the insurer (no reserve on the balance sheet; balance must be 0). |
@@ -738,7 +740,7 @@ Builds: `DonorAdvisedFund`.
 | `kind` | `"daf"` |  | **required** |  |  |
 | `id` | string (optional) |  | — |  | Optional identifier for this account, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `name` | string |  | `"DAF"` | `DonorAdvisedFund.fund_name` | Fund name. |
-| `balance` | number | USD | `0.0` | `DonorAdvisedFund.balance` | Balance. |
+| `balance` | number | money | `0.0` | `DonorAdvisedFund.balance` | Balance. |
 | `growth_pct` | number | percent (typically > 1) | `7.0` | `DonorAdvisedFund.growth_rate` | Annual return. |
 | `management_fee_pct` | number | percent | `0.6` | `DonorAdvisedFund.management_fee` | Annual fee. |
 | `distribution_pct` | number | percent (typically > 1) | `5.0` | `DonorAdvisedFund.distribution_rate` | Share granted to charity each year. |
@@ -758,7 +760,7 @@ Builds: `Trust`.
 | `trust_type` | `"revocable"` \\| `"irrevocable"` |  | **required** | `Trust.trust_type` | Trust type. |
 | `beneficiaries` | list[string] |  | [] | `Trust.beneficiaries` | Person ids of the beneficiaries. |
 | `name` | string |  | `"Trust"` | `Trust.name` | Display name. |
-| `balance` | number | USD | `0.0` | `Trust.balance` | Initial corpus (not a gift). |
+| `balance` | number | money | `0.0` | `Trust.balance` | Initial corpus (not a gift). |
 | `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `Trust.growth_rate` | Annual return; 'economy' follows the asset class. |
 | `asset_class` | `"equity"` \\| `"bond"` \\| `"cash"` \\| string |  | `"equity"` | `Trust.asset_class` | Asset class. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this trust; default: the owner's country of residence when it is created. Fixed after. |
@@ -1388,9 +1390,9 @@ Change a job: new salary, stop (quit / layoff with optional severance), or start
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"change_job"` |  | **required** |  |  |
 | `job` | string (optional) |  | — |  | Id of the existing job to change or stop. |
-| `salary_annual` | number (optional) | USD/year | — |  | New base salary. |
+| `salary_annual` | number (optional) | money/year | — |  | New base salary. |
 | `stop` | boolean |  | `False` |  | Stop the job (quit or layoff). |
-| `severance` | number | USD | `0.0` |  | One-time severance paid as wages on stopping. |
+| `severance` | number | money | `0.0` |  | One-time severance paid as wages on stopping. |
 | `new_job` | [Job](#job) (optional) |  | — |  | A job that starts at this time. |
 
 ## MoveEvent
@@ -1433,15 +1435,15 @@ Size a purchase from available bank cash after protecting cash and paying costs.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `closing_costs` | number | USD | **required** |  | Total cash cost of closing. |
-| `cash_floor` | number | USD | **required** |  | Bank cash to retain at closing. |
-| `minimum_down_payment` | number | USD | **required** |  | Minimum cash down payment. |
-| `mortgage_limit` | number | USD | **required** |  | Maximum financing available at closing. |
+| `closing_costs` | number | money | **required** |  | Total cash cost of closing. |
+| `cash_floor` | number | money | **required** |  | Bank cash to retain at closing. |
+| `minimum_down_payment` | number | money | **required** |  | Minimum cash down payment. |
+| `mortgage_limit` | number | money | **required** |  | Maximum financing available at closing. |
 | `rate_pct` | number | percent | **required** |  | Mortgage APR for the new loan. |
 | `rate_compounding` | `"monthly"` \\| `"semiannual"` |  | `"monthly"` |  | Compounding of the quoted rate (semiannual quotes convert to the monthly equivalent). |
 | `term_years` | integer | years | **required** |  | Mortgage amortization in years. |
 | `down_payment_fraction` | number |  | `1.0` |  | Share of available cash to put down after costs and retained cash (0 to 1). |
-| `extra_down_payment` | number | USD | `0.0` |  | Cash to add to the chosen share, subject to available funds. |
+| `extra_down_payment` | number | money | `0.0` |  | Cash to add to the chosen share, subject to available funds. |
 
 ## SellHomeEvent
 
@@ -1468,7 +1470,7 @@ A one-time expense added to that year's spending.
 | `person` | string |  | **required** |  | Person the event applies to. |
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"one_time_expense"` |  | **required** |  |  |
-| `amount` | number | USD | **required** |  | Amount (one time). |
+| `amount` | number | money | **required** |  | Amount (one time). |
 
 ## RecurringExpenseEvent
 
@@ -1481,7 +1483,7 @@ An expense added every year from ``at`` through ``until`` (inclusive). The calen
 | `person` | string |  | **required** |  | Person the event applies to. |
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"recurring_expense"` |  | **required** |  |  |
-| `amount_annual` | number | USD/year | **required** |  | Amount per year. |
+| `amount_annual` | number | money/year | **required** |  | Amount per year. |
 | `until` | [At](#at) (optional) |  | — |  | Last year (inclusive); the end of the simulation when unset. |
 
 ## ChangeSpendingEvent
@@ -1495,7 +1497,7 @@ Change base spending: a new annual amount, or a percent change.
 | `person` | string |  | **required** |  | Person the event applies to. |
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"change_spending"` |  | **required** |  |  |
-| `amount_annual` | number (optional) | USD/year | — |  | New base spending. |
+| `amount_annual` | number (optional) | money/year | — |  | New base spending. |
 | `change_pct` | number (optional) | percent | — |  | Percent change (-20 = cut by a fifth). |
 
 ## AddAccountEvent
@@ -1523,7 +1525,7 @@ Move cash from an owned bank into an earmark until its scheduled release.
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"reserve_cash"` |  | **required** |  |  |
 | `bank` | string |  | **required** |  | Id of the owner's funding bank. |
-| `amount` | number | USD | **required** |  | Cash to earmark (less when the bank's cash after the year's unpaid tax falls short). |
+| `amount` | number | money | **required** |  | Cash to earmark (less when the bank's cash after the year's unpaid tax falls short). |
 | `release_on` | date |  | **required** |  | Release date in a later month, before ordinary events that day. |
 | `interest_pct` | number | percent | `0.0` |  | Annual interest rate accrued using actual days/365 (compounded at calendar month ends and booked through release_on); taxed as ordinary interest. |
 
@@ -1539,7 +1541,7 @@ A one-time contribution from the bank into an account. Tax-advantaged accounts t
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"contribute"` |  | **required** |  |  |
 | `account` | string |  | **required** |  | Target account id. |
-| `amount` | number | USD | **required** |  | Amount (one time). |
+| `amount` | number | money | **required** |  | Amount (one time). |
 
 ## StopContributionEvent
 
@@ -1568,7 +1570,7 @@ Change (or start) the person's recurring contribution into an account from this 
 | `action` | `"change_contribution"` |  | **required** |  |  |
 | `account` | string |  | **required** |  | Account id (one of the person's accounts). |
 | `bucket` | `"pretax"` \\| `"roth"` \\| `"after_tax"` (optional) |  | — |  | For a 401k: which bucket (default pretax). |
-| `amount_annual` | number (optional) | USD/year | — |  | New dollars per year. |
+| `amount_annual` | number (optional) | money/year | — |  | New dollars per year. |
 | `pay_pct` | number (optional) | percent | — |  | New percent of gross pay. |
 | `max_out` | boolean |  | `False` |  | Contribute the account's annual limit. |
 
@@ -1641,9 +1643,9 @@ Refinance a mortgage (``debt`` is the home's id) or a car or student loan: a new
 | `rate_compounding` | `"monthly"` \\| `"semiannual"` |  | `"monthly"` |  | Compounding of a mortgage's new quoted rate. Semiannual quotes are converted to the monthly equivalent. Car and student loans use monthly. |
 | `term_years` | integer (optional) | years | — |  | New term in years. |
 | `term_months` | integer (optional) | months | — |  | New term in months. |
-| `costs` | number | USD | `0.0` |  | Closing costs. |
+| `costs` | number | money | `0.0` |  | Closing costs. |
 | `finance_costs` | boolean |  | `False` |  | Roll the costs into the new loan (else paid in cash). |
-| `cash_out` | number | USD | `0.0` |  | Cash taken out above the balance. |
+| `cash_out` | number | money | `0.0` |  | Cash taken out above the balance. |
 | `cash_out_for_improvements` | boolean |  | `False` |  | The cash-out pays for improvements to the home (acquisition debt: its interest is deductible). |
 
 ## MortgageRenewalEvent
@@ -1675,8 +1677,8 @@ Pay the live principal and quoted final interest on the contractual maturity dat
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"pay_mortgage_at_maturity"` |  | **required** |  |  |
 | `home` | string |  | **required** |  | Id of the borrower's home with the mortgage. |
-| `interest_due` | number | USD | **required** |  | Lender's quoted interest due at payoff. |
-| `cash_floor` | number | USD | `0.0` |  | Spendable bank cash protected from payoff withdrawals. |
+| `interest_due` | number | money | **required** |  | Lender's quoted interest due at payoff. |
+| `cash_floor` | number | money | `0.0` |  | Spendable bank cash protected from payoff withdrawals. |
 | `bridge` | string (optional) |  | — |  | Borrower's approved bridge line. Draw up to its headroom to fund the payoff and cash floor. |
 
 ## MortgagePrepaymentEvent
@@ -1692,7 +1694,7 @@ Apply surplus bank cash to mortgage principal after bills, reserving cash for ta
 | `action` | `"prepay_mortgage"` |  | **required** |  |  |
 | `home` | string |  | **required** |  | Id of the borrower's home with the mortgage. |
 | `cash_fraction` | number |  | `1.0` |  | Fraction of cash above the tax holdback and floor to pay, from zero to one. |
-| `cash_floor` | number | USD | `0.0` |  | Spendable cash to retain in addition to the tax holdback. |
+| `cash_floor` | number | money | `0.0` |  | Spendable cash to retain in addition to the tax holdback. |
 
 ## HelocDrawEvent
 
@@ -1706,7 +1708,7 @@ Draw on a home equity line: to the bank, or spent on improvements to the home se
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"heloc_draw"` |  | **required** |  |  |
 | `heloc` | string |  | **required** |  | Id of the home equity line (a 'heloc' debt). |
-| `amount` | number | USD | **required** |  | Amount drawn (up to the available credit). |
+| `amount` | number | money | **required** |  | Amount drawn (up to the available credit). |
 | `for_improvements` | boolean |  | `False` |  | Spent on improvements (cost basis; deductible interest) instead of paid to the bank. |
 
 ## DrawBridgeEvent
@@ -1721,7 +1723,7 @@ Deposit a dated draw from approved secured credit into bank cash.
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `bridge` | string |  | **required** |  | Id of the borrower's approved bridge line. |
 | `action` | `"draw_bridge"` |  | **required** |  |  |
-| `amount` | number | USD | **required** |  | Required draw in whole cents. |
+| `amount` | number | money | **required** |  | Required draw in whole cents. |
 
 ## RepayBridgeEvent
 
@@ -1735,7 +1737,7 @@ Repay the bridge from spendable cash, carrying any gap as unpaid-bills debt.
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `bridge` | string |  | **required** |  | Id of the borrower's approved bridge line. |
 | `action` | `"repay_bridge"` |  | **required** |  |  |
-| `cash_floor` | number | USD | `0.0` |  | Spendable cash protected from repayment. |
+| `cash_floor` | number | money | `0.0` |  | Spendable cash protected from repayment. |
 
 ## DisabilityEvent
 

@@ -182,8 +182,8 @@ case.doCleanups()
 class TestWithoutTheUSPack(unittest.TestCase):
     @pytest.mark.xfail(
         strict=True,
-        reason="waits for pack discovery, a default country set in the registry, a neutral base config that names no "
-        "pack, and the neutral spec events and accounts registered outside the U.S. fragment",
+        reason="waits for a default country set in the registry, a neutral base config that names no pack, and "
+        "neutral modules that import nothing from the U.S. pack (the account base classes first)",
     )
     def test_an_interpreter_without_the_us_pack_runs_the_household(self):
         done = subprocess.run(

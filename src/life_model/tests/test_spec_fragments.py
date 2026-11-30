@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""Spec fragments: the schema is assembled from each country pack's fragment."""
+"""Spec fragments: the schema is assembled from the core fragment and each country pack's fragment."""
 
 import json
 import unittest
@@ -109,23 +109,67 @@ def assert_discriminated(case: unittest.TestCase) -> None:
     case.assertEqual(s.AddAccountEvent.model_fields["account"].discriminator, "kind")
 
 
+#: The account kinds and event actions of the core and U.S. fragments, in assembled order.
+ACCOUNT_KINDS = (
+    "bank", "cash_reserve", "fixed_income", "brokerage", "401k", "traditional_ira", "roth_ira", "hsa", "529",
+    "inherited_pretax", "pension", "annuity", "daf", "trust",
+)  # fmt: skip
+EVENT_ACTIONS = (
+    "marry", "divorce", "retire", "change_job", "move", "buy_home", "sell_home", "one_time_expense",
+    "recurring_expense", "change_spending", "add_account", "reserve_cash", "contribute", "stop_contribution",
+    "change_contribution", "convert_to_roth", "claim_social_security", "claim_public_pension", "die", "refinance",
+    "renew_mortgage", "pay_mortgage_at_maturity", "prepay_mortgage", "heloc_draw", "draw_bridge", "repay_bridge",
+    "disability", "expatriate",
+)  # fmt: skip
+
+
+def _values(models, key: str) -> tuple:
+    return tuple(value for model in models for value in fr.discriminator_values(model, key))
+
+
+class TestCoreFragment(unittest.TestCase):
+    def test_the_core_registers_the_shared_kinds_and_events_first(self):
+        core = fr.fragments()[0]
+        self.assertIsNone(core.country)
+        self.assertIs(fr.fragment_for(None), core)
+        self.assertEqual(
+            _values(core.accounts, "kind"),
+            ("bank", "cash_reserve", "fixed_income", "brokerage", "pension", "annuity", "daf", "trust"),
+        )
+        self.assertEqual(_values(core.events, "action")[:2], ("marry", "divorce"))
+        self.assertIn("move", _values(core.events, "action"))
+        self.assertEqual((core.residence, core.person_block, core.block_field, core.checks), (None, None, None, ()))
+
+    def test_the_core_has_no_country_parts(self):
+        with self.assertRaisesRegex(ValueError, "core fragment"):
+            fr.SpecFragment(country=None, person_block=StubBlock, block_field="stubland")
+
+    def test_the_core_fragment_cannot_be_unregistered(self):
+        with self.assertRaises(ValueError):
+            fr.unregister_fragment(None)
+
+
 class TestUSFragment(unittest.TestCase):
-    def test_us_registers_todays_unions_first(self):
-        us = fr.fragments()[0]
-        self.assertEqual(us.country, "US")
-        self.assertIs(fr.fragment_for("US"), us)
+    def test_us_places_its_kinds_and_events_where_they_were(self):
+        us = fr.fragment_for("US")
+        self.assertIs(fr.fragments()[1], us)
         self.assertIs(get_country("US").spec_fragment().__class__, fr.SpecFragment)
         self.assertEqual(
-            [m.__name__ for m in us.accounts][:4],
-            ["BankAccount", "CashReserveAccount", "FixedIncomeAccount", "BrokerageAccount"],
+            _values(us.accounts, "kind"), ("401k", "traditional_ira", "roth_ira", "hsa", "529", "inherited_pretax")
         )
-        us_actions = tuple(action for model in us.events for action in fr.discriminator_values(model, "action"))
-        self.assertEqual(s.EVENT_ACTIONS[: len(us_actions)], us_actions)  # the U.S. events first, in schema order
-        self.assertEqual(us_actions[0], "marry")
-        self.assertEqual(us_actions[-2:], ("disability", "expatriate"))
+        self.assertEqual(_values(us.events, "action"), ("convert_to_roth", "claim_social_security", "expatriate"))
+        self.assertEqual(_values(fr.union_members("accounts", "kind"), "kind")[: len(ACCOUNT_KINDS)], ACCOUNT_KINDS)
+        self.assertEqual(s.EVENT_ACTIONS[: len(EVENT_ACTIONS)], EVENT_ACTIONS)
         self.assertEqual(len(s.EVENT_ACTIONS), len(set(s.EVENT_ACTIONS)))
         self.assertEqual((us.block_field, us.person_block.__name__), ("us", "USPerson"))
-        self.assertIs(us.residence, s.USResidence)  # the U.S. residence entry
+        self.assertEqual(us.residence.__name__, "USResidence")  # the U.S. residence entry, defined in the pack
+        self.assertEqual(us.residence.__module__, "life_model.countries.us.spec")
+        self.assertIs(s.USResidence, us.residence)
+        from ..spec.schema import USResidence
+
+        self.assertIs(USResidence, us.residence)
+        with self.assertRaises(AttributeError):
+            s.NoSuchResidence  # noqa: B018
 
     def test_assembled_unions_keep_their_discriminators(self):
         assert_discriminated(self)
@@ -175,7 +219,7 @@ class TestStubFragment(unittest.TestCase):
 
     def test_fragment_adds_fields_without_editing_the_schema(self):
         self.register()
-        self.assertEqual([f.country for f in fr.fragments()], ["US", "CA", "ZZ"])
+        self.assertEqual([f.country for f in fr.fragments()], [None, "US", "CA", "ZZ"])
         spec = spec_of(stub_spec())
         person = spec.people[0]
         self.assertEqual(person.stubland, StubBlock(stub_room=1500.0))
@@ -222,8 +266,9 @@ class TestStubFragment(unittest.TestCase):
 
     def test_collisions_are_refused_and_leave_the_schema_alone(self):
         for overrides, message in (
-            ({"accounts": (s.BankAccount,)}, "kind 'bank' is already US's"),
-            ({"events": (s.MoveEvent,)}, "action 'move' is already US's"),
+            ({"accounts": (s.BankAccount,)}, "kind 'bank' is already the core fragment's"),
+            ({"accounts": (s.RothIRA,)}, "kind 'roth_ira' is already US's"),
+            ({"events": (s.MoveEvent,)}, "action 'move' is already the core fragment's"),
             ({"block_field": "state"}, "already a Person field"),
         ):
             with self.subTest(message=message):
@@ -244,6 +289,23 @@ class TestStubFragment(unittest.TestCase):
             stub_fragment(block_field=None)
         with self.assertRaisesRegex(ValueError, "no 'kind' literal"):
             stub_fragment(accounts=(StubBlock,))
+        with self.assertRaisesRegex(ValueError, "not one of its models"):
+            stub_fragment(after={"bank": "stub_savings"})
+        with self.assertRaisesRegex(ValueError, "must follow another"):
+            stub_fragment(after={"stub_savings": "stub_savings"})
+
+    def test_a_fragment_places_its_models_after_another_fragments(self):
+        self.register(after={"stub_savings": "brokerage", "stub_grant": "marry"})
+        kinds = _values(fr.union_members("accounts", "kind"), "kind")
+        self.assertEqual(kinds[kinds.index("brokerage") + 1], "stub_savings")
+        self.assertEqual(s.EVENT_ACTIONS[:2], ("marry", "stub_grant"))
+        self.assertIsInstance(spec_of(stub_spec()).events[0], StubGrantEvent)
+
+    def test_a_placement_after_an_unknown_model_is_refused(self):
+        with self.assertRaisesRegex(fr.FragmentRegistrationError, "no model before it has"):
+            self.register(after={"stub_savings": "no_such_kind"})
+        self.assertIsNone(fr.fragment_for("ZZ"))
+        self.assertEqual(json_schema(), self.schema_before)
 
 
 if __name__ == "__main__":

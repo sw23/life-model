@@ -3,9 +3,10 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""Country spec fragments: the parts of the household spec a country pack contributes.
+"""Spec fragments: the parts of the household spec the core and each country pack contribute.
 
-A pack describes its part of the spec as a :class:`SpecFragment`:
+The core fragment (:mod:`life_model.spec.core_fragment`, ``country`` None) registers the account kinds and events
+every country shares. A pack describes its own part of the spec as a :class:`SpecFragment`:
 
 * ``residence``: its residence entry model, discriminated on ``country`` (``{from: 2031-04, country: US,
   state: NY}``), the object form of ``people[].residency``; it subclasses ``schema.ResidenceEntry`` (the
@@ -27,6 +28,9 @@ A pack describes its part of the spec as a :class:`SpecFragment`:
   ``LifeEvent`` objects that carry the event out (none when it applies the event at once), so the neutral builder
   never names a country's events;
 * ``elections``: its elections (models discriminated on ``election``);
+* ``after``: where some of its accounts and events go in the assembled unions: by kind or action, the kind or
+  action each directly follows (another fragment's, or one of its own placed before it); the others follow
+  everything assembled before them;
 * ``legacy_fields``: the spec paths of its fields that live outside its block, at the top level (the U.S.
   fields keep that placement, so every existing spec validates unchanged). The docs list them in the country's
   section and show the money units of the fields and of the models under them in the country's currency;
@@ -34,10 +38,10 @@ A pack describes its part of the spec as a :class:`SpecFragment`:
   :func:`life_model.spec.validate.validate_spec` after the neutral checks.
 
 :mod:`life_model.spec.schema` builds the ``Account``, ``Event``, ``Residence`` and ``Election``
-unions and the person blocks from :func:`fragments`, in registration order of the known countries,
-so the schema is deterministic. A built-in pack supplies its fragment through
-``Country.spec_fragment`` (a zero-argument callable), which the schema loads at import; the U.S.
-fragment registers the U.S. fields, account kinds and events. A test registers a stub country's fragment with
+unions and the person blocks from :func:`fragments`: the core fragment first, then the countries' in
+registration order of the known countries, each model placed by ``after`` when it names one, so the schema is
+deterministic. A built-in pack supplies its fragment through ``Country.spec_fragment`` (a zero-argument
+callable), which the schema loads at import. A test registers a stub country's fragment with
 ``register_fragment(fragment, test_only=True)``, which reassembles the schema, and removes it with
 :func:`unregister_fragment`. Production registration closes at the first :func:`life_model.spec.load`.
 """
@@ -67,6 +71,7 @@ __all__ = [
     "region_values",
     "register_fragment",
     "registration_closed",
+    "union_members",
     "unregister_fragment",
 ]
 
@@ -77,10 +82,10 @@ class FragmentRegistrationError(RuntimeError):
 
 @dataclass(frozen=True)
 class SpecFragment:
-    """One country's part of the household spec."""
+    """One country's part of the household spec, or the core part every country shares (``country`` None)."""
 
-    #: ISO 3166-1 alpha-2 code of a registered country.
-    country: str
+    #: ISO 3166-1 alpha-2 code of a registered country; None for the core fragment.
+    country: str | None
     #: The residence entry model; its ``country`` field is ``Literal[<country>]``.
     residence: type[BaseModel] | None = None
     #: The person-level block model, placed at ``people[].<block_field>``; a person's block is delivered to their
@@ -101,6 +106,10 @@ class SpecFragment:
     event_builders: Mapping[str, Callable[[Any], Any]] = field(default_factory=dict, hash=False)
     #: Election models, each with an ``election`` literal.
     elections: tuple[type[BaseModel], ...] = ()
+    #: Where some of ``accounts`` and ``events`` go in the assembled unions: each key is the kind or action of one of
+    #: them, and its value the kind or action it directly follows (another fragment's model, or one of this
+    #: fragment's placed before it). A model not named here follows everything assembled before it.
+    after: Mapping[str, str] = field(default_factory=dict, hash=False)
     #: Spec paths of the country's fields placed outside its block (``"people[].state"``).
     legacy_fields: tuple[str, ...] = ()
     #: The country's own validator checks: each is called with the spec and its ``FinancialConfig`` and returns
@@ -109,6 +118,8 @@ class SpecFragment:
     checks: tuple[Callable[[Any, Any], Any], ...] = ()
 
     def __post_init__(self) -> None:
+        if self.country is None and (self.residence, self.person_block, self.block_field) != (None, None, None):
+            raise ValueError("the core fragment has no residence entry or person block")
         if self.person_block is not None and self.block_field is None:
             raise ValueError(f"fragment {self.country}: person_block and block_field must be given together")
         if self.item_blocks and self.block_field is None:
@@ -119,6 +130,14 @@ class SpecFragment:
         for name in ("accounts", "account_kinds", "events", "elections", "legacy_fields", "checks"):
             object.__setattr__(self, name, tuple(getattr(self, name)))
         object.__setattr__(self, "event_builders", MappingProxyType(dict(self.event_builders)))
+        object.__setattr__(self, "after", MappingProxyType(dict(self.after)))
+        placeable = {value for model in self.accounts for value in discriminator_values(model, "kind")}
+        placeable |= {value for model in self.events for value in discriminator_values(model, "action")}
+        for value, anchor in self.after.items():
+            if value not in placeable:
+                raise ValueError(f"fragment {self.country}: 'after' places {value!r}, which is not one of its models")
+            if not isinstance(anchor, str) or not anchor or anchor == value:
+                raise ValueError(f"fragment {self.country}: {value!r} must follow another kind or action")
         actions = {value for model in self.events for value in discriminator_values(model, "action")}
         for action, build in self.event_builders.items():
             if action not in actions:
@@ -167,8 +186,8 @@ def region_field(country: str) -> str | None:
 
 
 def region_fields() -> tuple[str, ...]:
-    """Every registered fragment's region field name, in fragment order, without repeats."""
-    names = (region_field(fragment.country) for fragment in fragments())
+    """Every registered country fragment's region field name, in fragment order, without repeats."""
+    names = (region_field(fragment.country) for fragment in fragments() if fragment.country is not None)
     return tuple(dict.fromkeys(name for name in names if name is not None))
 
 
@@ -177,21 +196,49 @@ def region_values(item: BaseModel) -> dict[str, str]:
     return {name: value for name in region_fields() if (value := getattr(item, name, None)) is not None}
 
 
-_FRAGMENTS: dict[str, SpecFragment] = {}
+_FRAGMENTS: dict[str | None, SpecFragment] = {}
 _TEST_ONLY: set[str] = set()
 _CLOSED = False
 _ASSEMBLERS: list[Callable[[], None]] = []
 
 
 def fragments() -> tuple[SpecFragment, ...]:
-    """Every registered fragment, in registration order of the known countries (the U.S. first)."""
+    """Every registered fragment: the core fragment first, then the countries' in registration order of the known
+    countries."""
     order = {country.code: index for index, country in enumerate(known_countries())}
-    return tuple(sorted(_FRAGMENTS.values(), key=lambda f: order.get(f.country, len(order))))
+    return tuple(
+        sorted(_FRAGMENTS.values(), key=lambda f: -1 if f.country is None else order.get(f.country, len(order)))
+    )
 
 
-def fragment_for(country: str) -> SpecFragment | None:
-    """The registered fragment of ``country``, or None."""
+def fragment_for(country: str | None) -> SpecFragment | None:
+    """The registered fragment of ``country`` (the core fragment for None), or None."""
     return _FRAGMENTS.get(country)
+
+
+def union_members(attr: str, key: str) -> list[type[BaseModel]]:
+    """The models of every fragment's ``attr`` (``"accounts"``, ``"events"``) in assembled order: fragment by
+    fragment, each model right after the ``key`` value its fragment's ``after`` names, else after everything before
+    it.
+
+    Raises:
+        FragmentRegistrationError: a model is to follow a value no model placed before it has.
+    """
+    members: list[type[BaseModel]] = []
+    for fragment in fragments():
+        for model in getattr(fragment, attr):
+            anchors = [fragment.after[value] for value in discriminator_values(model, key) if value in fragment.after]
+            if not anchors:
+                members.append(model)
+                continue
+            index = next((i for i, m in enumerate(members) if anchors[0] in discriminator_values(m, key)), None)
+            if index is None:
+                raise FragmentRegistrationError(
+                    f"fragment {fragment.country}: {model.__name__} is to follow {key} {anchors[0]!r}, which no model "
+                    "before it has"
+                )
+            members.insert(index + 1, model)
+    return members
 
 
 def event_builder(action: str) -> Callable[[Any], Any] | None:
@@ -225,14 +272,16 @@ def register_fragment(fragment: SpecFragment, *, test_only: bool = False) -> Spe
         FragmentRegistrationError: registration is closed, the country already has a fragment, or an
             account kind, event action or election repeats one another fragment registered.
     """
-    get_country(fragment.country)
+    if fragment.country is not None:
+        get_country(fragment.country)
     if _CLOSED and not test_only:
         raise FragmentRegistrationError(
             f"fragment {fragment.country}: registration closed after the first spec was loaded; a country pack "
             "registers its fragment when the schema is imported"
         )
     if fragment.country in _FRAGMENTS:
-        raise FragmentRegistrationError(f"country {fragment.country} already has a spec fragment")
+        owner = "the core" if fragment.country is None else f"country {fragment.country}"
+        raise FragmentRegistrationError(f"{owner} already has a spec fragment")
     _check_unique(fragment)
     _FRAGMENTS[fragment.country] = fragment
     if test_only:
@@ -280,7 +329,7 @@ def _check_unique(fragment: SpecFragment) -> None:
     taken: dict[tuple[str, Any], str] = {}
     for other in _FRAGMENTS.values():
         for key, value in _keys(other):
-            taken[(key, value)] = other.country
+            taken[(key, value)] = "the core fragment" if other.country is None else other.country
     if fragment.block_field is not None:
         for other in _FRAGMENTS.values():
             if other.block_field == fragment.block_field:

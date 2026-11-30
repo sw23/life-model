@@ -180,7 +180,6 @@ ALLOWLIST = (
     ("spec/extract.py", "_withholding_spec", "import", "life_model.tax.payments", 1, "uses the U.S. return engine"),
     ("spec/schema.py", "<module>", "import", "life_model.spec.actuals", 1, "reconciles with the U.S. forms"),
     ("spec/schema.py", "HouseholdSpec", "import", "life_model.people.tax_unit", 2, "uses the TaxUnit name"),
-    ("spec/schema.py", "USResidence", "literal", "US", 1, "the U.S. residence model"),
     ("spec/validate.py", "<module>", "literal", "US", 1, "the reporting-currency fallback"),
     ("spec/validate.py", "_SpecChecker", "config", "config.healthcare", 1, "reads the U.S. healthcare section"),
     ("spec/validate.py", "_SpecChecker", "config", "config.social_security", 3, "reads the U.S. social_security section"),

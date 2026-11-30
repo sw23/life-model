@@ -6,12 +6,13 @@
 """The United States spec fragment.
 
 The U.S. fragment uses the *legacy placement*: its fields sit at the top level (``people[].state``,
-``social_security``, ``filing_status``, ...), and every account kind and event of the schema is registered
-here in schema order, which sets the order of the assembled unions, the JSON Schema and
-``docs/household-spec.md``. Its residence entry is ``{from, country: US, state}``. Its person block,
-``people[].us`` (:func:`person_block`), holds the U.S. elections of a person whose life crosses the border; the
-builder delivers it to the person's U.S. profile, where :func:`~life_model.countries.us.cross_border.us_setting`
-reads it.
+``social_security``, ``filing_status``, ...). It registers the U.S. account kinds (a 401(k), the IRAs, an HSA, a
+529, an inherited pre-tax account) and events (``convert_to_roth``, ``claim_social_security``, ``expatriate``), and
+places them among the core fragment's where they have always been (:data:`AFTER`), so the assembled unions, the
+JSON Schema and ``docs/household-spec.md`` keep their order. Its residence entry is ``{from, country: US, state}``
+(:func:`residence`). Its person block, ``people[].us`` (:func:`person_block`), holds the U.S. elections of a person
+whose life crosses the border; the builder delivers it to the person's U.S. profile, where
+:func:`~life_model.countries.us.cross_border.us_setting` reads it.
 
 The schema imports this lazily (``Country.spec_fragment``), after its models are defined.
 """
@@ -41,6 +42,36 @@ LEGACY_FIELDS = (
     "relationships.marriages[].filing_status",
     "actuals",
 )
+
+#: Where the U.S. account kinds and events go among the core fragment's: ``{kind or action: what it follows}``.
+AFTER = {
+    "401k": "brokerage",
+    "traditional_ira": "401k",
+    "roth_ira": "traditional_ira",
+    "hsa": "roth_ira",
+    "529": "hsa",
+    "inherited_pretax": "529",
+    "convert_to_roth": "change_contribution",
+    "claim_social_security": "convert_to_roth",
+}
+
+
+@cache
+def residence() -> Any:
+    """The U.S. residence entry model, ``{from, country: US, state}`` (built once, after the schema's models)."""
+    from ...spec import schema as s
+
+    class USResidence(s.ResidenceEntry):
+        """A residence in the United States: {from: YYYY-MM, country: US, state: XX}."""
+
+        country: Literal["US"] = s.spec_field(description="The United States.")
+        state: str | None = s.spec_field(
+            None,
+            description="Two-letter state with a state tax pack, or 'DEFAULT'; defaults to meta.default_state. A "
+            "state without a pack is an error.",
+        )
+
+    return USResidence
 
 
 @cache
@@ -105,56 +136,20 @@ def fragment() -> Any:
 
     return SpecFragment(
         country="US",
-        residence=s.USResidence,
+        residence=residence(),
         person_block=person_block(),
         block_field="us",
         accounts=(
-            s.BankAccount,
-            s.CashReserveAccount,
-            s.FixedIncomeAccount,
-            s.BrokerageAccount,
             s.Job401k,
             s.TraditionalIRA,
             s.RothIRA,
             s.HealthSavingsAccount,
             s.Plan529,
             s.InheritedPretaxAccount,
-            s.Pension,
-            s.Annuity,
-            s.DonorAdvisedFund,
-            s.Trust,
         ),
-        events=(
-            s.MarryEvent,
-            s.DivorceEvent,
-            s.RetireEvent,
-            s.ChangeJobEvent,
-            s.MoveEvent,
-            s.BuyHomeEvent,
-            s.SellHomeEvent,
-            s.OneTimeExpenseEvent,
-            s.RecurringExpenseEvent,
-            s.ChangeSpendingEvent,
-            s.AddAccountEvent,
-            s.ReserveCashEvent,
-            s.ContributeEvent,
-            s.StopContributionEvent,
-            s.ChangeContributionEvent,
-            s.ConvertToRothEvent,
-            s.ClaimSocialSecurityEvent,
-            s.ClaimPublicPensionEvent,
-            s.DieEvent,
-            s.RefinanceEvent,
-            s.MortgageRenewalEvent,
-            s.MortgageMaturityEvent,
-            s.MortgagePrepaymentEvent,
-            s.HelocDrawEvent,
-            s.DrawBridgeEvent,
-            s.RepayBridgeEvent,
-            s.DisabilityEvent,
-            expatriate_event(),
-        ),
+        events=(s.ConvertToRothEvent, s.ClaimSocialSecurityEvent, expatriate_event()),
         event_builders={"expatriate": _build_expatriate},
+        after=AFTER,
         legacy_fields=LEGACY_FIELDS,
         checks=(_check_spec,),
     )
