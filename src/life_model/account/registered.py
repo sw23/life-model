@@ -35,7 +35,7 @@ Growth is the :class:`~life_model.base_classes.Investment` growth in the account
 import math
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import TYPE_CHECKING, ClassVar, Optional
+from typing import TYPE_CHECKING, Any, ClassVar, Optional
 
 from ..base_classes import Investment
 from ..ledger import FlowKind
@@ -57,14 +57,17 @@ _LUMP_SUM = MappingProxyType({"payment": "lump_sum"})
 @dataclass(frozen=True)
 class Distribution:
     """One withdrawal from a registered account this year, in the account's currency: the month, the amount, the
-    part of it that came out of contributions (``basis``; the rest is earnings), and whether it was the year's
-    required minimum. A system that taxes the kind differently from the kind's own country books its income from
-    these (:func:`~life_model.cross_border.withdrawal_entries`)."""
+    part of it that came out of contributions (``basis``; the rest is earnings), whether it was the year's
+    required minimum, and the account's kind when it was made (``kind``, an
+    :class:`~life_model.account.rules.AccountKind`; None: the account's kind). A system that taxes the kind
+    differently from the kind's own country books its income from these
+    (:func:`~life_model.cross_border.withdrawal_entries`)."""
 
     month: int
     amount: float
     basis: float
     required: bool = False
+    kind: Any = None
 
     @property
     def earnings(self) -> float:
@@ -283,7 +286,7 @@ class RegisteredAccount(KindedAccount, Investment):
         if withdrawn <= 0:
             return withdrawn
         from_basis = min(basis, withdrawn)
-        self.distributions.append(Distribution(self.model.month, withdrawn, from_basis, required))
+        self.distributions.append(Distribution(self.model.month, withdrawn, from_basis, required, self.kind))
         treatment = self.treatment()
         if treatment is None:
             return withdrawn

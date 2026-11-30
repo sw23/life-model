@@ -411,6 +411,29 @@ class TestATreatyDeferredWithdrawal(unittest.TestCase):
         self.assertAlmostEqual(result.detail.foreign_income, 2 * earnings, places=6)
         self.assertAlmostEqual(result.total, 0.2 * earnings, places=6)
 
+    def test_a_withdrawal_is_booked_by_the_kind_it_was_made_under(self):
+        """Zoe (in ZY) withdraws 1,000 ZZD of earnings from a ``zz_rsp`` in March: ZZ and ZY both tax it as ordinary
+        income, so ZY keeps ZZ's entry (2,000 ZYD). If the account then becomes a ``zz_tfsa`` (ZZ: free; ZY under
+        the treaty: deferred), ZY re-books only withdrawals of that kind: the March one stays ZZ's, counted once."""
+        from ..cross_border import withdrawal_entries
+        from .stub_countries.accounts import ZZ_RSP
+
+        _zz, zy = register_stub_countries(self)
+        recognition = Recognition("tax_free_savings", "zz_tfsa_election")
+        register_treaty(Treaty({"ZZ", "ZY"}, deferral_recognition={"ZY": (recognition,)}), test_only=True)
+        self.addCleanup(unregister_treaty, "ZZ", "ZY")
+        model = _model(2030)
+        zoe = _person(model, "Zoe", 65, "ZY")
+        zoe.connect_country("ZY").elections["zz_tfsa_election"] = True
+        plan = RegisteredAccount(zoe, ZZ_RSP, balance=10_000, basis=0.0, opening_room=0.0, growth_pct=0.0)
+        _step_to(model, 2030, 3)
+        plan.distribute(1_000)
+        (booked,) = [e for e in zoe.income.entries if e.source == "zz_rsp"]
+        plan.kind = ZZ_TFSA
+        codes, entries = withdrawal_entries(zy, zoe, 2030)
+        self.assertEqual((codes, entries), (frozenset(), []))
+        self.assertAlmostEqual(booked.amount, 1_000.0, places=6)
+
 
 #: 2 ZYD per ZZD in 2030, 1.6 in 2031.
 _LOAN_FX = {"USD/ZZD": (4.0, {}), "USD/ZYD": (8.0, {}), "ZZD/ZYD": (2.0, {2031: 1.6})}

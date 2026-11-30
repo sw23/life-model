@@ -124,22 +124,31 @@ def withdrawal_entries(system: Any, person: Any, year: int) -> "tuple[frozenset[
     country's kinds that it taxes differently from the kind's own country: the codes of those kinds, whose booked
     entries (``IncomeEntry.source``) the system sets aside, and the entries its own treatment books in their place,
     one per taxed part and withdrawal, in the account's currency, sourced in the account's country and dated in the
-    withdrawal's month. A kind the system has no view of keeps the entries its country booked."""
+    withdrawal's month. Each withdrawal is judged by the kind it was made under (``Distribution.kind``), the kind its
+    entries were booked under, so an account that changes kind during the year is counted once. A kind the system has
+    no view of keeps the entries its country booked."""
+    from ..countries import get_country
+
     codes: set[str] = set()
     entries: list[IncomeEntry] = []
+    differs: dict[str, bool] = {}
     for account in getattr(person, "registered_accounts", ()):
-        kind = account.kind
-        if kind.country == system.country:
-            continue
-        own = system.treatment(kind, person, year)
-        if own is None:
-            continue
-        taxes = _withdrawal_taxes(own, person, year)
-        if taxes == _withdrawal_taxes(account.treatment(year), person, year):
-            continue
-        codes.add(kind.code)
         place = account.jurisdiction.country
         for withdrawal in account.distributions:
+            kind = withdrawal.kind if withdrawal.kind is not None else account.kind
+            if kind.country == system.country:
+                continue
+            own = system.treatment(kind, person, year)
+            if own is None:
+                continue
+            taxes = _withdrawal_taxes(own, person, year)
+            if kind.code not in differs:
+                home = get_country(kind.country).tax_system
+                theirs = None if home is None else home.treatment(kind, person, year)
+                differs[kind.code] = taxes != _withdrawal_taxes(theirs, person, year)
+            if not differs[kind.code]:
+                continue
+            codes.add(kind.code)
             parts: dict[str, float] = {}
             for tax, part in zip(taxes, (withdrawal.basis, withdrawal.earnings), strict=True):
                 if part > 0 and tax in _INCOME_TYPES:
