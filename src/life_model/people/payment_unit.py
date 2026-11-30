@@ -1680,7 +1680,8 @@ class BillLine:
     def post_converted(self, ledger, payer, funding, currency: str) -> None:
         """:meth:`post` in a multi-currency model: ``funding`` holds ``(account, covered in currency, withdrawn per
         unit covered)``, and an account in another currency than the line's posts what it withdrew for it (so a
-        transfer's destination receives the line's amount after conversion)."""
+        transfer's destination receives the line's amount after conversion). ``funding`` is None when the currency's
+        lines net to a refund deposited in ``payer``."""
         if self.on_post is not None:
             self.on_post()
         if self.source is not None:
@@ -1697,11 +1698,14 @@ class BillLine:
         if self.from_account is not None:
             self._post_cash(ledger, self.from_account, self.amount)
             return
-        if self.amount < 0:
-            # A refund line: what arrives in the payer's currency, net of the spread.
+        if self.amount < 0 and funding is None:
+            # A refund line in a currency that nets to a refund: what arrives in the payer's currency, net of the
+            # spread.
             self._post_cash(ledger, payer, _received_for(model, payer, self.amount, currency))
             return
         if funding is None or self.amount <= 0:
+            # A charge line in a currency that nets to a refund is grossed up for the spread; a refund line in a
+            # currency that nets to a charge reduces what the banks converted for it, at the same rate.
             self._post_cash(ledger, payer, _source_for(model, payer, self.amount, currency))
             return
         remaining = self.amount

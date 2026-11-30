@@ -5,7 +5,7 @@
 
 """Edge cases of households in more than one country: foreign tax kept per filer, a draw sized in the payment
 currency, a residency entry that becomes a move after an earlier move, a residency entry and a move event giving
-the same ledger, and a refund converted net of the FX spread.
+the same ledger, a refund converted net of the FX spread, and a charge and a refund netted in one currency.
 
 Rates (fixed): 2 ZYD per ZZD, 4 ZZD and 8 ZYD per USD.
 
@@ -23,6 +23,12 @@ Rates (fixed): 2 ZYD per ZZD, 4 ZZD and 8 ZYD per USD.
   from 80) moving in their birthday month dies in the same month either way.
 * **A refund through the spread.** A December lump settlement that nets to a refund in a currency without a bank
   arrives net of the 1% spread: a 1,000 ZYD refund into a ZZD bank is 1,000 / 2 x 0.99 = **495 ZZD**.
+* **A charge and a refund in one currency.** Ann owes 2,000 ZYD and Bo is refunded 500 ZYD; the couple has only a ZZD
+  bank and the spread is 1%. The bank converts the net 1,500 ZYD: 1,500 / 2 / 0.99 = **757.58 ZZD**, and the lines
+  post exactly that: Ann's 2,000 grossed up (1,010.10) less Bo's 500 grossed up the same way (252.53), not net of the
+  spread (247.50, which would post 762.60). In a run: Ann's 30,000 ZYD ZY pension owes 6,000 ZYD at settlement and Bo's
+  12,000 ZYD RRSP draw, withheld 20% (2,400), is refunded 1,500; the bank pays 4,500 / 2 / 0.99 = **2,272.73 ZZD**
+  and the year conserves money month by month.
 """
 
 import unittest
@@ -30,7 +36,9 @@ import warnings
 
 from ..account.bank import BankAccount
 from ..account.pension import Pension
+from ..account.registered import RegisteredAccount
 from ..account.traditional_IRA import TraditionalIRA
+from ..checks import assert_conservation
 from ..config.financial_config import FinancialConfig
 from ..jurisdiction import Citizenship, Jurisdiction
 from ..ledger import FlowKind
@@ -42,6 +50,9 @@ from ..spec.builder import build_model
 from ..spec.io import loads
 from . import test_residency_moves
 from .stub_countries import FX, ZYTaxSystem, ZZTaxSystem, register_stub_countries, stub_fx_config
+from .stub_countries.accounts import ZY_RRSP
+from .stub_countries.zy import full_zy_system
+from .stub_countries.zz import full_zz_system
 from .test_country_move import _config
 
 
@@ -218,3 +229,54 @@ class TestARefundThroughTheSpread(unittest.TestCase):
         posted = model.ledger.to_frame()
         posted = posted[posted.cause == "a ZY refund"]
         self.assertAlmostEqual(posted.amount.sum(), -495.0, places=6)
+
+
+def _spread_config() -> FinancialConfig:
+    pairs = {pair: {"mode": "path", "rate": rate, "paths": dict(paths)} for pair, (rate, paths) in FX.items()}
+    config = FinancialConfig()
+    config.apply_scenario("spread", {"economy": {"fx": {"cost_pct": 1.0, "pairs": pairs}}})
+    return config
+
+
+class TestAChargeAndARefundInOneCurrency(unittest.TestCase):
+    def test_the_lines_post_what_the_bank_converted(self):
+        register_stub_countries(self)
+        model = LifeModel(start_year=2030, end_year=2030, seed=1, checks="strict", config=_spread_config())
+        family = Family(model)
+        ann = Person(family, "Ann", 70, 65, Spending(model, base_annual=0), country="ZZ")
+        bo = Person(family, "Bo", 70, 65, Spending(model, base_annual=0), country="ZZ")
+        ann.get_married(bo)
+        bank = BankAccount(ann, company="ZZ Bank", balance=10_000.0, interest_pct=0.0, currency="ZZD")
+        unit = PaymentUnit.for_member(ann)
+        due = BillLine(2_000.0, FlowKind.TAX, ann, "Ann ZY due", sink="ZY: revenue")
+        due.currency = "ZYD"
+        refund = BillLine(-500.0, FlowKind.TAX, bo, "Bo ZY refund", sink="ZY: revenue")
+        refund.currency = "ZYD"
+        unit._pay_lines_converting([due, refund], "settle", "unpaid", raise_cash=False)
+        converted = 1_500 / 2 / 0.99
+        self.assertAlmostEqual(10_000 - bank.balance, converted, places=6)
+        posted = model.ledger.to_frame()
+        posted = posted[posted.from_account == f"BankAccount:{bank.unique_id}"]
+        self.assertAlmostEqual(posted.amount.sum(), converted, places=6)
+        self.assertAlmostEqual(posted[posted.cause == "Bo ZY refund"].amount.sum(), -500 / 2 / 0.99, places=6)
+
+    def test_a_couples_settlement_conserves_money(self):
+        _, zy = register_stub_countries(self, zz=full_zz_system(), zy=full_zy_system(settles_next_year=False))
+        model = LifeModel(start_year=2030, end_year=2030, seed=1, checks="strict", config=_spread_config())
+        family = Family(model)
+        ann = Person(family, "Ann", 70, 65, Spending(model, base_annual=0), country="ZY")
+        bo = Person(family, "Bo", 70, 65, Spending(model, base_annual=0), country="ZY")
+        ann.get_married(bo)
+        bank = BankAccount(ann, company="ZZ Bank", balance=50_000.0, interest_pct=0.0, currency="ZZD")
+        Pension(ann, company="ZY Fund", vesting_years=0, benefit_annual=30_000, jurisdiction="ZY", currency="ZYD")
+        rrsp = RegisteredAccount(bo, ZY_RRSP, balance=50_000, opening_room=0.0, growth_pct=0.0)
+        model.step()
+        bo.receive_cash(rrsp.pay_out(12_000), kind=FlowKind.WITHDRAWAL, from_account=rrsp, cause="a draw")
+        _run(model)
+        assert_conservation(model, monthly=True)
+        self.assertEqual(model.invariant_violations, [])
+        self.assertAlmostEqual(zy.settled[(2030, ann.unique_id)][0].balance_due, 6_000.0, places=6)
+        self.assertAlmostEqual(zy.settled[(2030, bo.unique_id)][0].balance_due, -1_500.0, places=6)
+        frame = model.ledger.to_frame()
+        settled = frame[(frame.from_account == f"BankAccount:{bank.unique_id}") & (frame.kind == "tax")]
+        self.assertAlmostEqual(settled.amount.sum(), 4_500 / 2 / 0.99, places=6)
