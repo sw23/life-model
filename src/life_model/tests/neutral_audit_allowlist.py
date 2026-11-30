@@ -53,7 +53,6 @@ ALLOWLIST = (
     ("services/payment_service.py", "<module>", "import", "life_model.countries.us.services.payment_service", 1, "an alias module: the legacy import path"),
     ("services/tax_calculation_service.py", "<module>", "import", "life_model.countries.us.services.tax_calculation_service", 1, "an alias module: the legacy import path"),
     ("spec/actuals.py", "<module>", "import", "life_model.countries.us.reconcile.actuals", 1, "an alias module: the legacy import path"),
-    ("spec/builder.py", "_college_end", "import", "life_model.dependents.plan529", 1, "uses the 529 plan"),
     ("spec/builder.py", "populate_model", "config", "model.config", 1, "passes the model's config to the validator"),
     ("spec/extract.py", "_Extractor", "config", "model.config", 1, "reads the scenario name, and the U.S. tree for a U.S. account's defaults only"),
     ("spec/extract.py", "_Extractor", "import", "life_model.account.inherited", 1, "uses a U.S. account class"),

@@ -1422,13 +1422,14 @@ def _spending_lines(categories: "dict[str, s.SpendingCategory] | None"):
 
 
 def _college_end(account) -> "tuple[int, int] | None":
-    """The default last contribution month of a 529 plan for a child beneficiary: the month before the
-    child's college months start (``college_start_age`` birthday; January of that year without a birth
-    month). None for other accounts."""
+    """The default last contribution month of an education plan (a kind of the ``education`` account class: the U.S.
+    529) for a child beneficiary: the month before the child's college months start (``college_start_age`` birthday;
+    January of that year without a birth month). None for other accounts."""
+    from ..account.rules import KindedAccount
     from ..dependents.child import Child
-    from ..dependents.plan529 import Plan529
 
-    if not isinstance(account, Plan529) or not isinstance(account.beneficiary, Child):
+    kind = account.kind if isinstance(account, KindedAccount) else None
+    if getattr(kind, "account_class", None) != "education" or not isinstance(account.beneficiary, Child):
         return None
     child = account.beneficiary
     year = child.birth_year + child.bands.college_start_age
