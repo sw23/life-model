@@ -12,6 +12,7 @@ import tempfile
 import unittest
 import warnings
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -159,6 +160,46 @@ class TestReconcile(unittest.TestCase):
             api.reconcile(_spec(), YEAR)  # no actuals in the spec
         with self.assertRaises(api.InputError):
             api.reconcile(_spec(), 2025, actuals=self.records)  # before start_year
+
+
+class TestReconcilerSlot(unittest.TestCase):
+    """``life_model.reconcile`` calls the reconciler (``Country.reconciler``) of the country whose spec fragment keeps
+    the ``actuals`` records."""
+
+    def test_the_us_pack_owns_the_records_and_reconciles_them(self):
+        from ..countries import get_country
+        from ..countries.us.reconcile import reconciliation
+        from ..spec.residence import legacy_owner
+
+        self.assertEqual(legacy_owner("actuals"), "US")
+        records = ActualRecords(form_1040={"1a": 1})
+        with mock.patch.object(reconciliation, "reconcile", return_value="report") as us_reconcile:
+            self.assertEqual(get_country("US").reconciler(_spec(), YEAR, actuals=records, checks="warn"), "report")
+            self.assertEqual(api.reconcile(_spec(), YEAR, actuals=records, seed=3), "report")
+        _, kwargs = us_reconcile.call_args
+        self.assertEqual(kwargs, {"actuals": records, "seed": 3, "checks": "warn"})
+
+    def test_another_packs_reconciler_is_called_the_same_way(self):
+        from .stub_countries import register_stub_countries
+
+        register_stub_countries(self)
+        records = ActualRecords(form_1040={"1a": 1})
+        with mock.patch("life_model.spec.residence.legacy_owner", return_value="ZZ"):
+            report = api.reconcile(_spec(), YEAR, actuals=records, checks="off")
+        self.assertEqual(
+            report,
+            {"country": "ZZ", "household": _spec().meta.name, "year": YEAR, "actuals": records, "checks": "off"},
+        )
+
+    def test_a_country_without_a_reconciler_is_an_input_error(self):
+        from .stub_countries import register_stub_countries
+
+        register_stub_countries(self)
+        with (
+            mock.patch("life_model.spec.residence.legacy_owner", return_value="ZY"),
+            self.assertRaisesRegex(api.InputError, "no registered country reconciles"),
+        ):
+            api.reconcile(_spec(), YEAR, actuals=ActualRecords(form_1040={"1a": 1}), checks="off")
 
 
 class TestCommandLineAndMcp(unittest.TestCase):

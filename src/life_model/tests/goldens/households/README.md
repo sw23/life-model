@@ -37,7 +37,7 @@ the library, for 2024, 2025 and 2026. They are the external ground truth for the
 Each `<household>_<year>/` holds:
 
 * `spec.yaml`: the household as of January 1 (`meta.start_year` = the year, one simulated year).
-* `expected.json`: the expected return as an `actuals` record (`life_model.spec.actuals.ActualRecords`:
+* `expected.json`: the expected return as an `actuals` record (`life_model.countries.us.reconcile.actuals.ActualRecords`:
   Form 1040 and schedule lines by that year's line numbers, W-2 boxes, 1099s), plus
   * `exact`: line 16 by the exact rate schedule (the engine's method), compared to the cent;
   * `tolerance`: `default` (one cent) and per-line overrides, keyed `[filer/]section:line`;
@@ -113,7 +113,7 @@ lines it reaches (19, 20, 21, 28 and the credit's schedule lines) get line 16's 
    `test_privacy.py`'s allowlists).
 2. Run `python scripts/household_goldens.py <name>`; review `worksheet.md` line by line against the
    form and its instructions.
-3. Map any new line in `life_model/reconciliation.py` (`form_1040_lines` / `schedule_lines`; a credit
+3. Map any new line in `life_model/countries/us/reconcile/reconciliation.py` (`form_1040_lines` / `schedule_lines`; a credit
    goes to line 19/20 or 27-31 and its Schedule 3 line, by its name in `TaxReturn.credits_nonrefundable`
    / `credits_refundable`) and run `test_household_goldens.py`.
 4. When a feature lands, delete its `xfail` entries (the test tells you which now match).

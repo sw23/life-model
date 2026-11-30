@@ -59,7 +59,7 @@ The household is run from its first simulated month through the year's December 
 January 1 of that year for the cleanest comparison; a spec whose `meta.start` falls inside the year
 reconciles a part year: its return and flows cover only the simulated months, and the report's notes
 say so), each `TaxReturn` is mapped onto that year's lines
-(`life_model.reconciliation.form_1040_lines` / `schedule_lines`), W-2 boxes are rebuilt from the
+(`life_model.countries.us.reconcile.reconciliation.form_1040_lines` / `schedule_lines`), W-2 boxes are rebuilt from the
 ledger per employer, 1099 boxes from the account's flows, balances from the December 31 balance
 sheet. Every line the records carry gets a status:
 
@@ -84,7 +84,7 @@ and anything not green gets a likely cause:
 | `propagated` | a total off only because a line it adds up is off | fix the line it names (`follows 1040 line 2b`) |
 | `unexplained` | none of the above | investigate |
 
-The tolerance table is `life_model.reconciliation.TOLERANCES` (override per call with
+The tolerance table is `life_model.countries.us.reconcile.reconciliation.TOLERANCES` (override per call with
 `tolerances=`). Calibration lines (`spending`) show the model's assumed amount next to the actual one
 and name the setting that drives it (medical cost bands, child cost bands, Medicare).
 

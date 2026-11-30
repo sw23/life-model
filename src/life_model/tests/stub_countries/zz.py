@@ -651,6 +651,12 @@ def zz_taxes_non_negative(ctx) -> list:
     return violations
 
 
+def zz_reconcile(spec, year: int, *, actuals, seed=None, checks: str = "off") -> dict:
+    """ZZ's reconciler (``Country.reconciler``): a report naming the household, the year and the records it compared,
+    without running the household."""
+    return {"country": "ZZ", "household": spec.meta.name, "year": year, "actuals": actuals, "checks": checks}
+
+
 def zz_country(system: "ZZTaxSystem | None" = None, *, pension=None, health_system=None) -> Country:
     """ZZ's registry entry, with ``system`` (or a fresh :class:`ZZTaxSystem`), and ``pension`` and ``health_system``
     in place of :data:`ZZ_PENSION` and :data:`ZZ_HEALTH_SYSTEM` when given."""
@@ -667,6 +673,7 @@ def zz_country(system: "ZZTaxSystem | None" = None, *, pension=None, health_syst
         config_model=StubConfigModel,
         invariants=(("zz_taxes_non_negative", zz_taxes_non_negative, "payroll_maximums"),),
         supported_tools=frozenset({"zz_statement"}),
+        reconciler=zz_reconcile,
     )
 
 

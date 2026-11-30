@@ -92,10 +92,10 @@ test packs ZZ and ZY (`life_model/tests/stub_countries/`) are small ones, regist
 10. **Economy.** The currency's series: pack defaults (`realized_economy=`), the config's `economy.currencies.<CODE>`
     and an exchange rate to the reporting currency (`economy.fx.pairs`; two other currencies convert through it). A
     spec can override both (`economy.currencies`, `economy.fx`).
-11. **Registry slots the engine does not read.** The registry checks and keeps these, and no engine code reads
-    them: `reconciler` (a reconciliation with the forms filed there) and `aliases` (legacy attribute names on neutral
-    classes). `frame_replaces_neutral` and `legacy_return_keys` (legacy output shapes) are read: see
-    [Outputs](#outputs).
+11. **Reconciler and legacy slots.** `reconciler` is the pack's reconciliation of a simulated year with the forms a
+    household filed there (see **Reconcile** under [Outputs](#outputs)). The registry checks and keeps `aliases`
+    (legacy attribute names on neutral classes), which no engine code reads yet. `frame_replaces_neutral` and
+    `legacy_return_keys` (legacy output shapes) are read: see [Outputs](#outputs).
 12. **Tests and docs.** A hand-worked worksheet test in the style of the household goldens, strict checks with
     conservation per currency, and a section here. Run the neutral audit (`tests/test_neutral_audit.py`): no
     module outside the packs may import the pack, name its country or currency code, or read its config paths.
@@ -693,6 +693,12 @@ environment (`rl_env`), the SLM adviser (`slm`), `reconcile`, `scripts/household
 and the dashboard (`dashboard`); each calls `require_tool`, which raises `UnsupportedJurisdictionError` with a
 one-line reason for anything else, including a U.S. household with one foreign item. A pack may also list a tool of
 its own (the stub ZZ's `zz_statement`).
+
+**Reconcile.** `life_model.reconcile` (and `life-model reconcile`) validates the spec and reads the year's records,
+then calls `Country.reconciler(spec, year, actuals=, seed=, checks=)` of the country whose spec fragment keeps the
+records field (`actuals`, the U.S. fragment's legacy field) and returns its report. The U.S. reconciler
+(`countries/us/reconcile/`) compares the year with the filed Form 1040, W-2s, 1099s and statements and calls
+`require_tool("reconcile", ...)` on the built model; the stub ZZ declares a reconciler of its own.
 
 ## Limitations
 

@@ -961,9 +961,13 @@ def reconcile(
             invariant checker over the simulated years).
 
     Returns:
-        :class:`~life_model.reconciliation.ReconciliationReport` (``to_markdown()``, ``to_dict()``).
+        The report of the reconciler (``Country.reconciler``) of the country whose spec fragment keeps the
+        ``actuals`` records, the forms filed there: the U.S. pack's
+        :class:`~life_model.countries.us.reconcile.reconciliation.ReconciliationReport` (``to_markdown()``,
+        ``to_dict()``).
     """
-    from . import reconciliation
+    from .countries import get_country
+    from .spec.residence import legacy_owner
 
     if checks not in CHECK_MODES:
         raise InputError(f"checks must be one of {CHECK_MODES}, got {checks!r}")
@@ -982,7 +986,11 @@ def reconcile(
         strict = [f for f in validate_spec(spec, include_assumptions=True) if f.level == WARNING]
         if strict:
             raise SpecValidationError(strict)
-    return reconciliation.reconcile(spec, year, actuals=records, seed=seed, checks=checks)
+    owner = legacy_owner("actuals")
+    reconciler = get_country(owner).reconciler if owner is not None else None
+    if reconciler is None:
+        raise InputError("no registered country reconciles a year with filed records")
+    return reconciler(spec, year, actuals=records, seed=seed, checks=checks)
 
 
 def finding_dict(finding: "Finding") -> dict[str, Any]:

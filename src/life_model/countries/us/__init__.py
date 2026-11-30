@@ -44,6 +44,10 @@ Its invariants (:mod:`life_model.countries.us.invariants`) check the contributio
 distributions and the return's lines. The tools built on U.S. law or data support it (``supported_tools``): the RL
 environment, the SLM adviser, ``reconcile``, the household goldens script and the dashboard.
 
+Its reconciler (:mod:`life_model.countries.us.reconcile`) compares a simulated year with the U.S. forms a household
+filed (``HouseholdSpec.actuals``: the Form 1040 and its schedules, W-2s, 1099s, the state return): ``reconcile`` calls
+it because the U.S. fragment keeps ``actuals``.
+
 Its returns (``TaxReturn`` records) answer to the two-part ``tax_returns[(year, unit_id)]`` keys as well
 (``legacy_return_keys``; :mod:`life_model.tax_returns`).
 
@@ -79,6 +83,14 @@ def _check_state(model: Any, region: str) -> None:
     model.config.tax.state.resolve_state_code(region)
 
 
+def _reconcile(spec: Any, year: int, **options: Any) -> Any:
+    """The U.S. reconciler (``Country.reconciler``): a simulated year against the U.S. forms the household filed
+    (:func:`~life_model.countries.us.reconcile.reconciliation.reconcile`)."""
+    from .reconcile.reconciliation import reconcile
+
+    return reconcile(spec, year, **options)
+
+
 #: The U.S. dollar.
 USD = Currency("USD", "$", 2, unit_name="dollars")
 
@@ -104,6 +116,7 @@ COUNTRY = Country(
     invariants=US_INVARIANTS,
     supported_tools=frozenset({"rl_env", "slm", "reconcile", "household_goldens", "dashboard"}),
     check_region=_check_state,
+    reconciler=_reconcile,
     frame_replaces_neutral=True,
     legacy_return_keys=True,
 )

@@ -52,6 +52,8 @@ MOVED = {
     "life_model.tax.self_employment": "life_model.countries.us.tax.self_employment",
     "life_model.tax.state": "life_model.countries.us.tax.state",
     "life_model.tax.tax": "life_model.countries.us.tax.tax",
+    "life_model.reconciliation": "life_model.countries.us.reconcile.reconciliation",
+    "life_model.spec.actuals": "life_model.countries.us.reconcile.actuals",
 }
 
 

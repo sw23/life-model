@@ -166,7 +166,9 @@ class Country:
     #: The tools (:mod:`life_model.tools` names) that support a household in the country beyond those that support
     #: every country; None: none.
     supported_tools: frozenset[str] | None = None
-    #: The pack's reconciliation of a simulated year with the forms a household filed there; None: none.
+    #: ``(spec, year, *, actuals, seed, checks) -> report``: the pack's reconciliation of a simulated year with the
+    #: forms a household filed there (``life_model.reconcile`` calls the reconciler of the country whose spec fragment
+    #: keeps the ``actuals`` records); None: none.
     reconciler: Any | None = None
     #: Whether the country's own frame columns stand in for the neutral ones in a model that involves only this
     #: country (a legacy frame).
