@@ -28,8 +28,9 @@ in January 2031. ZZ runs first (residence), ZY second (citizenship).
   the pension is foreign-source too: foreign income 72,000, limit **18,600**. ZZ's tax: (3,000 + 300) x 2 = 6,600,
   credited in full, plus 2030's carryforward of 1,000 in the room left: credit **7,600**, ZY **11,000 ZYD**; nothing
   left to carry.
-* **Without re-sourcing** (a treaty with the cap but no re-sourcing rule, so ZZ is passed no cap either): ZZ 3,600; ZY's
-  foreign income is the wages, 60,000, limit 18,600 x 60/72 = 15,500; credit 6,000 + 1,000 = 7,000: ZY **11,600**.
+* **Without re-sourcing** (a treaty with the cap but no re-sourcing rule): ZZ still credits the capped 300, ZZ
+  **3,300**; ZY's foreign income is the wages, 60,000, limit 18,600 x 60/72 = 15,500; credit 6,000 + 1,000 = 7,000: ZY
+  **11,600** (the pension's ZZ tax beyond the cap is not credited).
 
 **Withheld at payment** (:class:`TestWithholdingAtPayment`). Ann lives in ZY. A ZZ pension pays her 1,000 ZZD a month
 and the ZZ public pension 100 ZZD a month (1% of 120,000 ZZD of covered earnings). ZZ withholds from both when paid,
@@ -210,11 +211,12 @@ class TestAZYCitizenLivesInZZ(unittest.TestCase):
         self.assertEqual(cy.profile("ZY").foreign_tax_carryovers, {})
         self.assertEqual([s for s, _, _ in [*cy.model.tax_returns.results_for_year(2031)]], ["ZZ", "ZY"])
 
-    def test_without_re_sourcing_the_pensions_tax_is_not_credited(self):
+    def test_without_re_sourcing_zz_credits_only_the_capped_tax(self):
         zz, zy, cy = self._run(resourcing=False)
         zz31, zz_inputs = zz.settled[(2031, cy.unique_id)]
-        self.assertEqual(dict(zz_inputs.source_caps), {})
-        self.assertAlmostEqual(zz31.total, 3_600.0, places=6)
+        self.assertEqual(dict(zz_inputs.source_caps), {("ZY", "pension"): 5.0})
+        self.assertAlmostEqual(zz31.foreign_tax_credit, 300.0, places=6)
+        self.assertAlmostEqual(zz31.total, 3_300.0, places=6)
         zy31 = zy.settled[(2031, cy.unique_id)][0]
         self.assertAlmostEqual(zy31.detail.credit_figures.category("general").limit, 15_500.0, places=6)
         self.assertAlmostEqual(zy31.foreign_tax_credit, 7_000.0, places=6)

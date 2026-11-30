@@ -178,7 +178,7 @@ class TestTwoResidenceSystemsInOneYear(unittest.TestCase):
         self.assertAlmostEqual(zz_result.detail.nonresident_tax, 900.0, places=6)
         self.assertAlmostEqual(zz_result.detail.resident_tax, 600.0, places=6)
         self.assertAlmostEqual(zz_result.total, 1_500.0, places=6)
-        self.assertAlmostEqual(zy_inputs.foreign_tax[("ZZ", "general")], 1_800.0, places=6)
+        self.assertAlmostEqual(zy_inputs.foreign_tax[("ZZ", "pension")], 1_800.0, places=6)
         self.assertAlmostEqual(zy_result.income_tax_national, 1_600.0, places=6)
         self.assertAlmostEqual(zy_result.foreign_tax_credit, 1_600.0, places=6)
         self.assertAlmostEqual(zy_result.total, 0.0, places=6)

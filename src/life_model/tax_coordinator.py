@@ -12,12 +12,14 @@ current year it:
    for every member, and drops a system with no connection, or with only non-resident months and no income
    sourced in its country;
 2. orders the systems: source-only systems first (non-resident withholding), then residence systems in the
-   order the members first became resident, then citizenship-only systems. A treaty's
+   order the members first became resident, then citizenship systems (any system connected to a member
+   ``CITIZEN_ABROAD`` in some month, in a departure or arrival year too). A treaty's
    :attr:`~life_model.countries.treaties.Treaty.ordering` overrides the default for its pair;
 3. builds each system's filing units from the members it connects to (:meth:`filing_units`);
 4. computes the systems in that order, passing each filing unit the tax the other systems levied on its
    members' income sourced in their countries as :attr:`~life_model.tax_system.TaxInputs.foreign_tax`
-   (:meth:`results`): the earlier systems' non-resident tax, and the non-resident tax of a later system that
+   (:meth:`results`), by month (the share on the income booked in the months the system taxes the member's
+   worldwide income): the earlier systems' non-resident tax, and the non-resident tax of a later system that
    taxes a member as a non-resident in part of the year (two residence systems in one year: each credits the
    other's source tax). A system that files the members on more than one return first runs its household pass
    (:meth:`~life_model.tax_system.TaxSystem.household_pass`), whose answer for each return is its
@@ -29,7 +31,9 @@ as foreign tax. Under a treaty with a :class:`~life_model.countries.treaties.Res
 income sourced in the citizenship country counts too, and that income is passed as
 :attr:`~life_model.tax_system.TaxInputs.resourced` (foreign-source for the citizenship system's limit); the
 residence system, computed first, is passed the treaty's caps on the citizenship country's tax on its own source
-income (:attr:`~life_model.tax_system.TaxInputs.source_caps`), which it credits.
+income (:attr:`~life_model.tax_system.TaxInputs.source_caps`), which it credits, with or without a re-sourcing rule;
+for a category no treaty caps it is passed the citizenship system's tax on that income (computed first, with no
+foreign tax of its own) as foreign tax.
 
 It answers the payment unit's tax questions in the payment currency: :meth:`tax_with` (the year's tax with a
 prospective draw or sale, which the waterfall sizes its taxable steps against) and :meth:`marginal_cost` (what
@@ -69,8 +73,9 @@ Hypothetical = tuple[Any, "IncomeEntry"]
 
 _NO_INPUTS = TaxInputs()
 
-# Where a system goes in the default order: source-only, then residence, then citizenship-only.
-_SOURCE_ONLY, _RESIDENCE, _CITIZENSHIP_ONLY = 0, 1, 2
+# Where a system goes in the default order: source-only, then residence, then citizenship (a system with a
+# citizen-abroad month).
+_SOURCE_ONLY, _RESIDENCE, _CITIZENSHIP = 0, 1, 2
 
 
 class TaxCoordinator:
@@ -139,10 +144,12 @@ class TaxCoordinator:
                     )
                 segments = [segment for link in links for segment in link.segments]
                 resident = [segment.start_month for segment in segments if segment.kind is RESIDENT]
-                if resident:
+                if any(segment.kind is CITIZEN_ABROAD for segment in segments):
+                    # Its citizen-abroad months credit the residence systems of those months, so it runs after
+                    # them, in a departure or arrival year too.
+                    ranked.append((_CITIZENSHIP, 1, index, system))
+                elif resident:
                     ranked.append((_RESIDENCE, min(resident), index, system))
-                elif any(segment.kind is CITIZEN_ABROAD for segment in segments):
-                    ranked.append((_CITIZENSHIP_ONLY, 1, index, system))
                 elif self._has_income_sourced_in(code, year):
                     ranked.append((_SOURCE_ONLY, 1, index, system))
             ranked.sort(key=lambda item: item[:3])
@@ -364,8 +371,11 @@ class TaxCoordinator:
     def _system_inputs(self, system, units, entries, foreign) -> "list[tuple[FilingUnit, TaxInputs]]":
         """Each of ``system``'s filing units with its inputs; with more than one unit, after the system's household
         pass, whose answer for each unit is that unit's ``TaxInputs.household``."""
-        later = self._later_source_tax(system, entries) if getattr(system, "credits_foreign_tax", True) else None
-        pairs = [(unit, self._inputs(unit, entries, foreign, system, later)) for unit in units]
+        later = citizenship = None
+        if getattr(system, "credits_foreign_tax", True):
+            later = self._later_source_tax(system, entries)
+            citizenship = self._citizenship_source_tax(system, entries)
+        pairs = [(unit, self._inputs(unit, entries, foreign, system, later, citizenship)) for unit in units]
         if len(pairs) < 2:
             return pairs
         household_pass = getattr(system, "household_pass", None)
@@ -385,6 +395,61 @@ class TaxCoordinator:
             if link.person is member:
                 return {segment.kind for segment in link.segments}
         return set()
+
+    def _worldwide_months(self, country: str, member: Any) -> "frozenset[int]":
+        """The months system ``country`` taxes ``member``'s worldwide income this year (``RESIDENT`` or
+        ``CITIZEN_ABROAD``)."""
+        for link in self.connections().get(country, ()):
+            if link.person is member:
+                return frozenset(
+                    month
+                    for segment in link.segments
+                    if segment.kind is RESIDENT or segment.kind is CITIZEN_ABROAD
+                    for month in range(segment.start_month, segment.end_month + 1)
+                )
+        return frozenset()
+
+    def _month_share(self, system, member: Any, country: str, category: str, entries) -> float:
+        """The share of the source tax ``country`` levied on ``member``'s income of ``category`` that belongs to the
+        months ``system`` taxes the member's worldwide income: of that income (sourced in ``country``, of the income
+        category, or of any category for a credit category) booked in the months ``country`` taxes the member as a
+        non-resident, the share booked in those months too (``entries``' additions in the current month). 1.0 when the
+        system taxes every month, or there is no such income."""
+        months = self._worldwide_months(system.country, member)
+        if len(months) == 12:
+            return 1.0
+        sourced = frozenset(
+            month
+            for link in self.connections().get(country, ())
+            if link.person is member
+            for segment in link.segments
+            if segment.kind is NONRESIDENT
+            for month in range(segment.start_month, segment.end_month + 1)
+        )
+        if sourced <= months:
+            return 1.0
+        from .countries import get_country
+        from .countries.treaties import INCOME_CATEGORIES
+        from .cross_border import income_category
+
+        model = member.model
+        currency = get_country(country).currency.code
+        by_category = category in INCOME_CATEGORIES
+        current = model.month
+        whole = part = 0.0
+        added = (entry for owner, entry in entries if owner is member)
+        for entry in (*member.income.entries, *added):
+            if entry.source_country != country or (by_category and income_category(entry) != category):
+                continue
+            month = entry.month if entry.month is not None else current
+            if month not in sourced:
+                continue
+            field = "gross" if entry.gross else "amount"
+            amount = abs(entry.amount_in(currency, model.fx, field=field))
+            whole += amount
+            if month in months:
+                part += amount
+        return part / whole if whole > 0 else 1.0
 
     def _later_source_tax(self, system, entries) -> "_Passed | None":
         """The non-resident tax of the systems computed after ``system`` that tax a member as a non-resident: a
@@ -410,36 +475,87 @@ class TaxCoordinator:
                 _collect_foreign_tax(found, other.country, other.compute(unit, self._year, inputs), unit, relief=False)
         return found
 
-    def _inputs(self, unit: FilingUnit, entries, foreign, system, later=None) -> TaxInputs:
+    def _citizenship_source_tax(self, system, entries) -> "_Passed | None":
+        """For a residence system: the tax of each citizenship system computed after it (one taxing a member abroad)
+        on the member's income sourced in the citizenship country, by category, for the categories no treaty caps
+        (those are :meth:`_source_caps`): the citizenship country is the source country there, so the residence
+        system credits it. Each is computed with no foreign tax of its own, and reports it as
+        :attr:`~life_model.tax_system.TaxResult.taxed_by_source`."""
+        plan = self._systems_and_units()
+        if len(plan) < 2:
+            return None
+        index = next(i for i, (s, _) in enumerate(plan) if s is system)
+        found = None
+        for other, units in plan[index + 1 :]:
+            members = [m for unit in units for m in unit.members]
+            if not any(
+                CITIZEN_ABROAD in self._kinds(other.country, m) and RESIDENT in self._kinds(system.country, m)
+                for m in members
+            ):
+                continue
+            capped = self._capped_categories(system.country, other.country)
+            for unit in units:
+                hypothetical = tuple((m, e) for m, e in entries if any(m is u for u in unit.members))
+                inputs = TaxInputs(hypothetical=hypothetical) if hypothetical else _NO_INPUTS
+                result = other.compute(unit, self._year, inputs)
+                own = {
+                    (category, source): pair
+                    for (category, source), pair in result.taxed_by_source.items()
+                    if source == other.country and category not in capped
+                }
+                if not own:
+                    continue
+                found = found if found is not None else _Passed()
+                _collect_foreign_tax(found, other.country, replace(result, taxed_by_source=own), unit)
+        return found
+
+    def _inputs(self, unit: FilingUnit, entries, foreign, system, later=None, citizenship=None) -> TaxInputs:
         """``unit``'s inputs in ``system``'s currency: the hypothetical entries of its members; the foreign tax other
         systems levied on its members' income sourced in their countries (each return's tax, by the members' shares
-        when it filed others too); for a citizenship system (a member abroad), the earlier residence systems' tax on
-        its members' income, with the income a treaty re-sources; for a residence system, the treaty caps of a
-        citizenship system computed later."""
+        when it filed others too, and by the share of the income in the months ``system`` taxes the member's worldwide
+        income); for a citizenship system (a member abroad), the earlier residence systems' tax on its members'
+        income, with the income a treaty re-sources; for a residence system, the treaty caps of a citizenship system
+        computed later, and that system's tax on its own source income where no treaty caps it."""
         currency = system.currency
         hypothetical = tuple((member, entry) for member, entry in entries if any(member is m for m in unit.members))
         caps = self._source_caps(system, unit)
-        if not foreign and later is None and not caps:
+        if not foreign and later is None and citizenship is None and not caps:
             return TaxInputs(hypothetical=hypothetical) if hypothetical else _NO_INPUTS
         fx = self.unit.members[0].model.fx
-        mine = {member.unique_id for member in unit.members}
+        members = {member.unique_id: member for member in unit.members}
         converted: dict[tuple[str, str], float] = {}
         resourced: dict[str, float] = {}
 
-        def mine_of(amount, source, shares):
-            share = sum(fraction for uid, fraction in shares.items() if uid in mine)
-            if share <= 0:
+        def mine_of(amount, source, shares, country=None, category=None):
+            """The unit's members' part of ``amount`` (in ``source``) in ``system``'s currency; with ``country``,
+            only the part of its months (:meth:`_month_share`)."""
+            total = None
+            for uid, fraction in shares.items():
+                member = members.get(uid)
+                if member is None or fraction <= 0:
+                    continue
+                share = fraction
+                if country is not None:
+                    months = self._month_share(system, member, country, category, entries)
+                    share = fraction if months == 1.0 else fraction * months
+                total = share if total is None else total + share
+            if total is None or total <= 0:
                 return None
-            amount = amount if share == 1.0 else amount * share
+            amount = amount if total == 1.0 else amount * total
             return amount if source == currency else fx.convert(amount, source, currency)
 
         for passed in (foreign, later):
             if passed is None:
                 continue
             for key, source, amount, shares in passed.paid_out:
-                amount = mine_of(amount, source, shares)
+                amount = mine_of(amount, source, shares, *key)
                 if amount is not None:
                     converted[key] = converted.get(key, 0.0) + amount
+        if citizenship is not None:
+            for country, category, _source_country, source, _income, tax, shares in citizenship.relief:
+                amount = mine_of(tax, source, shares)
+                if amount is not None and amount > 0:
+                    converted[(country, category)] = converted.get((country, category), 0.0) + amount
         credits = getattr(system, "credits_foreign_tax", True)
         if (
             credits
@@ -465,9 +581,23 @@ class TaxCoordinator:
             return TaxInputs(hypothetical=hypothetical) if hypothetical else _NO_INPUTS
         return TaxInputs(hypothetical=hypothetical, foreign_tax=converted, resourced=resourced, source_caps=caps)
 
+    @staticmethod
+    def _capped_categories(residence: str, citizenship: str) -> "frozenset[str]":
+        """The income categories whose source tax the treaty between the two countries caps."""
+        from .countries.treaties import treaty_for
+
+        treaty = treaty_for(residence, citizenship)
+        if treaty is None:
+            return frozenset()
+        return frozenset(
+            category
+            for category, article in (treaty.articles or {}).items()
+            if article.source_cap_pct is not None and article.taxed_by != "residence"
+        )
+
     def _source_caps(self, system, unit: FilingUnit) -> "dict[tuple[str, str], float]":
         """For a residence system: the treaty caps on the tax of each citizenship system computed after it that taxes
-        ``unit``'s members abroad, ``{(country, category): percent}`` (treaties with a re-sourcing rule only)."""
+        ``unit``'s members abroad, ``{(country, category): percent}``."""
         plan = self._systems_and_units()
         if len(plan) < 2 or not any(RESIDENT in self._kinds(system.country, m) for m in unit.members):
             return {}
@@ -479,7 +609,7 @@ class TaxCoordinator:
             if not any(CITIZEN_ABROAD in self._kinds(other.country, m) for m in unit.members):
                 continue
             treaty = treaty_for(system.country, other.country)
-            if treaty is None or treaty.resourcing is None:
+            if treaty is None:
                 continue
             for category, article in (treaty.articles or {}).items():
                 if article.source_cap_pct is not None and article.taxed_by != "residence":

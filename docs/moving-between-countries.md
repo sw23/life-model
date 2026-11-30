@@ -77,13 +77,16 @@ a part-year return by. How it prorates its credits and deductions is the system'
 ## The order the systems are computed in
 
 The coordinator orders the systems that tax a payment unit's members: source-only systems first, then residence
-systems in the order the members became resident, then citizenship-only systems; a treaty's `ordering` overrides
-the default for its pair. Then it computes them in that order, passing on:
+systems in the order the members became resident, then citizenship systems (any system with a `CITIZEN_ABROAD`
+month, so in a citizen's departure or arrival year too it runs after the residence system of its months abroad); a
+treaty's `ordering` overrides the default for its pair. Then it computes them in that order, passing on:
 
-- **Source tax.** Each system's tax on a non-resident's income sourced there (`TaxResult.foreign_tax_paid_out`) is
-  passed to the other systems' returns of the same people as `TaxInputs.foreign_tax`, in their currency. When two
-  systems both tax a person as a resident for part of a year (a move), the system that runs later is still a source
-  system for the months before, so its non-resident tax reaches the earlier system's credit too.
+- **Source tax.** Each system's tax on a non-resident's income sourced there (`TaxResult.foreign_tax_paid_out`, by
+  income category) is passed to the other systems' returns of the same people as `TaxInputs.foreign_tax`, in their
+  currency, by month: a system that taxes the person's worldwide income in only part of the year is passed the share
+  of the source tax on the income booked in its months (of the income the source system taxed as a non-resident's).
+  When two systems both tax a person as a resident for part of a year (a move), the system that runs later is still
+  a source system for the months before, so its non-resident tax reaches the earlier system's credit too.
 - **Residence tax, for a citizen abroad.** A system connected `CITIZEN_ABROAD` runs after the residence system and
   is passed the residence system's tax on the person's income by category and source
   (`TaxResult.taxed_by_source`).
@@ -91,6 +94,11 @@ the default for its pair. Then it computes them in that order, passing on:
   citizenship country counts as foreign tax too, and that income is passed as `TaxInputs.resourced`: foreign-source
   for the citizenship system's limit. The residence system, computed first, is passed the treaty's caps on the
   citizenship country's tax on that income (`TaxInputs.source_caps`) and credits the capped amount.
+- **The citizenship country as a source.** A residence system credits the treaty's cap on a citizenship country's tax
+  on its own source income (`source_caps`), with or without a re-sourcing rule. Where no treaty article caps a
+  category, the citizenship system is computed first with no foreign tax, and its tax on that income
+  (`taxed_by_source`) is passed to the residence system as foreign tax: the citizenship country is the source country
+  there.
 
 A system that does not credit foreign tax says so (`credits_foreign_tax = False`) and is passed neither a later
 system's source tax nor a residence system's tax.
@@ -133,7 +141,9 @@ foreign-source.
 **`ForeignIncomeExclusion(limit, election, categories={"wages"}, stacking=True, prorate=True)`** is an election
 (`profile.elections[election]` in the system's country): foreign-source income of its categories up to the year's
 limit, prorated by the months abroad, is left out of the base, and with `stacking` the rest is taxed at the rates it
-would bear on top of the excluded amount.
+would bear on top of the excluded amount. The foreign tax on the excluded income is not creditable
+(`ForeignIncomeExclusion.creditable`: a tax of an excluded category keeps the share of the income left in the base; a
+tax given by credit category keeps the share of that category's foreign income not excluded).
 
 ## Departure and arrival: `DeemedDisposition` and `BasisReset`
 

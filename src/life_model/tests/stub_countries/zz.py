@@ -11,8 +11,8 @@ The tax, per person (individual returns), on the income booked each month, conve
   income, the share a treaty has ZZ include, ``cross_border.residence_inclusion``), less the year's contributions to
   the ZZ kinds ZZ deducts (``zz_rsp``, :mod:`.treatments`);
 * in a month they do not, :data:`ZZ_NONRESIDENT_PCT` (15%) of the ``PENSION`` and ``PRETAX_DISTRIBUTION`` income
-  sourced in ZZ (:data:`ZZ_NONRESIDENT_TYPES`): a final tax, reported to the next system as foreign tax paid
-  (``TaxResult.foreign_tax_paid_out[("general", "ZZ")]``). Other non-resident income is not taxed;
+  sourced in ZZ (:data:`ZZ_NONRESIDENT_TYPES`): a final tax, reported to the next system as foreign tax paid by
+  income category (``TaxResult.foreign_tax_paid_out[("pension", "ZZ")]``). Other non-resident income is not taxed;
 * on top, the ``zz_rsp`` penalty, 10% of a withdrawal's taxable part before 60 (the treatment's ``penalty``),
   reported as ``other_taxes``.
 
@@ -129,7 +129,7 @@ ZZ_RESIDENT_PCT = 10.0
 #: The final tax on the ZZ-source income of non-residents, percent, and the income types it applies to.
 ZZ_NONRESIDENT_PCT = 15.0
 ZZ_NONRESIDENT_TYPES = frozenset({IncomeType.PENSION, IncomeType.PRETAX_DISTRIBUTION})
-#: The foreign-tax category ZZ reports its non-resident tax in.
+#: The credit category of ZZ's own foreign tax credit when it has the one-category default.
 FOREIGN_TAX_CATEGORY = "general"
 #: December year-end, settlement on March 31.
 ZZ_CALENDAR = TaxCalendar(tax_year_end_month=12, settlement_month=3, settlement_day=31)
@@ -224,6 +224,8 @@ class ZZReturn:
     #: ZZ-source pension and pre-tax income booked while not living in ZZ, and the 15% final tax on it.
     nonresident_income: float = 0.0
     nonresident_tax: float = 0.0
+    #: The non-resident tax by income category (what the next system is passed as foreign tax).
+    nonresident_by_category: object = None
     deduction: float = 0.0
     #: The ``zz_rsp`` early-withdrawal penalty.
     penalty: float = 0.0
@@ -358,11 +360,13 @@ class ZZTaxSystem(TaxSystemDefaults):
         if self.foreign_tax_credit is not None and months:
             figures, taxed = self._credit(member, year, inputs, resident_tax, resident - deduction, by_source)
             credit, carried_back = figures.credit, figures.carried_back
+        levied = self.nonresident.tax_on(sourced, member, year)
         return ZZReturn(
             resident_income=resident,
             resident_tax=resident_tax,
             nonresident_income=nonresident,
-            nonresident_tax=self.nonresident.tax_on(sourced, member, year).total,
+            nonresident_tax=levied.total,
+            nonresident_by_category=dict(levied.tax),
             deduction=deduction,
             penalty=penalty,
             withheld=withheld,
@@ -423,7 +427,9 @@ class ZZTaxSystem(TaxSystemDefaults):
         figures = self.figures(unit, year, inputs)
         income_tax = figures.resident_tax + figures.nonresident_tax
         total = income_tax + figures.penalty - figures.foreign_tax_credit
-        paid_out = {(FOREIGN_TAX_CATEGORY, self.country): figures.nonresident_tax} if figures.nonresident_tax else {}
+        paid_out = {
+            (category, self.country): amount for category, amount in figures.nonresident_by_category.items() if amount
+        }
         months = resident_months(member, year, self.country)
         rate = ZZ_RESIDENT_PCT if member.model.month in months else ZZ_NONRESIDENT_PCT
         return TaxResult(

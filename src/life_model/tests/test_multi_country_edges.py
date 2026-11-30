@@ -68,7 +68,7 @@ class TestForeignTaxPerFiler(unittest.TestCase):
         for person, paid in ((ann, 14_400.0), (bob, 1_200.0)):
             with self.subTest(person.name):
                 result, inputs = zy.settled[(2026, person.unique_id)]
-                self.assertAlmostEqual(inputs.foreign_tax[("ZZ", "general")], paid, places=6)
+                self.assertAlmostEqual(inputs.foreign_tax[("ZZ", "pension")], paid, places=6)
                 self.assertAlmostEqual(result.foreign_tax_credit, paid, places=6)
         # The waterfall's question, asked of a mid-year state, credits per filer too.
         model2 = LifeModel(start_year=2026, end_year=2026, seed=1, config=stub_fx_config())

@@ -29,7 +29,8 @@ its category, so its limit covers the residence system's tax on it.
 
 **The exclusion.** :class:`ForeignIncomeExclusion` is an election (``profile.elections[name]``): foreign-source
 income of its categories up to the year's limit (prorated by the months abroad) is left out of the base; with
-``stacking`` the rest is taxed at the rates it would bear on top of the excluded amount.
+``stacking`` the rest is taxed at the rates it would bear on top of the excluded amount. No credit may use the
+foreign tax on the excluded income (:meth:`ForeignIncomeExclusion.creditable`).
 """
 
 from collections.abc import Callable, Iterable, Mapping
@@ -298,3 +299,39 @@ class ForeignIncomeExclusion:
         if self.stacking and excluded > 0:
             return max(0.0, rates(base + excluded) - rates(excluded))
         return rates(base)
+
+    def creditable(
+        self,
+        foreign_tax: "Iterable[tuple[str, float]]",
+        foreign_income: "Mapping[str, float]",
+        excluded: float,
+        category_of: "Callable[[str], str]",
+    ) -> list[tuple[str, float]]:
+        """``foreign_tax`` (``(income or credit category, amount)`` pairs) less the part on the excluded income, which
+        no credit may use (as IRC §911(d)(6) disallows it). ``foreign_income`` is the foreign-source income by income
+        category before the exclusion, and ``excluded`` the amount excluded (spread over the exclusion's categories
+        in proportion to their income). A tax of an excluded income category keeps ``1 - excluded / that income``;
+        a tax given by credit category (``category_of`` maps an income category to it) keeps ``1 -`` the excluded
+        share of that credit category's foreign income."""
+        pairs = list(foreign_tax)
+        covered = {c: a for c, a in foreign_income.items() if c in self.categories and a > 0}
+        whole = sum(covered.values())
+        if excluded <= 0 or whole <= 0:
+            return pairs
+        fraction = min(1.0, excluded / whole)
+        in_credit: dict[str, float] = {}
+        excluded_in_credit: dict[str, float] = {}
+        for category, amount in foreign_income.items():
+            if amount > 0:
+                basket = category_of(category)
+                in_credit[basket] = in_credit.get(basket, 0.0) + amount
+                if category in covered:
+                    excluded_in_credit[basket] = excluded_in_credit.get(basket, 0.0) + amount * fraction
+        out = []
+        for name, amount in pairs:
+            if name in covered:
+                amount = amount * (1 - fraction)
+            elif name not in foreign_income and in_credit.get(name, 0.0) > 0:
+                amount = amount * (1 - excluded_in_credit.get(name, 0.0) / in_credit[name])
+            out.append((name, amount))
+        return out

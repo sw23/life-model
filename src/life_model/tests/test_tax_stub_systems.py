@@ -22,7 +22,7 @@ Worksheet (2026)
 
 **A ZY resident** with the same ZZ pension (48,000 ZZD = 96,000 ZYD) and a 12,000 ZYD ZY pension:
 
-* ZZ, first (source-only): 15% x 48,000 = **7,200 ZZD**, reported as foreign tax ``("ZZ", "general")``, which the
+* ZZ, first (source-only): 15% x 48,000 = **7,200 ZZD**, reported as foreign tax ``("ZZ", "pension")``, which the
   coordinator hands ZY in ZYD at December's rate: 7,200 x 2 = 14,400 ZYD.
 * ZY, second (residence): income 12,000 + 96,000 = 108,000 ZYD.
 
@@ -140,11 +140,11 @@ class TestAResidentOfZYWithAZZPension(unittest.TestCase):
         self.assertAlmostEqual(zz.total, 7200.0, places=6)
         self.assertAlmostEqual(zz.detail.nonresident_income, 48000.0, places=6)
         self.assertEqual(zz.detail.resident_tax, 0.0)
-        self.assertEqual(dict(zz.foreign_tax_paid_out), {("general", "ZZ"): 7200.0})
+        self.assertEqual(dict(zz.foreign_tax_paid_out), {("pension", "ZZ"): 7200.0})
         self.assertEqual(dict(zz_inputs.foreign_tax), {})
         zy, zy_inputs = self.zy.settled[(2026, uid)]
         # The coordinator hands ZY the ZZ tax in ZYD, keyed (country, category).
-        self.assertEqual(dict(zy_inputs.foreign_tax), {("ZZ", "general"): 14400.0})
+        self.assertEqual(dict(zy_inputs.foreign_tax), {("ZZ", "pension"): 14400.0})
         self.assertAlmostEqual(zy.detail.income, 108000.0, places=6)
         self.assertAlmostEqual(zy.detail.foreign_income, 96000.0, places=6)
         self.assertAlmostEqual(zy.detail.tax, 30400.0, places=6)
@@ -226,7 +226,7 @@ class TestTheCreditLimit(unittest.TestCase):
         foreign, _ = zz.settled[(2026, person.unique_id)]
         self.assertAlmostEqual(foreign.total, 720.0, places=6)
         result, inputs = zy.settled[(2026, person.unique_id)]
-        self.assertEqual(dict(inputs.foreign_tax), {("ZZ", "general"): 1440.0})
+        self.assertEqual(dict(inputs.foreign_tax), {("ZZ", "pension"): 1440.0})
         self.assertAlmostEqual(result.detail.tax, 960.0, places=6)
         self.assertAlmostEqual(result.detail.credit_limit, 960.0, places=6)
         self.assertAlmostEqual(result.foreign_tax_credit, 960.0, places=6)

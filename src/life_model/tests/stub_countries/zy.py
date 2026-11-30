@@ -107,6 +107,7 @@ from ...cross_border import (
     foreign_treatment,
     income_category,
     residence_inclusion,
+    tax_by_source,
     withdrawal_entries,
 )
 from ...currency import Currency
@@ -267,10 +268,32 @@ class ZYReturn:
     excluded: float = 0.0
     credit_carried_back: float = 0.0
     credit_figures: object = None
+    #: The income by ``(income category, source country)`` (with a foreign tax credit or an exclusion; else None).
+    by_source: object = None
 
     @property
     def other_taxes(self) -> float:
         return self.pension_recovery + self.departure_tax
+
+    def taxed_by_source(self, category_of) -> dict:
+        """The national tax after the personal credit, by ``(income category, source country)``, less the foreign
+        tax credit on each credit category's foreign income (``category_of``: the credit's categories)."""
+        if not self.by_source:
+            return {}
+        credits: dict = {}
+        if self.credit_figures is not None:
+            foreign: dict = {}
+            for (category, source), amount in self.by_source.items():
+                if source != "ZY" and amount > 0:
+                    key = (category_of(category), source)
+                    foreign[key] = foreign.get(key, 0.0) + amount
+            for (basket, source), amount in foreign.items():
+                figures = self.credit_figures.category(basket)
+                if figures.foreign_income > 0:
+                    credits[(basket, source)] = (
+                        (figures.credit + figures.carryforward_used) * amount / figures.foreign_income
+                    )
+        return tax_by_source(self.tax - self.personal_credit, self.by_source, credits, category_of)
 
     def explain_lines(self) -> list[str]:
         return money_lines(
@@ -477,6 +500,7 @@ class ZYTaxSystem(TaxSystemDefaults):
             excluded=excluded,
             credit_carried_back=0.0 if figures is None else figures.carried_back,
             credit_figures=figures,
+            by_source=by_source,
         )
 
     def _excluded(self, member, year: int, by_source) -> float:
@@ -507,7 +531,14 @@ class ZYTaxSystem(TaxSystemDefaults):
         for category, amount in inputs.resourced.items():
             basket = ftc.category_of(category)
             foreign_income[basket] = foreign_income.get(basket, 0.0) + amount
-        foreign_tax = ftc.by_category((category, amount) for (_country, category), amount in inputs.foreign_tax.items())
+        paid = [(category, amount) for (_country, category), amount in inputs.foreign_tax.items()]
+        if excluded:
+            before: dict = {}
+            for (category, source), amount in by_source.items():
+                if source != self.country:
+                    before[category] = before.get(category, 0.0) + amount
+            paid = self.foreign_income_exclusion.creditable(paid, before, excluded, ftc.category_of)
+        foreign_tax = ftc.by_category(paid)
         return ftc.figure(
             tax=tax,
             income=income,
@@ -545,7 +576,11 @@ class ZYTaxSystem(TaxSystemDefaults):
             marginal_rate=rate,
             by_member={member.unique_id: total},
             detail=figures,
+            taxed_by_source=figures.taxed_by_source(self._category_of),
         )
+
+    def _category_of(self, category: str) -> str:
+        return self.foreign_tax_credit.category_of(category) if self.foreign_tax_credit is not None else "general"
 
     def household_pass(self, units, year, inputs):
         """Move the part of one spouse's personal credit their own tax cannot use to the other spouse."""

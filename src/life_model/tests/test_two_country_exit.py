@@ -318,7 +318,7 @@ class TestTwoCountryMovers(unittest.TestCase):
         self.assertAlmostEqual(zz.total, 6_352.94, places=2)
         self.assertAlmostEqual(zz.withheld, zz.total, places=6)
         self.assertAlmostEqual(zz.balance_due, 0.0, places=6)
-        self.assertEqual(dict(zz.foreign_tax_paid_out), {("general", "ZZ"): zz.total})
+        self.assertEqual(dict(zz.foreign_tax_paid_out), {("pension_lump_sum", "ZZ"): zz.total})
         withheld = self.frame[(self.frame.year == 2034) & (self.frame.cause == "ZZ non-resident tax withheld")]
         self.assertEqual(len(withheld), 12)
         self.assertAlmostEqual(withheld.amount.sum(), 6_352.94, places=2)
@@ -333,7 +333,7 @@ class TestTwoCountryMovers(unittest.TestCase):
         # Each ZY return is credited only its own filer's ZZ tax: Alex's, none of it Blair's.
         alex_inputs = self.zy.settled[(2034, self.alex.unique_id)][1]
         blair_inputs = self.zy.settled[(2034, self.blair.unique_id)][1]
-        self.assertAlmostEqual(alex_inputs.foreign_tax[("ZZ", "general")], 2 * zz.total, places=6)
+        self.assertAlmostEqual(alex_inputs.foreign_tax[("ZZ", "pension_lump_sum")], 2 * zz.total, places=6)
         self.assertAlmostEqual(sum(blair_inputs.foreign_tax.values()), 0.0, places=6)
         self.assertEqual(self.alex.registered_accounts, [])  # he died: Blair holds them
 
@@ -414,7 +414,7 @@ class TestTwoCountryMovers(unittest.TestCase):
         self.assertAlmostEqual(zz.detail.nonresident_tax, 1_308.05, places=2)
         self.assertAlmostEqual(zz.total, 1_908.05, places=2)
         inputs = self.zy.settled[(2036, self.blair.unique_id)][1]
-        self.assertAlmostEqual(inputs.foreign_tax[("ZZ", "general")], 2 * zz.detail.nonresident_tax, places=6)
+        self.assertAlmostEqual(sum(inputs.foreign_tax.values()), 2 * zz.detail.nonresident_tax, places=6)
         self.assertAlmostEqual(zy.income_tax_national, 3_232.20, places=2)
         self.assertAlmostEqual(zy.foreign_tax_credit, 2_232.20, places=2)
         self.assertAlmostEqual(zy.total, 7_067.64, places=2)
