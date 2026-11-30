@@ -12,7 +12,8 @@ the worked examples, and each mechanism has a test with a hand-worked worksheet.
 ## What happens at a move, in order
 
 A `move` event to another country (or a dated `residency` entry that changes the country) changes the residence
-from the start of its month, then runs these steps in the events stage, each posting its typed event:
+from the start of its month (in January, before the year's start, so that year's sweep and required minimums see the
+new residence), then runs these steps in the events stage, each posting its typed event:
 
 1. **Departure rules.** The old country's tax system's `on_emigrate(person, month)` (`emigrated`): a
    `DeemedDisposition` there treats the person's accounts in its scope as sold at their value.

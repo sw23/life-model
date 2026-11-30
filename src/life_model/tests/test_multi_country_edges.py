@@ -21,6 +21,11 @@ Rates (fixed): 2 ZYD per ZZD, 4 ZZD and 8 ZYD per USD.
 * **The same ledger either way.** The ``test_residency_moves`` household with the ZZ job withholding: a move event and
   a residency entry give the same ledger, July's paycheck included, and an 80-year-old ZZ resident (ZZ's ``q`` is 1.0
   from 80) moving in their birthday month dies in the same month either way.
+* **A January move and the year-start sweep.** Alex (ZZ) keeps 10,000 ZZD in his bank and sweeps the rest into a
+  ``zz_tfsa`` (5,000 of room, contributions only while resident in ZZ) at each year's start. 2030 sweeps 5,000 (the
+  room); 2031 opens with 30,000 - 5,000 - 12,000 of spending = 13,000, a 3,000 surplus. He moves to Texas in January
+  2031: by a residency entry or by a move event, he is a Texan when 2031's sweep runs, so it puts **nothing** in (the
+  TFSA stays at **5,000**, with no excess), and the two ledgers are the same.
 * **A refund through the spread.** A December lump settlement that nets to a refund in a currency without a bank
   arrives net of the 1% spread: a 1,000 ZYD refund into a ZZD bank is 1,000 / 2 x 0.99 = **495 ZZD**.
 * **A charge and a refund in one currency.** Ann owes 2,000 ZYD and Bo is refunded 500 ZYD; the couple has only a ZZD
@@ -46,6 +51,7 @@ from ..model import EventKind, LifeModel
 from ..people.family import Family
 from ..people.payment_unit import BillLine, PaymentUnit
 from ..people.person import Person, Spending
+from ..policies import SavingsPolicy
 from ..spec.builder import build_model
 from ..spec.io import loads
 from . import test_residency_moves
@@ -174,6 +180,46 @@ class TestEntryAndEventGiveTheSameLedger(unittest.TestCase):
         july = by_event.ledger.to_frame()
         july = july[(july.year == 2027) & (july.month == 7) & (july.kind == "tax")]
         self.assertTrue(len(july))
+
+    def test_a_january_move_before_the_year_start_sweep(self):
+        spec = """
+meta: {name: Sweep, start_year: 2030, end_year: 2031, reporting_currency: ZZD}
+economy:
+  currencies: {USD: {inflation_pct: 0}}
+  fx: {pairs: {USD/ZZD: {rate: 4}}}
+people:
+  - id: alex
+    name: Alex
+    age: 50
+    birth: '1980-01'
+    gender: male
+    retirement_age: 70
+    country: ZZ
+    citizenship: [ZZ]
+    spending: {amount_annual: 12000, growth_pct: 0}
+    accounts:
+      - {kind: bank, id: bank, company: ZZ Bank, balance: 30000, interest_pct: 0}
+      - {kind: zz_tfsa, country: ZZ, id: tfsa, balance: 0, opening_room: 5000, growth_pct: 0}
+"""
+        entry = spec.replace("    citizenship: [ZZ]\n", "    citizenship: [ZZ]\n    residency: [['2031-01', TX]]\n")
+        event = spec + "events:\n  - {action: move, person: alex, at: {year: 2031, month: 1}, country: US, state: TX}\n"
+        models = []
+        for text in (entry, event):
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                model = build_model(loads(text), seed=1, config=_config())
+            model.checks = "strict"
+            alex = model.household.people["alex"]
+            (tfsa,) = alex.registered_accounts
+            # A spec's savings_policy cannot sweep into a zz_tfsa, so the policy is set here.
+            alex.savings_policy = SavingsPolicy(cash_floor=10_000, sweep_to=tfsa)
+            _run(model)
+            assert_conservation(model, monthly=True)
+            self.assertAlmostEqual(tfsa.balance, 5_000.0, places=6)
+            self.assertEqual(tfsa.excess_contributions(), 0.0)
+            models.append(model)
+        by_entry, by_event = models
+        self.assertTrue(by_entry.ledger.to_frame().equals(by_event.ledger.to_frame()))
 
     def test_mortality_in_the_move_month(self):
         spec = """

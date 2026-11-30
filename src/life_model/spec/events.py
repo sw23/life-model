@@ -192,9 +192,16 @@ def apply_build_time_events(builder: "_Builder", timing: EventTiming) -> dict[tu
 
 
 def _life_event(
-    year: int, name: str, source: Any, fn, *args, month: int | None = None, stage: str = "events"
+    year: int,
+    name: str,
+    source: Any,
+    fn,
+    *args,
+    month: int | None = None,
+    stage: str = "events",
+    before_year_start: bool = False,
 ) -> LifeEvent:
-    life_event = LifeEvent(year, name, fn, *args, month=month, stage=stage)
+    life_event = LifeEvent(year, name, fn, *args, month=month, stage=stage, before_year_start=before_year_start)
     setattr(life_event, "spec_source", source)  # read back by spec_from_model  # noqa: B010
     return life_event
 
@@ -288,10 +295,21 @@ def _compile_one(builder: "_Builder", timing: EventTiming, event, year: int) -> 
         life_events = [_life_event(year, name, event, _move, builder, person, event, timing.day_of(event), place)]
         if place is not None and _spec_involves_countries(builder.spec) > 1:
             # A move to another country takes effect from the start of its month, as a residency entry does: the
-            # residence changes before the month's pay and mortality, and the move's steps run in the events stage.
-            life_events.insert(
-                0, _life_event(year, name, event, _move_residence, builder, person, event, place, stage="pre_step")
+            # residence changes before the month's pay and mortality (in a month that opens a year, before the
+            # year-start stage), and the move's steps run in the events stage.
+            residence = _life_event(
+                year,
+                name,
+                event,
+                _move_residence,
+                builder,
+                person,
+                event,
+                place,
+                stage="pre_step",
+                before_year_start=True,
             )
+            life_events.insert(0, residence)
         return life_events
 
     if action == "buy_home":
