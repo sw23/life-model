@@ -824,9 +824,10 @@ class LifeModel(mesa.Model):
         #: ScheduledPayment, recipient)`` (:meth:`schedule_benefit`; paid with the recipient's month's bills).
         self.scheduled_benefits: dict[tuple[int, int], list] = {}
         self.event_log = EventLog(self)
-        #: Every settled return, keyed ``(year, unit_id)``; ``tax_returns[year]`` works when the year
-        #: has one return (see :class:`~life_model.tax.return_record.TaxReturns`).
-        from .tax.return_record import TaxReturns
+        #: Every settled return, keyed ``(system, year, unit_id)``, and ``(year, unit_id)`` for the system with the
+        #: two-part keys; ``tax_returns[year]`` works when the year has one such return (see
+        #: :class:`~life_model.tax_returns.TaxReturns`).
+        from .tax_returns import TaxReturns
 
         self.tax_returns = TaxReturns()
         #: Append-only record of every money movement (see :mod:`life_model.ledger`).

@@ -335,7 +335,7 @@ class TaxCoordinator:
                 if settlement.result is not None:
                     # Every system's return is kept by (system, year, unit); the U.S. records its own.
                     unit.members[0].model.tax_returns.record(
-                        system.country, unit.members[0].unique_id, settlement.result
+                        system.country, unit.members[0].unique_id, settlement.result, members=unit.members
                     )
                 settled.append((unit, settlement))
             for unit, settlement in settled:

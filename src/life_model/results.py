@@ -27,7 +27,8 @@ import pandas as pd
 
 from .currency import format_money
 from .ledger import LEDGER_COLUMNS
-from .tax.return_record import LEGACY_SYSTEM, TaxReturn, TaxReturns
+from .tax.return_record import TaxReturn
+from .tax_returns import TaxReturns, legacy_return_system
 from .tax_system import TaxResult, tax_result_from_dict, tax_result_to_dict
 
 if TYPE_CHECKING:
@@ -116,9 +117,10 @@ def scaled_tax_result(result: TaxResult, divisor: float) -> TaxResult:
 
 
 def _label_system(label: str) -> str:
-    """The system of a tax balance label: ``TaxDue:<id>`` is the U.S. return's, ``TaxDue:<id>:<cc>`` country cc's."""
+    """The system of a tax balance label: ``TaxDue:<id>:<cc>`` is country cc's; ``TaxDue:<id>`` the return of the
+    system with the two-part return keys (:func:`~life_model.tax_returns.legacy_return_system`)."""
     parts = label.split(":")
-    return parts[2] if len(parts) > 2 else LEGACY_SYSTEM
+    return parts[2] if len(parts) > 2 else (legacy_return_system() or "")
 
 
 def _sum_by_system(rows: pd.DataFrame, column: str) -> dict[str, float]:
@@ -265,10 +267,12 @@ class RunResult:
         self._model: LifeModel | None = None
         self._model_frame = model_frame
         self._agent_frame = agent_frame
-        #: Every return (:class:`~life_model.tax.return_record.TaxReturns`): ``[(year, unit_id)]`` for the U.S.
-        #: returns, ``[(system, year, unit_id)]`` for any system's.
+        #: Every return (:class:`~life_model.tax_returns.TaxReturns`): ``[(system, year, unit_id)]`` for any
+        #: system's, ``[(year, unit_id)]`` for the system with the two-part keys (the U.S.).
         self.tax_returns: TaxReturns = TaxReturns(
-            tax_returns or {}, results=tax_results if tax_results is not None else getattr(tax_returns, "results", None)
+            tax_returns or {},
+            results=tax_results if tax_results is not None else getattr(tax_returns, "results", None),
+            members=getattr(tax_returns, "members", None),
         )
         self._ledger = ledger
         self._events = events
@@ -850,16 +854,17 @@ class RunResult:
             "settled": _sum_by_system(settled_rows, "to_account"),
             "refunded": _sum_by_system(refunded_rows, "from_account"),
         }
-        systems = sorted({code for sums in by_system.values() for code in sums}, key=lambda c: (c != LEGACY_SYSTEM, c))
+        legacy = legacy_return_system()
+        systems = sorted({code for sums in by_system.values() for code in sums}, key=lambda c: (c != legacy, c))
         for code in systems:
             settled = by_system["settled"].get(code, 0.0)
             refunded = by_system["refunded"].get(code, 0.0)
             accrued = by_system["accrued"].get(code, 0.0)
             month = _settlement_month_name(code)
-            whose = "" if code == LEGACY_SYSTEM else f"{_country_name(code)} "
+            whose = "" if code == legacy else f"{_country_name(code)} "
 
             def in_system(value: float, code: str = code) -> str:
-                return money(value) if code == LEGACY_SYSTEM else format_money(value, _system_currency(code, currency))
+                return money(value) if code == legacy else format_money(value, _system_currency(code, currency))
 
             if settled:
                 lines.append(f"- last year's {whose}balance due, paid in {month}: {in_system(settled)}")
@@ -914,7 +919,7 @@ class RunResult:
                 lines.append(
                     f"- paid during the year: federal withholding {money(r.federal_income_tax_withheld)}, estimated "
                     f"payments {money(r.estimated_tax_payments)}; {due}{penalty}, settled in "
-                    f"{_settlement_month_name(LEGACY_SYSTEM)} {r.year + 1}"
+                    f"{_settlement_month_name(legacy)} {r.year + 1}"
                 )
         # Every other system's returns, in the order the coordinator settled them: one paragraph each, from the
         # neutral TaxResult.

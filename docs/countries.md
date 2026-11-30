@@ -85,9 +85,9 @@ test packs ZZ and ZY (`life_model/tests/stub_countries/`) are small ones, regist
     and an exchange rate to the reporting currency (`economy.fx.pairs`; two other currencies convert through it). A
     spec can override both (`economy.currencies`, `economy.fx`).
 11. **Registry slots the engine does not read.** The registry checks and keeps these, and no engine code reads
-    them: `reconciler` (a reconciliation with the forms filed there), `frame_replaces_neutral` and
-    `legacy_return_keys` (legacy output shapes), `aliases` (legacy attribute names on neutral classes), and the config
-    model's `cost_levels()` (None by default).
+    them: `reconciler` (a reconciliation with the forms filed there), `frame_replaces_neutral` (a legacy output
+    shape), `aliases` (legacy attribute names on neutral classes), and the config model's `cost_levels()` (None by
+    default). `legacy_return_keys` is read: see [Outputs](#outputs).
 12. **Tests and docs.** A hand-worked worksheet test in the style of the household goldens, strict checks with
     conservation per currency, and a section here. Run the neutral audit (`tests/test_neutral_audit.py`): no
     module outside the packs may import the pack, name its country or currency code, or read its config paths.
@@ -604,10 +604,13 @@ columns.
 the reporting currency before summing (a flow at the year's average rate, a balance at the month's); a person's own
 stats are kept in the reporting currency as they accrue. A one-currency model sums raw values.
 
-**Returns.** `model.tax_returns[(system, year, unit_id)]` is any system's return (its detail record, or its
-`TaxResult`); the two-part `(year, unit_id)` keys, iteration and `len` are the U.S. returns. `.result(key)` is the
-neutral `TaxResult` (`TaxReturn.neutral_result()` for a U.S. return), `.results_for_year(year)` a year's results in
-settlement order. Other systems' results are serialized as `tax_results` only when there are any.
+**Returns.** `model.tax_returns` (`life_model.tax_returns.TaxReturns`) keeps every system's returns the same way:
+`tax_returns[(system, year, unit_id)]` is any system's return (its detail record, or its `TaxResult`), `.result(key)`
+its neutral `TaxResult`, `.results_for_year(year)` a year's results in settlement order and `.units_for_year(year)` who
+each was filed for (the cash-floor invariant checks every system's units). A pack that sets
+`Country.legacy_return_keys` (the U.S.) also keeps its records under the two-part `(year, unit_id)` keys: the dict's
+own items, so iteration, `len` and `for_year` are its returns, and each record answers `neutral_result()`. Other
+systems' results are serialized as `tax_results` only when there are any.
 
 **`explain()`.** The U.S. return keeps its form-by-form section. Every other system's return gets a paragraph of
 neutral totals in its currency (income tax, credits, the foreign tax credit, payroll, total, what was paid and what is

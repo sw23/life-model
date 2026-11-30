@@ -431,6 +431,28 @@ class TestCashFloorCatchesAPerSpouseWaterfall(unittest.TestCase):
         self.assertIn("Jordan, Casey", found[0].message)
 
 
+class TestCashFloorInEverySystem(unittest.TestCase):
+    """The cash-floor rule reads every system's filing units: a ZZ resident (no U.S. return) whose waterfall sells
+    the brokerage while the bank still holds cash is flagged too."""
+
+    def test_a_zz_unit_that_sells_with_cash_in_the_bank_is_flagged(self):
+        register_stub_countries(self)
+        model = LifeModel(start_year=2026, end_year=2026, seed=1, config=stub_fx_config())
+        person = Person(Family(model), "Rae", 50, 50, Spending(model, base_annual=24000), country="ZZ")
+        BankAccount(person, company="ZZ Bank", balance=80000, interest_pct=0.0, currency="ZZD")
+        BrokerageAccount(owner=person, company="ZZ Brokerage", balance=200000, growth_pct=0, currency="ZZD")
+        # The unit sees (sizes against, and pays from) no bank at all.
+        with (
+            mock.patch.object(TaxUnit, "bank_account_balance", property(lambda self: 0.0)),
+            mock.patch.object(TaxUnit, "_bank_accounts_in_draw_order", lambda self: []),
+        ):
+            violations = _quiet(lambda: (setattr(model, "checks", "warn"), model.run(), model.invariant_violations)[2])
+        self.assertEqual(len(model.tax_returns), 0)  # no U.S. return
+        found = [v for v in violations if v.invariant == "no_draw_above_cash_floor"]
+        self.assertEqual((found[0].year, found[0].person_id), (2026, person.unique_id))
+        self.assertIn("Rae:", found[0].message)
+
+
 class TestBrokerageSizingWithCarryforward(unittest.TestCase):
     """The sale that funds the year is sized against the gains *after* a prior-year loss carryforward
     nets them, so nothing is over-sold into the bank (``no_draw_above_cash_floor`` would flag it)."""

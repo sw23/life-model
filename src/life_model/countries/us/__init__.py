@@ -43,6 +43,9 @@ Its invariants (:mod:`life_model.countries.us.invariants`) check the contributio
 distributions and the return's lines. The tools built on U.S. law or data support it (``supported_tools``): the RL
 environment, the SLM adviser, ``reconcile``, the household goldens script and the dashboard.
 
+Its returns (``TaxReturn`` records) answer to the two-part ``tax_returns[(year, unit_id)]`` keys as well
+(``legacy_return_keys``; :mod:`life_model.tax_returns`).
+
 Its currency is the U.S. dollar (:data:`USD`). It is the first pack (``order`` 0), and a person may live in it; a
 state they live in needs a state tax pack (``check_region``).
 """
@@ -100,6 +103,7 @@ COUNTRY = Country(
     invariants=US_INVARIANTS,
     supported_tools=frozenset({"rl_env", "slm", "reconcile", "household_goldens", "dashboard"}),
     check_region=_check_state,
+    legacy_return_keys=True,
 )
 
 #: :data:`COUNTRY` under the pack's own name.

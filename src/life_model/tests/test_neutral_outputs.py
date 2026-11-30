@@ -35,6 +35,7 @@ import tempfile
 import unittest
 import warnings
 from pathlib import Path
+from unittest import mock
 
 from ..api import example_spec as load_example
 from ..frame_columns import NEUTRAL_COLUMNS, column_country, country_columns, neutral_frame
@@ -197,6 +198,42 @@ class TestTwoSystems(unittest.TestCase):
         self.assertAlmostEqual(real.tax_returns.result(key).total, ZY_2027 / deflator, places=6)
         income_tax = real.model_frame.set_index("Year").loc[2027, "Income Tax"]
         self.assertAlmostEqual(income_tax, (1800.0 + ZY_2027 / 8) / deflator, places=6)
+
+
+class TestOneRecordForEverySystem(unittest.TestCase):
+    """``tax_returns`` keeps every system's returns the same way; the pack that sets ``legacy_return_keys`` (the
+    U.S.) also answers to the two-part keys."""
+
+    def test_the_two_part_keys_belong_to_the_pack_that_asks_for_them(self):
+        from .. import tax_returns
+        from ..countries import get_country
+        from ..tax.return_record import TaxReturns as old_path
+
+        self.assertIs(old_path, tax_returns.TaxReturns)
+        self.assertTrue(get_country("US").legacy_return_keys)
+        self.assertEqual(tax_returns.legacy_return_system(), "US")
+        with mock.patch("life_model.countries.known_countries", return_value=()):
+            returns = tax_returns.TaxReturns({(2026, 1): "a record"})
+            self.assertIsNone(tax_returns.legacy_return_system())
+            self.assertEqual(returns.system_keys(), [])
+            self.assertNotIn(("US", 2026, 1), returns)
+
+    def test_every_systems_units_name_their_members(self):
+        model, person, *_ = _household(self, "ZY", zz_pension=48000.0, zy_pension=12000.0)
+        uid = person.unique_id
+        units = model.tax_returns.units_for_year(2026)
+        self.assertEqual(
+            [(u.system, u.unit_id, u.member_ids, u.member_names) for u in units],
+            [("ZZ", uid, (uid,), ("Rae",)), ("ZY", uid, (uid,), ("Rae",))],
+        )
+        self.assertEqual(model.result().tax_returns.units_for_year(2026), units)
+
+    def test_the_us_units_come_from_its_returns(self):
+        _, result = _us_result()
+        (unit,) = result.tax_returns.units_for_year(2030)
+        (tax_return,) = result.tax_returns.for_year(2030)
+        self.assertEqual((unit.system, unit.unit_id), ("US", tax_return.unit_id))
+        self.assertEqual((unit.member_ids, unit.member_names), (tax_return.member_ids, tax_return.member_names))
 
 
 class TestPayrollWithheld(unittest.TestCase):

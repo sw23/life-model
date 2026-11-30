@@ -162,8 +162,9 @@ fixtures use only synthetic names (a test enforces an allowlist).
   Contributions`, `Foreign Tax Credit`, `Tax-Deferred Balance`, `Tax-Free Balance`, reporting currency) for every
   model (`RunResult.neutral_frame`), written to the model frame only when `model.multi_country` or
   `model.multi_currency`; `Country.frame_columns` registers a country's own columns (the U.S. keeps every current
-  one, `countries/us/frame.py`). `tax_returns[(system, year, unit_id)]` reaches any system's return (the coordinator
-  records other systems' `TaxResult`s; `(year, unit_id)`, iteration and `len` stay the U.S. view), and `explain()`
+  one, `countries/us/frame.py`). `tax_returns[(system, year, unit_id)]` reaches any system's return (`tax_returns.py`; the
+  coordinator records other systems' `TaxResult`s; `(year, unit_id)`, iteration and `len` are the returns of the pack
+  that sets `Country.legacy_return_keys`, the U.S.), and `explain()`
   adds a neutral paragraph per other system, with each system's settlement month. `life_model.supported_tools`
   (`tools.py`) says which tools support a household's jurisdictions, from each pack's `Country.supported_tools`; the
   RL env, the SLM, `reconcile`, the goldens script and the dashboard are the U.S. pack's and raise

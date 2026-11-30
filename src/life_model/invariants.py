@@ -59,7 +59,7 @@ if TYPE_CHECKING:
     from .checks import MonthBalances, YearBalances
     from .ledger import BalanceSheet, LedgerEntry
     from .model import LifeModel
-    from .tax.return_record import TaxReturn
+    from .tax_returns import ReturnUnit
 
 #: ``LifeModel(checks=...)`` modes.
 CHECK_MODES = ("strict", "warn", "off")
@@ -133,7 +133,8 @@ class YearContext:
     year: int
     balances: "YearBalances"
     entries: "list[LedgerEntry]"
-    returns: "list[TaxReturn]"
+    #: The year's returns of the system with the two-part return keys (the U.S. ``TaxReturn`` records).
+    returns: list
     events: list
     #: The previous year's balances (None in the first simulated year).
     previous: "YearBalances | None" = None
@@ -143,6 +144,8 @@ class YearContext:
     snapshot: "dict[str, Any] | None" = None
     #: The year's monthly balance sheets by month (empty on a model that recorded none).
     months: "dict[int, MonthBalances]" = field(default_factory=dict)
+    #: Who each of the year's returns, in every system, was filed for (``TaxReturns.units_for_year``).
+    units: "list[ReturnUnit]" = field(default_factory=list)
 
     def month_closing(self, month: int) -> "BalanceSheet":
         """The balance sheet at the end of ``month`` (the year's closing sheet when months were not
@@ -471,7 +474,8 @@ def no_draw_above_cash_floor(ctx: YearContext) -> list[Violation]:
     month's bills (December's also funds the year's taxes), so the rule looks at the draw's month: a
     draw in a lean month is fine when a later month's pay refills the bank, and money that reached the
     banks after the month's last draw does not count. Reported once per unit and year, at the first
-    offending month."""
+    offending month. The units are the year's filing units in every system (``ctx.units``); each person is checked in
+    the first unit that holds them."""
     floor = getattr(ctx.model, "cash_floor", DEFAULT_CASH_FLOOR)
     draws: dict[tuple[int, int | None], float] = {}
     for event in ctx.events:
@@ -481,8 +485,12 @@ def no_draw_above_cash_floor(ctx: YearContext) -> list[Violation]:
     if not draws:
         return []
     violations = []
-    for tax_return in ctx.returns:
-        members = set(tax_return.member_ids)
+    checked: set[int] = set()
+    for unit in ctx.units:
+        members = set(unit.member_ids)
+        if members & checked:
+            continue
+        checked |= members
         months = sorted({month for person, month in draws if person in members}, key=lambda m: m or 0)
         for month in months:
             drawn = sum(amount for (person, m), amount in draws.items() if person in members and m == month)
@@ -495,7 +503,7 @@ def no_draw_above_cash_floor(ctx: YearContext) -> list[Violation]:
                 ctx, month, set(banks)
             )
             if cash > floor + CASH_FLOOR_TOLERANCE:
-                names = ", ".join(tax_return.member_names)
+                names = ", ".join(unit.member_names)
                 when = "year" if month is None else f"month ({ctx.year}-{month:02d})"
                 violations.append(
                     Violation(
@@ -504,7 +512,7 @@ def no_draw_above_cash_floor(ctx: YearContext) -> list[Violation]:
                         f"{names}: the waterfall sold or withdrew {drawn:,.2f} of taxable money while the unit ended "
                         f"the {when} with {cash:,.2f} in its banks (floor {floor:,.2f})",
                         amount=cash - floor,
-                        person_id=tax_return.unit_id,
+                        person_id=unit.unit_id,
                         month=month,
                     )
                 )
@@ -708,6 +716,7 @@ def _context(model: "LifeModel", year: int) -> YearContext:
         balances=balances,
         entries=model.ledger.between(balances.ledger_start, balances.ledger_end),
         returns=model.tax_returns.for_year(year),
+        units=model.tax_returns.units_for_year(year),
         events=model.event_log.for_year(year),
         previous=previous,
         between=between,

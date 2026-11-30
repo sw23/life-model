@@ -25,7 +25,8 @@ Each credit is split into its nonrefundable and refundable parts (``credits_nonr
 ``credits_refundable``), so reconciliation can put it on its own Form 1040 / Schedule 3 line.
 
 Records are stored on ``model.tax_returns[(year, unit_id)]`` (``unit_id`` is the head's
-``unique_id``) and on each member's ``person.tax_returns[year]``.
+``unique_id``; :class:`~life_model.tax_returns.TaxReturns`, also importable from here) and on each member's
+``person.tax_returns[year]``.
 
 All money is nominal dollars of the return's year; rates are percents (``22.0`` is 22%).
 """
@@ -33,6 +34,7 @@ All money is nominal dollars of the return's year; rates are percents (``22.0`` 
 from dataclasses import asdict, dataclass, field, fields, replace
 from typing import TYPE_CHECKING, Any
 
+from ..tax_returns import TaxReturns  # noqa: F401  (importable from here too)
 from .income import IncomeType
 
 if TYPE_CHECKING:
@@ -486,83 +488,9 @@ FIELD_DOCS: dict[str, str] = {
 }
 
 
-#: The system whose returns the two-part keys name: ``returns[(year, unit_id)]`` is the U.S. return.
+#: The system whose returns the two-part keys name: ``returns[(year, unit_id)]`` is the U.S. return (the U.S. pack
+#: sets ``Country.legacy_return_keys``).
 LEGACY_SYSTEM = "US"
-
-
-class TaxReturns(dict):
-    """Every settled return, by system.
-
-    As a dict it is ``{(year, unit_id): TaxReturn}``: the U.S. returns, under their old keys (iteration, ``len`` and
-    ``returns[(year, unit_id)]`` mean the U.S. system). ``returns[year]`` works when that year has a single U.S.
-    return, and :meth:`for_year` lists a year's U.S. returns.
-
-    Every system's returns are keyed ``(system, year, unit_id)`` (``unit_id`` is the filing unit's first member's
-    ``unique_id``): ``returns[("ZZ", 2030, 7)]`` is that system's detail record (the :class:`~life_model.tax_system.
-    TaxResult` itself when the system keeps none), and ``returns[("US", year, unit_id)]`` the U.S. ``TaxReturn``.
-    :meth:`result` gives any return's neutral ``TaxResult``, :meth:`system_keys` every three-part key, and
-    :meth:`results_for_year` a year's results across systems. Other systems' results are recorded by the tax
-    coordinator (:meth:`record`).
-    """
-
-    def __init__(self, *args, results: "dict[tuple[str, int, int], TaxResult] | None" = None, **kwargs):
-        super().__init__(*args, **kwargs)
-        #: Other systems' results, ``{(system, year, unit_id): TaxResult}``.
-        self.results: dict[tuple[str, int, int], TaxResult] = dict(results or {})
-
-    def __getitem__(self, key):
-        if isinstance(key, int):
-            matches = self.for_year(key)
-            if len(matches) == 1:
-                return matches[0]
-            if not matches:
-                raise KeyError(key)
-            raise KeyError(f"{len(matches)} returns were filed in {key}; index by (year, unit_id) or use for_year()")
-        if isinstance(key, tuple) and len(key) == 3:
-            system, year, unit_id = key
-            if system == LEGACY_SYSTEM:
-                return super().__getitem__((year, unit_id))
-            result = self.results[key]
-            return result.detail if result.detail is not None else result
-        return super().__getitem__(key)
-
-    def __contains__(self, key) -> bool:
-        if isinstance(key, tuple) and len(key) == 3:
-            system, year, unit_id = key
-            return super().__contains__((year, unit_id)) if system == LEGACY_SYSTEM else key in self.results
-        return super().__contains__(key)
-
-    def get(self, key, default=None):
-        if isinstance(key, tuple) and len(key) == 3:
-            return self[key] if self.__contains__(key) else default
-        return super().get(key, default)
-
-    def for_year(self, year: int) -> "list[TaxReturn]":
-        """The U.S. returns filed for ``year`` (one per tax unit), in unit order."""
-        return [tax_return for (y, _), tax_return in sorted(self.items()) if y == year]
-
-    def record(self, system: str, unit_id: int, result: "TaxResult") -> None:
-        """Record ``system``'s ``result`` for the filing unit whose first member is ``unit_id`` (a U.S. return is
-        recorded as its ``TaxReturn`` instead, under the two-part key)."""
-        self.results[(system, result.year, unit_id)] = result
-
-    def system_keys(self) -> "list[tuple[str, int, int]]":
-        """Every return's ``(system, year, unit_id)``: the U.S. returns first, then the others, each sorted."""
-        return [(LEGACY_SYSTEM, y, u) for y, u in sorted(self)] + sorted(self.results)
-
-    def result(self, key: "tuple[str, int, int]") -> "TaxResult":
-        """The neutral :class:`~life_model.tax_system.TaxResult` of the return ``key`` (``(system, year, unit_id)``)."""
-        system, year, unit_id = key
-        if system == LEGACY_SYSTEM:
-            return super().__getitem__((year, unit_id)).neutral_result()
-        return self.results[key]
-
-    def results_for_year(self, year: int) -> "list[tuple[str, int, TaxResult]]":
-        """``(system, unit_id, TaxResult)`` for every return filed for ``year``: the U.S. returns first, then the
-        others in the order they were settled."""
-        found = [(LEGACY_SYSTEM, u, r.neutral_result()) for (y, u), r in sorted(self.items()) if y == year]
-        found += [(sy, u, r) for (sy, y, u), r in self.results.items() if y == year]
-        return found
 
 
 _NOT_MONEY = frozenset(
