@@ -105,7 +105,7 @@ class LifeInsurance(LifeModelAgent):
         super().__init__(cast(LifeModel, person.model))
         assign_situs(self, person, jurisdiction=jurisdiction, currency=currency)
         self.model: LifeModel = cast("LifeModel", self.model)  # Type override for better intellisense
-        life_config = self.model.config.insurance.life
+        life_config = self.model.base_config.insurance.life
         if cash_value_growth_rate is None:
             cash_value_growth_rate = life_config.default_cash_value_growth_rate
         if loan_interest_rate is None:
@@ -139,7 +139,7 @@ class LifeInsurance(LifeModelAgent):
         elif premium_increase_rate is PremiumIncreaseType.AGE_BANDED:
             # Configured age-band multipliers (annually renewable term pricing)
             self.premium_increase_type = PremiumIncreaseType.AGE_BANDED
-            self.age_multipliers = dict(self.model.config.insurance.life.term_age_multipliers)
+            self.age_multipliers = dict(self.model.base_config.insurance.life.term_age_multipliers)
         elif premium_increase_rate is PremiumIncreaseType.YEARLY:
             raise ValueError("PremiumIncreaseType.YEARLY needs a rate: pass the yearly percentage instead")
         elif premium_increase_rate is None or premium_increase_rate is PremiumIncreaseType.LEVEL:

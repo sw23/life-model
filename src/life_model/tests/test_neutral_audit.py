@@ -15,10 +15,12 @@ code), its kind and its target:
   statement is prose and allowed);
 * ``config``: a read of a country's config: ``model.config``, ``year_config``, ``config_for_year``,
   ``tax_params_for_year``, the ``tax_years`` table, ``tax_year(...)``, or a country-only section (``tax``,
-  ``social_security``, ``retirement``, ``healthcare``) of anything named like a config.
+  ``social_security``, ``retirement``, ``healthcare``) of anything named like a config other than the neutral
+  ``base_config`` (whose ``healthcare`` holds only medical inflation).
 
 Neutral code reaches a country through the registry (:mod:`life_model.countries`) and reads the neutral config
-through ``model.country_config(cc)`` and ``model.year_config_for(cc, year)`` with a code it was given.
+through ``model.base_config``, ``model.country_config(cc)`` and ``model.year_config_for(cc, year)`` with a code it was
+given.
 
 The violations found are compared with :data:`~.neutral_audit_allowlist.ALLOWLIST`, which may only shrink: a
 violation it does not list fails, and so does a line that no longer matches (a lower count or a fixed violation).
@@ -178,6 +180,7 @@ def scan_source(text: str, rel: str, codes: frozenset[str], root: Path = PACKAGE
                 and isinstance(node.ctx, ast.Load)
                 and node.attr in COUNTRY_SECTIONS
                 and "config" in _config_name(node.value)
+                and _config_name(node.value) != "base_config"
             ):
                 found[(rel, scope, "config", f"config.{node.attr}")] += 1
                 owner = node.value
@@ -332,6 +335,7 @@ class TestScanner(unittest.TestCase):
             "    h = config.tax_years\n"
             "    i = config.tax_year(year)\n"
             "    j = model.base_config.economy\n"
+            "    n = model.base_config.healthcare.medical_inflation_premium\n"
             "    k = model.country_config(unit.country).economy\n"
             "    m = self.config.retirement\n"
             "    model.config = None\n"

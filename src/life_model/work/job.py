@@ -1027,7 +1027,7 @@ class Salary(LifeModelAgent):
         self._yearly_increase_override = raise_pct
         self.yearly_bonus = bonus_pct
         if bonus_month is None:
-            bonus_month = model.config.payroll.bonus_month
+            bonus_month = model.base_config.payroll.bonus_month
         if not 1 <= int(bonus_month) <= 12:
             raise ValueError(f"bonus_month must be 1-12, got {bonus_month}")
         self.bonus_month = int(bonus_month)

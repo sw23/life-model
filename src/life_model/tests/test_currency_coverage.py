@@ -5,11 +5,10 @@
 
 """The exchange rates and economy series a model needs, and the validator errors when a spec lacks them.
 
-**The U.S. table without the U.S.** Every model builds the U.S. config each year (it carries the neutral sections),
-projected past the last published U.S. year by inflation. While the model involves the U.S. that is the dollar's
-inflation; a household with no U.S. connection projects it with the reporting currency's, so it runs without a USD
-series. With top-level (reporting, ZZD) inflation of 3% and a USD series of 1%, three years past the table the factor
-is 1.03^3 = **1.092727** for a ZZ household and 1.01^3 = **1.030301** once the U.S. is involved.
+**The U.S. table without the U.S.** The U.S. year config is projected past the last published U.S. year by the
+dollar's inflation, as every country's table is projected by its own currency's. A household with no U.S. connection
+never asks for it, so it runs past the table without a USD series. With top-level (reporting, ZZD) inflation of 3% and
+a USD series of 1%, three years past the table the factor is 1.01^3 = **1.030301**, whatever the model involves.
 
 **The validator.** The model converts every balance, flow and tax into the reporting currency through a direct pair,
 so each currency the household holds or is taxed in needs a pair to it (``missing_fx_pair``). A country whose table
@@ -29,6 +28,7 @@ validator requires is enough to run. Reporting in USD with 4 ZZD and 8 ZYD per d
 
 import unittest
 import warnings
+from unittest import mock
 
 from ..account.bank import BankAccount
 from ..checks import assert_conservation
@@ -131,19 +131,21 @@ class TestTheUSTableWithoutTheUS(unittest.TestCase):
     def test_a_zz_household_reporting_in_zzd_runs_past_the_us_table(self):
         model = self._zz_household(_config(), 1)
         self.assertNotIn("USD", model.config.model.economy.currencies)
-        with warnings.catch_warnings():
+        with (
+            warnings.catch_warnings(),
+            mock.patch.object(LifeModel, "config_for_year", autospec=True, side_effect=LifeModel.config_for_year) as us,
+        ):
             warnings.simplefilter("ignore")
             model.run()
         self.assertFalse(model.running)
+        us.assert_not_called()
 
-    def test_the_us_table_follows_the_reporting_cpi_until_the_us_is_involved(self):
+    def test_the_us_table_follows_the_dollar_cpi(self):
         model = self._zz_household(_config(inflation=3.0, currencies={"USD": {"inflation": 1.0}}), 3)
         last = max(model.config.model.tax_years)
-        self.assertAlmostEqual(model._tax_projection_factor(last + 3), 1.03**3)
-        before = model.config_for_year(last + 3)
+        self.assertAlmostEqual(model._tax_projection_factor(last + 3), 1.01**3)
         model.register_country("US")
         self.assertAlmostEqual(model._tax_projection_factor(last + 3), 1.01**3)
-        self.assertIsNot(model.config_for_year(last + 3), before)
 
 
 class TestTheValidatorChecksRatesAndSeries(unittest.TestCase):

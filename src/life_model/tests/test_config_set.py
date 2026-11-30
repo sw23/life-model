@@ -7,8 +7,10 @@
 
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
 from typing import Literal
+from unittest import mock
 
 import yaml
 
@@ -168,6 +170,91 @@ class TestUSOnlyModel(unittest.TestCase):
         model = LifeModel(start_year=2026, end_year=2027)
         with self.assertRaises(UnknownCountryError):
             model.country_config("QQ")
+
+
+class TestBaseConfig(unittest.TestCase):
+    """The neutral base stands alone: reading it loads no tree, and once the U.S. tree is loaded it is the tree's."""
+
+    def test_a_config_loads_the_us_tree_on_first_read(self):
+        config = FinancialConfig()
+        self.assertFalse(config.loaded)
+        base = config.base
+        self.assertIs(type(base), BaseFinancialConfigModel)
+        self.assertIs(config.base, base)
+        self.assertFalse(config.loaded)
+        tree = config.model
+        self.assertTrue(config.loaded)
+        self.assertIs(config.base, tree)
+        expected = base.model_dump()
+        self.assertEqual(_restricted(tree.model_dump(), expected), expected)
+
+    def test_a_config_file_is_read_at_once(self):
+        self.assertTrue(FinancialConfig(config_file=str(FIXTURE_CONFIG)).loaded)
+
+    def test_reset_forgets_the_loaded_tree(self):
+        config = FinancialConfig()
+        config.model  # noqa: B018
+        config.reset_to_defaults()
+        self.assertFalse(config.loaded)
+
+    def test_a_us_default_model_loads_the_tree_at_construction(self):
+        model = LifeModel(start_year=2026, end_year=2027)
+        self.assertTrue(model.config.loaded)
+        self.assertIs(model.base_config, model.config.model)
+        self.assertIs(model.economy.config, model.config.model.economy)
+        self.assertIs(model.config_set.tree_country(), get_country("US"))
+        self.assertEqual(model.config_set.tree_code(), "US")
+
+    def test_a_payment_unit_reads_its_years_tree_view(self):
+        from ..people.family import Family
+        from ..people.payment_unit import PaymentUnit
+        from ..people.person import Person, Spending
+
+        model = LifeModel(start_year=2026, end_year=2027)
+        person = Person(Family(model), "Ann", 40, 65, Spending(model, base_annual=0))
+        unit = PaymentUnit([person])
+        self.assertIs(unit.config, model.config_for_year(2026))
+
+
+def _restricted(tree, base):
+    """The U.S. tree's data restricted to the keys of the base's (the tree's sections extend the base's)."""
+    if isinstance(tree, dict) and isinstance(base, dict):
+        return {key: _restricted(tree[key], value) for key, value in base.items()}
+    return tree
+
+
+class TestModelWithoutTheUS(unittest.TestCase):
+    """A model whose default country is not the U.S. is built on the base and never asks for the U.S. year config."""
+
+    def setUp(self):
+        from .stub_countries import register_stub_countries
+
+        register_stub_countries(self)
+
+    def test_a_zz_household_is_built_on_the_base(self):
+        from ..account.bank import BankAccount
+        from ..people.family import Family
+        from ..people.person import Person, Spending
+        from ..work.job import Job, Salary
+
+        with (
+            mock.patch.object(USConfigModel, "load_defaults", wraps=USConfigModel.load_defaults) as loads,
+            mock.patch.object(LifeModel, "config_for_year", autospec=True, side_effect=LifeModel.config_for_year) as us,
+        ):
+            model = LifeModel(start_year=2026, end_year=2028, seed=1, default_country="ZZ", checks="strict")
+            ann = Person(Family(model), "Ann", 40, 65, Spending(model, base_annual=24_000))
+            BankAccount(ann, company="ZZ Bank", balance=50_000, interest_pct=0.0)
+            Job(ann, company="ZZ Local", salary=Salary(model, base_annual=60_000))
+            loads.assert_not_called()
+            self.assertFalse(model.config.loaded)
+            self.assertIs(model.economy.config, model.base_config.economy)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                model.run()
+        # A ZZ household's taxes, limits and debts never ask for the U.S. year config. The run itself still loads
+        # the U.S. tree: a person's monthly step reads the U.S. retirement age for its event.
+        us.assert_not_called()
+        self.assertEqual(model.reporting_currency, "ZZD")
 
 
 class TestCountryConfigs(StubCountryCase):

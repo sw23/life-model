@@ -25,6 +25,7 @@ end year, a dependent-care FSA with no child under 13, a child whose income is o
 limit (the child's own return is not modeled).
 """
 
+import functools
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -303,6 +304,12 @@ class _SpecChecker:
         #: The currency pairs already reported ``missing_fx_pair`` (each pair once).
         self.missing_pairs: set[frozenset[str]] = set()
 
+    @functools.cached_property
+    def min_ss_claim_age(self) -> int:
+        """The earliest Social Security claim age, read when a claim is checked (a spec without one never loads the
+        U.S. config)."""
+        return self.config.social_security.min_early_retirement_age
+
     def error(self, path: str, message: str, fix: str | None = None, code: str = "invalid") -> None:
         self.findings.append(Finding(ERROR, path, message, fix, code))
 
@@ -457,7 +464,7 @@ class _SpecChecker:
             return
         if any(p.savings_policy is not None for p in self.spec.people):
             return
-        economy_yield = float(getattr(self.config.economy, "cash_yield", 0.0) or 0.0)
+        economy_yield = float(getattr(self.config.base.economy, "cash_yield", 0.0) or 0.0)
         low = []
         for p in self.spec.people:
             for a in p.accounts:
@@ -598,6 +605,8 @@ class _SpecChecker:
                     )
             for c_index, child in enumerate(person.children):
                 gross = child.interest_annual + child.dividends_annual
+                if not gross:
+                    continue  # nothing to report on Form 8814, so the U.S. config is not read
                 params = self.config.tax_year(self.start).kiddie_tax
                 if params is not None and gross >= 10 * params.base_amount:
                     self.warn(
@@ -767,11 +776,13 @@ class _SpecChecker:
                 )
 
     def check_states(self) -> None:
-        packs = set(self.config.tax.state.packs)
+        packs: set[str] = set()
 
         def check(code: str | None, path: str) -> None:
             if code is None or code == DEFAULT_STATE_KEY:
                 return
+            if not packs:  # read when a state is named, so a spec without one never loads the U.S. config
+                packs.update(self.config.tax.state.packs)
             if code not in packs:
                 self.error(
                     path,
@@ -1007,7 +1018,7 @@ class _SpecChecker:
                 reporting = get_country(meta.default_country or default_country()).currency.code
         except (UnknownCurrencyError, UnknownCountryError):
             reporting = None
-        economy = self.config.economy
+        economy = self.config.base.economy
         currencies = set(economy.currencies)
         pairs = set(economy.fx.pairs)
         declared = self.spec.economy
@@ -1272,7 +1283,7 @@ class _SpecChecker:
         """``(pair, currency, path)`` for each currency a stochastic FX pair's ``equity_correlation`` names: the config's
         pairs, then the scenario's and the spec's (each replacing a pair of the same name)."""
         found: dict[str, tuple[str, dict, str]] = {}
-        for key, pair in self.config.economy.fx.pairs.items():
+        for key, pair in self.config.base.economy.fx.pairs.items():
             found[key] = (pair.mode, dict(pair.equity_correlation or {}), "economy.fx")
         meta = self.spec.meta
         if meta.scenario is not None:
@@ -1628,7 +1639,6 @@ class _SpecChecker:
     # --- people ---
 
     def check_people(self) -> None:
-        min_claim = self.config.social_security.min_early_retirement_age
         claim_events = {e.person: e for e in self.spec.events if _claims_social_security(e)}
         bank_added_later = {
             e.person for e in self.spec.events if isinstance(e, s.AddAccountEvent) and e.account.kind == "bank"
@@ -1718,11 +1728,11 @@ class _SpecChecker:
                     claim = None  # the event's age is checked in check_events
                 elif claim is None:
                     claim, source = p.retirement_age, f"{path}.retirement_age"
-                if claim is not None and claim < min_claim:
+                if claim is not None and claim < self.min_ss_claim_age:
                     self.error(
                         source,
-                        f"Social Security claim age {claim:g} is below {min_claim} (core raises).",
-                        f"set social_security.claim_age to {min_claim} or later.",
+                        f"Social Security claim age {claim:g} is below {self.min_ss_claim_age} (core raises).",
+                        f"set social_security.claim_age to {self.min_ss_claim_age} or later.",
                         "ss_claim_too_early",
                     )
             if p.spending is None:
@@ -2079,11 +2089,12 @@ class _SpecChecker:
                     "keep payroll.hsa_employer_annual (preferred) and remove employer_contribution_annual.",
                     "hsa_employer_twice",
                 )
-        fsa_limit = self.config.tax_year(self.start).limit_health_fsa
         for j, job in enumerate(p.jobs):
             payroll = job.payroll
             if payroll is None:
                 continue
+            # The year's limit is read only for an FSA election, so other payroll blocks never load the U.S. config.
+            fsa_limit = self.config.tax_year(self.start).limit_health_fsa if payroll.fsa_annual else None
             if (payroll.hsa_employee_annual or payroll.hsa_employer_annual) and not has_hsa:
                 self.error(
                     f"{path}.jobs[{j}].payroll",
@@ -2368,7 +2379,6 @@ class _SpecChecker:
         by_id = {e.id: e for e in self.spec.events if e.id is not None}
         item_ids = self.item_ids()
         self.check_event_order(by_id)
-        min_claim = self.config.social_security.min_early_retirement_age
         for i, event in enumerate(self.spec.events):
             path = f"events[{i}]"
             self.check_person_ref(event.person, f"{path}.person")
@@ -2536,11 +2546,11 @@ class _SpecChecker:
                 age = event.at.age if own_age else None
                 if age is None and year is not None and person is not None:
                     age = person.age + (year - self.start)
-                if age is not None and age < min_claim:
+                if age is not None and age < self.min_ss_claim_age:
                     self.error(
                         f"{path}.at",
-                        f"Social Security claim age {age} is below {min_claim} (core raises).",
-                        f"claim at {min_claim} or later.",
+                        f"Social Security claim age {age} is below {self.min_ss_claim_age} (core raises).",
+                        f"claim at {self.min_ss_claim_age} or later.",
                         "ss_claim_too_early",
                     )
 

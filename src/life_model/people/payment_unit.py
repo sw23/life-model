@@ -222,12 +222,19 @@ class PaymentUnit:
         #: The family the unit was grouped from (:meth:`build`), or None for a unit built directly. Tax systems
         #: read the members' filing statuses with it (a U.S. head of household is found only in a household).
         self.household = household
-        # The year's parameters (debt interest, the tax tables the filing units read) for this settlement.
-        self.config = members[0].model.year_config
+        # The year the unit settles: its tax tables are that year's (``config``).
+        self._config_year = members[0].model.year
         self._coordinator: TaxCoordinator | None = None
         # Each tax system's checks of the grouping (the U.S. warns when spouses declare different states).
         for system in registered_tax_systems():
             system.on_payment_unit(self)
+
+    @property
+    def config(self):
+        """The ``FinancialConfig`` tree (the U.S. config) with the unit's year's tables in effect, loaded when the
+        code that files with it reads it."""
+        model = self.members[0].model
+        return model.year_config_for(model.config_set.tree_code(), self._config_year)
 
     @property
     def coordinator(self) -> TaxCoordinator:
@@ -927,7 +934,7 @@ class PaymentUnit:
         """Unpaid bills carried as debt are repaid with this month's bills, after a month of interest
         (credit-card-like by default): unpaid bills are a real liability, not a free loan. Removes the
         amount now due from each member's debt (whatever can't be paid is borrowed again)."""
-        rate = self.config.debt.effective_unpaid_balance_interest_rate / 100 / 12
+        rate = self.members[0].model.base_config.debt.effective_unpaid_balance_interest_rate / 100 / 12
         lines: list[BillLine] = []
         total = 0.0
         for member in self.members:

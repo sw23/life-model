@@ -289,7 +289,7 @@ class EconomyModel(LifeModelAgent):
         super().__init__(model)
         from .fx import FxService
 
-        self.config = model.config.economy
+        self.config = model.base_config.economy
         #: ISO 4217 code of the currency the top-level series describe (the model's reporting currency).
         self.reporting_currency: str = model.reporting_currency
         if self.reporting_currency in self.config.currencies:

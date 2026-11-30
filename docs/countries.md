@@ -44,7 +44,8 @@ test packs ZZ and ZY (`life_model/tests/stub_countries/`) are small ones, regist
    spellings.
 2. **Config.** A `CountryConfigModel` subclass (`config_model=`) with the year-keyed constants and their
    `# vintage:` comments. Neutral code reads it through `model.country_config(cc)` and `model.year_config_for(cc,
-   year)`, never `model.config` (which stays the U.S. view). A scenario patches it under `countries: {CC: ...}`.
+   year)`, never `model.config` (which stays the U.S. view, loaded only when read), and the neutral sections through
+   `model.base_config`. A scenario patches it under `countries: {CC: ...}`.
 3. **Spec fragment** (`spec_fragment=`, a zero-argument callable returning a `SpecFragment`): the residence entry
    model (`{from, country: CC, <region field>}`), a person block, account kinds, events and elections. The schema
    picks the fragments up at import; `scripts/generate_household_spec_docs.py` documents them. The builder delivers

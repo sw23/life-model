@@ -16,6 +16,7 @@ import mesa
 import pandas as pd
 from pandas.io.formats.style import Styler
 
+from .config.config_set import ConfigSet
 from .config.financial_config import FinancialConfig
 from .countries import default_country as registry_default_country
 from .countries import get_country
@@ -25,7 +26,7 @@ from .ledger import LEDGER_COLUMNS, CashFlowLedger
 from .registry import ModelRegistries
 
 if TYPE_CHECKING:
-    from .config.config_set import ConfigSet
+    from .config.models import BaseFinancialConfigModel
     from .fx import FxService
     from .results import RunResult
 
@@ -720,7 +721,7 @@ class LifeModel(mesa.Model):
 
             config.apply_scenario(scenario, get_scenario(scenario))
         self.config = config
-        self._year_configs: dict[tuple[int, int, bool], FinancialConfig] = {}
+        self._year_configs: dict[tuple[int, int], FinancialConfig] = {}
         self._config_set: ConfigSet | None = None  # built on first use (see ``config_set``)
 
         # Initialize registries
@@ -745,6 +746,12 @@ class LifeModel(mesa.Model):
         self.default_country: str = get_country(
             registry_default_country() if default_country is None else default_country
         ).code
+        tree = ConfigSet.tree_country()
+        if tree is not None and tree.code == self.default_country:
+            # The default country's residents read its tree from the first agent on: load it now, so the neutral
+            # sections (``base_config``) are the tree's own objects throughout. Any other model loads it only if
+            # something reads it.
+            config.model  # noqa: B018
         if reporting_currency is None:
             reporting_currency = get_country(self.default_country).currency.code
         #: ISO 4217 code of the currency the model reports in (the default country's unless set).
@@ -1161,23 +1168,15 @@ class LifeModel(mesa.Model):
         return self.config.tax_year(year, inflation_factor=self._tax_projection_factor(year))
 
     def _tax_projection_factor(self, year: int) -> float:
-        """Cumulative realized inflation from the last published U.S. tax year to ``year`` (1.0 if the year is
-        published, earlier, or the config freezes unpublished years), in the CPI :meth:`_involves_us` picks."""
-        published_years = self.config.model.tax_years
-        last_published = max(published_years) if published_years else year
-        if year <= last_published or self.config.model.tax_years_projection == "frozen":
+        """Cumulative realized inflation from the last published year of ``model.config``'s table to ``year`` (1.0
+        if the year is published, earlier, or the config freezes unpublished years), in the CPI of its country's
+        currency, as :meth:`year_config_for` projects every country's table."""
+        tree = self.config.model
+        published = tree.published_years()
+        last_published = published[-1] if published else year
+        if year <= last_published or not tree.indexes_unpublished_years():
             return 1.0
-        currency = get_country("US").currency.code if self._involves_us() else self.reporting_currency
-        return self._inflation_since(last_published, year, currency)
-
-    def _involves_us(self) -> bool:
-        """Whether the model involves the U.S. (or no country yet): the U.S. table past its last published year is
-        then projected with the dollar's inflation, else with the reporting currency's.
-
-        Every model builds the U.S. tree each year, since it carries the neutral sections; without a U.S.
-        connection its dollar amounts tax no one, so a household elsewhere needs no USD series to run."""
-        countries = self.countries
-        return not countries or "US" in countries
+        return self._inflation_since(last_published, year, get_country(self.config_set.tree_code()).currency.code)
 
     def _inflation_since(self, start: int, year: int, currency: str | None = None) -> float:
         """Cumulative realized inflation from ``start`` to ``year`` in ``currency``'s CPI (the reporting
@@ -1219,15 +1218,25 @@ class LifeModel(mesa.Model):
         return self.economy.fx
 
     @property
-    def config_set(self) -> "ConfigSet":
+    def base_config(self) -> "BaseFinancialConfigModel":
+        """The neutral config sections (:class:`~life_model.config.models.BaseFinancialConfigModel`): the economy,
+        the bank and brokerage sections, the insurance products, credit cards and unpaid bills, the neutral housing
+        keys, stock compensation, payroll timing and medical inflation.
+
+        Reading it never loads a country's tree: it is ``model.config``'s base
+        (:attr:`FinancialConfig.base <life_model.config.financial_config.FinancialConfig.base>`), the U.S. tree's own
+        model once that tree is loaded and a standalone base until then.
+        """
+        return self.config.base
+
+    @property
+    def config_set(self) -> ConfigSet:
         """The base config plus one config per country (:class:`~life_model.config.config_set.ConfigSet`).
 
         Built on first use around ``model.config`` (and rebuilt if ``model.config`` is replaced), so a
         model that reads only the U.S. tree builds nothing extra.
         """
         if self._config_set is None or self._config_set.us is not self.config:
-            from .config.config_set import ConfigSet
-
             self._config_set = ConfigSet(self.config)
         return self._config_set
 
@@ -1265,7 +1274,7 @@ class LifeModel(mesa.Model):
         """
         # Keyed on the underlying validated model too: applying a scenario replaces it, which must
         # invalidate views built from the old values.
-        key = (year, id(self.config.model), self._involves_us())
+        key = (year, id(self.config.model))
         cached = self._year_configs.get(key)
         if cached is None:
             factor = self._tax_projection_factor(year)

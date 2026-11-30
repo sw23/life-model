@@ -85,7 +85,7 @@ class RevolvingDebt(LifeModelAgent):
         assign_situs(self, person, jurisdiction=jurisdiction, currency=currency)
         if not 0 <= spending_charge_pct <= 100:
             raise ValueError("spending_charge_pct must be between 0 and 100")
-        config = person.model.config.debt.credit_card
+        config = person.model.base_config.debt.credit_card
         if yearly_interest_rate is None:
             yearly_interest_rate = config.default_interest_rate
         if minimum_payment_percent is None:

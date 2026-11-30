@@ -310,7 +310,7 @@ class StockPlan(LifeModelAgent):
         self._growth_rate_override = growth_rate
         self.brokerage_account = brokerage_account
 
-        equity_config = self.model.config.equity_comp
+        equity_config = self.model.base_config.equity_comp
         if schedule is None:
             schedule = VestingSchedule.from_name(equity_config.default_schedule, equity_config.default_vesting_years)
         self.schedule = schedule

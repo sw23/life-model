@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from .models import (
     YEAR_ONLY_FEDERAL_FIELDS,
     AccountsConfig,
+    BaseFinancialConfigModel,
     CountryConfigModel,
     DebtConfig,
     DependentsConfig,
@@ -27,6 +28,7 @@ from .models import (
     TaxBracketsConfig,
     TaxConfig,
     YearlyTaxParameters,
+    base_defaults_data,
     deep_merge,
 )
 
@@ -49,6 +51,9 @@ class FinancialConfig:
     properties instead of navigating an untyped dict. Each :class:`~life_model.model.LifeModel`
     owns its own instance (``model.config``); module-level helpers that take an optional
     ``config`` fall back to :func:`default_financial_config`.
+
+    The U.S. tree is validated the first time it is read (:attr:`model` or a section), so a config that is
+    only asked for its neutral sections (:attr:`base`) never loads it. A config file is read at construction.
     """
 
     def __init__(self, config_file: str | None = None, scenario: str | None = None):
@@ -64,30 +69,38 @@ class FinancialConfig:
         #: country without an entry uses its pack's packaged defaults (see
         #: :class:`~life_model.config.config_set.ConfigSet`).
         self.country_models: dict[str, CountryConfigModel] = {}
-        self._model: FinancialConfigModel
-        self._load()
+        # The U.S. tree, validated on first use (a config file is read at once); the base that stands alone
+        # until then (see ``base``).
+        self._model: FinancialConfigModel | None = None
+        self._base: BaseFinancialConfigModel | None = None
+        if config_file is not None:
+            self._load()
         if scenario is not None:
             from .scenarios import get_scenario
 
             self.apply_scenario(scenario, get_scenario(scenario))
 
-    def _load(self) -> None:
+    def _load(self) -> FinancialConfigModel:
         """Load and validate the configuration file (packaged defaults when no file is given)."""
-        if self.config_file is None:
-            raw_config = FinancialConfigModel.packaged_data()
-        else:
-            with open(self.config_file, "r") as f:
-                raw_config = yaml.safe_load(f)
-
         try:
-            self._model = FinancialConfigModel(**raw_config)
+            if self.config_file is None:
+                model = FinancialConfigModel.load_defaults()
+            else:
+                with open(self.config_file, "r") as f:
+                    model = FinancialConfigModel(**yaml.safe_load(f))
         except ValidationError as e:
             source = self.config_file or "packaged defaults"
             raise ValueError(f"Invalid configuration in {source}: {e}")
+        self._model = model
+        self._base = None
+        return model
 
     def reset_to_defaults(self) -> None:
         """Reload the configuration file, discarding any applied scenario."""
-        self._load()
+        self._model = None
+        self._base = None
+        if self.config_file is not None:
+            self._load()
         self.scenario = None
         self.country_models = {}
 
@@ -96,60 +109,83 @@ class FinancialConfig:
     # ------------------------------------------------------------------
     @property
     def model(self) -> FinancialConfigModel:
-        """The validated configuration model."""
-        return self._model
+        """The validated configuration model (the U.S. tree), loaded on first use."""
+        model = self._model
+        if model is None:
+            model = self._load()
+        return model
+
+    @property
+    def loaded(self) -> bool:
+        """Whether the U.S. tree has been loaded (:attr:`model` was read, or a config file or scenario needed it)."""
+        return self._model is not None
+
+    @property
+    def base(self) -> BaseFinancialConfigModel:
+        """The neutral sections (:class:`~life_model.config.models.BaseFinancialConfigModel`).
+
+        Once the U.S. tree is loaded it is the tree's own model (the same objects, so a scenario patch is seen by
+        both); until then a base validated from ``config/data/base_defaults.yaml`` alone, so reading the neutral
+        sections never loads the U.S. tree.
+        """
+        if self._model is not None:
+            return self._model
+        base = self._base
+        if base is None:
+            base = self._base = BaseFinancialConfigModel(**base_defaults_data())
+        return base
 
     @property
     def tax(self) -> TaxConfig:
-        return self._model.tax
+        return self.model.tax
 
     @property
     def retirement(self) -> RetirementConfig:
-        return self._model.retirement
+        return self.model.retirement
 
     @property
     def social_security(self) -> SocialSecurityConfig:
-        return self._model.social_security
+        return self.model.social_security
 
     @property
     def accounts(self) -> AccountsConfig:
-        return self._model.accounts
+        return self.model.accounts
 
     @property
     def insurance(self) -> InsuranceConfig:
-        return self._model.insurance
+        return self.model.insurance
 
     @property
     def debt(self) -> DebtConfig:
-        return self._model.debt
+        return self.model.debt
 
     @property
     def housing(self) -> HousingConfig:
-        return self._model.housing
+        return self.model.housing
 
     @property
     def estate(self) -> EstateConfig:
-        return self._model.estate
+        return self.model.estate
 
     @property
     def economy(self) -> EconomyConfig:
-        return self._model.economy
+        return self.model.economy
 
     @property
     def healthcare(self) -> HealthcareConfig:
-        return self._model.healthcare
+        return self.model.healthcare
 
     @property
     def dependents(self) -> DependentsConfig:
-        return self._model.dependents
+        return self.model.dependents
 
     @property
     def equity_comp(self) -> EquityCompConfig:
-        return self._model.equity_comp
+        return self.model.equity_comp
 
     @property
     def payroll(self) -> PayrollConfig:
-        return self._model.payroll
+        return self.model.payroll
 
     def tax_year(self, year: int, inflation_factor: float = 1.0) -> YearlyTaxParameters:
         """Get the tax parameters applicable to a given calendar year.
@@ -169,7 +205,7 @@ class FinancialConfig:
         <life_model.config.models.USConfigModel.project_tax_params>`). The default ``1.0`` reproduces the
         frozen-at-latest behavior.
         """
-        return self._model.tax_year(year, inflation_factor=inflation_factor)
+        return self.model.tax_year(year, inflation_factor=inflation_factor)
 
     def year_view(self, params: YearlyTaxParameters, inflation_factor: float = 1.0) -> "FinancialConfig":
         """A config for one simulated year: this config with ``params``' values swapped in.
@@ -187,7 +223,8 @@ class FinancialConfig:
         view.config_file = self.config_file
         view.scenario = self.scenario
         view.country_models = self.country_models
-        view._model = self._model.year_model(params, inflation_factor)
+        view._model = self.model.year_model(params, inflation_factor)
+        view._base = None
         return view
 
     # ------------------------------------------------------------------
@@ -199,7 +236,7 @@ class FinancialConfig:
         HEAD_OF_HOUSEHOLD uses its own configured value when present and falls back to
         ``single`` when the config carries no head_of_household data (documented behavior).
         """
-        deduction = self._model.tax.federal.standard_deduction
+        deduction = self.model.tax.federal.standard_deduction
         # A qualifying surviving spouse uses the joint amounts (IRC §1(a), §63(c)(2)(A)).
         if filing_status.value in (2, 5):
             return deduction.married_filing_jointly
@@ -213,7 +250,7 @@ class FinancialConfig:
 
     def get_federal_tax_brackets(self, filing_status: "FilingStatus") -> list:
         """Get federal tax brackets for filing status (HEAD_OF_HOUSEHOLD falls back to single)."""
-        brackets = self._model.tax.federal.tax_brackets
+        brackets = self.model.tax.federal.tax_brackets
         if filing_status.value in (2, 5):
             return brackets.married_filing_jointly
         if filing_status.value == 3 and brackets.head_of_household is not None:
@@ -225,7 +262,7 @@ class FinancialConfig:
     def get_capital_gains_brackets(self, filing_status: "FilingStatus") -> list:
         """Get preferential capital-gains brackets for filing status (HEAD_OF_HOUSEHOLD falls back
         to single)."""
-        brackets = self._model.tax.federal.capital_gains
+        brackets = self.model.tax.federal.capital_gains
         if filing_status.value in (2, 5):
             return brackets.married_filing_jointly
         if filing_status.value == 3 and brackets.head_of_household is not None:
@@ -243,7 +280,7 @@ class FinancialConfig:
 
     def get_job_401k_contrib_limit(self, age: int) -> int:
         """Get 401k contribution limit based on age"""
-        limit = self._model.retirement.job_401k_contrib_limit
+        limit = self.model.retirement.job_401k_contrib_limit
         if age < limit.catch_up_age:
             return limit.base
         low, high = limit.super_catch_up_ages
@@ -253,7 +290,7 @@ class FinancialConfig:
 
     def get_job_401k_annual_additions_limit(self) -> int:
         """Get the 415(c) overall annual-additions limit (employee + employer, per plan)."""
-        return self._model.retirement.job_401k_contrib_limit.annual_additions_limit
+        return self.model.retirement.job_401k_contrib_limit.annual_additions_limit
 
     def get_max_tax_rate(self, filing_status: "FilingStatus") -> float:
         """Get maximum tax rate for filing status"""
@@ -280,12 +317,13 @@ class FinancialConfig:
         if "countries" in overrides:
             countries = self._country_overlays(scenario, overrides["countries"])
             overrides = {key: value for key, value in overrides.items() if key != "countries"}
-        merged = self._deep_merge(self._model.model_dump(), overrides)
+        merged = self._deep_merge(self.model.model_dump(), overrides)
         self._propagate_to_tax_years(merged, overrides)
         try:
             self._model = FinancialConfigModel(**merged)
         except ValidationError as e:
             raise ValueError(f"Invalid scenario '{scenario}': {e}")
+        self._base = None
         if countries:
             self.country_models = {**self.country_models, **countries}
         self.scenario = scenario
@@ -373,15 +411,15 @@ class FinancialConfig:
     # Social Security historical tables (typed helpers) -----------------
     def get_avg_wage_index_table(self) -> dict[int, float]:
         """Get the full average wage index table."""
-        return self._model.social_security.avg_wage_index
+        return self.model.social_security.avg_wage_index
 
     def get_cost_of_living_adj_table(self) -> dict[int, float]:
         """Get the full cost-of-living adjustment table."""
-        return self._model.social_security.cost_of_living_adj
+        return self.model.social_security.cost_of_living_adj
 
     def get_bend_points_table(self) -> dict[int, list[int]]:
         """Get the full bend-points table."""
-        return self._model.social_security.bend_points
+        return self.model.social_security.bend_points
 
 
 _default_config: FinancialConfig | None = None

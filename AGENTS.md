@@ -216,7 +216,9 @@ fixtures use only synthetic names (a test enforces an allowlist).
   contribution limits from `model.year_config` (the `tax_years` table, inflation-projected past the
   last published year). The tree is `USConfigModel` (alias `FinancialConfigModel`), which extends the
   neutral `BaseFinancialConfigModel` (economy, bank, brokerage, insurance products, credit cards and unpaid bills,
-  neutral housing, equity compensation, payroll, medical inflation); other
+  neutral housing, equity compensation, payroll, medical inflation), which neutral code reads as
+  `model.base_config` (the U.S. tree is loaded only when read: at construction for a model whose default
+  country is the U.S., else only if the model involves the U.S.); other
   countries' configs are read through `model.country_config(cc)` and `model.year_config_for(cc, year)`
   (`config/config_set.py`), and a scenario's `countries:` block patches them. Module helpers take an optional `config=` that falls back to
   `default_financial_config()` (there is no process-global config). Scenarios are YAML overlays in `config/data/scenarios/`

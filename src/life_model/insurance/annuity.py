@@ -5,7 +5,7 @@
 from enum import Enum
 from typing import TYPE_CHECKING, Any, cast
 
-from ..config.financial_config import resolve_financial_config as _fin
+from ..config.financial_config import default_financial_config
 from ..economy import annual_to_monthly
 from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
@@ -17,6 +17,7 @@ from ..tax.income import IncomeType
 
 if TYPE_CHECKING:
     from ..config.financial_config import FinancialConfig
+    from ..config.models import BaseFinancialConfigModel
 
 
 class AnnuityType(Enum):
@@ -58,10 +59,17 @@ def pricing_probability(table: MortalityTable | None, age: int, gender: GenderAt
     return table.annual_probability(age, GenderAtBirth.FEMALE if gender == GenderAtBirth.OTHER else gender)
 
 
+def _annuity_section(config: "FinancialConfig | BaseFinancialConfigModel | None"):
+    """The annuity section of ``config``'s neutral sections (the packaged defaults' when None)."""
+    if config is None:
+        config = default_financial_config()
+    return getattr(config, "base", config).insurance.annuity
+
+
 def calculate_life_expectancy(
     age: int,
     gender: GenderAtBirth | None = None,
-    config: "FinancialConfig | None" = None,
+    config: "FinancialConfig | BaseFinancialConfigModel | None" = None,
     *,
     country: str | None = None,
 ) -> float:
@@ -70,14 +78,15 @@ def calculate_life_expectancy(
     Args:
         age: Current age of the person
         gender: Gender for more accurate calculation (optional; see :func:`pricing_probability`)
-        config: Per-model config. Defaults to the packaged defaults.
+        config: Per-model config or its neutral sections (``model.base_config``), whose annuity section is
+            read. Defaults to the packaged defaults.
         country: The country whose life table is read (:func:`pricing_table`): where the person lives. None is
             the default country.
 
     Returns:
         Expected remaining years of life
     """
-    annuity_config = _fin(config).insurance.annuity
+    annuity_config = _annuity_section(config)
     max_age = annuity_config.max_projection_age
     survival_cutoff = annuity_config.survival_probability_cutoff
     table = pricing_table(country)
@@ -114,7 +123,7 @@ def calculate_annuity_factor(
     payout_type: AnnuityPayoutType,
     period_certain_years: int = 0,
     gender: GenderAtBirth | None = None,
-    config: "FinancialConfig | None" = None,
+    config: "FinancialConfig | BaseFinancialConfigModel | None" = None,
     *,
     joint_age: int | None = None,
     joint_gender: GenderAtBirth | None = None,
@@ -130,7 +139,8 @@ def calculate_annuity_factor(
         payout_type: Type of annuity payout
         period_certain_years: Years of guaranteed payments for period certain
         gender: Gender for mortality calculations (see :func:`pricing_probability`)
-        config: Per-model config. Defaults to the packaged defaults.
+        config: Per-model config or its neutral sections (``model.base_config``), whose annuity section is
+            read. Defaults to the packaged defaults.
         joint_age: JOINT_AND_SURVIVOR only: the joint annuitant's age.
         joint_gender: JOINT_AND_SURVIVOR only: the joint annuitant's gender.
         survivor_percent: JOINT_AND_SURVIVOR only: share of the payment continued to the joint
@@ -144,7 +154,7 @@ def calculate_annuity_factor(
         Annuity factor (present value of $1 annuity). With ``interest_rate=0`` it is the expected
         number of full monthly payments.
     """
-    annuity_config = _fin(config).insurance.annuity
+    annuity_config = _annuity_section(config)
     max_age = annuity_config.max_projection_age
     survival_cutoff = annuity_config.survival_probability_cutoff
     max_months = (max_age - age) * 12
@@ -318,7 +328,7 @@ class Annuity(LifeModelAgent):
         super().__init__(cast(LifeModel, person.model))
         assign_situs(self, person, jurisdiction=jurisdiction, currency=currency)
         self.model: LifeModel = cast("LifeModel", self.model)
-        annuity_config = self.model.config.insurance.annuity
+        annuity_config = self.model.base_config.insurance.annuity
         # A VARIABLE contract with no stated rate is invested in the market: its accumulation
         # balance follows the economy's equity return (the configured rate still prices payouts).
         self.tracks_equity = annuity_type == AnnuityType.VARIABLE and interest_rate is None
@@ -598,7 +608,7 @@ class Annuity(LifeModelAgent):
                 payout_type=self.payout_type,
                 period_certain_years=self.period_certain_years,
                 gender=gender,
-                config=self.model.config,
+                config=self.model.base_config,
                 country=residence_country(self.person),
                 **joint_kwargs,
             )
@@ -609,7 +619,7 @@ class Annuity(LifeModelAgent):
             else:
                 # Fallback to simple calculation if factor is zero
                 life_expectancy = calculate_life_expectancy(
-                    self.person.age, gender, self.model.config, country=residence_country(self.person)
+                    self.person.age, gender, self.model.base_config, country=residence_country(self.person)
                 )
                 self.monthly_payout = self.balance / (life_expectancy * 12)
 
@@ -655,11 +665,11 @@ class Annuity(LifeModelAgent):
                 0.0,
                 self.payout_type,
                 gender=gender,
-                config=self.model.config,
+                config=self.model.base_config,
                 country=country,
                 **joint_kwargs,
             )
-        life_months = calculate_life_expectancy(self.person.age, gender, self.model.config, country=country) * 12
+        life_months = calculate_life_expectancy(self.person.age, gender, self.model.base_config, country=country) * 12
         if self.payout_type == AnnuityPayoutType.LIFE_WITH_PERIOD_CERTAIN:
             return max(life_months, self.period_certain_years * 12)
         return life_months

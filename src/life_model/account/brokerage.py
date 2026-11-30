@@ -254,7 +254,7 @@ class BrokerageAccount(Investment):
         """Annual qualified-dividend yield (percent): the explicit override, else the config default."""
         if self._dividend_yield_override is not None:
             return self._dividend_yield_override
-        return self.model.config.accounts.brokerage.dividend_yield
+        return self.model.base_config.accounts.brokerage.dividend_yield
 
     @dividend_yield.setter
     def dividend_yield(self, value: float | None) -> None:
@@ -273,7 +273,7 @@ class BrokerageAccount(Investment):
     @property
     def is_dividend_month(self) -> bool:
         """Whether dividends are paid this month (every month, or quarter ends)."""
-        if self.model.config.accounts.brokerage.dividend_frequency == "monthly":
+        if self.model.base_config.accounts.brokerage.dividend_frequency == "monthly":
             return True
         return self.model.month % 3 == 0
 
@@ -287,7 +287,7 @@ class BrokerageAccount(Investment):
         a twelfth, of the yield on the balance) is posted as qualified-dividend income and
         reinvested as a new full-basis lot, the reinvestment default.
         """
-        payments = 12 if self.model.config.accounts.brokerage.dividend_frequency == "monthly" else 4
+        payments = 12 if self.model.base_config.accounts.brokerage.dividend_frequency == "monthly" else 4
         dividend_rate = self.dividend_yield / payments if self.lots and self.is_dividend_month else 0.0
         dividend = self.balance * (dividend_rate / 100)
         appreciation = self.balance * ((self.monthly_growth_rate - dividend_rate) / 100)

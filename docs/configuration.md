@@ -35,9 +35,10 @@ high_tax = LifeModel(scenario="high_tax")  # a packaged scenario
 custom = LifeModel(config=my_config)  # a FinancialConfig you built
 ```
 
-Domain code reads configuration through the model:
-`self.model.config.tax.state.tax_rate`, `self.model.config.accounts.hsa.
-contribution_limit`, and so on. Module-level helpers (the tax functions such as
+Domain code reads configuration through the model: the neutral sections through
+`self.model.base_config` (`self.model.base_config.economy`), the U.S. ones through
+`self.model.config` (`self.model.config.tax.state.tax_rate`,
+`self.model.config.accounts.hsa.contribution_limit`), and so on. Module-level helpers (the tax functions such as
 `federal_income_tax` and `get_income_taxes_due`, the `limits` helpers, the Social
 Security table lookups, and the annuity pricing functions) accept an optional
 `config` argument; agents pass `self.model.config` so the correct per-model values
@@ -74,10 +75,18 @@ typed properties above.
 The validated tree is `USConfigModel` (`FinancialConfigModel` is the same class
 under its earlier name). It extends `BaseFinancialConfigModel`, the
 country-neutral sections that neutral code may read: `economy` (home
-appreciation defaults included), `accounts.bank`, `accounts.brokerage`, `debt`,
-the neutral housing keys (`closing_cost_percent`, `selling_cost_percent`) and
-`payroll`. Every model's base is carried by the U.S. tree, so the YAML and every
-`model.config.<section>` path are unchanged.
+appreciation defaults included), `accounts.bank`, `accounts.brokerage`, the
+insurance products, `debt` (credit cards and unpaid bills), the neutral housing
+keys (`closing_cost_percent`, `selling_cost_percent`), `equity_comp`, `payroll`
+and `healthcare.medical_inflation_premium`. Every `model.config.<section>` path
+is unchanged.
+
+`model.base_config` is the base. The U.S. tree is loaded only when something
+reads it (`model.config.<section>`, `model.config_for_year`): a model whose
+default country is the U.S. loads it at construction, and any other model only
+if it involves the U.S. Until then `model.base_config` is a base validated from
+`base_defaults.yaml` alone; once the tree is loaded it is the tree's own model
+(the same objects), so a scenario patch is seen by both.
 
 `model.config_set` (a `ConfigSet`, built on first use) holds the base plus one
 config per country. `model.country_config("US")` is `model.config`; any other
@@ -86,8 +95,9 @@ registered country returns an instance of its pack's `Country.config_model` (a
 first time it is asked for. `model.year_config_for(cc, year)` is that country's
 config with the year's table in effect: for the U.S. it is
 `model.config_for_year(year)` (the IRC-rounded projection below lives on
-`USConfigModel`); another country projects its own table past its last
-published year with its own currency's inflation and its own rounding rules.
+`USConfigModel`). Every country, the U.S. included, projects its own table past
+its last published year with its own currency's inflation and its own rounding
+rules.
 
 ## Authoring scenarios
 

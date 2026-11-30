@@ -33,7 +33,7 @@ def _bridge_draw_amount(gap: float) -> float:
 
 
 def _closing_costs(model: LifeModel, price: float, percent: float | None) -> float:
-    rate = model.config.housing.closing_cost_percent if percent is None else percent
+    rate = model.base_config.housing.closing_cost_percent if percent is None else percent
     return price * (rate / 100)
 
 
@@ -349,7 +349,7 @@ class Home(LifeModelAgent):
         sale_date = when if when is not None else date(self.model.year, self.model.month, 1)
         if (sale_date.year, sale_date.month) != (self.model.year, self.model.month):
             raise ValueError("A home sale must execute in its scheduled month")
-        housing = self.model.config.housing
+        housing = self.model.base_config.housing
         if selling_cost_percent is None:
             selling_cost_percent = housing.selling_cost_percent
 

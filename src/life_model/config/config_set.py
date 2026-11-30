@@ -5,10 +5,11 @@
 
 """The config set: the neutral base plus one config per country.
 
-Every model has one base, :class:`~life_model.config.models.BaseFinancialConfigModel`: the economy, the
-bank and brokerage sections, debt, the neutral housing keys and payroll timing. The U.S. tree
-(:class:`~life_model.config.models.USConfigModel`, ``model.config``) carries it, so the base is always
-the U.S. tree's neutral sections, even in a model with no U.S. connection.
+Every model has one base, :class:`~life_model.config.models.BaseFinancialConfigModel` (``model.base_config``):
+the economy, the bank and brokerage sections, the insurance products, credit cards and unpaid bills, the neutral
+housing keys, stock compensation, payroll timing and medical inflation. It stands alone: the U.S. tree
+(:class:`~life_model.config.models.USConfigModel`, ``model.config``) is loaded only when something reads it, and
+once loaded it carries the base (the same objects), so a scenario patch is seen by both.
 
 Each other country's config is an instance of its pack's ``Country.config_model`` (a
 :class:`~life_model.config.models.CountryConfigModel`): the version a scenario's ``countries:`` block
@@ -18,9 +19,8 @@ the country is asked for. Nothing is loaded for a model that only reads the U.S.
 
 from typing import TYPE_CHECKING
 
-from ..countries import get_country
-from ..countries.us import US
-from .models import BaseFinancialConfigModel, CountryConfigModel
+from ..countries import Country, get_country, known_countries
+from .models import BaseFinancialConfigModel, CountryConfigModel, FinancialConfigModel
 
 if TYPE_CHECKING:
     from .financial_config import FinancialConfig
@@ -35,9 +35,10 @@ class MissingCountryConfigError(ValueError):
 class ConfigSet:
     """The base config plus one config per country, keyed by ISO 3166-1 code.
 
-    ``config_set.country("US")`` is the U.S. :class:`~life_model.config.financial_config.FinancialConfig`
-    itself; any other code returns its pack's config model instance. :meth:`year_config` caches the
-    per-year projection of a non-U.S. country (the U.S. one stays on ``LifeModel.config_for_year``).
+    ``config_set.country(cc)`` is the :class:`~life_model.config.financial_config.FinancialConfig` itself for the
+    country whose config model is its tree (:meth:`tree_country`, the U.S.); any other code returns its pack's config
+    model instance. :meth:`year_config` caches the per-year projection of the other countries (the tree's stays on
+    ``LifeModel.config_for_year``).
     """
 
     def __init__(self, us: "FinancialConfig"):
@@ -48,8 +49,26 @@ class ConfigSet:
 
     @property
     def base(self) -> BaseFinancialConfigModel:
-        """The neutral sections every country shares (the U.S. tree's validated model)."""
-        return self.us.model
+        """The neutral sections every country shares (``FinancialConfig.base``; reading them loads no tree)."""
+        return self.us.base
+
+    @staticmethod
+    def tree_country() -> Country | None:
+        """The registered country whose config model is the ``FinancialConfig`` tree's (the U.S.), or None when no
+        registered pack owns it."""
+        for country in known_countries():
+            if country.config_model is FinancialConfigModel:
+                return country
+        return None
+
+    @classmethod
+    def tree_code(cls) -> str:
+        """:meth:`tree_country`'s code; raises :class:`MissingCountryConfigError` when no registered pack owns the
+        tree."""
+        country = cls.tree_country()
+        if country is None:
+            raise MissingCountryConfigError("no registered country's config model is the FinancialConfig tree")
+        return country.code
 
     def country(self, code: str) -> "FinancialConfig | CountryConfigModel":
         """Country ``code``'s config: the U.S. ``FinancialConfig`` for ``"US"``, else the pack's model.
@@ -58,7 +77,7 @@ class ConfigSet:
         :class:`MissingCountryConfigError` for a country whose pack has no config model.
         """
         country = get_country(code)
-        if country.code == US.code:
+        if country.config_model is FinancialConfigModel:
             return self.us
         # A scenario's patched config wins; it is looked up on every call, so applying a scenario to
         # ``model.config`` later takes effect (the year cache is keyed on the model's identity).
@@ -75,7 +94,7 @@ class ConfigSet:
         """Non-U.S. country ``code``'s config for ``year``, projected with ``inflation_factor`` and cached."""
         model = self.country(code)
         if not isinstance(model, CountryConfigModel):
-            raise TypeError("the U.S. year config is LifeModel.config_for_year(year)")
+            raise TypeError(f"{code}'s year config is LifeModel.config_for_year(year)")
         key = (code, year, id(model))
         cached = self._year_configs.get(key)
         if cached is None:

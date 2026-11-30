@@ -253,18 +253,23 @@ class Pension(Benefit):
             return 1.0
         from ..insurance.annuity import AnnuityPayoutType, calculate_annuity_factor, residence_country
 
-        rate = self.model.config.insurance.pension.lump_sum_interest_rate
+        rate = self.model.base_config.insurance.pension.lump_sum_interest_rate
         gender = getattr(self.person, "gender", None)
         country = residence_country(self.person)
         single = calculate_annuity_factor(
-            self.person.age, rate, AnnuityPayoutType.LIFE_ONLY, gender=gender, config=self.model.config, country=country
+            self.person.age,
+            rate,
+            AnnuityPayoutType.LIFE_ONLY,
+            gender=gender,
+            config=self.model.base_config,
+            country=country,
         )
         joint = calculate_annuity_factor(
             self.person.age,
             rate,
             AnnuityPayoutType.JOINT_AND_SURVIVOR,
             gender=gender,
-            config=self.model.config,
+            config=self.model.base_config,
             joint_age=spouse.age,
             joint_gender=getattr(spouse, "gender", None),
             survivor_percent=self.survivor_percent,
@@ -309,14 +314,14 @@ class Pension(Benefit):
         if amount is None:
             rate = self.lump_sum_rate_pct
             if rate is None:
-                rate = self.model.config.insurance.pension.lump_sum_interest_rate
+                rate = self.model.base_config.insurance.pension.lump_sum_interest_rate
             monthly = self.benefit_amount * (self.commencement_factor or 1.0) / 12
             amount = monthly * calculate_annuity_factor(
                 self.person.age,
                 rate,
                 AnnuityPayoutType.LIFE_ONLY,
                 gender=getattr(self.person, "gender", None),
-                config=self.model.config,
+                config=self.model.base_config,
                 country=residence_country(self.person),
             )
         cause = f"{self.company} pension lump sum"

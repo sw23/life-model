@@ -84,7 +84,7 @@ class BankAccount(FinancialAccount):
         self.reserve = reserve
         self.joint_owner = joint_owner
         self.joint_primary = joint_primary
-        bank_config = self.model.config.accounts.bank
+        bank_config = self.model.base_config.accounts.bank
         # An explicit interest_rate overrides the economy; None defers to the
         # economy's cash yield, re-read each year.
         self._interest_rate_override = interest_rate

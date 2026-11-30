@@ -122,7 +122,7 @@ class Insurance(LifeModelAgent):
         super().__init__(cast(LifeModel, person.model))
         assign_situs(self, person, jurisdiction=jurisdiction, currency=currency)
         self.model: LifeModel = cast("LifeModel", self.model)
-        general_config = self.model.config.insurance.general
+        general_config = self.model.base_config.insurance.general
         if premium_increase_rate is None:
             premium_increase_rate = general_config.default_premium_increase_rate
         if max_claims_per_year is None:
