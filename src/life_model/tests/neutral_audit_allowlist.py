@@ -51,8 +51,6 @@ ALLOWLIST = (
     ("people/mortality.py", "<module>", "import", "life_model.countries.us.mortality", 1, "an alias module: the legacy import path"),
     ("people/payment_unit.py", "PaymentUnit", "config", "tax_year", 2, "reads the U.S. year table"),
     ("people/person.py", "<module>", "import", "life_model.insurance.social_security", 1, "uses U.S. Social Security"),
-    ("people/person.py", "<module>", "import", "life_model.services.payment_service", 1, "wires the U.S. single-person services"),
-    ("people/person.py", "<module>", "import", "life_model.services.tax_calculation_service", 1, "wires the U.S. single-person services"),
     ("people/person.py", "<module>", "import", "life_model.tax.payments", 1, "uses the U.S. return engine"),
     ("people/person.py", "<module>", "import", "life_model.tax.tax", 1, "uses the U.S. return engine"),
     ("people/person.py", "Person", "config", "config.tax", 1, "reads the U.S. tax section"),

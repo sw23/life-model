@@ -64,7 +64,8 @@ class TestTheUSTable(unittest.TestCase):
                     self.assertIsNotNone(owner)
                     self.assertEqual(owner[0], "US")
         functions = {function.__name__ for function in (*PERSON_PROPERTIES, *PERSON_METHODS)}
-        self.assertEqual(set(US_ALIASES.for_class("Person")), set(PROFILE_NAMES) | functions)
+        services = {"tax_service", "payment_service"}
+        self.assertEqual(set(US_ALIASES.for_class("Person")), set(PROFILE_NAMES) | functions | services)
         self.assertEqual(
             set(US_ALIASES.for_class("PaymentUnit")),
             {

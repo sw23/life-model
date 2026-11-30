@@ -89,6 +89,7 @@ from .person_rules import (
     withdraw_from_traditional_iras,
     withdraw_tax_free_from_roth_iras,
 )
+from .services import person_payment_service, person_tax_service, set_payment_service, set_tax_service
 
 if TYPE_CHECKING:
     from ...people.payment_unit import PaymentUnit
@@ -214,6 +215,8 @@ def _person() -> dict[str, Alias]:
     aliases = {name: Alias.profile(name) for name in PROFILE_NAMES}
     aliases.update({function.__name__: Alias.function(function) for function in PERSON_PROPERTIES})
     aliases.update({function.__name__: Alias.function(function, method=True) for function in PERSON_METHODS})
+    aliases["tax_service"] = Alias.function(person_tax_service, setter=set_tax_service)
+    aliases["payment_service"] = Alias.function(person_payment_service, setter=set_payment_service)
     return aliases
 
 

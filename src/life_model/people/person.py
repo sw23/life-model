@@ -13,8 +13,6 @@ from ..ledger import FlowKind, cash_label, debt_label
 from ..model import Event, EventKind, LifeModel, LifeModelAgent, snap_money
 from ..mortality_table import monthly_hazard
 from ..services.debt_service import DebtService
-from ..services.payment_service import PaymentService
-from ..services.tax_calculation_service import TaxCalculationService
 from ..situs import assign_situs
 from ..tax.income import IncomeLedger
 from ..tax.tax import TaxesDue
@@ -344,8 +342,6 @@ class Person(LifeModelAgent):
         self.stat_ss_income = 0.0
 
         # Initialize services for business logic
-        self.tax_service = TaxCalculationService(self)
-        self.payment_service = PaymentService(self)
         self.debt_service = DebtService(self)
 
         self.family.members.append(self)

@@ -119,7 +119,7 @@ test packs ZZ and ZY (`life_model/tests/stub_countries/`) are small ones, regist
     payment unit's filing unit for it (`Alias.filing_unit`), or a pack function of the object (`Alias.function`,
     installed as the method itself or a property). A name the class already has, or another country's alias, refuses the registration. The U.S.
     keeps its legacy names this way (`countries/us/aliases.py`: `person.filing_status`, `unit.agi()`,
-    `ledger.ordinary_taxable`, ...); its own code reads the profile, the filing unit and the functions directly, and
+    `ledger.ordinary_taxable`, the single-person services `person.tax_service` and `person.payment_service`, ...); its own code reads the profile, the filing unit and the functions directly, and
     code outside the pack uses the neutral API. A new pack should not add legacy spellings; the stub ZY declares one
     (`person.zy_withheld`) so the mechanism is exercised.
 13. **Tests and docs.** A hand-worked worksheet test in the style of the household goldens, strict checks with

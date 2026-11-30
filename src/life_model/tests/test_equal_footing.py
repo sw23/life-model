@@ -183,8 +183,8 @@ case.doCleanups()
 class TestWithoutTheUSPack(unittest.TestCase):
     @pytest.mark.xfail(
         strict=True,
-        reason="waits for neutral modules that import nothing from the U.S. pack (the person's single-person U.S. "
-        "services first)",
+        reason="waits for neutral modules that import nothing from the U.S. pack (the config set's import of the U.S. "
+        "config model first)",
     )
     def test_an_interpreter_without_the_us_pack_runs_the_household(self):
         done = subprocess.run(
