@@ -105,6 +105,14 @@ config with the year's table in effect: for the U.S. it is
 its last published year with its own currency's inflation and its own rounding
 rules.
 
+The tree is one pack's: only one registered country's config model may extend
+`BaseFinancialConfigModel`, since that model is the `FinancialConfig` tree
+behind `model.config`. Registering a second such pack is refused with a
+`ValueError` naming both. Every other pack's config model extends
+`CountryConfigModel`, reads the shared neutral sections from
+`model.base_config`, and may reuse or extend the neutral section models of
+`config/models.py` for its own sections.
+
 ## Authoring scenarios
 
 Scenarios are YAML files under
@@ -585,9 +593,13 @@ economy:
 - **`fixed`**: every month is `rate`.
 - **`path`**: `paths` sets the level of a listed year or month; an unlisted
   month falls back to its year's entry, then `rate`.
-- **`realized`**: the packaged history in `config/data/realized_fx.yaml` (a
-  month's rate, else the year's annual average, else `rate`). No history is
-  packaged, so this mode is an error.
+- **`realized`**: the packaged history (a month's rate, else the year's annual
+  average, else `rate`): the tables in `config/data/realized_fx.yaml` and each
+  registered country pack's `Country.realized_fx`, in the same format. A pair,
+  or its inverse, belongs in one place: a pair found both in the file and in a
+  pack, or both as itself and as its inverse, is an error naming the two
+  sources. The file and the packaged packs hold no history, so this mode is an
+  error for every pair.
 - **`stochastic`**: a monthly log random walk from `rate`. Each month's log
   change is the two currencies' inflation difference that month (relative
   purchasing power, so the real exchange rate has no drift), plus
@@ -631,7 +643,9 @@ exchange rate to it (`missing_fx_pair`). The helpers are in
 Run many trials that differ only in their random draws and aggregate the results
 with the `MonteCarlo` runner. The factory must be a picklable top-level callable
 so trials can run in worker processes (it falls back to sequential execution
-otherwise):
+otherwise). When the worker pool itself fails, for example because a worker
+lacks something registered only in the parent process, every trial runs again
+in the parent with a `RuntimeWarning` naming the error:
 
 ```python
 from life_model import MonteCarlo, LifeModel
@@ -652,7 +666,11 @@ result.fan_chart("Bank Balance")  # matplotlib fan chart
 For a household spec, the command line does this in one step:
 `life-model montecarlo SPEC --scenario stochastic --n 1000 --seed 42` (or
 `life_model.api.run_montecarlo(spec, n=1000, scenario="stochastic", seed=42)`);
-see [the command line reference](cli.md).
+see [the command line reference](cli.md). `run_montecarlo` writes the
+household's default country into the spec it hands the trials
+(`meta.default_country`, else the registry's default in the calling process),
+so a worker process, which imports the country packs afresh, builds the same
+household as `workers=1`.
 
 Per-trial seeds are derived deterministically from the master `seed`, so a study
 is reproducible; `result.seeds[i]` rebuilds trial `i`. Pass `keep_agent_frames=True`

@@ -14,7 +14,7 @@ its features by status, and its table replaces the text between the two marker c
 (``<!-- BEGIN: Canada feature status ... -->``). A pack without a ``features`` module has no part waiting for its
 law, and the matrix calls it complete. Each block sits between its own markers, so the docs cannot drift from the
 packs. Run it after changing a pack's slots, its tools or a feature; ``--check`` fails while any block is stale, and
-the pack's tests fail while its feature table is.
+so does ``tests/test_agent_docs.py`` (the pack's own tests also check its feature table).
 
 Usage (from the repo root)::
 

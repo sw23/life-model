@@ -65,13 +65,25 @@ new country needs no change outside its own directory, `src/life_model/countries
 spec and its goldens).
 
 - Start with "Adding a country" in [docs/countries.md](docs/countries.md#adding-a-country): the checklist, every
-  `Country` slot, spec fragment slot and tax-system hook with its default, and the stub packs ZZ and ZY
-  (`src/life_model/tests/stub_countries/`) as a worked example of each. The [support matrix](docs/countries.md#support-matrix)
-  shows what each country supports today.
+  `Country` slot, spec fragment slot and tax-system hook with its default, which systems are asked and in what
+  currency, and the stub packs ZZ and ZY (`src/life_model/tests/stub_countries/`) as a worked example of each. The
+  [support matrix](docs/countries.md#support-matrix) shows what each country supports today.
+- Three rules catch most first attempts. Your tax system's `connections` connects a person only through a tie to
+  your country (a residence, a citizenship, something situated there). Every amount a hook takes or returns is in
+  your system's currency, except a part of an agent's own amount (a pension's tax-free part, in the pension's
+  currency). And your config model extends `CountryConfigModel`, reading the shared sections from
+  `model.base_config`: only the U.S. tree extends `BaseFinancialConfigModel`, and a second such pack is refused.
 - The guards tell you when a pack is complete and self-contained: the neutral audit
   (`src/life_model/tests/test_neutral_audit.py`) fails if code outside the pack names it, and the acceptance tests
   (`src/life_model/tests/test_equal_footing.py`) check that a country runs with nothing from the U.S. and that every
-  slot and hook a pack uses is one any pack can fill.
+  slot and hook a pack uses is one any pack can fill. The audit reads the source: it flags a pack import (a folded
+  `import_module` or `__import__` too), a country or currency code (a folded `"U" + "S"` too), a read of a country's
+  config (through `getattr` with a constant name or a plain alias of the model too) and, in its Tier B scan, a use of
+  a pack's legacy spelling (`person.filing_status`); a name a neutral class defines itself is listed in
+  `TIER_B_SHARED`, and the remaining allowed uses in `TIER_B_ALLOWLIST`, which only shrinks. It cannot see a name
+  computed at run time, the model reached through a container, a parameter or another scope, a renamed `getattr`,
+  or `exec`/`eval`, so reviewers check for those. Money in neutral text goes through `currency.format_money` (or
+  `currency.format_amount`) in the amount's own currency, never a bare `$`.
 - Open an issue first describing the country and its scope (the regions, the programs, what is left out), so we can
   agree on the features and their order. If the pack seems to need a change to the engine, that is an engine gap:
   describe it in the issue and we add the slot or hook, keeping the U.S. results identical.
@@ -148,6 +160,10 @@ The neutral mechanisms a feature plugs into, so filling one in changes only `cou
   `amount` is the U.S. return's taxable share. Read `IncomeEntry.received` (the Canadian return's `CAIncome` already
   does). A Canadian payer's withholding goes through `CATaxSystem.withholds_at_payment` and `payment_withholding`
   (any model) and is recorded in CAD by `record_withholding`.
+- **Employer pension income** (`federal_tax`). A pension whose owner has an employee basis is booked at its gross
+  with each taxing system's tax-free part on the entry (`attributes["excluded"]`, by country): `received` is the
+  gross, and `IncomeEntry.taxable_for("CA")` is the gross less Canada's own part, which `CATaxSystem.pension_exclusion`
+  gives (none by default, so the Canadian return, reading `received`, taxes the gross).
 - **The adjusted cost base** (`non_registered_acb`). Canada keeps its own basis (`keeps_basis`): every purchase,
   sale, gift and step-up of a resident's taxable account reaches `CATaxSystem.record_basis` as a `BasisChange` in
   values, routed to `profile("CA").acb_pools` (`ACBPools`, a `PoolBasis` per security across the person's accounts

@@ -86,14 +86,22 @@ warning. You need to change nothing, but new code, and code for another country,
 | `model.tax_returns[(system, year, unit_id)]` (any system's return) | `model.tax_returns[(year, unit_id)]` (the U.S. returns) |
 | `person.region_at(cc, year, month)`, `person.regions_in_year(cc, year)` | `person.state_at(year, month)`, `person.states_in_year(year)` |
 | `LongTermCare.program_paid_this_year`, `program_eligible()` | `medicaid_paid_this_year`, `medicaid_eligible()` |
-| `Mortgage.grandfathered_caps` (by country code) | `mortgage.grandfathered_cap` (the U.S. one) |
+| `Mortgage.grandfathered_cap_for(cc)` and `Mortgage.set_grandfathered_cap(cc, value)` (one country's grandfathered balance, figured when asked), `Mortgage.grandfathered_caps` (those of the systems taxing the borrower, by country code) | `mortgage.grandfathered_cap`, read and set (the U.S. one: `grandfathered_cap_for("US")`) |
+| `Pension.monthly_exclusions`, `Pension.remaining_bases` (each taxing system's tax-free part of a payment and basis left, by country code) | `pension.monthly_exclusion`, `pension.remaining_basis` (the first taxing system's, in registry order: the U.S. for a U.S. taxpayer) |
+| `IncomeEntry.taxable_for(cc)` (what one system taxes of an entry) | `entry.amount` (what the U.S. return taxes) |
 | `people[].us.social_security` (and the other U.S. person fields under `people[].us`) | `people[].social_security` at the top level |
 | `life_model.supported_tools(model or spec)` | (new) |
 
 ### What else you may notice
 
-- **Negative amounts** print with the sign before the symbol everywhere (`-$5`): styled tables and some event
-  messages used to print `$-5`.
+- **Negative amounts** print with the sign before the symbol (`-$5`) in styled tables and in the event messages
+  that used to print `$-5`. The home sale event and the mortgage and loan-terms messages keep their earlier layout
+  (`$-5`), in the amount's own currency.
+- **Pension payments with an employee basis** are booked at their gross: the income entry's `gross` is the payment
+  and `attributes["excluded"]` holds each taxing system's tax-free part, by country code. Its `amount` is the
+  U.S. taxable part, as before.
+  `Pension.monthly_exclusion` and `remaining_basis` are now read-only views of the first taxing system's figures:
+  code that assigned them sets that system's entry of `monthly_exclusions` or `remaining_bases` instead.
 - **The spec reference** labels money fields of the neutral models `money` (the reporting currency) instead of
   `USD`; the U.S. fields keep `USD`.
 - **Cost levels are country data.** The child cost bands, long-term-care costs and end-of-life costs are the

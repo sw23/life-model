@@ -84,10 +84,16 @@ keeping U.S. outputs byte-identical, and the pack then fills it.
    (`LifeModel(default_country=)`, from the spec's `meta.default_country`; `model.default_country`), and the neutral
    defaults read it. `countries.DEFAULT_COUNTRY` reads `default_country()`. A residence given without a country is
    in the model's default country (`Person(country=None)`; in a spec, `meta.default_country`, else the registry's),
-   except that a region field in its legacy placement names its own country: `state: CA` (and `Person(state="CA")`,
-   and a bare `[YYYY-MM, state]` residency pair) is California whatever the default; any other region field goes
-   with its `country` or with a default country that uses it (`spec/residence.py`, shared by the builder, the
-   validator, the extractor and `tools`). `check_region=` (`(model, region) -> None`) is the pack's check of a region
+   except that a region field a spec fragment keeps in its legacy placement names that fragment's country
+   (`spec/residence.py`, shared by the builder, the validator, the extractor and `tools`). The legacy U.S. spellings
+   (`people[].state`, a bare `[YYYY-MM, state]` residency pair, `meta.default_state`, `Person(state=)`, `state_at`,
+   `states_in_year`) name the country whose fragment keeps the field (`spec.residence.legacy_owner(path)`), not the
+   country whose region field is `state`, so another pack may use `state` as its region field too. `state: CA` is
+   California under any default whose region field is not `state`. Under a default country whose region field is
+   also `state`, a residence that gives `state:` without `country:` could be in either country: the validator error
+   `ambiguous_region` names both and asks for the `country`, and `Person(state=)` without `country=` raises a
+   `ValueError`. Any other region field goes with its `country` or with a default country that uses it.
+   `check_region=` (`(model, region) -> None`) is the pack's check of a region
    a person lives in (a U.S. state needs a state tax pack); without one a region must be a code of the table, not an
    alias. Each region field is a `Person` property (`person.state`, `person.province`): the region while the person
    lives in a country that uses the field, else None; setting it moves within that country. A field that names
@@ -104,7 +110,11 @@ keeping U.S. outputs byte-identical, and the pack then fills it.
    curve is the health system's (`HealthSystem.out_of_pocket_bands`), not a cost level. Neutral code reads the
    config through `model.country_config(cc)` and `model.year_config_for(cc, year)`, never `model.config` (the U.S.
    spelling of `model.financial_config`, whose U.S. tree is loaded only when read), and the neutral sections through
-   `model.base_config`. A scenario patches it under `countries: {CC: ...}`.
+   `model.base_config`. A scenario patches it under `countries: {CC: ...}`. **One tree model:** only one registered
+   pack's config model may extend `BaseFinancialConfigModel` (the U.S. `USConfigModel`, the `FinancialConfig` tree
+   behind `model.config`); registering a second such pack is refused with a `ValueError` naming both
+   (`config/config_set.py`). A new pack's model extends `CountryConfigModel`, reads the shared neutral sections from
+   `model.base_config`, and may reuse or extend the neutral section models of `config/models.py` for its own sections.
 3. **Spec fragment** (`spec_fragment=`, a zero-argument callable returning a `SpecFragment`): the residence entry
    model (`{from, country: CC, <region field>}`), a person block, account kinds, events and elections. The schema
    picks the fragments up at import; `scripts/generate_household_spec_docs.py` documents them. The builder delivers
@@ -120,7 +130,10 @@ keeping U.S. outputs byte-identical, and the pack then fills it.
    person the country owns are built by `person_builders`, by build stage (`spec.fragments.BUILD_STAGES`: `person`,
    `job` and `insurance` return extra keyword arguments of the `Person`, `Job` or `Insurance` being made; `work`,
    `plans`, `healthcare`, `public_pensions`, `policies` and `marriage` build or attach the rest), each given a
-   `PersonBuild` for every person at that point of the builder's fixed order. The U.S. pack builds its account kinds,
+   `PersonBuild` for every person at that point of the builder's fixed order. A stage's `PersonBuild.item` is its
+   spec item: the job (`job`), the policy (`insurance`) or the spec's marriage (`marriage`: its
+   `relationships.marriages` entry or its `marry` event, from which the U.S. builder reads `filing_status`); None at
+   the other stages. The U.S. pack builds its account kinds,
    payroll, self-employment, SEP IRA, marketplace coverage, Medicare, Social Security, standing Roth conversion and
    filing status this way (`countries/us/spec_builders.py`); Canada can use the same stages (it uses none yet).
    The inverse are the fragment's `extractors`, by extraction stage (`spec.fragments.EXTRACT_STAGES`: `meta`,
@@ -133,19 +146,23 @@ keeping U.S. outputs byte-identical, and the pack then fills it.
    agent where its findings belong (the U.S. checks are `countries/us/checks.py`). The account kinds and events every
    country shares (a bank, a brokerage, `marry`, `move`, ...) are the core fragment's (`spec/core_fragment.py`),
    registered first; a fragment's own models follow them in the assembled unions, or go where its `after` says
-   (`{kind or action: the kind or action it follows}`). A pack whose fields sit at the top level of the person
-   (`legacy_fields`, the U.S. pack's `social_security` and others) can let its person block take them too
-   (`block_aliases`): `people[].us.social_security` and `people[].social_security` are one field, given one way
-   (giving both is the schema error `duplicate_country_field`), and a dump writes each the way the spec did. New
-   packs keep their fields in their block.
+   (`{kind or action: the kind or action it follows}`). A pack whose fields sit outside its block (`legacy_fields`:
+   at the top level of the person, such as the U.S. pack's `people[].social_security`, or on a neutral model, such
+   as `people[].healthcare.medicare`) can let its person block take them too (`block_aliases`): a block alias is a
+   legacy field, or a neutral person field that holds some of them (the U.S. block's `healthcare`).
+   `people[].us.social_security` and `people[].social_security` are one field, given one way (giving both is the
+   schema error `duplicate_country_field`), and a dump writes each the way the spec did. Two fragments may not keep
+   the same legacy field: registering the second is refused (`FragmentRegistrationError`, naming the country that
+   keeps it), so each legacy path has one owner. New packs keep their fields in their block.
 4. **Tax system** (`tax_system=`): a `TaxSystem` ([The protocol](#the-protocol)), usually inheriting
    `TaxSystemDefaults`. Start with `connections`, `filing_units`, `compute` and `settle`; add `payroll` /
    `withholding` / `covered_earnings` for its jobs, `instalments` and `balance_labels` for paying as it goes,
    `treatment` for account kinds, `on_death` / `basis_at_death` / `estate_tax` / `inherit_deferred` for deaths,
    `on_emigrate` / `on_immigrate` for moves, and the rules neutral agents ask of it (`pension_exclusion`,
    `housing_items`, `dependent_income_limit`, `gift_exclusion` / `record_taxable_gift`,
-   `mortgage_grandfather_month`) where the country has them. Its `calendar` is a `TaxCalendar`.
-   **Tax system hooks and who is asked** (below) lists every hook with its default.
+   `mortgage_grandfather_month`, `annuity_withdrawal`, `adjusted_income`) where the country has them. Its `calendar`
+   is a `TaxCalendar`. `connections` follows the contract in **Which systems are asked, and in what currency**
+   (below), and **Tax system hooks and who is asked** lists every hook with its default.
 5. **Account kinds** (`account_kinds=`): `AccountKind(code, country, rules)` with `AccountRules` (room,
    eligibility, required withdrawals, conversions, successor, currencies). Spec accounts are the generic
    `{kind: <code>, country: <cc>}` entry, built as `RegisteredAccount`; no new agent classes are needed. A kind
@@ -164,10 +181,13 @@ keeping U.S. outputs byte-identical, and the pack then fills it.
    status). The rest of a run's state goes in `model.country_state(cc)` (**Per-run state**, below).
 9. **Frame columns** (`frame_columns=`): the country's own model-frame columns, as `FrameColumn`s: an agent stat
    placed after a column it names and reported by the agent classes it names, or a `capture` function (see
-   [Outputs](#outputs)).
+   [Outputs](#outputs)). A callable slot is called once per registration and its columns kept until the country
+   registers another value, so it must return the same columns whenever it is called.
 10. **Economy.** The currency's series (the config's `economy.currencies.<CODE>`) and an exchange rate to the
     reporting currency (`economy.fx.pairs`; two other currencies convert through it). A spec can override both
-    (`economy.currencies`, `economy.fx`).
+    (`economy.currencies`, `economy.fx`). A pack's realized exchange-rate history is its `realized_fx` slot, in the
+    format of `config/data/realized_fx.yaml` (read by a pair in `realized` mode beside that file), not an edit to
+    the neutral file; a pair, or its inverse, belongs in one source only.
 11. **Invariants, tools, the reconciler and legacy outputs.** `invariants` adds the pack's own year-end checks,
     `supported_tools` the tools built on its law, and `reconciler` its reconciliation of a simulated year with the
     forms a household filed there (**Invariants**, **Tools** and **Reconcile** under [Outputs](#outputs)).
@@ -186,7 +206,12 @@ keeping U.S. outputs byte-identical, and the pack then fills it.
 13. **Tests and docs.** A hand-worked worksheet test in the style of the household goldens, strict checks with
     conservation per currency, and a section here. Run the guards and the acceptance tests
     (**The guards and the acceptance tests**, below): no module outside the packs may import the pack, name its country
-    or currency code, or read its config paths. Regenerate the docs (`make -C docs generated`).
+    or currency code, read its config paths or use its legacy spellings. Money in neutral text (event messages,
+    validator findings, errors) is written in the amount's own currency, never with a bare `$`:
+    `currency.format_money(x, currency)` (`model.format_money(x)` for an amount in the reporting currency), or
+    `currency.format_amount(x, currency, spec)` where text keeps the layout of an f-string such as `f"${x:,.0f}"`
+    (`$-5`, where `format_money` writes `-$5`). Regenerate the docs
+    (`make -C docs generated`).
 
 ### `Country` slots
 
@@ -197,17 +222,18 @@ type-checked when the `Country` is made.
 |---|---|---|
 | `code`, `name`, `currency` | The ISO 3166-1 code, the display name and the `Currency` (registered with the country). | Required. |
 | `region_field`, `regions`, `region_aliases` | The spec key of the country's regions, their codes, and other spellings of them (given together). | No regions. |
-| `config_model` | A `CountryConfigModel` subclass: year-keyed constants, projection, `cost_levels()`. | None: `model.country_config(cc)` raises `MissingCountryConfigError`, and the country has no cost levels. |
+| `config_model` | A `CountryConfigModel` subclass: year-keyed constants, projection, `cost_levels()`. Only one registered pack's may extend `BaseFinancialConfigModel` (the `FinancialConfig` tree); a second is refused. | None: `model.country_config(cc)` raises `MissingCountryConfigError`, and the country has no cost levels. |
 | `tax_system` | The `TaxSystem` ([The protocol](#the-protocol)); its `country` and `currency` must be the pack's. | None: the country taxes nobody. |
 | `account_kinds` | A tuple of `AccountKind`s, or a zero-argument callable returning one. | No kinds. |
 | `public_pensions` | `PublicPension` programs, each the country's, with names unique across countries. | No programs. |
 | `health_system` | The residence country's public coverage and care hooks (`HealthSystem`). | None: `NoHealthSystem`, and the validator's `no_public_health_model`. |
 | `property_rules` | The property country's rules (`PropertyRules`). | None: no mortgage insurance, transfer tax or probate; the validator's `no_property_rules`. |
 | `mortality_table` | The residence country's life table (`MortalityTable`). | None: `q = 0`, and `no_mortality_table` for stochastic mortality. |
-| `realized_economy` | The currency's realized-economy series. | None. |
+| `realized_economy` | The currency's realized-economy series. No engine code reads it: the backtest reads `config/data/realized_economy.yaml`, by currency. | None. |
+| `realized_fx` | The pack's realized exchange-rate history: a mapping, or a zero-argument callable returning one, of `"BASE/QUOTE"` tables in the format of `config/data/realized_fx.yaml` (`monthly` and `annual_average`, units of the quote per unit of the base), read by an FX pair in `realized` mode (`fx.realized_fx`) beside that file's tables. A pair found in two places (the file and a pack, or a pair and its inverse) is a `ValueError` naming both when the pair is read; when two packs give the same `"BASE/QUOTE"` key, the first registered pack's table is read. | None: no history. |
 | `spec_fragment` | A zero-argument callable returning the pack's `SpecFragment` (the next table). | None: the spec has no residence entry, block, kinds or events for the country. |
 | `profile_factory` | `(person, code) -> CountryProfile`: a person's record for the country. | A plain `CountryProfile`. |
-| `frame_columns` | The country's model-frame columns (`FrameColumn`s, or a callable returning them). | None. |
+| `frame_columns` | The country's model-frame columns (`FrameColumn`s and titles of core columns it owns, or a zero-argument callable returning them, called once per registration). | None. |
 | `order` | Where the pack sorts among the discovered packs. | 100 (the U.S. is 0, Canada 10). |
 | `simulated` | Whether a person may live in the country (`require_supported`). | False. |
 | `check_region` | `(model, region) -> None`: the pack's check of a region a person lives in. | None: a region must be a code of the table, not an alias. |
@@ -241,49 +267,87 @@ is empty by default.
 | `events`, `event_builders` | Event models with an `action` literal, and `{action: (FragmentEventContext) -> LifeEvents}`; an event without a builder is refused when the household is built. |
 | `elections` | Election models with an `election` literal. |
 | `after` | `{kind or action: the kind or action it follows}`: where the fragment's models go in the assembled unions. Unnamed ones follow everything assembled before them. |
-| `legacy_fields` | Spec paths of the country's fields outside its block (`people[].state`), shown in its docs section. |
-| `block_aliases` | Legacy-placement person fields its block also takes (one of `legacy_fields`, same name and type); both ways at once is `duplicate_country_field`. |
-| `person_builders` | `{stage: (PersonBuild) -> keyword arguments or None}`, by `BUILD_STAGES`: `person`, `job`, `work`, `insurance`, `plans`, `healthcare`, `public_pensions`, `policies`, `marriage`. |
+| `legacy_fields` | Spec paths of the country's fields outside its block, at the top level or on a neutral model (`people[].state`, `people[].healthcare.medicare`), shown in its docs section. A path another registered fragment keeps refuses the registration, so `spec.residence.legacy_owner(path)` names one country. |
+| `block_aliases` | Person fields its block also takes under the same name and type: one of `legacy_fields`, or a neutral person field that holds some of them (`healthcare`); both ways at once is `duplicate_country_field`. |
+| `person_builders` | `{stage: (PersonBuild) -> keyword arguments or None}`, by `BUILD_STAGES`: `person`, `job`, `work`, `insurance`, `plans`, `healthcare`, `public_pensions`, `policies`, `marriage` (whose `item` is the spec's marriage entry or `marry` event). |
 | `extractors` | `{stage: (PersonExtract) -> fields, entries or None}`, by `EXTRACT_STAGES`: `meta`, `policy_accounts`, `job`, `accounts`, `insurance`, `healthcare`, `person`, `marriage`. |
 | `checks` | Validator checks `(spec, config) -> findings`, run after the neutral ones. |
 | `check_points` | `{point: fn}`, by `CHECK_POINTS`: `run:countries`, `person:retirement_age`, `person:policies`, `person:pensions`, `event`, `run:growth`, `run:children`, and for a built model `model_person:start`, `model_person:retirement_age`, `model_job:salary`. |
 
+### Which systems are asked, and in what currency
+
+Every row of the hook table below follows these rules.
+
+**Connections.** `TaxSystem.connections(person, year)` gives the months a system taxes a person, each `RESIDENT`
+(they live in its country), `CITIZEN_ABROAD` (a citizen it taxes while they live abroad) or `NONRESIDENT` (taxed only
+on what is sourced or situated in its country). A system connects a person only through a tie to its country: a
+residence, a citizenship, or something of theirs situated there (income sourced there). A person's ties are the
+countries of `person.profiles`: every residence on their timeline, every citizenship and every agent given an
+explicit jurisdiction connects its country (an agent without one sits in its owner's residence), and so do the
+person's country block in the spec and a record the country's own code keeps for them (a public pension record).
+Every country a person is tied to is one the model involves (`model.countries`).
+
+**Who is asked.**
+
+- Neutral code asks only the **involved systems**: `tax_coordinator.involved_tax_systems(model)`, the tax systems
+  of the countries the model involves, in registry order. A registered country the model never involves is never
+  asked about anyone in it, so a system may report `NONRESIDENT` for everyone it does not tax as a resident or
+  citizen (the U.S. does) without being asked about another country's household. The coordinator's connections,
+  `taxing_systems`, `basis_keepers` and `death_tax_systems` all start from it.
+- **Every system taxing a person** in a year is `account.classes.taxing_systems(person, year)`: the involved
+  systems whose `connections` to the person are not empty. A question neutral code asks on every system's behalf goes
+  to these (a gift's exclusion, a pension's basis exclusion, an annuity's additional tax, a dependent's income test
+  with no country named, the grandfathered caps a mortgage lists), and each system answers for the kind of
+  connection it has: the U.S. answers `gift_exclusion` with None for a donor it taxes only as a non-resident.
+- A question a system's own return asks names that system's country and is that system's alone:
+  `Dependent.qualifies(year, "US")`, `Mortgage.grandfathered_cap_for("US")`, `Mortgage.acquisition_split("US")`.
+- **The residence country** is the country the person lives in that month, and **the situs** the country an item
+  is in: a job's country (the work system), an account kind's country, a pension's, a payer's, a loan's or a home's.
+- Two checks of a payment unit, `on_payment_unit` and `pays_separately`, go to every registered system; each answers
+  only for the people it taxes.
+
+**In what currency.** An amount a hook takes or returns is in the answering system's currency
+(`TaxSystem.currency`), except a part of an agent's own amount, which stays in the agent's currency:
+`pension_exclusion` is a part of each payment, in the pension's currency; `annuity_withdrawal`'s `taxable` is in
+the annuity's (a system that records in its own currency converts it at the month of the withdrawal); and
+`Mortgage.acquisition_split` gives balances in the mortgage's. The caller converts with `model.fx` before it compares
+or records: a trust's gifts into each asking system's currency, each at the month it was made; a dependent's gross
+income at the year's average rate; a student loan's adjusted income into the loan's currency at this month's rate.
+An amount already in the right currency is never converted, so a one-currency model computes exactly what it
+would without the rule.
+
 ### Tax system hooks and who is asked
 
 A tax system implements `TaxSystem` (`life_model/tax_system.py`) and usually inherits `TaxSystemDefaults`, which
-fills every optional hook. Each hook is asked of a particular system:
-
-- **every system taxing a person** is each system with a connection to them that year
-  (`account.classes.taxing_systems`);
-- **the residence country** is the country the person lives in that month;
-- **the situs** is the country an item is in: a job's country (the work system), an account kind's country, a
-  pension's, a payer's or a home's.
+fills every optional hook. Each hook is asked of a particular system, by the rules above.
 
 | Hook | Asked of | Default (`TaxSystemDefaults`) |
 |---|---|---|
 | `country`, `currency`, `calendar` | (attributes) | Required. |
-| `connections` | Every registered system, for every member of a payment unit. | Required. |
+| `connections` | Every involved system (`involved_tax_systems`), for every member of a payment unit, and for any person a hook asks about (`taxing_systems`, `death_tax_systems`, `keepers_taxing`). | Required. |
 | `filing_units`, `compute`, `settle` | Each system connected to a payment unit's members (its coordinator). | Required (`settle` raises `NotImplementedError`). |
 | `preview`, `prepare_year_end`, `realize_gains`, `expected_unpaid`, `region_packs`, `household_pass`, `pays_during_year`, `benefits`, `household_benefits` | The same, from the coordinator. | `compute(...).total`; nothing; nothing; 0; none; None; False; none; each unit's `benefits`. |
 | `pays_instalments`, `instalments`, `balance_labels`, `benefit_recipient` | The payment unit, of the systems it pays. | False; required; `TaxDue:<id>:<cc>` and `TaxRefund:<id>:<cc>`; the recipient while alive. |
 | `treatment` | Every system taxing the owner (the most-taxed treatment wins); the kind's own country when none has a view. | Required. |
-| `gift_exclusion`, `record_taxable_gift` | Every system taxing the grantor that year (`Trust.fund`). | None (no gift tax); nothing recorded. |
 | `withholding` | The owner's residence system, for each paycheck. | Required. |
 | `payroll`, `covered_earnings` | The job's country (the work system). | Required; the programs of the payment's payroll items, else `covered_programs(job)` (none). |
 | `withholds_from` | Both of the above, before a paycheck. | True. |
 | `record_withholding` | The system whose items were posted. | Nothing recorded. |
 | `withdrawal_withholding`, `inherit_deferred` | The account kind's country. | None withheld; nothing (the accounts pass as they are). |
 | `withholds_at_payment`, `payment_withholding` | The payer's country (a pension or a public pension claim). | False; none. |
-| `pension_exclusion` | The systems that tax the pension's payments, when payments start. | 0: every payment taxable. |
-| `housing_items` | The owner's residence system, for a sale's exclusion. | `HousingItems()`: nothing allowed. |
-| `dependent_income_limit` | The supporter's residence system (`Dependent.qualifies`), or the country named. | None: no income test. |
-| `mortgage_grandfather_month` | The systems whose cap a mortgage keeps (`Mortgage.grandfathered_caps`, by country code). | None. |
+| `pension_exclusion` | Each system taxing the owner of an employer pension with an employee basis, once, at the first payment it taxes (at commencement for the systems taxing the owner then). The tax-free part of each payment, in the pension's currency; each system recovers the basis on its own (`Pension.monthly_exclusions`, `Pension.remaining_bases`, by country code), and each payment's income entry carries every system's part (`IncomeEntry.taxable_for`; see "Income" under [The protocol](#the-protocol)). | 0: every payment taxable. |
+| `housing_items` | Asked for a home sale's exclusion of its gain (`HousingItems.sale_exclusion`). In the system's currency. | `HousingItems()`: nothing allowed. |
+| `dependent_income_limit` | Every system taxing the supporter that year (`Dependent.qualifies(year)`: the dependent qualifies when each finds the income under its limit), or only the country named (`Dependent.qualifies(year, cc)`, a system's own return). In the system's currency; the income is converted at the year's average rate. | None: no income test. |
+| `gift_exclusion`, `record_taxable_gift` | Every system taxing the grantor that year, at each gift to an irrevocable trust (`Trust.fund`); `record_taxable_gift` only of a system whose exclusion is not None, with the part of the year's gifts newly above it. In the system's currency; the gifts are converted, each at its month. | None (no gift tax); nothing recorded. |
+| `mortgage_grandfather_month` | Only the system whose grandfathered balance is read, when it is read (`Mortgage.grandfathered_cap_for(cc)`; a system's return reads it through `Mortgage.acquisition_split(cc)`). `Mortgage.grandfathered_caps` lists the caps of the systems taxing the borrower that year. The answer depends on the loan, not on where the borrower lives; `Mortgage.set_grandfathered_cap(cc, value)` overrides it. | None: no grandfathered balance. |
+| `annuity_withdrawal` | Every system taxing the owner that year, at a deferred annuity's withdrawal before it is annuitized; `taxable` is in the annuity's currency. | Nothing recorded. |
+| `adjusted_income` | The student loan's country's system, for the Repayment Assistance Plan's payment. In the system's currency, converted into the loan's at this month's rate; a loan whose country reports None raises a `ValueError` naming it. | None: no such measure. |
 | `on_emigrate`, `on_immigrate` | The old and the new residence country, at a move. | Nothing. |
 | `on_death`, `basis_at_death` | Every system taxing the decedent as a resident or citizen in the death month (`death.death_tax_systems`). | Nothing; None (basis carried over). |
 | `estate_tax` | The same, then each system with `taxes_nonresident_estates` whose country holds part of the estate. | None. |
 | `capital_gain` | A system's own deemed disposition. | Required. |
-| `record_basis` | Each system with `keeps_basis` connected to the account's owner. | Nothing recorded. |
-| `on_payment_unit`, `pays_separately` | Every registered system. | Nothing; False. |
+| `record_basis` | Each involved system with `keeps_basis` (`basis_keepers`) connected that year to the account's owner or joint owner (`keepers_taxing`). | Nothing recorded. |
+| `on_payment_unit`, `pays_separately` | Every registered system: when a payment unit is built, and when a family decides whether a married member shares its waterfall (`Family.shares_waterfall`). Each answers only for people it taxes. | Nothing; False. |
 | `payroll_checks` | Each involved country's system (the `payroll_maximums` invariant). | None. |
 | `explain_section` | Each return's system, in `explain()`. | The neutral paragraph (`neutral_explain_section`). |
 | `load_return` | The system whose pack sets `legacy_return_keys`, when a saved result is loaded. | Raises `NotImplementedError`. |
@@ -305,6 +369,13 @@ Monte Carlo trials, `compare` and a second run in one process all use them. They
 state goes in their profile (`person.profile(cc)`, or `person.country_record(cc)` before the country connects), and
 the rest (a tax system's own basis record, its deemed dispositions, a household pass's cache) in
 `model.country_state(cc)`, a dict the model keeps for the pack.
+
+Monte Carlo's worker processes import the packs afresh, so a worker knows only the packs discovered there and the
+registry's own default country. `run_montecarlo` writes the household's default country (`meta.default_country`,
+else the registry's in the parent, as `set_default_country` left it) into the spec it hands the trials, so a worker
+builds the household `workers=1` would. When the process pool fails (an object in the model that cannot be pickled,
+or a worker that lacks something registered only in the parent, such as a pack a test registered), the trials run
+again in the parent process, with a `RuntimeWarning` naming the error.
 
 ### The stub packs as a worked example
 
@@ -329,11 +400,34 @@ through households with hand-worked worksheets.
 
 ### The guards and the acceptance tests
 
-- **The neutral audit** (`tests/test_neutral_audit.py`) scans every module under `life_model` except the packs and
-  the tests for what would name a country: among others an import of a pack (or of U.S. code at a legacy path), a
-  code literal equal to a registered country or currency code, and a read of a country's config. What it finds must match
-  `tests/neutral_audit_allowlist.py`, which only shrinks: a new violation fails, and so does a stale line. It holds
-  only the [final exception list](#what-neutral-code-may-name).
+- **The neutral audit** (`tests/test_neutral_audit.py`) scans the source of every module under `life_model` except
+  the packs and the tests for three kinds of violation, keyed by module, scope (the module-level function or class),
+  kind and target:
+  - `import`: an import of a pack, or of U.S. code at a legacy path outside the pack (an alias module's target
+    included); a dynamic import whose name folds to a constant (`importlib.import_module(...)`,
+    `import_module(...)`, `__import__(...)`); and a `getattr`, `hasattr`, `setattr` or `delattr` whose constant name
+    is a pack's subpackage (`getattr(countries, "u" + "s")`);
+  - `literal`: a string equal to a registered country or currency code, or a string expression that folds to one
+    (`"U" + "S"`), counted once (a docstring is prose and allowed);
+  - `config`: a read of a country's config: `model.config`, `year_config`, `config_for_year`,
+    `tax_params_for_year`, the `tax_years` table or `tax_year(...)` of a config or a model, a country-only section
+    (`tax`, `social_security`, `retirement`, `healthcare`) of anything named like a config but `base_config`, or
+    anything but the container's own attributes off `model.financial_config`; the same reads spelled with a
+    `getattr`-family call and a constant name, or made off a plain name assigned the model (`m = self.model;
+    m.config`) or its `financial_config` in the same scope.
+
+  What it finds must match `tests/neutral_audit_allowlist.py`'s `ALLOWLIST`, which only shrinks: a new violation
+  fails, and so does a stale line. It holds only the [final exception list](#what-neutral-code-may-name).
+  **Tier B**: a second scan flags neutral code that uses a registered pack's legacy spelling on a neutral class, an
+  attribute read or write (or a `getattr`-family call with a constant name) whose name is in a pack's `AliasTable`
+  (`person.filing_status`, `unit.agi()`). The legacy config accessors are left to the `config` rule. A name a
+  neutral class also defines for itself goes in `TIER_B_SHARED` with its reason (a test checks that a neutral class
+  defines it); any other use is matched against `TIER_B_ALLOWLIST`, which only shrinks like `ALLOWLIST`. **What the
+  scans cannot see:** they read the source, so they miss a name computed at run time (a variable, a format with a
+  non-constant field, a lookup in a table), the model reached through a container, an attribute, a parameter or
+  another scope, a `getattr` or `import_module` under another name, and `exec` or `eval`. They guard against the
+  usual spellings; they are not a proof, so a review still checks that neutral code reaches a country only through
+  the registry, a residence, an account's kind or a tax system.
 - **The acceptance tests** (`tests/test_equal_footing.py`): a household in a stub default country runs with nothing
   from the U.S. (no U.S. config, profile, column, currency or wording); an interpreter without the U.S. pack imports
   and runs it; the generated docs label neutral fields, constructors and columns neutrally; every slot and hook the
@@ -390,8 +484,8 @@ Paying and filing are separate.
   surviving spouse, and its `FilingUnit.state` is a `USFilingUnit` (`countries/us/filing_unit.py`), which owns the
   U.S. return. For a U.S. household, the payment unit and its one U.S. filing unit hold the same people.
 
-Each payment unit has a **tax coordinator** (`TaxCoordinator`), which asks every registered country's tax
-system who it taxes and runs them.
+Each payment unit has a **tax coordinator** (`TaxCoordinator`), which asks the tax system of every country the
+model involves who it taxes and runs them.
 
 ## The protocol
 
@@ -400,7 +494,7 @@ the optional methods.
 
 | Method | What it answers |
 |---|---|
-| `connections(person, year)` | The months the system taxes the person, as `Segment`s tagged `RESIDENT`, `NONRESIDENT` or `CITIZEN_ABROAD`. |
+| `connections(person, year)` | The months the system taxes the person, as `Segment`s tagged `RESIDENT`, `NONRESIDENT` or `CITIZEN_ABROAD`; only through a tie to its country (see **Which systems are asked, and in what currency** under [Adding a country](#adding-a-country)). |
 | `filing_units(people, year, household)` | The returns the people file. |
 | `compute(unit, year, inputs)` | The return, as a `TaxResult` in the system's currency. |
 | `preview(unit, year, inputs)` | `compute(...).total`, cheaply: the waterfall's sizing question. |
@@ -416,11 +510,13 @@ the optional methods.
 | `region_packs(unit, year)` | The regional taxes that apply to the return (the U.S.: its states). |
 | `on_death`, `basis_at_death`, `estate_tax` | A death's rules, a decedent's asset basis and the estate tax (see [Health, mortality, death and property](#health-mortality-death-and-property)). |
 | `inherit_deferred(decedent, beneficiary, accounts)` | The successor rule for the decedent's accounts of the country's kinds passing to someone other than the spouse (the U.S.: a 401(k)'s pre-tax money and traditional IRAs under `estate.inherited_pretax_mode`). Default: nothing. |
-| `pension_exclusion(pension)` | The tax-free part of each monthly payment of an employer pension whose owner made after-tax contributions (the U.S.: the Simplified Method). Default: 0, every payment taxable. |
-| `housing_items(home, person, year)` | A home's tax items, `HousingItems(deductible_interest, sale_exclusion)` (the U.S.: §163(h)(3) and §121). |
-| `dependent_income_limit(dependent, year)` | The gross income at or above which a dependent is not a qualifying relative (`Dependent.qualifies`, asked of the supporter's residence system unless a country is named; the U.S.: §152(d)(1)(B)). Default: None, no income test. |
-| `gift_exclusion(donor, year)`, `record_taxable_gift(donor, year, amount)` | The gifts to one recipient a year that use none of the donor's lifetime exemption, and the system's record of the excess (`Trust.fund` asks every system connected to the grantor that year; the U.S.: the annual exclusion for a resident or citizen, recorded as `estate_exemption_used` on the U.S. record). Default: None, no gift tax. |
-| `mortgage_grandfather_month(mortgage)` | The `(year, month)` on or before which a mortgage's origination keeps its balance under the system's earlier interest-deduction limit (its entry of `Mortgage.grandfathered_caps`; the U.S.: 2017-12). Default: None. |
+| `pension_exclusion(pension)` | The tax-free part of each monthly payment of an employer pension whose owner made after-tax contributions (`Pension.employee_basis`), in the pension's currency (the U.S.: the Simplified Method). Default: 0, every payment taxable. |
+| `housing_items(home, person, year)` | A home's tax items, `HousingItems(deductible_interest, sale_exclusion)`, in the system's currency; `home` None figures them over every home the person owns (the U.S.: §163(h)(3) and §121). |
+| `dependent_income_limit(dependent, year)` | The gross income, in the system's currency, at or above which a dependent is not a qualifying relative (the U.S.: §152(d)(1)(B)). Default: None, no income test. |
+| `gift_exclusion(donor, year)`, `record_taxable_gift(donor, year, amount)` | The gifts to one recipient a year that use none of the donor's lifetime exemption, and the system's record of the excess, both in the system's currency (the U.S.: the annual exclusion for a donor it taxes as a resident or citizen, None for a non-resident; the excess recorded as `estate_exemption_used` on the U.S. record). Default: None, no gift tax. |
+| `mortgage_grandfather_month(mortgage)` | The `(year, month)` on or before which a home loan's origination keeps its balance under the system's earlier interest-deduction limit (`Mortgage.grandfathered_cap_for(cc)`; the U.S.: debt incurred by 2017-12-15 keeps the $1,000,000 limit). Default: None. |
+| `annuity_withdrawal(annuity, taxable)` | Records the additional tax the system levies on a deferred annuity's withdrawal before it is annuitized, whose taxable part is `taxable`, in the annuity's currency (the U.S.: the §72(q) additional tax, converted to dollars at the month of the withdrawal, on the owner's ledger). Default: nothing. |
+| `adjusted_income(person, year)` | The income the person's income-tested programs measure, in the system's currency: the last return filed before `year`, else `year`'s so far (the U.S.: adjusted gross income, read by a student loan's Repayment Assistance Plan). Default: None. |
 | `on_payment_unit(unit)` | A check when a payment unit is built (the U.S. warns when spouses declare different states). |
 | `pays_separately(person, year)` | Whether an election in the system keeps a married person's money apart from their spouse's (the U.S. married-filing-separately election); see [Paying and filing](#paying-and-filing). |
 | `explain_section(result, names)` | `explain()`'s section for one of the system's returns (see **`explain()`** under [Outputs](#outputs)). |
@@ -475,6 +571,19 @@ carry the paycheck's parts so that a system can characterize the pay by its own 
 each part's pre-tax items by key (`"deferral:401k"`, `"section_125:premiums"`, `"section_125:hsa"`,
 `"section_132:commuter"`, ...; see [Account kinds](#account-kinds), "Employer plans and payroll"), in the entry's
 currency. The stub ZZ shows both readings: as packaged it taxes the `amount`, and with `wages_at_gross` the gross pay.
+
+An employer pension whose owner has an employee basis is taxed by each system on its own figure. Each system taxing
+the owner gives its tax-free part of each payment (`TaxSystem.pension_exclusion`, asked once, at the first payment
+that system taxes) and recovers the basis on its own: `Pension.monthly_exclusions` and `Pension.remaining_bases` hold
+each system's part and the basis it has left, by country code (`monthly_exclusion` and `remaining_basis` read the
+first taxing system's, in registry order: the U.S. for a U.S. taxpayer). A payment is booked at its gross
+(`IncomeLedger.add_excluding`): `IncomeEntry.gross`, which `received` reads, with each system's excluded part in
+`attributes["excluded"]` (by country, in the entry's currency). `IncomeEntry.taxable_for(country)` is the gross less
+that system's part (for any other entry, its `amount`); the entry's `amount`, which the system with the two-part
+return keys reads (the U.S.), is the gross less that system's part. An entry with no excluded part is booked as
+before. A lump sum is one entry for every system: the amount less the basis left (`remaining_basis`), after which
+no system has basis left. A system that first taxes the owner after payments start is asked then and starts from the
+full basis.
 
 ### Regions
 
@@ -704,9 +813,9 @@ wages, in ZYD), in `tests/stub_countries/accounts.py`; `tests/test_account_rules
 
 For the model's current year, a payment unit's coordinator:
 
-1. **Collects connections.** It asks every registered system for its `connections` to every member. It drops a
-   system with no connection, and a system whose only connection is `NONRESIDENT` when no member has income
-   sourced in its country.
+1. **Collects connections.** It asks each involved system (`involved_tax_systems`: those of the countries the
+   model involves) for its `connections` to every member. It drops a system with no connection, and a system whose
+   only connection is `NONRESIDENT` when no member has income sourced in its country.
 2. **Orders the systems.** Source-only systems come first (non-resident withholding), then residence systems
    in the order the members first became resident, then citizenship-only systems. Ties keep registry order.
    A `Treaty` for a pair of countries may set `ordering` to override the default.
@@ -834,6 +943,12 @@ program of the country the person lives in that month (with `medicaid=True`, the
 one pays nothing and the unpaid cost becomes debt). What a system remembers about a person lives in their profile for
 its country (`person.profile(cc).health`), so it is kept across a move away and back.
 
+In the spec these agents are a person's `healthcare` block (`medical_costs`, `medical_costs_annual`,
+`long_term_care`, `facility_spending_offset_pct`), which is neutral and in the residence country's currency. Its
+`medicare` and `medicaid` switches are the U.S. pack's fields in their legacy placement
+(`people[].healthcare.medicare`, `people[].healthcare.medicaid`); `medicaid` turns on the means-tested care program
+that the residence country's health system answers. `people[].us.healthcare` is also accepted for the same block.
+
 **The U.S. system** (`countries/us/health.py`) covers a U.S. resident with Medicare from the eligibility age, charges
 Part B and Part D with IRMAA (`Medicare` is the U.S. spelling of `PublicHealthCoverage`), records the enrolment month in
 `profile("US").health["medicare_enrolled"]`, uses the configured cost bands and Medicaid's asset test and patient pay
@@ -896,7 +1011,7 @@ Property rules belong to the property's country. `Country.property_rules` is a `
 | `financed_premium(home, price, loan)` | A mortgage default insurance premium charged at a purchase and added to the mortgage's principal (re-amortized over its term), a `Charge` or None. |
 | `probate(estate_in_country)` | A probate fee or estate administration tax on the estate in the country. |
 
-How a home is taxed is each system's `housing_items`: a sale's exclusion is that of the owner's residence system.
+How a home is taxed is each system's `housing_items`, in that system's currency.
 
 ## Moving between countries
 
@@ -1031,6 +1146,9 @@ records field (`actuals`, the U.S. fragment's legacy field) and returns its repo
 - **The tax year is the calendar year** for every system (the coordinator refuses another `tax_year_end_month`).
 - **Paying as you go is decided for the whole payment unit**: if any system is paid during the year, every system's
   balance is accrued to its settlement month.
+- **A renewed mortgage** carries one grandfathered balance in its renewal state (the largest of the caps of the
+  systems taxing the borrower), and a loan resumed from it gives that balance to every system with a grandfather
+  month.
 - **Cross-border tax.** Treaties, segments, citizens abroad and re-sourcing are described in
   [moving-between-countries.md](moving-between-countries.md), with the U.S. side (citizens abroad, dual-status
   years, non-resident aliens, Form 1116 and Form 2555, foreign accounts and PFICs, §988, estates, Medicare abroad)
@@ -1085,12 +1203,14 @@ no U.S. config, makes no U.S. record for anyone, writes no U.S. column and shows
 
 ### How it plugs in
 
-`COUNTRY` fills nearly every slot: its config model (the U.S. tree, which
-extends the neutral base: `model.financial_config` holds it, loaded only when read), tax system, account kinds,
-Social Security, health system, property rules, mortality table, spec fragment, profile, frame columns, invariants,
-tools, `check_region` (a state needs a state tax pack), reconciler, `retirement_event_age` (59.5), the two legacy
-output flags and its alias table. Its tax system overrides the hooks the U.S. has law for, `load_return` and
-`explain_section` among them. Inside the pack, code reads the U.S. record (`us_profile(person)`), the U.S. filing
+`COUNTRY` fills every slot but `realized_economy` and `realized_fx`: its config model (the U.S. tree, the one
+config model that extends the neutral base: `model.financial_config` holds it, loaded only when read), tax system,
+account kinds, Social Security, health system, property rules, mortality table, spec fragment, profile, frame
+columns, invariants, tools, `check_region` (a state needs a state tax pack), reconciler, `retirement_event_age`
+(59.5), the two legacy output flags and its alias table. Its tax system (`USTaxSystem`) overrides every optional hook
+of `TaxSystemDefaults` except `covered_programs`, `on_emigrate`, `on_immigrate`, `benefits`, `household_benefits`,
+`benefit_recipient`, `household_pass`, `on_death`, `record_basis` and `withdrawal_withholding`, and sets
+`taxes_citizens_abroad`, `taxes_nonresident_estates` and `payroll_on_return`. Inside the pack, code reads the U.S. record (`us_profile(person)`), the U.S. filing
 unit (`coordinator.filing_unit("US").state`) and the pack's functions directly; the alias names are for code outside
 it.
 
@@ -1106,21 +1226,29 @@ lacks.
   `result.json` keeps its shape. Its balance labels are the bare `TaxDue:<id>` and `TaxRefund:<id>`. The
   dollar-named spellings stay beside the neutral ones: `RunResult.real_dollars()` and `--real-dollars`.
 - **Spec keys** (permanent). The U.S. fields sit outside its block, in their legacy placement (`legacy_fields`,
-  listed in the spec reference's United States section): `meta.default_state`, `people[].state`, bare
-  `[YYYY-MM, state]` residency pairs, `people[].social_security`, `people[].jobs[].payroll`,
-  `relationships.marriages[].filing_status`, `actuals` and the others. The U.S. person fields among them are also
-  accepted under `people[].us` (`block_aliases`), the canonical spelling in the
-  [spec reference](household-spec.md#countries): either spelling sets the same field, both at once is
-  `duplicate_country_field`, a dump keeps the spelling the spec used, and the extractor writes the top level.
+  listed in the spec reference's United States section): `meta.default_state`, `people[].state`,
+  `people[].residency` (whose bare `[YYYY-MM, state]` pairs are U.S. residences), `people[].widowed_year`,
+  `people[].estimated_payments`, `people[].social_security`, `people[].healthcare.medicare`,
+  `people[].healthcare.medicaid`, `people[].self_employment`, `people[].roth_conversion`, `people[].jobs[].payroll`,
+  `relationships.marriages[].filing_status` and `actuals`. The U.S. person fields among them (`widowed_year`,
+  `estimated_payments`, `social_security`, `self_employment`, `roth_conversion`) are also accepted under
+  `people[].us` (`block_aliases`), the canonical spelling in the [spec reference](household-spec.md#countries):
+  either spelling sets the same field, both at once is `duplicate_country_field`, a dump keeps the spelling the spec
+  used, and the extractor writes the top level. `people[].healthcare` is a neutral block that holds two U.S. fields;
+  `people[].us.healthcare` is also accepted for it, the same field given one way, but the top-level block is the
+  canonical spelling.
 - **Attribute names** (permanent, from the alias table `countries/us/aliases.py`): on `Person` the U.S. record's
   attributes (`filing_status`, `agi_history`, the carryforwards, `estate_exemption_used`, ...), the return helpers
   (`agi()`, `itemized_deductions()`, `federal_deductions()`, ...) and the named draws (`withdraw_from_pretax_401ks()`,
-  `withdraw_from_roth_iras()`, ...); on `Family` `filing_status`, `federal_deductions()` and three more; on
+  `withdraw_from_roth_iras()`, ...), 58 names in all; on `Family` `filing_status`, `federal_deductions`,
+  `combined_taxable_income`, `total_itemized_deductions` and `withdraw_from_pretax_401ks`; on
   `PaymentUnit` the return's lines (`agi()`, `get_income_taxes_due()`, `state`, ...); on `IncomeLedger` the U.S.
   groupings (`ordinary_taxable`, `fica_wages`, `usd_entries()`, ...); on `LifeModel` the config tree's accessors
   (`model.config`, `config_for_year(year)`, `year_config`, `tax_params_for_year(year)`), on `YearContext` `config`
   and on `FinancialConfig` `tax_year(year)`; `LongTermCare.medicaid_eligible()` and `medicaid_paid_this_year`;
-  `Dependent.qualifies_for_head_of_household`; `Mortgage.grandfathered_cap`. Constructor arguments keep their names
+  `Dependent.qualifies_for_head_of_household`; `Mortgage.grandfathered_cap` (the U.S. one,
+  `grandfathered_cap_for("US")`, and its setter, `set_grandfathered_cap("US", value)`). The alias table lists every
+  name by class. Constructor arguments keep their names
   too (`Person(state=, estimated_payments=)`, `LongTermCare(medicaid=)`).
 - **Import paths** (kept through the deprecation schedule): the modules that moved into the pack keep their old
   paths as alias modules (`life_model.tax.federal`, `life_model.account.job401k`, `life_model.limits`, ...), and
@@ -1132,7 +1260,7 @@ lacks.
 | Tier | What | Rule | Mechanism |
 |---|---|---|---|
 | A: user data and outputs | Spec keys, CLI flags, `life_model.*` top-level names, frame column titles, `tax_returns[(year, unit_id)]`, `result.json` fields, event and ledger kinds. | Permanent, without a warning. | `SpecFragment.legacy_fields` and `block_aliases`, `Country.frame_replaces_neutral`, `Country.legacy_return_keys`. |
-| B: Python names on neutral classes | `person.filing_status`, `unit.agi()`, `ledger.ordinary_taxable`, `model.config`, `withdraw_from_pretax_accounts`, `TaxUnit` and the others above. | Permanent, without a warning. | The pack's `AliasTable` (`Country.aliases`), installed on the classes that accept aliases. |
+| B: Python names on neutral classes | `person.filing_status`, `unit.agi()`, `ledger.ordinary_taxable`, `model.config`, `withdraw_from_pretax_accounts`, `TaxUnit` and every other name in the alias table (`countries/us/aliases.py`). | Permanent, without a warning. | The pack's `AliasTable` (`Country.aliases`), installed on the classes that accept aliases. |
 | C: import paths of moved modules and names | `life_model.tax.federal` and the other moved modules, and the moved names of `config.models`, `policies`, `healthcare`, `dependents`, `base_classes`, ... | Silent in the release that moves them; a `DeprecationWarning` from the next minor release; removed one release after that. | Alias modules (`life_model/_aliases.py`) and lazy re-exports (a module `__getattr__`). |
 
 Tier B is for code written against the U.S. names. The U.S. pack's own code calls its functions, the profile and
@@ -1178,14 +1306,26 @@ The neutral audit's allowlist (`tests/neutral_audit_allowlist.py`) holds only th
    Form 1040 lines, W-2 and 1099 boxes). They describe U.S. concepts with no country-code literal and no pack import,
    so they have no allowlist line.
 5. **Product rules the U.S. tax system reads**, kept with the product: the Repayment Assistance Plan in
-   `debt/student_loan.py` (its one line: `StudentLoan` reads `model.config` twice), and, with no line (no pack
-   import, no country-code literal), the §72 rules of `insurance/annuity.py`, the fixed-income kinds of
-   `account/fixed_income.py`, the FIFO default and step-up of `account/brokerage.py`, the ESPP and ISO rules of
-   `work/stock.py`, the U.S.-flavored `IncomeType` members of `tax/income.py` and the qualified charitable
-   distributions of `charity/donation.py`.
+   `debt/student_loan.py` (its one line: `StudentLoan` reads `model.config` twice, for the plan's parameters; the
+   borrower's income is its country's `adjusted_income`), and, with no line (no pack import, no country-code
+   literal), the §72 gains-first and exclusion-ratio rules of `insurance/annuity.py` (its early-withdrawal tax is
+   each taxing system's `annuity_withdrawal`), the fixed-income kinds of `account/fixed_income.py` (a CD's early
+   withdrawal penalty is booked as negative ordinary income in the holding's currency), the FIFO default and step-up
+   of `account/brokerage.py`, the ESPP and ISO rules of `work/stock.py`, the U.S.-flavored `IncomeType` members of
+   `tax/income.py` and the qualified charitable distributions of `charity/donation.py`.
 6. **Outside the audit's scope**: the tests, and `scripts/`, `dashboard/`, `deepqlearning/` and `slm/`, which are
    outside the package. The dashboard, the RL environment and the SLM adviser call `require_tool`, and
    `scripts/household_goldens.py` refuses a non-U.S. golden itself.
+
+The Tier B scan's lists (same file) hold the legacy spellings neutral code may still use:
+
+- `TIER_B_SHARED`: names a neutral class defines for itself, which the scan cannot tell from the U.S. alias by
+  spelling: `grandfathered_cap` (a home-equity line's own cap and the mortgage renewal state's field), `pay_bills`
+  (`PaymentUnit.pay_bills`), `state` (`FilingUnit.state`), `tax_returns` (`LifeModel.tax_returns`,
+  `RunResult.tax_returns`) and `wages` (a payroll item's and a payroll check's field).
+- `TIER_B_ALLOWLIST`: two uses, `FinancialConfig`'s legacy helper reading the U.S. tree's `standard_deduction` field
+  (`config/financial_config.py`), and `Person` storing its legacy `estimated_payments=` constructor argument on the
+  person's record through the alias (`people/person.py`).
 
 ## Canada
 
@@ -1265,7 +1405,9 @@ How to fill a feature in, run the Canadian tests and add a Canadian golden is in
 Two stub countries in the test packs (`life_model/tests/stub_countries/`) exercise the protocol end to end:
 
 - **ZZ** (currency ZZD) taxes residents at a flat 10%, and non-residents at a 15% final tax on the `PENSION`
-  and `PRETAX_DISTRIBUTION` income sourced in ZZ, which it reports as foreign tax paid. It settles in March. Its
+  and `PRETAX_DISTRIBUTION` income sourced in ZZ, which it reports as foreign tax paid. It connects only a person
+  tied to ZZ (one with a ZZ profile), as the `connections` contract asks; ZY connects only its residents and, with
+  `taxes_citizens_abroad`, its citizens. It settles in March. Its
   coverage pension (`zz_pension`) covers every ZZ job (a 5% contribution under a withholding policy) and pays 1% of
   the covered earnings a year per year of coverage.
 - **ZY** (currency ZYD) taxes residents' worldwide income at 10% up to 10,000 ZYD and 30% above, and credits
@@ -1280,7 +1422,9 @@ bases up. `tests/test_country_hooks.py` runs them, including a ZY death whose ho
 Between them they fill every slot and hook the U.S. pack fills (the acceptance tests check it): both publish cost
 levels (the packaged U.S. numbers in their currencies) and supply a spec fragment. ZZ marks a retirement-age event at
 60, adds an invariant (`zz_taxes_non_negative`), a tool (`zz_statement`) and a reconciler, has a 5,000 ZZD dependent
-income limit and a 10,000 ZZD gift exclusion, and rebuilds its saved returns (`load_return`). ZY recovers a pension's
+income limit and a 10,000 ZZD gift exclusion for its residents, records each annuity withdrawal it is asked about
+(`annuity_withdrawal`), reports the income on a person's last ZZ return as `adjusted_income`, and rebuilds its saved
+returns (`load_return`). ZY recovers a pension's
 basis over 240 payments, ends mortgage insurance at 75% and 70% loan-to-value, grandfathers a mortgage originated by
 2010-06, refuses its province `W` (`check_region`), captures a `ZY Residents` column and declares one alias
 (`person.zy_withheld`). `tests/test_stub_capabilities.py` works each with a hand-checked value; a stub also sets

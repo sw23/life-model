@@ -72,9 +72,9 @@ fixtures use only synthetic names (a test enforces an allowlist).
   system's election keeps them apart, `TaxSystem.pays_separately`, so U.S. spouses filing separately are two units
   and a ZY couple is one). The
   payment unit holds only payment code: the waterfall, bills, floors and the cash side of settlement.
-  Filing is separate: its `TaxCoordinator` (`tax_coordinator.py`) asks every registered country's
-  `TaxSystem` (`tax_system.py`, reached through the country registry) for its `connections` to each
-  member, drops systems that tax nobody, orders the rest (source-only, residence, citizenship-only;
+  Filing is separate: its `TaxCoordinator` (`tax_coordinator.py`) asks the `TaxSystem` (`tax_system.py`, reached
+  through the country registry) of every country the model involves (`involved_tax_systems`) for its `connections`
+  to each member, drops systems that tax nobody, orders the rest (source-only, residence, citizenship-only;
   a treaty's `ordering` overrides) and builds each system's **filing units**. The U.S. system
   (`countries/us/tax_system.py`) files joint or separate, head of household and qualifying surviving
   spouse; a `FilingUnit`'s `state` is a `USFilingUnit` (`countries/us/filing_unit.py`), which owns the
@@ -228,7 +228,9 @@ fixtures use only synthetic names (a test enforces an allowlist).
   `model.base_config` (the U.S. tree is loaded only when read: at construction for a model whose default
   country is the U.S., else only if the model involves the U.S.); other
   countries' configs are read through `model.country_config(cc)` and `model.year_config_for(cc, year)`
-  (`config/config_set.py`), and a scenario's `countries:` block patches them (`countries: {US: ...}` is the U.S. tree's equal spelling of its top-level keys; neutral top-level keys patch the base without loading the U.S. tree). Module helpers take an optional `config=` that falls back to
+  (`config/config_set.py`; only one pack's config model may extend `BaseFinancialConfigModel`, the tree behind
+  `model.config`: another pack's extends `CountryConfigModel` and reads the neutral sections from
+  `model.base_config`, and registering a second tree model is refused), and a scenario's `countries:` block patches them (`countries: {US: ...}` is the U.S. tree's equal spelling of its top-level keys; neutral top-level keys patch the base without loading the U.S. tree). Module helpers take an optional `config=` that falls back to
   `default_financial_config()` (there is no process-global config). Scenarios are YAML overlays in `config/data/scenarios/`
   (`list_scenarios()`; `stochastic` turns on random economy draws). The top-level `economy` series are
   the reporting currency's; `economy.currencies` adds other currencies (every economy accessor takes
@@ -277,7 +279,7 @@ training casually: they are long and memory-hungry.
 
 Generated docs (regenerate after changing their sources; tests fail while they are stale):
 `python scripts/generate_household_spec_docs.py`, `python scripts/generate_outputs_doc.py`,
-`python scripts/generate_cheatsheet.py` (or `make -C docs generated`). The household goldens and the
+`python scripts/generate_cheatsheet.py`, `python scripts/generate_country_status.py` (or `make -C docs generated`). The household goldens and the
 backtest example are written by `python scripts/household_goldens.py` (re-run it after changing a
 golden's inputs and review the `worksheet.md` diff) and `python scripts/backtest_example.py
 [statements]`.
@@ -319,9 +321,16 @@ notes go in the git-ignored `CLAUDE.local.md`.
   docs, examples and goldens). [docs/countries.md](docs/countries.md#adding-a-country) has the checklist and every
   `Country` slot, `SpecFragment` slot and `TaxSystem` hook with its default and who is asked. A rule belongs to its
   owner (the tax system taxes, the product's country sets its account rules, the residence country owns health and
-  mortality, the property's country its property rules). Per-run state goes in the person's profile or
-  `model.country_state(cc)`, never on a pack's shared parts. If a pack seems to need a neutral edit, the engine needs
-  a slot or hook instead: add it separately, with a stub using it and U.S. output byte-identical.
+  mortality, the property's country its property rules). Neutral code asks only the tax systems of the countries
+  the model involves (`involved_tax_systems`); a question it asks on every system's behalf goes to the systems taxing
+  the person (`account.classes.taxing_systems`), and a question a system's own return asks names its country. A
+  hook's amounts are in the answering system's currency (a part of an agent's own amount stays in the agent's), and
+  the caller converts with `model.fx`; a system connects a person only through a tie to its country (docs/countries.md,
+  "Which systems are asked, and in what currency"). Per-run state goes in the person's profile or
+  `model.country_state(cc)`, never on a pack's shared parts. Money in neutral text goes through
+  `currency.format_money` (or `currency.format_amount` where the text keeps an f-string's layout) in the amount's own
+  currency, never a bare `$`. If a pack seems to need a neutral edit, the engine needs a slot or hook instead: add it
+  separately, with a stub using it and U.S. output byte-identical.
 - **The U.S. pack.** The U.S. is one pack among others, the first and most complete
   ([docs/countries.md](docs/countries.md#the-united-states-pack)). All U.S. code lives in `countries/us/`: the
   return engine `countries/us/tax/`, the account classes, the 529, Social Security, Medicare and the marketplace
@@ -335,11 +344,25 @@ notes go in the git-ignored `CLAUDE.local.md`.
   `us_profile(person)`, the filing unit and the pack's functions, and neutral code uses the neutral API
   (`model.financial_config`, `model.base_config`, `model.country_config(cc)`, `model.year_config_for(cc, year)`).
   The U.S. spec keys stay at the top level permanently; `people[].us` takes the U.S. person fields too.
-- **The neutral audit and the acceptance tests.** `tests/test_neutral_audit.py` scans every module outside the packs
-  and the tests for what would name a country (among others pack imports, an alias module's target included,
-  country and currency codes and country config reads), against `tests/neutral_audit_allowlist.py`, which only shrinks and holds only the final exception list
-  (alias modules, lazy legacy re-exports, the student loan's Repayment Assistance Plan; see "What neutral code may
-  name" in docs/countries.md): a new violation fails, and so does a stale line. `tests/test_equal_footing.py` holds
+  `people[].healthcare` is a neutral block (only its `medicare` and `medicaid` switches are U.S. fields;
+  `people[].us.healthcare` is also accepted). The bare `state` spellings (`people[].state`, bare residency pairs,
+  `meta.default_state`, `Person(state=)`) name the country whose spec fragment keeps the field
+  (`spec.residence.legacy_owner`), and two fragments may not keep the same legacy field.
+- **The neutral audit and the acceptance tests.** `tests/test_neutral_audit.py` scans the source of every module
+  outside the packs and the tests for three kinds of violation: `import` (a pack, U.S. code at a legacy path, an
+  alias module's target, a dynamic import whose name folds to a constant: `importlib.import_module`,
+  `import_module`, `__import__`, and a `getattr`-family call whose constant name is a pack's subpackage), `literal`
+  (a country or currency code, or a string expression that folds to one, `"U" + "S"`) and `config` (`model.config`,
+  `year_config`, `config_for_year`, `tax_params_for_year`, the `tax_years` table, a country-only section; spelled
+  directly, with a `getattr`-family call and a constant name, or off a plain name assigned the model in the same
+  scope). The findings must match `ALLOWLIST` in `tests/neutral_audit_allowlist.py`, which only shrinks and holds
+  only the final exception list (alias modules, lazy legacy re-exports, the student loan's Repayment Assistance Plan;
+  see "What neutral code may name" in docs/countries.md): a new violation fails, and so does a stale line. A second,
+  Tier B, scan flags neutral code using a registered pack's legacy spelling (a name in its `AliasTable`:
+  `person.filing_status`, `unit.agi()`); a name a neutral class defines itself goes in `TIER_B_SHARED` with its
+  reason, and any other use must match `TIER_B_ALLOWLIST`, which only shrinks. The scans read the source, so they
+  cannot see a name computed at run time, the model reached through a container, an attribute, a parameter or
+  another scope, a renamed `getattr` or `import_module`, or `exec`/`eval`: review neutral code for those. `tests/test_equal_footing.py` holds
   the acceptance tests (a stub default country with nothing from the U.S., an interpreter without the U.S. pack,
   neutral generated docs, capability parity between the U.S. and the stubs, discovery by pattern); keep them
   passing. `tests/test_import_isolation.py` imports every module and legacy path in a fresh interpreter (update its
@@ -394,7 +417,9 @@ notes go in the git-ignored `CLAUDE.local.md`.
   no `currency` field or FX kind (the output-shape rule), and every multi-currency branch is behind
   `model.multi_currency`, so U.S. floats do not move.
 - `ProcessPoolExecutor` Monte Carlo needs a picklable top-level factory; it silently falls back to
-  sequential runs otherwise.
+  sequential runs otherwise. Workers import the packs afresh: `run_montecarlo` pins the household's default country
+  into the trials' `meta.default_country`, and when the pool itself fails (a worker lacks something registered only
+  in the parent, an object that cannot be pickled) every trial runs again in the parent with a `RuntimeWarning`.
 - In a multi-currency model a person's `stat_*` values are kept in the reporting currency (`Person.in_reporting`
   at each tally; `STATS_IN_REPORTING_CURRENCY`), while account agents' stats are in the account's currency and
   `MoneyStat` converts them when it sums. A new person-level tally must convert the same way; a one-currency model
