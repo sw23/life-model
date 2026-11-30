@@ -101,6 +101,45 @@ A feature may rename or add spec fields and config fields within its own part; k
 The yearly refresh of the Canadian data is in the `refresh-financial-data` skill (`.claude/skills/`), section
 "Canada".
 
+### What the engine gives a feature
+
+The neutral mechanisms a feature plugs into, so filling one in changes only `countries/ca/`:
+
+- **Testing a part before its law is in.** `src/life_model/tests/ca_fill.py`'s `fill(case, *features, **parts)` marks
+  features done for one test and swaps in parts (a `CATaxSystem` method of the feature's name, or `{method name:
+  part}`); `MINIMAL_SPEC` and `MINIMAL_FEATURES` are the smallest household that runs. Its stub parts tax all income
+  at a flat rate and are obviously not Canadian law.
+- **Couples** (`federal_tax`). Everyone files their own return; `CATaxSystem.household_pass(units, year, inputs)` is
+  asked before every question about a couple's returns (the settlement, the waterfall's sizing once per prospective
+  draw, the tax still unpaid) whenever a married couple shares a payment unit, and its answer for each return is
+  that return's `TaxInputs.household`. Without prospective draws it is asked once per change to the couple's income;
+  a search (the `auto` pension split) should cache its own answer in `model.country_state("CA")` for the sizing
+  questions.
+- **Benefits** (`ccb`, `gst_credit`). `CATaxSystem.household_benefits(units, year, household)` is asked once per
+  family (the payment unit and its children) after the year is settled, with every member's return, and returns
+  `ScheduledPayment`s over the July-to-June benefit year; `benefit_recipient(payment, recipient, when)` is asked when
+  each falls due (resident in Canada at the start of the month, and who is paid after a recipient's death). A July
+  release is keyed under the tax year whose return determines it (the `refresh-financial-data` skill).
+- **Public pension income** (`cpp`, `oas`, `federal_tax`). Each benefit is one `SS_BENEFIT` entry whose `source` is
+  the program (`ca_cpp`, `ca_oas`), whose `origin` is the claim and whose `gross` is the benefit received; its
+  `amount` is the U.S. return's taxable share. Read `IncomeEntry.received` (the Canadian return's `CAIncome` already
+  does). A Canadian payer's withholding goes through `CATaxSystem.withholds_at_payment` and `payment_withholding`
+  (any model) and is recorded in CAD by `record_withholding`.
+- **The adjusted cost base** (`non_registered_acb`). Canada keeps its own basis (`keeps_basis`): every purchase,
+  sale, gift and step-up of a resident's taxable account reaches `CATaxSystem.record_basis` as a `BasisChange` in
+  values, routed to `profile("CA").acb_pools` (`ACBPools`, a `PoolBasis` per security across the person's accounts
+  that name the same `security`). The return sets the engine's sale gains aside for the pools' (`gains`), and
+  `capital_gain` reads the pools for a deemed disposition. A system is told only of the accounts of people it is
+  connected to.
+- **Rooms** (`rrsp`, `tfsa`, `fhsa`). Rooms close every year end whether or not an account is held, and a room model
+  with `accrues_without_account` opens for every resident; `RoomState.highest_excess(month)` gives the monthly
+  over-contribution base, and `withdrawals_reduce_excess` the TFSA's same-year rule. `RegisteredAccount.contribute(...,
+  contributor=)`, the kind's `contributors` and `attribution` rules (the spousal RRSP), and `transfer_to` with the
+  kind's `Transfer`s (an FHSA to an RRSP) cover the rest.
+- **Fields on homes and jobs.** `housing[].canada` (`CanadaHome`) and `jobs[].canada` (`CanadaJob`) reach the built
+  home or job (`countries.item_block(agent, "CA")`); a feature may add fields to them.
+- **Per-run state** belongs in a person's profile or `model.country_state("CA")`, never on the pack's singletons.
+
 ### Running only the Canadian tests
 
 ```bash
@@ -121,8 +160,21 @@ line of `expected.json` with the person's Canadian return. The goldens `README.m
 
 If filling in a feature seems to need a change outside `countries/ca/` (the engine, the spec schema, the builder,
 another country's pack), that is an engine gap, not part of the feature: don't change the neutral code; open an
-issue describing what the feature needs, and we fix the engine separately, keeping the U.S. results identical. The
-known gaps are the expected failures in `TestEngineGaps` (`test_ca_pack.py`).
+issue describing what the feature needs, and we fix the engine separately, keeping the U.S. results identical.
+`TestEngineGaps` (`test_ca_pack.py`) holds the mechanisms the features rely on; a gap found later is added there as an
+expected failure until the engine closes it. The known limitations today:
+
+- **Superficial losses across a year end.** A year is settled in December, so a loss followed by a repurchase in
+  January cannot be denied in the year already settled (the rule works within a year).
+- **The waterfall sizes a sale on the engine's lots**, not the ACB pools: the sale's tax on the return is the pools',
+  but the amount drawn to pay a bill is figured with the engine's gain.
+- **A joint account** is reported to the systems of either owner once; its ACB pool is the titled owner's.
+- **Common-law partners** are entered as a marriage; there is no separate partner relationship.
+- **The spec** has no event for a contribution by someone other than the owner (a spousal RRSP contribution) or for a
+  transfer between registered accounts: both exist in the engine (`contribute(..., contributor=)`, `transfer_to`)
+  and need a spec event when the features land.
+- **Rooms without an account.** Turning on `accrues_without_account` for the RRSP or TFSA room makes every resident
+  need that feature, so the scaffold leaves it off until the feature is filled in.
 
 ## Code style
 
