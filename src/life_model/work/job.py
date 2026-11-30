@@ -501,12 +501,13 @@ class Job(LifeModelAgent):
 
     def _book_payroll_contributions(self, system, items) -> None:
         """Add the payroll contributions in ``items`` (those naming a program) to the year's neutral ``Payroll
-        Contributions`` column, in the reporting currency at this month's rate."""
+        Contributions`` column, in the reporting currency at this month's rate. The items are in the pay's currency
+        (the job's), whatever the system's."""
         amount = sum(item.employee for item in items if item.program is not None)
         if not amount:
             return
         model = self.model
-        currency = getattr(system, "currency", model.reporting_currency)
+        currency = self.currency
         if currency != model.reporting_currency:
             amount = model.fx.convert(amount, currency, model.reporting_currency)
         model.payroll_withheld[model.year] = model.payroll_withheld.get(model.year, 0.0) + amount

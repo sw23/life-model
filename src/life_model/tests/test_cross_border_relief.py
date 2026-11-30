@@ -257,5 +257,27 @@ class TestWithholdingAtPayment(unittest.TestCase):
         self.assertAlmostEqual(zy_result.total, 3_160.0, places=6)
 
 
+class TestPayrollContributionsInThePaysCurrency(unittest.TestCase):
+    def test_a_contribution_from_pay_in_another_currency_is_converted_from_it(self):
+        """A ZZ job paying 48,000 USD a year withholds the 5% ZZ pension contribution from the pay, in USD: 2,400 USD
+        in the neutral ``Payroll Contributions`` (the reporting currency is USD), not 2,400 read as ZZD."""
+        from ..work.payroll import PayrollDeductions
+
+        register_stub_countries(self)
+        model = _model(2030)
+        pat = Person(Family(model), "Pat", 40, 65, Spending(model, base_annual=0.0), country="ZZ")
+        BankAccount(pat, company="ZZ Bank", balance=0.0, interest_pct=0.0)
+        Job(
+            pat,
+            company="ZZ Works",
+            salary=Salary(model, base_annual=48_000),
+            payroll=PayrollDeductions(withholding="w4_default"),
+            currency="USD",
+        )
+        _run(model)
+        self.assertEqual(model.reporting_currency, "USD")
+        self.assertAlmostEqual(model.payroll_withheld[2030], 2_400.0, places=6)
+
+
 if __name__ == "__main__":
     unittest.main()
