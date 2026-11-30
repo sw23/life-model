@@ -6,8 +6,8 @@
 
 """Generate docs/outputs.md, the glossary of every output life-model produces.
 
-The glossary is rendered from the code: ``LifeModel.STATS`` / ``EXTRA_STATS`` (titles, owners,
-aggregation, descriptions), the agent-frame columns, the :class:`~life_model.tax.return_record.TaxReturn`
+The glossary is rendered from the code: ``LifeModel.STATS`` / ``EXTRA_STATS`` (the core columns and every
+registered country's, with titles, owners, aggregation and descriptions), the agent-frame columns, the :class:`~life_model.tax.return_record.TaxReturn`
 fields, the ledger's entry fields and flow kinds, and the event kinds. Run it after changing any of
 them; ``test_outputs_doc`` fails while the committed file is stale.
 
@@ -107,18 +107,25 @@ def render() -> str:
         "the year, such as a decedent, keeps its flows in that year's total); the others are balances read",
         "at the year end. In a model that holds more than one currency, each owner's money is converted into",
         "the reporting currency before it is summed (a flow at the year's average rate, a balance at the",
-        "month's rate; a person's own stats are kept in the reporting currency as they accrue). The",
-        "**Country** column names the country that registered a column as its own (`Country.frame_columns`);",
-        "the U.S. keeps every current column under its name.",
+        "month's rate; a person's own stats are kept in the reporting currency as they accrue).",
+        "",
+        "**Set** names the core list that defines a column: `CORE_STATS` columns are `STATS`, the default",
+        "columns of `get_yearly_stat_df`, and `CORE_EXTRA_STATS` columns are `EXTRA_STATS`. A **Country**",
+        "column is that country's own (`Country.frame_columns`, defined in its pack), shown in its place: it is",
+        "among `STATS` or `EXTRA_STATS` as its pack says, and a model's frames (`RunResult.model_frame`,",
+        "`agent_frame` and `monthly_frame`) carry it only when the model involves the country. A model that",
+        "involves no country (no people) carries every country's columns. The data collector",
+        "(`model.datacollector`) and `model.monthly_frame()` collect every registered country's columns.",
         "",
         "| Column | Attribute | Set | Owners | Aggregate | Money | Flow | Country | Description |",
         "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
         "| Year | `year` | | LifeModel | | no | | | The simulated year. |",
     ]
+    core = {id(stat) for stat in (*LifeModel.CORE_STATS, *LifeModel.CORE_EXTRA_STATS)}
     for group, stats in (("STATS", LifeModel.STATS), ("EXTRA_STATS", LifeModel.EXTRA_STATS)):
         for stat in stats:
             out.append(
-                f"| {stat.title} | `{stat.name}` | {group} | {', '.join(_owners(stat.name))} | "
+                f"| {stat.title} | `{stat.name}` | {group if id(stat) in core else ''} | {', '.join(_owners(stat.name))} | "
                 f"{stat.aggregator.__name__} | {'yes' if isinstance(stat, MoneyStat) else 'no'} | "
                 f"{'yes' if stat.flow else ''} | {column_country(stat.title) or ''} | {_escape(stat.description)} |"
             )
@@ -127,10 +134,13 @@ def render() -> str:
         "### Neutral columns",
         "",
         "Every model figures these (`life_model.frame_columns`), in the reporting currency:",
-        "`RunResult.neutral_frame` has them, with `Year`. By the output-shape rule the model frame (and its",
-        "JSON, CSV and Parquet) carries them only when the model involves more than one country or currency,",
-        "after the columns above and before any country's own `FrameColumn`s; a U.S.-only model writes",
-        "exactly the columns above. Tax amounts convert at the year's average rate, balances at December's.",
+        "`RunResult.neutral_frame` has them, with `Year`. The model frame (and its JSON, CSV and Parquet)",
+        "carries them after the columns above and before any country's captured `FrameColumn`s, unless every",
+        "country the model involves sets `Country.frame_replaces_neutral`, and always when the model holds more",
+        "than one currency. The U.S. sets it, so a model whose only country is the U.S. writes exactly the",
+        "columns above. A model in another country alone (a Canadian household) writes the core columns and",
+        "these, and none of the U.S. columns; a model that involves the U.S. and another country writes both.",
+        "Tax amounts convert at the year's average rate, balances at December's.",
         "",
         "| Column | Money | Flow | Description |",
         "| --- | --- | --- | --- |",

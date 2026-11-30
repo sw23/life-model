@@ -20,6 +20,7 @@ from .config.financial_config import FinancialConfig
 from .countries import default_country as registry_default_country
 from .countries import get_country
 from .currency import format_money, get_currency
+from .frame_columns import StatList
 from .ledger import LEDGER_COLUMNS, CashFlowLedger
 from .registry import ModelRegistries
 
@@ -528,7 +529,9 @@ class LifeModelDataCollector(mesa.DataCollector):
 
 
 class LifeModel(mesa.Model):
-    STATS: ClassVar[list[MoneyStat]] = [
+    #: The core model-frame columns that are ``get_yearly_stat_df``'s defaults (neutral; a country's own columns
+    #: are its pack's ``Country.frame_columns``, see :mod:`life_model.frame_columns`).
+    CORE_STATS: ClassVar[list[Stat]] = [
         MoneyStat(
             "stat_gross_income", "Income", "Gross income made in the year (salary, bonus, RSU vests).", flow=True
         ),
@@ -538,27 +541,10 @@ class LifeModel(mesa.Model):
             "Bank account balances at year end, after December's bills and the taxes.",
         ),
         MoneyStat("stat_brokerage_balance", "Brokerage Balance", "Taxable brokerage balances at year end."),
-        MoneyStat("stat_401k_balance", "401k Balance", "401k balances (pre-tax plus Roth) at year end."),
-        MoneyStat(
-            "stat_useable_balance", "Useable Balance", "Balances usable without penalty (banks, 401ks past 59.5)."
-        ),
         MoneyStat("stat_debt", "Debt", "Unpaid-bills debt plus outstanding loan and mortgage balances."),
-        MoneyStat(
-            "stat_taxes_paid",
-            "Taxes",
-            "All taxes paid in the year: federal, state, payroll, NIIT, net of credits.",
-            flow=True,
-        ),
         MoneyStat(
             "stat_money_spent", "Spending", "Living expenses plus one-time expenses charged in the year.", flow=True
         ),
-        MoneyStat(
-            "stat_retirement_contrib",
-            "401k Contrib",
-            "Employee 401k deferrals (pre-tax and Roth) in the year.",
-            flow=True,
-        ),
-        MoneyStat("stat_retirement_match", "401k Match", "Employer 401k match in the year.", flow=True),
         MoneyStat("stat_required_min_distrib", "RMDs", "Required minimum distributions taken in the year.", flow=True),
         MoneyStat(
             "stat_housing_costs", "Housing", "Mortgage payments, home expenses and rent paid in the year.", flow=True
@@ -566,7 +552,6 @@ class LifeModel(mesa.Model):
         MoneyStat(
             "stat_interest_paid", "Interest Paid", "Interest charged on mortgages, loans and carried debt.", flow=True
         ),
-        MoneyStat("stat_ss_income", "SS Income", "Social Security benefits received in the year.", flow=True),
         MoneyStat(
             "stat_charitable_donations",
             "Charity",
@@ -575,13 +560,8 @@ class LifeModel(mesa.Model):
         ),
     ]
 
-    EXTRA_STATS: ClassVar[list[Stat]] = [
-        MoneyStat("stat_taxes_paid_federal", "Federal Taxes", "Federal income tax, including penalties.", flow=True),
-        MoneyStat("stat_taxes_paid_state", "State Taxes", "State income tax.", flow=True),
-        MoneyStat("stat_taxes_paid_ss", "SS Taxes", "Social Security payroll tax.", flow=True),
-        MoneyStat(
-            "stat_taxes_paid_medicare", "Medicare Taxes", "Medicare payroll tax (incl. the additional tax).", flow=True
-        ),
+    #: The other core model-frame columns.
+    CORE_EXTRA_STATS: ClassVar[list[Stat]] = [
         MoneyStat("stat_premium_payments", "Life Ins Premiums", "Life insurance premiums paid in the year.", flow=True),
         MoneyStat("stat_cash_value", "Life Ins Cash Value", "Whole-life cash value."),
         MoneyStat("stat_death_benefit_paid", "Death Benefits", "Life insurance death benefits paid out.", flow=True),
@@ -590,38 +570,19 @@ class LifeModel(mesa.Model):
             "stat_dependent_costs", "Dependent Costs", "Child and dependent costs charged in the year.", flow=True
         ),
         MoneyStat("stat_pension_income", "Pension Income", "Defined-benefit pension income received.", flow=True),
-        MoneyStat("stat_taxes_paid_niit", "NIIT", "Net investment income tax.", flow=True),
         MoneyStat("stat_capital_gains", "Capital Gains", "Net capital gains realized (after loss netting).", flow=True),
         MoneyStat("stat_stock_vested", "Stock Vested", "Value of stock compensation vesting in the year.", flow=True),
         MoneyStat("stat_stock_unvested", "Stock Unvested", "Value of unvested stock grants at year end."),
-        MoneyStat(
-            "stat_itemized_deductions",
-            "Itemized Deductions",
-            "Itemized deductions claimed (0 when standard was taken).",
-            flow=True,
-        ),
-        MoneyStat("stat_tax_credits", "Credits", "Tax credits (child tax credit, ...) claimed.", flow=True),
-        MoneyStat(
-            "stat_tax_penalties",
-            "Penalties",
-            "Additional taxes (early-withdrawal penalties); part of Federal Taxes.",
-            flow=True,
-        ),
         MoneyStat(
             "stat_net_worth",
             "Net Worth",
             "Assets minus liabilities at year end (the household balance sheet the conservation check uses).",
         ),
-        MoneyStat("stat_traditional_ira_balance", "Traditional IRA Balance", "Traditional IRA balances at year end."),
-        MoneyStat("stat_roth_ira_balance", "Roth IRA Balance", "Roth IRA balances at year end."),
-        MoneyStat("stat_hsa_balance", "HSA Balance", "Health savings account balances at year end."),
-        MoneyStat("stat_529_balance", "529 Balance", "529 education plan balances at year end."),
         MoneyStat(
             "stat_fixed_income_balance",
             "Fixed Income Balance",
             "CDs, Treasuries, I bonds and bond funds (fixed-income holdings) at year end.",
         ),
-        MoneyStat("stat_inherited_ira_balance", "Inherited IRA Balance", "Inherited (10-year rule) IRA balances."),
         MoneyStat(
             "stat_cash_reserve_balance",
             "Cash Reserve Balance",
@@ -633,36 +594,20 @@ class LifeModel(mesa.Model):
         MoneyStat("stat_home_value", "Home Value", "Market value of homes owned at year end."),
         MoneyStat("stat_home_equity", "Home Equity", "Home value minus the mortgage balance."),
         MoneyStat("stat_mortgage_principal", "Mortgage Principal", "Mortgage balances at year end."),
-        MoneyStat("stat_agi", "AGI", "Adjusted gross income on the year's returns.", flow=True),
-        MoneyStat("stat_taxable_income", "Taxable Income", "Taxable income on the year's returns.", flow=True),
-        Stat(
-            "stat_marginal_rate",
-            "Marginal Rate",
-            "{:.0f}%",
-            max,
-            description="Federal ordinary bracket rate (percent) of the last taxable dollar (max across returns).",
-        ),
-        Stat(
-            "stat_standard_deduction_taken",
-            "Standard Deduction Taken",
-            None,
-            max,
-            description="Whether a return took the standard deduction (True if any did).",
-            default=False,
-        ),
         MoneyStat(
             "stat_forced_sales",
             "Forced Sales",
             "Brokerage holdings the payment waterfall sold to pay bills and taxes.",
             flow=True,
         ),
-        MoneyStat(
-            "stat_pretax_withdrawals",
-            "Pre-tax Withdrawals",
-            "401k/IRA/HSA money the payment waterfall withdrew to pay bills and taxes (RMDs excluded).",
-            flow=True,
-        ),
     ]
+
+    #: The default columns: :attr:`CORE_STATS` with the countries' columns in their places. On the class, every
+    #: registered country's (what the data collector collects); on a model, those of the countries it involves
+    #: (:class:`~life_model.frame_columns.StatList`).
+    STATS = StatList(extra=False)
+    #: :attr:`CORE_EXTRA_STATS` with the countries' columns in their places, like :attr:`STATS`.
+    EXTRA_STATS = StatList(extra=True)
 
     #: The ordered stages one ``step()`` (one simulated **month**) runs over every agent:
     #:
@@ -874,15 +819,15 @@ class LifeModel(mesa.Model):
             self.datacollector = LifeModelDataCollector(
                 model_reporters={
                     "Year": "year",
-                    **{x.title: lambda model, x=x: x.model_reporter(model) for x in self.STATS},
-                    **{x.title: lambda model, x=x: x.model_reporter(model) for x in self.EXTRA_STATS},
+                    **{x.title: lambda model, x=x: x.model_reporter(model) for x in type(self).STATS},
+                    **{x.title: lambda model, x=x: x.model_reporter(model) for x in type(self).EXTRA_STATS},
                 },
                 agent_reporters={
                     "Name": agent_name,
                     "Type": lambda agent: type(agent).__name__,
                     "Owner": agent_owner_name,
-                    **{x.title: _optional_attribute(x.name) for x in self.STATS},
-                    **{x.title: _optional_attribute(x.name) for x in self.EXTRA_STATS},
+                    **{x.title: _optional_attribute(x.name) for x in type(self).STATS},
+                    **{x.title: _optional_attribute(x.name) for x in type(self).EXTRA_STATS},
                     # This year's salary and base spending, before the year-end escalators.
                     "Salary": _pre_post_attribute("base_salary"),
                     "Spending Base": _pre_post_attribute("base_spending"),
@@ -1140,7 +1085,7 @@ class LifeModel(mesa.Model):
 
     def _monthly_row(self) -> dict:
         row = {"Year": self.year, "Month": self.month}
-        for stat in (*self.STATS, *self.EXTRA_STATS):
+        for stat in (*type(self).STATS, *type(self).EXTRA_STATS):
             row[stat.title] = stat.model_reporter(self)
         return row
 
@@ -1545,9 +1490,6 @@ class LifeModelAgent(mesa.Agent):
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
         declared = frozenset(cls.__dict__.get("STATS_OWNED", frozenset()))
-        unknown = declared - LifeModel.stat_names()
-        if unknown:
-            raise TypeError(f"{cls.__name__}.STATS_OWNED names unknown model stats: {sorted(unknown)}")
         inherited = frozenset().union(*(getattr(base, "STATS_OWNED", frozenset()) for base in cls.__bases__))
         cls.STATS_OWNED = inherited | declared
         priorities: dict[str, int] = {}
@@ -1555,6 +1497,14 @@ class LifeModelAgent(mesa.Agent):
             priorities.update(getattr(base, "STEP_PRIORITY", {}))
         priorities.update(cls.__dict__.get("STEP_PRIORITY", {}))
         cls.STEP_PRIORITY = priorities
+
+    @classmethod
+    def _check_stats_owned(cls) -> None:
+        """Raise TypeError when ``STATS_OWNED`` names a stat no core list or registered country defines."""
+        unknown = cls.STATS_OWNED - LifeModel.stat_names()
+        if unknown:
+            raise TypeError(f"{cls.__name__}.STATS_OWNED names unknown model stats: {sorted(unknown)}")
+        cls._stats_owned_checked = True
 
     def __repr__(self) -> str:
         """``<Class id=N>``, plus the agent's ``name`` when it has one.
@@ -1583,7 +1533,10 @@ class LifeModelAgent(mesa.Agent):
         #: between years). See :attr:`created_during_this_year`.
         self.created_in_stage: str | None = getattr(model, "current_stage", None)
 
-        # Initialize the stats this agent type owns.
+        # Initialize the stats this agent type owns (checked once per class: a country's stats are known once its
+        # pack is registered, which can be after the class is defined).
+        if "_stats_owned_checked" not in type(self).__dict__:
+            type(self)._check_stats_owned()
         for name in self.STATS_OWNED:
             setattr(self, name, 0)
 

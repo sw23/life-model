@@ -39,6 +39,7 @@ from unittest import mock
 
 from ..api import example_spec as load_example
 from ..frame_columns import NEUTRAL_COLUMNS, column_country, country_columns, neutral_frame
+from ..model import LifeModel
 from ..results import RunResult
 from ..spec import build_model
 from ..tools import (
@@ -114,7 +115,7 @@ class TestUSShapeIsUnchanged(unittest.TestCase):
 
     def test_the_us_registers_every_us_column_under_its_name(self):
         _, result = _us_result()
-        us = country_columns("US")
+        us = [column.title for column in country_columns("US")]
         self.assertIn("401k Balance", us)
         self.assertIn("Federal Taxes", us)
         self.assertTrue(set(us) <= set(result.model_frame.columns))
@@ -198,6 +199,123 @@ class TestTwoSystems(unittest.TestCase):
         self.assertAlmostEqual(real.tax_returns.result(key).total, ZY_2027 / deflator, places=6)
         income_tax = real.model_frame.set_index("Year").loc[2027, "Income Tax"]
         self.assertAlmostEqual(income_tax, (1800.0 + ZY_2027 / 8) / deflator, places=6)
+
+
+#: Every model-frame stat column with the U.S. pack registered, in frame order (``STATS`` then ``EXTRA_STATS``).
+FRAME_ORDER = [
+    "Income", "Bank Balance", "Brokerage Balance", "401k Balance", "Useable Balance", "Debt", "Taxes", "Spending",
+    "401k Contrib", "401k Match", "RMDs", "Housing", "Interest Paid", "SS Income", "Charity",
+    "Federal Taxes", "State Taxes", "SS Taxes", "Medicare Taxes", "Life Ins Premiums", "Life Ins Cash Value",
+    "Death Benefits", "Medical Costs", "Dependent Costs", "Pension Income", "NIIT", "Capital Gains", "Stock Vested",
+    "Stock Unvested", "Itemized Deductions", "Credits", "Penalties", "Net Worth", "Traditional IRA Balance",
+    "Roth IRA Balance", "HSA Balance", "529 Balance", "Fixed Income Balance", "Inherited IRA Balance",
+    "Cash Reserve Balance", "Annuity Balance", "DAF Balance", "Trust Balance", "Home Value", "Home Equity",
+    "Mortgage Principal", "AGI", "Taxable Income", "Marginal Rate", "Standard Deduction Taken", "Forced Sales",
+    "Pre-tax Withdrawals",
+]  # fmt: skip
+
+
+class TestFrameByInvolvement(unittest.TestCase):
+    """A country's columns are in a model's frames only when the model involves it; the neutral columns unless every
+    involved country's own columns replace them (the U.S.), and always with more than one currency."""
+
+    def test_the_us_columns_keep_their_places(self):
+        from ..countries.us.frame import US_FRAME_COLUMNS
+        from ..model import LifeModel
+
+        self.assertEqual([s.title for s in LifeModel.STATS], FRAME_ORDER[:15])
+        self.assertEqual([s.title for s in LifeModel.EXTRA_STATS], FRAME_ORDER[15:])
+        self.assertEqual(tuple(c.title for c in country_columns("US")), US_FRAME_COLUMNS)
+        self.assertTrue(all(c.stat is not None and c.country == "US" for c in country_columns("US")))
+        core = {s.title for s in (*LifeModel.CORE_STATS, *LifeModel.CORE_EXTRA_STATS)}
+        self.assertFalse(core & set(US_FRAME_COLUMNS))
+        _, result = _us_result()
+        self.assertEqual(list(result.model_frame.columns), ["Year", *FRAME_ORDER])
+
+    def _zz_model(self, reporting: str) -> LifeModel:
+        """A ZZ resident with a ZZD bank and a job, run 2026-2027 (reporting in USD: two currencies)."""
+        from ..account.bank import BankAccount
+        from ..people.family import Family
+        from ..people.person import Person, Spending
+        from ..work.job import Job, Salary
+        from .stub_countries import register_stub_countries, stub_fx_config
+
+        register_stub_countries(self)
+        model = LifeModel(
+            start_year=2026,
+            end_year=2027,
+            seed=1,
+            checks="strict",
+            config=stub_fx_config(),
+            reporting_currency=reporting,
+        )
+        rae = Person(Family(model), "Rae", 50, 65, Spending(model, base_annual=20000), country="ZZ")
+        BankAccount(rae, company="ZZ Bank", balance=50000, interest_pct=0.0, currency="ZZD")
+        Job(rae, company="ZZ Co", salary=Salary(model, base_annual=60000))
+        return model
+
+    def test_a_zz_model_writes_the_neutral_columns_and_no_us_column(self):
+        from ..countries.us.frame import US_FRAME_COLUMNS
+
+        for reporting in ("ZZD", "USD"):
+            with self.subTest(reporting):
+                model = self._zz_model(reporting)
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    result = model.run()
+                self.assertEqual((list(model.countries), model.multi_currency), (["ZZ"], reporting == "USD"))
+                expected = [t for t in FRAME_ORDER if t not in US_FRAME_COLUMNS]
+                self.assertEqual(list(result.model_frame.columns), ["Year", *expected, *NEUTRAL])
+                for frame in (result.agent_frame, result.model_frame):
+                    self.assertFalse(set(US_FRAME_COLUMNS) & set(frame.columns))
+                self.assertFalse(set(US_FRAME_COLUMNS) & set(result.money_columns))
+                self.assertEqual([s.title for s in (*model.STATS, *model.EXTRA_STATS)], expected)
+                self.assertGreater(result.model_frame["Income Tax"].iloc[0], 0)
+                self.doCleanups()
+
+    def test_a_us_model_with_another_country_keeps_every_column(self):
+        from ..people.person import Person, Spending
+
+        model = self._zz_model("USD")
+        (rae,) = [agent for agent in model.agents if isinstance(agent, Person)]
+        Person(
+            rae.family, "Sam", 50, 65, Spending(model, base_annual=0), country="ZZ", citizenships=["US"]
+        )  # a U.S. citizen abroad: the model involves the U.S. too
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            result = model.run()
+        self.assertEqual(set(model.countries), {"ZZ", "US"})
+        self.assertEqual(list(result.model_frame.columns), ["Year", *FRAME_ORDER, *NEUTRAL])
+
+    def test_a_column_is_placed_after_the_column_it_names(self):
+        from ..frame_columns import FrameColumn, _place
+        from ..model import MoneyStat
+
+        def column(title, after, country, default=False):
+            stat = MoneyStat(f"stat_{title.lower()}", title, country=country)
+            return FrameColumn.of_stat(stat, after=after, default_column=default)
+
+        core = [MoneyStat("stat_a", "A"), MoneyStat("stat_b", "B")]
+        extra = [MoneyStat("stat_c", "C")]
+        columns = [
+            column("X1", "A", "XA", default=True),
+            column("X2", "X1", "XA", default=True),
+            column("X3", "B", "XA"),  # follows the last default column: first of the extra ones
+            column("Y1", "A", "XB", default=True),  # after XA's columns placed after A
+            column("Y2", "nowhere", "XB"),  # unknown: last
+        ]
+        stats, extras = _place(core, extra, columns)
+        self.assertEqual([s.title for s in stats], ["A", "X1", "X2", "Y1", "B"])
+        self.assertEqual([s.title for s in extras], ["X3", "C", "Y2"])
+
+    def test_an_agent_with_an_unknown_stat_fails_when_built(self):
+        from ..model import LifeModelAgent
+
+        class Odd(LifeModelAgent):
+            STATS_OWNED = frozenset({"stat_nowhere"})
+
+        with self.assertRaisesRegex(TypeError, "Odd.STATS_OWNED names unknown model stats: \\['stat_nowhere'\\]"):
+            Odd(LifeModel(start_year=2026, end_year=2026))
 
 
 class TestOneRecordForEverySystem(unittest.TestCase):

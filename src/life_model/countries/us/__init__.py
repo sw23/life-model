@@ -36,8 +36,9 @@ Its country hooks: the health system :data:`~life_model.countries.us.health.US_H
 :data:`~life_model.countries.us.property.US_PROPERTY_RULES` (PMI). The death rules (the §1014 step-up and the
 estate tax, :mod:`life_model.countries.us.estate`) and the home's tax items (§163(h), §121) are the tax system's.
 
-Its model-frame columns (:mod:`life_model.countries.us.frame`) are every core column that names a U.S.
-form, program or product, each under its name and in its place.
+Its model-frame columns (:mod:`life_model.countries.us.frame`) are the columns that name a U.S. form, program or
+product, each an agent stat in its place among the core columns, written for a model that involves the U.S.; a model
+whose only country is the U.S. writes them instead of the neutral columns (``frame_replaces_neutral``).
 
 Its invariants (:mod:`life_model.countries.us.invariants`) check the contribution limits, the required minimum
 distributions and the return's lines. The tools built on U.S. law or data support it (``supported_tools``): the RL
@@ -55,7 +56,7 @@ from typing import Any
 from ...config.models import DEFAULT_STATE_KEY, US_STATE_CODES, USConfigModel
 from ...currency import Currency
 from .. import Country
-from .frame import US_FRAME_COLUMNS
+from .frame import us_frame_columns
 from .health import US_HEALTH_SYSTEM
 from .invariants import US_INVARIANTS
 from .mortality import US_MORTALITY_TABLE
@@ -97,12 +98,13 @@ COUNTRY = Country(
     health_system=US_HEALTH_SYSTEM,
     property_rules=US_PROPERTY_RULES,
     mortality_table=US_MORTALITY_TABLE,
-    frame_columns=US_FRAME_COLUMNS,
+    frame_columns=us_frame_columns,
     order=0,
     simulated=True,
     invariants=US_INVARIANTS,
     supported_tools=frozenset({"rl_env", "slm", "reconcile", "household_goldens", "dashboard"}),
     check_region=_check_state,
+    frame_replaces_neutral=True,
     legacy_return_keys=True,
 )
 

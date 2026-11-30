@@ -19,14 +19,17 @@
 
 Tax amounts convert at the year's average exchange rate, balances at December's. The columns are figured from what
 :func:`capture_year_end` records at each year end and the returns in ``model.tax_returns``, so every model has them in
-memory (:func:`neutral_frame`). By the output-shape rule they are written to the model frame only when the model
-involves more than one country or currency (:func:`writes_neutral_columns`): a U.S.-only model's frame, JSON, CSV and
-Parquet are unchanged.
+memory (:func:`neutral_frame`). They are written to the model frame unless every country the model involves sets
+``Country.frame_replaces_neutral``, and always when the model holds more than one currency
+(:func:`writes_neutral_columns`): a model whose only country is the U.S. writes the U.S. columns instead.
 
 **Country columns.** Each country registers its own columns as ``Country.frame_columns``: a tuple (or a zero-argument
-callable returning one) whose entries are either the title of a column already in the model frame (the U.S. keeps
-every current column, ``countries/us/frame.py``) or a :class:`FrameColumn` with a ``capture`` function, collected at
-each year end of a model that involves the country and appended after the neutral columns.
+callable returning one) of :class:`FrameColumn` objects. A column with a ``stat`` is an agent stat like the core ones
+(the U.S. columns, ``countries/us/frame.py``): every model collects it, in its place after the column ``after`` names
+(:class:`StatList`, ``LifeModel.STATS`` and ``EXTRA_STATS``). A column with a ``capture`` function is collected at
+each year end of a model that involves the country and appended after the neutral columns. A model's frames
+(``RunResult.model_frame``, ``agent_frame``, ``monthly_frame``) carry a country's columns only when the model involves
+the country (:func:`frame_countries`). An entry may also be the title of a core column the country owns.
 """
 
 from collections.abc import Callable
@@ -41,10 +44,13 @@ if TYPE_CHECKING:
 __all__ = [
     "NEUTRAL_COLUMNS",
     "FrameColumn",
+    "StatList",
     "capture_year_end",
     "column_country",
     "country_columns",
+    "frame_countries",
     "neutral_frame",
+    "uninvolved_titles",
     "writes_neutral_columns",
 ]
 
@@ -63,6 +69,31 @@ class FrameColumn:
     capture: Callable[["LifeModel"], Any] | None = None
     #: Whether the value is money in the reporting currency (deflated by ``RunResult.real_terms``).
     money: bool = True
+    #: The agent stat (a :class:`~life_model.model.Stat`) the column aggregates, for a country column collected like
+    #: the core ones (None for a neutral or captured column).
+    stat: Any = None
+    #: The title of the column a stat column follows (a core column or an earlier one of the country's); None: last.
+    after: str | None = None
+    #: Whether a stat column is one of ``get_yearly_stat_df``'s default columns (``LifeModel.STATS``) rather than in
+    #: ``EXTRA_STATS``.
+    default_column: bool = False
+
+    @classmethod
+    def of_stat(cls, stat: Any, *, after: str | None = None, default_column: bool = False) -> "FrameColumn":
+        """The column of agent stat ``stat`` (its title, description, flow, country and whether it is money), placed
+        after the column ``after`` names."""
+        from .model import MoneyStat
+
+        return cls(
+            stat.title,
+            stat.description,
+            flow=stat.flow,
+            country=stat.country,
+            money=isinstance(stat, MoneyStat),
+            stat=stat,
+            after=after,
+            default_column=default_column,
+        )
 
 
 #: The neutral columns, in frame order (see the module docstring).
@@ -120,21 +151,111 @@ def column_country(title: str) -> str | None:
 
 
 def _own_columns(model: "LifeModel") -> list[FrameColumn]:
-    """The :class:`FrameColumn` objects of the countries the model involves, in country order."""
+    """The captured :class:`FrameColumn` objects (those without a ``stat``) of the countries the model involves, in
+    country order."""
     found = []
     for code in model.countries:
         try:
             columns = country_columns(code)
         except ValueError:  # a stub country a test has since unregistered
             continue
-        found.extend(c for c in columns if isinstance(c, FrameColumn))
+        found.extend(c for c in columns if isinstance(c, FrameColumn) and c.stat is None)
     return found
 
 
+def frame_countries(model: "LifeModel") -> tuple[str, ...]:
+    """The countries whose columns the model's frames carry: the countries it involves, or every registered country
+    when it involves none (a model with no people)."""
+    if model.countries:
+        return tuple(model.countries)
+    from .countries import known_countries
+
+    return tuple(country.code for country in known_countries())
+
+
 def writes_neutral_columns(model: "LifeModel") -> bool:
-    """Whether the model frame carries the neutral and country columns: the model involves more than one country
-    or holds more than one currency (the output-shape rule)."""
-    return model.multi_country or model.multi_currency
+    """Whether the model frame carries the neutral and captured country columns: unless every country the model
+    involves sets ``Country.frame_replaces_neutral`` (a U.S.-only model), and always when it holds more than one
+    currency."""
+    if model.multi_currency:
+        return True
+    from .countries import UnknownCountryError, get_country
+
+    for code in model.countries:
+        try:
+            if not get_country(code).frame_replaces_neutral:
+                return True
+        except UnknownCountryError:  # a stub country a test has since unregistered
+            return True
+    return False
+
+
+def _stat_columns(countries: "tuple[Any, ...]") -> list[FrameColumn]:
+    """The stat columns of ``countries`` (registry entries), in country order."""
+    found = []
+    for country in countries:
+        columns = country.frame_columns
+        if callable(columns):
+            columns = columns()
+        found.extend(c for c in columns or () if isinstance(c, FrameColumn) and c.stat is not None)
+    return found
+
+
+def _place(core: list, extra: list, columns: list[FrameColumn]) -> tuple[list, list]:
+    """``core`` and ``extra`` (the core stat lists) with each column's stat placed after the column its ``after``
+    names (and after another country's columns already placed there; last when the title is unknown or None), in
+    ``STATS`` or ``EXTRA_STATS`` as its ``default_column`` says."""
+    order: list = [(stat, True, None) for stat in core] + [(stat, False, None) for stat in extra]
+    for column in columns:
+        position = len(order)
+        titles = [entry[0].title for entry in order]
+        if column.after in titles:
+            position = titles.index(column.after) + 1
+            while position < len(order) and order[position][2] not in (None, column.country):
+                position += 1
+        order.insert(position, (column.stat, column.default_column, column.country))
+    return [stat for stat, default, _ in order if default], [stat for stat, default, _ in order if not default]
+
+
+#: The placed lists, by ``(class, ids of the countries)``: ``(core list, countries, (STATS, EXTRA_STATS))``.
+_PLACED: dict = {}
+
+
+def _placed(owner: type, countries: "tuple[Any, ...]") -> tuple[list, list]:
+    key = (owner, tuple(id(country) for country in countries))
+    found = _PLACED.get(key)
+    if found is None or found[0] is not owner.CORE_STATS:
+        placed = _place(list(owner.CORE_STATS), list(owner.CORE_EXTRA_STATS), _stat_columns(countries))
+        # The entry holds the countries, so the ids in its key stay theirs.
+        found = _PLACED[key] = (owner.CORE_STATS, countries, placed)
+    return found[2]
+
+
+class StatList:
+    """``LifeModel.STATS`` / ``EXTRA_STATS``: the core stats (``CORE_STATS`` / ``CORE_EXTRA_STATS``) with the
+    registered countries' stat columns in their places. On the class, every registered country's (what the data
+    collector collects); on a model, those of the countries its frames carry (:func:`frame_countries`)."""
+
+    def __init__(self, extra: bool):
+        self.extra = extra
+
+    def __get__(self, model: "LifeModel | None", owner: type) -> list:
+        from .countries import known_countries
+
+        countries = known_countries()
+        if model is not None and hasattr(model, "countries"):
+            carried = set(frame_countries(model))
+            countries = tuple(c for c in countries if c.code in carried)
+        return list(_placed(owner, countries)[1 if self.extra else 0])
+
+
+def uninvolved_titles(model: "LifeModel") -> list[str]:
+    """The titles of the registered countries' stat columns that the model's frames do not carry (those of the
+    countries it does not involve)."""
+    from .countries import known_countries
+
+    carried = set(frame_countries(model))
+    return [column.title for column in _stat_columns(tuple(c for c in known_countries() if c.code not in carried))]
 
 
 def class_balances(account: Any, year: int) -> dict[str, float]:
@@ -211,5 +332,5 @@ def neutral_frame(model: "LifeModel") -> pd.DataFrame:
 
 
 def money_titles(model: "LifeModel") -> list[str]:
-    """The titles of the money columns :func:`neutral_frame` adds for ``model``."""
+    """The titles of the money columns :func:`neutral_frame` adds for ``model`` (the neutral and captured ones)."""
     return [c.title for c in (*NEUTRAL_COLUMNS, *_own_columns(model)) if c.money]

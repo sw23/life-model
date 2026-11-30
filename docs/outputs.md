@@ -22,9 +22,15 @@ accumulates month by month over the year and restarts at 0 each January (an agen
 the year, such as a decedent, keeps its flows in that year's total); the others are balances read
 at the year end. In a model that holds more than one currency, each owner's money is converted into
 the reporting currency before it is summed (a flow at the year's average rate, a balance at the
-month's rate; a person's own stats are kept in the reporting currency as they accrue). The
-**Country** column names the country that registered a column as its own (`Country.frame_columns`);
-the U.S. keeps every current column under its name.
+month's rate; a person's own stats are kept in the reporting currency as they accrue).
+
+**Set** names the core list that defines a column: `CORE_STATS` columns are `STATS`, the default
+columns of `get_yearly_stat_df`, and `CORE_EXTRA_STATS` columns are `EXTRA_STATS`. A **Country**
+column is that country's own (`Country.frame_columns`, defined in its pack), shown in its place: it is
+among `STATS` or `EXTRA_STATS` as its pack says, and a model's frames (`RunResult.model_frame`,
+`agent_frame` and `monthly_frame`) carry it only when the model involves the country. A model that
+involves no country (no people) carries every country's columns. The data collector
+(`model.datacollector`) and `model.monthly_frame()` collect every registered country's columns.
 
 | Column | Attribute | Set | Owners | Aggregate | Money | Flow | Country | Description |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -32,42 +38,42 @@ the U.S. keeps every current column under its name.
 | Income | `stat_gross_income` | STATS | Job, StockPlan | sum | yes | yes |  | Gross income made in the year (salary, bonus, RSU vests). |
 | Bank Balance | `stat_bank_balance` | STATS | Person | sum | yes |  |  | Bank account balances at year end, after December's bills and the taxes. |
 | Brokerage Balance | `stat_brokerage_balance` | STATS | Person | sum | yes |  |  | Taxable brokerage balances at year end. |
-| 401k Balance | `stat_401k_balance` | STATS | Job401kAccount | sum | yes |  | US | 401k balances (pre-tax plus Roth) at year end. |
-| Useable Balance | `stat_useable_balance` | STATS | BankAccount, InheritedPretaxAccount, RetirementAccount | sum | yes |  | US | Balances usable without penalty (banks, 401ks past 59.5). |
+| 401k Balance | `stat_401k_balance` |  | Job401kAccount | sum | yes |  | US | 401k balances (pre-tax plus Roth) at year end. |
+| Useable Balance | `stat_useable_balance` |  | BankAccount, InheritedPretaxAccount, RetirementAccount | sum | yes |  | US | Balances usable without penalty (banks, 401ks past 59.5). |
 | Debt | `stat_debt` | STATS | Family | sum | yes |  |  | Unpaid-bills debt plus outstanding loan and mortgage balances. |
-| Taxes | `stat_taxes_paid` | STATS | Person | sum | yes | yes | US | All taxes paid in the year: federal, state, payroll, NIIT, net of credits. |
+| Taxes | `stat_taxes_paid` |  | Person | sum | yes | yes | US | All taxes paid in the year: federal, state, payroll, NIIT, net of credits. |
 | Spending | `stat_money_spent` | STATS | Person | sum | yes | yes |  | Living expenses plus one-time expenses charged in the year. |
-| 401k Contrib | `stat_retirement_contrib` | STATS | Job | sum | yes | yes | US | Employee 401k deferrals (pre-tax and Roth) in the year. |
-| 401k Match | `stat_retirement_match` | STATS | Job | sum | yes | yes | US | Employer 401k match in the year. |
-| RMDs | `stat_required_min_distrib` | STATS | Job401kAccount, RegisteredAccount, TraditionalIRA | sum | yes | yes | US | Required minimum distributions taken in the year. |
+| 401k Contrib | `stat_retirement_contrib` |  | Job | sum | yes | yes | US | Employee 401k deferrals (pre-tax and Roth) in the year. |
+| 401k Match | `stat_retirement_match` |  | Job | sum | yes | yes | US | Employer 401k match in the year. |
+| RMDs | `stat_required_min_distrib` | STATS | Job401kAccount, RegisteredAccount, TraditionalIRA | sum | yes | yes |  | Required minimum distributions taken in the year. |
 | Housing | `stat_housing_costs` | STATS | Person | sum | yes | yes |  | Mortgage payments, home expenses and rent paid in the year. |
 | Interest Paid | `stat_interest_paid` | STATS | Person | sum | yes | yes |  | Interest charged on mortgages, loans and carried debt. |
-| SS Income | `stat_ss_income` | STATS | Person | sum | yes | yes | US | Social Security benefits received in the year. |
+| SS Income | `stat_ss_income` |  | Person | sum | yes | yes | US | Social Security benefits received in the year. |
 | Charity | `stat_charitable_donations` | STATS | Donation, DonorAdvisedFund | sum | yes | yes |  | Charitable donations (direct and DAF grants) in the year. |
-| Federal Taxes | `stat_taxes_paid_federal` | EXTRA_STATS | Person | sum | yes | yes | US | Federal income tax, including penalties. |
-| State Taxes | `stat_taxes_paid_state` | EXTRA_STATS | Person | sum | yes | yes | US | State income tax. |
-| SS Taxes | `stat_taxes_paid_ss` | EXTRA_STATS | Person | sum | yes | yes | US | Social Security payroll tax. |
-| Medicare Taxes | `stat_taxes_paid_medicare` | EXTRA_STATS | Person | sum | yes | yes | US | Medicare payroll tax (incl. the additional tax). |
+| Federal Taxes | `stat_taxes_paid_federal` |  | Person | sum | yes | yes | US | Federal income tax, including penalties. |
+| State Taxes | `stat_taxes_paid_state` |  | Person | sum | yes | yes | US | State income tax. |
+| SS Taxes | `stat_taxes_paid_ss` |  | Person | sum | yes | yes | US | Social Security payroll tax. |
+| Medicare Taxes | `stat_taxes_paid_medicare` |  | Person | sum | yes | yes | US | Medicare payroll tax (incl. the additional tax). |
 | Life Ins Premiums | `stat_premium_payments` | EXTRA_STATS | LifeInsurance | sum | yes | yes |  | Life insurance premiums paid in the year. |
 | Life Ins Cash Value | `stat_cash_value` | EXTRA_STATS | LifeInsurance | sum | yes |  |  | Whole-life cash value. |
 | Death Benefits | `stat_death_benefit_paid` | EXTRA_STATS | LifeInsurance | sum | yes | yes |  | Life insurance death benefits paid out. |
 | Medical Costs | `stat_medical_costs` | EXTRA_STATS | BridgeCoverage, LongTermCare, MedicalCosts, PublicHealthCoverage | sum | yes | yes |  | Healthcare, Medicare and long-term-care costs. |
 | Dependent Costs | `stat_dependent_costs` | EXTRA_STATS | Child, Dependent | sum | yes | yes |  | Child and dependent costs charged in the year. |
 | Pension Income | `stat_pension_income` | EXTRA_STATS | Pension | sum | yes | yes |  | Defined-benefit pension income received. |
-| NIIT | `stat_taxes_paid_niit` | EXTRA_STATS | Person | sum | yes | yes | US | Net investment income tax. |
+| NIIT | `stat_taxes_paid_niit` |  | Person | sum | yes | yes | US | Net investment income tax. |
 | Capital Gains | `stat_capital_gains` | EXTRA_STATS | Person | sum | yes | yes |  | Net capital gains realized (after loss netting). |
 | Stock Vested | `stat_stock_vested` | EXTRA_STATS | StockPlan | sum | yes | yes |  | Value of stock compensation vesting in the year. |
 | Stock Unvested | `stat_stock_unvested` | EXTRA_STATS | StockPlan | sum | yes |  |  | Value of unvested stock grants at year end. |
-| Itemized Deductions | `stat_itemized_deductions` | EXTRA_STATS | Person | sum | yes | yes | US | Itemized deductions claimed (0 when standard was taken). |
-| Credits | `stat_tax_credits` | EXTRA_STATS | Person | sum | yes | yes | US | Tax credits (child tax credit, ...) claimed. |
-| Penalties | `stat_tax_penalties` | EXTRA_STATS | Person | sum | yes | yes | US | Additional taxes (early-withdrawal penalties); part of Federal Taxes. |
+| Itemized Deductions | `stat_itemized_deductions` |  | Person | sum | yes | yes | US | Itemized deductions claimed (0 when standard was taken). |
+| Credits | `stat_tax_credits` |  | Person | sum | yes | yes | US | Tax credits (child tax credit, ...) claimed. |
+| Penalties | `stat_tax_penalties` |  | Person | sum | yes | yes | US | Additional taxes (early-withdrawal penalties); part of Federal Taxes. |
 | Net Worth | `stat_net_worth` | EXTRA_STATS | Person | sum | yes |  |  | Assets minus liabilities at year end (the household balance sheet the conservation check uses). |
-| Traditional IRA Balance | `stat_traditional_ira_balance` | EXTRA_STATS | TraditionalIRA | sum | yes |  | US | Traditional IRA balances at year end. |
-| Roth IRA Balance | `stat_roth_ira_balance` | EXTRA_STATS | RothIRA | sum | yes |  | US | Roth IRA balances at year end. |
-| HSA Balance | `stat_hsa_balance` | EXTRA_STATS | HealthSavingsAccount | sum | yes |  | US | Health savings account balances at year end. |
-| 529 Balance | `stat_529_balance` | EXTRA_STATS | Plan529 | sum | yes |  | US | 529 education plan balances at year end. |
+| Traditional IRA Balance | `stat_traditional_ira_balance` |  | TraditionalIRA | sum | yes |  | US | Traditional IRA balances at year end. |
+| Roth IRA Balance | `stat_roth_ira_balance` |  | RothIRA | sum | yes |  | US | Roth IRA balances at year end. |
+| HSA Balance | `stat_hsa_balance` |  | HealthSavingsAccount | sum | yes |  | US | Health savings account balances at year end. |
+| 529 Balance | `stat_529_balance` |  | Plan529 | sum | yes |  | US | 529 education plan balances at year end. |
 | Fixed Income Balance | `stat_fixed_income_balance` | EXTRA_STATS | FixedIncomeHolding | sum | yes |  |  | CDs, Treasuries, I bonds and bond funds (fixed-income holdings) at year end. |
-| Inherited IRA Balance | `stat_inherited_ira_balance` | EXTRA_STATS | InheritedPretaxAccount | sum | yes |  | US | Inherited (10-year rule) IRA balances. |
+| Inherited IRA Balance | `stat_inherited_ira_balance` |  | InheritedPretaxAccount | sum | yes |  | US | Inherited (10-year rule) IRA balances. |
 | Cash Reserve Balance | `stat_cash_reserve_balance` | EXTRA_STATS | CashReserve | sum | yes |  |  | Earmarked cash held until its release date (counted in net worth, not in Bank Balance). |
 | Annuity Balance | `stat_annuity_balance` | EXTRA_STATS | Annuity | sum | yes |  |  | Annuity accumulation balances plus annuitized reserves. |
 | DAF Balance | `stat_daf_balance` | EXTRA_STATS | DonorAdvisedFund | sum | yes |  |  | Donor-advised fund balances (not counted in net worth). |
@@ -75,20 +81,23 @@ the U.S. keeps every current column under its name.
 | Home Value | `stat_home_value` | EXTRA_STATS | Home | sum | yes |  |  | Market value of homes owned at year end. |
 | Home Equity | `stat_home_equity` | EXTRA_STATS | Home | sum | yes |  |  | Home value minus the mortgage balance. |
 | Mortgage Principal | `stat_mortgage_principal` | EXTRA_STATS | Mortgage | sum | yes |  |  | Mortgage balances at year end. |
-| AGI | `stat_agi` | EXTRA_STATS | Person | sum | yes | yes | US | Adjusted gross income on the year's returns. |
-| Taxable Income | `stat_taxable_income` | EXTRA_STATS | Person | sum | yes | yes | US | Taxable income on the year's returns. |
-| Marginal Rate | `stat_marginal_rate` | EXTRA_STATS | Person | max | no |  | US | Federal ordinary bracket rate (percent) of the last taxable dollar (max across returns). |
-| Standard Deduction Taken | `stat_standard_deduction_taken` | EXTRA_STATS | Person | max | no |  | US | Whether a return took the standard deduction (True if any did). |
+| AGI | `stat_agi` |  | Person | sum | yes | yes | US | Adjusted gross income on the year's returns. |
+| Taxable Income | `stat_taxable_income` |  | Person | sum | yes | yes | US | Taxable income on the year's returns. |
+| Marginal Rate | `stat_marginal_rate` |  | Person | max | no |  | US | Federal ordinary bracket rate (percent) of the last taxable dollar (max across returns). |
+| Standard Deduction Taken | `stat_standard_deduction_taken` |  | Person | max | no |  | US | Whether a return took the standard deduction (True if any did). |
 | Forced Sales | `stat_forced_sales` | EXTRA_STATS | Person | sum | yes | yes |  | Brokerage holdings the payment waterfall sold to pay bills and taxes. |
-| Pre-tax Withdrawals | `stat_pretax_withdrawals` | EXTRA_STATS | Person | sum | yes | yes | US | 401k/IRA/HSA money the payment waterfall withdrew to pay bills and taxes (RMDs excluded). |
+| Pre-tax Withdrawals | `stat_pretax_withdrawals` |  | Person | sum | yes | yes | US | 401k/IRA/HSA money the payment waterfall withdrew to pay bills and taxes (RMDs excluded). |
 
 ### Neutral columns
 
 Every model figures these (`life_model.frame_columns`), in the reporting currency:
-`RunResult.neutral_frame` has them, with `Year`. By the output-shape rule the model frame (and its
-JSON, CSV and Parquet) carries them only when the model involves more than one country or currency,
-after the columns above and before any country's own `FrameColumn`s; a U.S.-only model writes
-exactly the columns above. Tax amounts convert at the year's average rate, balances at December's.
+`RunResult.neutral_frame` has them, with `Year`. The model frame (and its JSON, CSV and Parquet)
+carries them after the columns above and before any country's captured `FrameColumn`s, unless every
+country the model involves sets `Country.frame_replaces_neutral`, and always when the model holds more
+than one currency. The U.S. sets it, so a model whose only country is the U.S. writes exactly the
+columns above. A model in another country alone (a Canadian household) writes the core columns and
+these, and none of the U.S. columns; a model that involves the U.S. and another country writes both.
+Tax amounts convert at the year's average rate, balances at December's.
 
 | Column | Money | Flow | Description |
 | --- | --- | --- | --- |

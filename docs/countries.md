@@ -79,15 +79,15 @@ test packs ZZ and ZY (`life_model/tests/stub_countries/`) are small ones, regist
    process-wide singletons that every model shares (Monte Carlo trials, `compare`, a second run in one process), so
    they hold no state of a run: a person's goes in their profile, and the rest (a tax system's own basis record, its
    deemed dispositions) in `model.country_state(cc)`, a dict the model keeps for the pack.
-9. **Frame columns** (`frame_columns=`): the country's own model-frame columns, as `FrameColumn`s with a `capture`
-   function (see [Outputs](#outputs)).
+9. **Frame columns** (`frame_columns=`): the country's own model-frame columns, as `FrameColumn`s: an agent stat
+   placed after a column it names, or a `capture` function (see [Outputs](#outputs)).
 10. **Economy.** The currency's series: pack defaults (`realized_economy=`), the config's `economy.currencies.<CODE>`
     and an exchange rate to the reporting currency (`economy.fx.pairs`; two other currencies convert through it). A
     spec can override both (`economy.currencies`, `economy.fx`).
 11. **Registry slots the engine does not read.** The registry checks and keeps these, and no engine code reads
-    them: `reconciler` (a reconciliation with the forms filed there), `frame_replaces_neutral` (a legacy output
-    shape), `aliases` (legacy attribute names on neutral classes), and the config model's `cost_levels()` (None by
-    default). `legacy_return_keys` is read: see [Outputs](#outputs).
+    them: `reconciler` (a reconciliation with the forms filed there), `aliases` (legacy attribute names on neutral
+    classes), and the config model's `cost_levels()` (None by default). `frame_replaces_neutral` and
+    `legacy_return_keys` (legacy output shapes) are read: see [Outputs](#outputs).
 12. **Tests and docs.** A hand-worked worksheet test in the style of the household goldens, strict checks with
     conservation per currency, and a section here. Run the neutral audit (`tests/test_neutral_audit.py`): no
     module outside the packs may import the pack, name its country or currency code, or read its config paths.
@@ -592,13 +592,19 @@ unpaid-bills debt), stays the construction residence's; a tax system's balance l
 Balance` and `Tax-Free Balance` in the reporting currency (`life_model.frame_columns`, `RunResult.neutral_frame`):
 the tax columns from every system's `TaxResult` (at the year's average rate), the payroll contributions withheld for
 a system that does not settle them on its return (`TaxSystemDefaults.payroll_on_return`), and the year-end balances
-of kinded accounts by the classification rule (at December's rate). The model frame carries them only when the model
-involves more than one country or currency, so a U.S. household's outputs are unchanged.
+of kinded accounts by the classification rule (at December's rate). The model frame carries them unless every
+country the model involves sets `Country.frame_replaces_neutral` (its own columns stand in for them), and always when
+the model holds more than one currency. The U.S. sets it, so a U.S. household's outputs are unchanged; a household in
+any other country alone (a Canadian one) gets the neutral columns.
 
-**Country columns.** `Country.frame_columns` lists a country's own columns: titles of core columns it owns (the U.S.
-keeps every current column under its name: `countries/us/frame.py`) and `FrameColumn(title, description, flow=,
-capture=)` objects, captured at each year end of a model that involves the country and appended after the neutral
-columns.
+**Country columns.** `Country.frame_columns` lists a country's own columns, as `FrameColumn`s. A stat column
+(`FrameColumn.of_stat(stat, after=, default_column=)`) is an agent stat collected like the core ones, placed after the
+column `after` names (in `LifeModel.STATS` when `default_column`, else in `EXTRA_STATS`): the U.S. columns
+(`countries/us/frame.py`: `401k Balance`, `Federal Taxes`, `AGI`, ...) keep their places this way. A captured column
+(`FrameColumn(title, description, flow=, capture=)`) is read at each year end of a model that involves the country and
+appended after the neutral columns. A model's frames (`RunResult.model_frame`, `agent_frame`, `monthly_frame`) carry a
+country's columns only when the model involves the country: a household in ZZ or Canada alone has no U.S. column. The
+core columns (`LifeModel.CORE_STATS`, `CORE_EXTRA_STATS`) name no country.
 
 **Money sums.** In a model with more than one currency every model-frame money column converts each owner's value into
 the reporting currency before summing (a flow at the year's average rate, a balance at the month's); a person's own

@@ -115,8 +115,7 @@ class TestStubDefaultCountry(unittest.TestCase):
     @pytest.mark.xfail(
         strict=True,
         reason="waits for a neutral base config that stands alone with the U.S. tree loaded only when involved, country "
-        "profiles made only on connection, the model frame by involvement, explain() wording from the currency and "
-        "neutral validator wording",
+        "profiles made only on connection, explain() wording from the currency and neutral validator wording",
     )
     def test_a_stub_default_country_needs_nothing_from_the_us(self):
         from ..config.models import USConfigModel
@@ -262,7 +261,6 @@ class TestGeneratedDocs(unittest.TestCase):
         self.assertTrue(modules)
         self.assertEqual(dollars, [])
 
-    @pytest.mark.xfail(strict=True, reason="waits for the U.S. columns defined in the U.S. pack")
     def test_the_outputs_glossary_marks_no_core_column_with_a_country(self):
         text = (REPO / "docs" / "outputs.md").read_text(encoding="utf-8")
         rows = _rows(_sections(text)["Model frame (one row per year)"])

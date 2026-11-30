@@ -198,6 +198,14 @@ def _result_paragraph(code: str, unit_id: int, result: TaxResult, people: dict, 
     return lines
 
 
+def _carried(model: "LifeModel", frame: pd.DataFrame) -> pd.DataFrame:
+    """``frame`` (a collected frame of ``model``) without the columns of the countries the model does not involve."""
+    from .frame_columns import uninvolved_titles
+
+    dropped = [title for title in uninvolved_titles(model) if title in frame.columns]
+    return frame.drop(columns=dropped) if dropped else frame
+
+
 def _require_parquet() -> None:
     try:
         import pyarrow  # noqa: F401
@@ -322,9 +330,9 @@ class RunResult:
         if self._model_frame is None and self._model is not None and self._model.datacollector is not None:
             from .frame_columns import neutral_frame, writes_neutral_columns
 
-            frame = self._model.datacollector.get_model_vars_dataframe().reset_index(drop=True)
+            frame = _carried(self._model, self._model.datacollector.get_model_vars_dataframe().reset_index(drop=True))
             if writes_neutral_columns(self._model):
-                # The neutral and country columns, only for a model with another country or currency.
+                # The neutral and captured country columns, unless the model's countries' own columns replace them.
                 frame = frame.join(neutral_frame(self._model).set_index("Year"), on="Year")
             self._model_frame = frame
         return self._model_frame
@@ -350,7 +358,7 @@ class RunResult:
     def agent_frame(self) -> pd.DataFrame | None:
         """Per-agent stats, one row per agent per year, with ``Year``, ``Step`` and ``AgentID`` columns."""
         if self._agent_frame is None and self._model is not None and self._model.datacollector is not None:
-            frame = self._model.datacollector.get_agent_vars_dataframe().reset_index()
+            frame = _carried(self._model, self._model.datacollector.get_agent_vars_dataframe().reset_index())
             years = self.model_frame["Year"].tolist() if self.model_frame is not None else []
             frame.insert(0, "Year", [int(years[int(step) - 1]) for step in frame["Step"]])
             frame["Step"] = frame["Step"].astype(int)
@@ -411,7 +419,7 @@ class RunResult:
         None. Its December rows equal :attr:`model_frame`."""
         model = self._model
         if self._monthly_frame is None and model is not None and model.collect == "month" and model.datacollector:
-            self._monthly_frame = model.monthly_frame()
+            self._monthly_frame = _carried(model, model.monthly_frame())
         return self._monthly_frame
 
     @property

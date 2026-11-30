@@ -160,9 +160,10 @@ fixtures use only synthetic names (a test enforces an allowlist).
   `conservation()`, and `to_json/to_csv/to_parquet/load`. `MonteCarlo` (`montecarlo.py`) runs seeded trials.
   Neutral outputs: `frame_columns.py` figures the neutral columns (`Income Tax`, `Payroll
   Contributions`, `Foreign Tax Credit`, `Tax-Deferred Balance`, `Tax-Free Balance`, reporting currency) for every
-  model (`RunResult.neutral_frame`), written to the model frame only when `model.multi_country` or
-  `model.multi_currency`; `Country.frame_columns` registers a country's own columns (the U.S. keeps every current
-  one, `countries/us/frame.py`). `tax_returns[(system, year, unit_id)]` reaches any system's return (`tax_returns.py`; the
+  model (`RunResult.neutral_frame`), written to the model frame unless every country the model involves sets
+  `Country.frame_replaces_neutral` (the U.S.), and always with more than one currency; `Country.frame_columns` registers
+  a country's own columns (the U.S. ones are agent stats in their places, `countries/us/frame.py`), which a model's
+  frames carry only when the model involves the country. `tax_returns[(system, year, unit_id)]` reaches any system's return (`tax_returns.py`; the
   coordinator records other systems' `TaxResult`s; `(year, unit_id)`, iteration and `len` are the returns of the pack
   that sets `Country.legacy_return_keys`, the U.S.), and `explain()`
   adds a neutral paragraph per other system, with each system's settlement month. `life_model.supported_tools`
