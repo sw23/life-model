@@ -1708,39 +1708,36 @@ def tax_refund_label(person) -> str:
     return f"TaxRefund:{person.unique_id}"
 
 
-def _balance_attribute(person, label: str) -> str | None:
-    """The record attribute holding ``label``'s balance: ``taxes_owed`` / ``tax_refund_due`` for the person's own
-    labels (:func:`tax_due_label`, :func:`tax_refund_label`) while a system answers to the two-part keys, None for
-    another system's (``tax_balances``)."""
+def _two_part_record(person, label: str, *, make: bool):
+    """``(record, attribute)`` holding ``label``'s balance when it is one of the person's own two-part labels
+    (:func:`tax_due_label`, :func:`tax_refund_label`) and a system answers to the two-part keys: the person's record
+    for that system (:attr:`CountryProfile.taxes_owed`, ``tax_refund_due``; None without one when ``make`` is False).
+    ``(None, None)`` for another system's label (``tax_balances``)."""
     if label == f"TaxDue:{person.unique_id}":
         attribute = "taxes_owed"
     elif label == f"TaxRefund:{person.unique_id}":
         attribute = "tax_refund_due"
     else:
-        return None
-    return attribute if legacy_return_system() is not None else None
-
-
-def _two_part_record(person, *, make: bool):
-    """The person's record for the system whose returns answer to the two-part keys, which holds the balances on
-    their own labels (:attr:`CountryProfile.taxes_owed`); None without one when ``make`` is False."""
-    return person.country_record(legacy_return_system(), make=make)
+        return None, None
+    code = legacy_return_system()
+    if code is None:
+        return None, None
+    return person.country_record(code, make=make), attribute
 
 
 def tax_balance(person, label: str) -> float:
     """``person``'s balance (positive) on tax balance label ``label``: a balance due or a refund receivable."""
-    attribute = _balance_attribute(person, label)
+    record, attribute = _two_part_record(person, label, make=False)
     if attribute is not None:
-        record = _two_part_record(person, make=False)
         return 0.0 if record is None else getattr(record, attribute)
     return person.tax_balances.get(label, 0.0)
 
 
 def set_tax_balance(person, label: str, amount: float) -> None:
     """Set ``person``'s balance on tax balance label ``label`` (a zero balance on another system's label is dropped)."""
-    attribute = _balance_attribute(person, label)
+    record, attribute = _two_part_record(person, label, make=True)
     if attribute is not None:
-        setattr(_two_part_record(person, make=True), attribute, amount)
+        setattr(record, attribute, amount)
     elif amount:
         person.tax_balances[label] = amount
     else:

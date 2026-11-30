@@ -60,6 +60,7 @@ __all__ = [
     "parse_jurisdiction",
     "region_field_country",
     "register_country",
+    "registry_generation",
     "require_supported",
     "set_default_country",
     "unregister_country",
@@ -351,11 +352,26 @@ def register_country(country: Country, *, test_only: bool = False) -> Country:
     new_currency = country.currency.code not in {c.code for c in known_currencies()}
     register_currency(country.currency, test_only=test_only)
     _COUNTRIES[country.code] = country
+    _changed()
     if test_only:
         _TEST_ONLY.add(country.code)
         if new_currency:
             _TEST_CURRENCIES[country.code] = country.currency.code
     return country
+
+
+_GENERATION = 0
+
+
+def _changed() -> None:
+    global _GENERATION
+    _GENERATION += 1
+
+
+def registry_generation() -> int:
+    """A number that changes whenever a country is registered or removed: a key for caching an answer read off the
+    registry."""
+    return _GENERATION
 
 
 def on_register(callback: Callable[[Country], None]) -> None:
@@ -381,6 +397,7 @@ def unregister_country(code: str) -> None:
     global _DEFAULT
     _TEST_ONLY.discard(code)
     del _COUNTRIES[code]
+    _changed()
     if _DEFAULT == code:
         _DEFAULT = None
     currency = _TEST_CURRENCIES.pop(code, None)

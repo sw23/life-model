@@ -26,7 +26,7 @@ ALLOWLIST = (
     ("config/financial_config.py", "FinancialConfig", "config", "tax_year", 1, "reads the U.S. year table"),
     ("config/financial_config.py", "__getattr__", "import", "life_model.countries.us.config", 1, "a lazy legacy re-export"),
     ("config/models.py", "__getattr__", "import", "life_model.countries.us.config", 1, "lazy legacy re-export of the U.S. config models"),
-    ("debt/student_loan.py", "StudentLoan", "config", "model.config", 2, "reads the U.S. config tree"),
+    ("debt/student_loan.py", "StudentLoan", "config", "model.config", 2, "a product rule the U.S. tax system reads: the Repayment Assistance Plan"),
     ("dependents/__init__.py", "__getattr__", "import", "life_model.countries.us.agents.plan529", 1, "a lazy legacy re-export"),
     ("dependents/dependent.py", "Dependent", "config", "tax_params_for_year", 1, "reads the U.S. tax parameters"),
     ("dependents/plan529.py", "<module>", "import", "life_model.countries.us.agents.plan529", 1, "an alias module: the legacy import path"),
