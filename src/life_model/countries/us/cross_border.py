@@ -196,6 +196,9 @@ def is_us_person(person: Any, year: int, month: int) -> bool:
 
 def us_kinds(person: Any, year: int) -> "list[ConnectionKind]":
     """The U.S. connection kind of each month of ``year`` (index 0 is January), see the module docstring."""
+    timeline = getattr(person, "_residency", None)
+    if timeline is not None and len(timeline) == 1 and timeline[0][1].country == US:
+        return [RESIDENT] * 12  # one residence, in the U.S.: resident every month
     elected = None
     kinds = []
     for month in range(1, 13):
