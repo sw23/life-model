@@ -11,7 +11,7 @@ from ..countries import get_country, on_register, region_field_country
 from ..frame_columns import reports_country_stats
 from ..jurisdiction import Citizenship, Jurisdiction
 from ..ledger import FlowKind, cash_label, debt_label
-from ..model import Event, EventKind, LifeModel, LifeModelAgent, snap_money
+from ..model import Event, EventKind, LifeModel, LifeModelAgent, month_index, snap_money
 from ..mortality_table import monthly_hazard
 from ..services.debt_service import DebtService
 from ..situs import assign_situs
@@ -747,8 +747,6 @@ class Person(LifeModelAgent):
 
     def residence_at(self, year: int, month: int = 12) -> "Jurisdiction":
         """The residence in ``year``-``month`` (the first entry for a month before the timeline starts)."""
-        from ..model import month_index
-
         target = month_index(year, month)
         current = self._residency[0][1]
         for index, place in self._residency:

@@ -226,7 +226,7 @@ def warn_if_mixed_states(members) -> None:
     caller the warning points at.
     """
     head = members[0]
-    declared = {m.state for m in members if m.state is not None}
+    declared = {state for state in (m.state for m in members) if state is not None}
     if len(declared) > 1 and not getattr(head, "_warned_mixed_state_unit", False):
         head._warned_mixed_state_unit = True
         warnings.warn(

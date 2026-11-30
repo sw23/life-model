@@ -1714,16 +1714,19 @@ def _two_part_record(person, label: str, *, make: bool):
     (:func:`tax_due_label`, :func:`tax_refund_label`) and a system answers to the two-part keys: the person's record
     for that system (:attr:`CountryProfile.taxes_owed`, ``tax_refund_due``; None without one when ``make`` is False).
     ``(None, None)`` for another system's label (``tax_balances``)."""
-    if label == f"TaxDue:{person.unique_id}":
-        attribute = "taxes_owed"
-    elif label == f"TaxRefund:{person.unique_id}":
-        attribute = "tax_refund_due"
+    if label.startswith("TaxDue:"):
+        attribute, owner = "taxes_owed", label[7:]
+    elif label.startswith("TaxRefund:"):
+        attribute, owner = "tax_refund_due", label[10:]
     else:
+        return None, None
+    if owner != str(person.unique_id):
         return None, None
     code = legacy_return_system()
     if code is None:
         return None, None
-    return person.country_record(code, make=make), attribute
+    record = person._profiles.get(code)
+    return (person.country_record(code, make=make) if record is None else record), attribute
 
 
 def tax_balance(person, label: str) -> float:

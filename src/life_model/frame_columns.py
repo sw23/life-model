@@ -138,15 +138,23 @@ NEUTRAL_COLUMNS: tuple[FrameColumn, ...] = (
 _DEFERRED, _FREE = "Tax-Deferred Balance", "Tax-Free Balance"
 
 
+#: Each country's columns as last built, by code: ``(the Country.frame_columns value they came from, the columns)``.
+_COLUMNS: dict[str, tuple[Any, tuple]] = {}
+
+
 def country_columns(code: str) -> tuple:
     """Country ``code``'s registered columns (``Country.frame_columns``): titles of core columns it owns, and
-    :class:`FrameColumn` objects of its own."""
+    :class:`FrameColumn` objects of its own. A callable slot is called once and its columns kept until the country
+    registers another value."""
     from .countries import get_country
 
     columns = get_country(code).frame_columns
-    if callable(columns):
-        columns = columns()
-    return tuple(columns or ())
+    kept = _COLUMNS.get(code)
+    if kept is not None and kept[0] is columns:
+        return kept[1]
+    found = tuple((columns() if callable(columns) else columns) or ())
+    _COLUMNS[code] = (columns, found)
+    return found
 
 
 def column_country(title: str) -> str | None:
