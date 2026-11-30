@@ -67,7 +67,10 @@ def _pcts(schedule) -> list[float] | None:
 class _Extractor:
     def __init__(self, model):
         self.model = model
+        #: The model's config: its scenario, and the U.S. tree for a U.S. account's defaults (read only then).
         self.config = model.config
+        #: The neutral sections, read without loading a country's tree.
+        self.base = model.base_config
         household = getattr(model, "household", None)
         self.source_meta: s.Meta | None = household.spec.meta if household is not None else None
         # After the model has stepped, the spec describes the current state as a fresh start: the
@@ -291,8 +294,8 @@ class _Extractor:
         return None if self.model.reporting_currency == implied else self.model.reporting_currency
 
     def economy(self) -> s.Economy | None:
-        current = self.config.economy
-        baseline = FinancialConfig(scenario=self.config.scenario).economy
+        current = self.base.economy
+        baseline = FinancialConfig(scenario=self.config.scenario).base.economy
         values = self._series(current, baseline)
         # Other currencies' series and the exchange rates, where they differ from the config's.
         currencies = {}
@@ -620,7 +623,7 @@ class _Extractor:
     def stock_plan(self, plan) -> s.StockPlan:
         from ..work.stock import VestingSchedule
 
-        equity = self.config.equity_comp
+        equity = self.base.equity_comp
         default = VestingSchedule.from_name(equity.default_schedule, equity.default_vesting_years)
         schedule = _none_if(_pcts(plan.schedule), _pcts(default))
         signon_schedule = _pcts(plan.signon_schedule)
@@ -701,7 +704,7 @@ class _Extractor:
                     balance=bank.balance,
                     interest_pct=_growth(bank._interest_rate_override),
                     compounding=None
-                    if bank.compound_rate == cfg.accounts.bank.compound_rate
+                    if bank.compound_rate == self.base.accounts.bank.compound_rate
                     else cast(Any, {v: k for k, v in COMPOUNDING_PERIODS.items()}.get(bank.compound_rate)),
                     primary=getattr(bank, "spec_primary", False)
                     if self.spec_built
@@ -917,7 +920,7 @@ class _Extractor:
                     **self.situs(pension),
                 )
             )
-        annuity_cfg = cfg.insurance.annuity
+        annuity_cfg = self.base.insurance.annuity
         for annuity in self.model.registries.annuities.get_items(person):
             deferred = annuity.annuity_type == AnnuityType.DEFERRED
             if deferred:
@@ -982,8 +985,8 @@ class _Extractor:
                     **self.situs(trust),
                 )
             )
-        plan_cfg = cfg.accounts.plan_529
         for index, plan in enumerate(person.plan_529s):
+            plan_cfg = cfg.accounts.plan_529
             beneficiary = None
             if plan.beneficiary is not None:
                 beneficiary = getattr(plan.beneficiary, "spec_id", None) or self.item_ids.get(id(plan.beneficiary))
@@ -1076,7 +1079,7 @@ class _Extractor:
                     **self.situs(loan),
                 )
             )
-        debt_cfg = self.config.debt.credit_card
+        debt_cfg = self.base.debt.credit_card
         for card in person.credit_cards:
             out.append(
                 s.CreditCard(
@@ -1225,7 +1228,7 @@ class _Extractor:
         from ..insurance.life_insurance import LifeInsuranceType, PremiumIncreaseType
 
         out: list = []
-        life_cfg = self.config.insurance.life
+        life_cfg = self.base.insurance.life
         for policy in person.life_insurance_policies:
             whole = policy.policy_type == LifeInsuranceType.WHOLE
             if policy.premium_increase_type == PremiumIncreaseType.YEARLY:
@@ -1258,7 +1261,7 @@ class _Extractor:
                     **self.situs(policy),
                 )
             )
-        general_cfg = self.config.insurance.general
+        general_cfg = self.base.insurance.general
         for policy in self.model.registries.general_insurance_policies.get_items(person):
             kind = "ltc" if policy.insurance_type.name == "LONG_TERM_CARE" else policy.insurance_type.name.lower()
             out.append(

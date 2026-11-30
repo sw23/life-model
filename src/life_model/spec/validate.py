@@ -36,7 +36,7 @@ from pydantic import BaseModel, ValidationError
 
 from ..config.config_set import ConfigSet
 from ..config.financial_config import FinancialConfig, default_financial_config
-from ..config.models import DEFAULT_STATE_KEY, CostLevels
+from ..config.models import CostLevels
 from ..countries import (
     CountryRuleMissing,
     RegionFieldError,
@@ -127,12 +127,22 @@ def warnings_of(findings: list[Finding]) -> list[Finding]:
 # --- Generic walks ---------------------------------------------------------------------------------
 
 
+def spelled_path(model: Any, path: str, name: str) -> str:
+    """The path of field ``name`` of the spec model at ``path`` as the spec wrote it: a person field given in a
+    country's person block (``SpecFragment.block_aliases``) is ``people[0].us.social_security``, else
+    ``people[0].social_security``."""
+    block = (getattr(model, "_in_block", None) or {}).get(name)
+    where = f"{block}.{name}" if block is not None else name
+    return f"{path}.{where}" if path else where
+
+
 def _walk(obj: Any, path: str):
-    """Yield ``(path, model)`` for every spec model nested in ``obj``."""
+    """Yield ``(path, model)`` for every spec model nested in ``obj`` (a field given in a country's person block is
+    reached at the path the spec wrote, :func:`spelled_path`)."""
     if isinstance(obj, BaseModel):
         yield path, obj
         for name in type(obj).model_fields:
-            yield from _walk(getattr(obj, name), f"{path}.{name}" if path else name)
+            yield from _walk(getattr(obj, name), spelled_path(obj, path, name))
     elif isinstance(obj, (list, tuple)):
         for index, item in enumerate(obj):
             yield from _walk(item, f"{path}[{index}]")
@@ -306,12 +316,6 @@ class _SpecChecker:
         #: The currency pairs already reported ``missing_fx_pair`` (each pair once).
         self.missing_pairs: set[frozenset[str]] = set()
 
-    @functools.cached_property
-    def min_ss_claim_age(self) -> int:
-        """The earliest Social Security claim age, read when a claim is checked (a spec without one never loads the
-        U.S. config)."""
-        return self.config.social_security.min_early_retirement_age
-
     def error(self, path: str, message: str, fix: str | None = None, code: str = "invalid") -> None:
         self.findings.append(Finding(ERROR, path, message, fix, code))
 
@@ -322,7 +326,7 @@ class _SpecChecker:
         self.check_ids()
         self.check_start()
         self.check_countries()
-        self.check_states()
+        self.at("run:countries")
         self.check_residence()
         self.check_country_hooks()
         self.check_situs()
@@ -337,11 +341,9 @@ class _SpecChecker:
         self.check_events()
         self.check_unmarried_adults()
         self.check_growth()
-        self.check_actuals()
-        self.check_withholding_inputs()
-        self.check_tax_inputs()
+        self.at("run:growth")
         self.check_children()
-        self.check_retirement_gaps()
+        self.at("run:children")
         self.check_late_life_costs()
         self.check_cost_levels()
         self.check_cash_sweep()
@@ -355,6 +357,12 @@ class _SpecChecker:
             for check in fragment.checks:
                 self.findings.extend(check(self.spec, self.config))
 
+    def at(self, point: str, *args: Any) -> None:
+        """Run every registered fragment's check at ``point`` (``SpecFragment.check_points``), in fragment order,
+        with this checker and ``args``."""
+        for check in fragments.check_point_functions(point):
+            check(self, *args)
+
     # --- gaps an early retirement or a long run would silently leave out ---
 
     def _birth(self, person: s.Person) -> tuple[int, int]:
@@ -366,63 +374,6 @@ class _SpecChecker:
     def _year_at(self, person: s.Person, age: float) -> int:
         year, month = self._birth(person)
         return (year * 12 + month - 1 + round(age * 12)) // 12
-
-    def check_retirement_gaps(self) -> None:
-        """Warn when a worker retiring before Medicare has no health coverage cost before 65 and no Medicare
-        after, and when an SSA statement's PIA override (which assumes work until full retirement age) meets an
-        earlier retirement without the earnings record that would scale it."""
-        from ..insurance.social_security import full_retirement_age
-
-        medicare_age = self.config.healthcare.medicare.eligibility_age
-        for i, p in enumerate(self.spec.people):
-            path = f"people[{i}]"
-            works = bool(p.jobs) or p.self_employment is not None
-            retire_year = self._year_at(p, p.retirement_age)
-            # (retirement_age below the current age with a job is already an error: retirement_before_age)
-            if works and p.age <= p.retirement_age < medicare_age and retire_year <= self.end:
-                care = p.healthcare
-                has_policy = any(policy.kind == "health" for policy in p.insurance)
-                has_costs = care is not None and (care.medical_costs or care.medical_costs_annual is not None)
-                gaps = []
-                if not has_policy and not has_costs:
-                    gaps.append(
-                        f"no health coverage cost from retirement at {p.retirement_age:g} to {medicare_age} "
-                        "(payroll premiums stop with the job)"
-                    )
-                if (care is None or not care.medicare) and self._year_at(p, medicare_age) <= self.end:
-                    gaps.append(f"no Medicare premiums from {medicare_age}")
-                if gaps:
-                    self.warn(
-                        f"{path}.healthcare",
-                        f"{p.name} retires before Medicare and the spec has " + " and ".join(gaps) + ".",
-                        f"add insurance {{kind: health, premium_annual: <quote>, coverage_start_age: "
-                        f"{int(p.retirement_age)}, coverage_end_age: {medicare_age - 1}}} for the years before "
-                        "Medicare: for ACA marketplace coverage add marketplace: {slcsp_monthly: <benchmark "
-                        "premium>, advance_monthly: estimate} (the premium tax credit then offsets the premium "
-                        "on the return), or enter a COBRA or retiree plan's premium; and healthcare: "
-                        "{medicare: true} from 65 (plus medical_costs: true for out-of-pocket costs); or accept "
-                        "it (meta.accepted_warnings: [no_health_coverage]).",
-                        "no_health_coverage",
-                    )
-            ss = p.social_security
-            if ss is not None and ss.pia_override_monthly is not None and ss.earnings_history is None and works:
-                birth_year = self._birth(p)[0]
-                fra = (
-                    full_retirement_age(birth_year, self.config)
-                    if ss.fra_from_birth_year
-                    else (self.config.social_security.normal_retirement_age)
-                )
-                if p.retirement_age < fra:
-                    self.warn(
-                        f"{path}.social_security.pia_override_monthly",
-                        f"the SSA statement's estimate assumes {p.name} keeps working at the latest earnings until "
-                        f"full retirement age ({fra:g}), but they retire at {p.retirement_age:g}: the override "
-                        "overstates the benefit (a retirement-age change does not move it).",
-                        "add earnings_history (the statement's earnings record): the override is then scaled for "
-                        "the years not worked; or reduce the override, or accept it (meta.accepted_warnings: "
-                        "[ss_estimate_assumes_work]).",
-                        "ss_estimate_assumes_work",
-                    )
 
     #: A bank yield (APR, percent) below this counts as low for the surplus-cash warning.
     LOW_CASH_YIELD_PCT = 1.0
@@ -472,7 +423,9 @@ class _SpecChecker:
             if p.children:
                 needs.append(("children", f"{path}.children", "children"))
             if care is not None and care.long_term_care:
-                needs.append(("long_term_care", f"{path}.healthcare.long_term_care", "long-term care"))
+                needs.append(
+                    ("long_term_care", f"{spelled_path(p, path, 'healthcare')}.long_term_care", "long-term care")
+                )
             dies = (
                 p.id in dies_by_event
                 or p.mortality == "stochastic"
@@ -487,7 +440,7 @@ class _SpecChecker:
                     care.medical_costs or care.medical_costs_annual is not None or care.medicare or care.long_term_care
                 )
             ):
-                needs.append(("end_of_life", f"{path}.healthcare", "a death with healthcare costs"))
+                needs.append(("end_of_life", spelled_path(p, path, "healthcare"), "a death with healthcare costs"))
             for country in self.lived_in(p):
                 try:
                     levels = self.config_set.cost_levels(country)
@@ -513,7 +466,7 @@ class _SpecChecker:
             care = p.healthcare
             if any(policy.kind == "ltc" for policy in p.insurance) and (care is None or not care.long_term_care):
                 self.warn(
-                    f"{path}.healthcare.long_term_care",
+                    f"{spelled_path(p, path, 'healthcare')}.long_term_care",
                     f"{p.name} has a long-term-care policy but no long-term-care need is modeled, so the policy "
                     "only pays premiums and never a benefit.",
                     "add healthcare: {long_term_care: true} (the care hazard and costs the policy reimburses), or "
@@ -528,7 +481,7 @@ class _SpecChecker:
             )
             if dies and not has_care:
                 self.warn(
-                    f"{path}.healthcare",
+                    spelled_path(p, path, "healthcare"),
                     f"{p.name} can die during the run but has no healthcare block, so no funeral or final-year "
                     "medical costs are charged at death.",
                     "add healthcare: {medical_costs: true, medicare: true} (the funeral and a final-year medical "
@@ -669,38 +622,6 @@ class _SpecChecker:
                             "child_birth_month_assumed",
                         )
 
-    # --- tax inputs with a surprising treatment ---
-
-    def check_tax_inputs(self) -> None:
-        """Warn about tax inputs the engine treats in a way the user may not expect: a dependent-care FSA with
-        no child under 13, and a child's investment income over the Form 8814 limit."""
-        children = [child for p in self.spec.people for child in p.children]
-        young = any(0 <= self.start - child.birth_year < 13 for child in children)
-        for p_index, person in enumerate(self.spec.people):
-            for j_index, job in enumerate(person.jobs):
-                if job.payroll is not None and job.payroll.dependent_care_fsa_annual and not young:
-                    self.warn(
-                        f"people[{p_index}].jobs[{j_index}].payroll.dependent_care_fsa_annual",
-                        "A dependent-care FSA with no child under 13 in the household: with no care expenses the "
-                        "election is taxable wages (Form 2441 line 26).",
-                        "Add the child (children[]), or remove the election.",
-                        "fsa_without_care",
-                    )
-            for c_index, child in enumerate(person.children):
-                gross = child.interest_annual + child.dividends_annual
-                if not gross:
-                    continue  # nothing to report on Form 8814, so the U.S. config is not read
-                params = self.config.tax_year(self.start).kiddie_tax
-                if params is not None and gross >= 10 * params.base_amount:
-                    self.warn(
-                        f"people[{p_index}].children[{c_index}]",
-                        f"The child's interest and dividends (${gross:,.0f}) are over the Form 8814 limit "
-                        f"(${10 * params.base_amount:,.0f}): the child files their own return (Form 8615), which "
-                        "the model does not include.",
-                        None,
-                        "child_files_own_return",
-                    )
-
     # --- the first month and birth months ---
 
     def check_start(self) -> None:
@@ -734,67 +655,6 @@ class _SpecChecker:
                     "make age the completed years in the first simulated month.",
                     "birth_age_mismatch",
                 )
-
-    # --- actual records ---
-
-    def check_actuals(self) -> None:
-        """``actuals``: line names exist on that year's forms, and every person/account id resolves."""
-        if not self.spec.actuals:
-            return
-        from .actuals import LINE_TABLE_YEARS, unknown_lines
-
-        ids = self.item_ids()
-        for year, records in self.spec.actuals.items():
-            base = f"actuals.{year}"
-            if year < self.start or year > self.end:
-                self.warn(
-                    base,
-                    f"actual records for {year} are outside the simulated years {self.start}-{self.end}",
-                    "reconcile a simulated year (start the spec at the year of the records), or run a backtest",
-                    "actuals_outside_run",
-                )
-            if not LINE_TABLE_YEARS[0] <= year <= LINE_TABLE_YEARS[-1]:
-                self.warn(
-                    base,
-                    f"no Form 1040 line table for {year}; reconcile reads it with the nearest year's line numbers",
-                    None,
-                    "actuals_line_table",
-                )
-            for path, line in unknown_lines(records, year):
-                self.error(
-                    f"{base}.{path}",
-                    f"{line!r} is not a line of the {year} forms",
-                    "use the official line number of that year (docs/reconciliation.md lists them)",
-                    "unknown_line",
-                )
-            for i, tax_return in enumerate(records.returns):
-                if tax_return.filer is not None and tax_return.filer not in self.people:
-                    self.error(
-                        f"{base}.returns[{i}].filer", f"unknown person {tax_return.filer!r}", None, "unknown_ref"
-                    )
-            for collection, items in (
-                ("w2", records.w2),
-                ("form_1099", records.form_1099),
-                ("paystub", records.paystub),
-            ):
-                for i, item in enumerate(items):
-                    if item.person is not None and item.person not in self.people:
-                        self.error(
-                            f"{base}.{collection}[{i}].person", f"unknown person {item.person!r}", None, "unknown_ref"
-                        )
-                    account = getattr(item, "account", None)
-                    if account is not None and account not in ids:
-                        self.error(
-                            f"{base}.{collection}[{i}].account", f"unknown account id {account!r}", None, "unknown_ref"
-                        )
-            for account in records.balances:
-                if account not in ids:
-                    self.error(
-                        f"{base}.balances.{account}",
-                        f"unknown account or debt id {account!r}",
-                        "give the account an 'id' in the spec and use it here",
-                        "unknown_ref",
-                    )
 
     # --- ids and references ---
 
@@ -858,37 +718,6 @@ class _SpecChecker:
                     "unknown_currency",
                 )
 
-    def check_states(self) -> None:
-        packs: set[str] = set()
-
-        def check(code: str | None, path: str) -> None:
-            if code is None or code == DEFAULT_STATE_KEY:
-                return
-            if not packs:  # read when a state is named, so a spec without one never loads the U.S. config
-                packs.update(self.config.tax.state.packs)
-            if code not in packs:
-                self.error(
-                    path,
-                    f"no state tax pack for {code!r}; the engine refuses a state it has no tax pack for.",
-                    f"use one of {sorted(c for c in packs if c != DEFAULT_STATE_KEY)}, or 'DEFAULT' (a flat "
-                    "rate on the federal-style base) deliberately.",
-                    "unknown_state",
-                )
-
-        check(self.spec.meta.default_state, "meta.default_state")
-        states = default_region_country()
-        for i, p in enumerate(self.spec.people):
-            if p.country in (None, states):  # another country's 'state' is a region-field error (check_residence)
-                check(p.state, f"people[{i}].state")
-            for k, entry in enumerate(p.residency or ()):
-                if not isinstance(entry, s.ResidenceEntry):
-                    check(entry[1], f"people[{i}].residency[{k}]")
-                elif getattr(entry, "country", None) == states:
-                    check(getattr(entry, "state", None), f"people[{i}].residency[{k}].state")
-        for i, event in enumerate(self.spec.events):
-            if isinstance(event, s.MoveEvent) and event.country in (None, states):
-                check(event.state, f"events[{i}].state")
-
     # --- residence and citizenship ---
 
     def first_country(self, p: s.Person) -> str:
@@ -913,7 +742,7 @@ class _SpecChecker:
         ``country`` it is the household's default country, or the country of a region field in its legacy placement
         (:func:`~life_model.spec.residence.residence_country`).
 
-        A U.S. state is checked against the state packs by :meth:`check_states`, not here.
+        A U.S. state is checked against the state packs by the U.S. checks (``run:countries``), not here.
         """
         states = default_region_country()
         place = residence_country(country, regions, self.default_country)
@@ -1722,7 +1551,6 @@ class _SpecChecker:
     # --- people ---
 
     def check_people(self) -> None:
-        claim_events = {e.person: e for e in self.spec.events if _claims_social_security(e)}
         bank_added_later = {
             e.person for e in self.spec.events if isinstance(e, s.AddAccountEvent) and e.account.kind == "bank"
         }
@@ -1804,20 +1632,7 @@ class _SpecChecker:
                     "raise retirement_age, or remove the jobs of a person who is already retired.",
                     "retirement_before_age",
                 )
-            if p.social_security is not None:
-                claim = p.social_security.claim_age
-                source = f"{path}.social_security.claim_age"
-                if p.id in claim_events:
-                    claim = None  # the event's age is checked in check_events
-                elif claim is None:
-                    claim, source = p.retirement_age, f"{path}.retirement_age"
-                if claim is not None and claim < self.min_ss_claim_age:
-                    self.error(
-                        source,
-                        f"Social Security claim age {claim:g} is below {self.min_ss_claim_age} (core raises).",
-                        f"set social_security.claim_age to {self.min_ss_claim_age} or later.",
-                        "ss_claim_too_early",
-                    )
+            self.at("person:retirement_age", i, p, path)
             if p.spending is None:
                 spouses = {
                     q for m in self.spec.relationships.marriages if p.id in m.spouses for q in m.spouses if q != p.id
@@ -1867,7 +1682,7 @@ class _SpecChecker:
                 self.check_account_refs(account, apath, job_ids, child_ids)
                 self.check_account_rules(account, apath)
             self.check_policies(p, path)
-            self.check_payroll(p, path)
+            self.at("person:policies", i, p, path)
             for e_index, event in enumerate(self.spec.events):
                 if isinstance(event, s.AddAccountEvent) and event.person == p.id:
                     self.check_account_refs(event.account, f"events[{e_index}].account", job_ids, child_ids)
@@ -1931,10 +1746,11 @@ class _SpecChecker:
                         f"{path}.insurance[{j}].issue_year",
                         f"issue_year {policy.issue_year} is after the start year (a later policy belongs in an event).",
                     )
-            self.check_annuities_pensions_and_benefits(p, path)
+            self.check_annuities_pensions_and_benefits(i, p, path)
 
-    def check_annuities_pensions_and_benefits(self, p: s.Person, path: str) -> None:
-        """Cross-field checks of annuities in payout, pension rollovers, Social Security and disability."""
+    def check_annuities_pensions_and_benefits(self, index: int, p: s.Person, path: str) -> None:
+        """Cross-field checks of annuities in payout and pension rollovers, the country checks at
+        ``person:pensions``, then disability."""
         ira_ids = {a.id for a in p.accounts if a.kind == "traditional_ira" and a.id is not None}
         for j, account in enumerate(p.accounts):
             apath = f"{path}.accounts[{j}]"
@@ -1959,28 +1775,7 @@ class _SpecChecker:
                         "rollover_account is only used with lump_sum_option.",
                         code="unused_field",
                     )
-        ss = p.social_security
-        if ss is not None:
-            birth_year = int(p.birth.split("-")[0]) if p.birth is not None else self.start - p.age
-            if not ss.fra_from_birth_year and birth_year < 1960:
-                self.warn(
-                    f"{path}.social_security.fra_from_birth_year",
-                    f"{p.name} was born in {birth_year}: the full retirement age for that birth year is below the "
-                    "configured 67, so early reductions and delayed credits are off.",
-                    "set fra_from_birth_year: true.",
-                    "ss_fra_by_birth_year",
-                )
-            if ss.spousal_benefit:
-                spouse_ids = {
-                    pid for m in self.spec.relationships.marriages if p.id in m.spouses for pid in m.spouses
-                } - {p.id}
-                spouses = [q for q in self.spec.people if q.id in spouse_ids]
-                if not spouses or all(q.social_security is None for q in spouses):
-                    self.warn(
-                        f"{path}.social_security.spousal_benefit",
-                        f"{p.name} has no spouse with social_security, so there is no spousal benefit.",
-                        code="unused_field",
-                    )
+        self.at("person:pensions", index, p, path)
         if any(isinstance(e, s.DisabilityEvent) and e.person == p.id for e in self.spec.events) and not any(
             isinstance(policy, s.GeneralInsurance) and policy.kind == "disability" and policy.benefit_pct
             for policy in p.insurance
@@ -2112,87 +1907,6 @@ class _SpecChecker:
                     )
                 elif not isinstance(source, s.BankAccount) or source.reserve:
                     self.error(f"{path}.savings_policy.source_bank", "the source must be a non-reserve bank account.")
-        rc = p.roth_conversion
-        if rc is not None:
-            self.check_conversion_refs(accounts, rc.source, rc.target, f"{path}.roth_conversion")
-
-    def check_conversion_refs(self, accounts: dict, source, target, path: str) -> None:
-        if source is not None:
-            account = accounts.get(source)
-            if account is None or account.kind not in ("traditional_ira", "401k"):
-                self.error(
-                    f"{path}.source",
-                    f"{source!r} is not a traditional_ira or 401k of the person",
-                    code="unknown_reference",
-                )
-        if target is not None:
-            account = accounts.get(target)
-            if account is None or account.kind != "roth_ira":
-                self.error(f"{path}.target", f"{target!r} is not a roth_ira of the person", code="unknown_reference")
-
-    def check_withholding_inputs(self) -> None:
-        """Suggest withholding when the records show it (W-2 box 2) but no job withholds."""
-        if not self.spec.actuals:
-            return
-        withholds = any(
-            job.payroll is not None and job.payroll.withholding is not None for p in self.spec.people for job in p.jobs
-        )
-        estimates = any(p.estimated_payments is not None for p in self.spec.people)
-        for year, records in self.spec.actuals.items():
-            if not withholds and any(w2.boxes.get("2") for w2 in records.w2):
-                self.warn(
-                    f"actuals.{year}.w2",
-                    "the W-2s show federal tax withheld (box 2) but no job withholds: the model pays the year's "
-                    "taxes as a December lump, so box 2, the refund and the April settlement cannot reconcile.",
-                    "set payroll.withholding on the jobs ('w4_default', or the W-4's entries) so withholding, the "
-                    "refund or balance due and its April settlement are modeled.",
-                    "withholding_suggested",
-                )
-            lines = [r.form_1040 for r in records.all_returns()]
-            if not estimates and any(line.get("26") for line in lines):
-                self.warn(
-                    f"actuals.{year}",
-                    "the return shows estimated tax payments (1040 line 26) but no one pays estimates.",
-                    "add estimated_payments (quarterly amounts or a policy) to the person who pays them.",
-                    "estimated_payments_suggested",
-                )
-
-    def check_payroll(self, p: s.Person, path: str) -> None:
-        """Payroll HSA money needs an HSA; a health FSA over the year's limit is cut to it; employer HSA money
-        is entered once."""
-        has_hsa = any(a.kind == "hsa" for a in p.accounts)
-        payroll_employer = any(job.payroll is not None and job.payroll.hsa_employer_annual for job in p.jobs)
-        for j, account in enumerate(p.accounts):
-            if account.kind == "hsa" and account.employer_contribution_annual and payroll_employer:
-                self.error(
-                    f"{path}.accounts[{j}].employer_contribution_annual",
-                    "employer HSA money is given twice: the account's employer_contribution_annual (a yearly "
-                    "deposit at each year start) and the job's payroll.hsa_employer_annual (per paycheck) would "
-                    "both be paid.",
-                    "keep payroll.hsa_employer_annual (preferred) and remove employer_contribution_annual.",
-                    "hsa_employer_twice",
-                )
-        for j, job in enumerate(p.jobs):
-            payroll = job.payroll
-            if payroll is None:
-                continue
-            # The year's limit is read only for an FSA election, so other payroll blocks never load the U.S. config.
-            fsa_limit = self.config.tax_year(self.start).limit_health_fsa if payroll.fsa_annual else None
-            if (payroll.hsa_employee_annual or payroll.hsa_employer_annual) and not has_hsa:
-                self.error(
-                    f"{path}.jobs[{j}].payroll",
-                    "payroll HSA contributions need an HSA account (kind: hsa).",
-                    "add {kind: hsa, ...} to the person's accounts.",
-                    "payroll_hsa_without_hsa",
-                )
-            if fsa_limit is not None and payroll.fsa_annual > fsa_limit:
-                self.warn(
-                    f"{path}.jobs[{j}].payroll.fsa_annual",
-                    f"the health FSA election {payroll.fsa_annual:,.0f} is over the {self.start} limit "
-                    f"({fsa_limit:,.0f}); only the limit is excluded from wages.",
-                    None,
-                    "fsa_over_limit",
-                )
 
     def check_person_ref(self, pid: str, path: str) -> None:
         if pid not in self.people:
@@ -2592,13 +2306,6 @@ class _SpecChecker:
                         self.error(f"{path}.account", f"recurring contributions to a {kind} account are not supported.")
                     if kind == "401k" and target[2].job is None and isinstance(event, s.ChangeContributionEvent):
                         self.error(f"{path}.account", "a 401k without a job takes no contributions.")
-            if isinstance(event, s.ConvertToRothEvent):
-                if event.at.day is not None and event.fill_bracket_pct is not None and event.at.month != 12:
-                    self.error(f"{path}.at.day", "A bracket-fill conversion with a day must be scheduled in December.")
-                if event.person in self.people:
-                    self.check_conversion_refs(
-                        self._person_accounts(self.people[event.person]), event.source, event.target, path
-                    )
             if isinstance(event, s.RecurringExpenseEvent):
                 last: int | None = self.end
                 if event.until is not None:
@@ -2621,21 +2328,7 @@ class _SpecChecker:
                     )
             if isinstance(event, s.ClaimPublicPensionEvent) and not _claims_social_security(event):
                 self.check_public_pension_claim(event, path, year)
-            if _claims_social_security(event):
-                person = self.people.get(event.person)
-                if person is not None and person.social_security is None:
-                    self.error(path, f"{person.name} has no social_security to claim.", code="unknown_reference")
-                own_age = event.at.person is None or event.at.person == event.person
-                age = event.at.age if own_age else None
-                if age is None and year is not None and person is not None:
-                    age = person.age + (year - self.start)
-                if age is not None and age < self.min_ss_claim_age:
-                    self.error(
-                        f"{path}.at",
-                        f"Social Security claim age {age} is below {self.min_ss_claim_age} (core raises).",
-                        f"claim at {self.min_ss_claim_age} or later.",
-                        "ss_claim_too_early",
-                    )
+            self.at("event", i, event, path, year)
 
     def check_public_pension_claim(self, event, path: str, year: int | None) -> None:
         """A ``claim_public_pension`` of a program other than Social Security, which gives the person a claim on it:
@@ -2838,9 +2531,6 @@ def validate_model(model) -> list[Finding]:
     from ..work.job import Job
 
     findings: list[Finding] = []
-    config = model.config
-    packs = set(config.tax.state.packs)
-    min_claim = config.social_security.min_early_retirement_age
     agents = list(model.agents)
     people = [a for a in agents if isinstance(a, Person)]
 
@@ -2850,16 +2540,13 @@ def validate_model(model) -> list[Finding]:
     def add(level, path, message, fix=None, code="invalid"):
         findings.append(Finding(level, path, message, fix, code))
 
+    def at(point: str, agent, path: str) -> None:
+        for check in fragments.check_point_functions(point):
+            check(model, agent, path, add)
+
     for person in people:
         path = ppath(person)
-        if person.state is not None and person.state != DEFAULT_STATE_KEY and person.state not in packs:
-            add(
-                ERROR,
-                f"{path}.state",
-                f"no state tax pack for {person.state!r}: there is no fallback rate.",
-                None,
-                "unknown_state",
-            )
+        at("model_person:start", person, path)
         if not person.usable_bank_accounts:
             add(
                 ERROR,
@@ -2876,15 +2563,7 @@ def validate_model(model) -> list[Finding]:
                 None,
                 "retirement_before_age",
             )
-        ss = person.social_security
-        if ss is not None and ss.withdrawal_start_age < min_claim:
-            add(
-                ERROR,
-                f"{path}.social_security",
-                f"claim age {ss.withdrawal_start_age:g} is below {min_claim}.",
-                None,
-                "ss_claim_too_early",
-            )
+        at("model_person:retirement_age", person, path)
         increase = person.spending._yearly_increase_override
         if increase == 0:
             add(
@@ -2941,21 +2620,7 @@ def validate_model(model) -> list[Finding]:
                 add(WARNING, f"{path}.salary", f"salary at {agent.company} never rises (0%/yr).", None, "zero_growth")
             elif override is not None and 0 < override < 1:
                 findings.append(_fraction_finding(f"{path}.salary.yearly_increase", override))
-            account = agent.retirement_account
-            if account is not None and account.company_match_percent:
-                pct = account.company_match_percent
-                add(
-                    WARNING,
-                    f"{path}.retirement_account.company_match_percent",
-                    f"company_match_percent={pct:g} is deprecated (a {pct:g}% match on each deferred dollar).",
-                    f"pass match_tiers; a dollar-for-dollar match up to {pct:g}% of pay is match_tiers=[(100, {pct:g})].",
-                    "deprecated_match",
-                )
-            if account is not None:
-                for name in ("pretax_contrib_percent", "roth_contrib_percent", "company_match_percent"):
-                    value = getattr(account, name)
-                    if 0 < value < 1:
-                        findings.append(_fraction_finding(f"{path}.retirement_account.{name}", value))
+            at("model_job:salary", agent, path)
         elif isinstance(agent, Apartment) and agent._yearly_increase_override == 5:
             add(
                 WARNING,

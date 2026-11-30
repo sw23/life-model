@@ -63,7 +63,17 @@ test packs ZZ and ZY (`life_model/tests/stub_countries/`) are small ones, regist
    and written back by the extractor. Each event needs a builder (`SpecFragment.event_builders`, by action): given a `FragmentEventContext` (the
    event, its person's agent, its year, lookups of built agents by spec id), it returns the `LifeEvent`s that carry
    the event out, dated by the event's `at` (`context.life_event(name, fn, *args)`), or none when it applies the
-   event at once. Fragment `checks` add the country's validator checks. The account kinds and events every
+   event at once. Each account kind a fragment registers with a model needs a builder too
+   (`SpecFragment.account_builders`, by kind: given an `AccountBuild`, it returns the account agent). The parts of a
+   person the country owns are built by `person_builders`, by build stage (`spec.fragments.BUILD_STAGES`: `person`,
+   `job` and `insurance` return extra keyword arguments of the `Person`, `Job` or `Insurance` being made; `work`,
+   `plans`, `healthcare`, `public_pensions`, `policies` and `marriage` build or attach the rest), each given a
+   `PersonBuild` for every person at that point of the builder's fixed order. The U.S. pack builds its account kinds,
+   payroll, self-employment, SEP IRA, marketplace coverage, Medicare, Social Security, standing Roth conversion and
+   filing status this way (`countries/us/spec_builders.py`); Canada can use the same stages (it uses none yet).
+   Fragment `checks` add the country's validator checks, run after the neutral ones; `check_points`
+   (`spec.fragments.CHECK_POINTS`) run a country's checks among the neutral ones, for each person, event or built
+   agent where its findings belong (the U.S. checks are `countries/us/checks.py`). The account kinds and events every
    country shares (a bank, a brokerage, `marry`, `move`, ...) are the core fragment's (`spec/core_fragment.py`),
    registered first; a fragment's own models follow them in the assembled unions, or go where its `after` says
    (`{kind or action: the kind or action it follows}`). A pack whose fields sit at the top level of the person

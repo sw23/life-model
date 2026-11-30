@@ -51,7 +51,8 @@ _US_LOCATED = re.compile(
     r"tax\.(?!income$|brackets$)\w+"
     r"|account\.(?:job401k|traditional_IRA|roth_IRA|hsa|inherited)"
     r"|dependents\.plan529|insurance\.social_security|healthcare\.medicare|limits"
-    r"|people\.(?:tax_unit|mortality)|reconciliation|spec\.actuals|services(?:\.\w+)?|work\.payroll"
+    r"|people\.(?:tax_unit|mortality)|reconciliation|spec\.actuals|work\.payroll"
+    r"|services\.(?:payment_service|tax_calculation_service)"
     r"|countries\.(?!treaties\b)[a-z]{2}(?:\.[\w.]+)?"
     r")$"
 )
@@ -63,7 +64,8 @@ def is_us_located(module: str) -> bool:
     The U.S. code outside the pack: the U.S. return engine in ``life_model.tax`` (all of it except the shared
     ``income`` and ``brackets``), the U.S. account classes, the 529 plan, Social Security, Medicare, ``limits``,
     ``people.tax_unit``, ``people.mortality``, reconciliation with the filed forms (``reconciliation``,
-    ``spec.actuals``), the single-person services and the U.S. payroll deductions (``work.payroll``).
+    ``spec.actuals``), the U.S. single-person services (``services.payment_service``,
+    ``services.tax_calculation_service``) and the U.S. payroll deductions (``work.payroll``).
     """
     return bool(_US_LOCATED.match(module))
 
@@ -373,7 +375,7 @@ class TestScanner(unittest.TestCase):
             "life_model.people.mortality",
             "life_model.reconciliation",
             "life_model.spec.actuals",
-            "life_model.services",
+            "life_model.services.tax_calculation_service",
             "life_model.services.payment_service",
             "life_model.countries.us",
             "life_model.countries.ca.features",
@@ -387,6 +389,7 @@ class TestScanner(unittest.TestCase):
             "life_model.countries.treaties",
             "life_model.account.registered",
             "life_model.people.person",
+            "life_model.services.debt_service",
         ):
             self.assertFalse(is_us_located(module), module)
 

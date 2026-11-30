@@ -112,11 +112,6 @@ class TestStubDefaultCountry(unittest.TestCase):
         self.assertFalse(result.monthly_balance_sheets.empty)
         self.assertEqual(check_model(model), [])
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="waits for the validator's Medicare-gap check that does not read the U.S. config, and neutral validator "
-        "wording",
-    )
     def test_a_stub_default_country_needs_nothing_from_the_us(self):
         from ..config.financial_config import FinancialConfig
         from ..config.models import USConfigModel

@@ -120,7 +120,7 @@ class USPayrollBenefits(PayPart):
         if account is not None:
             for plan in owner.payroll_contribution_plans(job):
                 if plan.account is account:
-                    hsa_employee_target += plan.payroll_amount(job, booked.hsa + booked.hsa_employer)
+                    hsa_employee_target += self._planned(plan, job, booked.hsa + booked.hsa_employer)
             room = account.remaining_contribution_room() + booked.hsa + booked.hsa_employer
             hsa = max(0.0, min(hsa_employee_target, room, cash - premiums))
             hsa_employer = max(0.0, min(hsa_employer, room - hsa))
@@ -135,6 +135,30 @@ class USPayrollBenefits(PayPart):
             hsa=hsa,
             hsa_employer=hsa_employer,
         )
+
+    @staticmethod
+    def _planned(plan: Any, job: Any, booked: float) -> float:
+        """This month's payroll HSA deferral of the planned contribution ``plan`` through ``job``. ``booked`` is the
+        HSA money (employee and employer) this month's paycheck already booked, so a true-up recomputes the same
+        amount. A ``"max"`` plan spreads what the year's limit leaves, after the employer's remaining payroll
+        contributions, over the plan's remaining months."""
+        from ...policies import MAX
+
+        model = job.model
+        month = model.month
+        if month not in plan.months or not plan.active(model.year, month):
+            return 0.0
+        if plan.pct_of_pay is not None:
+            gross = job.salary.base / 12 + (job.salary.bonus if month == job.salary.bonus_month else 0.0)
+            return gross * plan.pct_of_pay / 100
+        remaining_months = plan._remaining_months(model.year, month)
+        if plan.amount_annual != MAX:
+            return float(plan.amount_annual or 0.0) / len(plan.months)
+        account = plan.account
+        employer = job.payroll.hsa_employer_annual / 12 if job.payroll is not None else 0.0
+        employer_left = employer * (13 - month)
+        room = account.annual_contribution_limit() - (account.contributions_ytd - booked) - employer_left
+        return max(0.0, room) / max(1, remaining_months)
 
     def excluded(self, paycheck: Any) -> tuple[float, ...]:
         """The cafeteria-plan items and the commuter benefit: out of wages and FICA wages alike."""

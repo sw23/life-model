@@ -162,6 +162,8 @@ def fragment() -> Any:
     """The U.S. :class:`~life_model.spec.fragments.SpecFragment`."""
     from ...spec import schema as s
     from ...spec.fragments import SpecFragment
+    from .checks import CHECK_POINTS
+    from .spec_builders import ACCOUNT_BUILDERS, PERSON_BUILDERS
 
     return SpecFragment(
         country="US",
@@ -178,10 +180,13 @@ def fragment() -> Any:
         ),
         events=(s.ConvertToRothEvent, s.ClaimSocialSecurityEvent, expatriate_event()),
         event_builders={"expatriate": _build_expatriate},
+        account_builders=ACCOUNT_BUILDERS,
+        person_builders=PERSON_BUILDERS,
         after=AFTER,
         legacy_fields=LEGACY_FIELDS,
         block_aliases=BLOCK_ALIASES,
         checks=(_check_spec,),
+        check_points=CHECK_POINTS,
     )
 
 

@@ -25,6 +25,7 @@ from ..account.pension import Pension
 from ..account.roth_IRA import RothIRA
 from ..account.traditional_IRA import TraditionalIRA
 from ..charity.donation import Donation
+from ..countries.us.spec_builders import build_social_security
 from ..debt.car_loan import CarLoan
 from ..dependents.child import Child
 from ..healthcare.medical_costs import MedicalCosts
@@ -386,7 +387,7 @@ def run_spec_shuffled_construction(name: str, seed: int | None):
         for p in spec.people:
             if p.social_security is not None:
                 claim = claims.get((p.id, ev.SOCIAL_SECURITY), p.social_security.claim_age)
-                builder.build_social_security(builder.person(p.id), p, claim)
+                build_social_security(builder, builder.person(p.id), p, claim)
         return timing
 
     if seed is not None:

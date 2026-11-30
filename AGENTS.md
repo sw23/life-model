@@ -145,8 +145,8 @@ fixtures use only synthetic names (a test enforces an allowlist).
   I bonds / bond funds, `allocation=` / `expense_ratio_pct=` on investments); jobs take the pay stub
   (`PayrollDeductions`, `start_year` / `end_year`, `Bonus`, `raises`, existing RSU grants, `ESPP`).
   Recurring contributions, the yearly surplus sweep and Roth conversions are standing policies on the
-  person (`life_model/policies.py`: `ContributionPlan`, `SavingsPolicy`, `RothConversionPolicy`,
-  `convert_to_roth`), changeable between months; a `ContributionPlan` has a `start`/`end` window. Bank
+  person (`life_model/policies.py`: `ContributionPlan`, `SavingsPolicy`; the U.S. `RothConversionPolicy` and
+  `convert_to_roth` are in `countries/us/policies.py`, also importable from `policies`), changeable between months; a `ContributionPlan` has a `start`/`end` window. Bank
   and brokerage accounts can be joint between spouses (`joint_owner=`; registered under the titled
   owner, usable by both, income split 50/50, passed to the survivor at a death). Constructors take canonical keyword names (`owner=`,
   `*_pct`, `*_annual`) and are keyword-only past the owner. A future rename keeps the old name for one

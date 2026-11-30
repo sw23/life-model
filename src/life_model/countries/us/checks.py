@@ -1,0 +1,523 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""The U.S. validator checks that run among the neutral ones (the U.S. fragment's ``SpecFragment.check_points``).
+
+Each runs at the check point where its findings belong (:data:`~life_model.spec.fragments.CHECK_POINTS`) and reads
+the U.S. config only when the spec gives it something to check:
+
+* ``run:countries``: every state named (``meta.default_state``, ``people[].state``, a residency entry or a move in the
+  U.S.) needs a state tax pack (``unknown_state``);
+* ``person:retirement_age``: the Social Security claim age is not below the earliest (``ss_claim_too_early``);
+* ``person:policies``: the standing Roth conversion names a traditional IRA or 401(k) and a Roth IRA of the person;
+  payroll HSA money needs an HSA, employer HSA money is given once, and a health FSA over the year's limit is cut
+  to it;
+* ``person:pensions``: Social Security's birth-year full retirement age and the spousal benefit;
+* ``event``: a ``convert_to_roth`` event's day and accounts; a Social Security claim's person and age;
+* ``run:growth``: the filed records (``actuals``: their lines and references, and withholding or estimated payments
+  they show but the spec lacks), a dependent-care FSA with no child under 13 and a child's investment income over
+  the Form 8814 limit;
+* ``run:children``: a U.S.-connected worker retiring before Medicare without health coverage or Medicare, and an
+  SSA statement estimate that assumes work until full retirement age;
+* ``model_person:start``, ``model_person:retirement_age``, ``model_job:salary``: a built model's state packs, claim
+  ages and 401(k) match and percents.
+
+Paths of the U.S. person fields name the spelling the spec used (``people[0].us.social_security`` for a field given
+in the ``us`` block; :func:`~life_model.spec.validate.spelled_path`).
+"""
+
+from typing import Any
+
+from .config import DEFAULT_STATE_KEY
+
+__all__ = ["CHECK_POINTS"]
+
+US = "US"
+
+
+def _min_claim_age(checker: Any) -> int:
+    """The earliest Social Security claim age (read when a claim is checked)."""
+    return checker.config.social_security.min_early_retirement_age
+
+
+def _claims_social_security(event: Any) -> bool:
+    from ...spec.validate import _claims_social_security as claims
+
+    return claims(event)
+
+
+# --- run:countries -------------------------------------------------------------------------------
+
+
+def check_states(checker: Any) -> None:
+    """Every state named needs a state tax pack."""
+    from ...spec import schema as s
+
+    packs: set[str] = set()
+
+    def check(code: str | None, path: str) -> None:
+        if code is None or code == DEFAULT_STATE_KEY:
+            return
+        if not packs:  # read when a state is named, so a spec without one never loads the U.S. config
+            packs.update(checker.config.tax.state.packs)
+        if code not in packs:
+            checker.error(
+                path,
+                f"no state tax pack for {code!r}; the engine refuses a state it has no tax pack for.",
+                f"use one of {sorted(c for c in packs if c != DEFAULT_STATE_KEY)}, or 'DEFAULT' (a flat "
+                "rate on the federal-style base) deliberately.",
+                "unknown_state",
+            )
+
+    check(checker.spec.meta.default_state, "meta.default_state")
+    for i, p in enumerate(checker.spec.people):
+        if p.country in (None, US):  # another country's 'state' is a region-field error (check_residence)
+            check(p.state, f"people[{i}].state")
+        for k, entry in enumerate(p.residency or ()):
+            if not isinstance(entry, s.ResidenceEntry):
+                check(entry[1], f"people[{i}].residency[{k}]")
+            elif getattr(entry, "country", None) == US:
+                check(getattr(entry, "state", None), f"people[{i}].residency[{k}].state")
+    for i, event in enumerate(checker.spec.events):
+        if isinstance(event, s.MoveEvent) and event.country in (None, US):
+            check(event.state, f"events[{i}].state")
+
+
+# --- person:retirement_age -----------------------------------------------------------------------
+
+
+def check_claim_age(checker: Any, index: int, p: Any, path: str) -> None:
+    """The ``social_security`` claim age (or the retirement age it defaults to) is not below the earliest; a claim
+    by event is checked with the event."""
+    from ...spec.validate import spelled_path
+
+    if p.social_security is None:
+        return
+    claim = p.social_security.claim_age
+    source = f"{spelled_path(p, path, 'social_security')}.claim_age"
+    if any(_claims_social_security(e) and e.person == p.id for e in checker.spec.events):
+        claim = None  # the event's age is checked with the event
+    elif claim is None:
+        claim, source = p.retirement_age, f"{path}.retirement_age"
+    if claim is not None and claim < _min_claim_age(checker):
+        earliest = _min_claim_age(checker)
+        checker.error(
+            source,
+            f"Social Security claim age {claim:g} is below {earliest} (core raises).",
+            f"set social_security.claim_age to {earliest} or later.",
+            "ss_claim_too_early",
+        )
+
+
+# --- person:policies -----------------------------------------------------------------------------
+
+
+def check_conversion_refs(checker: Any, accounts: dict, source: Any, target: Any, path: str) -> None:
+    """A Roth conversion's ``source`` is a traditional IRA or 401(k) and its ``target`` a Roth IRA of the person."""
+    if source is not None:
+        account = accounts.get(source)
+        if account is None or account.kind not in ("traditional_ira", "401k"):
+            checker.error(
+                f"{path}.source",
+                f"{source!r} is not a traditional_ira or 401k of the person",
+                code="unknown_reference",
+            )
+    if target is not None:
+        account = accounts.get(target)
+        if account is None or account.kind != "roth_ira":
+            checker.error(f"{path}.target", f"{target!r} is not a roth_ira of the person", code="unknown_reference")
+
+
+def check_policies(checker: Any, index: int, p: Any, path: str) -> None:
+    """The standing Roth conversion's accounts, then the payroll checks (:func:`check_payroll`)."""
+    from ...spec.validate import spelled_path
+
+    rc = p.roth_conversion
+    if rc is not None:
+        accounts = checker._person_accounts(p)
+        check_conversion_refs(checker, accounts, rc.source, rc.target, spelled_path(p, path, "roth_conversion"))
+    check_payroll(checker, p, path)
+
+
+def check_payroll(checker: Any, p: Any, path: str) -> None:
+    """Payroll HSA money needs an HSA; a health FSA over the year's limit is cut to it; employer HSA money is
+    entered once."""
+    has_hsa = any(a.kind == "hsa" for a in p.accounts)
+    payroll_employer = any(job.payroll is not None and job.payroll.hsa_employer_annual for job in p.jobs)
+    for j, account in enumerate(p.accounts):
+        if account.kind == "hsa" and account.employer_contribution_annual and payroll_employer:
+            checker.error(
+                f"{path}.accounts[{j}].employer_contribution_annual",
+                "employer HSA money is given twice: the account's employer_contribution_annual (a yearly "
+                "deposit at each year start) and the job's payroll.hsa_employer_annual (per paycheck) would "
+                "both be paid.",
+                "keep payroll.hsa_employer_annual (preferred) and remove employer_contribution_annual.",
+                "hsa_employer_twice",
+            )
+    for j, job in enumerate(p.jobs):
+        payroll = job.payroll
+        if payroll is None:
+            continue
+        # The year's limit is read only for an FSA election, so other payroll blocks never load the U.S. config.
+        fsa_limit = checker.config.tax_year(checker.start).limit_health_fsa if payroll.fsa_annual else None
+        if (payroll.hsa_employee_annual or payroll.hsa_employer_annual) and not has_hsa:
+            checker.error(
+                f"{path}.jobs[{j}].payroll",
+                "payroll HSA contributions need an HSA account (kind: hsa).",
+                "add {kind: hsa, ...} to the person's accounts.",
+                "payroll_hsa_without_hsa",
+            )
+        if fsa_limit is not None and payroll.fsa_annual > fsa_limit:
+            checker.warn(
+                f"{path}.jobs[{j}].payroll.fsa_annual",
+                f"the health FSA election {payroll.fsa_annual:,.0f} is over the {checker.start} limit "
+                f"({fsa_limit:,.0f}); only the limit is excluded from wages.",
+                None,
+                "fsa_over_limit",
+            )
+
+
+# --- person:pensions -----------------------------------------------------------------------------
+
+
+def check_benefits(checker: Any, index: int, p: Any, path: str) -> None:
+    """Social Security: the birth-year full retirement age for an older person, and a spousal benefit needs a
+    spouse with Social Security."""
+    from ...spec.validate import spelled_path
+
+    ss = p.social_security
+    if ss is None:
+        return
+    ss_path = spelled_path(p, path, "social_security")
+    birth_year = int(p.birth.split("-")[0]) if p.birth is not None else checker.start - p.age
+    if not ss.fra_from_birth_year and birth_year < 1960:
+        checker.warn(
+            f"{ss_path}.fra_from_birth_year",
+            f"{p.name} was born in {birth_year}: the full retirement age for that birth year is below the "
+            "configured 67, so early reductions and delayed credits are off.",
+            "set fra_from_birth_year: true.",
+            "ss_fra_by_birth_year",
+        )
+    if ss.spousal_benefit:
+        spouse_ids = {pid for m in checker.spec.relationships.marriages if p.id in m.spouses for pid in m.spouses} - {
+            p.id
+        }
+        spouses = [q for q in checker.spec.people if q.id in spouse_ids]
+        if not spouses or all(q.social_security is None for q in spouses):
+            checker.warn(
+                f"{ss_path}.spousal_benefit",
+                f"{p.name} has no spouse with social_security, so there is no spousal benefit.",
+                code="unused_field",
+            )
+
+
+# --- event ---------------------------------------------------------------------------------------
+
+
+def check_event(checker: Any, index: int, event: Any, path: str, year: int | None) -> None:
+    """A ``convert_to_roth`` event: a bracket fill with a day is in December, and its accounts are the person's. A
+    Social Security claim: the person has ``social_security``, and the claim age is not below the earliest."""
+    from ...spec import schema as s
+
+    if isinstance(event, s.ConvertToRothEvent):
+        if event.at.day is not None and event.fill_bracket_pct is not None and event.at.month != 12:
+            checker.error(f"{path}.at.day", "A bracket-fill conversion with a day must be scheduled in December.")
+        if event.person in checker.people:
+            check_conversion_refs(
+                checker, checker._person_accounts(checker.people[event.person]), event.source, event.target, path
+            )
+    if _claims_social_security(event):
+        person = checker.people.get(event.person)
+        if person is not None and person.social_security is None:
+            checker.error(path, f"{person.name} has no social_security to claim.", code="unknown_reference")
+        own_age = event.at.person is None or event.at.person == event.person
+        age = event.at.age if own_age else None
+        if age is None and year is not None and person is not None:
+            age = person.age + (year - checker.start)
+        if age is not None and age < _min_claim_age(checker):
+            earliest = _min_claim_age(checker)
+            checker.error(
+                f"{path}.at",
+                f"Social Security claim age {age} is below {earliest} (core raises).",
+                f"claim at {earliest} or later.",
+                "ss_claim_too_early",
+            )
+
+
+# --- run:growth ----------------------------------------------------------------------------------
+
+
+def check_records(checker: Any) -> None:
+    """The filed records (:func:`check_actuals`, :func:`check_withholding_inputs`), then the tax inputs with a
+    surprising treatment (:func:`check_tax_inputs`)."""
+    check_actuals(checker)
+    check_withholding_inputs(checker)
+    check_tax_inputs(checker)
+
+
+def check_actuals(checker: Any) -> None:
+    """``actuals``: line names exist on that year's forms, and every person/account id resolves."""
+    spec = checker.spec
+    if not spec.actuals:
+        return
+    from .reconcile.actuals import LINE_TABLE_YEARS, unknown_lines
+
+    ids = checker.item_ids()
+    for year, records in spec.actuals.items():
+        base = f"actuals.{year}"
+        if year < checker.start or year > checker.end:
+            checker.warn(
+                base,
+                f"actual records for {year} are outside the simulated years {checker.start}-{checker.end}",
+                "reconcile a simulated year (start the spec at the year of the records), or run a backtest",
+                "actuals_outside_run",
+            )
+        if not LINE_TABLE_YEARS[0] <= year <= LINE_TABLE_YEARS[-1]:
+            checker.warn(
+                base,
+                f"no Form 1040 line table for {year}; reconcile reads it with the nearest year's line numbers",
+                None,
+                "actuals_line_table",
+            )
+        for path, line in unknown_lines(records, year):
+            checker.error(
+                f"{base}.{path}",
+                f"{line!r} is not a line of the {year} forms",
+                "use the official line number of that year (docs/reconciliation.md lists them)",
+                "unknown_line",
+            )
+        for i, tax_return in enumerate(records.returns):
+            if tax_return.filer is not None and tax_return.filer not in checker.people:
+                checker.error(f"{base}.returns[{i}].filer", f"unknown person {tax_return.filer!r}", None, "unknown_ref")
+        for collection, items in (
+            ("w2", records.w2),
+            ("form_1099", records.form_1099),
+            ("paystub", records.paystub),
+        ):
+            for i, item in enumerate(items):
+                if item.person is not None and item.person not in checker.people:
+                    checker.error(
+                        f"{base}.{collection}[{i}].person", f"unknown person {item.person!r}", None, "unknown_ref"
+                    )
+                account = getattr(item, "account", None)
+                if account is not None and account not in ids:
+                    checker.error(
+                        f"{base}.{collection}[{i}].account", f"unknown account id {account!r}", None, "unknown_ref"
+                    )
+        for account in records.balances:
+            if account not in ids:
+                checker.error(
+                    f"{base}.balances.{account}",
+                    f"unknown account or debt id {account!r}",
+                    "give the account an 'id' in the spec and use it here",
+                    "unknown_ref",
+                )
+
+
+def check_withholding_inputs(checker: Any) -> None:
+    """Suggest withholding when the records show it (W-2 box 2) but no job withholds."""
+    spec = checker.spec
+    if not spec.actuals:
+        return
+    withholds = any(
+        job.payroll is not None and job.payroll.withholding is not None for p in spec.people for job in p.jobs
+    )
+    estimates = any(p.estimated_payments is not None for p in spec.people)
+    for year, records in spec.actuals.items():
+        if not withholds and any(w2.boxes.get("2") for w2 in records.w2):
+            checker.warn(
+                f"actuals.{year}.w2",
+                "the W-2s show federal tax withheld (box 2) but no job withholds: the model pays the year's "
+                "taxes as a December lump, so box 2, the refund and the April settlement cannot reconcile.",
+                "set payroll.withholding on the jobs ('w4_default', or the W-4's entries) so withholding, the "
+                "refund or balance due and its April settlement are modeled.",
+                "withholding_suggested",
+            )
+        lines = [r.form_1040 for r in records.all_returns()]
+        if not estimates and any(line.get("26") for line in lines):
+            checker.warn(
+                f"actuals.{year}",
+                "the return shows estimated tax payments (1040 line 26) but no one pays estimates.",
+                "add estimated_payments (quarterly amounts or a policy) to the person who pays them.",
+                "estimated_payments_suggested",
+            )
+
+
+def check_tax_inputs(checker: Any) -> None:
+    """Warn about tax inputs the engine treats in a way the user may not expect: a dependent-care FSA with no child
+    under 13, and a child's investment income over the Form 8814 limit."""
+    spec = checker.spec
+    children = [child for p in spec.people for child in p.children]
+    young = any(0 <= checker.start - child.birth_year < 13 for child in children)
+    for p_index, person in enumerate(spec.people):
+        for j_index, job in enumerate(person.jobs):
+            if job.payroll is not None and job.payroll.dependent_care_fsa_annual and not young:
+                checker.warn(
+                    f"people[{p_index}].jobs[{j_index}].payroll.dependent_care_fsa_annual",
+                    "A dependent-care FSA with no child under 13 in the household: with no care expenses the "
+                    "election is taxable wages (Form 2441 line 26).",
+                    "Add the child (children[]), or remove the election.",
+                    "fsa_without_care",
+                )
+        for c_index, child in enumerate(person.children):
+            gross = child.interest_annual + child.dividends_annual
+            if not gross:
+                continue  # nothing to report on Form 8814, so the U.S. config is not read
+            params = checker.config.tax_year(checker.start).kiddie_tax
+            if params is not None and gross >= 10 * params.base_amount:
+                checker.warn(
+                    f"people[{p_index}].children[{c_index}]",
+                    f"The child's interest and dividends (${gross:,.0f}) are over the Form 8814 limit "
+                    f"(${10 * params.base_amount:,.0f}): the child files their own return (Form 8615), which "
+                    "the model does not include.",
+                    None,
+                    "child_files_own_return",
+                )
+
+
+# --- run:children --------------------------------------------------------------------------------
+
+
+def us_connected(checker: Any, p: Any) -> bool:
+    """Whether the spec person's life touches the U.S.: they live in the U.S. at some time in the run, or list a
+    U.S. citizenship or green card (without a list their citizenship is their first residence's)."""
+    listed = [c if isinstance(c, str) else c.country for c in p.citizenship or ()]
+    return US in checker.lived_in(p) or US in listed
+
+
+def check_retirement_gaps(checker: Any) -> None:
+    """Warn when a U.S.-connected worker retiring before Medicare has no health coverage cost before 65 and no
+    Medicare after, and when an SSA statement's PIA override (which assumes work until full retirement age) meets
+    an earlier retirement without the earnings record that would scale it."""
+    from ...spec.validate import spelled_path
+    from .agents.social_security import full_retirement_age
+
+    medicare_age: int | None = None
+    for i, p in enumerate(checker.spec.people):
+        path = f"people[{i}]"
+        works = bool(p.jobs) or p.self_employment is not None
+        if works and us_connected(checker, p):
+            if medicare_age is None:  # read for a U.S.-connected worker only, so no other spec loads the U.S. config
+                medicare_age = checker.config.healthcare.medicare.eligibility_age
+            retire_year = checker._year_at(p, p.retirement_age)
+            # (retirement_age below the current age with a job is already an error: retirement_before_age)
+            if p.age <= p.retirement_age < medicare_age and retire_year <= checker.end:
+                care = p.healthcare
+                has_policy = any(policy.kind == "health" for policy in p.insurance)
+                has_costs = care is not None and (care.medical_costs or care.medical_costs_annual is not None)
+                gaps = []
+                if not has_policy and not has_costs:
+                    gaps.append(
+                        f"no health coverage cost from retirement at {p.retirement_age:g} to {medicare_age} "
+                        "(payroll premiums stop with the job)"
+                    )
+                if (care is None or not care.medicare) and checker._year_at(p, medicare_age) <= checker.end:
+                    gaps.append(f"no Medicare premiums from {medicare_age}")
+                if gaps:
+                    checker.warn(
+                        spelled_path(p, path, "healthcare"),
+                        f"{p.name} retires before Medicare and the spec has " + " and ".join(gaps) + ".",
+                        f"add insurance {{kind: health, premium_annual: <quote>, coverage_start_age: "
+                        f"{int(p.retirement_age)}, coverage_end_age: {medicare_age - 1}}} for the years before "
+                        "Medicare: for ACA marketplace coverage add marketplace: {slcsp_monthly: <benchmark "
+                        "premium>, advance_monthly: estimate} (the premium tax credit then offsets the premium "
+                        "on the return), or enter a COBRA or retiree plan's premium; and healthcare: "
+                        "{medicare: true} from 65 (plus medical_costs: true for out-of-pocket costs); or accept "
+                        "it (meta.accepted_warnings: [no_health_coverage]).",
+                        "no_health_coverage",
+                    )
+        ss = p.social_security
+        if ss is not None and ss.pia_override_monthly is not None and ss.earnings_history is None and works:
+            birth_year = checker._birth(p)[0]
+            fra = (
+                full_retirement_age(birth_year, checker.config)
+                if ss.fra_from_birth_year
+                else (checker.config.social_security.normal_retirement_age)
+            )
+            if p.retirement_age < fra:
+                checker.warn(
+                    f"{spelled_path(p, path, 'social_security')}.pia_override_monthly",
+                    f"the SSA statement's estimate assumes {p.name} keeps working at the latest earnings until "
+                    f"full retirement age ({fra:g}), but they retire at {p.retirement_age:g}: the override "
+                    "overstates the benefit (a retirement-age change does not move it).",
+                    "add earnings_history (the statement's earnings record): the override is then scaled for "
+                    "the years not worked; or reduce the override, or accept it (meta.accepted_warnings: "
+                    "[ss_estimate_assumes_work]).",
+                    "ss_estimate_assumes_work",
+                )
+
+
+# --- a built model ---------------------------------------------------------------------------------
+
+
+def check_model_state(model: Any, person: Any, path: str, add: Any) -> None:
+    """A built person's state needs a state tax pack."""
+    from ...spec.validate import ERROR
+
+    state = person.state
+    if state is not None and state != DEFAULT_STATE_KEY and state not in model.config.tax.state.packs:
+        add(
+            ERROR,
+            f"{path}.state",
+            f"no state tax pack for {state!r}: there is no fallback rate.",
+            None,
+            "unknown_state",
+        )
+
+
+def check_model_claim_age(model: Any, person: Any, path: str, add: Any) -> None:
+    """A built person's Social Security claim age is not below the earliest."""
+    from ...spec.validate import ERROR
+
+    ss = person.social_security
+    if ss is None:
+        return
+    min_claim = model.config.social_security.min_early_retirement_age
+    if ss.withdrawal_start_age < min_claim:
+        add(
+            ERROR,
+            f"{path}.social_security",
+            f"claim age {ss.withdrawal_start_age:g} is below {min_claim}.",
+            None,
+            "ss_claim_too_early",
+        )
+
+
+def check_model_job(model: Any, job: Any, path: str, add: Any) -> None:
+    """A built job's 401(k): the deprecated match percent, and percents that look like fractions."""
+    from ...spec.validate import WARNING, _fraction_finding
+
+    account = job.retirement_account
+    if account is None:
+        return
+    if account.company_match_percent:
+        pct = account.company_match_percent
+        add(
+            WARNING,
+            f"{path}.retirement_account.company_match_percent",
+            f"company_match_percent={pct:g} is deprecated (a {pct:g}% match on each deferred dollar).",
+            f"pass match_tiers; a dollar-for-dollar match up to {pct:g}% of pay is match_tiers=[(100, {pct:g})].",
+            "deprecated_match",
+        )
+    for name in ("pretax_contrib_percent", "roth_contrib_percent", "company_match_percent"):
+        value = getattr(account, name)
+        if 0 < value < 1:
+            finding = _fraction_finding(f"{path}.retirement_account.{name}", value)
+            add(finding.level, finding.path, finding.message, finding.fix, finding.code)
+
+
+#: The U.S. checks by check point (``SpecFragment.check_points``).
+CHECK_POINTS = {
+    "run:countries": check_states,
+    "person:retirement_age": check_claim_age,
+    "person:policies": check_policies,
+    "person:pensions": check_benefits,
+    "event": check_event,
+    "run:growth": check_records,
+    "run:children": check_retirement_gaps,
+    "model_person:start": check_model_state,
+    "model_person:retirement_age": check_model_claim_age,
+    "model_job:salary": check_model_job,
+}

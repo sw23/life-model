@@ -17,9 +17,9 @@ from mesa.visualization import Slider, SolaraViz, make_plot_component
 from mesa.visualization.utils import update_counter
 
 from life_model.config.financial_config import FinancialConfig
-from life_model.config.models import DEFAULT_STATE_KEY
 from life_model.config.scenarios import list_scenarios
 from life_model.countries import DEFAULT_COUNTRY, get_country
+from life_model.countries.us.config import DEFAULT_STATE_KEY
 from life_model.currency import get_currency
 from life_model.model import LifeModel
 from life_model.people.family import Family

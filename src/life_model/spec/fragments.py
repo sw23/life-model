@@ -39,8 +39,17 @@ every country shares. A pack describes its own part of the spec as a :class:`Spe
   in the docs; either spelling gives the same person, and giving both is the schema error
   ``duplicate_country_field``. The person holds the value at the top level, so the builder, the validator and
   the extractor read one place, and a dump writes each field the way the spec spelled it;
+* ``account_builders``: the builder of each of its account kinds, by kind: called with a
+  :class:`~life_model.spec.builder.AccountBuild` when the builder reaches the account, it returns the account agent,
+  so the neutral builder never names a country's account classes;
+* ``person_builders``: its builders of the parts of a person it owns, by build stage (:data:`BUILD_STAGES`): each is
+  called with a :class:`~life_model.spec.builder.PersonBuild` for every person, in people order, at that stage of
+  the builder's fixed order (the ``person``, ``job`` and ``insurance`` stages return extra keyword arguments of the
+  ``Person``, ``Job`` or ``Insurance`` being made; the others build or attach what they need);
 * ``checks``: the country's own validator checks, each ``(spec, config) -> findings``, run by
-  :func:`life_model.spec.validate.validate_spec` after the neutral checks.
+  :func:`life_model.spec.validate.validate_spec` after the neutral checks;
+* ``check_points``: its validator checks that run among the neutral ones, by check point (:data:`CHECK_POINTS`), so
+  their findings come where the household's other findings about the same person, event or year are.
 
 :mod:`life_model.spec.schema` builds the ``Account``, ``Event``, ``Residence`` and ``Election``
 unions and the person blocks from :func:`fragments`: the core fragment first, then the countries' in
@@ -61,9 +70,13 @@ from pydantic import BaseModel
 from ..countries import get_country, known_countries
 
 __all__ = [
+    "BUILD_STAGES",
+    "CHECK_POINTS",
     "FragmentRegistrationError",
     "SpecFragment",
+    "account_builder",
     "block_description",
+    "check_point_functions",
     "close_registration",
     "discriminator_values",
     "event_builder",
@@ -71,6 +84,7 @@ __all__ = [
     "fragments",
     "load_pack_fragments",
     "on_change",
+    "person_builder_functions",
     "region_field",
     "region_fields",
     "region_values",
@@ -83,6 +97,67 @@ __all__ = [
 
 class FragmentRegistrationError(RuntimeError):
     """A fragment that cannot be registered (closed registry, duplicate country or discriminator value)."""
+
+
+#: The stages of the household builder a fragment's ``person_builders`` run at, in the builder's order, with what
+#: each builds (:class:`~life_model.spec.builder.PersonBuild` says what the builder passes):
+#:
+#: * ``person``: before the person's ``Person`` is made; returns extra ``Person`` keyword arguments;
+#: * ``job``: before the ``Job`` of each of the person's ``jobs[]`` is made (``item``: the spec job); returns extra
+#:   ``Job`` keyword arguments;
+#: * ``work``: after every person's jobs, before the accounts that name a job: the person's other work;
+#: * ``insurance``: before the ``Insurance`` of each of the person's non-life policies is made (``item``: the spec
+#:   policy); returns extra ``Insurance`` keyword arguments;
+#: * ``plans``: after every person's insurance: plans attached to the person's jobs;
+#: * ``healthcare``: after the person's medical costs, before their long-term care;
+#: * ``public_pensions``: after the claims applied when the household is built are resolved (``claims``); a builder
+#:   removes the claims it builds, and the builder makes a ``PublicPensionClaim`` for each claim left;
+#: * ``policies``: after the person's contribution plans and savings sweep;
+#: * ``marriage``: when the person marries, at the start or by an event (``spouse``; ``item``: the marriage's
+#:   ``filing_status`` as written).
+BUILD_STAGES = (
+    "person",
+    "job",
+    "work",
+    "insurance",
+    "plans",
+    "healthcare",
+    "public_pensions",
+    "policies",
+    "marriage",
+)
+
+#: The places in the validator where a fragment's ``check_points`` run, in run order, with what each function is
+#: called with. A spec point's function gets the validator's checker (``spec``, ``config``, ``start``, ``end``,
+#: ``people``, ``error()``, ``warn()`` and its helpers) first; a model point's gets the arguments listed.
+#:
+#: * ``run:countries``: after the country and currency codes are checked (``checker``);
+#: * ``person:retirement_age``: each person, after their retirement age is checked (``checker, index, person,
+#:   path``);
+#: * ``person:policies``: each person, after their contribution plans and savings sweep (``checker, index, person,
+#:   path``);
+#: * ``person:pensions``: each person, after their annuities and pensions (``checker, index, person, path``);
+#: * ``event``: each event, after the checks of its kind (``checker, index, event, path, year``; ``year`` is the year
+#:   it resolves to, or None);
+#: * ``run:growth``: after the growth checks (``checker``);
+#: * ``run:children``: after the child-cost checks (``checker``);
+#: * ``model_person:start``: each person of a built model, first (``model, person, path, add``; ``add(level, path,
+#:   message, fix=None, code="invalid")`` records a finding);
+#: * ``model_person:retirement_age``: each person of a built model, after their retirement age (``model, person,
+#:   path, add``);
+#: * ``model_job:salary``: each job of a built model, after its salary (``model, job, path, add``).
+CHECK_POINTS = (
+    "run:countries",
+    "person:retirement_age",
+    "person:policies",
+    "person:pensions",
+    "event",
+    "run:growth",
+    "run:children",
+    "model_person:start",
+    "model_person:retirement_age",
+    "model_job:salary",
+)
 
 
 @dataclass(frozen=True)
@@ -120,10 +195,20 @@ class SpecFragment:
     #: Person fields in the legacy placement that ``person_block`` also declares, under the same name and type: either
     #: spelling sets the person's field (see the module docstring).
     block_aliases: tuple[str, ...] = ()
+    #: The builder of each of ``accounts``' kinds, by kind: ``(AccountBuild) -> account agent`` (see the module
+    #: docstring). An account of a kind without one is refused when the household is built.
+    account_builders: Mapping[str, Callable[[Any], Any]] = field(default_factory=dict, hash=False)
+    #: Builders of the parts of a person the country owns, by build stage (:data:`BUILD_STAGES`):
+    #: ``(PersonBuild) -> extra keyword arguments or None``.
+    person_builders: Mapping[str, Callable[[Any], Any]] = field(default_factory=dict, hash=False)
     #: The country's own validator checks: each is called with the spec and its ``FinancialConfig`` and returns
     #: ``life_model.spec.validate.Finding`` objects (it should return none for a spec that does not involve the
     #: country, and be cheap then).
     checks: tuple[Callable[[Any, Any], Any], ...] = ()
+    #: The country's validator checks that run among the neutral ones, by check point (:data:`CHECK_POINTS`, which
+    #: says what each is called with); each records its findings (``checker.error``, ``checker.warn`` or ``add``) and
+    #: should be cheap for a spec or model that does not involve the country.
+    check_points: Mapping[str, Callable[..., Any]] = field(default_factory=dict, hash=False)
 
     def __post_init__(self) -> None:
         if self.country is None and (self.residence, self.person_block, self.block_field) != (None, None, None):
@@ -137,8 +222,26 @@ class SpecFragment:
         object.__setattr__(self, "item_blocks", MappingProxyType(dict(self.item_blocks)))
         for name in ("accounts", "account_kinds", "events", "elections", "legacy_fields", "block_aliases", "checks"):
             object.__setattr__(self, name, tuple(getattr(self, name)))
-        object.__setattr__(self, "event_builders", MappingProxyType(dict(self.event_builders)))
+        for name in ("event_builders", "account_builders", "person_builders", "check_points"):
+            object.__setattr__(self, name, MappingProxyType(dict(getattr(self, name))))
         object.__setattr__(self, "after", MappingProxyType(dict(self.after)))
+        kinds = {value for model in self.accounts for value in discriminator_values(model, "kind")}
+        for kind, build in self.account_builders.items():
+            if kind not in kinds:
+                raise ValueError(
+                    f"fragment {self.country}: a builder for account kind {kind!r}, which is not one of its"
+                )
+            if not callable(build):
+                raise TypeError(f"fragment {self.country}: the builder for account kind {kind!r} is not callable")
+        for names, slot, known in (
+            (self.person_builders, "person_builders", BUILD_STAGES),
+            (self.check_points, "check_points", CHECK_POINTS),
+        ):
+            for name, fn in names.items():
+                if name not in known:
+                    raise ValueError(f"fragment {self.country}: {slot} names {name!r}, not one of {known}")
+                if not callable(fn):
+                    raise TypeError(f"fragment {self.country}: {slot}[{name!r}] is not callable")
         for name in self.block_aliases:
             if self.person_block is None or name not in self.person_block.model_fields:
                 raise ValueError(f"fragment {self.country}: block alias {name!r} is not a field of its person block")
@@ -261,6 +364,27 @@ def event_builder(action: str) -> Callable[[Any], Any] | None:
         if build is not None:
             return build
     return None
+
+
+def account_builder(kind: str) -> Callable[[Any], Any] | None:
+    """The builder a registered fragment gives its account kind ``kind`` (``SpecFragment.account_builders``), or
+    None."""
+    for fragment in _FRAGMENTS.values():
+        build = fragment.account_builders.get(kind)
+        if build is not None:
+            return build
+    return None
+
+
+def person_builder_functions(stage: str) -> tuple[Callable[[Any], Any], ...]:
+    """Every registered fragment's person builder for build stage ``stage`` (:data:`BUILD_STAGES`), in fragment
+    order."""
+    return tuple(f.person_builders[stage] for f in fragments() if stage in f.person_builders)
+
+
+def check_point_functions(point: str) -> tuple[Callable[..., Any], ...]:
+    """Every registered fragment's check at ``point`` (:data:`CHECK_POINTS`), in fragment order."""
+    return tuple(f.check_points[point] for f in fragments() if point in f.check_points)
 
 
 def registration_closed() -> bool:
