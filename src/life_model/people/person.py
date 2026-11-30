@@ -277,9 +277,6 @@ class Person(LifeModelAgent):
         # Optional explicit estate beneficiary (a Person). When unset, the estate passes to the
         # surviving spouse, then to the first surviving family member.
         self.estate_beneficiary: Person | None = None
-        # Unified estate-tax exemption consumed during life by taxable gifts (e.g. irrevocable
-        # trust funding above the annual gift exclusion). Reduces the exemption at death.
-        self.estate_exemption_used = 0.0
         # End-of-life costs the decedent's bank could not cover; the estate (via the inheritor)
         # pays them in the death year. See _charge_end_of_life_costs.
         self._unpaid_final_expenses = 0.0

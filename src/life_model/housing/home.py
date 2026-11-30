@@ -17,6 +17,7 @@ from ..debt.terms import MortgageRateCompounding, mortgage_rate_on_monthly_basis
 from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..model import Event, EventKind, LifeModel, LifeModelAgent, round_money, snap_money
+from ..people.country_profile import accepts_aliases
 from ..people.person import Person
 from ..situs import assign_situs
 from ..tax.income import IncomeType
@@ -38,7 +39,9 @@ def _closing_costs(model: LifeModel, price: float, percent: float | None) -> flo
 
 @dataclass(frozen=True)
 class MortgageRenewalState:
-    """The PMI schedule and acquisition debt limits carried through a renewal."""
+    """The PMI schedule and acquisition debt limits carried through a renewal. ``grandfathered_cap`` is the largest of
+    the mortgage's grandfathered caps (``Mortgage.grandfathered_caps``); a loan resumed from it gives it to every tax
+    system that grandfathers mortgages."""
 
     original_amount: float
     rate_pct: float
@@ -677,10 +680,10 @@ class Mortgage(Loan):
     interest; with ``escrow_monthly`` it is the statement's total payment and the escrow (property tax
     and insurance, which the home's expenses pay) is subtracted. Inputs that contradict each other
     raise :class:`~life_model.debt.terms.LoanTermsError` naming the field. A mortgage originated on or
-    before the borrower's residence country's grandfather month
-    (:meth:`~life_model.tax_system.TaxSystem.mortgage_grandfather_month`) keeps its balance under an earlier
-    interest-deduction limit (the U.S.: on or before 2017-12-15, the $1,000,000 acquisition-debt limit of IRC
-    §163(h)(3)(F)(i)(IV)).
+    before a tax system's grandfather month (:meth:`~life_model.tax_system.TaxSystem.mortgage_grandfather_month`,
+    asked of every registered system when the mortgage is attached) keeps its balance under that system's earlier
+    interest-deduction limit (``grandfathered_caps``; the U.S.: on or before 2017-12-15, the $1,000,000
+    acquisition-debt limit of IRC §163(h)(3)(F)(i)(IV)).
     """
 
     STATS_OWNED = frozenset({"stat_mortgage_principal"})
@@ -769,9 +772,10 @@ class Mortgage(Loan):
         #: The most of the balance that is acquisition debt (None: all of it); a refinance's cash-out
         #: beyond the old balance is not, unless it paid for improvements (IRC §163(h)(3)(B)).
         self.acquisition_cap = None if renewal_state is None else renewal_state.acquisition_cap
-        #: The most of the balance that is grandfathered acquisition debt (originated on or before the grandfather
-        #: month; the U.S.: 2017-12-15 and the $1M limit); a refinance keeps it up to the refinanced balance.
-        self.grandfathered_cap = 0.0 if renewal_state is None else renewal_state.grandfathered_cap
+        #: The most of the balance each tax system treats as grandfathered acquisition debt, by country code
+        #: (originated on or before the system's grandfather month; the U.S.: 2017-12-15 and the $1M limit), set when
+        #: the mortgage is attached; a refinance keeps each up to the refinanced balance.
+        self.grandfathered_caps: dict[str, float] = {}
         self._renewal_baseline = renewal_state
         self._renewal_opening_payments = self.payments_made if renewal_state is not None else 0
 
@@ -812,17 +816,29 @@ class Mortgage(Loan):
             self._set_terms(as_of=as_of, **{**self._term_inputs, "origination": origination})
             if self.model.current_stage is None and self.model.period == 0:
                 self.interest_paid_this_year = self.get_interest_for_year()
-        cutoff = self._grandfather_month()
-        if self._renewal_baseline is not None:
+        cutoffs = self._grandfather_months()
+        baseline = self._renewal_baseline
+        if baseline is not None:
             self._renewal_opening_payments = self.payments_made
-        elif self.origination is not None and cutoff is not None and self.origination <= cutoff:
-            self.grandfathered_cap = self.principal
+            self.grandfathered_caps = dict.fromkeys(cutoffs, baseline.grandfathered_cap)
+        elif self.origination is not None:
+            for code, cutoff in cutoffs.items():
+                if self.origination <= cutoff:
+                    self.grandfathered_caps[code] = self.principal
 
-    def _grandfather_month(self) -> "tuple[int, int] | None":
-        """The month on or before which an origination keeps the balance grandfathered: the borrower's residence
-        country's :meth:`~life_model.tax_system.TaxSystem.mortgage_grandfather_month` (None without a tax system)."""
-        system = get_country(self.person.residence.country).tax_system
-        return None if system is None else system.mortgage_grandfather_month(self)
+    def _grandfather_months(self) -> "dict[str, tuple[int, int]]":
+        """Each registered tax system's grandfather month
+        (:meth:`~life_model.tax_system.TaxSystem.mortgage_grandfather_month`), by country code, for those that have
+        one: asked of every system, so the caps do not depend on where the borrower lives when it is asked."""
+        from ..countries import known_countries
+
+        months = {}
+        for country in known_countries():
+            system = country.tax_system
+            month = None if system is None else system.mortgage_grandfather_month(self)
+            if month is not None:
+                months[country.code] = month
+        return months
 
     def pay_at_maturity(
         self, when: date, *, interest_due: float, cash_floor: float = 0.0, bridge: "DatedBridgeLine | None" = None
@@ -970,12 +986,17 @@ class Mortgage(Loan):
         balances = self._month_start_balances
         return sum(balances) / len(balances) if balances else self.principal
 
-    def acquisition_split(self) -> tuple[float, float]:
+    def acquisition_split(self, country: str | None = None) -> tuple[float, float]:
         """``(acquisition, grandfathered)`` average balances this year: the part of the average balance
-        that is acquisition debt, and the part of that incurred on or before 2017-12-15."""
+        that is acquisition debt, and the part of that ``country``'s tax system grandfathers
+        (``grandfathered_caps``; the U.S.: incurred on or before 2017-12-15). ``country`` None is the system with the
+        two-part return keys."""
+        from ..tax_returns import legacy_return_system
+
         average = self.average_balance_this_year
         acquisition = average if self.acquisition_cap is None else min(average, self.acquisition_cap)
-        return acquisition, min(acquisition, self.grandfathered_cap)
+        code = legacy_return_system() if country is None else country
+        return acquisition, min(acquisition, self.grandfathered_caps.get(code, 0.0))
 
     @property
     def borrowed(self) -> "tuple[int, int] | None":
@@ -998,7 +1019,7 @@ class Mortgage(Loan):
             baseline,
             payments_made=baseline.payments_made + self.payments_made - self._renewal_opening_payments,
             acquisition_cap=self.acquisition_cap,
-            grandfathered_cap=self.grandfathered_cap,
+            grandfathered_cap=max(self.grandfathered_caps.values(), default=0.0),
         )
 
     def pmi_termination_reached(self, home_value: float, termination_ltv: float) -> bool:
@@ -1053,7 +1074,7 @@ class Mortgage(Loan):
             payments_made=self.payments_made,
             origination=None if origin is None else f"{origin[0]}-{origin[1]:02d}",
             acquisition_cap=self.acquisition_cap,
-            grandfathered_cap=self.grandfathered_cap,
+            grandfathered_cap=max(self.grandfathered_caps.values(), default=0.0),
         )
         # Payment one is in this month; snapshots use the actual count of payments made.
         self._reset_loan_schedule(self.principal, rate, remaining)
@@ -1135,7 +1156,7 @@ class Mortgage(Loan):
         acquisition_before = old_principal if self.acquisition_cap is None else min(old_principal, self.acquisition_cap)
         cash_out = new_principal - old_principal
         improvements = getattr(self, "_cash_out_for_improvements", False)
-        self.grandfathered_cap = min(self.grandfathered_cap, acquisition_before)
+        self.grandfathered_caps = {code: min(cap, acquisition_before) for code, cap in self.grandfathered_caps.items()}
         if improvements:
             self.acquisition_cap = None if self.acquisition_cap is None else self.acquisition_cap + cash_out
         else:
@@ -1182,3 +1203,6 @@ def __getattr__(name: str):
 
         return qualified_residence_interest
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+accepts_aliases(Mortgage)

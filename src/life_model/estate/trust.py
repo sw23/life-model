@@ -7,7 +7,6 @@ import html
 from enum import Enum
 from typing import ClassVar
 
-from ..countries import get_country
 from ..economy import annual_to_monthly
 from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
@@ -35,8 +34,8 @@ class Trust(LifeModelAgent):
       (``Person._gross_estate_value``) and, at the grantor's death, pays out directly to the
       trust's surviving beneficiaries — outside the will/`_find_beneficiary` path.
     * **Irrevocable** trusts are excluded from the grantor's gross estate. Funding above the
-      annual gift exclusion consumes the grantor's remaining unified estate-tax exemption
-      (tracked on ``Person.estate_exemption_used``). At the grantor's death the trust survives
+      annual gift exclusion of each system taxing the grantor consumes the grantor's lifetime exemption in
+      that system's record (the U.S.: the unified estate-tax exemption, ``Person.estate_exemption_used``). At the grantor's death the trust survives
       with its own registry entry and keeps growing.
 
     Documented simplifications — aggressive by design, so do not over-trust the trust advantage:
@@ -125,11 +124,12 @@ class Trust(LifeModelAgent):
     def fund(self, amount: float) -> float:
         """Move cash from the grantor into the trust.
 
-        For an irrevocable trust, the year's contributions above the annual gift exclusion of the
-        grantor's residence country's tax system (:meth:`~life_model.tax_system.TaxSystem.gift_exclusion`)
-        consume the grantor's remaining lifetime exemption (``grantor.estate_exemption_used``; the U.S.
-        unified estate-tax exemption); a country without a gift tax counts none of it. A revocable trust is
-        transparent, so funding it has no gift consequence.
+        For an irrevocable trust, each tax system taxing the grantor this year
+        (:func:`~life_model.account.classes.taxing_systems`) counts the year's contributions above its annual
+        gift exclusion (:meth:`~life_model.tax_system.TaxSystem.gift_exclusion`) against the grantor's lifetime
+        exemption in its own record (:meth:`~life_model.tax_system.TaxSystem.record_taxable_gift`; the U.S.:
+        ``grantor.estate_exemption_used``, the unified estate-tax exemption); a system without a gift tax counts
+        none of it. A revocable trust is transparent, so funding it has no gift consequence.
 
         Args:
             amount: Amount to move in (limited by the grantor's available bank balance).
@@ -152,21 +152,26 @@ class Trust(LifeModelAgent):
             return 0.0
         self.balance += transferred
 
-        exclusion = self._gift_exclusion() if self.trust_type == TrustType.IRREVOCABLE else None
-        if exclusion is not None:
-            prior_excess = max(0.0, self.contributions_this_year - exclusion)
-            self.contributions_this_year += transferred
-            new_excess = max(0.0, self.contributions_this_year - exclusion)
-            if new_excess > prior_excess:
-                self.grantor.estate_exemption_used += new_excess - prior_excess
-        else:
-            self.contributions_this_year += transferred
+        before = self.contributions_this_year
+        self.contributions_this_year += transferred
+        if self.trust_type == TrustType.IRREVOCABLE:
+            self._record_taxable_gift(before, self.contributions_this_year)
         return transferred
 
-    def _gift_exclusion(self) -> float | None:
-        """This year's gift exclusion of the grantor's residence country's tax system (None: no gift tax there)."""
-        system = get_country(self.grantor.residence.country).tax_system
-        return None if system is None else system.gift_exclusion(self.grantor, self.model.year)
+    def _record_taxable_gift(self, before: float, after: float) -> None:
+        """Have each system taxing the grantor this year count the part of the year's contributions, ``before`` and
+        ``after`` this one, that newly exceeds its gift exclusion."""
+        from ..account.classes import taxing_systems
+
+        grantor, year = self.grantor, self.model.year
+        for system in taxing_systems(grantor, year):
+            exclusion = system.gift_exclusion(grantor, year)
+            if exclusion is None:
+                continue
+            prior_excess = max(0.0, before - exclusion)
+            new_excess = max(0.0, after - exclusion)
+            if new_excess > prior_excess:
+                system.record_taxable_gift(grantor, year, new_excess - prior_excess)
 
     def distribute(self, amount: float, beneficiary: Person) -> float:
         """Distribute cash from the trust to a beneficiary (tax-free basis, a simplification).

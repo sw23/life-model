@@ -1089,17 +1089,25 @@ class TaxSystem(Protocol):
         ...
 
     def gift_exclusion(self, donor: Any, year: int) -> float | None:
-        """The gifts to one recipient in ``year`` that use none of ``donor``'s lifetime exemption
-        (``Person.estate_exemption_used``; the U.S.: the annual exclusion), compared with what the donor gave; asked by
-        ``Trust.fund`` of the donor's residence country's system. The default is None: no gift tax, so a gift uses
-        none of it."""
+        """The gifts to one recipient in ``year`` that use none of ``donor``'s lifetime exemption (the U.S.: the annual
+        exclusion), compared with what the donor gave; asked by ``Trust.fund`` of every system connected to the donor
+        that year (``account.classes.taxing_systems``). None, the default, is no gift tax on this donor (a system
+        whose gift tax reaches only its residents or citizens answers None for anyone else), so a gift uses none of
+        it."""
+        ...
+
+    def record_taxable_gift(self, donor: Any, year: int, amount: float) -> None:
+        """Count ``amount``, the part of ``donor``'s gifts in ``year`` above :meth:`gift_exclusion`, against the
+        donor's lifetime exemption in this system's own record (the U.S.: ``estate_exemption_used`` on the donor's U.S.
+        record, which the estate tax subtracts). Asked only of a system whose exclusion is not None. The default
+        records nothing."""
         ...
 
     def mortgage_grandfather_month(self, mortgage: Any) -> "tuple[int, int] | None":
         """The ``(year, month)`` on or before which a home loan's origination keeps its balance under an earlier
-        interest-deduction limit (``Mortgage.grandfathered_cap``; the U.S.: debt incurred by 2017-12-15 keeps the
-        $1,000,000 limit); asked of the borrower's residence country's system when the mortgage is attached. The
-        default is None: no such rule."""
+        interest-deduction limit (the system's entry of ``Mortgage.grandfathered_caps``; the U.S.: debt incurred by
+        2017-12-15 keeps the $1,000,000 limit); asked of every registered system when the mortgage is attached, so the
+        answer does not follow a later move. The default is None: no such rule."""
         ...
 
 
@@ -1252,6 +1260,9 @@ class TaxSystemDefaults:
         return None
 
     def gift_exclusion(self, donor: Any, year: int) -> float | None:
+        return None
+
+    def record_taxable_gift(self, donor: Any, year: int, amount: float) -> None:
         return None
 
     def mortgage_grandfather_month(self, mortgage: Any) -> "tuple[int, int] | None":

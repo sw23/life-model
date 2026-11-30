@@ -23,7 +23,14 @@ from typing import Any
 from ...property_rules import HousingItems, PropertyRulesDefaults
 from .profile import us_profile
 
-__all__ = ["US_PROPERTY_RULES", "USPropertyRules", "section_121_exclusion", "us_housing_items"]
+__all__ = [
+    "US_PROPERTY_RULES",
+    "USPropertyRules",
+    "mortgage_grandfathered_cap",
+    "section_121_exclusion",
+    "set_mortgage_grandfathered_cap",
+    "us_housing_items",
+]
 
 
 class USPropertyRules(PropertyRulesDefaults):
@@ -49,6 +56,16 @@ class USPropertyRules(PropertyRulesDefaults):
 
 #: The U.S. pack's property rules.
 US_PROPERTY_RULES = USPropertyRules()
+
+
+def mortgage_grandfathered_cap(mortgage: Any) -> float:
+    """The most of ``mortgage``'s balance the U.S. grandfathers under the $1,000,000 limit (its ``"US"`` entry of
+    ``Mortgage.grandfathered_caps``; ``mortgage.grandfathered_cap`` is this function)."""
+    return mortgage.grandfathered_caps.get("US", 0.0)
+
+
+def set_mortgage_grandfathered_cap(mortgage: Any, value: float) -> None:
+    mortgage.grandfathered_caps["US"] = value
 
 
 def section_121_exclusion(home: Any, person: Any) -> float:

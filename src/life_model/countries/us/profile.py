@@ -71,6 +71,9 @@ class USProfile(CountryProfile):
         self.pfic_inclusions: dict[int, float] = {}
         #: The U.S. basis of each treaty-deferred foreign pension, by ``id(account)`` (the account's currency).
         self.foreign_pension_basis: dict[int, float] = {}
+        #: The unified estate-tax exemption used during life by taxable gifts (irrevocable trust funding above the
+        #: annual gift exclusion); the estate tax subtracts it from the exemption at death.
+        self.estate_exemption_used: float = 0.0
 
     def on_marriage(self, spouse: "Person") -> None:
         """A marriage starts married filing jointly (the couple may elect separate returns after)."""

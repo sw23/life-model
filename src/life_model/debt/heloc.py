@@ -140,8 +140,9 @@ class HomeEquityLine(RevolvingDebt):
         balances = self._month_start_balances
         return sum(balances) / len(balances) if balances else self.balance
 
-    def acquisition_split(self) -> tuple[float, float]:
-        """``(acquisition, grandfathered)`` average balances: the improvement share of the average."""
+    def acquisition_split(self, country: str | None = None) -> tuple[float, float]:
+        """``(acquisition, grandfathered)`` average balances: the improvement share of the average (no system
+        grandfathers a line)."""
         average = self.average_balance_this_year
         share = self.improvement_balance / self.balance if self.balance > 0 else 0.0
         return average * min(1.0, share), 0.0

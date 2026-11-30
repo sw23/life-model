@@ -34,6 +34,7 @@ from ..countries.us.aliases import (
 from ..countries.us.profile import USProfile, us_profile, us_record
 from ..dependents.dependent import Dependent
 from ..healthcare.long_term_care import LongTermCare
+from ..housing.home import Mortgage
 from ..invariants import YearContext
 from ..jurisdiction import Jurisdiction
 from ..model import LifeModel
@@ -67,6 +68,7 @@ class TestTheUSTable(unittest.TestCase):
                 "YearContext",
                 "FinancialConfig",
                 "Dependent",
+                "Mortgage",
             },
         )
 
@@ -81,6 +83,7 @@ class TestTheUSTable(unittest.TestCase):
             YearContext,
             FinancialConfig,
             Dependent,
+            Mortgage,
         ):
             for name in US_ALIASES.for_class(cls.__name__):
                 with self.subTest(cls=cls.__name__, name=name):
@@ -106,6 +109,7 @@ class TestTheUSTable(unittest.TestCase):
         self.assertEqual(set(US_ALIASES.for_class("YearContext")), {"config"})
         self.assertEqual(set(US_ALIASES.for_class("FinancialConfig")), {"tax_year"})
         self.assertEqual(set(US_ALIASES.for_class("Dependent")), {"qualifies_for_head_of_household"})
+        self.assertEqual(set(US_ALIASES.for_class("Mortgage")), {"grandfathered_cap"})
         self.assertEqual(
             set(US_ALIASES.for_class("Family")),
             {

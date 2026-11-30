@@ -16,6 +16,8 @@ values; the defaults are no rule.
 import unittest
 
 from ..account.bank import BankAccount
+from ..countries.us.person_rules import qualified_residence_interest
+from ..countries.us.profile import us_record
 from ..countries.us.property import US_PROPERTY_RULES
 from ..countries.us.tax.household import qualifies_for_head_of_household
 from ..countries.us.tax_system import US_TAX_SYSTEM
@@ -116,6 +118,54 @@ class TestTheUSRules(unittest.TestCase):
         self.assertEqual(mortgage.grandfathered_cap, mortgage.principal)
 
 
+class TestAUSCitizenAbroad(unittest.TestCase):
+    """A U.S. citizen living in ZZ gets the U.S. treatment a U.S. resident gets: a gift above the U.S. exclusion uses
+    the U.S. exemption, and a mortgage originated before 2017-12-16 keeps the $1,000,000 limit on the U.S. return."""
+
+    def setUp(self):
+        register_stub_countries(self)
+        self.model = _stub_model()
+        self.resident = _person(self.model, "Res")
+        self.abroad = _person(self.model, "Abe", country="ZZ", citizenships=["US", "ZZ"])
+
+    def test_a_gift_uses_the_us_exemption_wherever_the_citizen_lives(self):
+        exclusion = self.model.tax_params_for_year(2026).gift_exclusion
+        for person, currency in ((self.resident, "USD"), (self.abroad, "ZZD")):
+            BankAccount(person, company="Bank", balance=exclusion + 50_000, interest_pct=0, currency=currency)
+            Trust(person, TrustType.IRREVOCABLE, []).fund(exclusion + 1_000)
+            self.assertAlmostEqual(us_record(person).estate_exemption_used, 1_000)
+            self.assertAlmostEqual(person.estate_exemption_used, 1_000)
+        # ZZ taxes only the citizen living there, on its own exclusion and record.
+        self.assertAlmostEqual(self.abroad.profile("ZZ").gift_exemption_used, exclusion + 1_000 - ZZ_GIFT_EXCLUSION)
+        self.assertNotIn("ZZ", self.resident.profiles)
+
+    def _mortgage(self, person, origination, currency):
+        BankAccount(person, company="Bank", balance=200_000, interest_pct=0, currency=currency)
+        year = int(origination[:4])
+        mortgage = Mortgage(
+            original_amount=900_000, term_years=30, rate_pct=5.0, origination=origination, start_year=year
+        )
+        Home(person, "House", 1_200_000, 0.0, 100_000, mortgage, _expenses(self.model))
+        return mortgage
+
+    def test_an_old_mortgage_keeps_the_us_limit_wherever_the_citizen_lives(self):
+        for person, currency in ((self.resident, "USD"), (self.abroad, "ZZD")):
+            mortgage = self._mortgage(person, "2017-12", currency)
+            self.assertEqual(mortgage.grandfathered_cap, mortgage.principal)
+            self.assertEqual(mortgage.grandfathered_caps["US"], mortgage.principal)
+            # Grandfathered under $1,000,000: the U.S. return deducts all of the interest.
+            self.assertAlmostEqual(qualified_residence_interest(person), mortgage.interest_paid_this_year, places=6)
+
+    def test_a_later_mortgage_is_held_to_the_current_us_limit(self):
+        mortgage = self._mortgage(self.abroad, "2018-01", "ZZD")
+        self.assertEqual(mortgage.grandfathered_cap, 0.0)
+        limit = self.model.config.tax.federal.mortgage_interest_debt_limit
+        acquisition, _ = mortgage.acquisition_split("US")
+        self.assertAlmostEqual(
+            qualified_residence_interest(self.abroad), mortgage.interest_paid_this_year * limit / acquisition, places=6
+        )
+
+
 class TestTheStubRules(unittest.TestCase):
     def setUp(self):
         register_stub_countries(self)
@@ -130,45 +180,55 @@ class TestTheStubRules(unittest.TestCase):
         # ZY has no income test.
         self.assertTrue(over.qualifies(2026, "ZY"))
 
-    def test_a_zz_gift_above_zz_s_exclusion_uses_the_exemption(self):
+    def test_a_zz_gift_above_zz_s_exclusion_uses_zz_s_record(self):
         grantor = _person(self.model, country="ZZ")
         BankAccount(grantor, company="ZZ Bank", balance=50_000, interest_pct=0, currency="ZZD")
         trust = Trust(grantor, TrustType.IRREVOCABLE, [])
         trust.fund(ZZ_GIFT_EXCLUSION - 2_000)
-        self.assertEqual(grantor.estate_exemption_used, 0)
+        self.assertEqual(grantor.profile("ZZ").gift_exemption_used, 0)
         trust.fund(5_000)
-        self.assertAlmostEqual(grantor.estate_exemption_used, 3_000)
+        self.assertAlmostEqual(grantor.profile("ZZ").gift_exemption_used, 3_000)
+        # The U.S. does not tax a ZZ citizen living in ZZ: no U.S. record is made.
+        self.assertIsNone(us_record(grantor))
+        self.assertEqual(grantor.estate_exemption_used, 0.0)
 
     def test_a_zy_gift_uses_nothing(self):
         grantor = _person(self.model, country="ZY")
         BankAccount(grantor, company="ZY Bank", balance=50_000, interest_pct=0, currency="ZYD")
         Trust(grantor, TrustType.IRREVOCABLE, []).fund(40_000)
         self.assertEqual(grantor.estate_exemption_used, 0)
+        self.assertIsNone(us_record(grantor))
 
     def _home(self, person, mortgage, currency):
         BankAccount(person, company="Bank", balance=300_000, interest_pct=0, currency=currency)
         return Home(person, "House", 200_000, 0.0, 20_000, mortgage, _expenses(self.model))
 
-    def test_a_zy_mortgage_is_grandfathered_by_zy_s_month(self):
+    def test_each_registered_system_grandfathers_by_its_own_month(self):
         year, month = ZY_GRANDFATHER_MONTH
         person = _person(self.model, country="ZY")
         old = Mortgage(
             original_amount=180_000, term_years=30, rate_pct=5.0, origination=f"{year}-{month:02d}", start_year=year
         )
         self._home(person, old, "ZYD")
-        self.assertEqual(old.grandfathered_cap, old.principal)
+        # ZY's month (2010-06) and the U.S.'s (2017-12) both grandfather it; ZZ has no such rule.
+        self.assertEqual(old.grandfathered_caps, {"US": old.principal, "ZY": old.principal})
         later = Mortgage(
             original_amount=180_000, term_years=30, rate_pct=5.0, origination=f"{year}-{month + 1:02d}", start_year=year
         )
         self._home(_person(self.model, "Bo", country="ZY"), later, "ZYD")
-        self.assertEqual(later.grandfathered_cap, 0.0)
+        self.assertEqual(later.grandfathered_caps, {"US": later.principal})
+        recent = Mortgage(original_amount=180_000, term_years=30, rate_pct=5.0, origination="2019-01", start_year=2019)
+        self._home(_person(self.model, "Cy", country="ZZ"), recent, "ZZD")
+        self.assertEqual(recent.grandfathered_caps, {})
+        self.assertEqual(recent.acquisition_split("US")[1], 0.0)
 
-    def test_a_zz_mortgage_is_never_grandfathered(self):
+    def test_a_refinance_keeps_each_cap_up_to_the_refinanced_balance(self):
         mortgage = Mortgage(
-            original_amount=180_000, term_years=30, rate_pct=5.0, origination="2001-01", start_year=2001
+            original_amount=180_000, term_years=30, rate_pct=5.0, origination="2009-01", start_year=2009
         )
-        self._home(_person(self.model, country="ZZ"), mortgage, "ZZD")
-        self.assertEqual(mortgage.grandfathered_cap, 0.0)
+        self._home(_person(self.model, country="ZY"), mortgage, "ZYD")
+        mortgage._on_refinance(100_000.0, 150_000.0)
+        self.assertEqual(mortgage.grandfathered_caps, {"US": 100_000.0, "ZY": 100_000.0})
 
     def test_mortgage_insurance_ends_at_the_home_country_s_loan_to_value(self):
         cancel, _ = ZY_MORTGAGE_INSURANCE_LTV

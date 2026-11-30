@@ -17,7 +17,8 @@ code), its kind and its target:
   ``tax_params_for_year``, the ``tax_years`` table or ``tax_year(...)`` of a config or a model (an instalment's
   ``tax_year`` field is not one), or a country-only section (``tax``,
   ``social_security``, ``retirement``, ``healthcare``) of anything named like a config other than the neutral
-  ``base_config`` (whose ``healthcare`` holds only medical inflation).
+  ``base_config`` (whose ``healthcare`` holds only medical inflation), or anything but the container's own
+  attributes (:data:`CONTAINER_READS`) off the model's ``financial_config``, whose sections are the U.S. tree's.
 
 Neutral code reaches a country through the registry (:mod:`life_model.countries`) and reads the neutral config
 through ``model.base_config``, ``model.country_config(cc)`` and ``model.year_config_for(cc, year)`` with a code it was
@@ -49,6 +50,12 @@ TABLE_READS = frozenset({"tax_years", "tax_year"})
 
 #: Config sections that only a country's tree has.
 COUNTRY_SECTIONS = frozenset({"tax", "social_security", "retirement", "healthcare"})
+
+#: What neutral code may read off ``model.financial_config``: the container itself (its neutral base, the scenario
+#: and its country configs). Its sections, ``model``, ``for_year`` and the ``get_*`` helpers read the tree.
+CONTAINER_READS = frozenset(
+    {"base", "scenario", "country_models", "loaded", "config_file", "apply_scenario", "reset_to_defaults"}
+)
 
 _US_LOCATED = re.compile(
     r"^life_model\.(?:"
@@ -200,6 +207,13 @@ def scan_source(text: str, rel: str, codes: frozenset[str], root: Path = PACKAGE
                     found[(rel, scope, "config", node.attr)] += 1
                 elif _reads_model_config(node, rel):
                     found[(rel, scope, "config", "model.config")] += 1
+                elif (
+                    isinstance(node.value, ast.Attribute)
+                    and node.value.attr == "financial_config"
+                    and node.attr not in CONTAINER_READS
+                    and node.attr not in COUNTRY_SECTIONS
+                ):
+                    found[(rel, scope, "config", f"financial_config.{node.attr}")] += 1
     return found
 
 
@@ -347,18 +361,25 @@ class TestScanner(unittest.TestCase):
             "    m = self.config.retirement\n"
             "    o = instalment.tax_year\n"
             "    model.config = None\n"
+            "    p = model.financial_config.economy\n"
+            "    q = unit.model.financial_config.model.economy\n"
+            "    r = model.financial_config.tax\n"
+            "    s = model.financial_config.base.economy\n"
+            "    t = model.financial_config.scenario\n"
         )
         self.assertEqual(
             {key[3]: count for key, count in found.items()},
             {
                 "model.config": 2,
                 "year_config": 1,
-                "config.tax": 1,
+                "config.tax": 2,
                 "config.social_security": 1,
                 "tax_params_for_year": 1,
                 "tax_years": 1,
                 "tax_year": 1,
                 "config.retirement": 1,
+                "financial_config.economy": 1,
+                "financial_config.model": 1,
             },
         )
 

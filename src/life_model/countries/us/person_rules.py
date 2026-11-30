@@ -615,7 +615,7 @@ def qualified_residence_interest(person: "Person", home: "Home | None" = None) -
         if not debt_interest:
             continue
         average = debt.average_balance_this_year
-        acq, old = debt.acquisition_split()
+        acq, old = debt.acquisition_split("US")
         part = debt_interest * (acq / average if average > 0 else 1.0)
         interest += part
         if home is not None and getattr(debt, "home", None) is home:

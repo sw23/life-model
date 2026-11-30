@@ -62,8 +62,8 @@ first month). ZZ has no property rules.
 (:class:`~._common.StubConfigModel`, which holds nothing else).
 
 **Dependents and gifts**: a ZZ qualifying relative has under :data:`ZZ_DEPENDENT_INCOME_LIMIT` (5,000 ZZD) of gross
-income, and an irrevocable gift above :data:`ZZ_GIFT_EXCLUSION` (10,000 ZZD) a recipient a year uses the donor's
-lifetime exemption.
+income, and an irrevocable gift above :data:`ZZ_GIFT_EXCLUSION` (10,000 ZZD) a recipient a year by a ZZ resident uses
+the donor's lifetime exemption, kept on their ZZ record (``ZZProfile.gift_exemption_used``).
 
 **Invariant**: :func:`zz_taxes_non_negative` (no ZZ return has a negative resident or non-resident tax), run after
 ``payroll_maximums`` for a model that involves ZZ. **Tools**: ZZ declares a tool of its own, ``zz_statement``, which
@@ -305,6 +305,8 @@ class ZZProfile(CountryProfile):
         self.payroll_wages: dict[int, float] = {}
         #: Instalments paid toward each year's tax (``ZZTaxSystem.instalment``).
         self.instalments: dict[int, float] = {}
+        #: The lifetime gift exemption used: gifts above :data:`ZZ_GIFT_EXCLUSION` a recipient a year (ZZD).
+        self.gift_exemption_used: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -629,8 +631,13 @@ class ZZTaxSystem(TaxSystemDefaults):
         return ZZ_DEPENDENT_INCOME_LIMIT
 
     def gift_exclusion(self, donor, year):
-        """Gifts above :data:`ZZ_GIFT_EXCLUSION` a recipient a year use the donor's lifetime exemption."""
-        return ZZ_GIFT_EXCLUSION
+        """Gifts above :data:`ZZ_GIFT_EXCLUSION` a recipient a year use the lifetime exemption of a donor who lives in
+        ZZ that year (None for anyone else: ZZ's gift tax is its residents')."""
+        return ZZ_GIFT_EXCLUSION if resident_months(donor, year, self.country) else None
+
+    def record_taxable_gift(self, donor, year, amount):
+        """Count the excess on the donor's ZZ record (``ZZProfile.gift_exemption_used``)."""
+        donor.connect_country(self.country).gift_exemption_used += amount
 
     # -- the year end ---------------------------------------------------------------------------------
 

@@ -20,7 +20,9 @@ Each name reads U.S. state, so the neutral classes hold none of it:
   ``model.config_for_year(year)``, ``model.year_config``, ``model.tax_params_for_year(year)``, ``ctx.config``,
   ``config.tax_year(year)``, :mod:`life_model.countries.us.tree`);
 * ``Dependent``: whether a qualifying relative makes the supporter a head of household
-  (``qualifies_for_head_of_household``, IRC §2(b)).
+  (``qualifies_for_head_of_household``, IRC §2(b));
+* ``Mortgage``: the balance the U.S. grandfathers under the $1,000,000 limit (``grandfathered_cap``, the ``"US"``
+  entry of ``grandfathered_caps``); ``Person``: ``estate_exemption_used``, the U.S. record's.
 
 They are permanent legacy spellings (documented in ``docs/countries.md``). Code in the U.S. pack reads the profile,
 the filing unit and the functions directly; code outside it uses the neutral API.
@@ -96,6 +98,7 @@ from .person_rules import (
     withdraw_from_traditional_iras,
     withdraw_tax_free_from_roth_iras,
 )
+from .property import mortgage_grandfathered_cap, set_mortgage_grandfathered_cap
 from .services import pay_bills, person_payment_service, person_tax_service, set_payment_service, set_tax_service
 from .tax.household import qualifies_for_head_of_household
 from .tree import (
@@ -127,6 +130,7 @@ PROFILE_NAMES = (
     "capital_loss_carryforward",
     "retirement_distribution_history",
     "amt_credit_carryforward",
+    "estate_exemption_used",
 )
 
 #: The ``PaymentUnit`` names over the U.S. filing unit's properties.
@@ -307,5 +311,8 @@ US_ALIASES = AliasTable(
         "YearContext": {"config": Alias.function(context_config)},
         "FinancialConfig": {"tax_year": Alias.function(config_tax_year, method=True)},
         "Dependent": {"qualifies_for_head_of_household": Alias.function(qualifies_for_head_of_household)},
+        "Mortgage": {
+            "grandfathered_cap": Alias.function(mortgage_grandfathered_cap, setter=set_mortgage_grandfathered_cap)
+        },
     }
 )

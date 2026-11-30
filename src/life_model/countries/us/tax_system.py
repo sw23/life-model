@@ -584,10 +584,18 @@ class USTaxSystem(TaxSystemDefaults):
 
     def gift_exclusion(self, donor: Any, year: int) -> float | None:
         """The annual gift exclusion (IRC §2503(b)): the year's ``gift_exclusion``, projected past the published
-        table."""
+        table, for a donor the U.S. taxes as a resident or citizen this year; None for a non-resident (the gift tax
+        on a non-resident's U.S.-situs property is not modeled)."""
         from .tree import tax_params_for_year
 
+        if all(segment.kind is NONRESIDENT for segment in self.connections(donor, year)):
+            return None
         return tax_params_for_year(donor.model, year).gift_exclusion
+
+    def record_taxable_gift(self, donor: Any, year: int, amount: float) -> None:
+        """The unified estate-tax exemption used by a taxable gift: ``estate_exemption_used`` on the donor's U.S.
+        record."""
+        us_profile(donor).estate_exemption_used += amount
 
     def mortgage_grandfather_month(self, mortgage: Any) -> "tuple[int, int] | None":
         """``tax.federal.mortgage_interest_grandfather_date`` (2017-12): acquisition debt incurred by 2017-12-15 keeps

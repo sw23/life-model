@@ -27,6 +27,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from ...death import Charge, Estate
+from .profile import us_record
 
 __all__ = [
     "ESTATE_TAX_SCHEDULE",
@@ -122,7 +123,8 @@ def us_estate_tax(estate: Estate) -> Charge | None:
     exemption = getattr(federal, "estate_tax_exemption", 15000000)
     # Lifetime taxable gifts (e.g. irrevocable trust funding above the annual exclusion) consume the unified
     # exemption.
-    exemption = max(0.0, exemption - decedent.estate_exemption_used)
+    record = us_record(decedent)
+    exemption = max(0.0, exemption - (0.0 if record is None else record.estate_exemption_used))
     rate = getattr(federal, "estate_tax_rate", 40.0)
     taxable = max(0.0, _taxable_base(estate) - exemption)
     tax = taxable * (rate / 100)
