@@ -30,6 +30,7 @@ from .models import (
     YearlyTaxParameters,
     base_defaults_data,
     deep_merge,
+    split_neutral,
 )
 
 if TYPE_CHECKING:
@@ -73,6 +74,8 @@ class FinancialConfig:
         # until then (see ``base``).
         self._model: FinancialConfigModel | None = None
         self._base: BaseFinancialConfigModel | None = None
+        # Scenario patches of neutral keys applied to the base before the tree was loaded, replayed onto it at load.
+        self._pending: list[tuple[str, dict[str, Any]]] = []
         if config_file is not None:
             self._load()
         if scenario is not None:
@@ -93,12 +96,16 @@ class FinancialConfig:
             raise ValueError(f"Invalid configuration in {source}: {e}")
         self._model = model
         self._base = None
-        return model
+        pending, self._pending = self._pending, []
+        for scenario, overrides in pending:
+            self._apply_to_tree(scenario, overrides)
+        return self._model
 
     def reset_to_defaults(self) -> None:
         """Reload the configuration file, discarding any applied scenario."""
         self._model = None
         self._base = None
+        self._pending = []
         if self.config_file is not None:
             self._load()
         self.scenario = None
@@ -225,6 +232,7 @@ class FinancialConfig:
         view.country_models = self.country_models
         view._model = self.model.year_model(params, inflation_factor)
         view._base = None
+        view._pending = []
         return view
 
     # ------------------------------------------------------------------
@@ -308,15 +316,38 @@ class FinancialConfig:
         out-of-range value in a scenario raises an error instead of silently
         creating a dead branch.
 
-        Top-level keys patch the U.S. tree and the neutral base it carries. A ``countries:`` block
-        (``countries: {CA: {...}}``) patches other countries' configs: each entry is merged into that
-        country's current config (its pack's defaults the first time) and validated against the
-        pack's config model (``Country.config_model``) before anything is applied.
+        Neutral top-level keys (:func:`~life_model.config.models.split_neutral`) patch the base; the U.S.
+        tree's own top-level keys patch the U.S. tree (its legacy spelling), loading it. While the tree is
+        not loaded, neutral keys alone patch the standalone base and are replayed onto the tree, in order,
+        when it loads, so the result is the same as patching it at once. A ``countries:`` block
+        (``countries: {CA: {...}}``) patches a country's config: each entry is merged into that country's
+        current config (its pack's defaults the first time) and validated against the pack's config model
+        (``Country.config_model``) before anything is applied. ``countries: {US: {...}}`` is the U.S. tree's
+        equal spelling: it holds only the tree's own keys (a neutral key there is an error: it goes at the
+        top level) and is merged over the top-level keys.
         """
         countries = None
         if "countries" in overrides:
-            countries = self._country_overlays(scenario, overrides["countries"])
+            countries, tree_block = self._country_overlays(scenario, overrides["countries"])
             overrides = {key: value for key, value in overrides.items() if key != "countries"}
+            if tree_block:
+                overrides = self._deep_merge(overrides, tree_block)
+        neutral, country_only = split_neutral(overrides)
+        if self._model is None and not country_only:
+            # Neutral keys alone patch the base without loading the U.S. tree; the tree replays them when it loads.
+            try:
+                self._base = BaseFinancialConfigModel(**self._deep_merge(self.base.model_dump(), neutral))
+            except ValidationError as e:
+                raise ValueError(f"Invalid scenario '{scenario}': {e}")
+            self._pending.append((scenario, overrides))
+        else:
+            self._apply_to_tree(scenario, overrides)
+        if countries:
+            self.country_models = {**self.country_models, **countries}
+        self.scenario = scenario
+
+    def _apply_to_tree(self, scenario: str, overrides: dict[str, Any]) -> None:
+        """Merge ``overrides`` into the U.S. tree (loading it first) and re-validate it."""
         merged = self._deep_merge(self.model.model_dump(), overrides)
         self._propagate_to_tax_years(merged, overrides)
         try:
@@ -324,30 +355,35 @@ class FinancialConfig:
         except ValidationError as e:
             raise ValueError(f"Invalid scenario '{scenario}': {e}")
         self._base = None
-        if countries:
-            self.country_models = {**self.country_models, **countries}
-        self.scenario = scenario
 
-    def _country_overlays(self, scenario: str, blocks: Any) -> dict[str, CountryConfigModel]:
-        """Validate a scenario's ``countries:`` block: each country's patched config, by code."""
+    def _country_overlays(self, scenario: str, blocks: Any) -> tuple[dict[str, CountryConfigModel], dict[str, Any]]:
+        """Validate a scenario's ``countries:`` block: each country's patched config, by code, and the block of the
+        country whose config is the U.S. tree (empty when there is none), which patches the tree."""
         from ..countries import UnknownCountryError, get_country
 
         if not isinstance(blocks, dict):
             # A malformed scenario is a ValueError, like every other scenario error.
             raise ValueError(f"Invalid scenario '{scenario}': 'countries' maps country codes to blocks")  # noqa: TRY004
         patched: dict[str, CountryConfigModel] = {}
+        tree_block: dict[str, Any] = {}
         for code, block in blocks.items():
             where = f"Invalid scenario '{scenario}': countries.{code}"
             try:
                 country = get_country(code)
             except UnknownCountryError as e:
                 raise ValueError(f"{where}: {e}")
-            if country.config_model is FinancialConfigModel:
-                raise ValueError(f"{where}: top-level keys patch the {country.name} config; write them there")
             if country.config_model is None:
                 raise ValueError(f"{where}: {country.name} has no config")
             if not isinstance(block, dict):
                 raise ValueError(f"{where}: expected a mapping of config keys")  # noqa: TRY004
+            if country.config_model is FinancialConfigModel:
+                neutral, _ = split_neutral(block)
+                if neutral:
+                    raise ValueError(
+                        f"{where}: {', '.join(_paths(neutral))} patch the neutral base; write them at the top level"
+                    )
+                tree_block = self._deep_merge(tree_block, block)
+                continue
             current = self.country_models.get(code)
             if current is None:
                 current = country.config_model.load_defaults()
@@ -355,7 +391,7 @@ class FinancialConfig:
                 patched[code] = country.config_model(**deep_merge(current.model_dump(), block))
             except ValidationError as e:
                 raise ValueError(f"{where}: {e}")
-        return patched
+        return patched, tree_block
 
     #: Static config paths whose values the per-year table also carries, mapped to the year-entry
     #: field. Simulated years read the year table, so a scenario that overrides one of these static
@@ -420,6 +456,15 @@ class FinancialConfig:
     def get_bend_points_table(self) -> dict[int, list[int]]:
         """Get the full bend-points table."""
         return self.model.social_security.bend_points
+
+
+def _paths(data: dict[str, Any], prefix: str = "") -> list[str]:
+    """The dotted paths of ``data``'s leaves (``{"economy": {"inflation": 1}}`` -> ``["economy.inflation"]``)."""
+    found = []
+    for key, value in data.items():
+        path = f"{prefix}{key}"
+        found += _paths(value, f"{path}.") if isinstance(value, dict) and value else [path]
+    return found
 
 
 _default_config: FinancialConfig | None = None

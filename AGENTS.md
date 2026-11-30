@@ -220,7 +220,7 @@ fixtures use only synthetic names (a test enforces an allowlist).
   `model.base_config` (the U.S. tree is loaded only when read: at construction for a model whose default
   country is the U.S., else only if the model involves the U.S.); other
   countries' configs are read through `model.country_config(cc)` and `model.year_config_for(cc, year)`
-  (`config/config_set.py`), and a scenario's `countries:` block patches them. Module helpers take an optional `config=` that falls back to
+  (`config/config_set.py`), and a scenario's `countries:` block patches them (`countries: {US: ...}` is the U.S. tree's equal spelling of its top-level keys; neutral top-level keys patch the base without loading the U.S. tree). Module helpers take an optional `config=` that falls back to
   `default_financial_config()` (there is no process-global config). Scenarios are YAML overlays in `config/data/scenarios/`
   (`list_scenarios()`; `stochastic` turns on random economy draws). The top-level `economy` series are
   the reporting currency's; `economy.currencies` adds other currencies (every economy accessor takes

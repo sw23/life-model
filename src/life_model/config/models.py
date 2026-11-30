@@ -1802,6 +1802,37 @@ def deep_merge(base: dict[str, Any], overrides: dict[str, Any]) -> dict[str, Any
     return result
 
 
+def split_neutral(
+    overrides: dict[str, Any], model: "type[BaseModel] | None" = None
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Split config ``overrides`` into ``(neutral, country)``: the keys :class:`BaseFinancialConfigModel` (or
+    ``model``) has, and the rest (a country tree's own keys, or a misspelled key its validation will report).
+
+    A key whose field is a section is split again by the section's fields (``insurance.life`` is neutral,
+    ``insurance.pension.simplified_method_single`` the U.S. tree's); any other value goes whole to the side its key
+    is on.
+    """
+    if model is None:
+        model = BaseFinancialConfigModel
+    neutral: dict[str, Any] = {}
+    country: dict[str, Any] = {}
+    for key, value in overrides.items():
+        field = model.model_fields.get(key)
+        if field is None:
+            country[key] = value
+            continue
+        section = field.annotation
+        if isinstance(section, type) and issubclass(section, BaseModel) and isinstance(value, dict):
+            inner_neutral, inner_country = split_neutral(value, section)
+            if inner_neutral:
+                neutral[key] = inner_neutral
+            if inner_country:
+                country[key] = inner_country
+        else:
+            neutral[key] = value
+    return neutral, country
+
+
 #: The package whose ``data/base_defaults.yaml`` holds the neutral base's packaged defaults.
 BASE_DATA_PACKAGE = "life_model.config"
 

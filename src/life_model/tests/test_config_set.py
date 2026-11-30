@@ -366,7 +366,7 @@ class TestCountriesScenarioBlock(StubCountryCase):
             "countries.ZZ": {"ZZ": {"pension_agee": 60}},
             "countries.QQ": {"QQ": {}},
             "Plainland has no config": {"ZY": {}},
-            "top-level keys patch the United States config": {"US": {"economy": {"inflation": 1.0}}},
+            "countries.US: economy.inflation patch the neutral base": {"US": {"economy": {"inflation": 1.0}}},
             "expected a mapping": {"ZZ": 5},
         }
         for message, block in cases.items():
@@ -376,6 +376,63 @@ class TestCountriesScenarioBlock(StubCountryCase):
             cfg.apply_scenario("bad", {"countries": ["ZZ"]})
         self.assertIsNone(cfg.scenario)  # nothing was applied
         self.assertEqual(cfg.country_models, {})
+
+    def test_the_us_block_is_the_equal_spelling_of_its_top_level_keys(self):
+        top, block = FinancialConfig(), FinancialConfig()
+        top.apply_scenario("top", {"tax": {"state": {"tax_rate": 9.0}}, "economy": {"inflation": 4.0}})
+        block.apply_scenario(
+            "block", {"economy": {"inflation": 4.0}, "countries": {"US": {"tax": {"state": {"tax_rate": 9.0}}}}}
+        )
+        self.assertEqual(block.model, top.model)
+        self.assertEqual(block.country_models, {})
+
+    def test_the_us_block_is_merged_over_the_top_level_keys(self):
+        cfg = FinancialConfig()
+        cfg.apply_scenario(
+            "both", {"tax": {"state": {"tax_rate": 9.0}}, "countries": {"US": {"tax": {"state": {"tax_rate": 7.0}}}}}
+        )
+        self.assertEqual(cfg.tax.state.tax_rate, 7.0)
+
+    def test_the_us_block_is_validated_like_the_top_level(self):
+        cfg = FinancialConfig()
+        with self.assertRaisesRegex(ValueError, "Invalid scenario 'bad'"):
+            cfg.apply_scenario("bad", {"countries": {"US": {"tax": {"state": {"tax_rat": 9.0}}}}})
+        with self.assertRaisesRegex(ValueError, "insurance.life.default_cash_value_growth_rate patch the neutral base"):
+            cfg.apply_scenario(
+                "bad", {"countries": {"US": {"insurance": {"life": {"default_cash_value_growth_rate": 1.0}}}}}
+            )
+
+    def test_neutral_keys_patch_the_base_without_loading_the_us_tree(self):
+        cfg = FinancialConfig()
+        cfg.apply_scenario(
+            "stochastic", {"economy": {"mode": "stochastic"}, "debt": {"unpaid_balance_interest_rate": 9}}
+        )
+        self.assertFalse(cfg.loaded)
+        self.assertEqual((cfg.base.economy.mode, cfg.base.debt.unpaid_balance_interest_rate), ("stochastic", 9))
+        eager = FinancialConfig()
+        eager.model  # noqa: B018
+        eager.apply_scenario(
+            "stochastic", {"economy": {"mode": "stochastic"}, "debt": {"unpaid_balance_interest_rate": 9}}
+        )
+        self.assertEqual(cfg.model, eager.model)  # the patch is replayed when the tree loads
+        self.assertIs(cfg.base, cfg.model)
+        self.assertEqual(cfg.scenario, "stochastic")
+
+    def test_a_us_key_loads_the_tree_and_keeps_earlier_neutral_patches(self):
+        cfg = FinancialConfig()
+        cfg.apply_scenario("a", {"economy": {"inflation": 4.0}})
+        self.assertFalse(cfg.loaded)
+        cfg.apply_scenario("b", {"tax": {"state": {"tax_rate": 9.0}}})
+        self.assertTrue(cfg.loaded)
+        self.assertEqual((cfg.economy.inflation, cfg.tax.state.tax_rate), (4.0, 9.0))
+
+    def test_an_invalid_neutral_patch_applies_nothing(self):
+        cfg = FinancialConfig()
+        with self.assertRaisesRegex(ValueError, "Invalid scenario 'bad'"):
+            cfg.apply_scenario("bad", {"economy": {"inflation": "x"}})
+        self.assertFalse(cfg.loaded)
+        self.assertIsNone(cfg.scenario)
+        self.assertEqual(cfg.economy.inflation, 3.0)
 
     def test_an_invalid_block_applies_nothing(self):
         cfg = FinancialConfig()

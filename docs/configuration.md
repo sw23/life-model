@@ -124,15 +124,25 @@ The packaged scenarios are `aggressive`, `boom`, `conservative`, `deflation`,
 `tax_reform`; `life_model.config.scenarios.list_scenarios()` (or
 `life-model examples`) lists them, user scenarios included.
 
-Top-level keys patch the U.S. tree and the base. A `countries:` block patches
-another country's config, and each entry is validated against that country's
-config model (an unknown country, a country without a config, or a `US` entry is
-an error; write U.S. keys at the top level):
+Neutral top-level keys (the base's: `economy`, `debt`, `insurance.life`, ...)
+patch the base, and the U.S. tree's own top-level keys (`tax`, `retirement`, ...)
+patch the U.S. tree, its legacy spelling. A scenario of neutral keys alone does
+not load the U.S. tree: it patches the standalone base and is applied to the
+tree, in order, if the tree loads later. A `countries:` block patches a
+country's config, and each entry is validated against that country's config
+model (an unknown country or a country without a config is an error).
+`countries: {US: ...}` is the equal spelling of the U.S. tree's top-level keys,
+validated the same way and merged over them; it holds only U.S. keys (a neutral
+key there is an error: write it at the top level):
 
 ```yaml
 economy:
   inflation: 4.0
 countries:
+  US:
+    tax:
+      state:
+        tax_rate: 5.0
   CA:
     some_section:
       some_key: 1
