@@ -251,12 +251,13 @@ class Pension(Benefit):
         spouse = self.person.spouse
         if spouse is None:
             return 1.0
-        from ..insurance.annuity import AnnuityPayoutType, calculate_annuity_factor
+        from ..insurance.annuity import AnnuityPayoutType, calculate_annuity_factor, residence_country
 
         rate = self.model.config.insurance.pension.lump_sum_interest_rate
         gender = getattr(self.person, "gender", None)
+        country = residence_country(self.person)
         single = calculate_annuity_factor(
-            self.person.age, rate, AnnuityPayoutType.LIFE_ONLY, gender=gender, config=self.model.config
+            self.person.age, rate, AnnuityPayoutType.LIFE_ONLY, gender=gender, config=self.model.config, country=country
         )
         joint = calculate_annuity_factor(
             self.person.age,
@@ -267,6 +268,8 @@ class Pension(Benefit):
             joint_age=spouse.age,
             joint_gender=getattr(spouse, "gender", None),
             survivor_percent=self.survivor_percent,
+            country=country,
+            joint_country=residence_country(spouse),
         )
         return single / joint if joint > 0 else 1.0
 
@@ -300,7 +303,7 @@ class Pension(Benefit):
         return isinstance(account, (TraditionalIRA, Job401kAccount))
 
     def _pay_lump_sum(self) -> None:
-        from ..insurance.annuity import AnnuityPayoutType, calculate_annuity_factor
+        from ..insurance.annuity import AnnuityPayoutType, calculate_annuity_factor, residence_country
 
         amount = self.lump_sum_amount
         if amount is None:
@@ -314,6 +317,7 @@ class Pension(Benefit):
                 AnnuityPayoutType.LIFE_ONLY,
                 gender=getattr(self.person, "gender", None),
                 config=self.model.config,
+                country=residence_country(self.person),
             )
         cause = f"{self.company} pension lump sum"
         if self.rollover_account is not None:

@@ -5,13 +5,24 @@
 
 """The U.S. mortality table: the SSA period life table, :data:`US_MORTALITY_TABLE`.
 
-It is the U.S. pack's ``Country.mortality_table``, read for the months a person lives in the U.S.
-``life_model.people.mortality`` re-exports :data:`mortality_rates` and keeps its functions, which read this table.
+It is the U.S. pack's ``Country.mortality_table``, read for the months a person lives in the U.S. The functions
+here read this table by age and gender. ``life_model.people.mortality`` is their legacy import path (the same
+objects, with :func:`~life_model.mortality_table.monthly_hazard`).
 """
 
-from ...mortality_table import PeriodLifeTable
+import random
 
-__all__ = ["US_MORTALITY_TABLE", "mortality_rates"]
+from ...mortality_table import PeriodLifeTable, monthly_hazard
+from ...people.types import GenderAtBirth
+
+__all__ = [
+    "US_MORTALITY_TABLE",
+    "get_blended_chance_of_mortality",
+    "get_chance_of_mortality",
+    "get_random_mortality",
+    "monthly_hazard",
+    "mortality_rates",
+]
 
 # Actuarial mortality table for the US population
 # https://www.ssa.gov/oact/STATS/table4c6.html
@@ -155,3 +166,31 @@ mortality_rates = [
 
 #: The U.S. pack's ``Country.mortality_table``.
 US_MORTALITY_TABLE = PeriodLifeTable("SSA period life table 2023", mortality_rates)
+
+
+def get_chance_of_mortality(age: int, gender: GenderAtBirth) -> float:
+    """Get the chance of mortality for a given age and gender (the U.S. table; ``OTHER`` reads the female rates)"""
+    return US_MORTALITY_TABLE.rate(age, gender)
+
+
+def get_blended_chance_of_mortality(age: int) -> float:
+    """Chance of mortality averaged across the male and female tables (the U.S. table).
+
+    Used when a person's gender is unspecified (or ``OTHER``) so mortality does not silently
+    default to a single table.
+    """
+    return US_MORTALITY_TABLE.annual_probability(age, GenderAtBirth.OTHER)
+
+
+def get_random_mortality(age: int, gender: GenderAtBirth, rng=None) -> bool:
+    """Get a random chance of mortality for a given age and gender (the U.S. table).
+
+    Args:
+        age: Person's age.
+        gender: Person's gender at birth.
+        rng: Random source with a ``random()`` method (e.g. ``mesa.Model.random``). When provided,
+            draws are reproducible under a seeded model. Falls back to the module-level ``random``
+            when omitted.
+    """
+    draw = rng.random() if rng is not None else random.random()
+    return draw <= get_chance_of_mortality(age, gender)

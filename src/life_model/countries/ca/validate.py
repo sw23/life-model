@@ -273,6 +273,12 @@ def _account_features(account: Any) -> Iterator[tuple[str, str]]:
         yield "payroll", "a pension paid in Canada (the payer's withholding)"
     elif name in _US_ACCOUNT_MODELS:
         yield "cross_border", f"a U.S. {account.kind} account"
+    if name == "Annuity":
+        yield "life_table", "an annuity, priced on the life table"
+    elif name == "Pension" and (
+        (account.lump_sum_option and account.lump_sum_amount is None) or account.survivor_reduction_pct == "actuarial"
+    ):
+        yield "life_table", "a pension's lump sum or actuarial survivor reduction, priced on the life table"
     if getattr(account, "country", None) not in (None, CA) and not isinstance(account, s.RegisteredAccount):
         yield "cross_border", f"an account in {account.country}"
 

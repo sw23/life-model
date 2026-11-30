@@ -469,8 +469,15 @@ pay, and exposes the ACA marketplace (`marketplace(person)`, `premium_tax_credit
 the year's `q` (`OTHER` blends the sexes). A person's stochastic mortality reads the table of the country they live in
 that month; a country without one gives `q = 0`, and the month's draw is taken anyway, so the random stream does not
 depend on where anyone lives. `PeriodLifeTable(name, rows)` is a table of `[age, male, female]` rows. The U.S. table
-is the SSA period life table (`countries/us/mortality.py`); `life_model.people.mortality` re-exports `mortality_rates`
-and keeps its functions on it.
+is the SSA period life table (`countries/us/mortality.py`, with the functions that read it by age and gender);
+`life_model.people.mortality` is their legacy import path.
+
+Annuity pricing reads the same tables: an annuity's payout, its expected payments for the exclusion ratio, and a
+pension's computed lump sum and actuarial survivor reduction are priced on the table of the country each life lives
+in when the payout is fixed (`calculate_annuity_factor(..., country=, joint_country=)` and
+`calculate_life_expectancy(..., country=)`; no country means the default country). A country without a table prices
+with `q = 0` up to the projection horizon. Pricing reads `OTHER` on the female rates and an unknown gender on the
+blend.
 
 ### Death and estate
 
@@ -698,7 +705,7 @@ The features and their status (generated from `features.py` by `scripts/generate
 | `housing` (Housing) | missing | CMHC mortgage-default insurance added to the principal, Ontario land transfer tax with Toronto's municipal tax and the first-time-buyer refunds, no mortgage-interest deduction, and the principal residence exemption on a sale. | A home a Canadian resident owns or buys; housing[].canada. |
 | `death` (Death and estates) | missing | The deemed disposition of capital property at death with the spousal rollover, registered accounts on the final return unless they roll over, the TFSA successor holder, and the Ontario Estate Administration Tax. | A death in the run: a death_age it reaches, a die event, or stochastic mortality. |
 | `health` (Health) | missing | OHIP, the Ontario Drug Benefit, out-of-pocket cost bands, long-term care co-payments and the medical expense credit's inputs. | Health costs for a Canadian resident (people[].healthcare). |
-| `life_table` (Life table) | missing | The Statistics Canada period life table, for stochastic mortality while living in Canada. | Stochastic mortality for a Canadian resident. |
+| `life_table` (Life table) | missing | The Statistics Canada period life table, for stochastic mortality and annuity pricing while living in Canada. | Stochastic mortality, an annuity, or a pension's computed lump sum or actuarial survivor reduction for a Canadian resident. |
 | `indexation` (Indexation) | missing | Projecting the year table past its last published year by the CAD CPI, each amount rounded as its statute says. | A run past the last year in tax_years (once the table has a year). |
 | `cross_border` (Cross-border) | missing | Part-year and non-resident returns, the departure and arrival rules, Canada's view of foreign registered plans, and the foreign tax credit. | A Canadian connection in a month the person does not live in Canada (an account there, or a move); a Canadian resident's U.S. account, U.S. job or Social Security; a non-resident's claim on ca_cpp or ca_oas. |
 

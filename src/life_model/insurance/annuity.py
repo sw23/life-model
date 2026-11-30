@@ -10,7 +10,7 @@ from ..economy import annual_to_monthly
 from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..model import Event, EventKind, LifeModel, LifeModelAgent
-from ..people.mortality import get_chance_of_mortality
+from ..mortality_table import MortalityTable, mortality_table_for
 from ..people.person import GenderAtBirth, Person
 from ..situs import assign_situs
 from ..tax.income import IncomeType
@@ -37,15 +37,42 @@ class AnnuityPayoutType(Enum):
     LUMP_SUM = "Lump Sum"
 
 
+def pricing_table(country: str | None) -> MortalityTable | None:
+    """The life table that prices an annuity for a resident of ``country``: its ``Country.mortality_table`` (None for
+    a country without one). ``country`` None is the registry's default country."""
+    if country is None:
+        from .. import countries
+
+        country = countries.DEFAULT_COUNTRY
+    return mortality_table_for(country)
+
+
+def pricing_probability(table: MortalityTable | None, age: int, gender: GenderAtBirth | None) -> float:
+    """The annual probability of death pricing reads at ``age``: 0 without a table (nobody dies before the projection
+    horizon), the blend of the sexes for an unknown gender (None), the female rates for ``OTHER`` and the gender's own
+    rates otherwise."""
+    if table is None:
+        return 0.0
+    if gender is None:
+        return table.annual_probability(age, GenderAtBirth.OTHER)
+    return table.annual_probability(age, GenderAtBirth.FEMALE if gender == GenderAtBirth.OTHER else gender)
+
+
 def calculate_life_expectancy(
-    age: int, gender: GenderAtBirth | None = None, config: "FinancialConfig | None" = None
+    age: int,
+    gender: GenderAtBirth | None = None,
+    config: "FinancialConfig | None" = None,
+    *,
+    country: str | None = None,
 ) -> float:
     """Calculate life expectancy using actuarial mortality tables
 
     Args:
         age: Current age of the person
-        gender: Gender for more accurate calculation (optional)
+        gender: Gender for more accurate calculation (optional; see :func:`pricing_probability`)
         config: Per-model config. Defaults to the packaged defaults.
+        country: The country whose life table is read (:func:`pricing_table`): where the person lives. None is
+            the default country.
 
     Returns:
         Expected remaining years of life
@@ -53,6 +80,7 @@ def calculate_life_expectancy(
     annuity_config = _fin(config).insurance.annuity
     max_age = annuity_config.max_projection_age
     survival_cutoff = annuity_config.survival_probability_cutoff
+    table = pricing_table(country)
 
     if age >= max_age - 1:
         return 0.5  # Minimum life expectancy
@@ -62,13 +90,7 @@ def calculate_life_expectancy(
 
     # Calculate expected remaining life using mortality tables
     for future_age in range(age, max_age):
-        if gender is not None:
-            mortality_rate = get_chance_of_mortality(future_age, gender)
-        else:
-            # Use average of male and female rates if gender not specified
-            male_rate = get_chance_of_mortality(future_age, GenderAtBirth.MALE)
-            female_rate = get_chance_of_mortality(future_age, GenderAtBirth.FEMALE)
-            mortality_rate = (male_rate + female_rate) / 2
+        mortality_rate = pricing_probability(table, future_age, gender)
 
         # Calculate probability of surviving this year
         year_survival_prob = 1 - mortality_rate
@@ -97,6 +119,8 @@ def calculate_annuity_factor(
     joint_age: int | None = None,
     joint_gender: GenderAtBirth | None = None,
     survivor_percent: float = 100.0,
+    country: str | None = None,
+    joint_country: str | None = None,
 ) -> float:
     """Calculate annuity factor using actuarial principles
 
@@ -105,12 +129,16 @@ def calculate_annuity_factor(
         interest_rate: Annual interest rate (as percentage)
         payout_type: Type of annuity payout
         period_certain_years: Years of guaranteed payments for period certain
-        gender: Gender for mortality calculations
+        gender: Gender for mortality calculations (see :func:`pricing_probability`)
         config: Per-model config. Defaults to the packaged defaults.
         joint_age: JOINT_AND_SURVIVOR only: the joint annuitant's age.
         joint_gender: JOINT_AND_SURVIVOR only: the joint annuitant's gender.
         survivor_percent: JOINT_AND_SURVIVOR only: share of the payment continued to the joint
             annuitant after the primary annuitant's death (contingent form).
+        country: The country whose life table prices the annuitant (:func:`pricing_table`): where they live.
+            None is the default country.
+        joint_country: JOINT_AND_SURVIVOR only: the country whose life table prices the joint annuitant
+            (None: ``country``).
 
     Returns:
         Annuity factor (present value of $1 annuity). With ``interest_rate=0`` it is the expected
@@ -123,15 +151,13 @@ def calculate_annuity_factor(
 
     monthly_rate = interest_rate / 100 / 12
     annuity_factor = 0.0
+    table = pricing_table(country)
+    joint_table = table if joint_country is None else pricing_table(joint_country)
 
-    def _monthly_survival(current_age: float, who: GenderAtBirth | None = gender) -> float:
-        age_int = int(current_age)
-        if who is not None:
-            annual_mortality = get_chance_of_mortality(age_int, who)
-        else:
-            male_rate = get_chance_of_mortality(age_int, GenderAtBirth.MALE)
-            female_rate = get_chance_of_mortality(age_int, GenderAtBirth.FEMALE)
-            annual_mortality = (male_rate + female_rate) / 2
+    def _monthly_survival(
+        current_age: float, who: GenderAtBirth | None = gender, life_table: MortalityTable | None = table
+    ) -> float:
+        annual_mortality = pricing_probability(life_table, int(current_age), who)
         return 1 - annual_mortality / 12
 
     if payout_type == AnnuityPayoutType.LIFE_ONLY:
@@ -192,13 +218,13 @@ def calculate_annuity_factor(
             expected = p1 + share * (1 - p1) * p2
             annuity_factor += expected * (1 + monthly_rate) ** (-month)
             p1 = p1 * _monthly_survival(age1) if age1 < max_age else 0.0
-            p2 = p2 * _monthly_survival(age2, joint_gender) if age2 < max_age else 0.0
+            p2 = p2 * _monthly_survival(age2, joint_gender, joint_table) if age2 < max_age else 0.0
             if p1 + share * (1 - p1) * p2 < survival_cutoff:
                 break
 
     else:
         # For other types, use simplified calculation
-        life_expectancy = calculate_life_expectancy(age, gender, config)
+        life_expectancy = calculate_life_expectancy(age, gender, config, country=country)
         total_months = life_expectancy * 12
 
         if monthly_rate > 0:
@@ -207,6 +233,13 @@ def calculate_annuity_factor(
             annuity_factor = total_months
 
     return annuity_factor
+
+
+def residence_country(person: Any) -> str | None:
+    """The country ``person`` lives in this month, whose life table prices them (None for a stand-in without a
+    residence: the default country)."""
+    residence = getattr(person, "residence", None)
+    return residence.country if isinstance(residence, Jurisdiction) else None
 
 
 class Annuity(LifeModelAgent):
@@ -381,6 +414,7 @@ class Annuity(LifeModelAgent):
                 "joint_age": joint.age,
                 "joint_gender": getattr(joint, "gender", None),
                 "survivor_percent": self.survivor_percent,
+                "joint_country": residence_country(joint),
             }
         # The exclusion ratio over the payments still expected (Pub. 939 would use the expected return
         # at the annuity starting date; the remaining basis over today's expectation is equivalent for
@@ -551,6 +585,7 @@ class Annuity(LifeModelAgent):
                 "joint_age": joint.age,
                 "joint_gender": getattr(joint, "gender", None),
                 "survivor_percent": self.survivor_percent,
+                "joint_country": residence_country(joint),
             }
 
         # Calculate monthly payout if not specified
@@ -564,6 +599,7 @@ class Annuity(LifeModelAgent):
                 period_certain_years=self.period_certain_years,
                 gender=gender,
                 config=self.model.config,
+                country=residence_country(self.person),
                 **joint_kwargs,
             )
 
@@ -572,7 +608,9 @@ class Annuity(LifeModelAgent):
                 self.monthly_payout = self.balance / annuity_factor
             else:
                 # Fallback to simple calculation if factor is zero
-                life_expectancy = calculate_life_expectancy(self.person.age, gender, self.model.config)
+                life_expectancy = calculate_life_expectancy(
+                    self.person.age, gender, self.model.config, country=residence_country(self.person)
+                )
                 self.monthly_payout = self.balance / (life_expectancy * 12)
 
         # Set remaining period certain payments if applicable
@@ -609,12 +647,19 @@ class Annuity(LifeModelAgent):
 
     def _expected_payout_months(self, gender: GenderAtBirth | None, **joint_kwargs) -> float:
         """Expected number of (full) monthly payouts, used for the exclusion ratio."""
+        country = residence_country(self.person)
         if self.payout_type == AnnuityPayoutType.JOINT_AND_SURVIVOR:
             # The undiscounted factor is the expected number of full payments over both lives.
             return calculate_annuity_factor(
-                self.person.age, 0.0, self.payout_type, gender=gender, config=self.model.config, **joint_kwargs
+                self.person.age,
+                0.0,
+                self.payout_type,
+                gender=gender,
+                config=self.model.config,
+                country=country,
+                **joint_kwargs,
             )
-        life_months = calculate_life_expectancy(self.person.age, gender, self.model.config) * 12
+        life_months = calculate_life_expectancy(self.person.age, gender, self.model.config, country=country) * 12
         if self.payout_type == AnnuityPayoutType.LIFE_WITH_PERIOD_CERTAIN:
             return max(life_months, self.period_certain_years * 12)
         return life_months

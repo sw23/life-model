@@ -289,8 +289,9 @@ FEATURES: tuple[Feature, ...] = (
     Feature(
         "life_table",
         "Life table",
-        "The Statistics Canada period life table, for stochastic mortality while living in Canada.",
-        "Stochastic mortality for a Canadian resident.",
+        "The Statistics Canada period life table, for stochastic mortality and annuity pricing while living in Canada.",
+        "Stochastic mortality, an annuity, or a pension's computed lump sum or actuarial survivor reduction for a "
+        "Canadian resident.",
         (),
         ("CAMortalityTable.annual_probability",),
     ),

@@ -216,6 +216,30 @@ class TestCountryDataIncomplete(unittest.TestCase):
             with self.subTest(feature=feature):
                 self.assertIn(feature.strip(), incomplete(validate_spec(ca_spec(**overrides))))
 
+    def test_an_annuity_or_a_priced_pension_needs_the_life_table(self):
+        """An annuity, a pension's computed lump sum and its actuarial survivor reduction are priced on the life table
+        of the country the annuitant lives in."""
+        from ..countries.ca.validate import _account_features
+        from ..spec import schema as s
+
+        pension = {"kind": "pension", "company": "Co", "vesting_years": 0, "benefit_annual": 12000, "start_age": 65}
+        priced = (
+            {"kind": "annuity", "annuity_type": "immediate", "balance": 100000},
+            {**pension, "lump_sum_option": True},
+        )
+        for account in priced:
+            with self.subTest(account=account):
+                missing = incomplete(validate_spec(ca_spec(accounts=[account])))
+                self.assertIn("life_table", missing)
+                self.assertIn("priced on the life table (people[0].accounts[0])", missing["life_table"])
+        for account in (pension, {**pension, "lump_sum_option": True, "lump_sum_amount": 150000}):
+            with self.subTest(account=account):
+                self.assertNotIn("life_table", incomplete(validate_spec(ca_spec(accounts=[account]))))
+        actuarial = s.Pension.model_construct(
+            **{**s.Pension(**pension).model_dump(), "survivor_pct": 50, "survivor_reduction_pct": "actuarial"}
+        )
+        self.assertIn("life_table", dict(_account_features(actuarial)))
+
     def test_canadian_fields_of_a_non_residents_job_need_cross_border(self):
         data = minimal()
         data["people"][0]["jobs"] = [
