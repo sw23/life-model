@@ -16,6 +16,10 @@ categories are keyed by it.
 every entry, in a non-resident month only the entries sourced in its own country, in a citizen-abroad month every
 entry (the system's relief for foreign tax then applies), and in a month it has no connection nothing. How a
 part-year return prorates its credits is the system's rule; :func:`months_by_kind` gives it the month counts.
+
+**The residence country's inclusion.** A treaty article can have the residence country include only part of a
+category of income sourced in the other country (``Article.residence_inclusion_pct``): :func:`residence_inclusion`
+is the share of an entry a residence system includes.
 """
 
 from collections.abc import Iterable, Iterator
@@ -25,7 +29,7 @@ from typing import Any
 from ..tax.income import IncomeEntry, IncomeType
 from ..tax_system import CITIZEN_ABROAD, NONRESIDENT, RESIDENT, ConnectionKind, Segment
 
-__all__ = ["SeenEntry", "entries_seen", "income_category", "kind_by_month", "months_by_kind"]
+__all__ = ["SeenEntry", "entries_seen", "income_category", "kind_by_month", "months_by_kind", "residence_inclusion"]
 
 _WAGES = frozenset({IncomeType.WAGES, IncomeType.SELF_EMPLOYMENT})
 _PENSIONS = frozenset({IncomeType.PENSION, IncomeType.PRETAX_DISTRIBUTION})
@@ -109,6 +113,21 @@ def entries_seen(
             if kind is NONRESIDENT and entry.source_country != country:
                 continue
             yield SeenEntry(entry, month, kind, income_category(entry), is_hypothetical)
+
+
+def residence_inclusion(country: str, entry: IncomeEntry) -> float:
+    """The share (0 to 1) of ``entry`` that ``country``'s system includes in the income of a person resident there
+    when it was booked: the treaty article's ``residence_inclusion_pct`` for the entry's category, under the treaty
+    between ``country`` and the country the entry is sourced in; all of it for income sourced in ``country`` (or
+    nowhere known) and without a treaty or an article for the category."""
+    source = entry.source_country
+    if source is None or source == country:
+        return 1.0
+    from ..countries.treaties import treaty_for
+
+    treaty = treaty_for(country, source)
+    article = treaty.article(income_category(entry)) if treaty is not None else None
+    return 1.0 if article is None else article.residence_inclusion_pct / 100
 
 
 def is_resident_kind(kind: Any) -> bool:

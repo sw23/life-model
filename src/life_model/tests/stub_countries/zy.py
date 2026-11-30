@@ -6,7 +6,8 @@
 """Test pack: the stub country **ZY** (currency ZYD) and its tax system.
 
 The tax, per person (individual returns), on the income booked in the months the person lives in ZY (worldwide
-income), converted into ZYD at each entry's own month's rate, less the year's contributions to the kinds ZY deducts
+income; of foreign income, the share a treaty has ZY include, ``cross_border.residence_inclusion``), converted into
+ZYD at each entry's own month's rate, less the year's contributions to the kinds ZY deducts
 (``zy_rrsp``, :mod:`.treatments`): the brackets :data:`ZY_BRACKETS`, 10% up to 10,000 ZYD and 30% above. ZY does not
 tax non-residents. With ``taxes_citizens_abroad`` (off by default and in :func:`full_zy_system`), a ZY citizen living
 abroad is connected ``CITIZEN_ABROAD`` in those months and taxed on worldwide income, as a resident is; the
@@ -105,6 +106,7 @@ from ...cross_border import (
     annual_growth,
     foreign_treatment,
     income_category,
+    residence_inclusion,
     withdrawal_entries,
 )
 from ...currency import Currency
@@ -371,6 +373,7 @@ class ZYTaxSystem(TaxSystemDefaults):
         worldwide income (with ``by_source``, a dict, the income is also summed into it by ``(income category,
         source country)``)."""
         months = self._taxed_months(member, year)
+        resident = resident_months(member, year, self.country)
         income = foreign = pension = 0.0
         fx = member.model.fx
         growth = self._default_growth(member, year, months)
@@ -389,6 +392,8 @@ class ZYTaxSystem(TaxSystemDefaults):
                 amount = gross
                 if entry.source_country == self.country:
                     pension += gross
+            if item.month in resident:
+                amount *= residence_inclusion(self.country, entry)
             income += amount
             if entry.source_country not in (None, self.country):
                 foreign += amount

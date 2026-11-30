@@ -7,8 +7,9 @@
 
 The tax, per person (individual returns), on the income booked each month, converted into ZZD at that month's rate:
 
-* in a month the person lives in ZZ, :data:`ZZ_RESIDENT_PCT` (10%) of every entry's taxable amount, less the year's
-  contributions to the ZZ kinds ZZ deducts (``zz_rsp``, :mod:`.treatments`);
+* in a month the person lives in ZZ, :data:`ZZ_RESIDENT_PCT` (10%) of every entry's taxable amount (of foreign
+  income, the share a treaty has ZZ include, ``cross_border.residence_inclusion``), less the year's contributions to
+  the ZZ kinds ZZ deducts (``zz_rsp``, :mod:`.treatments`);
 * in a month they do not, :data:`ZZ_NONRESIDENT_PCT` (15%) of the ``PENSION`` and ``PRETAX_DISTRIBUTION`` income
   sourced in ZZ (:data:`ZZ_NONRESIDENT_TYPES`): a final tax, reported to the next system as foreign tax paid
   (``TaxResult.foreign_tax_paid_out[("general", "ZZ")]``). Other non-resident income is not taxed;
@@ -70,6 +71,7 @@ from ...cross_border import (
     NonresidentWithholding,
     SeenEntry,
     income_category,
+    residence_inclusion,
     tax_by_source,
 )
 from ...currency import Currency
@@ -317,10 +319,11 @@ class ZZTaxSystem(TaxSystemDefaults):
         for item in booked(member, unit, inputs, self.currency):
             entry = item.entry
             if item.month in months:
-                resident += item.amount
+                amount = item.amount * residence_inclusion(self.country, entry)
+                resident += amount
                 if self.foreign_tax_credit is not None:
                     key = (income_category(entry), entry.source_country or self.country)
-                    by_source[key] = by_source.get(key, 0.0) + item.amount
+                    by_source[key] = by_source.get(key, 0.0) + amount
             elif entry.source_country == self.country:
                 category = income_category(entry)
                 amount = item.amount

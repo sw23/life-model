@@ -24,12 +24,18 @@ non-resident tax, 900 ZZD = 1,800 ZYD, reaches ZY although ZZ runs after it: cre
 ZY pension. ZY (citizenship) runs second and is passed the wage tax, 200 ZYD. Under a treaty that caps a pension's
 source tax at 5% and re-sources, ZY is also passed the pension's 30 ZZD (60 ZYD) with the 600 ZZD (1,200 ZYD) of
 pension as foreign-source income, and ZZ is passed the 5% cap for ZY-source pensions.
+
+**A treaty that includes half of a pension** (:class:`TestTheResidenceInclusion`). The pension article leaves
+pensions to the residence country, which includes 50% of them. Ann lives in ZY with a ZZ pension of 1,000 ZZD a
+month: ZZ taxes none of it; ZY includes half of 24,000 ZYD, 12,000: tax 1,000 + 30% x 2,000 = **1,600 ZYD**. Bo lives
+in ZZ with a ZY pension of 1,000 ZYD a month: ZZ includes half of 6,000 ZZD, 3,000: tax **300 ZZD**.
 """
 
 import dataclasses
 import unittest
 import warnings
 
+from ..checks import assert_conservation
 from ..countries.treaties import (
     Article,
     Recognition,
@@ -39,7 +45,7 @@ from ..countries.treaties import (
     register_treaty,
     unregister_treaty,
 )
-from ..cross_border import entries_seen, income_category, months_by_kind
+from ..cross_border import NonresidentWithholding, entries_seen, income_category, months_by_kind, residence_inclusion
 from ..jurisdiction import Jurisdiction
 from ..model import LifeModel
 from ..people.family import Family
@@ -81,6 +87,7 @@ class TestTheTreatyRecord(unittest.TestCase):
             {"articles": {"pension": {"taxed_by": "anyone"}}},
             {"articles": {"pension": {"taxed_by": "residence", "source_cap_pct": 10}}},
             {"articles": {"pension": {"residence_inclusion_pct": -1}}},
+            {"articles": {"pension": {"taxed_by": "source"}}},
             {"deferral_recognition": {"US": ("pension",)}},
             {"deferral_recognition": {"ZY": ("savings",)}},
             {"resourcing": True},
@@ -90,6 +97,8 @@ class TestTheTreatyRecord(unittest.TestCase):
                 Treaty({"ZZ", "ZY"}, **kwargs)
         with self.assertRaises(ValueError):
             Resourcing(frozenset({"salary"}))
+        with self.assertRaisesRegex(ValueError, "only a final tax"):
+            NonresidentWithholding("ZZ", {"pension": 15.0}, final=False)
 
     def test_a_treaty_with_itself_is_never_found(self):
         from ..countries.treaties import treaty_for
@@ -174,6 +183,43 @@ class TestTwoResidenceSystemsInOneYear(unittest.TestCase):
         self.assertAlmostEqual(zy_result.foreign_tax_credit, 1_600.0, places=6)
         self.assertAlmostEqual(zy_result.total, 0.0, places=6)
         self.assertEqual([s for s, _, _ in model.tax_returns.results_for_year(2030)], ["ZY", "ZZ"])
+
+
+class TestTheResidenceInclusion(unittest.TestCase):
+    def _run(self, country, pension_country):
+        from ..account.bank import BankAccount
+        from ..account.pension import Pension
+
+        zz, zy = register_stub_countries(self)
+        article = Article("residence", residence_inclusion_pct=50)
+        register_treaty(Treaty({"ZZ", "ZY"}, articles={"pension": article}), test_only=True)
+        self.addCleanup(unregister_treaty, "ZZ", "ZY")
+        model = _model()
+        person = Person(Family(model), "Ann", 70, 65, Spending(model, base_annual=0.0), country=country)
+        BankAccount(person, company=f"{country} Bank", balance=10_000, interest_pct=0.0)
+        Pension(person, company="Fund", vesting_years=0, benefit_annual=12_000, jurisdiction=pension_country)
+        _run(model)
+        self.assertEqual(model.invariant_violations, [])
+        assert_conservation(model, monthly=True)
+        return zz, zy, person
+
+    def test_the_inclusion_of_a_foreign_pension(self):
+        pension = IncomeEntry(IncomeType.PENSION, 1.0, source_country="ZZ")
+        self.assertEqual(residence_inclusion("ZY", pension), 1.0)
+        zz, zy, ann = self._run("ZY", "ZZ")
+        self.assertEqual(residence_inclusion("ZY", pension), 0.5)
+        self.assertEqual(residence_inclusion("ZZ", pension), 1.0)  # its own source
+        self.assertEqual(residence_inclusion("ZY", IncomeEntry(IncomeType.WAGES, 1.0, source_country="ZZ")), 1.0)
+        self.assertAlmostEqual(zz.settled[(2030, ann.unique_id)][0].total, 0.0, places=6)
+        result = zy.settled[(2030, ann.unique_id)][0]
+        self.assertAlmostEqual(result.detail.income, 12_000.0, places=6)
+        self.assertAlmostEqual(result.total, 1_600.0, places=6)
+
+    def test_the_other_residence_country_includes_the_same_share(self):
+        zz, _zy, bo = self._run("ZZ", "ZY")
+        result = zz.settled[(2030, bo.unique_id)][0]
+        self.assertAlmostEqual(result.detail.resident_income, 3_000.0, places=6)
+        self.assertAlmostEqual(result.total, 300.0, places=6)
 
 
 @dataclasses.dataclass(eq=False)

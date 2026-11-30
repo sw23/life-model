@@ -13,8 +13,9 @@ What reads each field:
 
 * :attr:`Treaty.ordering`: the tax coordinator, which runs the two systems in that order.
 * :attr:`Treaty.articles`: :class:`~life_model.cross_border.NonresidentWithholding` (the source country's rate is
-  capped by the article, or nothing when only the residence country may tax), and the coordinator's treaty-rate
-  credit for a residence system when the other country taxes its citizen (:attr:`Treaty.resourcing`).
+  capped by the article, or nothing when only the residence country may tax), the coordinator's treaty-rate
+  credit for a residence system when the other country taxes its citizen (:attr:`Treaty.resourcing`), and the
+  residence systems' inclusion of the income (:func:`~life_model.cross_border.residence_inclusion`).
 * :attr:`Treaty.deferral_recognition`: :func:`~life_model.cross_border.foreign_treatment`, the foreign-account
   rule.
 * :attr:`Treaty.resourcing`: the coordinator's re-sourcing for a citizenship system after a residence system.
@@ -22,7 +23,8 @@ What reads each field:
 * :attr:`Treaty.tie_breaker` and :attr:`Treaty.estate`: validated, read by the country packs that use them.
 
 Every treaty is checked when it is built (:func:`check_treaty`): the pair, the ordering, each article's income
-category and its numbers, the recognized account classes and the resourcing categories. The registry starts
+category and its numbers (an article only the source country taxes is refused), the recognized account classes and
+the resourcing categories. The registry starts
 empty; tests register stub treaties with ``test_only=True`` and remove them with :func:`unregister_treaty`.
 """
 
@@ -78,11 +80,12 @@ _TAXED_BY = (RESIDENCE, SOURCE, BOTH)
 class Article:
     """How a treaty shares one income category between the source and the residence country.
 
-    * ``taxed_by``: who may tax it: ``"residence"`` (the source country may not), ``"source"`` (the residence
-      country exempts it) or ``"both"``;
+    * ``taxed_by``: who may tax it: ``"residence"`` (the source country may not) or ``"both"``. ``"source"`` (the
+      residence country exempts it) is refused: an exemption is ``"both"`` with ``residence_inclusion_pct=0``;
     * ``source_cap_pct``: the most the source country may levy, percent of the gross (None: no cap);
     * ``residence_inclusion_pct``: the share of the income the residence country includes, percent (a treaty
-      that exempts part of a benefit includes less than 100).
+      that exempts part of a benefit includes less than 100), read by the residence systems through
+      :func:`~life_model.cross_border.residence_inclusion`.
     """
 
     taxed_by: str = BOTH
@@ -234,6 +237,11 @@ def _article_problems(where: str, article: Article) -> list[str]:
     problems = []
     if article.taxed_by not in _TAXED_BY:
         problems.append(f"{where}.taxed_by must be one of {_TAXED_BY}, got {article.taxed_by!r}")
+    elif article.taxed_by == SOURCE:
+        problems.append(
+            f"{where}.taxed_by: an article that only the source country taxes (the residence country exempting the "
+            f"income) is not modeled; use {BOTH!r} with residence_inclusion_pct=0"
+        )
     cap = article.source_cap_pct
     if cap is not None and not 0 <= cap <= 100:
         problems.append(f"{where}.source_cap_pct must be 0-100, got {cap!r}")

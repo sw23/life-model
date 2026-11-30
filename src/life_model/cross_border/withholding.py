@@ -18,9 +18,9 @@ registered account of the source country's kind, :meth:`~life_model.tax_system.T
 the source system's sink and the system records it toward the return.
 
 **On the return.** :meth:`NonresidentWithholding.tax_on` figures the year's tax on the non-resident months'
-income sourced in the country. With ``final`` that tax ends the system's interest in the income (the withheld
-amount is credited, so nothing more is due); without it the withholding is a prepayment credited on a return the
-person files or elects (the system's rule).
+income sourced in the country. The tax is final: it ends the system's interest in the income (the withheld amount is
+credited, so nothing more is due). A non-final withholding (``final=False``), a prepayment credited on a return the
+person files or elects, is refused.
 """
 
 from collections.abc import Iterable, Mapping
@@ -56,7 +56,7 @@ class NonresidentWithholding:
     """Country ``country``'s tax on non-residents (see the module docstring).
 
     * ``rates_pct``: income category -> rate, percent of the gross (a category not listed is not taxed);
-    * ``final``: the tax ends the system's interest in the income (else it is credited on a return);
+    * ``final``: the tax ends the system's interest in the income; only ``True`` is modeled;
     * ``at_payment``: the payers (:data:`PAYERS`) that withhold when they pay;
     * ``kinds``: the account kinds a withdrawal is withheld from (None: every kind of the country);
     * ``sink`` / ``description``: the ledger sink the tax is paid to and the withholding's cause.
@@ -71,6 +71,11 @@ class NonresidentWithholding:
     description: str | None = None
 
     def __post_init__(self) -> None:
+        if self.final is not True:
+            raise ValueError(
+                "NonresidentWithholding.final: only a final tax is modeled (a withholding credited on a return the "
+                f"person files or elects is not), got {self.final!r}"
+            )
         object.__setattr__(self, "rates_pct", MappingProxyType(dict(self.rates_pct)))
         at_payment = frozenset(self.at_payment)
         unknown = sorted(at_payment - PAYERS)

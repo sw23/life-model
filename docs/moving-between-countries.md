@@ -41,7 +41,7 @@ mechanism reads.
 | --- | --- | --- |
 | `ordering` | the order the two systems are computed in | the coordinator |
 | `tie_breaker` | the residence tie-breaker tests, by name | the country packs |
-| `articles` | income category -> `Article(taxed_by, source_cap_pct, residence_inclusion_pct)` | withholding at source, the treaty-rate credit |
+| `articles` | income category -> `Article(taxed_by, source_cap_pct, residence_inclusion_pct)` | withholding at source, the treaty-rate credit, the residence systems' inclusion (`residence_inclusion`) |
 | `deferral_recognition` | country -> the foreign account classes it treats as deferred (`Recognition(account_class, requires_election)`) | the foreign-account rule |
 | `resourcing` | `Resourcing(categories)`: the citizenship country re-sources income its residence country taxed | the coordinator |
 | `totalization` | `Totalization`: linked public pension programs | the public pensions |
@@ -51,7 +51,13 @@ The income categories are `wages`, `pension` (periodic), `pension_lump_sum`, `pu
 `interest`, `capital_gains`, `capital_gains_real_property` and `other`
 (`life_model.cross_border.income_category` names an income entry's). A treaty is checked when it is built
 (`check_treaty`): an unknown category, a cap or inclusion outside 0-100, a cap on an article only the residence
-country may tax, a recognition for a country outside the pair or an unknown account class is an error.
+country may tax, an article only the source country may tax (`taxed_by="source"`, not modeled: an exemption in the
+residence country is `residence_inclusion_pct=0`), a recognition for a country outside the pair or an unknown account
+class is an error.
+
+An article's `residence_inclusion_pct` is the share of the category's income, sourced in the other country, that the
+residence country includes; `life_model.cross_border.residence_inclusion` gives it to a residence system for an
+entry (the stub systems apply it in their resident months).
 
 With no treaty, there is no tie-breaker (a resident of both countries is taxed as a resident by both), and each
 residence country credits the source country's tax under its own rules.
@@ -103,8 +109,8 @@ A system taxes non-residents with a `NonresidentWithholding(country, rates_pct, 
   paid from the person's bank right after the payment arrives, and only what the bank could pay is collected), and
   what was collected is recorded with the system for the return, in the payer's currency, which the system converts
   into its own. Only a model with more than one country asks a pension or a public pension claim.
-- **On the return.** `tax_on` figures the year's tax on the non-resident months' income sourced in the country. With
-  `final`, the withheld amount settles it; otherwise the withholding is credited on a return.
+- **On the return.** `tax_on` figures the year's tax on the non-resident months' income sourced in the country. The
+  tax is final: the withheld amount settles it. A non-final withholding (`final=False`) is refused.
 
 ## Relief from double tax
 
@@ -214,6 +220,8 @@ premium through the wait.
 | The treaty-rate credit | The residence system credits the cap times the income, as the citizenship country's tax. | The citizenship country's actual tax when it is lower than the cap. |
 | Carryback | An excess carried back is refunded on the current year's return. | Amending the earlier year's return. |
 | The credit limit | Proportional: the tax times the category's foreign share of the income. | Per-country limits, and allocating deductions between foreign and domestic income. |
+| Treaty articles | Who may tax a category (`residence` or `both`), the source cap and the residence country's inclusion. | An article only the source country taxes (`taxed_by="source"`, refused): the residence country's exemption is an inclusion of 0, without exemption with progression. |
+| Non-resident tax | Final: withheld at payment or figured on the return, and nothing more is due. | A withholding credited on a return the person files or elects (`final=False`, refused), such as an election to be taxed on net income. |
 | Withholding on a pension paid abroad | Paid from the person's bank right after the payment arrives (in a model with more than one country). | Withholding by a payer's certificate or a reduced-rate form; a pension in a one-country model is not asked. |
 | The tax by source a residence system reports | Its tax spread over its income in proportion to each category and source, less the credit for each. | The system's own ordering of income slices. |
 | The exclusion | Foreign earned income up to the limit, prorated by months abroad. | Day-count tests, the housing exclusion and the exclusion's effect on other credits. |
