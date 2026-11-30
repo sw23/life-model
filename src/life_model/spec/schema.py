@@ -1584,14 +1584,13 @@ class Pension(SpecModel):
         unit="percent",
         core="Pension.early_reduction_pct_per_year",
     )
-    survivor_reduction_pct: NonNegativePercent | Literal["actuarial"] | None = spec_field(
+    survivor_reduction_pct: Annotated[float, Field(ge=0, le=100)] | Literal["actuarial"] | None = spec_field(
         None,
         description="How the survivor election reduces the retiree's own benefit: the plan's percent (10 = a 90% "
         "joint-and-survivor factor) or 'actuarial' (equal present value with the spouse's age). Unset: no "
         "reduction.",
         unit="percent",
         core="Pension.survivor_reduction",
-        le=100,
     )
     employee_basis: NonNegativeMoney = spec_field(
         0.0,
