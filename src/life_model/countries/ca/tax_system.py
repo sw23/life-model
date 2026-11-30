@@ -64,6 +64,8 @@ __all__ = ["CA_TAX_SYSTEM", "PAY_TYPES", "CATaxSystem", "spread_over_benefit_yea
 
 #: The income types that are pay from work (a person with Canadian pay has a payroll part on the return).
 PAY_TYPES = (IncomeType.WAGES, IncomeType.SELF_EMPLOYMENT)
+#: The feature of each benefit (``ScheduledPayment.kind``).
+_BENEFIT_FEATURES = {"ccb": "ccb", "gst_credit": "gst_credit"}
 #: The income types of a sale's gain.
 _GAIN_TYPES = (IncomeType.LONG_TERM_CAPITAL_GAIN, IncomeType.SHORT_TERM_CAPITAL_GAIN)
 
@@ -405,27 +407,39 @@ class CATaxSystem(TaxSystemDefaults):
     # Benefits paid through the return
     # ----------------------------------------------------------------------------------------------
 
-    def benefits(self, unit: FilingUnit, year: int) -> list[ScheduledPayment]:
-        """The benefits ``unit``'s return for ``year`` determines, paid over the benefit year that follows
-        (:func:`~life_model.countries.ca.calendar.benefit_year_months`): the Canada Child Benefit for a household with
-        children, and the GST/HST credit."""
-        (member,) = unit.members
+    def household_benefits(self, units: "tuple[FilingUnit, ...]", year: int, household: Any) -> list[ScheduledPayment]:
+        """The benefits a family's returns for ``year`` determine (on adjusted family net income: every member's
+        return, ``units``), paid over the benefit year that follows
+        (:func:`~life_model.countries.ca.calendar.benefit_year_months`): the Canada Child Benefit for a family with
+        children, and the GST/HST credit. ``household`` is the payment unit (its ``members``)."""
         payments = []
-        if list(getattr(member, "children", ()) or ()):
-            payments += self.ccb(unit, year)
-        payments += self.gst_credit(unit, year)
+        if any(list(getattr(member, "children", ()) or ()) for member in household.members):
+            payments += self.ccb(units, year, household)
+        payments += self.gst_credit(units, year, household)
         return payments
 
-    def ccb(self, unit: FilingUnit, year: int) -> list[ScheduledPayment]:
-        """The Canada Child Benefit ``unit``'s return for ``year`` determines, monthly over the benefit year
+    def benefit_recipient(self, payment: ScheduledPayment, recipient: Any, when: tuple[int, int]) -> Any:
+        """A Canadian benefit is paid for a month only to someone resident in Canada at its start (ITA s.122.6,
+        s.122.61(1), s.122.5): nobody once the recipient has left.
+
+        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` for a recipient who has died until the
+        benefit's feature is filled in (who receives the rest: the other parent, or nobody)."""
+        if recipient.is_deceased:
+            raise missing(_BENEFIT_FEATURES.get(payment.kind, "federal_tax"))
+        if recipient.residence_at(*when).country != self.country:
+            return None
+        return recipient
+
+    def ccb(self, units: "tuple[FilingUnit, ...]", year: int, household: Any) -> list[ScheduledPayment]:
+        """The Canada Child Benefit the family's returns for ``year`` determine, monthly over the benefit year
         (:func:`spread_over_benefit_year`).
 
         Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``ccb`` feature is filled
         in."""
         raise missing("ccb")
 
-    def gst_credit(self, unit: FilingUnit, year: int) -> list[ScheduledPayment]:
-        """The GST/HST credit ``unit``'s return for ``year`` determines, quarterly over the benefit year.
+    def gst_credit(self, units: "tuple[FilingUnit, ...]", year: int, household: Any) -> list[ScheduledPayment]:
+        """The GST/HST credit the family's returns for ``year`` determine, quarterly over the benefit year.
 
         Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``gst_credit`` feature is
         filled in."""

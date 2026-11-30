@@ -208,7 +208,9 @@ class CAPensionsYear(StrictModel):
 
 class CABenefitsYear(StrictModel):
     """The Canada Child Benefit and the GST/HST credit for the benefit year this tax year determines (features
-    ``ccb`` and ``gst_credit``). Source: the CRA (CCB and GST/HST credit calculation sheets, updated each July)."""
+    ``ccb`` and ``gst_credit``): under ``tax_years.<Y>`` go the amounts paid July of ``Y + 1`` to June of ``Y + 2``,
+    from the release of July ``Y + 1``. Source: the CRA (CCB and GST/HST credit calculation sheets, updated each
+    July)."""
 
     ccb_under_6_max: float | None = _field("The maximum CCB a year per child under 6.")
     ccb_6_to_17_max: float | None = _field("The maximum CCB a year per child 6 to 17.")

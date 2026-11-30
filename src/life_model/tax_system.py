@@ -910,6 +910,20 @@ class TaxSystem(Protocol):
         benefit."""
         ...
 
+    def household_benefits(self, units: "tuple[FilingUnit, ...]", year: int, household: Any) -> list[ScheduledPayment]:
+        """The benefits this system pays a family through its returns for ``year``, asked once per payment unit
+        (``household``: its ``members``, and through them their children) with all of the system's filing units for
+        it, once they are settled: a benefit figured on the family's income (a child benefit, a family credit).
+        Default: each unit's :meth:`benefits`."""
+        ...
+
+    def benefit_recipient(self, payment: ScheduledPayment, recipient: Any, when: YearMonth) -> Any:
+        """Whom to pay ``payment`` when it falls due in ``when``: ``recipient``, another person (the surviving parent
+        after the recipient's death), or None to pay nobody (the family no longer qualifies: it left the country).
+        Asked for each payment of a payment unit's members and of a member's late spouse. Default: the recipient
+        while alive."""
+        ...
+
     def region_packs(self, unit: FilingUnit, year: int) -> list[RegionPack]:
         """The regional taxes that apply to ``unit``'s return for ``year``, in the order lived in."""
         ...
@@ -1069,6 +1083,12 @@ class TaxSystemDefaults:
 
     def benefits(self, unit: FilingUnit, year: int) -> list[ScheduledPayment]:
         return []
+
+    def household_benefits(self, units: "tuple[FilingUnit, ...]", year: int, household: Any) -> list[ScheduledPayment]:
+        return [payment for unit in units for payment in self.benefits(unit, year)]
+
+    def benefit_recipient(self, payment: ScheduledPayment, recipient: Any, when: YearMonth) -> Any:
+        return None if recipient.is_deceased else recipient
 
     def region_packs(self, unit: FilingUnit, year: int) -> list[RegionPack]:
         return []

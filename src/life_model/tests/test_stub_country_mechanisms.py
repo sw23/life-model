@@ -271,6 +271,46 @@ class TestTheChildBenefit(_FullPacks):
         self.assertAlmostEqual(paid[paid.year == 2032].amount.sum(), 1_400.0, places=6)
         self.assertEqual(set(paid.currency), {"ZYD"})
 
+    def _family(self):
+        model = _model(2032)
+        family = Family(model)
+        ann, bo = _person(family, "Ann", 40), _person(family, "Bo", 40)
+        ann.get_married(bo)
+        BankAccount(ann, company="ZY Bank", balance=50_000, interest_pct=0.0)
+        BankAccount(bo, company="ZY Bank B", balance=1_000, interest_pct=0.0)
+        Job(ann, company="ZY Co", salary=Salary(model, base_annual=40_000), jurisdiction="ZY")
+        Child(ann, "Kit", 2025, cost_annual=0.0)
+        return model, ann, bo
+
+    def _paid(self, model):
+        frame = model.ledger.to_frame()
+        return frame[frame.source == "ZY: zy_child_benefit"]
+
+    def test_the_benefit_stops_when_the_family_leaves(self):
+        """The 1,400 a year (116.67 a month) from July 2031 is paid only while the family lives in ZY: they move to
+        ZZ in September 2031, so July and August are paid (233.33) and nothing after."""
+        model, ann, bo = self._family()
+        _step_to(model, 2031, 9)
+        ann.move(Jurisdiction("ZZ"))
+        bo.move(Jurisdiction("ZZ"))
+        _run(model)
+        paid = self._paid(model)
+        self.assertEqual(list(zip(paid.year, paid.month, strict=True)), [(2031, 7), (2031, 8)])
+        self.assertAlmostEqual(paid.amount.sum(), 1_400.0 * 2 / 12, places=6)
+
+    def test_the_benefit_goes_to_the_surviving_spouse(self):
+        """Ann, the recipient, dies in February 2032: the payments of the benefit year her 2030 return set (February
+        to June) and of the one her 2031 return set (from July, also 1,400 a year) are paid to Bo, 11 x 116.67 =
+        1,283.33 in 2032, not dropped."""
+        model, ann, bo = self._family()
+        _step_to(model, 2032, 2)
+        ann.die()
+        _run(model)
+        paid = self._paid(model)
+        to_bo = paid[(paid.year == 2032) & (paid.agent_id == bo.unique_id)]
+        self.assertEqual(list(to_bo.month), list(range(2, 13)))
+        self.assertAlmostEqual(to_bo.amount.sum(), 1_400.0 * 11 / 12, places=6)
+
 
 class TestAverageCostAndLots(_FullPacks):
     def _sale(self, country):

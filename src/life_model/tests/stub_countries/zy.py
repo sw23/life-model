@@ -620,8 +620,25 @@ class ZYTaxSystem(TaxSystemDefaults):
         line = BillLine(result.balance_due, FlowKind.TAX, member, f"{year} ZY income tax", sink="ZY: revenue")
         return YearEndSettlement(self.currency, result.balance_due, [line], result=result)
 
-    def benefits(self, unit, year):
-        """The child benefit for ``year`` (see the module docstring): twelve monthly payments from next July."""
+    def household_benefits(self, units, year, household):
+        """The child benefit for ``year`` (see the module docstring), once per family: twelve monthly payments from
+        next July to the parent with the lower id, on both parents' ZY income."""
+        payments = []
+        for unit in units:
+            payments += self._child_benefit(unit, year)
+        return payments
+
+    def benefit_recipient(self, payment, recipient, when):
+        """A payment is made only while the family lives in ZY that month; after the recipient's death, to the
+        surviving spouse."""
+        payee = recipient
+        if payee.is_deceased:
+            payee = getattr(recipient, "spouse", None)
+        if payee is None or payee.is_deceased or payee.residence_at(*when).country != self.country:
+            return None
+        return payee
+
+    def _child_benefit(self, unit, year):
         if self.child_benefit is None:
             return []
         (member,) = unit.members

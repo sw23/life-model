@@ -241,7 +241,7 @@ FEATURES: tuple[Feature, ...] = (
         "July-to-June benefit year.",
         "A Canadian resident household with a child.",
         ("tax_years.<year>.benefits.ccb_*",),
-        ("CATaxSystem.ccb",),
+        ("CATaxSystem.ccb", "CATaxSystem.benefit_recipient (after a recipient's death)"),
     ),
     Feature(
         "gst_credit",
@@ -249,7 +249,7 @@ FEATURES: tuple[Feature, ...] = (
         "The credit on adjusted family net income, paid quarterly over the July-to-June benefit year.",
         "Every Canadian resident household (a warning: a credit the household may receive is left out).",
         ("tax_years.<year>.benefits.gst_*",),
-        ("CATaxSystem.gst_credit",),
+        ("CATaxSystem.gst_credit", "CATaxSystem.benefit_recipient (after a recipient's death)"),
     ),
     Feature(
         "housing",

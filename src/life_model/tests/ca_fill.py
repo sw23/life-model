@@ -51,7 +51,7 @@ def stub_ontario_tax(self, member, year, income, federal, inputs) -> TaxPart:
     return TaxPart(tax=tax, marginal_rate=STUB_ONTARIO_PCT, lines={"ON428:ontario_tax": tax})
 
 
-def stub_gst_credit(self, unit, year) -> list:
+def stub_gst_credit(self, units, year, household) -> list:
     """A stub GST/HST credit: none."""
     return []
 

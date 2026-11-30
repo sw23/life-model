@@ -1141,22 +1141,28 @@ class PaymentUnit:
                 set_tax_balance(member, label, 0.0)
 
     def _receive_benefits(self) -> None:
-        """This month's benefits the tax systems pay the living members through their returns
-        (``model.scheduled_benefits``), each into its recipient's bank in the system's currency (converted when the
-        bank is in another), as a non-taxable benefit. A recipient who has died is not paid."""
+        """This month's benefits the tax systems pay the members through their returns
+        (``model.scheduled_benefits``), as a non-taxable benefit into the bank of whom the system says to pay
+        (:meth:`~life_model.tax_system.TaxSystem.benefit_recipient`: the recipient, the surviving spouse of one who
+        died, or nobody), in the system's currency (converted when the bank is in another). A payment is this
+        unit's when its recipient is a member, or died married to one."""
         model = self.members[0].model
-        due = model.scheduled_benefits.get((model.year, model.month))
+        when = (model.year, model.month)
+        due = model.scheduled_benefits.get(when)
         if not due:
             return
         mine = {id(member) for member in self.members}
         kept = []
         for system, payment, recipient in due:
-            if id(recipient) not in mine:
+            late = recipient.is_deceased and id(getattr(recipient, "spouse", None)) in mine
+            if id(recipient) not in mine and not late:
                 kept.append((system, payment, recipient))
                 continue
-            if recipient.is_deceased or payment.amount <= 0:
+            choose = getattr(system, "benefit_recipient", None)
+            payee = choose(payment, recipient, when) if choose is not None else recipient
+            if payee is None or payee.is_deceased or payment.amount <= 0:
                 continue
-            recipient.receive_cash(
+            payee.receive_cash(
                 payment.amount,
                 source=f"{system.country}: {payment.kind}",
                 kind=FlowKind.BENEFIT,

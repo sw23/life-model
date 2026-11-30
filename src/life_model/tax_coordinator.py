@@ -340,11 +340,16 @@ class TaxCoordinator:
 
     def _schedule_benefits(self, system, units, year: int) -> None:
         """Schedule the benefits ``system`` pays the members through its returns for ``year``
-        (:meth:`~life_model.tax_system.TaxSystem.benefits`), each paid in its month to its recipient."""
-        benefits = getattr(system, "benefits", None)
-        if benefits is None:
-            return
-        payments = [payment for unit in units for payment in benefits(unit, year)]
+        (:meth:`~life_model.tax_system.TaxSystem.household_benefits`, with the payment unit as the family), each
+        paid in its month to its recipient."""
+        household_benefits = getattr(system, "household_benefits", None)
+        if household_benefits is not None:
+            payments = household_benefits(tuple(units), year, self.unit)
+        else:
+            benefits = getattr(system, "benefits", None)
+            if benefits is None:
+                return
+            payments = [payment for unit in units for payment in benefits(unit, year)]
         if not payments:
             return
         model = self.unit.members[0].model

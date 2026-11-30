@@ -83,6 +83,12 @@ for the U.S.: primary sources only, a `# vintage:` stamp per section, years appe
 | `death` | `death` | the Ontario Estate Administration Tax exemption and rate | Ontario Ministry of Finance (as changed) |
 | `health` | `health` | the Ontario Drug Benefit deductible and co-payment, long-term care co-payments, out-of-pocket bands | Ontario Ministry of Health; Ontario Ministry of Long-Term Care (co-payments each July) |
 
+**The benefit-year key.** A July release's CCB and GST/HST credit amounts are for the benefit year July of year
+`Y + 1` to June of `Y + 2`, which the `Y` return (adjusted family net income for `Y`) determines: put them under
+`tax_years.<Y>.benefits`, the year of the return, not the year of the release or of the payments (the release of
+July 2027 goes under `tax_years.2026`). The tax system reads them when it settles year `Y`
+(`CATaxSystem.household_benefits`).
+
 Outside the YAML: the Statistics Canada period life table (Table 13-10-0114-01, feature `life_table`, a module like
 `countries/us/mortality.py`); the CAD CPI (Table 18-10-0005-01) for the CAD economy series and the projection past
 the table (feature `indexation`); Bank of Canada annual average exchange rates for `config/data/realized_fx.yaml`.

@@ -296,6 +296,20 @@ class TestTheCodeRaisesUntilFilled(unittest.TestCase):
                     call()
                 self.assertEqual(caught.exception.feature, feature)
 
+    def test_a_benefit_is_paid_to_a_resident_at_the_start_of_the_month(self):
+        """A Canadian benefit is paid to a recipient living in Canada that month, nobody abroad; after a recipient's
+        death, who is paid is the benefit's feature's."""
+        from ..tax_system import ScheduledPayment
+
+        person, american = self._person(), self._person(state="TX")
+        payment = ScheduledPayment("ccb", (2026, 7), 100.0, person.unique_id)
+        self.assertIs(CA_TAX_SYSTEM.benefit_recipient(payment, person, (2026, 7)), person)
+        self.assertIsNone(CA_TAX_SYSTEM.benefit_recipient(payment, american, (2026, 7)))
+        person.is_deceased = True
+        with self.assertRaises(CountryFeatureMissing) as caught:
+            CA_TAX_SYSTEM.benefit_recipient(payment, person, (2026, 7))
+        self.assertEqual(caught.exception.feature, "ccb")
+
     def test_what_canada_withholds_at_payment(self):
         """Canada is asked about a pension's payment and Old Age Security, not the Canada Pension Plan; what it
         withholds from a payment to a non-resident is the cross_border feature's."""
@@ -501,8 +515,8 @@ class TestEngineGaps(unittest.TestCase):
         GST/HST credit)."""
         from ..tax_system import ScheduledPayment
 
-        def credit(system, unit, year):
-            return [ScheduledPayment("gst_credit", (year + 1, 7), 120.0, unit.members[0].unique_id)]
+        def credit(system, units, year, household):
+            return [ScheduledPayment("gst_credit", (year + 1, 7), 120.0, units[0].members[0].unique_id)]
 
         def bank_at_end(**parts) -> float:
             case = unittest.TestCase()
