@@ -26,6 +26,7 @@ from ..countries.ca.employer_plans import CAGroupPlan
 from ..countries.ca.features import CountryFeatureMissing
 from ..countries.us.employer_plans import US401kPlan, USSelfEmployedPlan
 from ..countries.us.payroll_deductions import PayrollDeductions, USPayrollBenefits
+from ..ledger import FlowKind
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
@@ -36,6 +37,7 @@ from ..work.job import Job, Payroll, Salary
 from .stub_countries import register_stub_countries, stub_fx_config
 from .stub_countries.accounts import ZZ_RSP
 from .stub_countries.employer_plans import ZZGroupPlan
+from .stub_countries.zz import ZZTaxSystem
 
 
 def _us_person(model, name="Alex"):
@@ -223,14 +225,89 @@ class TestPaycheck(unittest.TestCase):
 
 
 class TestWageEntry(unittest.TestCase):
-    def test_a_us_paycheck_books_taxable_and_fica_wages(self):
+    def test_a_us_paycheck_carries_its_gross_pay_and_pre_tax_items(self):
         model = LifeModel(start_year=2026, end_year=2026)
         alex = _us_person(model)
         HealthSavingsAccount(alex, growth_pct=0, employer_contribution_annual=0)
         job = _job(alex, payroll=PayrollDeductions(health_premium_monthly=100, hsa_employee_annual=1_200))
-        Job401kAccount(job, pretax_contrib_pct=10)
+        Job401kAccount(job, pretax_contrib_pct=10, roth_contrib_pct=5)
         model.step()
         (entry,) = [e for e in alex.income.entries if e.income_type == IncomeType.WAGES]
-        # 10,000 a month: 1,000 deferred, 100 of premiums and 100 to the HSA excluded from both.
+        # 10,000 a month: 1,000 deferred pre-tax (the 500 Roth is not pre-tax), 100 of premiums and 100 to the HSA
+        # excluded from both wages and FICA wages.
         self.assertAlmostEqual(entry.amount, 8_800.0, places=6)
         self.assertAlmostEqual(entry.fica_wages, 9_800.0, places=6)
+        self.assertEqual(
+            entry.attributes,
+            {
+                "gross": 10_000.0,
+                "deferral:401k": 1_000.0,
+                "section_125:premiums": 100.0,
+                "section_125:health_fsa": 0.0,
+                "section_125:hsa": 100.0,
+                "section_125:dependent_care_fsa": 0.0,
+                "section_132:commuter": 0.0,
+            },
+        )
+
+
+class _Deferral(EmployerPlan):
+    """A test plan deferring ``pct`` of the gross pay before tax (out of taxable wages, not payroll wages), paid to a
+    plan outside the household; its breakdown key is ``"deferral:test"``."""
+
+    def __init__(self, pct: float):
+        super().__init__(None)
+        self.pct = pct
+
+    def on_paycheck(self, job, paycheck, booked):
+        return paycheck.with_items(self, test_deferral=paycheck.gross * self.pct / 100)
+
+    def deferred(self, paycheck):
+        return (paycheck.test_deferral,)
+
+    def deductions(self, paycheck):
+        return (paycheck.test_deferral,)
+
+    def breakdown(self, paycheck):
+        return {"deferral:test": paycheck.test_deferral}
+
+    def apply(self, job, delta, pay_to):
+        job.model.ledger.post(delta.test_deferral, FlowKind.OTHER, from_account=pay_to, sink="test plan")
+
+
+class TestEachSystemCharacterizesThePay(unittest.TestCase):
+    """Worksheet: a ZZ resident earning 60,000 ZZD in 2030 (5,000 a month) defers 10% before tax into a test plan.
+    Each wage entry's amount is 4,500 (the job's taxable wages) and its attributes carry the gross 5,000 and the
+    500 deferral. ZZ as packaged taxes the amount: 10% of 54,000 is 5,400. A ZZ that excludes no other plan's
+    deferral (``wages_at_gross``) taxes the gross pay: 10% of 60,000 is 6,000."""
+
+    def household(self, zz):
+        register_stub_countries(self, zz=zz)
+        model = LifeModel(start_year=2030, end_year=2030, seed=1, checks="strict", config=stub_fx_config())
+        zed = Person(Family(model), "Zed", 45, 65, Spending(model, base_annual=0), country="ZZ")
+        BankAccount(zed, company="ZZ Bank", balance=10_000, interest_pct=0.0, currency="ZZD")
+        job = Job(zed, company="ZZ Co", salary=Salary(model, base_annual=60_000))
+        job.add_plan(_Deferral(10))
+        return model, zed
+
+    def test_zz_taxes_the_amount_or_the_gross_pay(self):
+        for wages_at_gross, income, tax in ((False, 54_000.0, 5_400.0), (True, 60_000.0, 6_000.0)):
+            with self.subTest(wages_at_gross=wages_at_gross):
+                zz = ZZTaxSystem(wages_at_gross=wages_at_gross)
+                model, zed = self.household(zz)
+                _run(model)
+                result = zz.settled[(2030, zed.unique_id)][0]
+                self.assertAlmostEqual(result.detail.resident_income, income, places=6)
+                self.assertAlmostEqual(result.detail.resident_tax, tax, places=6)
+                self.doCleanups()
+
+    def test_the_wage_entry_carries_the_gross_and_the_deferral(self):
+        model, zed = self.household(ZZTaxSystem())
+        for _ in range(6):
+            model.step()
+        wages = [e for e in zed.income.entries if e.income_type == IncomeType.WAGES]
+        self.assertEqual(len(wages), 6)
+        for entry in wages:
+            self.assertAlmostEqual(entry.amount, 4_500.0, places=6)
+            self.assertAlmostEqual(entry.fica_wages, 5_000.0, places=6)
+            self.assertEqual(entry.attributes, {"gross": 5_000.0, "deferral:test": 500.0})

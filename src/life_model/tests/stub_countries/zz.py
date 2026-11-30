@@ -304,7 +304,8 @@ class ZZTaxSystem(TaxSystemDefaults):
     ``steps_up_on_arrival`` gives an arriving resident's lots a ZZ basis at their value (a
     :class:`~life_model.cross_border.BasisReset`); ``departure`` (a :class:`~life_model.cross_border.DeemedDisposition`)
     deems an emigrant's brokerage accounts sold at their value, the gain over ZZ's basis taxed as resident income of
-    the year.
+    the year; ``wages_at_gross`` taxes a paycheck's gross pay (its wage entry's ``"gross"`` attribute), excluding no
+    other country's pre-tax deferral or benefit.
     """
 
     settles_next_year: bool = True
@@ -313,6 +314,9 @@ class ZZTaxSystem(TaxSystemDefaults):
     moves: list = field(default_factory=list)
     payroll_maximum: float | None = None
     steps_up_on_arrival: bool = False
+    #: Tax a paycheck's gross pay (its wage entry's ``"gross"`` attribute) rather than the entry's amount: ZZ excludes
+    #: no other country's pre-tax deferral or benefit from wages.
+    wages_at_gross: bool = False
     #: The departure rule (None: none).
     departure: "DeemedDisposition | None" = None
     #: ZZ's tax on non-residents (:func:`zz_nonresident`).
@@ -359,7 +363,8 @@ class ZZTaxSystem(TaxSystemDefaults):
         for item in booked(member, unit, inputs, self.currency):
             entry = item.entry
             if item.month in months:
-                amount = item.amount * residence_inclusion(self.country, entry)
+                wages = self._gross_pay(item, member, year) if self.wages_at_gross else item.amount
+                amount = wages * residence_inclusion(self.country, entry)
                 resident += amount
                 if self.foreign_tax_credit is not None:
                     key = (income_category(entry), entry.source_country or self.country)
@@ -452,6 +457,18 @@ class ZZTaxSystem(TaxSystemDefaults):
             if whole > 0:
                 credits[(basket, country)] = figures.category(basket).credit * paid / whole
         return figures, tax_by_source(tax, by_source, credits, ftc.category_of)
+
+    def _gross_pay(self, item, member, year: int) -> float:
+        """A paycheck's gross pay in ZZD (its wage entry's ``"gross"`` attribute, at the entry's month), or the
+        booked amount of any other entry."""
+        entry = item.entry
+        gross = (entry.attributes or {}).get("gross")
+        if gross is None or entry.income_type != IncomeType.WAGES:
+            return item.amount
+        currency = entry.currency or self.currency
+        if currency == self.currency:
+            return gross
+        return member.model.fx.convert(gross, currency, self.currency, when=(year, item.month))
 
     def _penalty(self, code: str, amount: float, member, year: int) -> float:
         kind = find_kind(code)

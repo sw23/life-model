@@ -219,6 +219,13 @@ vocabulary is its own law: the U.S. groupings (`PREFERENTIAL_TYPES`, `NON_TAXABL
 `IncomeLedger` properties that apply them (`ordinary_taxable`, `preferential_income`, `net_investment_income`,
 `fica_wages`) delegate to the U.S. rules.
 
+A paycheck's wage entry is booked with the job's characterization: its `amount` is the taxable wages (the gross
+pay less the pay parts' pre-tax deferrals and exclusions) and its `fica_wages` the payroll wages. Its `attributes`
+carry the paycheck's parts so that a system can characterize the pay by its own rules: `"gross"` (the gross pay) and
+each part's pre-tax items by key (`"deferral:401k"`, `"section_125:premiums"`, `"section_125:hsa"`,
+`"section_132:commuter"`, ...; see [Account kinds](#account-kinds), "Employer plans and payroll"), in the entry's
+currency. The stub ZZ shows both readings: as packaged it taxes the `amount`, and with `wages_at_gross` the gross pay.
+
 ### Regions
 
 A region is a pack of its country's tax system. The neutral layer only asks which apply
@@ -304,6 +311,7 @@ them (`book`). A part says how its items treat the pay:
 | `excluded(paycheck)` | Amounts out of taxable wages and payroll wages alike (a cafeteria-plan benefit). |
 | `deductions(paycheck)` | Amounts out of the take-home pay, in the order they are taken. |
 | `contributions(paycheck)` | The employee's and the employer's plan contributions (the job's columns). |
+| `breakdown(paycheck)` | The pre-tax items by key, which the wage entry's `attributes` carry with the gross pay ([The protocol](#the-protocol), "Income"). |
 | `plan_pay`, `after_paycheck`, `on_job_end` | The pay a plan's formulas apply to (the job keeps the year's total), a vesting check, a forfeiture. |
 
 The paycheck (`life_model.work.job.Payroll`) holds the gross pay, its bonus part, the parts' items by name (read as

@@ -24,7 +24,10 @@ withheld. Each part says how its items treat the pay:
 * :meth:`PayPart.deferred`: excluded from taxable wages only (a pre-tax deferral, which stays payroll wages);
 * :meth:`PayPart.excluded`: excluded from taxable wages and payroll wages alike (a cafeteria-plan benefit);
 * :meth:`PayPart.deductions`: out of the take-home pay, in the order they are taken;
-* :meth:`PayPart.contributions`: the employee's and the employer's plan contributions (the job's columns).
+* :meth:`PayPart.contributions`: the employee's and the employer's plan contributions (the job's columns);
+* :meth:`PayPart.breakdown`: its pre-tax items by key, which the wage entry carries with the gross pay
+  (``IncomeEntry.attributes``: ``{"gross": 5000.0, "deferral:401k": 500.0}``), so every tax system can characterize
+  the pay by its own rules.
 
 The amounts are in the job's currency. A country pack supplies its plans and benefits; the stub countries in the tests
 add a group plan with no change here.
@@ -71,6 +74,11 @@ class PayPart:
     def contributions(self, paycheck: "Payroll") -> "tuple[float, float] | None":
         """``(employee, employer)`` plan contributions of ``paycheck`` for the job's columns (None: not a plan)."""
         return None
+
+    def breakdown(self, paycheck: "Payroll") -> "dict[str, float]":
+        """The part's pre-tax items of ``paycheck`` by key (``"deferral:<kind code>"``, ...), for the wage entry's
+        attributes."""
+        return {}
 
     def plan_pay(self, job: "Job", paycheck: "Payroll") -> "float | None":
         """The pay the part's formulas apply to in ``paycheck`` (its plan pay), or None for a part without one. The

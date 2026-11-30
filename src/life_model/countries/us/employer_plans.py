@@ -89,6 +89,10 @@ class US401kPlan(EmployerPlan):
     def contributions(self, paycheck: Any) -> tuple[float, float]:
         return (paycheck.pretax + paycheck.roth, paycheck.match)
 
+    def breakdown(self, paycheck: Any) -> "dict[str, float]":
+        """The pre-tax deferral (``"deferral:401k"``)."""
+        return {f"deferral:{self.account.kind.code}": paycheck.pretax}
+
     def apply(self, job: Any, delta: Any, pay_to: Any) -> None:
         """The deferrals and the after-tax contribution from the pay, and the employer match, into the 401(k)."""
         account = self.account

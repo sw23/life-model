@@ -94,8 +94,9 @@ class IncomeEntry:
     #: :meth:`amount_in` converts it at its own month.
     year: int | None = None
     #: The producer's own description of the income, for the tax systems that read it (None: none):
-    #: ``{"payment": "periodic"}`` or ``{"payment": "lump_sum"}`` for a pension or plan payment.
-    attributes: "Mapping[str, str] | None" = None
+    #: ``{"payment": "periodic"}`` or ``{"payment": "lump_sum"}`` for a pension or plan payment; for a paycheck, its
+    #: gross pay and pre-tax items in the entry's currency (``{"gross": 5000.0, "deferral:401k": 500.0}``).
+    attributes: "Mapping[str, Any] | None" = None
     #: The agent that produced the entry (a job, an account, a public pension claim), when it was booked with one:
     #: a system tells income apart by it (a claim's ``program``). Not compared and not serialized.
     origin: Any = field(default=None, compare=False, repr=False)
@@ -201,7 +202,7 @@ class IncomeLedger:
         origin=None,
         currency: str | None = None,
         source_country: str | None = None,
-        attributes: "Mapping[str, str] | None" = None,
+        attributes: "Mapping[str, Any] | None" = None,
     ) -> None:
         """Append an income entry (``source`` labels it for the tax return; keyword-only).
 

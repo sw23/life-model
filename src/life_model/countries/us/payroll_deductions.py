@@ -145,6 +145,18 @@ class USPayrollBenefits(PayPart):
         household's spending already carries)."""
         return (paycheck.premiums, paycheck.hsa)
 
+    def breakdown(self, paycheck: Any) -> "dict[str, float]":
+        """The pre-tax benefits by item: the §125 cafeteria-plan items (``"section_125:premiums"``,
+        ``"section_125:health_fsa"``, ``"section_125:hsa"``, ``"section_125:dependent_care_fsa"``) and the §132(f)
+        commuter benefit (``"section_132:commuter"``)."""
+        return {
+            "section_125:premiums": paycheck.premiums,
+            "section_125:health_fsa": paycheck.health_fsa,
+            "section_125:hsa": paycheck.hsa,
+            "section_125:dependent_care_fsa": paycheck.fsa,
+            "section_132:commuter": paycheck.commuter,
+        }
+
     def apply(self, job: Any, delta: Any, pay_to: Any) -> None:
         """The premiums out to the health plan and the HSA money into the owner's HSA."""
         owner = job.owner

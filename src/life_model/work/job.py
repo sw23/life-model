@@ -105,6 +105,14 @@ class Payroll:
                 employer += amounts[1]
         return employee, employer
 
+    def breakdown(self) -> "dict[str, float]":
+        """The paycheck's parts for its wage entry's attributes: ``"gross"`` (the gross pay) and each part's pre-tax
+        items by key (:meth:`PayPart.breakdown <life_model.work.employer_plan.PayPart.breakdown>`)."""
+        found: dict[str, float] = {"gross": self.gross}
+        for part in self.parts:
+            found.update(part.breakdown(self))
+        return found
+
     def is_close(self, other: "Payroll", tolerance: float = 1e-6) -> bool:
         """Whether every component matches ``other`` within ``tolerance``."""
         if abs(self.gross - other.gross) > tolerance or abs(self.bonus - other.bonus) > tolerance:
@@ -194,8 +202,8 @@ class Job(LifeModelAgent):
     (:mod:`life_model.work.employer_plan`): its employer plans (:attr:`plans`; a U.S. 401(k) defers per paycheck
     within the person's 402(g) room and posts the employer match, trued up in December), its payroll deductions'
     parts and the parts booking the owner's planned payroll contributions. The tax systems withhold from it
-    (:meth:`withhold`). The wages land on the owner's income ledger as they are paid; the year's taxes are settled
-    at the year end.
+    (:meth:`withhold`). The wages land on the owner's income ledger as they are paid, with the paycheck's gross pay and
+    pre-tax items in the entry's attributes (:meth:`Payroll.breakdown`); the year's taxes are settled at the year end.
     """
 
     STATS_OWNED = frozenset({"stat_gross_income", "stat_retirement_contrib", "stat_retirement_match"})
@@ -787,7 +795,8 @@ class Job(LifeModelAgent):
     def _apply_payroll(self, delta: "Payroll") -> None:
         """Move ``delta`` of payroll: each pay part's money (:meth:`PayPart.apply
         <life_model.work.employer_plan.PayPart.apply>`), the taxes withheld, the take-home pay to the bank, the
-        wages to the income ledger and the public pension coverage records.
+        wages to the income ledger (with the paycheck's parts in the entry's attributes) and the public pension
+        coverage records.
 
         ``delta`` is a whole paycheck the first time, or the difference between a re-computed and
         the already-booked paycheck after a mid-month change (components may be negative).
@@ -832,8 +841,17 @@ class Job(LifeModelAgent):
             owner.add_debt(owner.deduct_from_bank_accounts(-take_home), to_account=pay_to, cause=cause)
 
         # The wages: taxable wages are the gross pay less the parts' deferrals and exclusions, payroll wages the gross
-        # less the exclusions (a pre-tax deferral stays payroll wages). Income tax is settled at the year end.
-        owner.income.add(IncomeType.WAGES, delta.taxable_wages, delta.payroll_wages, source="wages", origin=self)
+        # less the exclusions (a pre-tax deferral stays payroll wages), and the attributes carry the gross pay and each
+        # part's pre-tax items, so another system can characterize the pay by its own rules. Income tax is settled at
+        # the year end.
+        owner.income.add(
+            IncomeType.WAGES,
+            delta.taxable_wages,
+            delta.payroll_wages,
+            source="wages",
+            origin=self,
+            attributes=delta.breakdown(),
+        )
         for part in delta.parts:
             part.book(self, delta)
         self.record_coverage(delta.payroll_wages, items=delta.withheld_items)
