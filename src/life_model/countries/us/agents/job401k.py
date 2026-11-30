@@ -503,3 +503,53 @@ class Job401kAccount(RetirementAccount):
             self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, taken, source="roth_conversion", origin=self)
             self.receive_roth(taken)
         return taken
+
+    @classmethod
+    def waterfall_draws(cls, person: "Person", accounts: list, treatment_class: str) -> list:
+        """The household waterfall's steps in ``treatment_class`` for ``person``'s 401(k)s (``accounts``): in
+        ``tax_deferred`` the pre-tax buckets, then the after-tax buckets; in ``tax_free_earnings`` (and ``tax_free``)
+        the Roth buckets."""
+        from ....account.classes import ClassDraw, draw_rank, kind_penalty_rate
+
+        rank = draw_rank(cls.kind)
+        if treatment_class == "tax_deferred":
+            year = person.model.year
+
+            def pretax() -> list:
+                penalty = kind_penalty_rate(cls.kind, person, year)
+                return [(sum(a.pretax_balance for a in accounts), 1.0, penalty)]
+
+            def after_tax() -> list:
+                penalty = kind_penalty_rate(cls.kind, person, year)
+                balance = sum(a.after_tax_balance for a in accounts)
+                earnings = sum(a.after_tax_balance * a.after_tax_earnings_fraction for a in accounts)
+                return [(balance, earnings / balance if balance > 0 else 0.0, penalty)]
+
+            return [
+                ClassDraw(
+                    (rank, 0),
+                    person.withdraw_from_pretax_401ks,
+                    lambda: accounts,
+                    lambda: [balance for balance, _, _ in pretax()],
+                    pretax,
+                    lambda: [(a.pretax_balance + a.after_tax_balance, a.currency) for a in accounts],
+                ),
+                ClassDraw(
+                    (rank, 1),
+                    person.withdraw_from_after_tax_401ks,
+                    lambda: accounts,
+                    lambda: [balance for balance, _, _ in after_tax()],
+                    after_tax,
+                ),
+            ]
+        if treatment_class in ("tax_free_earnings", "tax_free"):
+            return [
+                ClassDraw(
+                    (rank, 0),
+                    person.withdraw_from_roth_401ks,
+                    lambda: accounts,
+                    lambda: [sum(a.roth_balance for a in accounts)],
+                    held=lambda: [(a.roth_balance, a.currency) for a in accounts],
+                )
+            ]
+        return []

@@ -27,9 +27,14 @@ from ..account.classes import (
     SOURCE_ALIASES,
     canonical_floor,
     canonical_source,
+    class_accounts,
+    class_balance,
+    class_value,
+    draw_penalty,
     floor_class,
-    kind_classes,
     legacy_source_name,
+    prospective_taxable,
+    withdraw_from_class,
 )
 from ..ledger import FlowKind, debt_label
 from ..model import Event, EventKind, round_money, snap_money
@@ -150,9 +155,10 @@ def validate_withdrawal_floors(floors: Mapping[str, float] | None) -> dict[str, 
 
 def members_in_draw_order(members: "list[Person]", source: str) -> "list[Person]":
     """The order members are drawn in by a non-bank waterfall step: canonical (by name), not by who heads the
-    unit. Tax-deferred draws take members whose withdrawal carries no penalty (by its treatment) first."""
+    unit. Tax-deferred draws take members whose withdrawal carries no penalty first (by the treatment of their
+    residence country's first-ranked tax-deferred kind: :func:`~life_model.account.classes.draw_penalty`)."""
     if canonical_source(source) == "tax_deferred":
-        return sorted(members, key=lambda m: (m.early_withdrawal_penalty(100.0), m.name, m.age))
+        return sorted(members, key=lambda m: (draw_penalty(m), m.name, m.age))
     return sorted(members, key=lambda m: (m.name, m.age))
 
 
@@ -373,17 +379,20 @@ class PaymentUnit:
             amount -= member.withdraw_from_pretax_401ks(amount)
         return amount
 
-    def withdraw_from_pretax_accounts(self, amount: float) -> float:
-        """Withdraw ``amount`` from members' pre-tax 401ks then Traditional IRAs, member by member.
-
-        Returns the amount not withdrawn. This order (:meth:`_members_for`) is what
-        ``_prospective_withdrawal_allocation`` predicts during sizing.
-        """
-        for member in self._members_for("tax_deferred"):
+    def withdraw_from_class(self, treatment_class: str, amount: float) -> float:
+        """Withdraw ``amount`` from the members' money in ``treatment_class``, member by member (:meth:`_members_for`),
+        each member's accounts by rank (:func:`~life_model.account.classes.withdraw_from_class`). Returns the amount
+        not withdrawn. This member order is what the sizing of a tax-deferred draw predicts."""
+        for member in self._members_for(treatment_class):
             if amount <= 0:
                 break
-            amount -= member.withdraw_from_pretax_accounts(amount)
+            amount -= withdraw_from_class(member, treatment_class, amount)
         return amount
+
+    def withdraw_from_pretax_accounts(self, amount: float) -> float:
+        """``withdraw_from_class("tax_deferred", amount)``: the members' pre-tax 401(k)s, then after-tax 401(k)
+        buckets, traditional IRAs, HSAs and any other tax-deferred money. Returns the amount not withdrawn."""
+        return self.withdraw_from_class("tax_deferred", amount)
 
     def pay_bills(
         self,
@@ -653,20 +662,8 @@ class PaymentUnit:
             got = 0.0
             if source == "taxable":
                 got = member.withdraw_from_brokerage_accounts(want)
-            elif source == "tax_deferred":
-                got = member.withdraw_from_pretax_accounts(want)
-            elif source == "tax_free_basis":
-                # The Roth IRA's basis is its own class only while its earnings are not qualified (its treatment).
-                if "tax_free_basis" in self._kind_classes(member, _roth_ira_kind()):
-                    got = member.withdraw_tax_free_from_roth_iras(want)
-                if want - got > 0 and member.registered_accounts:
-                    got += member.withdraw_from_registered(source, want - got)
-            elif source == "tax_free_earnings":
-                got = member.withdraw_from_roth_401ks(want)
-                if want - got > 0 and "tax_free_earnings" in self._kind_classes(member, _roth_ira_kind()):
-                    got += member.withdraw_tax_free_from_roth_iras(want - got)
-                if want - got > 0 and member.registered_accounts:
-                    got += member.withdraw_from_registered(source, want - got)
+            elif source in ("tax_deferred", "tax_free_basis", "tax_free_earnings"):
+                got = withdraw_from_class(member, source, want)
             elif source == "fixed_income":
                 member_before = self._source_balance(member, source)
                 got = member.redeem_fixed_income(want, reserve=False, max_reduction=remaining_reduction)
@@ -687,35 +684,18 @@ class PaymentUnit:
         self._log_draws(source, before)
         return raised
 
-    def _kind_classes(self, member: "Person", kind) -> tuple[str, ...]:
-        """The classes ``member``'s money in ``kind`` falls in now, by the systems taxing them this year (the
-        coordinator's connections; :func:`~life_model.account.classes.kind_classes`)."""
-        from ..countries import get_country
-
-        connections = self.coordinator.connections()
-        systems = [
-            get_country(code).tax_system
-            for code, links in connections.items()
-            if any(link.person is member for link in links)
-        ]
-        return kind_classes(kind, member, member.model.year, systems=systems)
-
     @staticmethod
     def _source_balance(member: "Person", source: str) -> float:
         """What ``member`` holds in a waterfall source or floor class (to measure what a step drew)."""
         if source == "taxable":
             return member.brokerage_balance
         if source == "tax_deferred":
-            return member.pretax_account_balance
+            return class_balance(member, "tax_deferred")
         if source == "fixed_income":
             return member.fixed_income_balance(reserve=False)
         if source == "reserve":
             return member.reserve_bank_balance() + member.fixed_income_balance(reserve=True)
-        roth_401k = sum(a.roth_balance for a in member.all_retirement_accounts)
-        tax_free = roth_401k + sum(a.balance for a in member.roth_iras)
-        if member.registered_accounts:
-            tax_free += sum(a.balance for a in member.registered_in("tax_free"))
-        return tax_free
+        return class_balance(member, "tax_free")
 
     @staticmethod
     def _source_value(member: "Person", source: str) -> float:
@@ -728,20 +708,14 @@ class PaymentUnit:
         if source == "taxable":
             return sum(value(a.balance, a.currency) for a in member.brokerage_accounts)
         if source == "tax_deferred":
-            retirement = member.all_retirement_accounts
-            held = [(a.pretax_balance + a.after_tax_balance, a.currency) for a in retirement]
-            held += [(a.balance, a.currency) for a in (*member.traditional_iras, *member.hsas)]
-            held += [(a.balance, a.currency) for a in member.registered_in("tax_deferred")]
-            return sum(value(balance, currency) for balance, currency in held)
+            return class_value(member, "tax_deferred", value)
         if source in ("fixed_income", "reserve"):
             reserve = source == "reserve"
             held = [(h.redeemable, h.currency) for h in member.fixed_income_holdings if h.reserve == reserve]
             if reserve:
                 held += [(a.balance, a.currency) for a in member.bank_accounts if getattr(a, "reserve", False)]
             return sum(value(balance, currency) for balance, currency in held)
-        held = [(a.roth_balance, a.currency) for a in member.all_retirement_accounts]
-        held += [(a.balance, a.currency) for a in (*member.roth_iras, *member.registered_in("tax_free"))]
-        return sum(value(balance, currency) for balance, currency in held)
+        return class_value(member, "tax_free", value)
 
     def _source_balances(self, source: str) -> dict[int, float]:
         """Each member's :meth:`_source_value` in ``source`` (the "before" a step's draw events compare against)."""
@@ -760,14 +734,11 @@ class PaymentUnit:
             if source == "taxable":
                 kind, accounts = EventKind.FORCED_SALE, member.brokerage_accounts
             elif source == "tax_deferred":
-                kind = EventKind.PRETAX_WITHDRAWAL
-                accounts = [*member.all_retirement_accounts, *member.traditional_iras, *member.hsas]
-                accounts += member.registered_in("tax_deferred")
+                kind, accounts = EventKind.PRETAX_WITHDRAWAL, class_accounts(member, "tax_deferred")
             elif source in ("fixed_income", "reserve"):
                 kind, accounts = EventKind.WITHDRAWAL, list(member.fixed_income_holdings)
             else:
-                kind, accounts = EventKind.WITHDRAWAL, [*member.roth_iras, *member.all_retirement_accounts]
-                accounts += member.registered_in("tax_free")
+                kind, accounts = EventKind.WITHDRAWAL, class_accounts(member, "tax_free")
             account = accounts[0] if len(accounts) == 1 else None
             if source == "taxable":
                 member.stat_forced_sales += drawn
@@ -815,7 +786,7 @@ class PaymentUnit:
                     gross = self._size_gross_withdrawal(bills, max_withdrawal=available)
                     if gross > 0:
                         before = self._source_balances("tax_deferred")
-                        self.withdraw_from_pretax_accounts(gross)
+                        self.withdraw_from_class("tax_deferred", gross)
                         self._log_draws("tax_deferred", before, target=gross)
             else:
                 # Unsized steps move the remaining gap; a draw that is itself taxable (a fund sale, an I
@@ -1489,19 +1460,19 @@ class PaymentUnit:
 
     def _prospective_entries(self, gross: float) -> "list[tuple[Person, IncomeEntry]]":
         """Each member's taxable share of a tax-deferred draw of ``gross``, as hypothetical entries, in the order
-        :meth:`withdraw_from_pretax_accounts` takes it (any part beyond every balance is the head's). In a
-        multi-currency model the entries are in the payment currency (what the members' banks receive)."""
+        :meth:`withdraw_from_class` takes it (any part beyond every balance is the head's). In a multi-currency model
+        the entries are in the payment currency (what the members' banks receive)."""
         currency = self.currency if self.members[0].model.multi_currency else None
         entries = []
         remaining = gross
         for member in self._members_for("tax_deferred"):
             if remaining <= 0:
                 break
-            take = min(remaining, member.pretax_account_balance)
+            take = min(remaining, class_balance(member, "tax_deferred"))
             entries.append(
                 (
                     member,
-                    IncomeEntry(IncomeType.PRETAX_DISTRIBUTION, member.prospective_taxable(take), currency=currency),
+                    IncomeEntry(IncomeType.PRETAX_DISTRIBUTION, prospective_taxable(member, take), currency=currency),
                 )
             )
             remaining -= take
@@ -1511,14 +1482,14 @@ class PaymentUnit:
 
     def _prospective_taxable(self, gross: float) -> float:
         """The taxable income a pre-tax draw of ``gross`` would produce across the members, in the order
-        :meth:`withdraw_from_pretax_accounts` takes it (``gross`` itself unless a source holds basis)."""
+        :meth:`withdraw_from_class` takes it (``gross`` itself unless a source holds basis)."""
         taxable = 0.0
         remaining = gross
         for member in self._members_for("tax_deferred"):
             if remaining <= 0:
                 break
-            take = min(remaining, member.pretax_account_balance)
-            taxable += member.prospective_taxable(take)
+            take = min(remaining, class_balance(member, "tax_deferred"))
+            taxable += prospective_taxable(member, take)
             remaining -= take
         return taxable + max(0.0, remaining)
 
@@ -1814,13 +1785,6 @@ def _received_for(model, account, amount: float, currency: str) -> float:
         return amount
     fx = model.fx
     return fx.convert(amount, currency, own) * (1 - fx.cost_pct / 100)
-
-
-def _roth_ira_kind():
-    """The Roth IRA's account kind (its class decides whether its basis is drawn as ``tax_free_basis``)."""
-    from ..account.roth_IRA import RothIRA
-
-    return RothIRA.kind
 
 
 def tax_due_label(person) -> str:

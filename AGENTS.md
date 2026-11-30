@@ -103,7 +103,9 @@ fixtures use only synthetic names (a test enforces an allowlist).
   own tax and penalty) -> tax_free_earnings -> reserve; the legacy names bank, brokerage, roth_basis, pretax and
   roth_earnings are aliases, and the draw events keep them) across every member. Each kinded account's class comes
   from the treatments of every system taxing its owner, the most-taxed winning (`account/classes.py`; the U.S. 59.5
-  rule is the Roth treatment's `roth_qualified`); optional household-wide
+  rule is the Roth treatment's `roth_qualified`). Within a class each member's accounts are drawn by their kinds'
+  `draw_rank` (`class_draws`, from each account type's `waterfall_draws`; unranked kinds after the ranked ones), and
+  the U.S. ranks give the engine's historical order, so a new rank or step changes U.S. floats; optional household-wide
   `withdrawal_floors` cap waterfall draws per non-bank source (`"tax_free"`/`"roth"` covers both tax-free steps) while
   leaving RMDs, HSA medical reimbursements, Roth conversions, contribution plans and explicit events
   unaffected. An unpaid gap becomes debt (`shortfall_debt` events). Settlement is order-independent:

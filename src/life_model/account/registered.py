@@ -531,6 +531,66 @@ class RegisteredAccount(KindedAccount, Investment):
             )
             return
 
+    # --- the household waterfall --------------------------------------------------------------------
+
+    def draw_source(self, year: int) -> tuple[float, float, float]:
+        """The account as a ``tax_deferred`` sizing source: ``(balance, taxable fraction, penalty rate)`` by its own
+        country's treatment (the whole balance taxable when the basis is; else the earnings share)."""
+        from ..tax_system import EXEMPT
+
+        balance = self.balance
+        treatment = self.treatment(year)
+        if treatment is None:
+            return balance, 1.0, 0.0
+        if treatment.withdrawal.basis == EXEMPT:
+            fraction = self.earnings / balance if balance > 0 else 0.0
+        else:
+            fraction = 1.0
+        return balance, fraction, treatment.penalty_rate_pct(self.person, year)
+
+    @classmethod
+    def waterfall_draws(cls, person: "Person", accounts: list, treatment_class: str) -> list:
+        """The household waterfall's steps in ``treatment_class`` for ``person``'s registered accounts (``accounts``):
+        one per draw rank of their kinds, each drawing the accounts of that rank its classes put in the class now
+        (:meth:`~life_model.account.rules.KindedAccount.classes`), paying out each one's withholding."""
+        from .classes import ClassDraw, draw_rank
+
+        def step(rank: int) -> ClassDraw:
+            def members() -> list:
+                return [a for a in person.registered_in(treatment_class) if draw_rank(a.kind) == rank]
+
+            def draw(amount: float) -> float:
+                if treatment_class == "tax_free":
+                    return 0.0
+                drawn = [a for a in members() if a.balance > 0]
+                if not drawn or amount <= 0:
+                    return 0.0
+                draws = [(a, lambda request, a=a: a.pay_out(request)) for a in drawn]
+                cause = f"{treatment_class.replace('_', '-')} withdrawal"
+                return person._draw_to_bank(draws, amount, FlowKind.WITHDRAWAL, cause)
+
+            def sources() -> list:
+                if treatment_class != "tax_deferred":
+                    return []
+                year = person.model.year
+                return [a.draw_source(year) for a in members()]
+
+            def balances() -> list:
+                if treatment_class == "tax_deferred":
+                    return [balance for balance, _, _ in sources()]
+                return [sum(a.balance for a in members())]
+
+            return ClassDraw(
+                (rank, 0),
+                draw,
+                members,
+                balances,
+                sources,
+                lambda: [(a.balance, a.currency) for a in members()],
+            )
+
+        return [step(rank) for rank in sorted({draw_rank(a.kind) for a in accounts})]
+
     def _repr_html_(self):
         desc = "<ul>"
         desc += f"<li>Kind: {self.kind.name or self.kind.code} ({self.kind.country})</li>"

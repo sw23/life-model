@@ -19,8 +19,18 @@ the basis out free before the earnings. A system with no view of the kind (``tre
 kind whose treatment it does not model) does not vote; when no taxing system has a view, the kind's own country's
 treatment decides. Bank, brokerage and fixed-income holdings have no kind: they are ``cash``, ``taxable``,
 ``fixed_income`` (or ``reserve``).
+
+**Drawing a class.** An account type the waterfall draws from offers ``waterfall_draws(person, accounts,
+treatment_class)``, a classmethod given the person's accounts of that type: its :class:`ClassDraw` steps in
+that class. A step is one part of one kind (a kind's whole balance, or one bucket of it) for one person, drawn in one
+go across the person's accounts of the part. :func:`class_draws` gathers a person's steps from every account type
+they hold and orders them by rank: the kind's ``draw_rank`` (:data:`DEFAULT_DRAW_RANK` without one), then the part.
+:func:`withdraw_from_class` draws them in that order; :func:`class_balance`, :func:`class_value` and
+:func:`class_accounts` read them, and :func:`prospective_taxable` walks their sizing sources.
 """
 
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from ..tax_system import TREATMENT_CLASSES
@@ -29,19 +39,31 @@ if TYPE_CHECKING:
     from ..tax_system import AccountTreatment, TaxSystem
 
 __all__ = [
+    "DEFAULT_DRAW_RANK",
     "FLOOR_ALIASES",
     "FLOOR_CLASSES",
     "SOURCE_ALIASES",
     "TREATMENT_CLASSES",
+    "ClassDraw",
     "account_classes",
     "canonical_floor",
     "canonical_source",
+    "class_accounts",
+    "class_balance",
+    "class_draws",
+    "class_value",
     "combine_classes",
+    "draw_penalty",
+    "draw_rank",
     "floor_class",
+    "in_class",
     "kind_classes",
+    "kind_penalty_rate",
     "kind_treatments",
     "legacy_source_name",
+    "prospective_taxable",
     "taxing_systems",
+    "withdraw_from_class",
 ]
 
 #: The waterfall sources' legacy names -> their treatment classes.
@@ -162,3 +184,154 @@ def account_classes(
         return ()
     person = account.person
     return kind_classes(kind, person, person.model.year if year is None else year, systems=systems)
+
+
+# --------------------------------------------------------------------------------------------------
+# Drawing a class
+# --------------------------------------------------------------------------------------------------
+
+#: The draw rank of a kind that declares none: after every kind that does.
+DEFAULT_DRAW_RANK = 1000
+
+
+def _no_parts() -> list:
+    return []
+
+
+@dataclass
+class ClassDraw:
+    """One step of a waterfall class for one person: their money in one part of one kind, drawn in one go.
+
+    ``rank`` orders the steps of a class (``(draw rank, part)``). Every reading is a zero-argument callable, so a step
+    reads the accounts when asked:
+
+    * ``draw(amount)`` moves up to ``amount`` into the person's bank, booking the income and any penalty, and returns
+      what arrived (0.0 when the part is not drawn in the class now);
+    * ``accounts()`` the accounts holding the part;
+    * ``balances()`` what the part holds, as the class's balance adds it up (one number per sizing source);
+    * ``sources()`` the sizing sources, ``(balance, taxable fraction, penalty rate in percent)``, in draw order;
+    * ``held()`` ``(balance, currency)`` per account, for the class's value in another currency (an account whose
+      parts are several steps of one class is held by the first).
+    """
+
+    rank: tuple[int, int]
+    draw: Callable[[float], float]
+    accounts: Callable[[], list]
+    balances: Callable[[], list[float]]
+    sources: Callable[[], list[tuple[float, float, float]]] = field(default=_no_parts)
+    held: Callable[[], list[tuple[float, str]]] = field(default=_no_parts)
+
+
+def draw_rank(kind: Any) -> int:
+    """The rank ``kind``'s money is drawn at within a class (:data:`DEFAULT_DRAW_RANK` when it declares none)."""
+    rank = getattr(kind, "draw_rank", None)
+    return DEFAULT_DRAW_RANK if rank is None else rank
+
+
+def in_class(kind: Any, person: Any, treatment_class: str) -> bool:
+    """Whether ``person``'s money in ``kind`` is drawn in ``treatment_class`` now, by every system taxing them
+    (:func:`kind_classes`): the test a registered account's classes also make."""
+    return treatment_class in kind_classes(kind, person, person.model.year)
+
+
+def kind_penalty_rate(kind: Any, person: Any, year: int) -> float:
+    """The penalty rate (percent) on ``person``'s withdrawal from ``kind`` in ``year``, by the kind's own country's
+    treatment (0.0 without one)."""
+    from ..countries import get_country
+
+    system = get_country(kind.country).tax_system
+    treatment = None if system is None else system.treatment(kind, person, year)
+    return 0.0 if treatment is None else treatment.penalty_rate_pct(person, year)
+
+
+def class_draws(person: Any, treatment_class: str) -> list[ClassDraw]:
+    """``person``'s steps in ``treatment_class`` (a treatment class, or ``"tax_free"`` for both tax-free classes, which
+    is read but not drawn), by rank: each account type's ``waterfall_draws`` over the person's accounts of that type,
+    in the order they became the person's."""
+    steps: list[ClassDraw] = []
+    for registry in person.model.registries.iter_registries():
+        accounts = registry.get_items(person)
+        if not accounts:
+            continue
+        provider = getattr(type(accounts[0]), "waterfall_draws", None)
+        if provider is not None:
+            steps.extend(provider(person, list(accounts), treatment_class))
+    steps.sort(key=lambda step: step.rank)
+    return steps
+
+
+def withdraw_from_class(person: Any, treatment_class: str, amount: float) -> float:
+    """Draw up to ``amount`` from ``person``'s money in ``treatment_class`` into their bank, step by step in rank
+    order, each step asked for what the earlier ones did not raise. Returns the amount that arrived."""
+    withdrawn = 0.0
+    for step in class_draws(person, treatment_class):
+        if amount - withdrawn > 0:
+            withdrawn += step.draw(amount - withdrawn)
+    return withdrawn
+
+
+def class_balance(person: Any, treatment_class: str) -> float:
+    """What ``person`` holds in ``treatment_class`` (``"tax_free"``: both tax-free classes), in each account's
+    currency. The ``tax_deferred`` sizing sources are added in one ``sum`` (compensated), the other classes' step
+    balances one after another."""
+    parts = [balance for step in class_draws(person, treatment_class) for balance in step.balances()]
+    if treatment_class == "tax_deferred":
+        return sum(parts)
+    total = 0
+    for balance in parts:
+        total += balance
+    return total
+
+
+def class_value(person: Any, treatment_class: str, value: Callable[[float, str], float]) -> float:
+    """What ``person`` holds in ``treatment_class``, each account's balance converted by ``value(balance,
+    currency)``."""
+    held = [pair for step in class_draws(person, treatment_class) for pair in step.held()]
+    return sum(value(balance, currency) for balance, currency in held)
+
+
+def class_accounts(person: Any, treatment_class: str) -> list:
+    """The accounts holding ``person``'s money in ``treatment_class``, each once, in rank order."""
+    seen: dict[int, Any] = {}
+    for step in class_draws(person, treatment_class):
+        for account in step.accounts():
+            seen.setdefault(id(account), account)
+    return list(seen.values())
+
+
+def prospective_taxable(person: Any, amount: float) -> float:
+    """The taxable income a ``tax_deferred`` draw of ``amount`` from ``person`` would produce, walking the sizing
+    sources in draw order (side-effect free): ``amount`` itself unless a source holds basis."""
+    taxable = 0.0
+    remaining = amount
+    for step in class_draws(person, "tax_deferred"):
+        for balance, fraction, _penalty in step.sources():
+            if remaining <= 0:
+                break
+            take = min(remaining, balance)
+            taxable += take * fraction
+            remaining -= take
+    return taxable + max(0.0, remaining)
+
+
+def draw_penalty(person: Any, amount: float = 100.0) -> float:
+    """The penalty on a ``tax_deferred`` withdrawal of ``amount`` by ``person`` now, by the rule of the first-ranked
+    ``tax_deferred`` kind of their country of residence (its own treatment); 0.0 when that country has none. The
+    waterfall takes first the members whose withdrawal carries no penalty. A kind whose treatment the pack has not
+    filled in yet is passed over (only an ordering is asked here)."""
+    from ..countries import CountryRuleMissing, get_country
+    from .rules import account_kinds
+
+    country = person.residence.country
+    system = get_country(country).tax_system
+    if system is None:
+        return 0.0
+    year = person.model.year
+    for kind in sorted(account_kinds(country), key=draw_rank):
+        try:
+            treatment = system.treatment(kind, person, year)
+        except CountryRuleMissing:
+            continue
+        if treatment is not None and "tax_deferred" in treatment.classes_for(person, year):
+            return treatment.penalty(amount, person, year)
+    return 0.0

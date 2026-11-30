@@ -58,7 +58,6 @@ ALLOWLIST = (
     ("people/payment_unit.py", "<module>", "import", "life_model.tax.tax", 1, "uses the U.S. return engine"),
     ("people/payment_unit.py", "<module>", "literal", "US", 1, "the U.S. return forwarders"),
     ("people/payment_unit.py", "PaymentUnit", "config", "tax_year", 2, "reads the U.S. year table"),
-    ("people/payment_unit.py", "_roth_ira_kind", "import", "life_model.account.roth_IRA", 1, "uses a U.S. account class"),
     ("people/person.py", "<module>", "import", "life_model.account.job401k", 1, "uses a U.S. account class"),
     ("people/person.py", "<module>", "import", "life_model.insurance.social_security", 1, "uses U.S. Social Security"),
     ("people/person.py", "<module>", "import", "life_model.limits", 1, "uses the U.S. limits"),

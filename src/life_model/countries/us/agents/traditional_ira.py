@@ -203,6 +203,31 @@ class TraditionalIRA(TaxAdvantagedAccount):
         desc += "</ul>"
         return desc
 
+    @classmethod
+    def waterfall_draws(cls, person: Person, accounts: list, treatment_class: str) -> list:
+        """The household waterfall's step in ``tax_deferred`` for ``person``'s traditional IRAs (``accounts``): taxable
+        pro rata to the Form 8606 basis."""
+        from ....account.classes import ClassDraw, draw_rank, kind_penalty_rate
+
+        if treatment_class != "tax_deferred":
+            return []
+        year = person.model.year
+
+        def sources() -> list:
+            penalty = kind_penalty_rate(type(accounts[0]).kind, person, year)
+            return [(sum(a.balance for a in accounts), 1.0 - ira_basis_ratio(person), penalty)]
+
+        return [
+            ClassDraw(
+                (draw_rank(cls.kind), 0),
+                person.withdraw_from_traditional_iras,
+                lambda: accounts,
+                lambda: [balance for balance, _, _ in sources()],
+                sources,
+                lambda: [(a.balance, a.currency) for a in accounts],
+            )
+        ]
+
 
 def ira_basis_ratio(person: Person) -> float:
     """The owner's Form 8606 basis over the value of all their traditional IRAs (0 without basis)."""

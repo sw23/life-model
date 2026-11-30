@@ -183,3 +183,28 @@ class RothIRA(TaxAdvantagedAccount):
         desc += f"<li>Contributions This Year: ${self.contributions_ytd:,.2f}</li>"
         desc += "</ul>"
         return desc
+
+    @classmethod
+    def waterfall_draws(cls, person: Person, accounts: list, treatment_class: str) -> list:
+        """The household waterfall's step for ``person``'s Roth IRAs (``accounts``) in ``tax_free_basis`` or
+        ``tax_free_earnings`` (what comes out tax-free, drawn only while the kind is in that class for ``person``:
+        its basis before the earnings are qualified, the whole balance after), and their balance in ``tax_free``."""
+        from ....account.classes import ClassDraw, draw_rank, in_class
+
+        if treatment_class not in ("tax_free_basis", "tax_free_earnings", "tax_free"):
+            return []
+
+        def draw(amount: float) -> float:
+            if treatment_class == "tax_free" or not in_class(cls.kind, person, treatment_class):
+                return 0.0
+            return person.withdraw_tax_free_from_roth_iras(amount)
+
+        return [
+            ClassDraw(
+                (draw_rank(cls.kind), 0),
+                draw,
+                lambda: accounts,
+                lambda: [sum(a.balance for a in accounts)],
+                held=lambda: [(a.balance, a.currency) for a in accounts],
+            )
+        ]

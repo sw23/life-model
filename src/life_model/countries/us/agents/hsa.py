@@ -169,3 +169,28 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
         if jobs and not any(job.is_active_in(self.model.year) for job in jobs):
             return
         self.receive_employer_contribution(self.employer_contribution, "employer HSA contribution")
+
+    @classmethod
+    def waterfall_draws(cls, person: Person, accounts: list, treatment_class: str) -> list:
+        """The household waterfall's step in ``tax_deferred`` for ``person``'s HSAs (``accounts``), drawn as
+        non-medical distributions."""
+        from ....account.classes import ClassDraw, draw_rank, kind_penalty_rate
+
+        if treatment_class != "tax_deferred":
+            return []
+        year = person.model.year
+
+        def sources() -> list:
+            penalty = kind_penalty_rate(type(accounts[0]).kind, person, year)
+            return [(sum(a.balance for a in accounts), 1.0, penalty)]
+
+        return [
+            ClassDraw(
+                (draw_rank(cls.kind), 0),
+                person.withdraw_from_hsas,
+                lambda: accounts,
+                lambda: [balance for balance, _, _ in sources()],
+                sources,
+                lambda: [(a.balance, a.currency) for a in accounts],
+            )
+        ]

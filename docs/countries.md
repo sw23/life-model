@@ -273,7 +273,7 @@ account is written `{kind: <code>, country: <cc>}` (the `RegisteredAccount` entr
 is the country's (`unknown_account_kind`) and that its currency is allowed (`currency_not_allowed`).
 
 A registered account is drawn by the household waterfall in the classes its treatments give it (below): a
-`tax_deferred` one in the tax-deferred step after the U.S. pre-tax sources, a tax-free one in the tax-free steps.
+`tax_deferred` one in the tax-deferred step, a tax-free one in the tax-free steps, at its kind's draw rank.
 Its required minimum is paid in monthly twelfths; the year's other withdrawals count toward it, so once they have
 been made a month pays at most what the minimum still lacks. Every withdrawal books its income by the kind's own country's
 treatment (`RegisteredAccount.distribute`: the basis part, then the earnings, as a pre-tax distribution, a long-term
@@ -322,8 +322,8 @@ with no classes (a 529 plan) is not a waterfall source.
 systems. The U.S. treatment says `tax_free_basis` and `tax_free_earnings`; the other says `tax_deferred`. Rule 1
 makes the account `tax_deferred` for that person while both tax them, so neither tax-free step draws it. The same
 person back in the United States alone draws it in its U.S. classes. (No packaged country gives a U.S. kind a foreign
-view, and drawing a reclassified U.S. account in its new step is not modeled. The waterfall gates the Roth IRA's two
-tax-free steps on its classes.)
+view, and drawing a reclassified U.S. account in its new step is not modeled. The Roth IRA's two tax-free steps
+and the registered accounts are drawn only in the classes the rule gives them.)
 
 **Sizing across returns.** The waterfall sizes its taxable steps against `TaxCoordinator.tax_with`, the year's tax
 summed over every system taxing the members. When one system files every member on one return (every U.S. household,
@@ -349,7 +349,22 @@ unchanged.
 
 The U.S. 401(k) has a treatment per bucket (`countries/us/treatment.py`): the pre-tax and after-tax buckets are
 `tax_deferred`, the Roth bucket `tax_free_earnings`. Within a class, members are taken in name order, except that
-`tax_deferred` takes first the members whose withdrawal carries no penalty (by the treatment's `penalty`).
+`tax_deferred` takes first the members whose withdrawal carries no penalty, by the rule of their residence country's
+first-ranked `tax_deferred` kind (`account.classes.draw_penalty`; for a U.S. resident, the 401(k)'s).
+
+**Drawing a class.** Each member's money in a class is drawn **by rank** (`account/classes.py`). A kind declares its
+`AccountKind.draw_rank`; a kind without one ranks after every kind with one (`DEFAULT_DRAW_RANK`), so another
+country's kinds come after the U.S. kinds unless their pack ranks them. An account type the waterfall draws offers
+`waterfall_draws(person, accounts, treatment_class)`, a classmethod giving its `ClassDraw` steps for the person's
+accounts of that type: one step per part of a kind (the 401(k)'s pre-tax and after-tax buckets are two), each with its
+rank `(draw_rank, part)`, its draw, its balance and its sizing sources. `class_draws(person, cls)` gathers and orders
+them; `withdraw_from_class` draws them in turn, each asked for what the earlier ones did not raise; `class_balance`,
+`class_value` and `class_accounts` read them. A step draws all of the person's accounts of its part in one go (in the
+order they became the person's), so one 401(k) withdrawal books one income entry whatever the number of plans. The U.S.
+ranks reproduce the order the engine has always drawn: in `tax_deferred` the 401(k) (10: its pre-tax bucket, then its
+after-tax bucket), the traditional IRA (20), the HSA (30); in `tax_free_earnings` the 401(k)'s Roth bucket, then the
+Roth IRA (40). Registered accounts of one rank are one step. The payment unit's `withdraw_from_class(cls, amount)`
+takes the members in turn; `withdraw_from_pretax_accounts` is its U.S. spelling for `tax_deferred`.
 
 The stub kinds are ZZ's `zz_tfsa` (cumulative room while resident in ZZ) and ZY's `zy_rrsp` (18% of the prior year's
 wages, in ZYD), in `tests/stub_countries/accounts.py`; `tests/test_account_rules.py` works both room models by hand.

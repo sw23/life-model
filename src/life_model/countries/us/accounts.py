@@ -254,6 +254,9 @@ INHERITED_PRETAX_YEARS = 10
 _PRETAX_SUCCESSOR = Successor(spouse=ROLLOVER, others=INHERITED, distribution_years=INHERITED_PRETAX_YEARS)
 _USD = ("USD",)
 
+# The draw ranks order the kinds within a waterfall class: in tax_deferred the 401(k) (its pre-tax bucket, then its
+# after-tax bucket), the traditional IRA, then the HSA; in tax_free_earnings the 401(k)'s Roth bucket, then the Roth
+# IRA. Kinds of other countries without a rank are drawn after them.
 US_401K = AccountKind(
     "401k",
     "US",
@@ -262,6 +265,7 @@ US_401K = AccountKind(
     ),
     name="401(k)",
     account_class="pension",
+    draw_rank=10,
 )
 US_TRADITIONAL_IRA = AccountKind(
     "traditional_ira",
@@ -269,6 +273,7 @@ US_TRADITIONAL_IRA = AccountKind(
     AccountRules(room=US_IRA_LIMIT, required_withdrawals=US_RMD, successor=_PRETAX_SUCCESSOR, currencies=_USD),
     name="Traditional IRA",
     account_class="pension",
+    draw_rank=20,
 )
 US_ROTH_IRA = AccountKind(
     "roth_ira",
@@ -276,9 +281,14 @@ US_ROTH_IRA = AccountKind(
     AccountRules(room=US_IRA_LIMIT, successor=Successor(spouse=ROLLOVER), currencies=_USD),
     name="Roth IRA",
     account_class="pension",
+    draw_rank=40,
 )
 US_HSA = AccountKind(
-    "hsa", "US", AccountRules(room=US_HSA_LIMIT, successor=Successor(spouse=ROLLOVER), currencies=_USD), name="HSA"
+    "hsa",
+    "US",
+    AccountRules(room=US_HSA_LIMIT, successor=Successor(spouse=ROLLOVER), currencies=_USD),
+    name="HSA",
+    draw_rank=30,
 )
 US_529 = AccountKind(
     "529", "US", AccountRules(room=US_529_ROOM, currencies=_USD), name="529 plan", account_class="education"
