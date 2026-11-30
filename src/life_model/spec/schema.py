@@ -72,8 +72,9 @@ def spec_field(
         default: Field default (``...`` for required).
         description: Human/LLM-facing description; should state unit and period.
         unit: Unit label (``percent``, ``money``, ``money/year``, ``money/month``, ``year``, ``age``...).
-            Money units are currency-neutral: the amount is in its holder's currency, and the docs
-            generator shows ``money`` as the country's currency (``USD/year`` in the U.S. docs).
+            Money units are currency-neutral: the amount is in its holder's currency. The docs generator
+            shows ``money`` on a neutral model and the owning country's currency (``USD/year``) on a model a
+            country's fragment owns.
         core: The core constructor argument the field maps to (``Class.argument``).
         not_yet_supported: When set, a short reason the engine cannot simulate the field yet (e.g.
             ``"employer group life is not modeled"``). The validator rejects any non-default value

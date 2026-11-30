@@ -17,7 +17,7 @@ from typing import Any, Literal, get_args, get_origin
 from pydantic import BaseModel
 from pydantic_core import PydanticUndefined
 
-from ..countries import DEFAULT_COUNTRY, get_country
+from ..countries import get_country
 from . import fragments
 from . import schema as s
 
@@ -35,8 +35,10 @@ in `my-models/`, which git ignores.
 
 **Conventions.** Every rate ends in `_pct` and is a percentage (4.5 = 4.5%); a value in (0, 1) on
 a field marked *typically > 1* warns "did you mean 4.5?". Every flow states its period
-(`_annual` or `_monthly`); balances and prices are dollars at the as-of date and never negative
-(debts are positive balances). `"economy"` in a growth field follows the simulation economy, so it
+(`_annual` or `_monthly`); balances and prices are amounts at the as-of date and never negative
+(debts are positive balances). A `money` unit is an amount in its holder's currency (the reporting
+currency unless the item names another); a field of a model a country owns (see Countries) shows that
+country's currency instead (`USD/year`). `"economy"` in a growth field follows the simulation economy, so it
 varies under stochastic and path economies. Unknown keys are errors.
 
 **Not yet supported.** Fields and kinds marked *not yet supported* are declared so statements can
@@ -138,36 +140,83 @@ def _models_in_order() -> list[type[BaseModel]]:
     return seen
 
 
-def _model_currencies() -> dict[type[BaseModel], str]:
-    """The currency of each model a non-default country's pack defines for its fragment (its residence entry, person
-    block, events and accounts, and the pack's models inside them): the docs show its money units in that country's
-    currency. The schema's own models (shared by every country) keep the default."""
-    found: dict[type[BaseModel], str] = {}
+def _direct_models(annotation: Any) -> list[type[BaseModel]]:
+    """The spec models ``annotation`` names (``list[Job]`` -> ``[Job]``), not their fields' models."""
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        return [annotation]
+    return [model for arg in get_args(annotation) for model in _direct_models(arg)]
 
-    def visit(annotation: Any, currency: str) -> None:
+
+def _reachable(roots: list[type[BaseModel]], stop: frozenset = frozenset()) -> set[type[BaseModel]]:
+    """The spec models reachable from ``roots`` through field annotations, not entering a model in ``stop``."""
+    found: set[type[BaseModel]] = set()
+
+    def visit(annotation: Any) -> None:
         if isinstance(annotation, type) and issubclass(annotation, BaseModel):
-            if annotation.__module__ != s.__name__ and annotation not in found:
-                found[annotation] = currency
+            if annotation not in found and annotation not in stop:
+                found.add(annotation)
                 for info in annotation.model_fields.values():
-                    visit(info.annotation, currency)
+                    visit(info.annotation)
             return
         for arg in get_args(annotation):
-            visit(arg, currency)
+            visit(arg)
 
-    for fragment in fragments.fragments():
-        if fragment.country == DEFAULT_COUNTRY:
-            continue
-        currency = get_country(fragment.country).currency.code
-        for model in (fragment.residence, fragment.person_block, *fragment.events, *fragment.accounts):
-            if model is not None:
-                visit(model, currency)
+    for root in roots:
+        visit(root)
     return found
 
 
-def _unit_label(unit: str, currency: str) -> str:
-    """A field's unit as the docs show it: a money unit in ``currency`` (``money/year`` -> ``USD/year``)."""
+def _legacy_field(path: str) -> tuple[type[BaseModel], str]:
+    """The model and field name a legacy-placement path names (``people[].jobs[].payroll`` -> ``(Job, "payroll")``)."""
+    *parents, name = path.replace("[]", "").split(".")
+    model: type[BaseModel] = s.HouseholdSpec
+    for parent in parents:
+        (model,) = _direct_models(model.model_fields[parent].annotation)
+    return model, name
+
+
+def _owned_currencies() -> tuple[dict[type[BaseModel], str], dict[tuple[type[BaseModel], str], str]]:
+    """The currency the docs show for the money units of what a country owns: ``({model: currency}, {(model, field
+    name): currency})``.
+
+    A country's fragment owns the models it registers (its residence entry, person and item blocks, events, accounts
+    and elections), the models under its legacy-placement fields, and every model only those reach. A model the
+    household spec reaches without passing through one of them is neutral, and so is a model two countries reach: its
+    money units stay ``money`` (the holder's currency). A legacy-placement field is shown in its country's currency on
+    the neutral model that holds it.
+    """
+    countries = [fragment for fragment in fragments.fragments() if fragment.country is not None]
+    registered: dict[type[BaseModel], str] = {}
+    for fragment in countries:
+        own = [fragment.residence, fragment.person_block, *fragment.item_blocks.values()]
+        own += [*fragment.events, *fragment.accounts, *fragment.elections]
+        registered.update((model, fragment.country) for model in own if model is not None)
+    roots: dict[str, list[type[BaseModel]]] = {}
+    fields: dict[tuple[type[BaseModel], str], str] = {}
+    for fragment in countries:
+        own = [model for model, country in registered.items() if country == fragment.country]
+        for path in fragment.legacy_fields:
+            model, name = _legacy_field(path)
+            fields[(model, name)] = fragment.country
+            # the field's own models, not another country's (people[].residency holds every residence entry)
+            own += [m for m in _direct_models(model.model_fields[name].annotation) if m not in registered]
+        roots[fragment.country] = own
+    every_root = frozenset(model for models in roots.values() for model in models)
+    neutral = _reachable([s.HouseholdSpec, s.RegisteredAccount], stop=every_root)
+    owners: dict[type[BaseModel], set[str]] = {}
+    for country, models in roots.items():
+        for model in _reachable(models, stop=every_root - set(models)):
+            owners.setdefault(model, set()).add(country)
+    currency = {country: get_country(country).currency.code for country in roots}
+    owned = {model: currency[min(by)] for model, by in owners.items() if model not in neutral and len(by) == 1}
+    return owned, {key: currency[country] for key, country in fields.items()}
+
+
+def _unit_label(unit: str, currency: str | None) -> str:
+    """A field's unit as the docs show it: a money unit in ``currency`` (``money/year`` -> ``USD/year``), or as
+    ``money`` when the field is neutral (``currency`` None)."""
     head, sep, period = unit.partition("/")
-    return f"{currency}{sep}{period}" if head == "money" else unit
+    return f"{currency}{sep}{period}" if head == "money" and currency is not None else unit
 
 
 def _cell(text: str) -> str:
@@ -277,15 +326,14 @@ _EXTRA_SECTIONS = {"Child": _child_bands_section}
 
 def render_markdown() -> str:
     """The full ``docs/household-spec.md`` text."""
-    default_currency = get_country(DEFAULT_COUNTRY).currency.code
-    currencies = _model_currencies()
+    currencies, field_currencies = _owned_currencies()
     lines = [_INTRO]
     lines.append("## Event actions\n")
     lines.append(", ".join(f"`{a}`" for a in s.EVENT_ACTIONS) + ".\n")
     lines += _countries_section()
     for model in _models_in_order():
         lines.append(f"## {model.__name__}\n")
-        currency = currencies.get(model, default_currency)
+        currency = currencies.get(model)
         doc = " ".join((model.__doc__ or "").split())
         if doc:
             lines.append(doc + "\n")
@@ -299,7 +347,7 @@ def render_markdown() -> str:
         lines.append("|---|---|---|---|---|---|")
         for name, info in model.model_fields.items():
             extra = info.json_schema_extra if isinstance(info.json_schema_extra, dict) else {}
-            unit = _unit_label(str(extra.get(s.UNIT_KEY, "")), currency)
+            unit = _unit_label(str(extra.get(s.UNIT_KEY, "")), field_currencies.get((model, name), currency))
             if extra.get(s.ABOVE_ONE_KEY):
                 unit = f"{unit} (typically > 1)"
             core_arg = str(extra.get(s.CORE_KEY, ""))

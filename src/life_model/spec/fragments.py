@@ -27,8 +27,9 @@ A pack describes its part of the spec as a :class:`SpecFragment`:
   ``LifeEvent`` objects that carry the event out (none when it applies the event at once), so the neutral builder
   never names a country's events;
 * ``elections``: its elections (models discriminated on ``election``);
-* ``legacy_fields``: the spec paths of its fields that live outside its block, at the top level
-  (documentation; the U.S. fields keep that placement, so every existing spec validates unchanged);
+* ``legacy_fields``: the spec paths of its fields that live outside its block, at the top level (the U.S.
+  fields keep that placement, so every existing spec validates unchanged). The docs list them in the country's
+  section and show the money units of the fields and of the models under them in the country's currency;
 * ``checks``: the country's own validator checks, each ``(spec, config) -> findings``, run by
   :func:`life_model.spec.validate.validate_spec` after the neutral checks.
 

@@ -37,7 +37,9 @@ LEGACY_FIELDS = (
     "people[].healthcare",
     "people[].self_employment",
     "people[].roth_conversion",
+    "people[].jobs[].payroll",
     "relationships.marriages[].filing_status",
+    "actuals",
 )
 
 

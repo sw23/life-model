@@ -217,7 +217,6 @@ def _sections(text: str) -> dict[str, str]:
 class TestGeneratedDocs(unittest.TestCase):
     """The generated references label neutral fields, constructors and columns without a country."""
 
-    @pytest.mark.xfail(strict=True, reason="waits for neutral spec fields labeled in the reporting currency")
     def test_the_spec_reference_shows_no_currency_on_a_neutral_field(self):
         from ..spec import fragments
         from ..spec.docs import render_markdown
