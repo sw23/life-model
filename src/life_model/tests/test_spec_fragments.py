@@ -122,7 +122,7 @@ class TestUSFragment(unittest.TestCase):
         us_actions = tuple(action for model in us.events for action in fr.discriminator_values(model, "action"))
         self.assertEqual(s.EVENT_ACTIONS[: len(us_actions)], us_actions)  # the U.S. events first, in schema order
         self.assertEqual(us_actions[0], "marry")
-        self.assertEqual(us_actions[-1], "disability")
+        self.assertEqual(us_actions[-2:], ("disability", "expatriate"))
         self.assertEqual(len(s.EVENT_ACTIONS), len(set(s.EVENT_ACTIONS)))
         self.assertEqual((us.block_field, us.person_block.__name__), ("us", "USPerson"))
         self.assertIs(us.residence, s.USResidence)  # the U.S. residence entry

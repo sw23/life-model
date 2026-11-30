@@ -84,6 +84,29 @@ the ZYD strengthened, the loss would not be deductible; a gain of $200 or less i
   never deducted them); for a ZY citizen living in the U.S. it is **$1,000** of income (IRC §72(w): the contributions
   were made from pay no country taxed).
 
+**A U.S. citizen dies abroad** (:class:`TestAUSCitizenDiesAbroad`). Dee, a U.S. citizen living in ZY, dies in June
+2026 holding a ZY bank account of 80,000,000 ZYD and a U.S. brokerage account of $8,000,000; her heir is not a
+spouse. The dollar buys 10 ZYD in June (8 otherwise), so the worldwide estate is 80,000,000 / 10 + 8,000,000 =
+**$16,000,000** (at 8 it would be $18,000,000). Above the $15,000,000 exemption: 40% x 1,000,000 = **$400,000**,
+paid in ZYD (4,000,000 ZYD). ZY's probate takes 1.5% of the ZY part, 1,200,000 ZYD; ZY levies no estate tax.
+
+**A non-resident alien's estate** (:class:`TestANonresidentAliensEstate`). Ann, a ZY citizen living in ZY, dies holding
+$500,000 in a U.S. brokerage account and 4,000,000 ZYD ($500,000) in ZY. The U.S. taxes the half situated in the
+U.S.: §2001(c) on $500,000 = 155,800, less the $13,000 credit: **$142,800**. Under a treaty with the prorated
+unified credit the credit is the larger of 13,000 and the tax on the $15,000,000 exclusion (345,800 + 40% x
+14,000,000 = 5,945,800) times the U.S. share, 2,972,900: **none**.
+
+**Medicare abroad** (:class:`TestMedicareAbroad`). Ann (U.S. citizen, born 1960-01, on Medicare) lives in ZY from July
+2026 to July 2028 and is back in Texas from August 2028: no Medicare premium while abroad, and 25 months abroad at
+65 or older are two full 12-month periods, so her Part B premium carries a **20%** penalty from then on. Bo's ACA
+marketplace policy ends when he leaves for ZY.
+
+**Social Security** (:class:`TestSocialSecurityAbroad`). Ty has 5 years (20 credits) of U.S. earnings and 30 years
+of ZZ coverage. Without a totalization agreement he is not insured (40 credits needed): no benefit. With one linking
+Social Security and the ZZ pension he is, and his PIA is the theoretical PIA on his U.S. record times 20 / 40. A ZZ
+pension does not reduce Social Security (no Windfall Elimination Provision: the Social Security Fairness Act
+repealed it for benefits payable for months after December 2023).
+
 **FICA on a foreign employer's wages** (:class:`TestFicaCoverage`). Alex, a U.S. citizen in Texas, works for a ZZ
 employer for 400,000 ZZD a year ($100,000): no FICA (it was $7,650 = 7.65% of $100,000 before; the job is a foreign
 employer's). A U.S. job paying $100,000 has FICA of $7,650; so does the ZZ job when the ZZ employer is a foreign
@@ -467,6 +490,182 @@ class TestTheValidator(unittest.TestCase):
         self.assertIn(("fbar_fatca_reporting", "people[0].accounts[1]"), codes)
         self.assertIn(("medicare_part_b_gap", "people[0]"), codes)
         self.assertNotIn(("fbar_fatca_reporting", "people[0].accounts[0]"), codes)
+
+
+class TestAUSCitizenDiesAbroad(unittest.TestCase):
+    def test_the_worldwide_estate_in_dollars_at_the_death_months_rate(self):
+        register_stub_countries(self)
+        fx = {"USD/ZZD": (4.0, {}), "USD/ZYD": (8.0, {"2026-06": 10.0}), "ZZD/ZYD": (2.0, {})}
+        model = LifeModel(start_year=2026, end_year=2026, seed=1, checks="strict", config=stub_fx_config(fx))
+        dee = _person(model, "Dee", 80, country="ZY", citizenships=["US"])
+        kit = Person(dee.family, "Kit", 50, 65, Spending(model, base_annual=0.0), country="ZY", citizenships=["ZY"])
+        BankAccount(dee, company="ZY Bank", balance=80_000_000, interest_pct=0.0)
+        BankAccount(kit, company="Kit Bank", balance=1_000_000, interest_pct=0.0)
+        BrokerageAccount(
+            dee, company="US Broker", lots=[Lot(8_000_000, 8_000_000, "2020-01")], growth_pct=0.0,
+            dividend_yield_pct=0.0, jurisdiction="US", currency="USD",
+        )  # fmt: skip
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            while (model.year, model.month) < (2026, 6):
+                model.step()
+            dee.die()
+        _run(self, model)
+        frame = model.ledger.to_frame()
+        estate_tax = frame[frame.sink == "IRS: estate tax"]
+        self.assertEqual(set(estate_tax.currency), {"ZYD"})
+        self.assertAlmostEqual(estate_tax.amount.sum(), 4_000_000.0, places=4)  # $400,000 at 10
+        self.assertAlmostEqual(frame[frame.sink == "ZY: probate court"].amount.sum(), 1_200_000.0, places=4)
+
+
+class TestANonresidentAliensEstate(unittest.TestCase):
+    def _estate_tax(self, treaty: bool) -> float:
+        register_stub_countries(self)
+        if treaty:
+            register_us_zy_treaty(self, estate={"prorated_unified_credit": True})
+        model = _model()
+        ann = _person(model, "Ann", 80, country="ZY", citizenships=["ZY"])
+        kit = Person(ann.family, "Kit", 50, 65, Spending(model, base_annual=0.0), country="ZY", citizenships=["ZY"])
+        BankAccount(ann, company="ZY Bank", balance=4_000_000, interest_pct=0.0)
+        BankAccount(kit, company="Kit Bank", balance=1_000_000, interest_pct=0.0)
+        BrokerageAccount(
+            ann, company="US Broker", lots=[Lot(500_000, 500_000, "2020-01")], growth_pct=0.0, dividend_yield_pct=0.0,
+            jurisdiction="US", currency="USD",
+        )  # fmt: skip
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            while (model.year, model.month) < (2026, 6):
+                model.step()
+            ann.die()
+        _run(self, model)
+        frame = model.ledger.to_frame()
+        paid = frame[frame.sink == "IRS: estate tax"]
+        return model.fx.convert(paid.amount.sum(), "ZYD", "USD") if len(paid) else 0.0
+
+    def test_the_us_situs_estate_with_the_60000_exemption(self):
+        from ..countries.us.estate import tentative_tax
+
+        self.assertEqual(tentative_tax(60_000), 13_000.0)
+        self.assertEqual(tentative_tax(15_000_000), 5_945_800.0)
+        self.assertAlmostEqual(self._estate_tax(treaty=False), 142_800.0, places=4)
+
+    def test_a_treatys_prorated_unified_credit(self):
+        self.assertEqual(self._estate_tax(treaty=True), 0.0)
+
+
+class TestMedicareAbroad(unittest.TestCase):
+    def test_the_part_b_penalty_on_return(self):
+        from ..countries.us.health import US_HEALTH_SYSTEM
+        from ..healthcare.inflation import medical_inflation_factor
+        from ..healthcare.medicare import Medicare, medicare_annual_premium
+
+        register_stub_countries(self)
+        model = _model(2026, 2028)
+        ann = _person(
+            model, "Ann", 66, birth="1960-01", state="TX",
+            residency=[("2026-07", Jurisdiction("ZY")), ("2028-08", Jurisdiction("US", "TX"))],
+        )  # fmt: skip
+        BankAccount(ann, company="US Bank", balance=200_000, interest_pct=0.0)
+        Medicare(ann)
+        _run(self, model)
+        self.assertEqual(ann.profile("US").health["part_b_penalty_pct"], 20.0)
+        base = model.config.healthcare.medicare.part_b_base_monthly_premium
+        self.assertAlmostEqual(
+            US_HEALTH_SYSTEM.annual_premium(ann, 2028) - medicare_annual_premium(ann, 2028),
+            base * 12 * 0.2 * medical_inflation_factor(model, 2028),
+            places=6,
+        )
+        frame = model.ledger.to_frame()
+        medicare = frame[frame.sink == "medicare premium"]
+        self.assertEqual(sorted(set(medicare.year)), [2026, 2028])
+        self.assertEqual(sorted(set(medicare[medicare.year == 2026].month)), list(range(1, 7)))
+
+    def test_aca_coverage_ends_on_leaving(self):
+        from ..insurance.general_insurance import Insurance, InsuranceType
+        from ..tax.ptc import MarketplaceCoverage
+
+        register_stub_countries(self)
+        model = _model()
+        bo = _person(model, "Bo", 50, state="TX", residency=[("2026-07", Jurisdiction("ZY"))])
+        BankAccount(bo, company="US Bank", balance=100_000, interest_pct=0.0)
+        policy = Insurance(
+            bo, InsuranceType.HEALTH, "Marketplace", premium_annual=12_000, coverage_amount=1e6,
+            marketplace=MarketplaceCoverage(slcsp_monthly=1_000),
+        )  # fmt: skip
+        _run(self, model)
+        self.assertFalse(policy.is_active)
+
+
+class TestSocialSecurityAbroad(unittest.TestCase):
+    def _ty(self, totalization: bool):
+        from ..countries.treaties import Treaty
+        from ..insurance.social_security import SocialSecurity
+        from .stub_countries.zz import ZZ_PENSION
+
+        register_stub_countries(self)
+        if totalization:
+            programs = frozenset({frozenset({"social_security", "zz_pension"})})
+            register_treaty(Treaty({"US", "ZZ"}, totalization=Totalization(programs)), test_only=True)
+            self.addCleanup(unregister_treaty, "US", "ZZ")
+        model = _model()
+        ty = _person(model, "Ty", 60, 67, state="TX", birth="1966-01")
+        BankAccount(ty, company="ZZ Bank", balance=1_000, interest_pct=0.0, jurisdiction="ZZ")
+        for year in range(1990, 2020):
+            ZZ_PENSION.record_for(ty).add(50_000.0, year)
+        ss = SocialSecurity(ty, claim_age=67, earnings_history=[(y, 60_000.0) for y in range(2015, 2020)])
+        return ss
+
+    def test_totalization_insures_a_short_record_and_prorates_its_benefit(self):
+        self.assertEqual(self._ty(totalization=False).primary_insurance_amount(), 0.0)
+        self.doCleanups()
+        ss = self._ty(totalization=True)
+        indexed = sorted(ss.get_indexed_income_history(), reverse=True)
+        aime = round(sum(indexed[:35]) / (35 * 12))
+        theoretical = ss._formula_pia(aime, ss.person.get_year_at_age(62))
+        self.assertGreater(theoretical, 0)
+        self.assertAlmostEqual(ss.primary_insurance_amount(2026), int(theoretical * 20 / 40 * 10) / 10.0, places=6)
+
+    def test_a_foreign_pension_does_not_reduce_social_security(self):
+        from ..insurance.social_security import SocialSecurity
+
+        paid = []
+        for foreign in (False, True):
+            register_stub_countries(self)
+            model = _model()
+            sam = _person(model, "Sam", 67, 67, state="TX", birth="1959-01")
+            BankAccount(sam, company="US Bank", balance=10_000, interest_pct=0.0)
+            BankAccount(sam, company="ZZ Bank", balance=1_000, interest_pct=0.0, jurisdiction="ZZ")
+            SocialSecurity(sam, claim_age=67, pia_override_monthly=2_000.0)
+            if foreign:
+                Pension(sam, company="ZZ Fund", vesting_years=0, benefit_annual=24_000, jurisdiction="ZZ")
+            _run(self, model)
+            frame = model.ledger.to_frame()
+            paid.append(frame[frame.source == "Social Security"].amount.sum())
+            self.doCleanups()
+        self.assertGreater(paid[0], 0)
+        self.assertEqual(paid[0], paid[1])
+
+
+class TestExpatriation(unittest.TestCase):
+    def test_an_expatriation_is_refused(self):
+        from ..api import build
+        from ..countries.us.spec import expatriate
+        from ..spec import loads
+
+        with self.assertRaisesRegex(NotImplementedError, "§877A"):
+            expatriate()
+        spec = loads(
+            """
+meta: {name: Leaving, start_year: 2030, end_year: 2031}
+people:
+  - {id: al, name: Al, age: 50, retirement_age: 65, spending: {amount_annual: 0, growth_pct: 0},
+     accounts: [{kind: bank, id: b, company: Bank, balance: 1000, interest_pct: 0}]}
+events:
+  - {action: expatriate, person: al, at: {year: 2030}}
+"""
+        )
+        with self.assertRaisesRegex(NotImplementedError, "§877A"):
+            build(spec)
 
 
 class TestFicaCoverage(unittest.TestCase):

@@ -95,6 +95,8 @@ class USTaxSystem(TaxSystemDefaults):
     credits_foreign_tax = True
     #: A U.S. citizen or permanent resident is taxed on worldwide income wherever they live (``connections``).
     taxes_citizens_abroad = True
+    #: The U.S. taxes a non-resident alien's estate situated in the U.S. (``estate_tax``).
+    taxes_nonresident_estates = True
 
     # ----------------------------------------------------------------------------------------------
     # Who the U.S. taxes, and their returns

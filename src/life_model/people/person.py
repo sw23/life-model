@@ -2982,7 +2982,10 @@ class Person(LifeModelAgent):
         if estate is None:
             gross = self._gross_estate_value()
             estate = self._estate(inheritor, inheritor is self.spouse, gross, taxable_base)
-        for system in self._death_tax_systems():
+        from ..death import situs_estate_systems
+
+        systems = self._death_tax_systems()
+        for system in systems + situs_estate_systems(estate, systems):
             charge = system.estate_tax(estate)
             if charge is not None and charge.amount > 0:
                 pay_charge(self, inheritor, charge)

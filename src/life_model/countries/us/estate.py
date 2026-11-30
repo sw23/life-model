@@ -8,16 +8,82 @@
 The U.S. tax system reaches them through ``basis_at_death`` and ``estate_tax``, in the order
 :mod:`life_model.death` fixes. The U.S. has no death rule of its own besides the step-up (there is no deemed
 disposition, and the decedent's income for the year stays on the survivor's joint return or passes to the heir).
+
+**Whose estate.** A U.S. person (a citizen or green-card holder) or a U.S. resident at death is taxed on the worldwide
+estate, valued in dollars at the death month's rate. A non-resident alien is taxed only on the estate situated in the
+U.S. (:func:`nonresident_estate_tax`): the tax of IRC §2001(c) less a credit of $13,000 (§2102(b)(1), which shelters
+$60,000), or under a treaty with a prorated credit (``Treaty.estate``, :func:`prorated_unified_credit`) the citizen's
+credit times the U.S. share of the gross estate (§2102(b)(3)) when that is larger. The U.S. taxes a non-resident's
+estate as the country of the property (``taxes_nonresident_estates``).
 """
 
+from collections.abc import Mapping
 from typing import Any
 
 from ...death import Charge, Estate
 
-__all__ = ["ESTATE_TAX_SINK", "us_basis_at_death", "us_estate_tax"]
+__all__ = [
+    "ESTATE_TAX_SCHEDULE",
+    "ESTATE_TAX_SINK",
+    "NONRESIDENT_ESTATE_CREDIT",
+    "nonresident_estate_tax",
+    "prorated_unified_credit",
+    "tentative_tax",
+    "us_basis_at_death",
+    "us_estate_tax",
+]
 
 #: Where the federal estate tax is paid.
 ESTATE_TAX_SINK = "IRS: estate tax"
+
+#: The estate tax rate schedule, ``(over, tax on that amount, percent on the excess)``.
+# vintage: statutory (2013 on), source: IRC §2001(c)
+ESTATE_TAX_SCHEDULE = (
+    (0.0, 0.0, 18.0),
+    (10_000.0, 1_800.0, 20.0),
+    (20_000.0, 3_800.0, 22.0),
+    (40_000.0, 8_200.0, 24.0),
+    (60_000.0, 13_000.0, 26.0),
+    (80_000.0, 18_200.0, 28.0),
+    (100_000.0, 23_800.0, 30.0),
+    (150_000.0, 38_800.0, 32.0),
+    (250_000.0, 70_800.0, 34.0),
+    (500_000.0, 155_800.0, 37.0),
+    (750_000.0, 248_300.0, 39.0),
+    (1_000_000.0, 345_800.0, 40.0),
+)
+#: The unified credit of a non-resident alien's estate (the tax on $60,000).
+# vintage: statutory, source: IRC §2102(b)(1)
+NONRESIDENT_ESTATE_CREDIT = 13_000.0
+
+
+def tentative_tax(amount: float) -> float:
+    """The §2001(c) tax on ``amount`` dollars."""
+    if amount <= 0:
+        return 0.0
+    over, base, rate = next(row for row in reversed(ESTATE_TAX_SCHEDULE) if amount > row[0])
+    return base + (amount - over) * rate / 100
+
+
+def prorated_unified_credit(treaty: Any) -> bool:
+    """Whether ``treaty``'s estate article (``Treaty.estate``: a mapping or a record with the field) gives a
+    resident of the other country the prorated unified credit (``prorated_unified_credit``)."""
+    article = getattr(treaty, "estate", None)
+    if article is None:
+        return False
+    if isinstance(article, Mapping):
+        return bool(article.get("prorated_unified_credit", False))
+    return bool(getattr(article, "prorated_unified_credit", False))
+
+
+def _us_estate(estate: Estate) -> bool:
+    """Whether the U.S. taxes ``estate``'s worldwide value: the decedent is a U.S. person or lives in the U.S. in the
+    death month."""
+    from .cross_border import is_us_person
+
+    decedent = estate.decedent
+    year, month = estate.month
+    return is_us_person(decedent, year, month) or decedent.residence_at(year, month).country == "US"
 
 
 def us_basis_at_death(asset: Any, *, share: float = 1.0) -> float | None:
@@ -35,6 +101,8 @@ def us_estate_tax(estate: Estate) -> Charge | None:
     nothing is due. Documented simplifications: no state estate taxes, and the tax is charged to the residual
     inheritor (no per-beneficiary apportionment of who pays)."""
     decedent = estate.decedent
+    if decedent.model.multi_country and not _us_estate(estate):
+        return nonresident_estate_tax(estate)
     federal = decedent.model.config.tax.federal
     exemption = getattr(federal, "estate_tax_exemption", 15000000)
     # Lifetime taxable gifts (e.g. irrevocable trust funding above the annual exclusion) consume the unified
@@ -43,6 +111,34 @@ def us_estate_tax(estate: Estate) -> Charge | None:
     rate = getattr(federal, "estate_tax_rate", 40.0)
     taxable = max(0.0, estate.taxable_base_in("USD") - exemption)
     tax = taxable * (rate / 100)
+    if tax > 0:
+        return Charge(tax, "USD", ESTATE_TAX_SINK, "estate tax")
+    return None
+
+
+def nonresident_estate_tax(estate: Estate) -> Charge | None:
+    """The U.S. estate tax of a non-resident alien (see the module docstring): on the estate situated in the U.S. (in
+    dollars), less its share of the marital share, final expenses and debts (prorated by the U.S. share of the gross
+    estate), the §2001(c) tax less the §2102(b) credit; None when nothing is due."""
+    decedent = estate.decedent
+    model = decedent.model
+    situs = estate.by_country.get("US", 0.0)
+    if situs <= 0:
+        return None
+    gross = estate.gross_value
+    if estate.currency not in (None, "USD"):
+        gross = model.fx.convert(gross, estate.currency, "USD", when=estate.month)
+    share = min(1.0, situs / gross) if gross > 0 else 1.0
+    taxable = estate.taxable_base_in("USD") * share
+    credit = NONRESIDENT_ESTATE_CREDIT
+    from ..treaties import treaty_for
+
+    year, month = estate.month
+    treaty = treaty_for("US", decedent.residence_at(year, month).country)
+    if treaty is not None and prorated_unified_credit(treaty):
+        exemption = getattr(model.config.tax.federal, "estate_tax_exemption", 15000000)
+        credit = max(credit, tentative_tax(exemption) * share)
+    tax = max(0.0, tentative_tax(taxable) - credit)
     if tax > 0:
         return Charge(tax, "USD", ESTATE_TAX_SINK, "estate tax")
     return None

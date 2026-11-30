@@ -14,7 +14,8 @@ country of each asset's situs) and runs, in this order:
    basis is set by :meth:`~life_model.tax_system.TaxSystem.basis_at_death` (the U.S. §1014 step-up);
 2. the transfers (designated accounts, inherited pre-tax accounts, the residual estate);
 3. **estate taxes** (``Person._apply_estate_tax``): each system's
-   :meth:`~life_model.tax_system.TaxSystem.estate_tax`, in the same order;
+   :meth:`~life_model.tax_system.TaxSystem.estate_tax`, in the same order, then each system that taxes a
+   non-resident's estate situated in its country (:func:`situs_estate_systems`);
 4. **probate per property country**: each country the estate holds assets in, in the order first found, charges
    :meth:`~life_model.property_rules.PropertyRules.probate` on its :class:`EstateInCountry`.
 
@@ -27,7 +28,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any
 
-__all__ = ["Charge", "Estate", "EstateInCountry", "death_tax_systems", "pay_charge"]
+__all__ = ["Charge", "Estate", "EstateInCountry", "death_tax_systems", "pay_charge", "situs_estate_systems"]
 
 #: ``(year, month)``.
 YearMonth = tuple[int, int]
@@ -108,6 +109,22 @@ def death_tax_systems(person: Any, year: int, month: int) -> list:
             ranked.append((1, index, system))
     ranked.sort(key=lambda item: item[:2])
     return [item[2] for item in ranked]
+
+
+def situs_estate_systems(estate: Estate, systems: list) -> list:
+    """The tax systems that tax ``estate`` as the country its property is in, after ``systems`` (the decedent's
+    residence and citizenship systems): each registered system that declares ``taxes_nonresident_estates``, not among
+    ``systems``, whose country holds part of the estate (``Estate.by_country``), in registry order. Its
+    :meth:`~life_model.tax_system.TaxSystem.estate_tax` taxes that part."""
+    from .tax_coordinator import registered_tax_systems
+
+    return [
+        system
+        for system in registered_tax_systems()
+        if getattr(system, "taxes_nonresident_estates", False)
+        and system not in systems
+        and estate.by_country.get(system.country, 0.0) > 0
+    ]
 
 
 def pay_charge(decedent: Any, payer: Any, charge: Charge) -> None:

@@ -17,7 +17,14 @@ The schema imports this lazily (``Country.spec_fragment``), after its models are
 """
 
 from functools import cache
-from typing import Any
+from typing import Any, Literal
+
+#: Why an expatriation is refused.
+EXPATRIATION_NOT_MODELED = (
+    "giving up U.S. citizenship or long-term residence (expatriation) is not modeled: the IRC §877A exit tax on a "
+    "covered expatriate (a deemed sale of everything at market value, the deferred-compensation and trust rules) and "
+    "the §2801 tax on gifts and bequests from one are out of scope"
+)
 
 #: The U.S. fields placed outside a country block, by spec path (documentation and the docs section).
 LEGACY_FIELDS = (
@@ -64,6 +71,29 @@ def person_block() -> Any:
         )
 
     return USPerson
+
+
+@cache
+def expatriate_event() -> Any:
+    """The ``expatriate`` event model (built once, after the schema's models)."""
+    from ...spec import schema as s
+
+    class ExpatriateEvent(s.EventBase):
+        """Give up U.S. citizenship or a green card. Not modeled (IRC §877A): a spec with this event is refused when
+        the household is built."""
+
+        action: Literal["expatriate"]
+
+    return ExpatriateEvent
+
+
+def expatriate(person: Any = None) -> None:
+    """Give up U.S. citizenship or long-term residence: refused (:data:`EXPATRIATION_NOT_MODELED`)."""
+    raise NotImplementedError(EXPATRIATION_NOT_MODELED)
+
+
+def _build_expatriate(context: Any) -> Any:
+    raise NotImplementedError(EXPATRIATION_NOT_MODELED)
 
 
 def fragment() -> Any:
@@ -120,7 +150,9 @@ def fragment() -> Any:
             s.DrawBridgeEvent,
             s.RepayBridgeEvent,
             s.DisabilityEvent,
+            expatriate_event(),
         ),
+        event_builders={"expatriate": _build_expatriate},
         legacy_fields=LEGACY_FIELDS,
         checks=(_check_spec,),
     )

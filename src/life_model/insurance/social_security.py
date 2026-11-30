@@ -659,6 +659,26 @@ class SocialSecurity(LifeModelAgent):
             return 1 + increase_pct
         return 1.0
 
+    def _totalized_pia(self, year_of_age_62: int) -> float:
+        """The PIA of a person short of the minimum credits who is insured through a totalization agreement
+        (``USSocialSecurity.eligible``): the theoretical PIA on the U.S. earnings record (as if fully insured) times
+        the U.S. credits over the minimum, truncated to the dime (the SSA's pro-rata totalization benefit). 0 when not
+        insured that way."""
+        from ..countries.us.social_security import US_SOCIAL_SECURITY
+
+        config, economy = self.model.config, self.model.economy
+        history = self.income_history
+        credits = sum(x.get_credits(config, economy) for x in history)
+        needed = get_min_eligible_credits(config)
+        if credits <= 0 or not US_SOCIAL_SECURITY.eligible(self.person, self.model.year):
+            return 0.0
+        age_60_year = self.person.get_year_at_age(60)
+        indexed = sorted((x.get_indexed_amount(age_60_year, config, economy) for x in history), reverse=True)
+        max_years = get_max_years_of_income(config)
+        aime = round(sum(indexed[:max_years]) / (max_years * 12))
+        theoretical = self._formula_pia(aime, year_of_age_62)
+        return int(theoretical * min(credits, needed) / needed * 10) / 10.0
+
     def primary_insurance_amount(self, current_year: int | None = None) -> float:
         """The unreduced PIA (the benefit at full retirement age) in ``current_year``, with COLAs: from
         the earnings record's AIME and the bend points of the year the person turns 62, or the
@@ -682,7 +702,10 @@ class SocialSecurity(LifeModelAgent):
                 pia = int(pia * self.override_scale() * 10) / 10.0
         else:
             # Round to the nearest lowest dime
-            pia = self._formula_pia(self.get_aime(), year_of_age_62)
+            aime = self.get_aime()
+            pia = self._formula_pia(aime, year_of_age_62)
+            if aime == 0 and self.model.multi_country:
+                pia = self._totalized_pia(year_of_age_62)
             first_cola_year = year_of_age_62
         for cola_year in range(first_cola_year, current_year):
             # This rounding seems to match the SSA's rounding (truncating to nearest lower dime)

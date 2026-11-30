@@ -19,7 +19,14 @@
   :class:`~life_model.healthcare.long_term_care.LongTermCare`.
 
 The Medicare enrolment month is kept in the U.S. profile (``profile("US").health["medicare_enrolled"]``), so a move
-abroad and back finds it again. Not modeled: the Part B late-enrolment penalty.
+abroad and back finds it again.
+
+**Moving abroad.** Medicare does not cover care abroad (``covers_abroad`` is False), and a person on Medicare who
+moves abroad is taken to drop Part B: no premium is charged there. A person who returns at 65 or later after a full
+12 months or more abroad pays the Part B late-enrolment penalty for life: 10% of the standard Part B premium for each
+full 12 months they were 65 or older and abroad (42 CFR 408.22). Medicare has no waiting period on a return
+(``waiting_period_months`` is 0; the general enrolment period's wait is not modeled). ACA marketplace coverage needs
+U.S. residence, so a marketplace policy ends when the person leaves the U.S.
 """
 
 from typing import Any
@@ -57,6 +64,38 @@ class USHealthSystem(HealthSystemDefaults):
 
     country = "US"
     currency = "USD"
+    #: Medicare does not pay for care abroad.
+    covers_abroad = False
+    #: A resident is covered from the month they arrive (the general enrolment period's wait is not modeled).
+    waiting_period_months = 0
+    #: The Part B late-enrolment penalty, percent of the standard premium per full 12 months without Part B.
+    # vintage: statutory, source: 42 CFR 408.22 (Social Security Act §1839(b))
+    part_b_penalty_pct = 10.0
+
+    def on_leave(self, person: Any, month: tuple[int, int]) -> None:
+        """Note the month a person leaves the U.S. (the Part B penalty counts from it, or from 65), and end their ACA
+        marketplace coverage (it needs U.S. residence)."""
+        from .profile import us_profile
+
+        us_profile(person).health["left"] = tuple(month)
+        for policy in person.model.registries.general_insurance_policies.get_items(person):
+            if getattr(policy, "marketplace", None) is not None and policy.is_active:
+                policy.cancel_policy()
+
+    def on_enter(self, person: Any, month: tuple[int, int]) -> None:
+        """On a return, add the Part B penalty for the full 12 months spent abroad at 65 or older."""
+        from .profile import us_profile
+
+        health = us_profile(person).health
+        left = health.pop("left", None)
+        if left is None:
+            return
+        eligible = person.get_period_at_age(person.model.config.healthcare.medicare.eligibility_age)
+        start = max(tuple(left), tuple(eligible))
+        months = (month[0] * 12 + month[1]) - (start[0] * 12 + start[1])
+        periods = months // 12 if months > 0 else 0
+        if periods:
+            health["part_b_penalty_pct"] = health.get("part_b_penalty_pct", 0.0) + self.part_b_penalty_pct * periods
 
     def coverage(self, person: Any, year: int, month: int) -> Coverage | None:
         """Medicare from the eligibility age (exact age), while living in the U.S."""
@@ -67,10 +106,20 @@ class USHealthSystem(HealthSystemDefaults):
         return MEDICARE
 
     def annual_premium(self, person: Any, year: int) -> float:
-        """The year's Medicare premium (Part B + Part D + IRMAA)."""
+        """The year's Medicare premium (Part B + Part D + IRMAA), with the Part B late-enrolment penalty of a person
+        who returned from abroad."""
         from ...healthcare.medicare import medicare_annual_premium
 
-        return medicare_annual_premium(person, year)
+        premium = medicare_annual_premium(person, year)
+        penalty = _part_b_penalty_pct(person)
+        if penalty:
+            from ...healthcare.inflation import medical_inflation_factor
+
+            config = person.model.config.healthcare.medicare
+            premium += (
+                config.part_b_base_monthly_premium * 12 * penalty / 100 * medical_inflation_factor(person.model, year)
+            )
+        return premium
 
     def on_covered(self, person: Any, coverage: Coverage, month: tuple[int, int]) -> None:
         """Log the Medicare enrolment the first month it is charged, and record it in the U.S. profile."""
@@ -104,6 +153,11 @@ class USHealthSystem(HealthSystemDefaults):
         from ...tax.ptc import premium_tax_credit
 
         return premium_tax_credit(*args, **kwargs)
+
+
+def _part_b_penalty_pct(person: Any) -> float:
+    profile = person.profiles.get("US")
+    return profile.health.get("part_b_penalty_pct", 0.0) if profile is not None else 0.0
 
 
 #: The U.S. pack's health system.
