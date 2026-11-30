@@ -966,6 +966,17 @@ class Mortgage(Loan):
         return acquisition, min(acquisition, self.grandfathered_cap)
 
     @property
+    def borrowed(self) -> "tuple[int, int] | None":
+        """``(year, month)`` the outstanding debt was borrowed: a renewed mortgage's is the origination of the
+        schedule it renewed (its renewal state's), since a renewal borrows nothing; otherwise the origination."""
+        baseline = self._renewal_baseline
+        if baseline is None:
+            return self.origination
+        from ..debt.terms import parse_origination
+
+        return parse_origination(baseline.origination)
+
+    @property
     def renewal_state(self) -> MortgageRenewalState | None:
         """PMI schedule progress and acquisition limits to save alongside the servicing schedule."""
         baseline = self._renewal_baseline

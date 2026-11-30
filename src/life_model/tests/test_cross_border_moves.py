@@ -477,6 +477,33 @@ class TestAnExchangeGainOnALoan(unittest.TestCase):
         self.assertAlmostEqual(gain, 2_400.0, places=6)
         self.assertAlmostEqual(zy.settled[(2031, lou.unique_id)][0].total, 220.0, places=6)
 
+    def test_a_renewal_keeps_the_month_borrowed(self):
+        """Lou's ZZD mortgage of 24,000 (0%, two years, 1,000 a month from 2030) has 12,000 left in January 2031 (3
+        ZYD per ZZD), when he refinances it over two years (500 a month). In January 2032 (1.6 ZYD per ZZD) he renews
+        it, which reprices the loan but borrows nothing: 2032's 6,000 of principal was borrowed in January 2031, so
+        the gain is 6,000 x (3 - 1.6) = **8,400 ZYD** (with no de-minimis), tax 10% x 8,400 = **840 ZYD**."""
+        from ..housing.home import Home, HomeExpenses, Mortgage
+
+        fx = {"USD/ZZD": (4.0, {}), "USD/ZYD": (8.0, {}), "ZZD/ZYD": (2.0, {2031: 3.0, 2032: 1.6})}
+        _zz, zy = register_stub_countries(self, zy=ZYTaxSystem(fx_gain_rule=FxGainRule(de_minimis=0.0)))
+        model = _model(2032, fx)
+        lou = _person(model, "Lou", 50, "ZY")
+        BankAccount(lou, company="ZY Bank", balance=80_000, interest_pct=0.0)
+        mortgage = Mortgage(original_amount=24_000, start_year=2030, term_years=2, rate_pct=0.0)
+        Home(lou, "ZZ Flat", 100_000, 0.0, 76_000, mortgage, HomeExpenses(model), jurisdiction="ZZ")
+        _step_to(model, 2031, 1)
+        mortgage.refinance(0.0, term_months=24)
+        _step_to(model, 2032, 1)
+        mortgage.renew(rate_pct=0.0)
+        self.assertIsNone(mortgage.origination)  # the renewal's schedule; the extractor reads it
+        self.assertEqual(mortgage.borrowed, (2031, 1))
+        _quiet(model.run)
+        _checked(self, model)
+        self.assertEqual(mortgage.principal_repaid_by_origination, {(2031, 1): 6_000.0})
+        (gain,) = zy.fx_gains(lou, 2032)
+        self.assertAlmostEqual(gain, 8_400.0, places=6)
+        self.assertAlmostEqual(zy.settled[(2032, lou.unique_id)][0].total, 840.0, places=6)
+
 
 class TestGainsBySource(unittest.TestCase):
     def test_a_deemed_gain_bears_its_own_share_of_the_tax(self):

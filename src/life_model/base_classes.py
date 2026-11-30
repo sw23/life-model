@@ -516,9 +516,15 @@ class Loan(LifeModelAgent, ABC):
         self._paid_off_this_year = getattr(self, "_paid_off_this_year", 0.0) + principal
         self._book_repayment(principal)
 
+    @property
+    def borrowed(self) -> "tuple[int, int] | None":
+        """``(year, month)`` the outstanding debt was borrowed (None: unknown): the origination, or the month of the
+        refinance that replaced the original loan. A renewal reprices the loan without borrowing, so it keeps it."""
+        return getattr(self, "origination", None)
+
     def _book_repayment(self, principal: float) -> None:
         repaid = self.__dict__.setdefault("_repaid_this_year", {})
-        borrowed = getattr(self, "origination", None)
+        borrowed = self.borrowed
         repaid[borrowed] = repaid.get(borrowed, 0.0) + principal
 
     @property
@@ -529,7 +535,7 @@ class Loan(LifeModelAgent, ABC):
 
     @property
     def principal_repaid_by_origination(self) -> "dict[tuple[int, int] | None, float]":
-        """The principal repaid so far this year by the month the debt was borrowed (its ``origination``, None when
+        """The principal repaid so far this year by the month the debt was borrowed (:attr:`borrowed`, None when
         unknown): a refinance's repayment of the old loan, and the old loan's payments before it, under the old
         loan's month."""
         return dict(getattr(self, "_repaid_this_year", {}))
