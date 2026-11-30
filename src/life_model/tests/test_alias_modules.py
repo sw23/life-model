@@ -31,6 +31,19 @@ PACKAGE = Path(__file__).resolve().parents[1]
 MOVED = {
     "life_model.limits": "life_model.countries.us.accounts",
     "life_model.people.mortality": "life_model.countries.us.mortality",
+    "life_model.tax.amt": "life_model.countries.us.tax.amt",
+    "life_model.tax.credits": "life_model.countries.us.tax.credits",
+    "life_model.tax.deductions": "life_model.countries.us.tax.deductions",
+    "life_model.tax.federal": "life_model.countries.us.tax.federal",
+    "life_model.tax.fica": "life_model.countries.us.tax.fica",
+    "life_model.tax.household": "life_model.countries.us.tax.household",
+    "life_model.tax.payments": "life_model.countries.us.tax.payments",
+    "life_model.tax.ptc": "life_model.countries.us.tax.ptc",
+    "life_model.tax.qbi": "life_model.countries.us.tax.qbi",
+    "life_model.tax.return_record": "life_model.countries.us.tax.return_record",
+    "life_model.tax.self_employment": "life_model.countries.us.tax.self_employment",
+    "life_model.tax.state": "life_model.countries.us.tax.state",
+    "life_model.tax.tax": "life_model.countries.us.tax.tax",
 }
 
 
