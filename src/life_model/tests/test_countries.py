@@ -8,7 +8,9 @@
 import re
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from .. import countries
 from ..config.models import DEFAULT_STATE_KEY, US_STATE_CODES
 from ..countries import (
     DEFAULT_COUNTRY,
@@ -16,16 +18,21 @@ from ..countries import (
     RegionFieldError,
     UnknownCountryError,
     UnknownRegionError,
+    UnsupportedCountryError,
+    default_country,
+    default_country_as,
     get_country,
     is_test_only,
     known_countries,
     parse_jurisdiction,
     register_country,
+    set_default_country,
     unregister_country,
 )
 from ..currency import (
     Currency,
     UnknownCurrencyError,
+    format_money,
     get_currency,
     known_currencies,
     register_currency,
@@ -310,8 +317,84 @@ class TestReportingCurrency(StubCountryCase):
         self.assertEqual(to_data(spec_of(data))["meta"]["default_country"], "US")
 
 
+class TestDefaultCountry(StubCountryCase):
+    """The default country is registry state, and a model fixes its own at construction."""
+
+    def test_the_simulated_pack_with_the_lowest_order_is_the_default(self):
+        self.assertEqual(default_country(), "US")
+        self.assertEqual(DEFAULT_COUNTRY, "US")
+        self.assertEqual(min((c for c in known_countries() if c.simulated), key=lambda c: c.order).code, "US")
+
+    def test_default_country_as_sets_and_restores_it(self):
+        with default_country_as("ZZ") as code:
+            self.assertEqual((code, default_country(), countries.DEFAULT_COUNTRY), ("ZZ", "ZZ", "ZZ"))
+            with default_country_as("CA"):
+                self.assertEqual(default_country(), "CA")
+            self.assertEqual(default_country(), "ZZ")
+        self.assertEqual(default_country(), "US")
+        set_default_country("CA")
+        self.addCleanup(set_default_country, None)
+        self.assertEqual(default_country(), "CA")
+        set_default_country(None)
+        self.assertEqual(default_country(), "US")
+
+    def test_the_default_must_be_a_registered_country_a_person_can_live_in(self):
+        with self.assertRaises(UnknownCountryError):
+            set_default_country("QQ")
+        with (
+            mock.patch.object(countries, "is_test_only", return_value=False),
+            self.assertRaises(UnsupportedCountryError),
+        ):
+            set_default_country("ZZ")
+        self.assertEqual(default_country(), "US")
+
+    def test_unregistering_the_default_restores_the_registry_default(self):
+        other = Country(code="ZW", name="Westland", currency=Currency("ZZW", "W$", 2))
+        register_country(other, test_only=True)
+        set_default_country("ZW")
+        unregister_country("ZW")
+        self.assertEqual(default_country(), "US")
+
+    def test_a_model_fixes_its_default_country_and_reporting_currency(self):
+        model = LifeModel(start_year=2026, end_year=2026)
+        self.assertEqual((model.default_country, model.reporting_currency), ("US", "USD"))
+        model = LifeModel(start_year=2026, end_year=2026, default_country="ZZ")
+        self.assertEqual((model.default_country, model.reporting_currency), ("ZZ", "ZZD"))
+        with default_country_as("ZZ"):
+            model = LifeModel(start_year=2026, end_year=2026)
+        self.assertEqual((model.default_country, model.reporting_currency), ("ZZ", "ZZD"))
+        with self.assertRaises(UnknownCountryError):
+            LifeModel(start_year=2026, end_year=2026, default_country="QQ")
+
+    def test_the_spec_meta_gives_the_model_its_default_country(self):
+        data = minimal(country="US")
+        data["meta"]["default_country"] = "ZZ"
+        data["economy"] = {"currencies": {"USD": {}}, "fx": {"pairs": {"USD/ZZD": {"rate": 4}}}}
+        self.assertEqual(build_model(spec_of(data)).default_country, "ZZ")
+        self.assertEqual(build_model(spec_of(minimal())).default_country, "US")
+
+    def test_amounts_and_records_without_a_currency_are_in_the_default_countrys(self):
+        from ..ledger import BalanceSheet, LedgerEntry
+
+        entry = LedgerEntry(0, 2026, None, "step", "wage", 10.0, None, "Bank:1", "Acme", None, None, 1)
+        self.assertEqual((entry.currency, BalanceSheet({}, {}).currency, format_money(5)), ("USD", "USD", "$5"))
+        with default_country_as("ZZ"):
+            entry = LedgerEntry(0, 2026, None, "step", "wage", 10.0, None, "Bank:1", "Acme", None, None, 1)
+            self.assertEqual((entry.currency, BalanceSheet({}, {}).currency, format_money(5)), ("ZZD", "ZZD", "Z$5"))
+
+    def test_an_owner_without_a_residence_is_in_its_models_default_country(self):
+        from types import SimpleNamespace
+
+        from ..situs import resolve_situs
+
+        owner = SimpleNamespace(model=LifeModel(start_year=2026, end_year=2026, default_country="ZZ"))
+        self.assertEqual(resolve_situs(owner), (Jurisdiction("ZZ"), "ZZD"))
+        self.assertEqual(resolve_situs(SimpleNamespace()), (Jurisdiction("US"), "USD"))
+
+
 class TestDefaultCountryAudit(unittest.TestCase):
-    """``meta.default_country`` only supplies defaults: nothing outside the spec layer reads it."""
+    """``meta.default_country`` only supplies defaults: nothing outside the spec layer reads it (the model carries its
+    own ``LifeModel.default_country``)."""
 
     ALLOWED_DIRS = ("countries", "spec", "tests")
     ALLOWED_FILES = ("api.py", "cli.py")
@@ -322,13 +405,13 @@ class TestDefaultCountryAudit(unittest.TestCase):
             rel = path.relative_to(PACKAGE)
             if rel.parts[0] in self.ALLOWED_DIRS or str(rel) in self.ALLOWED_FILES:
                 continue
-            if re.search(r"\bdefault_country\b", path.read_text(encoding="utf-8")):
+            if re.search(r"\bmeta\.default_country\b", path.read_text(encoding="utf-8")):
                 readers.append(str(rel))
         self.assertEqual(readers, [])
 
     def test_audit_is_not_vacuous(self):
         builder = (PACKAGE / "spec" / "builder.py").read_text(encoding="utf-8")
-        self.assertRegex(builder, r"\bdefault_country\b")
+        self.assertRegex(builder, r"\bmeta\.default_country\b")
 
 
 if __name__ == "__main__":

@@ -17,7 +17,8 @@ import pandas as pd
 from pandas.io.formats.style import Styler
 
 from .config.financial_config import FinancialConfig
-from .countries import DEFAULT_COUNTRY, get_country
+from .countries import default_country as registry_default_country
+from .countries import get_country
 from .currency import format_money, get_currency
 from .ledger import LEDGER_COLUMNS, CashFlowLedger
 from .registry import ModelRegistries
@@ -699,6 +700,7 @@ class LifeModel(mesa.Model):
         checks: str = "off",
         collect_positions: bool = False,
         reporting_currency: str | None = None,
+        default_country: str | None = None,
     ):
         """LifeModel Helper Class
 
@@ -738,6 +740,10 @@ class LifeModel(mesa.Model):
             reporting_currency (str, optional): ISO 4217 code of the currency the model reports in
                 (``"USD"``). Defaults to the default country's currency. An unknown code raises
                 :class:`~life_model.currency.UnknownCurrencyError`. Keyword-only.
+            default_country (str, optional): ISO 3166-1 alpha-2 code of the model's default country: the country of
+                a residence given without one, and of the reporting currency when none is given. Defaults to the
+                registry's (:func:`~life_model.countries.default_country`). An unknown code raises
+                :class:`~life_model.countries.UnknownCountryError`. Keyword-only.
         """
         # Mesa 3.5 deprecates ``seed=`` in favor of ``rng=``; both seed ``self.random`` identically.
         super().__init__(rng=seed)
@@ -789,9 +795,14 @@ class LifeModel(mesa.Model):
         #: ``"year"`` or ``"month"`` (see the ``collect`` argument).
         self.collect = collect
         self.collect_positions = collect_positions
+        #: The model's default country: the country of a residence given without one, and of the default reporting
+        #: currency.
+        self.default_country: str = get_country(
+            registry_default_country() if default_country is None else default_country
+        ).code
         if reporting_currency is None:
-            reporting_currency = get_country(DEFAULT_COUNTRY).currency.code
-        #: ISO 4217 code of the currency the model reports in (``"USD"`` unless set).
+            reporting_currency = get_country(self.default_country).currency.code
+        #: ISO 4217 code of the currency the model reports in (the default country's unless set).
         self.reporting_currency: str = get_currency(reporting_currency).code
         #: The currencies the model holds money in, in first-use order (the reporting currency first). Agents
         #: add theirs at construction (:func:`~life_model.situs.assign_situs`).

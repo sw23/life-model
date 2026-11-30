@@ -239,8 +239,15 @@ class PaymentUnit:
 
     @property
     def currency(self) -> str:
-        """The currency the unit pays in: the head's (``Person.currency``)."""
-        return getattr(self.members[0], "currency", None) or "USD"
+        """The currency the unit pays in: the head's (``Person.currency``), else the model's default country's."""
+        head = self.members[0]
+        currency = getattr(head, "currency", None)
+        if currency:
+            return currency
+        from ..countries import default_country, get_country
+
+        code = getattr(getattr(head, "model", None), "default_country", None)
+        return get_country(code if isinstance(code, str) else default_country()).currency.code
 
     @classmethod
     def build(cls, family: "Family") -> list["PaymentUnit"]:

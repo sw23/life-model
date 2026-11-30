@@ -21,7 +21,7 @@ and the FX postings key on that).
 
 from typing import TYPE_CHECKING, Any
 
-from .countries import DEFAULT_COUNTRY, get_country, require_supported
+from .countries import default_country, get_country, require_supported
 from .currency import get_currency
 from .jurisdiction import Jurisdiction
 
@@ -55,8 +55,9 @@ def resolve_situs(
             raise ValueError("an agent without an owner needs an explicit jurisdiction")
         jurisdiction = getattr(owner, "residence", None)
         if not isinstance(jurisdiction, Jurisdiction):
-            # An owner without a residence timeline (a stand-in owner): the default country.
-            jurisdiction = Jurisdiction(DEFAULT_COUNTRY)
+            # An owner without a residence timeline (a stand-in owner): its model's default country.
+            code = getattr(getattr(owner, "model", None), "default_country", None)
+            jurisdiction = Jurisdiction(code if isinstance(code, str) else default_country())
     elif not isinstance(jurisdiction, Jurisdiction):
         raise TypeError(f"jurisdiction must be a Jurisdiction or a country code, got {jurisdiction!r}")
     if explicit:

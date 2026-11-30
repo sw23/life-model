@@ -20,12 +20,18 @@ A pack is a subpackage named by its code in lowercase (``countries/us/``) whose 
 registers them in ``(order, code)`` order, which is the order of every registry-derived listing; a subpackage without
 ``COUNTRY`` is skipped. Tests register stub countries with ``register_country(country, test_only=True)`` and remove
 them with :func:`unregister_country`.
+
+The default country (:func:`default_country`) is registry state: the simulated pack with the lowest ``(order, code)``
+unless :func:`set_default_country` or :func:`default_country_as` names another. It is the country of a residence given
+without one and the source of the reporting currency; a model fixes its own at construction
+(``LifeModel.default_country``).
 """
 
 import importlib
 import pkgutil
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any
@@ -43,6 +49,8 @@ __all__ = [
     "UnknownCountryError",
     "UnknownRegionError",
     "UnsupportedCountryError",
+    "default_country",
+    "default_country_as",
     "discover_countries",
     "get_country",
     "is_test_only",
@@ -51,11 +59,9 @@ __all__ = [
     "parse_jurisdiction",
     "register_country",
     "require_supported",
+    "set_default_country",
     "unregister_country",
 ]
-
-#: The country a residence belongs to when none is given (and the spec's ``meta.default_country``).
-DEFAULT_COUNTRY = "US"
 
 
 def item_block(agent: Any, country: str) -> Any:
@@ -341,8 +347,11 @@ def unregister_country(code: str) -> None:
     """Remove a country registered with ``test_only=True``, and the currency it registered."""
     if code not in _TEST_ONLY:
         raise ValueError(f"only a test-only country can be unregistered, not {code!r}")
+    global _DEFAULT
     _TEST_ONLY.discard(code)
     del _COUNTRIES[code]
+    if _DEFAULT == code:
+        _DEFAULT = None
     currency = _TEST_CURRENCIES.pop(code, None)
     if currency is not None and not any(c.currency.code == currency for c in _COUNTRIES.values()):
         unregister_currency(currency)
@@ -370,8 +379,55 @@ def _simulated_codes() -> frozenset[str]:
     return frozenset(c.code for c in _COUNTRIES.values() if c.simulated)
 
 
+#: The country :func:`set_default_country` named, or None for the simulated pack with the lowest ``(order, code)``.
+_DEFAULT: str | None = None
+
+
+def default_country() -> str:
+    """The default country's code: the one :func:`set_default_country` named, else the simulated pack with the lowest
+    ``(order, code)``.
+
+    Raises:
+        UnknownCountryError: no country is set and no registered pack is simulated.
+    """
+    if _DEFAULT is not None:
+        return _DEFAULT
+    simulated = [c for c in _COUNTRIES.values() if c.simulated]
+    if not simulated:
+        raise UnknownCountryError("no registered country can be simulated, so there is no default country")
+    return min(simulated, key=lambda country: (country.order, country.code)).code
+
+
+def set_default_country(code: str | None) -> None:
+    """Make ``code`` the default country (:func:`default_country`); None restores the simulated pack with the lowest
+    ``(order, code)``.
+
+    Raises:
+        UnknownCountryError: ``code`` is not registered.
+        UnsupportedCountryError: ``code`` cannot be lived in (:func:`require_supported`).
+    """
+    global _DEFAULT
+    _DEFAULT = None if code is None else require_supported(code).code
+
+
+@contextmanager
+def default_country_as(code: str) -> Iterator[str]:
+    """Make ``code`` the default country inside the ``with`` block (:func:`set_default_country`), then restore the
+    previous setting; yields the code."""
+    global _DEFAULT
+    previous = _DEFAULT
+    set_default_country(code)
+    try:
+        yield code
+    finally:
+        _DEFAULT = previous
+
+
 def __getattr__(name: str) -> Any:
-    """``_SIMULATED``: the codes of the registered countries a person may live in (:attr:`Country.simulated`)."""
+    """``DEFAULT_COUNTRY``: :func:`default_country`. ``_SIMULATED``: the codes of the registered countries a person may
+    live in (:attr:`Country.simulated`)."""
+    if name == "DEFAULT_COUNTRY":
+        return default_country()
     if name == "_SIMULATED":
         return _simulated_codes()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
@@ -380,17 +436,17 @@ def __getattr__(name: str) -> Any:
 def parse_jurisdiction(country: str | None = None, **region_field: str | None) -> Jurisdiction:
     """Parse a country and its region field into a :class:`~life_model.jurisdiction.Jurisdiction`.
 
-    ``country`` defaults to :data:`DEFAULT_COUNTRY`, so ``parse_jurisdiction(state="CA")`` is
-    California. At most one region keyword may be given, and it must be the country's own
-    ``region_field``: ``parse_jurisdiction("ZZ", state="N")`` raises :class:`RegionFieldError` naming
-    the field ``ZZ`` uses. A region value of None gives a country-level jurisdiction.
+    ``country`` defaults to :func:`default_country`, so ``parse_jurisdiction(state="CA")`` is California while the
+    U.S. is the default. At most one region keyword may be given, and it must be the country's own ``region_field``:
+    ``parse_jurisdiction("ZZ", state="N")`` raises :class:`RegionFieldError` naming the field ``ZZ`` uses. A region
+    value of None gives a country-level jurisdiction.
 
     Raises:
         UnknownCountryError: ``country`` is not registered.
         RegionFieldError: a region keyword that is not the country's region field, or more than one.
         UnknownRegionError: the region code is not in the country's table.
     """
-    pack = get_country(DEFAULT_COUNTRY if country is None else country)
+    pack = get_country(default_country() if country is None else country)
     if len(region_field) > 1:
         raise RegionFieldError(
             f"give one region field, not {', '.join(sorted(region_field))}: {pack.name} uses {_field_name(pack)}"

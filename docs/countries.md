@@ -25,7 +25,12 @@ test packs ZZ and ZY (`life_model/tests/stub_countries/`) are small ones, regist
    the pack's `Currency` (ISO 4217, symbol, minor units), which registering the country registers. The region field
    is the country's own spec key (`state` for the U.S., `province` for Canada); there is no generic `region`.
    `order=` places the pack among the others (the U.S. is 0, Canada 10, the default 100), and `simulated=True` lets
-   a person live there (`require_supported`); a pack whose law is not modeled leaves it False.
+   a person live there (`require_supported`); a pack whose law is not modeled leaves it False. The simulated pack
+   with the lowest `order` is the **default country** (`countries.default_country()`), whose currency is the
+   default reporting currency and the currency of an amount or record given none. `set_default_country(code)`, and
+   the context manager `default_country_as(code)` for tests, name another. A model fixes its own at construction
+   (`LifeModel(default_country=)`, from the spec's `meta.default_country`; `model.default_country`), and the neutral
+   defaults read it. `countries.DEFAULT_COUNTRY` reads `default_country()`.
 2. **Config.** A `CountryConfigModel` subclass (`config_model=`) with the year-keyed constants and their
    `# vintage:` comments. Neutral code reads it through `model.country_config(cc)` and `model.year_config_for(cc,
    year)`, never `model.config` (which stays the U.S. view). A scenario patches it under `countries: {CC: ...}`.

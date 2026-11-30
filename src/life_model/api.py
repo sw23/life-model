@@ -772,9 +772,9 @@ def montecarlo_summary(result: "MonteCarloResult", *, percentiles: Sequence[floa
 def _name_currency(summary: dict[str, Any], code: str | None) -> None:
     """Add ``summary["currency"]`` when the run reports in another currency than the default country's (so a U.S.
     summary keeps its shape); the CLI formats the summary's money in it."""
-    from .countries import DEFAULT_COUNTRY, get_country
+    from .countries import default_country, get_country
 
-    if code is not None and code != get_country(DEFAULT_COUNTRY).currency.code:
+    if code is not None and code != get_country(default_country()).currency.code:
         summary["currency"] = code
 
 

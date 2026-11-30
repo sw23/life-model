@@ -114,9 +114,9 @@ class TestStubDefaultCountry(unittest.TestCase):
 
     @pytest.mark.xfail(
         strict=True,
-        reason="waits for a default country set in the registry, residences that follow it, a neutral base config "
-        "that stands alone with the U.S. tree loaded only when involved, country profiles made only on connection, "
-        "the model frame by involvement, explain() wording from the currency and neutral validator wording",
+        reason="waits for residences that follow the default country, a neutral base config that stands alone with "
+        "the U.S. tree loaded only when involved, country profiles made only on connection, the model frame by "
+        "involvement, explain() wording from the currency and neutral validator wording",
     )
     def test_a_stub_default_country_needs_nothing_from_the_us(self):
         from ..config.models import USConfigModel
@@ -182,7 +182,7 @@ case.doCleanups()
 class TestWithoutTheUSPack(unittest.TestCase):
     @pytest.mark.xfail(
         strict=True,
-        reason="waits for a default country set in the registry, a neutral base config that names no pack, and "
+        reason="waits for residences that follow the default country, a neutral base config that names no pack, and "
         "neutral modules that import nothing from the U.S. pack (the account base classes first)",
     )
     def test_an_interpreter_without_the_us_pack_runs_the_household(self):

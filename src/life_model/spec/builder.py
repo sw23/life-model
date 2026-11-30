@@ -52,7 +52,7 @@ from datetime import date
 from typing import Any, cast
 
 from ..config.financial_config import FinancialConfig
-from ..countries import DEFAULT_COUNTRY, get_country, parse_jurisdiction, require_supported
+from ..countries import DEFAULT_COUNTRY, default_country, get_country, parse_jurisdiction, require_supported
 from ..currency import get_currency
 from ..jurisdiction import Citizenship, Jurisdiction
 from ..model import LifeModel, LifeModelAgent
@@ -330,6 +330,7 @@ def create_model(
         start_month=start_month,
         collect=collect,
         reporting_currency=reporting_currency_of(meta),
+        default_country=meta.default_country,
     )
     if collect_positions:
         model.collect_positions = True
@@ -344,7 +345,7 @@ def reporting_currency_of(meta: s.Meta) -> str:
     """
     if meta.reporting_currency is not None:
         return get_currency(meta.reporting_currency).code
-    return get_country(meta.default_country or DEFAULT_COUNTRY).currency.code
+    return get_country(meta.default_country or default_country()).currency.code
 
 
 def build_household(

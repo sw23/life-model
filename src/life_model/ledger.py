@@ -46,9 +46,11 @@ reporting currency conserves too. A one-currency model posts none of these and s
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from enum import Enum
 from typing import TYPE_CHECKING, Any
+
+from .currency import _default_currency_code
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -157,8 +159,9 @@ class LedgerEntry:
     cause: str | None
     #: The person the flow belongs to (agent ``unique_id``), when there is one.
     agent_id: int | None
-    #: ISO 4217 code of ``amount``: its accounts' currency (serialized only by a model with more than one).
-    currency: str = "USD"
+    #: ISO 4217 code of ``amount``: its accounts' currency (serialized only by a model with more than one). The
+    #: ledger always gives it; unset, it is the default country's currency.
+    currency: str = field(default_factory=_default_currency_code)
 
     @property
     def is_inflow(self) -> bool:
@@ -694,8 +697,8 @@ class BalanceSheet:
     #: The currency of every line, in a model with more than one currency (None: every line is in
     #: :attr:`currency`). ``lines`` stay in their own currencies; the totals below are in :attr:`currency`.
     currencies: dict[str, str] | None = None
-    #: The currency of the totals (the model's reporting currency).
-    currency: str = "USD"
+    #: The currency of the totals (the model's reporting currency; unset, the default country's currency).
+    currency: str = field(default_factory=_default_currency_code)
     #: Each line currency's rate to :attr:`currency` when the sheet was taken (with ``currencies``).
     rates: dict[str, float] | None = None
 

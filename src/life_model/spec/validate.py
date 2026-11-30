@@ -40,6 +40,7 @@ from ..countries import (
     UnknownCountryError,
     UnknownRegionError,
     UnsupportedCountryError,
+    default_country,
     get_country,
     known_countries,
     parse_jurisdiction,
@@ -748,7 +749,8 @@ class _SpecChecker:
                 self.error(
                     "meta.default_country",
                     str(exc),
-                    f"use one of {[c.code for c in known_countries()]} (ISO 3166-1 alpha-2), or leave it out for US.",
+                    f"use one of {[c.code for c in known_countries()]} (ISO 3166-1 alpha-2), or leave it out for "
+                    f"{default_country()}.",
                     "unknown_country",
                 )
         if meta.reporting_currency is not None:
@@ -978,7 +980,7 @@ class _SpecChecker:
             if meta.reporting_currency is not None:
                 reporting: str | None = get_currency(meta.reporting_currency).code
             else:
-                reporting = get_country(meta.default_country or US).currency.code
+                reporting = get_country(meta.default_country or default_country()).currency.code
         except (UnknownCurrencyError, UnknownCountryError):
             reporting = None
         economy = self.config.economy

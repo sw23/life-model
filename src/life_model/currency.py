@@ -108,10 +108,16 @@ def unregister_currency(code: str) -> None:
 
 
 def _default_currency() -> Currency:
-    """The default country's currency (USD): what an amount with no currency of its own is shown in."""
-    from .countries import DEFAULT_COUNTRY, get_country  # (countries imports this module)
+    """The default country's currency (:func:`~life_model.countries.default_country`): what an amount with no currency
+    of its own is in."""
+    from .countries import default_country, get_country  # (countries imports this module)
 
-    return get_country(DEFAULT_COUNTRY).currency
+    return get_country(default_country()).currency
+
+
+def _default_currency_code() -> str:
+    """The default country's currency code (a record's currency when none is given)."""
+    return _default_currency().code
 
 
 def format_money(
@@ -121,8 +127,8 @@ def format_money(
 
     Args:
         value: The amount, in ``currency``.
-        currency: An ISO 4217 code or a :class:`Currency`. None is the default country's currency
-            (USD); a caller with a model passes ``model.reporting_currency``.
+        currency: An ISO 4217 code or a :class:`Currency`. None is the default country's currency; a caller with a
+            model passes ``model.reporting_currency``.
         cents: Show the currency's minor units (``"$1,234.50"``); otherwise round to a whole unit.
         signed: Prefix a positive amount with ``+`` (a delta: ``"+$12"``). Zero has no sign.
 
