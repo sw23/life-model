@@ -282,10 +282,13 @@ the U.S. for more than half the year (seven months of residence), and neither it
 is allowed with the exclusion; a return with a non-resident alien month gets no earned income credit (IRC §32(c),
 §24(d)(3)).
 
-**Estates.** A U.S. person or resident is taxed on the worldwide estate in dollars at the death month's rate. A
-non-resident alien is taxed on the estate situated in the U.S. (`taxes_nonresident_estates`): the §2001(c) tax less
-the §2102(b)(1) $13,000 credit ($60,000 sheltered), or with a treaty whose `Treaty.estate` gives
-`prorated_unified_credit` the citizen's credit times the U.S. share of the gross estate.
+**Estates.** A citizen, or a person domiciled in the U.S. at death (living there in the death month), is taxed on the
+worldwide estate in dollars at the death month's rate; a green card or the joint-filing election alone does not make
+one domiciled (Treas. Reg. §20.0-1(b)). Anyone else is taxed on the estate situated in the U.S.
+(`taxes_nonresident_estates`): the §2001(c) tax less the §2102(b)(1) $13,000 credit ($60,000 sheltered), or with a
+treaty whose `Treaty.estate` gives `prorated_unified_credit` the citizen's credit times the U.S. share of the gross
+estate. The marital deduction is allowed only for a spouse who is a U.S. citizen (§2056(d)(1); §2106(a)(3) for a
+non-resident's estate).
 
 **Health and Social Security.** Medicare does not cover care abroad; a person back at 65 or later after full
 12-month periods abroad pays the Part B late-enrollment penalty, 10% per period, for life. An ACA marketplace policy
@@ -333,6 +336,8 @@ FBAR and Form 8938 are not modeled) and `medicare_part_b_gap` (a U.S. person abr
 | PFIC | Mark-to-market every year as ordinary income; the first year includes the whole unrealized gain. | The §1291 excess-distribution regime and the qualified electing fund election. |
 | A U.S. person's foreign pension | Treaty-deferred: the engine's basis-first withdrawals; contributions are basis except a later U.S. person's that the foreign country deducted. | Pro-rata recovery, and contributions made while a U.S. person counted apart. |
 | §988 on a loan | Each loan's year of principal repaid is one transaction (a gain over $200 taxed, a loss not deducted), at the year's average rate. | Each payment as its own transaction. |
+| U.S. estate tax residence | Domicile is living in the U.S. in the death month. | An intention to remain or leave, which domicile turns on. |
+| The marital deduction for a spouse who is not a citizen | None, in a model with more than one country (in a U.S.-only model every spouse is taken to be a citizen). | A qualified domestic trust (§2056(d)(2)), a spouse naturalized before the return is filed (§2056(d)(4)), and a treaty's marital credit. |
 | U.S. estate of a non-resident alien | Every asset situated in the U.S. counts; deductions prorated by the U.S. share. | The §2105 exclusions (bank deposits, life insurance), the marital credit of a treaty, and the step-up of the U.S. property's basis. |
 | Medicare abroad | Part B is taken to be dropped while abroad; the penalty counts the full 12-month periods from leaving (or 65) to the return. | Keeping Part B abroad, the general enrollment period's wait, and Part A premiums. |
 | Totalized Social Security | The theoretical PIA on the U.S. record times the U.S. credits over 40. | The agreement's own minimum (six U.S. quarters) and the foreign periods in the computation years. |

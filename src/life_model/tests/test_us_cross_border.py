@@ -1197,5 +1197,75 @@ class TestHeadOfHouseholdWithANonresidentSpouse(unittest.TestCase):
         )
 
 
+class TestTheEstateOfAUSPersonAbroad(unittest.TestCase):
+    """Whose estate the U.S. taxes worldwide, and the marital deduction for a spouse who is not a citizen.
+
+    **A non-citizen spouse** (IRC §2056(d)(1)): Dee, a U.S. citizen in Texas, dies in June 2026 leaving $20,000,000
+    in a U.S. brokerage account and $100,000 in a U.S. bank to her husband Kit, a ZY citizen living with her. No
+    marital deduction without a qualified domestic trust (not modeled): (20,100,000 - 15,000,000) x 40% =
+    **2,040,000**. Were Kit a U.S. citizen: **0**.
+
+    **A green-card holder domiciled abroad** (Treas. Reg. §20.0-1(b)): Gus holds a green card but lives in ZY, where he
+    dies in June 2026 with 80,000,000 ZYD ($10,000,000) in ZY and $8,000,000 in a U.S. brokerage account; his heir is
+    not a spouse. For the estate tax he is a non-resident not a citizen: only the U.S. part, §2001(c) on 8,000,000 =
+    345,800 + 40% x 7,000,000 = 3,145,800, less the 13,000 credit: **3,132,800** (not 40% x (18,000,000 - 15,000,000)
+    = 1,200,000 on the worldwide estate).
+    """
+
+    def _estate_tax(self, frame) -> float:
+        paid = frame[frame.sink == "IRS: estate tax"]
+        return sum(row.amount / (8.0 if row.currency == "ZYD" else 1.0) for row in paid.itertuples())
+
+    def _dee(self, spouse_citizen: str) -> float:
+        register_stub_countries(self)
+        model = _model()
+        dee = _person(model, "Dee", 80, state="TX")
+        kit = Person(
+            dee.family, "Kit", 78, 65, Spending(model, base_annual=0.0), state="TX", citizenships=[spouse_citizen]
+        )
+        dee.get_married(kit)
+        BankAccount(kit, company="ZY Bank", balance=1_000, interest_pct=0.0, jurisdiction="ZY", currency="ZYD")
+        BankAccount(dee, company="US Bank", balance=100_000, interest_pct=0.0)
+        BrokerageAccount(
+            dee, company="US Broker", lots=[Lot(20_000_000, 20_000_000, "2020-01")], growth_pct=0.0,
+            dividend_yield_pct=0.0,
+        )  # fmt: skip
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            while (model.year, model.month) < (2026, 6):
+                model.step()
+            dee.die()
+        _run(self, model)
+        return self._estate_tax(model.ledger.to_frame())
+
+    def test_no_marital_deduction_for_a_spouse_who_is_not_a_citizen(self):
+        self.assertAlmostEqual(self._dee("ZY"), 2_040_000.0, places=4)
+        self.doCleanups()
+        self.assertEqual(self._dee("US"), 0.0)
+
+    def test_a_green_card_holder_living_abroad_is_taxed_on_the_us_estate(self):
+        from ..countries.us.estate import tentative_tax
+        from ..jurisdiction import Citizenship
+
+        self.assertEqual(tentative_tax(8_000_000), 3_145_800.0)
+        register_stub_countries(self)
+        model = _model()
+        gus = _person(model, "Gus", 80, country="ZY", citizenships=[Citizenship("US", kind="permanent_resident")])
+        kit = Person(gus.family, "Kit", 50, 65, Spending(model, base_annual=0.0), country="ZY", citizenships=["ZY"])
+        BankAccount(gus, company="ZY Bank", balance=80_000_000, interest_pct=0.0)
+        BankAccount(kit, company="Kit Bank", balance=1_000_000, interest_pct=0.0)
+        BrokerageAccount(
+            gus, company="US Broker", lots=[Lot(8_000_000, 8_000_000, "2020-01")], growth_pct=0.0,
+            dividend_yield_pct=0.0, jurisdiction="US", currency="USD",
+        )  # fmt: skip
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            while (model.year, model.month) < (2026, 6):
+                model.step()
+            gus.die()
+        _run(self, model)
+        self.assertAlmostEqual(self._estate_tax(model.ledger.to_frame()), 3_132_800.0, places=4)
+
+
 if __name__ == "__main__":
     unittest.main()

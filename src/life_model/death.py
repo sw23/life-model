@@ -57,7 +57,10 @@ class Estate:
     * ``by_country``: the gross estate by the country of each asset's situs, in that country's currency, in the
       order first found;
     * ``currency``: the currency ``gross_value`` and ``taxable_base`` are in (the reporting currency; None: the
-      currency of whoever reads them).
+      currency of whoever reads them);
+    * ``marital_share`` and ``deductions``: the parts of ``taxable_base``'s reduction, in ``currency``: the value
+      passing to a surviving spouse, and the unpaid final expenses and debts (a system that allows no marital
+      deduction reads :meth:`base_without_marital_share_in`).
     """
 
     decedent: Any
@@ -68,6 +71,8 @@ class Estate:
     taxable_base: float
     by_country: Mapping[str, float] = field(default_factory=dict)
     currency: str | None = None
+    marital_share: float = 0.0
+    deductions: float = 0.0
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "by_country", MappingProxyType(dict(self.by_country)))
@@ -78,6 +83,13 @@ class Estate:
         if self.currency is None or self.currency == currency:
             return self.taxable_base
         return self.decedent.model.fx.convert(self.taxable_base, self.currency, currency, when=self.month)
+
+    def base_without_marital_share_in(self, currency: str) -> float:
+        """The gross estate less only the final expenses and debts (no marital deduction), in ``currency``."""
+        base = max(0.0, self.gross_value - self.deductions)
+        if self.currency is None or self.currency == currency:
+            return base
+        return self.decedent.model.fx.convert(base, self.currency, currency, when=self.month)
 
     def in_country(self, country: str) -> "EstateInCountry":
         """The part of the estate in ``country``."""

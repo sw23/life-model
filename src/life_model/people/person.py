@@ -2605,10 +2605,10 @@ class Person(LifeModelAgent):
         # End-of-life costs still owed, and unpaid bills carried as debt, are debts of the estate
         # (deductible, IRC §2053).
         final_expenses = self._estate_value(self._unpaid_final_expenses, self)
-        taxable_base = max(
-            0.0, gross_estate - self._marital_share(is_spouse) - final_expenses - self._estate_value(self.debt, self)
-        )
-        estate = self._estate(inheritor, is_spouse, gross_estate, taxable_base)
+        marital = self._marital_share(is_spouse)
+        deductions = final_expenses + self._estate_value(self.debt, self)
+        taxable_base = max(0.0, gross_estate - marital - final_expenses - self._estate_value(self.debt, self))
+        estate = self._estate(inheritor, is_spouse, gross_estate, taxable_base, marital, deductions)
 
         self._step_up_taxable_basis()
         self._transfer_designated_accounts()
@@ -2937,10 +2937,18 @@ class Person(LifeModelAgent):
             if trust.trust_type == TrustType.REVOCABLE:
                 trust.pay_out_at_grantor_death(residual_inheritor=inheritor)
 
-    def _estate(self, inheritor: "Person", is_spouse: bool, gross_value: float, taxable_base: float):
-        """The estate record (:class:`~life_model.death.Estate`), valued now: ``gross_value`` and ``taxable_base``
-        as :meth:`_transfer_estate` figured them (in the reporting currency), and the gross estate by the country of
-        each asset's situs, in that country's currency."""
+    def _estate(
+        self,
+        inheritor: "Person",
+        is_spouse: bool,
+        gross_value: float,
+        taxable_base: float,
+        marital_share: float = 0.0,
+        deductions: float = 0.0,
+    ):
+        """The estate record (:class:`~life_model.death.Estate`), valued now: ``gross_value``, ``taxable_base`` and its
+        ``marital_share`` and ``deductions`` as :meth:`_transfer_estate` figured them (in the reporting currency), and
+        the gross estate by the country of each asset's situs, in that country's currency."""
         from ..death import Estate
         from ..estate.trust import TrustType
 
@@ -2965,7 +2973,16 @@ class Person(LifeModelAgent):
                 add(trust, trust.balance)
         month = (self.model.year, self.model.month)
         return Estate(
-            self, inheritor, is_spouse, month, gross_value, taxable_base, by_country, self.model.reporting_currency
+            self,
+            inheritor,
+            is_spouse,
+            month,
+            gross_value,
+            taxable_base,
+            by_country,
+            self.model.reporting_currency,
+            marital_share,
+            deductions,
         )
 
     def _apply_estate_tax(self, inheritor: "Person", taxable_base: float, estate=None):

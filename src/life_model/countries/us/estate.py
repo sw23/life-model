@@ -9,12 +9,18 @@ The U.S. tax system reaches them through ``basis_at_death`` and ``estate_tax``, 
 :mod:`life_model.death` fixes. The U.S. has no death rule of its own besides the step-up (there is no deemed
 disposition, and the decedent's income for the year stays on the survivor's joint return or passes to the heir).
 
-**Whose estate.** A U.S. person (a citizen or green-card holder) or a U.S. resident at death is taxed on the worldwide
-estate, valued in dollars at the death month's rate. A non-resident alien is taxed only on the estate situated in the
+**Whose estate.** A citizen, or a person domiciled in the U.S. at death (living there in the death month; a green card
+or the joint-filing election alone does not make one, Treas. Reg. §20.0-1(b)), is taxed on the worldwide estate,
+valued in dollars at the death month's rate. Anyone else is taxed only on the estate situated in the
 U.S. (:func:`nonresident_estate_tax`): the tax of IRC §2001(c) less a credit of $13,000 (§2102(b)(1), which shelters
 $60,000), or under a treaty with a prorated credit (``Treaty.estate``, :func:`prorated_unified_credit`) the citizen's
 credit times the U.S. share of the gross estate (§2102(b)(3)) when that is larger. The U.S. taxes a non-resident's
 estate as the country of the property (``taxes_nonresident_estates``).
+
+**The marital deduction** is allowed only for a surviving spouse who is a U.S. citizen at the death (IRC §2056(d)(1),
+and through §2106(a)(3) for a non-resident's estate); in a model with more than one country the value passing to a
+spouse who is not is taxed. A qualified domestic trust (§2056(d)(2)) and a spouse naturalized before the return is
+filed (§2056(d)(4)) are not modeled.
 """
 
 from collections.abc import Mapping
@@ -77,13 +83,22 @@ def prorated_unified_credit(treaty: Any) -> bool:
 
 
 def _us_estate(estate: Estate) -> bool:
-    """Whether the U.S. taxes ``estate``'s worldwide value: the decedent is a U.S. person or lives in the U.S. in the
-    death month."""
-    from .cross_border import is_us_person
-
+    """Whether the U.S. taxes ``estate``'s worldwide value: the decedent is a U.S. citizen or is domiciled in the U.S.
+    (lives there) in the death month."""
     decedent = estate.decedent
     year, month = estate.month
-    return is_us_person(decedent, year, month) or decedent.residence_at(year, month).country == "US"
+    return decedent.is_citizen("US", year, month) or decedent.residence_at(year, month).country == "US"
+
+
+def _taxable_base(estate: Estate) -> float:
+    """``estate``'s taxable base in dollars: with the marital deduction only for a spouse who is a U.S. citizen at the
+    death, in a model with more than one country (a U.S.-only model's people are its citizens)."""
+    decedent = estate.decedent
+    if estate.marital_share > 0 and decedent.model.multi_country:
+        spouse = estate.inheritor if estate.is_spouse else getattr(decedent, "spouse", None)
+        if spouse is None or not spouse.is_citizen("US", *estate.month):
+            return estate.base_without_marital_share_in("USD")
+    return estate.taxable_base_in("USD")
 
 
 def us_basis_at_death(asset: Any, *, share: float = 1.0) -> float | None:
@@ -109,7 +124,7 @@ def us_estate_tax(estate: Estate) -> Charge | None:
     # exemption.
     exemption = max(0.0, exemption - decedent.estate_exemption_used)
     rate = getattr(federal, "estate_tax_rate", 40.0)
-    taxable = max(0.0, estate.taxable_base_in("USD") - exemption)
+    taxable = max(0.0, _taxable_base(estate) - exemption)
     tax = taxable * (rate / 100)
     if tax > 0:
         return Charge(tax, "USD", ESTATE_TAX_SINK, "estate tax")
@@ -129,7 +144,7 @@ def nonresident_estate_tax(estate: Estate) -> Charge | None:
     if estate.currency not in (None, "USD"):
         gross = model.fx.convert(gross, estate.currency, "USD", when=estate.month)
     share = min(1.0, situs / gross) if gross > 0 else 1.0
-    taxable = estate.taxable_base_in("USD") * share
+    taxable = _taxable_base(estate) * share
     credit = NONRESIDENT_ESTATE_CREDIT
     from ..treaties import treaty_for
 
