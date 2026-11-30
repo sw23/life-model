@@ -216,8 +216,10 @@ class StudentLoan(Loan):
         return self.model.config.debt.student_loan.repayment_assistance_plan
 
     def _borrower_agi(self) -> float:
-        """The borrower's income the plan measures: the adjusted income (``TaxSystem.adjusted_income``) the loan's
-        country's tax system reports, from the most recent filed return, else this year's so far."""
+        """The borrower's income the plan measures, in the loan's currency: the adjusted income
+        (``TaxSystem.adjusted_income``, in the system's currency, converted at this month's rate when the loan's
+        differs) the loan's country's tax system reports, from the most recent filed return, else this year's so
+        far."""
         from ..countries import get_country
 
         system = get_country(self.jurisdiction.country).tax_system
@@ -227,7 +229,7 @@ class StudentLoan(Loan):
                 f"{self.person.name}'s Repayment Assistance Plan needs the adjusted income of "
                 f"{self.jurisdiction.country}'s tax system, which reports none"
             )
-        return income
+        return self.model.fx.convert(income, system.currency, self.currency)
 
     def rap_annual_payment(self, agi: float | None = None) -> float:
         """Required yearly payment under the Repayment Assistance Plan."""

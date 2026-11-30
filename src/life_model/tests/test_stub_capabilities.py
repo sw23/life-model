@@ -164,6 +164,37 @@ class TestZZ(unittest.TestCase):
         self.assertGreater(figures.resident_income, 0)
         self.assertEqual(system.adjusted_income(person, 2027), figures.resident_income + figures.nonresident_income)
 
+    def test_the_us_books_an_early_annuity_withdrawal_in_dollars(self):
+        self._register()
+        model = _model()
+        person = _person(model, country="US")
+        annuity = Annuity(
+            person, annuity_type=AnnuityType.DEFERRED, balance=10_000, rate_pct=3.0, basis=4_000, currency="ZZD"
+        )
+        annuity._tax_distribution(1_000.0)
+        dollars = model.fx.convert(1_000.0, "ZZD", "USD")
+        self.assertNotAlmostEqual(dollars, 1_000.0)
+        self.assertAlmostEqual(person.income.penalties_by_source["annuity_early_distribution"], 0.10 * dollars)
+
+    def test_an_income_driven_plan_converts_the_adjusted_income_into_the_loan_s_currency(self):
+        system = self._register(settles_next_year=False)
+        model = _model()
+        person = _worker(model)
+        loan = StudentLoan(
+            person,
+            loan_type=StudentLoanType.FEDERAL_UNSUBSIDIZED,
+            original_amount=20_000,
+            rate_pct=5.0,
+            term_years=10,
+            school_name="ZZ U",
+            repayment_plan=StudentLoanRepaymentPlan.REPAYMENT_ASSISTANCE_PLAN,
+            currency="USD",
+        )
+        _run(model)
+        income = system.adjusted_income(person, model.year)
+        self.assertGreater(income, 0)
+        self.assertAlmostEqual(loan._borrower_agi(), model.fx.convert(income, "ZZD", "USD"))
+
     def test_a_return_is_rebuilt_from_its_fields(self):
         system = ZZTaxSystem()
         saved = ZZReturn(resident_income=60_000.0, resident_tax=6_000.0, withheld=500.0)

@@ -606,10 +606,12 @@ class USTaxSystem(TaxSystemDefaults):
 
     def annuity_withdrawal(self, annuity: Any, taxable: float) -> None:
         """The §72(q) additional tax on the taxable part, at the rate and age of the pre-tax 401(k)'s §72(t) penalty
-        (``person_rules.early_withdrawal_penalty``), on the owner's ledger."""
+        (``person_rules.early_withdrawal_penalty``), on the owner's ledger, in dollars: an annuity in another currency
+        has its taxable part converted at the month of the withdrawal."""
         from .person_rules import early_withdrawal_penalty
 
         person = annuity.person
+        taxable = person.model.fx.convert(taxable, annuity.currency, self.currency)
         person.income.add_penalty(early_withdrawal_penalty(person, taxable), source="annuity_early_distribution")
 
     def adjusted_income(self, person: Any, year: int) -> float | None:

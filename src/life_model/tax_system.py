@@ -1126,9 +1126,10 @@ class TaxSystem(Protocol):
 
     def annuity_withdrawal(self, annuity: Any, taxable: float) -> None:
         """Record the additional tax this system levies on a deferred annuity's withdrawal before it is annuitized,
-        whose taxable part is ``taxable`` (in the annuity's currency); the U.S.: the §72(q) additional tax on an early
-        distribution, on the owner's ledger. Asked of every system taxing the owner that year
-        (``account.classes.taxing_systems``). The default records nothing."""
+        whose taxable part is ``taxable`` (in the annuity's currency, which a system recording in its own converts at
+        the month of the withdrawal); the U.S.: the §72(q) additional tax on an early distribution, in dollars on the
+        owner's ledger. Asked of every system taxing the owner that year (``account.classes.taxing_systems``). The
+        default records nothing."""
         ...
 
     def adjusted_income(self, person: Any, year: int) -> float | None:
