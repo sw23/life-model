@@ -305,7 +305,14 @@ class _SpecChecker:
         self.check_late_life_costs()
         self.check_cash_sweep()
         self.check_withdrawal_floors()
+        self.check_fragments()
         return self.findings
+
+    def check_fragments(self) -> None:
+        """Each registered country's own checks (``SpecFragment.checks``), in fragment order."""
+        for fragment in fragments.fragments():
+            for check in fragment.checks:
+                self.findings.extend(check(self.spec, self.config))
 
     # --- gaps an early retirement or a long run would silently leave out ---
 

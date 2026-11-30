@@ -138,6 +138,32 @@ def _models_in_order() -> list[type[BaseModel]]:
     return seen
 
 
+def _model_currencies() -> dict[type[BaseModel], str]:
+    """The currency of each model a non-default country's pack defines for its fragment (its residence entry, person
+    block, events and accounts, and the pack's models inside them): the docs show its money units in that country's
+    currency. The schema's own models (shared by every country) keep the default."""
+    found: dict[type[BaseModel], str] = {}
+
+    def visit(annotation: Any, currency: str) -> None:
+        if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+            if annotation.__module__ != s.__name__ and annotation not in found:
+                found[annotation] = currency
+                for info in annotation.model_fields.values():
+                    visit(info.annotation, currency)
+            return
+        for arg in get_args(annotation):
+            visit(arg, currency)
+
+    for fragment in fragments.fragments():
+        if fragment.country == DEFAULT_COUNTRY:
+            continue
+        currency = get_country(fragment.country).currency.code
+        for model in (fragment.residence, fragment.person_block, *fragment.events, *fragment.accounts):
+            if model is not None:
+                visit(model, currency)
+    return found
+
+
 def _unit_label(unit: str, currency: str) -> str:
     """A field's unit as the docs show it: a money unit in ``currency`` (``money/year`` -> ``USD/year``)."""
     head, sep, period = unit.partition("/")
@@ -251,13 +277,15 @@ _EXTRA_SECTIONS = {"Child": _child_bands_section}
 
 def render_markdown() -> str:
     """The full ``docs/household-spec.md`` text."""
-    currency = get_country(DEFAULT_COUNTRY).currency.code
+    default_currency = get_country(DEFAULT_COUNTRY).currency.code
+    currencies = _model_currencies()
     lines = [_INTRO]
     lines.append("## Event actions\n")
     lines.append(", ".join(f"`{a}`" for a in s.EVENT_ACTIONS) + ".\n")
     lines += _countries_section()
     for model in _models_in_order():
         lines.append(f"## {model.__name__}\n")
+        currency = currencies.get(model, default_currency)
         doc = " ".join((model.__doc__ or "").split())
         if doc:
             lines.append(doc + "\n")

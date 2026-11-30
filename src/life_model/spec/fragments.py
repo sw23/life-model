@@ -18,7 +18,9 @@ A pack describes its part of the spec as a :class:`SpecFragment`:
 * ``events``: its events (models discriminated on ``action``, subclasses of ``EventBase``);
 * ``elections``: its elections (models discriminated on ``election``);
 * ``legacy_fields``: the spec paths of its fields that live outside its block, at the top level
-  (documentation; the U.S. fields keep that placement, so every existing spec validates unchanged).
+  (documentation; the U.S. fields keep that placement, so every existing spec validates unchanged);
+* ``checks``: the country's own validator checks, each ``(spec, config) -> findings``, run by
+  :func:`life_model.spec.validate.validate_spec` after the neutral checks.
 
 :mod:`life_model.spec.schema` builds the ``Account``, ``Event``, ``Residence`` and ``Election``
 unions and the person blocks from :func:`fragments`, in registration order of the known countries,
@@ -82,11 +84,15 @@ class SpecFragment:
     elections: tuple[type[BaseModel], ...] = ()
     #: Spec paths of the country's fields placed outside its block (``"people[].state"``).
     legacy_fields: tuple[str, ...] = ()
+    #: The country's own validator checks: each is called with the spec and its ``FinancialConfig`` and returns
+    #: ``life_model.spec.validate.Finding`` objects (it should return none for a spec that does not involve the
+    #: country, and be cheap then).
+    checks: tuple[Callable[[Any, Any], Any], ...] = ()
 
     def __post_init__(self) -> None:
         if (self.person_block is None) != (self.block_field is None):
             raise ValueError(f"fragment {self.country}: person_block and block_field must be given together")
-        for name in ("accounts", "account_kinds", "events", "elections", "legacy_fields"):
+        for name in ("accounts", "account_kinds", "events", "elections", "legacy_fields", "checks"):
             object.__setattr__(self, name, tuple(getattr(self, name)))
         if self.residence is not None and discriminator_values(self.residence, "country") != (self.country,):
             raise ValueError(
