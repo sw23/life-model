@@ -60,14 +60,17 @@ class Lot:
 
 
 def basis_keepers(model) -> tuple:
-    """The registered tax systems that keep their own basis record (``keeps_basis``), found once per model."""
-    keepers = model.__dict__.get("_basis_keepers")
-    if keepers is None:
-        from ..tax_coordinator import registered_tax_systems
+    """The tax systems of the countries ``model`` involves that keep their own basis record (``keeps_basis``;
+    :func:`~life_model.tax_coordinator.involved_tax_systems`), found again only when the model involves another
+    country."""
+    involved = len(model.countries)
+    cached = model.__dict__.get("_basis_keepers")
+    if cached is None or cached[0] != involved:
+        from ..tax_coordinator import involved_tax_systems
 
-        keepers = tuple(system for system in registered_tax_systems() if getattr(system, "keeps_basis", False))
-        model.__dict__["_basis_keepers"] = keepers
-    return keepers
+        keepers = tuple(system for system in involved_tax_systems(model) if getattr(system, "keeps_basis", False))
+        cached = model.__dict__["_basis_keepers"] = (involved, keepers)
+    return cached[1]
 
 
 def keepers_taxing(account) -> tuple:

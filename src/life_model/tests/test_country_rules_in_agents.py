@@ -166,6 +166,25 @@ class TestAUSCitizenAbroad(unittest.TestCase):
         )
 
 
+class TestUninvolvedCountries(unittest.TestCase):
+    """A registered country the model does not involve is asked nothing: a U.S. household runs with the stub packs
+    registered, although ZZ keeps its own basis record and ZY taxes its citizens abroad."""
+
+    def test_a_us_household_runs_with_the_stubs_registered(self):
+        from pathlib import Path
+
+        from ..api import build, load_spec
+        from ..tax_coordinator import involved_tax_systems
+
+        register_stub_countries(self)
+        example = Path(__file__).resolve().parents[1] / "spec" / "examples" / "retiree_couple.yaml"
+        model = build(load_spec(example), seed=7)
+        frame = model.run().model_frame
+        # The couple sells brokerage shares, which ZZ (keeping its own basis) would otherwise be told of.
+        self.assertGreater(frame["Brokerage Balance"].iloc[0], frame["Brokerage Balance"].min())
+        self.assertEqual([system.country for system in involved_tax_systems(model)], ["US"])
+
+
 class TestTheStubRules(unittest.TestCase):
     def setUp(self):
         register_stub_countries(self)

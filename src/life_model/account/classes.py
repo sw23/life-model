@@ -114,15 +114,13 @@ def floor_class(source: str) -> str:
 
 
 def taxing_systems(person: Any, year: int) -> "list[TaxSystem]":
-    """Every registered tax system connected to ``person`` in ``year``, in registry order."""
-    from ..countries import known_countries
+    """The tax systems taxing ``person`` in ``year``, in registry order: those of the countries the model involves
+    (:func:`~life_model.tax_coordinator.involved_tax_systems`) whose ``connections`` to the person are not empty.
+    These are the systems neutral code asks a question on every system's behalf (a gift's exclusion, a pension's
+    basis exclusion)."""
+    from ..tax_coordinator import involved_tax_systems
 
-    systems = []
-    for country in known_countries():
-        system = country.tax_system
-        if system is not None and tuple(system.connections(person, year)):
-            systems.append(system)
-    return systems
+    return [system for system in involved_tax_systems(person.model) if tuple(system.connections(person, year))]
 
 
 def _view(system: "TaxSystem", kind: Any, person: Any, year: int) -> "AccountTreatment | None":

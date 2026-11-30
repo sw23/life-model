@@ -842,7 +842,17 @@ class TaxSystem(Protocol):
     calendar: TaxCalendar
 
     def connections(self, person: Any, year: int) -> list[Segment]:
-        """The months of ``year`` this system taxes ``person``, each tagged with its connection kind."""
+        """The months of ``year`` this system taxes ``person``, each tagged with its connection kind: ``RESIDENT``
+        (they live in the country), ``CITIZEN_ABROAD`` (a citizen the system taxes abroad) or ``NONRESIDENT`` (taxed
+        only on what is sourced or situated in the country).
+
+        A system connects a person only through a tie to its country: a residence, a citizenship, or something of
+        theirs situated there (income sourced there). A person's ties are the countries of ``person.profiles``, all
+        of which the model involves (``model.countries``). Neutral code asks only the systems of the countries the
+        model involves (:func:`~life_model.tax_coordinator.involved_tax_systems`), so a system that reports
+        ``NONRESIDENT`` for anyone not resident (the U.S.) is never asked about a model with nothing in its country.
+        Every question neutral code asks on every system's behalf goes to the systems connected to the person
+        (:func:`~life_model.account.classes.taxing_systems`), and each answers for the kind of connection it has."""
         ...
 
     def filing_units(self, people: Any, year: int, household: Any) -> list[FilingUnit]:

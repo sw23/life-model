@@ -67,7 +67,7 @@ if TYPE_CHECKING:
     from .tax.income import IncomeEntry
     from .tax_system import RegionPack, TaxSystem
 
-__all__ = ["TaxCoordinator", "registered_tax_systems"]
+__all__ = ["TaxCoordinator", "involved_tax_systems", "registered_tax_systems"]
 
 #: A hypothetical addition: the member it belongs to and the income entry.
 Hypothetical = tuple[Any, "IncomeEntry"]
@@ -108,17 +108,13 @@ class TaxCoordinator:
     # ----------------------------------------------------------------------------------------------
 
     def connections(self) -> dict[str, tuple[TaxConnection, ...]]:
-        """Each tax system's connections to the members this year, by country code in registry order (a member
-        the system does not tax has none; a system that taxes no member is left out)."""
+        """Each involved tax system's connections to the members this year (:func:`involved_tax_systems`), by country
+        code in registry order (a member the system does not tax has none; a system that taxes no member is left
+        out)."""
         year = self.year
         if self._connections is None:
-            from .countries import known_countries
-
             found: dict[str, tuple[TaxConnection, ...]] = {}
-            for country in known_countries():
-                system = country.tax_system
-                if system is None:
-                    continue
+            for system in involved_tax_systems(self.unit.members[0].model):
                 links = []
                 for member in self.unit.members:
                     segments = tuple(system.connections(member, year))
@@ -708,6 +704,20 @@ def registered_tax_systems() -> "list[TaxSystem]":
     from .countries import known_countries
 
     return [country.tax_system for country in known_countries() if country.tax_system is not None]
+
+
+def involved_tax_systems(model: Any) -> "list[TaxSystem]":
+    """The tax systems of the countries ``model`` involves (``model.countries``: residences, citizenships and agents'
+    jurisdictions), in registry order: the only systems asked who they tax. A person is tied to a country only
+    through these, so a registered country the model never involves taxes no one in it."""
+    from .countries import known_countries
+
+    involved = model.countries
+    return [
+        country.tax_system
+        for country in known_countries()
+        if country.tax_system is not None and country.code in involved
+    ]
 
 
 def _collect_foreign_tax(foreign: _Passed, country: str, result: TaxResult, unit: FilingUnit, *, relief=True) -> None:

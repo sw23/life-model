@@ -427,7 +427,11 @@ class ZZTaxSystem(TaxSystemDefaults):
     # -- who and how --------------------------------------------------------------------------------
 
     def connections(self, person, year):
-        """Resident in the months the person lives in ZZ, non-resident (taxed on ZZ-source income) otherwise."""
+        """For a person tied to ZZ (a ZZ profile: a ZZ residence, citizenship or something situated in ZZ), resident
+        in the months they live in ZZ and non-resident (taxed on ZZ-source income) otherwise; nothing for anyone
+        else."""
+        if self.country not in person.profiles:
+            return []
         months = resident_months(person, year, self.country)
         return segments([RESIDENT if m in months else NONRESIDENT for m in range(1, 13)])
 

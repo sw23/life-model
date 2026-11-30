@@ -109,11 +109,11 @@ def death_tax_systems(person: Any, year: int, month: int) -> list:
     """The tax systems that tax ``person`` as a resident or a citizen in ``year``-``month``, in order: residence
     systems first, then citizenship-only systems (registry order within each). A system connected only as a source
     of income has no death rules for the person."""
-    from .tax_coordinator import registered_tax_systems
+    from .tax_coordinator import involved_tax_systems
     from .tax_system import CITIZEN_ABROAD, RESIDENT
 
     ranked = []
-    for index, system in enumerate(registered_tax_systems()):
+    for index, system in enumerate(involved_tax_systems(person.model)):
         kinds = {segment.kind for segment in system.connections(person, year) if month in segment}
         if RESIDENT in kinds:
             ranked.append((0, index, system))

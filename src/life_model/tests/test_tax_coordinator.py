@@ -251,6 +251,8 @@ class TestOrdering(unittest.TestCase):
             Country(code=code, name=code, currency=Currency(currency, "S$", 2), tax_system=system), test_only=True
         )
         self.addCleanup(unregister_country, code)
+        # The person is tied to the country (its system connects them), so the model involves it.
+        self.model.register_country(code)
         return system
 
     def order(self) -> list[str]:

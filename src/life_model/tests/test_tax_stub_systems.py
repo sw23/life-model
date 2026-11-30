@@ -211,13 +211,13 @@ class TestMarginalCost(unittest.TestCase):
         self.assertEqual((model.year, model.month), (2026, 7))
         coordinator = PaymentUnit.for_member(person).coordinator
         self.assertEqual(coordinator.unit.currency, "ZYD")
-        # The source system first, then the residence system; the U.S. (non-resident, no U.S.-source income) and its
-        # connection are dropped.
+        # The source system first, then the residence system; the U.S., which the model does not involve, is not
+        # asked.
         self.assertEqual([system.country for system in coordinator.systems()], ["ZZ", "ZY"])
         connections = coordinator.connections()
         self.assertEqual(connections["ZZ"][0].segments, (Segment(NONRESIDENT),))
         self.assertEqual(connections["ZY"][0].segments, (Segment(RESIDENT),))
-        self.assertEqual(connections["US"][0].segments, (Segment(NONRESIDENT),))
+        self.assertNotIn("US", connections)
         self.assertAlmostEqual(coordinator.tax_with(), 14200.0, places=6)
         draw = IncomeEntry(IncomeType.PENSION, 1000.0, currency="ZZD", source_country="ZZ")
         self.assertAlmostEqual(coordinator.marginal_cost(person, [draw]), 600.0, places=6)
