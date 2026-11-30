@@ -150,17 +150,19 @@ def _foreign_tax_credit(categories: "Iterable[str]") -> ForeignTaxCredit:
     )
 
 
-#: The U.S. rule for exchange gains on a personal transaction: a gain over $200 is taxed in full, a smaller one
-#: not at all, and a loss is not deductible.
-# vintage: statutory, source: IRC §988(e)(2) ($200 per personal transaction), §165(c) (personal losses)
-US_FX_GAIN_RULE = FxGainRule(taxable=True, losses_deductible=False, de_minimis=200.0, per="transaction", threshold=True)
+#: The U.S. rule for the exchange gain on repaying an individual's personal loan in another currency (a home
+#: mortgage): §988 does not apply to a personal transaction (§988(e)(1)), and its $200 exclusion is for disposing of
+#: foreign currency (§988(e)(2)), not repaying a loan, so the gain is ordinary income in full (§61) and a loss is not
+#: deductible (§165(c): not a business, profit-seeking or casualty loss).
+# vintage: statutory, source: IRC §988(e)(1), (2); §61(a); §165(c)
+US_FX_GAIN_RULE = FxGainRule(taxable=True, losses_deductible=False, per="transaction")
 #: The U.S. treatment of a foreign account kind it has no rule for and no treaty recognizes: growth taxed each year
 #: (as ordinary income: the PFIC mark-to-market default), withdrawals free.
 US_FOREIGN_ACCOUNT_DEFAULT = ForeignAccountDefault()
 #: The income sources of the entries the U.S. adds for a U.S. person (all ordinary, in December).
 PFIC_SOURCE = "pfic_mark_to_market"
 GROWTH_SOURCE = "foreign_account_growth"
-FX_GAIN_SOURCE = "section_988_gain"
+FX_GAIN_SOURCE = "foreign_currency_loan_gain"
 #: The sources of the entries the U.S. adds at the year's end (booked in December).
 YEAR_END_SOURCES = frozenset({PFIC_SOURCE, GROWTH_SOURCE, FX_GAIN_SOURCE})
 _PASSIVE_ADDITIONS = YEAR_END_SOURCES
@@ -505,7 +507,7 @@ class USIncomeView:
     def added_entries(self) -> "list[IncomeEntry]":
         """The income the U.S. adds for a U.S. person: each foreign fund's mark-to-market inclusion, the growth of a
         default-treated foreign account (prorated by the months the U.S. taxes worldwide income), and the
-        taxable §988 gain on repaying a foreign-currency loan (:data:`US_FX_GAIN_RULE`), all ordinary, in
+        taxable exchange gain on repaying a foreign-currency loan (:data:`US_FX_GAIN_RULE`), all ordinary, in
         December."""
         from ...cross_border import annual_growth
 
@@ -584,7 +586,7 @@ def _december(amount: float, source: str, country: str) -> IncomeEntry:
 def us_category(entry: IncomeEntry) -> str:
     """The income category of ``entry`` for the U.S. return: :func:`~life_model.cross_border.income_category`, with
     the U.S. additions in the passive basket (a fund's mark-to-market inclusion, a foreign account's growth, a
-    §988 gain) and a foreign fund's sale as capital gains."""
+    loan's exchange gain) and a foreign fund's sale as capital gains."""
     if entry.source in _PASSIVE_ADDITIONS:
         return "dividends"
     if entry.source == "brokerage_sale" and entry.income_type is IncomeType.ORDINARY:

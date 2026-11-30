@@ -256,7 +256,9 @@ U.S. person for the year.
   other foreign kind's growth is taxed each year and its withdrawals are free (`US_FOREIGN_ACCOUNT_DEFAULT`). A
   foreign brokerage account's funds are PFICs: marked to market each year (§1296; a loss only up to the earlier
   inclusions) with their dividends and gains ordinary. The exchange gain on repaying a foreign-currency loan is
-  §988 income (`US_FX_GAIN_RULE`: over $200 taxed in full, a loss not deductible).
+  ordinary income (`US_FX_GAIN_RULE`): a personal loan is outside §988 (§988(e)(1); its $200 exclusion is for
+  disposing of foreign currency, §988(e)(2)), so the gain is taxed in full (§61) and a loss is not deductible
+  (§165(c)).
 
 **The return.** A dual-status return has no standard deduction and no head of household status (Pub. 519), and a
 couple with a non-resident alien spouse files separately unless they elect (the other spouse, treated as unmarried, files as head of household with a qualifying person: IRC §2(b)(2)(B)). In a month the person lives in the U.S.,
@@ -335,7 +337,7 @@ FBAR and Form 8938 are not modeled) and `medicare_part_b_gap` (a U.S. person abr
 | Form 2555 | Foreign wages and self-employment income of the months abroad, prorated by those months; §911(f) stacking on the regular tax; the whole excluded amount added back to each modified AGI. | Day counts, the bona fide residence and physical presence tests, the housing exclusion, the AMT's stacking, and the deductions §911(d)(6) disallows netted from an add-back (§1411(d)(2)). |
 | PFIC | Mark-to-market every year as ordinary income, in dollars against a dollar basis at the rate of each lot's purchase month (the run's first month for a lot bought before the run); the first year includes the whole unrealized gain. | The §1291 excess-distribution regime, the qualified electing fund election, and the rate history before the run. |
 | A U.S. person's foreign pension | Treaty-deferred: the engine's basis-first withdrawals; contributions are basis except a later U.S. person's that the foreign country deducted. | Pro-rata recovery, and contributions made while a U.S. person counted apart. |
-| §988 on a loan | Each loan's year of principal repaid is one transaction (a gain over $200 taxed, a loss not deducted), at the year's average rate. | Each payment as its own transaction. |
+| The exchange gain on a personal loan | Each loan's year of principal repaid is one transaction (a gain taxed, a loss not deducted), at the year's average rate. | Each payment as its own transaction, and a loan for a business or an investment (§988 itself). |
 | U.S. estate tax residence | Domicile is living in the U.S. in the death month. | An intention to remain or leave, which domicile turns on. |
 | The marital deduction for a spouse who is not a citizen | None, in a model with more than one country (in a U.S.-only model every spouse is taken to be a citizen). | A qualified domestic trust (§2056(d)(2)), a spouse naturalized before the return is filed (§2056(d)(4)), and a treaty's marital credit. |
 | U.S. estate of a non-resident alien | Every asset situated in the U.S. counts; deductions prorated by the U.S. share. | The §2105 exclusions (bank deposits, life insurance), the marital credit of a treaty, and the step-up of the U.S. property's basis. |

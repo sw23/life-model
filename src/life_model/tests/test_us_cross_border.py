@@ -70,11 +70,12 @@ from January), the U.S. second (resident from July): a dual-status year.
 borrowed 800,000 ZYD in January 2025 at 0% for 30 years ($100,000 at 8 ZYD per dollar). After eleven payments she
 owes 800,000 - 11 x 2,222.22 = 775,555.56 ZYD, and pays it off in January 2026; the dollar buys 10 ZYD all of 2026.
 The repayment costs 775,555.56 / 10 = 77,555.56 dollars for a debt worth 775,555.56 / 8 = 96,944.44 when borrowed: a
-§988 gain of **$19,388.89**, over $200, so taxed in full as ordinary (passive) income. Her ZY job pays 480,000 ZYD
-($48,000); ZY taxes it 1,000 + 30% x 470,000 = 142,000 ZYD ($14,200) and not the gain. U.S.: 48,000 + 19,388.89 =
+gain of **$19,388.89**, ordinary (passive) income: a personal loan is outside §988 (§988(e)(1)), so it is taxed in
+full (§61). Her ZY job pays 480,000 ZYD ($48,000); ZY taxes it 1,000 + 30% x 470,000 = 142,000 ZYD ($14,200) and
+not the gain. U.S.: 48,000 + 19,388.89 =
 67,388.89, taxable 51,288.89, tax 1,240 + 4,560 + 22% x 888.89 = **5,995.56**; the general limit 5,995.56 x 48,000 /
 67,388.89 = 4,270.54 is credited, nothing against the passive gain: U.S. tax **$1,725.02** (the gain's share). Had
-the ZYD strengthened, the loss would not be deductible; a gain of $200 or less is not taxed.
+the ZYD strengthened, the loss would not be deductible (§165(c)); a small gain is taxed too.
 
 **Foreign accounts of a U.S. person** (:class:`TestForeignAccounts`):
 
@@ -369,7 +370,7 @@ WEAKER_ZYD = {"USD/ZZD": (4.0, {}), "USD/ZYD": (8.0, {2026: 10.0}), "ZZD/ZYD": (
 
 
 class TestAZYDMortgagePayoff(unittest.TestCase):
-    def test_the_section_988_gain_on_paying_off_a_foreign_currency_mortgage(self):
+    def test_the_exchange_gain_on_paying_off_a_foreign_currency_mortgage(self):
         from ..housing.home import Home, HomeExpenses, Mortgage
 
         _, zy = register_stub_countries(self, zy=ZYTaxSystem(foreign_tax_credit=ForeignTaxCredit()))
@@ -404,7 +405,8 @@ class TestAZYDMortgagePayoff(unittest.TestCase):
     def test_the_rule(self):
         from ..countries.us.cross_border import US_FX_GAIN_RULE
 
-        self.assertEqual(US_FX_GAIN_RULE.taxable_amount([150.0, 200.0]), 0.0)
+        # No $200 exclusion on a loan (§988(e)(2) is for disposing of currency), and no loss (§165(c)).
+        self.assertEqual(US_FX_GAIN_RULE.taxable_amount([150.0, 200.0]), 350.0)
         self.assertEqual(US_FX_GAIN_RULE.taxable_amount([250.0, -5_000.0]), 250.0)
 
 
