@@ -151,6 +151,8 @@ class RegisteredAccount(KindedAccount, Investment):
         #: Contributions and withdrawals this year (reset at the year end).
         self.contributions_ytd = 0.0
         self.withdrawals_ytd = 0.0
+        #: The year's direct transfers in less transfers out (:meth:`transfer_to`; reset at the year end).
+        self.transferred_ytd = 0.0
         #: The balance the year's growth is measured from: the balance at the start of the year, or the opening
         #: balance for an account opened during it (in the account's currency).
         self.balance_at_year_start = float(balance)
@@ -309,6 +311,42 @@ class RegisteredAccount(KindedAccount, Investment):
             self.person.income.add(types[tax], part, source=self.kind.code, origin=self, attributes=attributes)
         return withdrawn
 
+    def transfer_to(self, other: "RegisteredAccount", amount: float) -> float:
+        """Move up to ``amount`` (in this account's currency) directly into ``other``, an account of the same owner,
+        under the kind's :class:`~life_model.account.rules.Transfer` to ``other``'s kind: no income is booked and
+        nothing withheld, the contributions move with their share of the balance, and ``other``'s room is charged
+        only when the rule ``uses_room``. Returns the amount moved.
+
+        Raises:
+            ValueError: ``other`` is another owner's, the kind allows no transfer to ``other``'s kind, or the rule's
+                condition refuses it.
+        """
+        if other.person is not self.person:
+            raise ValueError("a registered account transfers only to another account of the same owner")
+        year = self.model.year
+        rule = next((t for t in self.rules.transfers if t.to_kind == other.kind.code), None)
+        if rule is None:
+            raise ValueError(f"a {self.kind.code} account cannot be transferred to a {other.kind.code} account")
+        if rule.allowed is not None and not rule.allowed(self, other, year):
+            raise ValueError(f"this {self.kind.code} account cannot be transferred to a {other.kind.code} now")
+        moved = min(max(0.0, amount), self.balance)
+        if moved <= 0:
+            return 0.0
+        basis = self.contribution_basis * moved / self.balance
+        self.balance -= moved
+        self.contribution_basis -= basis
+        self.transferred_ytd -= moved
+        cause = f"transfer from {self.kind.code} to {other.kind.code}"
+        arrived = self.model.ledger.post_transfer(moved, self, other, FlowKind.TRANSFER, cause=cause, agent=self.person)
+        other.balance += arrived
+        other.contribution_basis += basis * arrived / moved
+        other.transferred_ytd += arrived
+        state = other.room_state() if rule.uses_room else None
+        if state is not None:
+            other.rules.room.record_contribution(state, arrived)  # type: ignore[union-attr]
+            track_excess(other.rules.room, state, self.person, year, self.model.month)
+        return moved
+
     def withholding_on(self, amount: float, *, required: bool = False) -> list:
         """The tax the kind's country's system withholds from a withdrawal of ``amount``: its ``PayrollItem`` records,
         in the account's currency (none without a system)."""
@@ -413,6 +451,7 @@ class RegisteredAccount(KindedAccount, Investment):
         self._convert_if_due()
         self.contributions_ytd = 0.0
         self.withdrawals_ytd = 0.0
+        self.transferred_ytd = 0.0
         self.distributions = []
 
     def _convert_if_due(self) -> None:

@@ -328,6 +328,43 @@ class TestAverageCostAndLots(_FullPacks):
         self.assertEqual(detail.gain_adjustment, 0)
 
 
+class TestTransfers(_FullPacks):
+    def _accounts(self, rsp_kind=ZZ_RSP):
+        model = _model()
+        zoe = _person(Family(model), "Zoe", 65, country="ZZ")
+        BankAccount(zoe, company="ZZ Bank", balance=1_000, interest_pct=0.0)
+        rsp = RegisteredAccount(zoe, rsp_kind, balance=20_000, basis=10_000, opening_room=0.0, growth_pct=0.0)
+        return model, zoe, rsp
+
+    def test_a_transfer_the_kind_allows_moves_money_without_income_or_room(self):
+        """Zoe moves 8,000 of her 20,000 ``zz_rsp`` (10,000 of contributions) to a ``zz_rif``: 12,000 and 8,000 are
+        left, 4,000 of the contributions move with it, and nothing is booked as income."""
+        model, zoe, rsp = self._accounts()
+        rif = RegisteredAccount(zoe, ZZ_RIF, opening_room=0.0, growth_pct=0.0)
+        self.assertEqual(rsp.transfer_to(rif, 8_000), 8_000)
+        self.assertEqual((rsp.balance, rif.balance), (12_000.0, 8_000.0))
+        self.assertEqual((rsp.contribution_basis, rif.contribution_basis), (6_000.0, 4_000.0))
+        self.assertEqual((rsp.transferred_ytd, rif.transferred_ytd, rif.contributions_ytd), (-8_000.0, 8_000.0, 0.0))
+        self.assertEqual(zoe.income.entries, [])
+        with self.assertRaisesRegex(ValueError, "zz_rif account cannot be transferred to a zz_rsp"):
+            rif.transfer_to(rsp, 1_000)
+        _run(model)
+
+    def test_a_transfer_that_uses_room_charges_the_target(self):
+        """Under a rule that uses the target's room, 3,000 moved into a ``zz_tfsa`` (5,000 of room) leaves 2,000."""
+        import dataclasses
+
+        from ..account.rules import Transfer
+
+        kind = dataclasses.replace(
+            ZZ_RSP, rules=dataclasses.replace(ZZ_RSP.rules, transfers=(Transfer("zz_tfsa", uses_room=True),))
+        )
+        _, zoe, rsp = self._accounts(kind)
+        tfsa = RegisteredAccount(zoe, ZZ_TFSA, growth_pct=0.0)
+        rsp.transfer_to(tfsa, 3_000)
+        self.assertAlmostEqual(tfsa.remaining_contribution_room(), 2_000.0, places=6)
+
+
 class TestPayrollMaximum(_FullPacks):
     def test_two_employers_over_withhold_and_the_return_refunds_it(self):
         model = _model()

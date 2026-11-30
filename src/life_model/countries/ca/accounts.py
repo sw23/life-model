@@ -21,7 +21,7 @@ the kind's treatment in :meth:`CATaxSystem.treatment <life_model.countries.ca.ta
 
 from typing import Any
 
-from ...account.rules import AccountKind, AccountRules, RequiredWithdrawals, RoomState
+from ...account.rules import AccountKind, AccountRules, RequiredWithdrawals, RoomState, Transfer
 from .features import missing
 
 __all__ = ["CA_ACCOUNT_KINDS", "KIND_FEATURES", "MissingRoom", "missing_rule"]
@@ -89,20 +89,34 @@ def missing_rule(feature: str):
     return rule
 
 
-def _rules(feature: str, *, minimum_withdrawals: bool = False) -> AccountRules:
+def _rules(feature: str, *, minimum_withdrawals: bool = False, transfers: tuple = ()) -> AccountRules:
     required = None
     if minimum_withdrawals:
         required = RequiredWithdrawals(start_age=missing_rule(feature), divisor=missing_rule(feature))
-    return AccountRules(room=MissingRoom(feature), eligibility=missing_rule(feature), required_withdrawals=required)
+    return AccountRules(
+        room=MissingRoom(feature),
+        eligibility=missing_rule(feature),
+        required_withdrawals=required,
+        transfers=transfers,
+    )
+
+
+#: The direct transfers between Canadian kinds: an FHSA to an RRSP or RRIF without RRSP room, an RRSP to an FHSA
+#: using FHSA room. Each condition is its feature's (``allowed`` raises until it is filled in).
+_FHSA_TRANSFERS = (
+    Transfer("rrsp", allowed=missing_rule("fhsa")),
+    Transfer("rrif", allowed=missing_rule("fhsa")),
+)
+_RRSP_TRANSFERS = (Transfer("fhsa", uses_room=True, allowed=missing_rule("fhsa")),)
 
 
 #: Every Canadian account kind, in the order the spec lists them.
 CA_ACCOUNT_KINDS = (
-    AccountKind("rrsp", "CA", _rules("rrsp"), name="Registered Retirement Savings Plan"),
+    AccountKind("rrsp", "CA", _rules("rrsp", transfers=_RRSP_TRANSFERS), name="Registered Retirement Savings Plan"),
     AccountKind("spousal_rrsp", "CA", _rules("rrsp"), name="Spousal RRSP"),
     AccountKind("rrif", "CA", _rules("rrif", minimum_withdrawals=True), name="Registered Retirement Income Fund"),
     AccountKind("tfsa", "CA", _rules("tfsa"), name="Tax-Free Savings Account"),
-    AccountKind("fhsa", "CA", _rules("fhsa"), name="First Home Savings Account"),
+    AccountKind("fhsa", "CA", _rules("fhsa", transfers=_FHSA_TRANSFERS), name="First Home Savings Account"),
     AccountKind("lira", "CA", _rules("rrif"), name="Locked-in Retirement Account"),
     AccountKind("rpp_dc", "CA", _rules("rrsp"), name="Defined-contribution registered pension plan"),
 )

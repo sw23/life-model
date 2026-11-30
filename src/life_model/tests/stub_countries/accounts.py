@@ -11,7 +11,7 @@
 * **ZZ ``zz_rsp``** ("Zedland retirement savings plan", ZZD): a deferred plan with an
   :class:`~life_model.account.rules.AnnualLimit` of :data:`ZZ_RSP_LIMIT` a year, contributions only while resident in
   ZZ, a :data:`ZZ_RSP_PENALTY_PCT` (10%) penalty on the taxable part of a withdrawal before
-  :data:`ZZ_RSP_PENALTY_AGE` (60), and a spousal rollover. It becomes a ``zz_rif`` at the end of the year its owner
+  :data:`ZZ_RSP_PENALTY_AGE` (60), and a spousal rollover; it may be transferred to a ``zz_rif`` room-free. It becomes a ``zz_rif`` at the end of the year its owner
   turns :data:`ZZ_RIF_CONVERSION_AGE` (71).
 * **ZZ ``zz_rif``** ("Zedland retirement income fund", ZZD): takes no contributions and pays a yearly minimum from
   :data:`ZZ_RIF_START_AGE` (72): the balance at the start of the year over ``90 - age`` (:func:`zz_rif_divisor`).
@@ -36,6 +36,7 @@ from ...account.rules import (
     Eligibility,
     RequiredWithdrawals,
     Successor,
+    Transfer,
     resident_in_year,
     resident_of,
 )
@@ -104,6 +105,7 @@ ZZ_RSP = AccountKind(
         eligibility=resident_of("ZZ"),
         conversions=(Conversion("zz_rif", ZZ_RIF_CONVERSION_AGE),),
         successor=Successor(spouse=ROLLOVER),
+        transfers=(Transfer("zz_rif"),),
     ),
     name="Zedland retirement savings plan",
     account_class="pension",

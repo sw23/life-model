@@ -62,6 +62,7 @@ __all__ = [
     "RoomModel",
     "RoomState",
     "Successor",
+    "Transfer",
     "UnknownAccountKindError",
     "account_kinds",
     "all_of",
@@ -461,6 +462,17 @@ class RequiredWithdrawals:
 
 
 @dataclass(frozen=True)
+class Transfer:
+    """A direct transfer the kind allows to an account of ``to_kind`` (a code) of the same owner: the money moves
+    without a withdrawal's income or withholding (an FHSA to an RRSP). ``uses_room`` charges the target's room (else
+    it is room-free); ``allowed(source, target, year) -> bool`` is the rule's condition (None: always)."""
+
+    to_kind: str
+    uses_room: bool = False
+    allowed: Callable[[Any, Any, int], bool] | None = None
+
+
+@dataclass(frozen=True)
 class Conversion:
     """The kind becomes ``to_kind`` (a code of the same country) by the end of the year the owner reaches ``by_age``
     (an RRSP becomes a RRIF at 71). The engine does not apply a conversion: the rule is data only."""
@@ -507,6 +519,8 @@ class AccountRules:
     #: ``(account, amount, year) -> None``: the country's rule for an explicit contribution made while ineligible
     #: (a penalty tax, say). None records nothing beyond the contribution.
     ineligible_contribution: Callable[[Any, float, int], None] | None = None
+    #: The direct transfers the kind allows to another kind (:class:`Transfer`; none by default).
+    transfers: tuple["Transfer", ...] = ()
 
 
 @dataclass(frozen=True)

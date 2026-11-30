@@ -182,6 +182,7 @@ FEATURES: tuple[Feature, ...] = (
         ("tax_years.<year>.accounts.fhsa",),
         (
             "accounts: fhsa rules",
+            "the transfers to an RRSP or RRIF and from an RRSP (their allowed conditions)",
             "the monthly excess tax on RoomState.highest_excess",
             "CATaxSystem.treatment",
             "CATaxSystem.withdrawal_withholding",

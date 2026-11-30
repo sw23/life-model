@@ -194,6 +194,7 @@ wherever its owner lives. A pack declares its kinds as `Country.account_kinds`, 
 | `conversions`, `successor` | A forced change of kind at an age (an RRSP becoming a RRIF), and what happens at the owner's death (`Successor`: a spousal rollover or successor holder, an inherited account over `distribution_years`). |
 | `currencies` | The currencies the kind may hold (default: its country's). |
 | `ineligible_contribution` | The country's rule for an explicit contribution made while ineligible (a penalty tax, say). |
+| `transfers` | The direct transfers the kind allows (`Transfer(to_kind, uses_room=False, allowed=None)`): `RegisteredAccount.transfer_to(other, amount)` moves money to another account of the owner without income or withholding, charging the target's room only when `uses_room` (an FHSA to an RRSP is room-free). |
 
 A person's room under a kind lives in their profile for the kind's country (`person.profile(cc).rooms`, a
 `RoomState` per room group), so it follows them across accounts and years. Every room model rolls its state one
