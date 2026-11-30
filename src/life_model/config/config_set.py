@@ -20,7 +20,7 @@ the country is asked for. Nothing is loaded for a model that only reads the U.S.
 from typing import TYPE_CHECKING
 
 from ..countries import Country, get_country, known_countries
-from .models import BaseFinancialConfigModel, CountryConfigModel, FinancialConfigModel
+from .models import BaseFinancialConfigModel, CostLevels, CountryConfigModel, FinancialConfigModel
 
 if TYPE_CHECKING:
     from .financial_config import FinancialConfig
@@ -46,6 +46,7 @@ class ConfigSet:
         self.us = us
         self._defaults: dict[str, CountryConfigModel] = {}
         self._year_configs: dict[tuple[str, int, int], CountryConfigModel] = {}
+        self._cost_levels: dict[tuple[str, int], CostLevels | None] = {}
 
     @property
     def base(self) -> BaseFinancialConfigModel:
@@ -89,6 +90,20 @@ class ConfigSet:
                     raise MissingCountryConfigError(f"{country.name} ({country.code}) has no config model")
                 model = self._defaults[country.code] = country.config_model.load_defaults()
         return model
+
+    def cost_levels(self, code: str) -> CostLevels | None:
+        """Country ``code``'s cost levels (``CountryConfigModel.cost_levels()`` of its config), None for a country
+        that publishes none or has no config model; cached per config. A pack whose cost levels are not filled in
+        may raise from its hook (Canada's ``CountryFeatureMissing``)."""
+        try:
+            config = self.country(code)
+        except MissingCountryConfigError:
+            return None
+        model = config.model if config is self.us else config
+        key = (code, id(model))
+        if key not in self._cost_levels:
+            self._cost_levels[key] = model.cost_levels()
+        return self._cost_levels[key]
 
     def year_config(self, code: str, year: int, inflation_factor: float) -> CountryConfigModel:
         """Non-U.S. country ``code``'s config for ``year``, projected with ``inflation_factor`` and cached."""

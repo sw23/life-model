@@ -2486,10 +2486,10 @@ class Person(LifeModelAgent):
         for care in self.long_term_care:
             care.settle_at_death()
 
-        healthcare = self.model.config.healthcare
-        cost = healthcare.funeral_cost * self.model.economy.cumulative_inflation(self.model.year)
+        end_of_life = self.model.cost_level(self, "end_of_life")
+        cost = end_of_life.funeral_cost * self.model.economy.cumulative_inflation(self.model.year)
         for medical in self.medical_costs:
-            cost += medical.final_year_cost(healthcare.final_year_medical_multiplier)
+            cost += medical.final_year_cost(end_of_life.final_year_medical_multiplier)
         unpaid = self.deduct_from_bank_accounts(
             cost, kind=FlowKind.SPENDING, sink="end-of-life costs", cause=f"{self.name}'s end-of-life costs"
         )

@@ -114,8 +114,8 @@ class TestStubDefaultCountry(unittest.TestCase):
 
     @pytest.mark.xfail(
         strict=True,
-        reason="waits for child costs read from the residence country, a person's retirement-age event that does not "
-        "read the U.S. config, country profiles made only on connection and neutral validator wording",
+        reason="waits for a person's retirement-age event and the validator's Medicare-gap check that do not read the "
+        "U.S. config, country profiles made only on connection and neutral validator wording",
     )
     def test_a_stub_default_country_needs_nothing_from_the_us(self):
         from ..config.models import USConfigModel
@@ -239,11 +239,6 @@ class TestGeneratedDocs(unittest.TestCase):
                     labeled.append(f"{model.__name__}.{name}: {row[2]}")
         self.assertEqual(labeled, [])
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="waits for cost levels read from the residence country and neutral constructors' money shown without "
-        "a currency",
-    )
     def test_the_cheat_sheet_shows_no_dollars_on_a_neutral_constructor(self):
         text = (REPO / "docs" / "constructor-cheatsheet.md").read_text(encoding="utf-8")
         sections = _sections(text)

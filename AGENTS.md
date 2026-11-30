@@ -331,8 +331,9 @@ notes go in the git-ignored `CLAUDE.local.md`.
   residency timeline.
 - Silent defaults: `Person` is immortal and files single unless told otherwise; `Spending` and
   `Salary` growth default to 0%; rent rises 5%; investments grow at 7%; cash earns 0% and surplus
-  cash is never invested without a `SavingsPolicy`; every child costs the configured bands on top of
-  spending; health costs stop with the job (no coverage before Medicare, no Medicare premiums without
+  cash is never invested without a `SavingsPolicy`; every child costs its parent's residence country's bands
+  (`model.cost_level(person, "children")`; a country without cost levels is an error, never another country's) on
+  top of spending; health costs stop with the job (no coverage before Medicare, no Medicare premiums without
   `healthcare`); funeral and final-year medical costs are charged only for a person with a `healthcare`
   block; long-term care is off unless `healthcare.long_term_care`, and an unpaid care cost becomes debt
   unless `healthcare.medicaid` (an `ltc` policy without `long_term_care` only pays premiums); an assisted

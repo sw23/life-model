@@ -98,28 +98,34 @@ class Child(LifeModelAgent):
         return ((self.model.year * 12 + month) - (self.birth_year * 12 + born)) // 12
 
     @property
+    def bands(self):
+        """The child cost bands this month: the parent's residence country's
+        (:class:`~life_model.config.models.ChildCostLevels`, in that country's currency)."""
+        return self.model.cost_level(self.person, "children")
+
+    @property
     def in_college_band(self) -> bool:
         """Whether the child is in the college-cost band this year (by the age reached this year; tax rules
         such as the student dependent test read it)."""
-        cfg = self.model.config.dependents
+        cfg = self.bands
         return cfg.college_start_age <= self.age < cfg.college_start_age + cfg.college_years
 
     @property
     def in_college_band_now(self) -> bool:
         """Whether this month is one of the child's college months (by exact age: from the month of the
         ``college_start_age`` birthday for ``college_years`` years)."""
-        cfg = self.model.config.dependents
+        cfg = self.bands
         return cfg.college_start_age <= self.age_now < cfg.college_start_age + cfg.college_years
 
     def nominal_cost_for_age(self, age: int) -> float:
         """Start-year-dollar cost of the child at ``age`` (before inflation indexing).
 
-        Age bands (from config): childcare (0 .. CHILDCARE_END_AGE-1), school-age
+        Age bands (:attr:`bands`, the residence country's): childcare (0 .. CHILDCARE_END_AGE-1), school-age
         (CHILDCARE_END_AGE .. adult_age-1), and college (college_start_age .. +college_years).
         Costs are zero for a not-yet-born child (negative age) and for an adult past the college
         band.
         """
-        cfg = self.model.config.dependents
+        cfg = self.bands
         if age < 0:
             return 0.0
         if age < cfg.adult_age and self.cost_annual is not None:

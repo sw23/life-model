@@ -287,6 +287,16 @@ FEATURES: tuple[Feature, ...] = (
         ("CAHealthSystem",),
     ),
     Feature(
+        "cost_levels",
+        "Cost levels",
+        "What a household in Canada costs unless the spec enters its own, in CAD: the child cost bands and their "
+        "ages, the long-term care costs and hazards, and the funeral cost and final-year medical multiplier.",
+        "A Canadian resident's child; long-term care (people[].healthcare.long_term_care); healthcare costs charged "
+        "at a death (people[].healthcare).",
+        (),
+        ("CAConfigModel.cost_levels",),
+    ),
+    Feature(
         "life_table",
         "Life table",
         "The Statistics Canada period life table, for stochastic mortality and annuity pricing while living in Canada.",

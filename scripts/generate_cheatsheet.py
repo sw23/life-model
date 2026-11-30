@@ -116,10 +116,18 @@ def silent_defaults() -> list[tuple[str, str, str]]:
     """(setting, default, what it means) rows, values read from the code and packaged config."""
     from life_model.config.financial_config import FinancialConfig
     from life_model.people.tax_unit import DEFAULT_WITHDRAWAL_ORDER
-    from life_model.spec.docs import child_cost_bands
+    from life_model.spec.docs import child_band_countries, child_cost_bands
 
     config = FinancialConfig()
-    child_bands = child_cost_bands()
+    child_bands = "; ".join(
+        f"{country.name}: "
+        + ", ".join(
+            f"{band} {amount:,.0f} {country.currency.code}/yr (ages {ages})"
+            for band, ages, amount, _ in child_cost_bands(bands)
+        )
+        for country, bands in child_band_countries()
+        if not isinstance(bands, str)
+    )
     economy = config.economy
     state = config.tax.state
     card = config.debt.credit_card
@@ -247,7 +255,7 @@ def silent_defaults() -> list[tuple[str, str, str]]:
             f"{card.default_interest_rate:g}% APR, {_fmt(_param(card_cls, 'payment_strategy').default)}",
             (
                 f"Minimum payments ({card.default_minimum_payment_percent:g}% of the balance, at least "
-                f"${card.default_minimum_payment_floor:g}) unless a strategy is given."
+                f"{card.default_minimum_payment_floor:g} in the card's currency) unless a strategy is given."
             ),
         ),
         (
@@ -280,10 +288,11 @@ def silent_defaults() -> list[tuple[str, str, str]]:
         ),
         (
             "`Child(cost_annual=None, college_cost_annual=None)`",
-            ", ".join(f"{band} ${amount:,.0f}/yr (ages {ages})" for band, ages, amount, _ in child_bands),
+            f"the residence country's cost levels ({child_bands})",
             (
-                "Every child costs the configured bands (start-year dollars, inflation-grown) **on top of** the "
-                "person's spending, which excludes modeled child costs (the spec validator warns per child). Set "
+                "Every child costs the bands of the parent's residence country (start-year money of its currency, "
+                "inflation-grown) **on top of** the person's spending, which excludes modeled child costs (the spec "
+                "validator warns per child; a country without bands is an error). Set "
                 "`cost_override_annual: 0` when the budget already includes the child, `college_cost_annual` for "
                 "college (0: none)."
             ),

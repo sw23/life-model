@@ -329,6 +329,14 @@ class CAConfigModel(CountryConfigModel):
         """Federal and Ontario amounts are indexed to the CAD CPI, so years past the table are projected."""
         return True
 
+    def cost_levels(self):
+        """Canada's cost levels.
+
+        Raises:
+            CountryFeatureMissing: always (feature ``cost_levels``: the Canadian cost data is not filled in yet).
+        """
+        raise missing("cost_levels")
+
     def for_year(self, year: int, inflation_factor: float = 1.0) -> "CAConfigModel":
         """The config with ``year`` in effect: its table entry, or None when the table has no entry for it (an empty
         table, or a year before the first one).

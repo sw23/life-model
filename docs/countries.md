@@ -43,9 +43,16 @@ test packs ZZ and ZY (`life_model/tests/stub_countries/`) are small ones, regist
    `person.regions_in_year(cc, year)` read any country's regions; `state_at` and `states_in_year` are their U.S.
    spellings.
 2. **Config.** A `CountryConfigModel` subclass (`config_model=`) with the year-keyed constants and their
-   `# vintage:` comments. Neutral code reads it through `model.country_config(cc)` and `model.year_config_for(cc,
-   year)`, never `model.config` (which stays the U.S. view, loaded only when read), and the neutral sections through
-   `model.base_config`. A scenario patches it under `countries: {CC: ...}`.
+   `# vintage:` comments, and its **cost levels**: `cost_levels()` returns a `CostLevels` in the country's currency
+   (`children`: the child cost bands and their ages; `long_term_care`: the care costs and hazards; `end_of_life`: the
+   funeral cost and final-year medical multiplier), each part None when the country does not publish it. Neutral
+   code reads the residence country's through `model.cost_level(person, part)`; there is no fallback to another
+   country's: a household that relies on a missing part is the validator error `missing_cost_levels` (a child, care
+   costs, or a death with healthcare costs), and the engine raises `MissingCostLevelsError`. The out-of-pocket medical
+   curve is the health system's (`HealthSystem.out_of_pocket_bands`), not a cost level. Neutral code reads the
+   config through `model.country_config(cc)` and `model.year_config_for(cc, year)`, never `model.config` (which stays
+   the U.S. view, loaded only when read), and the neutral sections through `model.base_config`. A scenario patches it
+   under `countries: {CC: ...}`.
 3. **Spec fragment** (`spec_fragment=`, a zero-argument callable returning a `SpecFragment`): the residence entry
    model (`{from, country: CC, <region field>}`), a person block, account kinds, events and elections. The schema
    picks the fragments up at import; `scripts/generate_household_spec_docs.py` documents them. The builder delivers
@@ -86,9 +93,9 @@ test packs ZZ and ZY (`life_model/tests/stub_countries/`) are small ones, regist
     and an exchange rate to the reporting currency (`economy.fx.pairs`; two other currencies convert through it). A
     spec can override both (`economy.currencies`, `economy.fx`).
 11. **Registry slots the engine does not read.** The registry checks and keeps these, and no engine code reads
-    them: `reconciler` (a reconciliation with the forms filed there), `aliases` (legacy attribute names on neutral
-    classes), and the config model's `cost_levels()` (None by default). `frame_replaces_neutral` and
-    `legacy_return_keys` (legacy output shapes) are read: see [Outputs](#outputs).
+    them: `reconciler` (a reconciliation with the forms filed there) and `aliases` (legacy attribute names on neutral
+    classes). `frame_replaces_neutral` and `legacy_return_keys` (legacy output shapes) are read: see
+    [Outputs](#outputs).
 12. **Tests and docs.** A hand-worked worksheet test in the style of the household goldens, strict checks with
     conservation per currency, and a section here. Run the neutral audit (`tests/test_neutral_audit.py`): no
     module outside the packs may import the pack, name its country or currency code, or read its config paths.
@@ -660,9 +667,10 @@ its own (the stub ZZ's `zz_statement`).
   years, non-resident aliens, Form 1116 and Form 2555, foreign accounts and PFICs, §988, estates, Medicare abroad)
   in its "The United States" section.
 - **Currencies.** A person's U.S. tax stats are in dollars whatever the reporting currency; `explain()`'s ledger
-  sections add amounts in their own currencies. The cost bands of children, dependants and long-term care come from
-  the configuration in the spending's currency (an entered cost is the spending's); medical cost bands are in the
-  health system's currency and insurance premiums in the policy's, both converted. Inheritances are converted: a
+  sections add amounts in their own currencies. The cost bands of children and long-term care and the end-of-life
+  costs are the residence country's cost levels, in its currency, which is the spending's (an entered cost is the
+  spending's); medical cost bands are in the health system's currency and insurance premiums in the policy's, both
+  converted. Inheritances are converted: a
   decedent's carried debt becomes the heir's in the heir's currency, an inherited lump sum lands converted, and an
   inherited ten-year account keeps the currency of the account it came from.
 - **A spending budget that never moved** grows with the reporting currency's inflation, even in a foreign currency;
@@ -739,6 +747,7 @@ The features and their status (generated from `features.py` by `scripts/generate
 | `housing` (Housing) | missing | CMHC mortgage-default insurance added to the principal, Ontario land transfer tax with Toronto's municipal tax and the first-time-buyer refunds, no mortgage-interest deduction, and the principal residence exemption on a sale. | A home a Canadian resident owns or buys; housing[].canada. |
 | `death` (Death and estates) | missing | The deemed disposition of capital property at death with the spousal rollover, registered accounts on the final return unless they roll over, the TFSA successor holder, and the Ontario Estate Administration Tax. | A death in the run: a death_age it reaches, a die event, or stochastic mortality. |
 | `health` (Health) | missing | OHIP, the Ontario Drug Benefit, out-of-pocket cost bands, long-term care co-payments and the medical expense credit's inputs. | Health costs for a Canadian resident (people[].healthcare). |
+| `cost_levels` (Cost levels) | missing | What a household in Canada costs unless the spec enters its own, in CAD: the child cost bands and their ages, the long-term care costs and hazards, and the funeral cost and final-year medical multiplier. | A Canadian resident's child; long-term care (people[].healthcare.long_term_care); healthcare costs charged at a death (people[].healthcare). |
 | `life_table` (Life table) | missing | The Statistics Canada period life table, for stochastic mortality and annuity pricing while living in Canada. | Stochastic mortality, an annuity, or a pension's computed lump sum or actuarial survivor reduction for a Canadian resident. |
 | `indexation` (Indexation) | missing | Projecting the year table past its last published year by the CAD CPI, each amount rounded as its statute says. | A run past the last year in tax_years (once the table has a year). |
 | `cross_border` (Cross-border) | missing | Part-year and non-resident returns, the departure and arrival rules, Canada's view of foreign registered plans, and the foreign tax credit. | A Canadian connection in a month the person does not live in Canada (an account there, or a move); a Canadian resident's U.S. account, U.S. job or Social Security; a non-resident's claim on ca_cpp or ca_oas. |

@@ -92,7 +92,8 @@ class LongTermCare(LifeModelAgent):
         super().__init__(cast(LifeModel, person.model))
         self.model: LifeModel = cast(LifeModel, self.model)
         self.person = person
-        self.config = self.model.config.healthcare.long_term_care
+        # The residence country's long-term care costs and hazards when the agent is created.
+        self.config = self.model.cost_level(person, "long_term_care")
         self.medicaid = medicaid
         if facility_spending_offset_pct is not None and not 0 <= facility_spending_offset_pct <= 100:
             raise ValueError(f"facility_spending_offset_pct must be 0-100, got {facility_spending_offset_pct}")

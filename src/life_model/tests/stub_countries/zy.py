@@ -86,6 +86,9 @@ disposition), and ZY levies no estate tax. With a ``log``, the tax system record
 "basis_at_death" | "estate_tax", ...)`` and the property rules ``("ZY", "probate", value)``, so a test can see the
 order the death hooks run in.
 
+**Cost levels**: :data:`~._common.STUB_COST_LEVELS` in ZYD, through ZY's config model
+(:class:`~._common.StubConfigModel`).
+
 ``register_zy(case)`` registers the country for one test; ``zy_country(system)`` is its registry entry.
 """
 
@@ -134,6 +137,7 @@ from ...tax_system import (
     YearEndSettlement,
 )
 from ._common import (
+    StubConfigModel,
     booked,
     booked_entries,
     deductible_contributions,
@@ -878,6 +882,7 @@ def zy_country(
         public_pensions=(ZY_PENSION, *(pensions or ())),
         property_rules=property_rules or ZYPropertyRules(),
         profile_factory=ZYProfile,
+        config_model=StubConfigModel,
     )
 
 

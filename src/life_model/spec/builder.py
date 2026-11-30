@@ -1543,7 +1543,7 @@ def _college_end(account) -> "tuple[int, int] | None":
     if not isinstance(account, Plan529) or not isinstance(account.beneficiary, Child):
         return None
     child = account.beneficiary
-    year = child.birth_year + child.model.config.dependents.college_start_age
+    year = child.birth_year + child.bands.college_start_age
     month = child.birth_month or 1
     return (year, month - 1) if month > 1 else (year - 1, 12)
 

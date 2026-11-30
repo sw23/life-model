@@ -54,6 +54,9 @@ variant: a waiting period, a totalized pension).
 long-term-care program. :data:`ZZ_MORTALITY_TABLE` is a stub table: ``q`` is :data:`ZZ_MORTALITY_Q` (1%) for men and
 half that for women below age 80, and 1.0 from 80 (a resident of 80 dies in the first month). ZZ has no property rules.
 
+**Cost levels**: :data:`~._common.STUB_COST_LEVELS` in ZZD, through ZZ's config model
+(:class:`~._common.StubConfigModel`, which holds nothing else).
+
 **Invariant**: :func:`zz_taxes_non_negative` (no ZZ return has a negative resident or non-resident tax), run after
 ``payroll_maximums`` for a model that involves ZZ. **Tools**: ZZ declares a tool of its own, ``zz_statement``, which
 supports a household that involves ZZ alone.
@@ -98,7 +101,15 @@ from ...tax_system import (
     WithheldTax,
     YearEndSettlement,
 )
-from ._common import booked, deductible_contributions, in_system_currency, money_lines, resident_months, segments
+from ._common import (
+    StubConfigModel,
+    booked,
+    deductible_contributions,
+    in_system_currency,
+    money_lines,
+    resident_months,
+    segments,
+)
 from .accounts import ZZ_ACCOUNT_KINDS, stub_fragment
 from .treatments import zz_treatment
 
@@ -641,6 +652,7 @@ def zz_country(system: "ZZTaxSystem | None" = None, *, pension=None, health_syst
         health_system=health_system or ZZ_HEALTH_SYSTEM,
         mortality_table=ZZ_MORTALITY_TABLE,
         profile_factory=ZZProfile,
+        config_model=StubConfigModel,
         invariants=(("zz_taxes_non_negative", zz_taxes_non_negative, "payroll_maximums"),),
         supported_tools=frozenset({"zz_statement"}),
     )

@@ -1714,6 +1714,62 @@ class HealthcareConfig(BaseHealthcareConfig):
     medical_deduction_agi_floor: float = Field(default=7.5, ge=0, le=100)
 
 
+class ChildCostLevels(StrictModel):
+    """A country's child cost bands (:class:`CostLevels`): the yearly cost of a child by age band, in start-year
+    money of the country's currency, and the band ages. The childcare band ends at
+    :attr:`Child.CHILDCARE_END_AGE <life_model.dependents.child.Child.CHILDCARE_END_AGE>`."""
+
+    childcare_annual_cost: float = Field(ge=0)
+    school_age_annual_cost: float = Field(ge=0)
+    college_annual_cost: float = Field(ge=0)
+    college_start_age: int = Field(ge=0)
+    college_years: int = Field(ge=0)
+    #: The age a child stops costing the childcare and school-age bands (and an entered ``cost_annual``).
+    adult_age: int = Field(ge=0)
+
+
+class EndOfLifeCosts(StrictModel):
+    """A country's end-of-life costs (:class:`CostLevels`): the funeral cost (start-year money of the country's
+    currency) and the final-year medical cost as a multiple of the person's yearly medical cost."""
+
+    funeral_cost: float = Field(ge=0)
+    final_year_medical_multiplier: float = Field(ge=0)
+
+
+class CostLevels(StrictModel):
+    """A country's cost levels, in its currency: what a household there costs unless the spec enters its own.
+
+    ``CountryConfigModel.cost_levels()`` returns one (or None when the pack publishes none), and neutral code reads
+    the residence country's through ``model.cost_level(person, part)``. Each part is None when the country does not
+    publish it; a household that relies on a missing part is a validator error (``missing_cost_levels``). The
+    out-of-pocket medical curve is not a part: it is the residence country's health system's
+    (``HealthSystem.out_of_pocket_bands``).
+    """
+
+    #: The parts and how errors name them.
+    PARTS: ClassVar[dict[str, str]] = {
+        "children": "child cost bands",
+        "long_term_care": "long-term care costs",
+        "end_of_life": "end-of-life costs",
+    }
+
+    children: ChildCostLevels | None = None
+    long_term_care: "LongTermCareConfig | None" = None
+    end_of_life: EndOfLifeCosts | None = None
+
+
+class MissingCostLevelsError(LookupError):
+    """A country publishes no cost levels of a part a household relies on (``country`` and ``part`` say which)."""
+
+    def __init__(self, country: str, part: str):
+        self.country = country
+        self.part = part
+        super().__init__(
+            f"{country} publishes no {CostLevels.PARTS.get(part, part)}: enter the costs in the spec, or add them to "
+            "the country pack's cost levels (CountryConfigModel.cost_levels)"
+        )
+
+
 class EquityCompConfig(StrictModel):
     """Defaults for stock compensation.
 
@@ -1822,8 +1878,8 @@ class CountryConfigModel(StrictModel):
         country's currency from the last published year to ``year`` (1.0 inside the table)."""
         return self
 
-    def cost_levels(self) -> Any:
-        """The country's cost levels in its currency (child cost bands, medical cost bands, long-term care, the
+    def cost_levels(self) -> CostLevels | None:
+        """The country's cost levels in its currency (:class:`CostLevels`: child cost bands, long-term care, the
         funeral cost and the final-year multiplier), or None when the pack publishes none (the default)."""
         return None
 
@@ -1992,6 +2048,21 @@ class USConfigModel(BaseFinancialConfigModel, CountryConfigModel):
 
     def published_years(self) -> tuple[int, ...]:
         return tuple(sorted(self.tax_years))
+
+    def cost_levels(self) -> CostLevels:
+        """The U.S. cost levels: the child bands of ``dependents``, ``healthcare.long_term_care`` (the same object)
+        and the funeral cost and final-year multiplier of ``healthcare``."""
+        dependents, healthcare = self.dependents, self.healthcare
+        return CostLevels.model_construct(
+            children=ChildCostLevels.model_construct(
+                **{name: getattr(dependents, name) for name in ChildCostLevels.model_fields}
+            ),
+            long_term_care=healthcare.long_term_care,
+            end_of_life=EndOfLifeCosts.model_construct(
+                funeral_cost=healthcare.funeral_cost,
+                final_year_medical_multiplier=healthcare.final_year_medical_multiplier,
+            ),
+        )
 
     def indexes_unpublished_years(self) -> bool:
         return self.tax_years_projection == "inflation_indexed"

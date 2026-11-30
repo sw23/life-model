@@ -34,9 +34,11 @@ from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ValidationError
 
+from ..config.config_set import ConfigSet
 from ..config.financial_config import FinancialConfig, default_financial_config
-from ..config.models import DEFAULT_STATE_KEY
+from ..config.models import DEFAULT_STATE_KEY, CostLevels
 from ..countries import (
+    CountryRuleMissing,
     RegionFieldError,
     UnknownCountryError,
     UnknownRegionError,
@@ -47,7 +49,7 @@ from ..countries import (
     parse_jurisdiction,
     require_supported,
 )
-from ..currency import UnknownCurrencyError, get_currency, known_currencies
+from ..currency import UnknownCurrencyError, format_money, get_currency, known_currencies
 from ..health_system import coverage_gap_months
 from . import fragments
 from . import schema as s
@@ -341,6 +343,7 @@ class _SpecChecker:
         self.check_children()
         self.check_retirement_gaps()
         self.check_late_life_costs()
+        self.check_cost_levels()
         self.check_cash_sweep()
         self.check_withdrawal_floors()
         self.check_fragments()
@@ -425,6 +428,82 @@ class _SpecChecker:
     LOW_CASH_YIELD_PCT = 1.0
     #: Runs at least this long get the surplus-cash warning.
     LONG_RUN_YEARS = 10
+
+    @functools.cached_property
+    def config_set(self) -> ConfigSet:
+        """The countries' configs around the spec's config (for their cost levels)."""
+        return ConfigSet(self.config)
+
+    def cost_part(self, country: str, part: str) -> Any:
+        """``part`` of ``country``'s cost levels (``CountryConfigModel.cost_levels()``), or None when the country
+        publishes none, its pack has not filled them in (that pack's own check reports it) or it is unknown."""
+        try:
+            levels = self.config_set.cost_levels(country)
+        except (CountryRuleMissing, UnknownCountryError):  # reported by the pack's own check, or the residence check
+            return None
+        return None if levels is None else getattr(levels, part)
+
+    def lived_in(self, person: s.Person) -> list[str]:
+        """The countries ``person`` lives in during the run: the first one, each residency entry's and each move's
+        (a move by the person or by a spouse moves both), in order, once each."""
+        countries = [self.first_country(person)]
+        countries += [self.entry_country(entry) for entry in person.residency or ()]
+        pairs = [tuple(m.spouses) for m in self.spec.relationships.marriages]
+        pairs += [(e.person, e.spouse) for e in self.spec.events if isinstance(e, s.MarryEvent)]
+        partners = {b for a, b in pairs if a == person.id} | {a for a, b in pairs if b == person.id}
+        for event in self.spec.events:
+            if isinstance(event, s.MoveEvent) and (event.person == person.id or event.person in partners):
+                country = self.move_country(event)
+                if country is not None:
+                    countries.append(country)
+        return list(dict.fromkeys(countries))
+
+    def check_cost_levels(self) -> None:
+        """A household that relies on a country's cost levels needs that country to publish them
+        (``missing_cost_levels``): every country a person lives in during the run needs its child cost bands for
+        their children (the band ages apply even to entered costs), its long-term care costs for
+        ``healthcare.long_term_care``, and its end-of-life costs for a person with healthcare who can die in the run.
+        A pack whose cost levels are not filled in reports them itself (Canada's ``cost_levels`` feature)."""
+        dies_by_event = {e.person for e in self.spec.events if getattr(e, "action", None) == "die"}
+        for i, p in enumerate(self.spec.people):
+            path = f"people[{i}]"
+            care = p.healthcare
+            needs = []
+            if p.children:
+                needs.append(("children", f"{path}.children", "children"))
+            if care is not None and care.long_term_care:
+                needs.append(("long_term_care", f"{path}.healthcare.long_term_care", "long-term care"))
+            dies = (
+                p.id in dies_by_event
+                or p.mortality == "stochastic"
+                or (
+                    p.mortality == "fixed_age" and p.death_age is not None and self._year_at(p, p.death_age) <= self.end
+                )
+            )
+            if (
+                dies
+                and care is not None
+                and (
+                    care.medical_costs or care.medical_costs_annual is not None or care.medicare or care.long_term_care
+                )
+            ):
+                needs.append(("end_of_life", f"{path}.healthcare", "a death with healthcare costs"))
+            for country in self.lived_in(p):
+                try:
+                    levels = self.config_set.cost_levels(country)
+                except (CountryRuleMissing, UnknownCountryError):  # reported elsewhere (see cost_part)
+                    continue
+                for part, where, why in needs:
+                    if levels is None or getattr(levels, part) is None:
+                        name = get_country(country).name
+                        self.error(
+                            where,
+                            f"{name} ({country}) publishes no {CostLevels.PARTS[part]}, and {p.name}'s {why} in "
+                            f"{country} need them.",
+                            f"add the {CostLevels.PARTS[part]} to the {name} pack's cost levels "
+                            "(CountryConfigModel.cost_levels), or remove what needs them.",
+                            "missing_cost_levels",
+                        )
 
     def check_late_life_costs(self) -> None:
         """Warn when an ltc policy has no care need to pay for, and when a person who can die in the run has
@@ -527,30 +606,34 @@ class _SpecChecker:
                 )
 
     def check_children(self) -> None:
-        """Warn about every configured child-cost band a child gets by default (they come on top of the
-        person's spending, which excludes modeled child costs), and about care_expenses_annual without a
-        birth month."""
+        """Warn about every child-cost band a child gets by default (the parent's residence country's cost levels at
+        the start; they come on top of the person's spending, which excludes modeled child costs), and about
+        care_expenses_annual without a birth month."""
         from ..dependents.child import Child
 
-        dep = self.config.dependents
-        bands = [
-            ("childcare", 0, Child.CHILDCARE_END_AGE - 1, dep.childcare_annual_cost, "cost_override_annual"),
-            (
-                "school age",
-                Child.CHILDCARE_END_AGE,
-                dep.adult_age - 1,
-                dep.school_age_annual_cost,
-                "cost_override_annual",
-            ),
-            (
-                "college",
-                dep.college_start_age,
-                dep.college_start_age + dep.college_years - 1,
-                dep.college_annual_cost,
-                "college_cost_annual",
-            ),
-        ]
         for p_index, person in enumerate(self.spec.people):
+            country = self.first_country(person)
+            dep = self.cost_part(country, "children") if person.children else None
+            currency = get_country(country).currency.code if dep is not None else None
+            bands = []
+            if dep is not None:
+                bands = [
+                    ("childcare", 0, Child.CHILDCARE_END_AGE - 1, dep.childcare_annual_cost, "cost_override_annual"),
+                    (
+                        "school age",
+                        Child.CHILDCARE_END_AGE,
+                        dep.adult_age - 1,
+                        dep.school_age_annual_cost,
+                        "cost_override_annual",
+                    ),
+                    (
+                        "college",
+                        dep.college_start_age,
+                        dep.college_start_age + dep.college_years - 1,
+                        dep.college_annual_cost,
+                        "college_cost_annual",
+                    ),
+                ]
             for c_index, child in enumerate(person.children):
                 path = f"people[{p_index}].children[{c_index}]"
                 parts = []
@@ -562,7 +645,7 @@ class _SpecChecker:
                     if first > last:
                         continue
                     span = f"{first}" if first == last else f"{first}-{last}"
-                    parts.append(f"{band} ${amount:,.0f}/yr (ages {low}-{high}, {span})")
+                    parts.append(f"{band} {format_money(amount, currency)}/yr (ages {low}-{high}, {span})")
                 if parts:
                     self.warn(
                         path,

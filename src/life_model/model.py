@@ -26,7 +26,7 @@ from .ledger import LEDGER_COLUMNS, CashFlowLedger
 from .registry import ModelRegistries
 
 if TYPE_CHECKING:
-    from .config.models import BaseFinancialConfigModel
+    from .config.models import BaseFinancialConfigModel, CostLevels
     from .fx import FxService
     from .results import RunResult
 
@@ -1246,6 +1246,25 @@ class LifeModel(mesa.Model):
         Raises :class:`~life_model.countries.UnknownCountryError` for an unregistered code.
         """
         return self.config_set.country(code)
+
+    def cost_levels(self, person: Any) -> "CostLevels":
+        """The cost levels of ``person``'s residence country this month (:class:`~life_model.config.models.CostLevels`,
+        in that country's currency); every part None for a country that publishes none."""
+        from .config.models import CostLevels
+
+        levels = self.config_set.cost_levels(person.residence.country)
+        return CostLevels() if levels is None else levels
+
+    def cost_level(self, person: Any, part: str) -> Any:
+        """One part of :meth:`cost_levels` (``"children"``, ``"long_term_care"`` or ``"end_of_life"``); raises
+        :class:`~life_model.config.models.MissingCostLevelsError` naming the country and the part when the country
+        does not publish it."""
+        found = getattr(self.cost_levels(person), part)
+        if found is None:
+            from .config.models import MissingCostLevelsError
+
+            raise MissingCostLevelsError(person.residence.country, part)
+        return found
 
     def year_config_for(self, code: str, year: int):
         """Country ``code``'s config with ``year``'s table in effect.

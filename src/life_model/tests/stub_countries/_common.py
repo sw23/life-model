@@ -4,16 +4,62 @@
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
 """What the stub tax systems share: months of residence, connection segments, the year's entries of a member in
-a system's currency, a payer's amount in a system's currency, the contributions a system deducts and the detail
-lines of a return."""
+a system's currency, a payer's amount in a system's currency, the contributions a system deducts, the detail
+lines of a return, and the cost levels (:data:`STUB_COST_LEVELS`, through :class:`StubConfigModel`)."""
 
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
+from ...config.models import CostLevels, CountryConfigModel
 from ...currency import format_money
 from ...tax.income import IncomeEntry
 from ...tax_system import FilingUnit, Segment, TaxInputs
+
+#: The stub countries' cost levels, in each one's currency: the packaged U.S. numbers (childcare 12,000, school
+#: age 8,000 and college 28,000 a year; long-term care 114,975 a year; a funeral 8,300 and a final-year medical
+#: multiplier of 2), so a stub child or death costs, in the stub's currency, what a U.S. one costs in dollars.
+STUB_COST_LEVELS = CostLevels.model_validate(
+    {
+        "children": {
+            "childcare_annual_cost": 12000,
+            "school_age_annual_cost": 8000,
+            "college_annual_cost": 28000,
+            "college_start_age": 18,
+            "college_years": 4,
+            "adult_age": 18,
+        },
+        "long_term_care": {
+            "start_age": 65,
+            "hazard_bands": [
+                {"max_age": 74, "annual_hazard": 0.01},
+                {"max_age": 84, "annual_hazard": 0.04},
+                {"max_age": 200, "annual_hazard": 0.12},
+            ],
+            "annual_cost": 114975,
+            "mean_duration_years": 1.33,
+            "settings": [
+                {"name": "home_care", "annual_cost": 80080, "entry_share": 0.29, "mortality_multiplier": 1.0},
+                {
+                    "name": "assisted_living",
+                    "annual_cost": 74400,
+                    "entry_share": 0.28,
+                    "mortality_multiplier": 1.0,
+                    "spending_offset_pct": 55.1,
+                },
+                {"name": "nursing_home", "entry_share": 0.43, "mortality_multiplier": 2.5, "spending_offset_pct": 70.5},
+            ],
+        },
+        "end_of_life": {"funeral_cost": 8300, "final_year_medical_multiplier": 2.0},
+    }
+)
+
+
+class StubConfigModel(CountryConfigModel):
+    """A stub country's config: no sections of its own, only its cost levels (:data:`STUB_COST_LEVELS`)."""
+
+    def cost_levels(self) -> CostLevels:
+        return STUB_COST_LEVELS
 
 
 def deductible_contributions(member: Any, system: Any, year: int) -> float:

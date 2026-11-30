@@ -223,55 +223,88 @@ def _cell(text: str) -> str:
     return " ".join(text.replace("|", "\\|").split())
 
 
-def child_cost_bands() -> list[tuple[str, str, float, str]]:
-    """``(band, ages, start-year dollars a year, note)`` rows of the packaged config's child cost bands (the
-    costs a child gets unless ``cost_override_annual`` / ``college_cost_annual`` say otherwise)."""
+def child_band_countries() -> list[tuple[Any, Any]]:
+    """``(country, child bands)`` of every registered country (stub countries excluded), in registry order: its
+    :class:`~life_model.config.models.ChildCostLevels`, or for a country that publishes none the reason (a string)."""
+    from ..config.config_set import ConfigSet
     from ..config.financial_config import FinancialConfig
+    from ..countries import CountryRuleMissing, is_test_only, known_countries
+
+    configs = ConfigSet(FinancialConfig())
+    found = []
+    for country in known_countries():
+        if is_test_only(country.code):
+            continue
+        try:
+            levels = configs.cost_levels(country.code)
+        except CountryRuleMissing as missing:
+            feature = getattr(missing, "feature", None)
+            found.append((country, f"not filled in yet (its `{feature}` feature)" if feature else "not filled in yet"))
+            continue
+        bands = None if levels is None else levels.children
+        found.append((country, bands if bands is not None else "publishes none"))
+    return found
+
+
+def child_cost_bands(bands: Any) -> list[tuple[str, str, float, str]]:
+    """``(band, ages, start-year money a year, note)`` rows of a country's child cost bands (``bands``, a
+    :class:`~life_model.config.models.ChildCostLevels`): the costs a child gets unless ``cost_override_annual`` /
+    ``college_cost_annual`` say otherwise."""
     from ..dependents.child import Child
 
-    dep = FinancialConfig().dependents
     childcare_end = Child.CHILDCARE_END_AGE
-    college_end = dep.college_start_age + dep.college_years - 1
+    college_end = bands.college_start_age + bands.college_years - 1
     return [
         (
             "childcare",
             f"0-{childcare_end - 1}",
-            float(dep.childcare_annual_cost),
+            float(bands.childcare_annual_cost),
             "counts as dependent care expenses (credit, dependent-care FSA); replaced by cost_override_annual",
         ),
         (
             "school age",
-            f"{childcare_end}-{dep.adult_age - 1}",
-            float(dep.school_age_annual_cost),
+            f"{childcare_end}-{bands.adult_age - 1}",
+            float(bands.school_age_annual_cost),
             "replaced by cost_override_annual",
         ),
         (
             "college",
-            f"{dep.college_start_age}-{college_end}",
-            float(dep.college_annual_cost),
+            f"{bands.college_start_age}-{college_end}",
+            float(bands.college_annual_cost),
             "paid from the child's 529 plans first; replaced by college_cost_annual (0: no college)",
         ),
     ]
 
 
 def _child_bands_section() -> list[str]:
+    from ..currency import format_money
+
     lines = [
         "### Child cost bands\n",
-        "<!-- Generated from the packaged config (dependents in financial_defaults.yaml). -->\n",
+        "<!-- Generated from each country pack's cost levels (CountryConfigModel.cost_levels). -->\n",
         (
-            "What a child costs unless the spec says otherwise, in start-year dollars a year, grown with inflation "
-            "and charged a twelfth a month by the child's exact age (`birth_month`; January when unset). These "
-            "costs come **on top of** the person's `spending.amount_annual`, which excludes modeled child costs: "
-            "when the household budget already includes the child, set `cost_override_annual: 0` (and "
-            "`college_cost_annual` to the planned amount, 0 for none). The validator warns about every band a "
-            "child gets by default.\n"
+            "What a child costs unless the spec says otherwise: the cost levels of the parent's residence country, in "
+            "start-year money of its currency a year, grown with inflation and charged a twelfth a month by the "
+            "child's exact age (`birth_month`; January when unset). These costs come **on top of** the person's "
+            "`spending.amount_annual`, which excludes modeled child costs: when the household budget already "
+            "includes the child, set `cost_override_annual: 0` (and `college_cost_annual` to the planned amount, 0 "
+            "for none). The validator warns about every band a child gets by default, and a child in a country that "
+            "publishes no bands is an error (`missing_cost_levels`): the band ages apply even to entered costs.\n"
         ),
-        "| Band | Ages | Default cost (USD/year) | Note |",
-        "|---|---|---|---|",
     ]
-    for band, ages, amount, note in child_cost_bands():
-        lines.append(f"| {band} | {ages} | ${amount:,.0f} | {_cell(note)} |")
-    lines.append("")
+    for country, bands in child_band_countries():
+        if isinstance(bands, str):
+            lines.append(f"**{country.name}**: {bands}.\n")
+            continue
+        currency = country.currency.code
+        lines += [
+            f"**{country.name}** ({currency}):\n",
+            f"| Band | Ages | Default cost ({currency}/year) | Note |",
+            "|---|---|---|---|",
+        ]
+        for band, ages, amount, note in child_cost_bands(bands):
+            lines.append(f"| {band} | {ages} | {format_money(amount, currency)} | {_cell(note)} |")
+        lines.append("")
     return lines
 
 

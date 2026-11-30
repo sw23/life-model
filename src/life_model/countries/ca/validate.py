@@ -210,6 +210,8 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
             or healthcare.long_term_care
         ):
             need("health", f"{path}.healthcare", "health costs")
+            why = "long-term care costs" if healthcare.long_term_care else "healthcare costs charged at a death"
+            need("cost_levels", f"{path}.healthcare", why)
         if person.mortality == "stochastic":
             need("life_table", f"{path}.mortality", "stochastic mortality")
             need("death", f"{path}.mortality", "a death in the run (stochastic mortality)")
@@ -219,6 +221,7 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
                 need("death", f"{path}.death_age", "a death in the run")
         if person.children:
             need("ccb", f"{path}.children", "a child")
+            need("cost_levels", f"{path}.children", "a child's cost bands")
 
     for i, event in enumerate(spec.events):
         path = f"events[{i}]"
