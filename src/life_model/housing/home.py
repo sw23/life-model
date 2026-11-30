@@ -387,6 +387,7 @@ class Home(LifeModelAgent):
                 cause=f"{cause}: mortgage payoff",
                 agent=self.person,
             )
+            self.mortgage._record_payoff(mortgage_payoff)
             self.mortgage.principal = 0.0
             self.model.registries.mortgages.unregister(self.person, self.mortgage)
         if net_proceeds > 0:

@@ -232,7 +232,7 @@ premium through the wait.
 | A treaty's deferral recognition | Growth not taxed; withdrawals of earnings ordinary, of contributions free. | Contributions after arrival undoing the recognition. |
 | Totalization | The program's benefit on the combined periods times its own share. | Minimum periods for counting a program's coverage, and each agreement's own formula. |
 | Health gaps | No public premium in the waiting months; a bridge plan is a flat monthly premium. | Medical costs incurred while uncovered. |
-| Exchange gains on a loan (the stub ZY's) | The year's principal repaid, valued at the rate when borrowed less the year's average. | Each payment at its own month's rate. |
+| Exchange gains on a loan (the stub ZY's) | The year's principal repaid (`Loan.principal_repaid_by_origination`: payments, a payoff at a sale, and the old loan's balance at a refinance, by the month each loan was borrowed), valued at the rate when borrowed less the year's average. | Each payment at its own month's rate; a home equity line's repayments. |
 
 ## Limitations
 

@@ -360,6 +360,7 @@ class Loan(LifeModelAgent, ABC):
                 )
                 self.person.add_debt(unpaid, kind=FlowKind.DEBT_SERVICE, sink="refinance closing costs", cause=cause)
         new_principal = old_principal + cash_out + (costs if finance_costs else 0.0)
+        self._record_payoff(old_principal)  # the new loan repays the old one
         self._on_refinance(old_principal, new_principal)
         self._reset_loan_schedule(new_principal, rate_pct, term_months, origination=(self.model.year, self.model.month))
         self.model.event_log.add(
@@ -507,16 +508,38 @@ class Loan(LifeModelAgent, ABC):
         """Add a month's principal and interest to the year's running totals."""
         self.interest_paid_this_year += interest
         self._principal_paid_this_year = getattr(self, "_principal_paid_this_year", 0.0) + principal
+        self._book_repayment(principal)
+
+    def _record_payoff(self, principal: float) -> None:
+        """Add principal repaid at once outside the payments (a payoff out of a sale's price, or the old loan's
+        balance at a refinance) to the year's principal repaid. The yearly payment stats leave it out."""
+        self._paid_off_this_year = getattr(self, "_paid_off_this_year", 0.0) + principal
+        self._book_repayment(principal)
+
+    def _book_repayment(self, principal: float) -> None:
+        repaid = self.__dict__.setdefault("_repaid_this_year", {})
+        borrowed = getattr(self, "origination", None)
+        repaid[borrowed] = repaid.get(borrowed, 0.0) + principal
 
     @property
     def principal_paid_this_year(self) -> float:
-        """The principal repaid so far this year (scheduled and extra payments)."""
-        return getattr(self, "_principal_paid_this_year", 0.0)
+        """The principal repaid so far this year: scheduled and extra payments, and a payoff at a sale or of the old
+        loan at a refinance."""
+        return getattr(self, "_principal_paid_this_year", 0.0) + getattr(self, "_paid_off_this_year", 0.0)
+
+    @property
+    def principal_repaid_by_origination(self) -> "dict[tuple[int, int] | None, float]":
+        """The principal repaid so far this year by the month the debt was borrowed (its ``origination``, None when
+        unknown): a refinance's repayment of the old loan, and the old loan's payments before it, under the old
+        loan's month."""
+        return dict(getattr(self, "_repaid_this_year", {}))
 
     def on_year_start(self):
         # The year's interest accumulates from zero (the deduction and stats read it at year end).
         self.interest_paid_this_year = 0.0
         self._principal_paid_this_year = 0.0
+        self._paid_off_this_year = 0.0
+        self._repaid_this_year = {}
 
     def on_year_end(self):
         """Track the year's payments and the year-end balance."""

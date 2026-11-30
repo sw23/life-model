@@ -59,8 +59,8 @@ departure tax); ``prorate_part_year`` (the personal credit times the months ZY t
 of and no treaty recognizes has its growth taxed each year, prorated by the months taxed, and its withdrawals left
 untaxed); ``fx_conversion`` (a :class:`~life_model.cross_border.FxConversion`); ``fx_gain_rule`` (a
 :class:`~life_model.cross_border.FxGainRule` on the exchange gain of repaying a loan in another currency: the year's
-principal at the rate when borrowed less the year's average rate). ``zy_country`` / ``register_zy`` take extra public
-pension programs (``pensions``).
+principal repaid, a payoff at a sale and the old loan at a refinance included, at the rate when borrowed less the
+year's average rate). ``zy_country`` / ``register_zy`` take extra public pension programs (``pensions``).
 
 **Withholding** (always on): ZY withholds :data:`ZY_WITHHOLDING_PCT` (20%) from a ``zy_rrsp`` withdrawal that is
 not a required minimum, credited on the return (``withheld``, out of the balance due).
@@ -651,7 +651,8 @@ class ZYTaxSystem(TaxSystemDefaults):
 
     def fx_gains(self, member, year: int) -> list:
         """The year's exchange gains, in ZYD, on repaying each of ``member``'s loans in another currency: the year's
-        principal repaid at the rate of the month it was borrowed less at the year's average rate."""
+        principal repaid (with a payoff at a sale, and the old loan at a refinance) at the rate of the month it was
+        borrowed less at the year's average rate."""
         from ...base_classes import Loan
 
         model = member.model
@@ -659,13 +660,17 @@ class ZYTaxSystem(TaxSystemDefaults):
         for agent in model.agents:
             if not isinstance(agent, Loan) or agent.person is not member or agent.currency == self.currency:
                 continue
-            principal = agent.principal_paid_this_year
-            if principal <= 0:
+            repaid = [
+                (when, principal) for when, principal in agent.principal_repaid_by_origination.items() if principal > 0
+            ]
+            if not repaid:
                 continue
-            borrowed = agent.origination or (model.start_year, model.start_month)
-            then = model.fx.rate(agent.currency, self.currency, *tuple(borrowed))
             average = model.fx.annual_average(agent.currency, self.currency, year)
-            gains.append(principal * (then - average))
+            gain = 0.0
+            for when, principal in repaid:
+                borrowed = when or (model.start_year, model.start_month)
+                gain += principal * (model.fx.rate(agent.currency, self.currency, *tuple(borrowed)) - average)
+            gains.append(gain)
         return gains
 
     def fx_gain(self, member, year: int) -> float:

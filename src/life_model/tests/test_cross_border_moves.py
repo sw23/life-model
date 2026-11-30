@@ -412,6 +412,10 @@ class TestATreatyDeferredWithdrawal(unittest.TestCase):
         self.assertAlmostEqual(result.total, 0.2 * earnings, places=6)
 
 
+#: 2 ZYD per ZZD in 2030, 1.6 in 2031.
+_LOAN_FX = {"USD/ZZD": (4.0, {}), "USD/ZYD": (8.0, {}), "ZZD/ZYD": (2.0, {2031: 1.6})}
+
+
 class TestAnExchangeGainOnALoan(unittest.TestCase):
     def test_the_gain_above_the_de_minimis_is_taxed(self):
         fx = {"USD/ZZD": (4.0, {}), "USD/ZYD": (8.0, {}), "ZZD/ZYD": (2.0, {2031: 1.6})}
@@ -428,6 +432,50 @@ class TestAnExchangeGainOnALoan(unittest.TestCase):
         self.assertAlmostEqual(result.detail.income, 2_200.0, places=6)
         self.assertAlmostEqual(result.total, 220.0, places=6)
         self.assertAlmostEqual(zy.settled[(2030, lou.unique_id)][0].total, 0.0, places=6)
+
+    def test_a_refinance_repays_the_old_loan(self):
+        """Lou's ZZD loan of 12,000 (0%, 500 a month from January 2030, at 2 ZYD per ZZD) has 3,000 left in July
+        2031, when he refinances it over a year (250 a month). 2031's repayments of the loan borrowed in 2030 are the
+        3,000 paid January to June and the 3,000 the refinance repays: 6,000 x (2 - 1.6) = **2,400 ZYD**; the new
+        loan's 1,500 was borrowed at 1.6: no gain. Taxed above 200: 2,200, tax **220 ZYD**."""
+        _zz, zy = register_stub_countries(self, zy=ZYTaxSystem(fx_gain_rule=FxGainRule(de_minimis=200.0)))
+        model = _model(2031, _LOAN_FX)
+        lou = _person(model, "Lou", 50, "ZY")
+        BankAccount(lou, company="ZY Bank", balance=50_000, interest_pct=0.0)
+        loan = CarLoan(lou, original_amount=12_000, term_years=2, rate_pct=0.0, jurisdiction="ZZ")
+        _step_to(model, 2031, 7)
+        self.assertAlmostEqual(loan.principal, 3_000.0, places=6)
+        loan.refinance(0.0, term_months=12)
+        _quiet(model.run)
+        _checked(self, model)
+        self.assertAlmostEqual(loan.principal, 1_500.0, places=6)
+        self.assertAlmostEqual(loan.principal_paid_this_year, 7_500.0, places=6)
+        (gain,) = zy.fx_gains(lou, 2031)
+        self.assertAlmostEqual(gain, 2_400.0, places=6)
+        self.assertAlmostEqual(zy.settled[(2031, lou.unique_id)][0].total, 220.0, places=6)
+
+    def test_a_sale_pays_the_mortgage_off(self):
+        """Lou owns a ZZ flat worth 100,000 ZZD with a ZZD mortgage of 12,000 (0%, two years, from January 2030 at 2
+        ZYD per ZZD). He sells the flat in July 2031, at no cost and no gain: 2031's repayments are the 3,000 paid
+        January to June and the 3,000 paid off from the price, 6,000 x (2 - 1.6) = **2,400 ZYD**; taxed above 200,
+        tax **220 ZYD**."""
+        from ..housing.home import Home, HomeExpenses, Mortgage
+
+        _zz, zy = register_stub_countries(self, zy=ZYTaxSystem(fx_gain_rule=FxGainRule(de_minimis=200.0)))
+        model = _model(2031, _LOAN_FX)
+        lou = _person(model, "Lou", 50, "ZY")
+        BankAccount(lou, company="ZY Bank", balance=50_000, interest_pct=0.0)
+        mortgage = Mortgage(original_amount=12_000, start_year=2030, term_years=2, rate_pct=0.0)
+        home = Home(lou, "ZZ Flat", 100_000, 0.0, 88_000, mortgage, HomeExpenses(model), jurisdiction="ZZ")
+        _step_to(model, 2031, 7)
+        self.assertAlmostEqual(mortgage.principal, 3_000.0, places=6)
+        home.sell(0.0)
+        _quiet(model.run)
+        _checked(self, model)
+        self.assertAlmostEqual(mortgage.principal_paid_this_year, 6_000.0, places=6)
+        (gain,) = zy.fx_gains(lou, 2031)
+        self.assertAlmostEqual(gain, 2_400.0, places=6)
+        self.assertAlmostEqual(zy.settled[(2031, lou.unique_id)][0].total, 220.0, places=6)
 
 
 class TestGainsBySource(unittest.TestCase):
