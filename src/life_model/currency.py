@@ -19,6 +19,7 @@ from dataclasses import dataclass
 __all__ = [
     "Currency",
     "UnknownCurrencyError",
+    "format_amount",
     "format_money",
     "get_currency",
     "known_currencies",
@@ -150,3 +151,18 @@ def format_money(
     sign = "-" if value < 0 else "+" if signed and value > 0 else ""
     amount = f"{abs(value):,.{unit.decimals if cents else 0}f}"
     return f"{sign}{unit.symbol}{amount}" if unit.symbol_first else f"{sign}{amount} {unit.symbol}"
+
+
+def format_amount(value: float, currency: "str | Currency | None" = None, spec: str = ",.0f") -> str:
+    """``value`` formatted with the format spec ``spec`` beside ``currency``'s symbol: ``format_amount(1234.5, "USD")``
+    is ``"$1,234"``, ``format_amount(-5, "USD", ",.2f")`` is ``"$-5.00"``, and a currency whose symbol follows the
+    amount renders ``"1,234 kr"``.
+
+    The amount is Python's own formatting of ``value`` (the sign stays with the number), so for a currency whose
+    symbol comes first it is ``f"{symbol}{value:{spec}}"`` exactly. Where text shows an amount the way such an f-string
+    did, this writes it in any currency; :func:`format_money` is the general form, with the sign before the symbol.
+    None is the default country's currency.
+    """
+    unit = _default_currency() if currency is None else get_currency(currency)
+    amount = format(value, spec)
+    return f"{unit.symbol}{amount}" if unit.symbol_first else f"{amount} {unit.symbol}"

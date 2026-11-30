@@ -49,7 +49,7 @@ from ..countries import (
     parse_jurisdiction,
     require_supported,
 )
-from ..currency import UnknownCurrencyError, format_money, get_currency, known_currencies
+from ..currency import UnknownCurrencyError, format_amount, format_money, get_currency, known_currencies
 from ..health_system import coverage_gap_months
 from . import fragments
 from . import schema as s
@@ -1719,11 +1719,13 @@ class _SpecChecker:
                         "default_rent_growth",
                     )
                 if isinstance(item, s.Home) and item.mortgage is not None:
-                    self.check_mortgage(item.mortgage, f"{path}.housing[{j}].mortgage")
+                    self.check_mortgage(
+                        item.mortgage, f"{path}.housing[{j}].mortgage", currency=self.item_currency(item, p)
+                    )
             home_ids = {h.id for h in p.housing if isinstance(h, s.Home) and h.id is not None}
             for j, debt in enumerate(p.debts):
                 if isinstance(debt, s.CarLoan | s.StudentLoan):
-                    self.check_loan(debt, f"{path}.debts[{j}]")
+                    self.check_loan(debt, f"{path}.debts[{j}]", currency=self.item_currency(debt, p))
                 if (
                     isinstance(debt, s.StudentLoan)
                     and debt.repayment_plan == "repayment_assistance_plan"
@@ -1957,9 +1959,27 @@ class _SpecChecker:
         if isinstance(account, s.Annuity) and account.joint_annuitant is not None:
             self.check_person_ref(account.joint_annuitant, f"{path}.joint_annuitant")
 
-    def check_loan(self, m, path: str, *, as_of: tuple[int, int] | None = None, rate_pct: float | None = None) -> bool:
+    def item_currency(self, item: Any, p: s.Person) -> str | None:
+        """The currency of person ``p``'s spec item ``item``: its ``currency``, else that of its ``country`` or of
+        ``p``'s first residence; None when that names no registered country (the situs checks report it)."""
+        if getattr(item, "currency", None) is not None:
+            return item.currency
+        try:
+            return get_country(getattr(item, "country", None) or self.first_country(p)).currency.code
+        except UnknownCountryError:
+            return None
+
+    def check_loan(
+        self,
+        m,
+        path: str,
+        *,
+        as_of: tuple[int, int] | None = None,
+        rate_pct: float | None = None,
+        currency: str | None = None,
+    ) -> bool:
         """Resolve a loan's statement inputs like the builder does; an inconsistency is an error naming the
-        field. Returns True when the loan resolved."""
+        field, with its amounts in ``currency`` (the loan's). Returns True when the loan resolved."""
         from ..debt.terms import LoanTermsError, resolve_loan_terms
 
         payment = m.payment_monthly
@@ -1990,6 +2010,7 @@ class _SpecChecker:
                 monthly_payment=payment,
                 names=_LOAN_FIELD_NAMES,
                 schedule=m.schedule,
+                currency=currency,
             )
         except LoanTermsError as exc:
             field = exc.field
@@ -1998,7 +2019,11 @@ class _SpecChecker:
             return False
         return True
 
-    def check_mortgage(self, m: s.Mortgage, path: str, *, as_of: tuple[int, int] | None = None) -> None:
+    def check_mortgage(
+        self, m: s.Mortgage, path: str, *, as_of: tuple[int, int] | None = None, currency: str | None = None
+    ) -> None:
+        """Check a mortgage's terms (:meth:`check_loan`) and whether its payment and balance agree with them; amounts
+        are written in ``currency`` (the mortgage's)."""
         from datetime import date
 
         from ..debt.terms import mortgage_rate_on_monthly_basis
@@ -2015,7 +2040,7 @@ class _SpecChecker:
                 self.error(f"{path}.prepayment_privilege", str(error))
 
         rate_pct = mortgage_rate_on_monthly_basis(m.rate_pct, m.rate_compounding)
-        if not self.check_loan(m, path, as_of=as_of, rate_pct=rate_pct):
+        if not self.check_loan(m, path, as_of=as_of, rate_pct=rate_pct, currency=currency):
             return
         if m.original_amount is None or m.term_years is None or m.origination is not None:
             return  # statement inputs: resolved (and checked) above
@@ -2032,7 +2057,8 @@ class _SpecChecker:
         if m.escrow_monthly is None and payment_off and payment_off > MORTGAGE_PAYMENT_TOLERANCE:
             self.warn(
                 f"{path}.payment_monthly",
-                f"payment ${m.payment_monthly:,.0f}/mo differs from the ${payment:,.0f}/mo principal+interest of "
+                f"payment {format_amount(m.payment_monthly, currency)}/mo differs from the "
+                f"{format_amount(payment, currency)}/mo principal+interest of "
                 f"{m.original_amount:,.0f} at {m.rate_pct:g}% over {m.term_years}y (escrow included?).",
                 "enter principal and interest only, give escrow_monthly, or leave payment_monthly unset.",
                 "mortgage_inconsistent",
@@ -2052,7 +2078,7 @@ class _SpecChecker:
             self.warn(
                 f"{path}.start_year",
                 f"no current balance or origination month: the mortgage is taken to originate in January {origin} "
-                f"(amortized balance ~${expected:,.0f} at the start).",
+                f"(amortized balance ~{format_amount(expected, currency)} at the start).",
                 "enter origination (YYYY-MM) or the statement's current principal as balance.",
                 "mortgage_inconsistent",
             )
@@ -2061,8 +2087,9 @@ class _SpecChecker:
         ):
             self.warn(
                 f"{path}.balance",
-                f"balance ${m.balance:,.0f} is inconsistent with ${m.original_amount:,.0f} at {m.rate_pct:g}% over "
-                f"{m.term_years}y from {origin} (amortized balance ~${expected:,.0f}).",
+                f"balance {format_amount(m.balance, currency)} is inconsistent with "
+                f"{format_amount(m.original_amount, currency)} at {m.rate_pct:g}% over "
+                f"{m.term_years}y from {origin} (amortized balance ~{format_amount(expected, currency)}).",
                 "check original_amount, rate_pct, term_years and start_year against the statement.",
                 "mortgage_inconsistent",
             )
@@ -2633,7 +2660,8 @@ def validate_model(model) -> list[Finding]:
                     add(
                         WARNING,
                         f"{path}.homes[{home.name}].mortgage",
-                        f"principal ${mortgage.principal:,.0f} is inconsistent with the amortized ~${expected:,.0f}.",
+                        f"principal {format_amount(mortgage.principal, mortgage.currency)} is inconsistent with "
+                        f"the amortized ~{format_amount(expected, mortgage.currency)}.",
                         None,
                         "mortgage_inconsistent",
                     )

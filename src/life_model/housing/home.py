@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, ClassVar, Literal
 
 from ..base_classes import Loan
 from ..countries import get_country
+from ..currency import format_amount
 from ..debt.terms import MortgageRateCompounding, mortgage_rate_on_monthly_basis, scheduled_balance
 from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
@@ -426,8 +427,9 @@ class Home(LifeModelAgent):
                 amount=sale_price,
                 account=self,
                 cause=cause,
-                message=f"{self.person.name} sold {self.name} for ${sale_price:,.0f} "
-                f"(net ${net_proceeds:,.0f}, taxable gain ${taxable_gain:,.0f})",
+                message=f"{self.person.name} sold {self.name} for {format_amount(sale_price, self.currency)} "
+                f"(net {format_amount(net_proceeds, self.currency)}, "
+                f"taxable gain {format_amount(taxable_gain, self.currency)})",
                 net_proceeds=net_proceeds,
                 taxable_gain=taxable_gain,
             )

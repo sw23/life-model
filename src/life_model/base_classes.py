@@ -260,6 +260,7 @@ class Loan(LifeModelAgent, ABC):
             monthly_payment=monthly_payment,
             names=self.TERM_NAMES,
             schedule=schedule,
+            currency=getattr(self, "currency", None),
         )
         #: Which inputs define the schedule: ``"contract"`` (the original terms) or ``"statement"``.
         self.schedule = schedule

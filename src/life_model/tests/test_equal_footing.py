@@ -43,9 +43,9 @@ EVERY_COUNTRY_TOOLS = frozenset({"run", "explain", "compare", "montecarlo", "val
 
 
 def household(country: str | None = None) -> dict:
-    """Two people with a job and a bank each, a child, a rental, a marriage in 2027 and a move in 2031 that ends the
-    rental and buys a home with a mortgage, 2026-2035. With ``country``, every residence and the default country name it; without,
-    nothing names a country or a currency."""
+    """Two people with a job and a bank each, a child, a rental, a marriage in 2027, a move in 2031 that ends the
+    rental and buys a home with a mortgage, and the home's sale in 2034, 2026-2035. With ``country``, every residence
+    and the default country name it; without, nothing names a country or a currency."""
 
     def person(pid: str, name: str, birth: str, salary: float, balance: float) -> dict:
         entry = {
@@ -85,6 +85,7 @@ def household(country: str | None = None) -> dict:
         "events": [
             {"action": "marry", "person": "alex", "spouse": "sam", "at": {"year": 2027, "month": 6}},
             {"action": "move", "person": "alex", "at": {"year": 2031}, "end_rental": "flat", "buy_home": home},
+            {"action": "sell_home", "person": "alex", "at": {"year": 2034}, "home": "house"},
         ],
     }
     if country:
@@ -153,7 +154,8 @@ class TestStubDefaultCountry(unittest.TestCase):
                 for name, text in texts.items()
                 if name.startswith("explain") and re.search(r"(?i)(?<![a-z])\$|dollars|federal|\bAGI\b|\bIRS\b", text)
             ]
-            self.assertEqual((us_named, us_worded), ([], []))
+            dollar_events = [m for m in result.events["message"].astype(str) if re.search(r"(?<![A-Z])\$", m)]
+            self.assertEqual((us_named, us_worded, dollar_events), ([], [], []))
             loads.assert_not_called()
             year_config.assert_not_called()
             for person in model.household.people.values():
