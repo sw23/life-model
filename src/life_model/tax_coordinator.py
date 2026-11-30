@@ -552,6 +552,7 @@ class TaxCoordinator:
         members = {member.unique_id: member for member in unit.members}
         converted: dict[tuple[str, str], float] = {}
         resourced: dict[str, float] = {}
+        resourced_from: dict[tuple[str, str], tuple[float, float]] = {}
 
         def mine_of(amount, source, shares, country=None, category=None):
             """The unit's members' part of ``amount`` (in ``source``) in ``system``'s currency, at the year's average
@@ -595,6 +596,7 @@ class TaxCoordinator:
             from .countries.treaties import treaty_for
 
             for country, category, source_country, source, income, tax, shares in foreign.relief:
+                moved = None
                 if source_country == system.country:
                     # Only income whose source tax the residence system credits up to a treaty cap is re-sourced:
                     # the residence system credits the whole of an uncapped category's tax, so crediting its tax
@@ -614,9 +616,18 @@ class TaxCoordinator:
                 amount = mine_of(tax, source, shares)
                 if amount is not None and amount > 0:
                     converted[(country, category)] = converted.get((country, category), 0.0) + amount
+                    if moved is not None:
+                        before, paid = resourced_from.get((country, category), (0.0, 0.0))
+                        resourced_from[(country, category)] = (before + moved, paid + amount)
         if not converted and not caps:
             return TaxInputs(hypothetical=hypothetical) if hypothetical else _NO_INPUTS
-        return TaxInputs(hypothetical=hypothetical, foreign_tax=converted, resourced=resourced, source_caps=caps)
+        return TaxInputs(
+            hypothetical=hypothetical,
+            foreign_tax=converted,
+            resourced=resourced,
+            source_caps=caps,
+            resourced_from=resourced_from,
+        )
 
     @staticmethod
     def _capped_categories(residence: str, citizenship: str) -> "frozenset[str]":

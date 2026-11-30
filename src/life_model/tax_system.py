@@ -222,6 +222,9 @@ class TaxInputs:
     * ``source_caps``: for a residence system whose member a citizenship system also taxes, the treaty's cap on
       that country's tax on income sourced there, ``{(country, income category): percent}``: the residence system
       credits that percent of the income as the other country's tax.
+    * ``resourced_from``: ``resourced`` by the residence country whose treaty re-sources it, with that country's tax
+      on it, ``{(country, income category): (income, tax)}`` in this system's currency (the tax is also in
+      ``foreign_tax``), for a system that limits its credit on re-sourced income apart.
     """
 
     hypothetical: tuple[tuple[Any, "IncomeEntry"], ...] = ()
@@ -230,6 +233,7 @@ class TaxInputs:
     household: Mapping[str, Any] = field(default_factory=dict)
     resourced: Mapping[str, float] = field(default_factory=dict)
     source_caps: Mapping[tuple[str, str], float] = field(default_factory=dict)
+    resourced_from: Mapping[tuple[str, str], tuple[float, float]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "hypothetical", tuple(self.hypothetical))
@@ -238,6 +242,7 @@ class TaxInputs:
         object.__setattr__(self, "household", _frozen_mapping(self.household))
         object.__setattr__(self, "resourced", _frozen_mapping(self.resourced))
         object.__setattr__(self, "source_caps", _frozen_mapping(self.source_caps))
+        object.__setattr__(self, "resourced_from", _frozen_mapping(self.resourced_from))
 
 
 @dataclass(frozen=True)

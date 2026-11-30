@@ -264,7 +264,8 @@ the U.S. includes the share of foreign-source income a treaty article has the re
 (`residence_inclusion`). A head who lives abroad in some months pays no state tax on those months'
 income. The foreign tax credit is Form 1116 (`US_FOREIGN_TAX_CREDIT`: passive and general categories, the
 proportional limit against the regular tax and the AMT, a 1-year carryback and a 10-year carryforward in the head's
-U.S. profile, the income a treaty re-sources counted as foreign-source); it is the first nonrefundable credit. The
+U.S. profile; the income a treaty re-sources is foreign-source in a separate category for each treaty and category,
+IRC §904(d)(6), so the excess tax on other foreign income does not shelter it); it is the first nonrefundable credit. The
 foreign earned income exclusion is Form 2555 (`people[].us.feie`): foreign wages and self-employment income of the
 months abroad up to the year's limit (`tax_years.<year>.foreign_earned_income_exclusion`), prorated by those
 months, with §911(f) stacking; the foreign tax on the excluded part is not creditable, and an IRA contribution is
@@ -292,7 +293,7 @@ FBAR and Form 8938 are not modeled) and `medicare_part_b_gap` (a U.S. person abr
 | Rule | What the engine does | What it leaves out |
 | --- | --- | --- |
 | Tax residence | Each system's `connections` decides it from the residence and citizenship timelines; the spec can override it per year. | Day counts, substantial-presence tests and treaty tie-breakers applied automatically. |
-| Re-sourcing | The citizenship system treats the whole re-sourced income as foreign-source in its category. | Re-sourcing only the amount needed to credit the residence tax. |
+| Re-sourcing | The citizenship system treats the whole re-sourced income as foreign-source (the U.S. in a separate category per treaty and category). | Re-sourcing only the amount needed to credit the residence tax. |
 | The treaty-rate credit | The residence system credits the cap times the income, as the citizenship country's tax. | The citizenship country's actual tax when it is lower than the cap. |
 | Carryback | An excess carried back is refunded on the current year's return. | Amending the earlier year's return. |
 | Foreign tax in another currency | Converted at the year's average rate (the U.S. rule for a tax accrued, IRC §986(a)(1)(A)). | Each payment's own rate (a U.S. filer who credits foreign tax when paid, §986(a)(2)), and the rate of a tax paid more than two years after the year (§986(a)(1)(B)). |
@@ -314,7 +315,7 @@ FBAR and Form 8938 are not modeled) and `medicare_part_b_gap` (a U.S. person abr
 | U.S. source of a job's pay | The job's country (its jurisdiction). | Where each day's work is performed. |
 | FICA on a job abroad | A U.S. job is covered; a foreign job only under §3121(l) or a totalization assignment by residence. | Work physically in the U.S. for a foreign employer, the detached-worker period, and Social Security credits for §3121(l) wages. |
 | U.S. FDAP tax | 30% or the treaty cap on the non-resident months' U.S.-source dividends, pensions and other income; Social Security at 25.5%; interest and gains exempt. | Withholding by other payers (dividends are taxed on the return), and the 183-day capital gains rule. |
-| Form 1116 limit | Gross foreign-source income over the return's total income, by passive and general categories; re-sourced income in its own category. | Allocating deductions, the qualified dividend and capital gain adjustments, and the separate §904(d)(6) category for re-sourced income. |
+| Form 1116 limit | Gross foreign-source income over the return's total income, by passive and general categories; re-sourced income in a separate category for each treaty and category (§904(d)(6), Treas. Reg. §1.904-4(k)), with its own carryovers. | Allocating deductions, and the qualified dividend and capital gain adjustments. |
 | Form 2555 | Foreign wages and self-employment income of the months abroad, prorated by those months; §911(f) stacking on the regular tax. | Day counts, the bona fide residence and physical presence tests, the housing exclusion, and the AMT's stacking. |
 | PFIC | Mark-to-market every year as ordinary income; the first year includes the whole unrealized gain. | The §1291 excess-distribution regime and the qualified electing fund election. |
 | A U.S. person's foreign pension | Treaty-deferred: the engine's basis-first withdrawals; contributions are basis except a later U.S. person's that the foreign country deducted. | Pro-rata recovery, and contributions made while a U.S. person counted apart. |

@@ -80,6 +80,7 @@ __all__ = [
     "install_views",
     "is_us_person",
     "joint_filing_allowed",
+    "resourced_category",
     "us_kinds",
     "us_setting",
     "view_of",
@@ -126,6 +127,29 @@ NONRESIDENT_TAX_LINE = "nonresident_alien_tax"
 US_FOREIGN_TAX_CREDIT = ForeignTaxCredit(
     {"passive": frozenset({"dividends", "interest", "capital_gains"}), "general": None}, carryback=1, carryforward=10
 )
+#: The prefix of a credit category holding income a treaty re-sources (:func:`resourced_category`).
+RESOURCED = "resourced"
+
+
+def resourced_category(category: str, country: str) -> str:
+    """The separate credit category of income in ``category`` (``"general"`` or ``"passive"``) that the treaty with
+    ``country`` re-sources: IRC §904(d)(6) limits the credit on it apart, aggregated by treaty and category (Treas. Reg.
+    §1.904-4(k)), so excess tax on other foreign income does not shelter it."""
+    return f"{category}:{RESOURCED}:{country}"
+
+
+def _foreign_tax_credit(categories: "Iterable[str]") -> ForeignTaxCredit:
+    """:data:`US_FOREIGN_TAX_CREDIT` with the re-sourced ``categories`` (:func:`resourced_category`) as well."""
+    extra = sorted(set(categories) - set(US_FOREIGN_TAX_CREDIT.categories))
+    if not extra:
+        return US_FOREIGN_TAX_CREDIT
+    return ForeignTaxCredit(
+        {**US_FOREIGN_TAX_CREDIT.categories, **{name: frozenset() for name in extra}},
+        carryback=US_FOREIGN_TAX_CREDIT.carryback,
+        carryforward=US_FOREIGN_TAX_CREDIT.carryforward,
+    )
+
+
 #: The U.S. rule for exchange gains on a personal transaction: a gain over $200 is taxed in full, a smaller one
 #: not at all, and a loss is not deductible.
 # vintage: statutory, source: IRC §988(e)(2) ($200 per personal transaction), §165(c) (personal losses)
@@ -664,26 +688,36 @@ class USReturnAbroad:
     def foreign_tax_credit(self, tax: float, income: float) -> Any:
         """The year's Form 1116 credit against ``tax`` (the regular tax and the AMT) on ``income`` (the return's
         total income): by category, the foreign tax passed in (the part on excluded income disallowed, §911(d)(6))
-        up to the U.S. tax on the foreign-source share, the income a treaty re-sources counted as foreign-source, with
-        the head's carryovers. None without foreign tax or carryovers."""
+        up to the U.S. tax on the foreign-source share, with the head's carryovers. The income a treaty re-sources is
+        foreign-source in a separate category for each treaty and category (:func:`resourced_category`), with the
+        residence country's tax on it. None without foreign tax or carryovers."""
         head = us_profile(self.unit.members[0])
         inputs = self.inputs
         if not inputs.foreign_tax and not head.foreign_tax_carryovers and not head.foreign_tax_unused_limits:
             return None
-        ftc = US_FOREIGN_TAX_CREDIT
         before = self.foreign_income()
         excluded = self.excluded
-        baskets = ftc.by_category(before.items())
+        baskets = US_FOREIGN_TAX_CREDIT.by_category(before.items())
         if excluded:
-            basket = ftc.category_of("wages")
+            basket = US_FOREIGN_TAX_CREDIT.category_of("wages")
             baskets[basket] = baskets.get(basket, 0.0) - excluded
-        for category, amount in inputs.resourced.items():
-            basket = ftc.category_of(category)
-            baskets[basket] = baskets.get(basket, 0.0) + amount
-        paid = [(category, amount) for (_country, category), amount in inputs.foreign_tax.items()]
+        separate: dict[str, float] = {}
+        on_resourced: dict[tuple[str, str], float] = {}
+        for (country, category), (amount, paid_on) in inputs.resourced_from.items():
+            name = resourced_category(US_FOREIGN_TAX_CREDIT.category_of(category), country)
+            baskets[name] = baskets.get(name, 0.0) + amount
+            separate[name] = separate.get(name, 0.0) + paid_on
+            on_resourced[(country, category)] = paid_on
+        paid = [
+            (category, amount - on_resourced.get((country, category), 0.0))
+            for (country, category), amount in inputs.foreign_tax.items()
+        ]
         exclusion = feie(self.unit.members[0].model, self.unit.members[0].model.year) if excluded else None
         if exclusion is not None:
-            paid = exclusion.creditable(paid, before, excluded, ftc.category_of)
+            paid = exclusion.creditable(paid, before, excluded, US_FOREIGN_TAX_CREDIT.category_of)
+        paid.extend(separate.items())
+        carried = (*head.foreign_tax_carryovers, *head.foreign_tax_unused_limits)
+        ftc = _foreign_tax_credit((*separate, *(name for name in carried if RESOURCED in name.split(":"))))
         self.credit = ftc.figure(
             tax=tax, income=income, foreign_income=baskets, foreign_tax=ftc.by_category(paid), profile=head,
             year=self.unit.members[0].model.year,

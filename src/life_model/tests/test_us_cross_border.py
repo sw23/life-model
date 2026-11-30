@@ -28,16 +28,20 @@ ZY credits foreign tax by category (passive: dividends and interest); ZY runs fi
 * **U.S., Form 1116**: income 150,000 + 12,000 + 1,500 + 2,000 = 165,500; less the 16,100 standard deduction:
   149,400, of which 2,000 qualified dividends. Tax 1,240 + 4,560 + 22% x 55,300 + 24% x 41,700 = **27,974** on the
   ordinary 147,400, plus 15% x 2,000 = 300: **28,274**. The treaty re-sources the dividend and the IRA, so all
-  income is foreign-source: general (wages, pensions) 150,000 + 1,500 + 12,000 = 163,500, passive 2,000. Limits
-  28,274 x 163,500 / 165,500 = 27,932.32 and 28,274 x 2,000 / 165,500 = 341.68. ZY's tax in dollars: general
-  (358,187.31 + 3,581.87 + 14,254.98) / 8 = 47,003.02, credit 27,932.32, **19,070.70 carried forward**; passive
-  2,375.83 / 8 = 296.98, all credited, 44.70 of the limit unused (kept for a carryback). Credit **28,229.30**, U.S.
-  tax **$44.70**. No FICA: the ZY job is a foreign employer's.
+  income is foreign-source, but re-sourced income has its own limit for each treaty and category (IRC §904(d)(6),
+  Treas. Reg. §1.904-4(k)): general (the wages and the ZY pension) 151,500, the ZY-treaty general (the IRA) 12,000,
+  the ZY-treaty passive (the dividend) 2,000. Limits 28,274 x 151,500 / 165,500 = 25,882.24, 28,274 x 12,000 /
+  165,500 = 2,050.08 and 28,274 x 2,000 / 165,500 = 341.68. ZY's tax in dollars: general (358,187.31 + 3,581.87) / 8
+  = 45,221.15, credit 25,882.24, **19,338.91 carried forward**; on the IRA 14,254.98 / 8 = 1,781.87, all credited,
+  268.21 of its limit unused; on the dividend 2,375.83 / 8 = 296.98, all credited, 44.70 unused (both kept for a
+  carryback). Credit **27,961.09**, U.S. tax **$312.91**: the excess ZY tax on the wages does not shelter the
+  re-sourced income. No FICA: the ZY job is a foreign employer's.
 * **U.S., Form 2555 instead**: the $132,900 limit (2026, twelve months abroad) excludes 132,900 of the wages. Income
   165,500 - 132,900 = 32,600, taxable 16,500 (14,500 ordinary). Stacked: tax(14,500 + 132,900) - tax(132,900) =
   27,974 - 24,494 = **3,480**, plus 300 on the dividends: **3,780**. The wage tax on the excluded 132,900/150,000 is
-  not creditable: general (44,773.41 x 17,100/150,000 + 447.73 + 1,781.87) = 7,333.78 against a limit of 3,780 x
-  30,600 / 32,600 = 3,548.10; passive 296.98 against 231.90. Credit 3,780: U.S. tax **0**.
+  not creditable: general 44,773.41 x 17,100/150,000 + 447.73 = 5,551.90 against a limit of 3,780 x 18,600 / 32,600
+  = 2,156.69; the IRA's 1,781.87 against 3,780 x 12,000 / 32,600 = 1,391.41; the dividend's 296.98 against 231.90.
+  Credit 3,780: U.S. tax **0**.
 * **Leaving in July** (:meth:`TestAUSCitizenInZY.test_a_citizen_leaving_in_july_credits_the_new_residence_tax`):
   Al earns $60,000 a year in Texas until June, then 240,000 ZYD a year in ZY. ZY: 120,000 ZYD, 1,000 + 30% x 110,000
   = 34,000 ZYD ($4,250). The U.S. runs after ZY (its months abroad credit ZY's tax): income 30,000 + 15,000 = 45,000,
@@ -131,7 +135,7 @@ from ..account.roth_IRA import RothIRA
 from ..account.traditional_IRA import TraditionalIRA
 from ..checks import assert_conservation
 from ..countries.treaties import Article, Resourcing, Treaty, register_treaty, unregister_treaty
-from ..countries.us.cross_border import US_NONRESIDENT, joint_filing_allowed, us_kinds
+from ..countries.us.cross_border import US_NONRESIDENT, joint_filing_allowed, resourced_category, us_kinds
 from ..countries.us.filing_unit import us_filing_units
 from ..cross_border import ForeignTaxCredit, SeenEntry
 from ..jurisdiction import Jurisdiction
@@ -310,13 +314,16 @@ class TestAUSCitizenInZY(unittest.TestCase):
         self.assertAlmostEqual(us.taxable_income, 149_400.0, places=6)
         self.assertAlmostEqual(us.ordinary_tax, 27_974.0, places=6)
         self.assertAlmostEqual(us.preferential_tax, 300.0, places=6)
-        self.assertAlmostEqual(us.credits["foreign_tax_credit"], 28_229.30, places=2)
-        self.assertAlmostEqual(us.federal_tax, 44.70, places=2)
+        self.assertAlmostEqual(us.credits["foreign_tax_credit"], 27_961.09, places=2)
+        self.assertAlmostEqual(us.federal_tax, 312.91, places=2)
         self.assertEqual((us.social_security_tax, us.medicare_tax, us.state_tax), (0.0, 0.0, 0.0))
         profile = sam.profile("US")
         self.assertEqual(set(profile.foreign_tax_carryovers), {"general"})
-        self.assertAlmostEqual(profile.foreign_tax_carryovers["general"][2026], 19_070.70, places=2)
-        self.assertAlmostEqual(profile.foreign_tax_unused_limits["passive"][2026], 44.70, places=2)
+        self.assertAlmostEqual(profile.foreign_tax_carryovers["general"][2026], 19_338.91, places=2)
+        unused = profile.foreign_tax_unused_limits
+        self.assertEqual(set(unused), {resourced_category("general", "ZY"), resourced_category("passive", "ZY")})
+        self.assertAlmostEqual(unused[resourced_category("general", "ZY")][2026], 268.21, places=2)
+        self.assertAlmostEqual(unused[resourced_category("passive", "ZY")][2026], 44.70, places=2)
 
     def test_the_foreign_earned_income_exclusion_instead(self):
         model, sam, _zy, _ = self._run(feie=True)
@@ -328,8 +335,9 @@ class TestAUSCitizenInZY(unittest.TestCase):
         self.assertAlmostEqual(us.credits["foreign_tax_credit"], 3_780.0, places=6)
         self.assertAlmostEqual(us.federal_tax, 0.0, places=6)
         carried = sam.profile("US").foreign_tax_carryovers
-        self.assertAlmostEqual(carried["general"][2026], 7_333.78 - 3_548.10, places=1)
-        self.assertAlmostEqual(carried["passive"][2026], 296.98 - 231.90, places=1)
+        self.assertAlmostEqual(carried["general"][2026], 5_551.90 - 2_156.69, places=1)
+        self.assertAlmostEqual(carried[resourced_category("general", "ZY")][2026], 1_781.87 - 1_391.41, places=1)
+        self.assertAlmostEqual(carried[resourced_category("passive", "ZY")][2026], 296.98 - 231.90, places=1)
 
     def test_a_citizen_leaving_in_july_credits_the_new_residence_tax(self):
         _, zy = register_stub_countries(self, zy=ZYTaxSystem(foreign_tax_credit=ForeignTaxCredit()))
