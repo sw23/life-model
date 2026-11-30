@@ -11,6 +11,12 @@ are configured in ``economy.fx.pairs`` (``{"USD/CAD": {"mode": "fixed", "rate": 
 pair is derived (``CAD/USD`` is ``1 / USD/CAD``). A currency's rate to itself is exactly 1 and creates no
 series, so a one-currency model never builds one.
 
+**Cross rates.** Two currencies with no pair of their own convert through the reporting currency, and only through
+it: ``rate(ZYD, ZZD)`` is ``rate(ZYD, R) * rate(R, ZZD)`` in the same month, each leg its own pair (or its inverse).
+A direct pair, when configured, always wins. So a model whose every currency has a pair to the reporting currency
+(what the spec validator requires) converts between any two of them. A cross rate draws nothing of its own: a
+stochastic leg walks on its own pair's generator.
+
 Modes (see :class:`~life_model.config.models.FxPairConfig`): ``fixed``, ``path`` (listed year or month
 levels), ``realized`` (the packaged history, :func:`realized_fx`) and ``stochastic`` (a monthly log random
 walk whose drift is the two currencies' inflation difference, drawn from the pair's child generator
@@ -175,6 +181,8 @@ class FxService:
         self.economy = economy
         # Configured series, created on first use (keyed by their configured "BASE/QUOTE").
         self._series: dict[str, FxSeries] = {}
+        # (base, quote) -> the series that convert them (one direct pair, or two legs through the reporting currency).
+        self._routes: dict[tuple[str, str], tuple[tuple[FxSeries, bool], ...]] = {}
 
     @property
     def config(self) -> "FxConfig":
@@ -202,12 +210,36 @@ class FxService:
             f"no exchange rate between {base} and {quote}: add economy.fx.pairs['{base}/{quote}'] (or '{quote}/{base}')"
         )
 
+    def _legs(self, base: str, quote: str) -> "tuple[tuple[FxSeries, bool], ...]":
+        """The series that convert ``base`` to ``quote``, each with whether it is the inverse pair: the direct pair,
+        else the two legs through the reporting currency (``base`` to it, then it to ``quote``)."""
+        legs = self._routes.get((base, quote))
+        if legs is not None:
+            return legs
+        try:
+            legs = (self._pair(base, quote),)
+        except MissingFxPairError:
+            reporting = self.economy.reporting_currency
+            if reporting in (base, quote):
+                raise
+            try:
+                legs = (self._pair(base, reporting), self._pair(reporting, quote))
+            except MissingFxPairError:
+                raise MissingFxPairError(
+                    f"no exchange rate between {base} and {quote}: add economy.fx.pairs['{base}/{quote}'] (or "
+                    f"'{quote}/{base}'), or a pair from each to the reporting currency, {reporting}, to convert "
+                    "through it"
+                ) from None
+        self._routes[(base, quote)] = legs
+        return legs
+
     def rate(self, base: str, quote: str, year: int | None = None, month: int | None = None) -> float:
         """Units of ``quote`` per unit of ``base`` in ``month`` of ``year`` (the model's current month by
-        default). ``rate(c, c)`` is exactly ``1.0``.
+        default). ``rate(c, c)`` is exactly ``1.0``. Two currencies with no pair of their own convert through the
+        reporting currency (the product of the two legs' rates that month).
 
         Raises :class:`~life_model.currency.UnknownCurrencyError` for an unregistered code and
-        :class:`MissingFxPairError` when no pair converts the two.
+        :class:`MissingFxPairError` when no pair converts the two, directly or through the reporting currency.
         """
         get_currency(base)
         get_currency(quote)
@@ -216,9 +248,16 @@ class FxService:
         year, month = self._when(year, month)
         if not 1 <= month <= 12:
             raise ValueError(f"month must be 1-12, got {month}")
-        series, inverse = self._pair(base, quote)
-        level = series.level(year, month)
-        return 1 / level if inverse else level
+        legs = self._legs(base, quote)
+        if len(legs) == 1:
+            ((series, inverse),) = legs
+            level = series.level(year, month)
+            return 1 / level if inverse else level
+        rate = 1.0
+        for series, inverse in legs:
+            level = series.level(year, month)
+            rate *= 1 / level if inverse else level
+        return rate
 
     def convert(self, amount: float, base: str, quote: str, *, when: "tuple[int, int] | str | None" = None) -> float:
         """``amount`` of ``base`` in ``quote`` at the month ``when`` (``(year, month)`` or ``"YYYY-MM"``;

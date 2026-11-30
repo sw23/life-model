@@ -11,17 +11,27 @@ inflation; a household with no U.S. connection projects it with the reporting cu
 series. With top-level (reporting, ZZD) inflation of 3% and a USD series of 1%, three years past the table the factor
 is 1.03^3 = **1.092727** for a ZZ household and 1.01^3 = **1.030301** once the U.S. is involved.
 
-**The validator.** The model converts every balance, flow and tax into the reporting currency through a direct pair
-(it derives no cross rate), so each currency the household holds or is taxed in needs a pair to it
-(``missing_fx_pair``). A country whose table the run projects past its last published year needs its currency's
-series unless that is the reporting currency (``missing_currency_series``). Each case below crashed at run time
-before the check existed (``MissingFxPairError`` in the first month, ``MissingCurrencyEconomyError`` in 2027).
+**The validator.** The model converts every balance, flow and tax into the reporting currency through a direct pair,
+so each currency the household holds or is taxed in needs a pair to it (``missing_fx_pair``). A country whose table
+the run projects past its last published year needs its currency's series unless that is the reporting currency
+(``missing_currency_series``). Each case below crashed at run time before the check existed (``MissingFxPairError`` in
+the first month, ``MissingCurrencyEconomyError`` in 2027).
+
+**Cross rates.** Two other currencies with no pair of their own convert through the reporting currency, so what the
+validator requires is enough to run. Reporting in USD with 4 ZZD and 8 ZYD per dollar, 1 ZZD buys 8 / 4 = **2 ZYD**:
+
+* a ZZ resident's ZYD bank pays her ZZD spending: 24,000 ZZD a year is **48,000 ZYD** drawn, 96,000 over two years;
+* a ZZ resident moving to ZY in July with ``new_spending`` of 48,000 ZYD pays it from her ZZD bank: 2,000 ZZD a month
+  before the move and 4,000 ZYD = 2,000 ZZD after, **48,000 ZZD** over two years;
+* reporting in ZYD (8 per dollar, 2 per ZZD), a Texan paid 48,000 ZZD a year by a ZZ employer has her U.S. pay
+  figured at 2 / 8 = 0.25 dollars per ZZD: wages of **$12,000** on the return.
 """
 
 import unittest
 import warnings
 
 from ..account.bank import BankAccount
+from ..checks import assert_conservation
 from ..config.financial_config import FinancialConfig
 from ..model import LifeModel
 from ..people.family import Family
@@ -69,6 +79,26 @@ people:
       - {kind: bank, id: b, company: USD Bank, balance: 20000, interest_pct: 0}
 economy:
   fx: {pairs: {USD/ZZD: {rate: 4}}}
+"""
+
+
+#: A ZZ resident spending 24,000 ZZD a year from one bank (``BANK``), reporting in USD with 4 ZZD and 8 ZYD per dollar.
+ZZ_SPENDER = """
+meta: {name: Spender, start_year: 2026, end_year: 2027}
+economy:
+  fx: {pairs: {USD/ZZD: {rate: 4}, USD/ZYD: {rate: 8}}}
+people:
+  - id: ann
+    name: Ann
+    age: 50
+    birth: '1976-01'
+    gender: female
+    retirement_age: 65
+    country: ZZ
+    citizenship: [ZZ]
+    spending: {amount_annual: 24000, growth_pct: 0}
+    accounts:
+      - BANK
 """
 
 
@@ -123,12 +153,14 @@ class TestTheValidatorChecksRatesAndSeries(unittest.TestCase):
     def errors(self, text: str) -> list[tuple[str, str]]:
         return [(f.code, f.path) for f in validate_spec(loads(text), config=FinancialConfig()) if f.level == "error"]
 
-    def runs(self, text: str) -> None:
+    def runs(self, text: str) -> LifeModel:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             model = build_model(loads(text), seed=1, config=FinancialConfig())
             model.checks = "strict"
             model.run()
+        assert_conservation(model, monthly=True)
+        return model
 
     def test_a_currency_with_no_pair_to_the_reporting_currency(self):
         self.assertEqual(self.errors(ZZ_HOUSEHOLD), [("missing_fx_pair", "people[0]")])
@@ -141,13 +173,61 @@ class TestTheValidatorChecksRatesAndSeries(unittest.TestCase):
         self.assertEqual(self.errors(text), [])
         self.runs(text)
 
-    def test_no_cross_rate_is_derived(self):
+    def test_no_rate_is_derived_through_a_currency_other_than_the_reporting_one(self):
         text = ZZ_HOUSEHOLD.replace(
             "interest_pct: 0}\n",
             "interest_pct: 0}\n      - {kind: bank, id: zy, company: ZY Bank, balance: 100, interest_pct: 0, currency: ZYD}\n",
         )
         text += "economy:\n  fx: {pairs: {USD/ZZD: {rate: 4}, ZZD/ZYD: {rate: 2}}}\n"
         self.assertEqual(self.errors(text), [("missing_fx_pair", "people[0].accounts[1]")])
+
+    def test_two_other_currencies_convert_through_the_reporting_currency(self):
+        text = ZZ_SPENDER.replace(
+            "BANK",
+            "{kind: bank, id: b, company: ZY Bank, balance: 100000, interest_pct: 0, country: ZY, currency: ZYD}",
+        )
+        self.assertEqual(self.errors(text), [])
+        model = self.runs(text)
+        (bank,) = model.household.people["ann"].bank_accounts
+        self.assertAlmostEqual(100_000 - bank.balance, 2 * 2 * 24_000, places=6)
+
+    def test_a_move_between_two_other_currencies_with_new_spending(self):
+        text = ZZ_SPENDER.replace("BANK", "{kind: bank, id: b, company: ZZ Bank, balance: 100000, interest_pct: 0}")
+        text += (
+            "events:\n  - {action: move, person: ann, at: {year: 2026, month: 7}, country: ZY,"
+            " new_spending: {amount_annual: 48000, growth_pct: 0}}\n"
+        )
+        self.assertEqual(self.errors(text), [])
+        model = self.runs(text)
+        ann = model.household.people["ann"]
+        self.assertEqual(ann.spending.currency, "ZYD")
+        (bank,) = ann.bank_accounts
+        # 2,000 ZZD a month to June 2026, then 4,000 ZYD (2,000 ZZD) a month through 2027.
+        self.assertAlmostEqual(100_000 - bank.balance, 6 * 2_000 + 6 * 4_000 / 2 + 24_000, places=6)
+
+    def test_us_pay_from_another_currency_converts_through_the_reporting_currency(self):
+        text = """
+meta: {name: Pay, start_year: 2026, end_year: 2026, reporting_currency: ZYD}
+economy:
+  fx: {pairs: {USD/ZYD: {rate: 8}, ZZD/ZYD: {rate: 2}}}
+people:
+  - id: ann
+    name: Ann
+    age: 40
+    birth: '1986-01'
+    gender: female
+    retirement_age: 65
+    state: TX
+    spending: {amount_annual: 24000, growth_pct: 0}
+    jobs:
+      - {id: zz, company: ZZ Co, salary_annual: 48000, country: ZZ, payroll: {withholding: w4_default}}
+    accounts:
+      - {kind: bank, id: b, company: US Bank, balance: 20000, interest_pct: 0}
+"""
+        self.assertEqual(self.errors(text), [])
+        model = self.runs(text)
+        ann = model.household.people["ann"]
+        self.assertAlmostEqual(model.tax_returns[(2026, ann.unique_id)].wages, 12_000.0, places=6)
 
     def test_a_pair_a_move_already_reports_is_reported_once(self):
         text = TX_REPORTING_IN_ZZD.replace("reporting_currency: ZZD}", "}").replace(

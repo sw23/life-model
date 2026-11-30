@@ -535,7 +535,11 @@ creates no generator and draws nothing.
 
 A currency's rate to itself is exactly `1.0` and needs no configuration. Every
 other pair is a series under `economy.fx.pairs`, listed once as `BASE/QUOTE`;
-the inverse is derived (`CAD/USD` is `1 / USD/CAD`):
+the inverse is derived (`CAD/USD` is `1 / USD/CAD`). Two currencies with no pair
+of their own convert through the reporting currency, and only through it: with
+`USD` reporting and the pairs `USD/CAD` and `USD/EUR`, `rate("CAD", "EUR")` is
+`rate("CAD", "USD") * rate("USD", "EUR")` in the same month. A direct pair, when
+listed, always wins.
 
 ```yaml
 economy:

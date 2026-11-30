@@ -269,6 +269,42 @@ class TestFxService(StubCurrencyCase):
         with self.assertRaises(ValueError):
             _model(fx={"pairs": {"USD/ZZD": {"rate": 4.0}}}).fx.rate("USD", "ZZD", 2027, 13)
 
+    def test_two_other_currencies_convert_through_the_reporting_currency(self):
+        # USD reports; 4 ZZD and 1.25 CAD per USD (ZZD 5 in June 2027): 1 ZZD is 1.25 / 4 = 0.3125 CAD (0.25 in June).
+        pairs = {"USD/ZZD": {"mode": "path", "rate": 4.0, "paths": {"2027-06": 5.0}}, "CAD/USD": {"rate": 0.8}}
+        fx = _model(fx={"pairs": pairs}).fx
+        self.assertAlmostEqual(fx.rate("ZZD", "CAD", 2027, 3), 0.3125, places=12)
+        self.assertAlmostEqual(fx.rate("ZZD", "CAD", 2027, 6), 0.25, places=12)
+        self.assertAlmostEqual(fx.rate("CAD", "ZZD", 2027, 6), 4.0, places=12)
+        self.assertEqual(
+            fx.rate("ZZD", "CAD", 2027, 3), fx.rate("ZZD", "USD", 2027, 3) * fx.rate("USD", "CAD", 2027, 3)
+        )
+        self.assertAlmostEqual(fx.convert(100.0, "CAD", "ZZD", when=(2027, 3)), 320.0, places=9)
+        self.assertAlmostEqual(fx.annual_average("ZZD", "CAD", 2027), (11 * 0.3125 + 0.25) / 12, places=12)
+        # A direct pair wins over the route through the reporting currency.
+        direct = _model(fx={"pairs": {**pairs, "ZZD/CAD": {"rate": 0.3}}}).fx
+        self.assertEqual(direct.rate("ZZD", "CAD", 2027, 6), 0.3)
+        # With no CAD pair there is no route, and the error names both ways to add one.
+        with self.assertRaises(MissingFxPairError) as caught:
+            _model(fx={"pairs": {"USD/ZZD": {"rate": 4.0}}}).fx.rate("ZZD", "CAD", 2027, 1)
+        self.assertIn("economy.fx.pairs['ZZD/CAD']", str(caught.exception))
+        self.assertIn("reporting currency, USD", str(caught.exception))
+
+    def test_a_cross_rate_of_stochastic_legs_is_the_product_of_their_walks(self):
+        pairs = {
+            "USD/ZZD": {"mode": "stochastic", "rate": 4.0, "volatility": 10.0},
+            "USD/CAD": {"mode": "stochastic", "rate": 1.25, "volatility": 8.0},
+        }
+        currencies = {"ZZD": {}, "CAD": {}}
+        first = _model(seed=3, fx={"pairs": pairs}, currencies=currencies).fx
+        second = _model(seed=3, fx={"pairs": pairs}, currencies=currencies).fx
+        # Asked in another order, the second model gives the same cross rates.
+        second.rate("USD", "CAD", 2029, 12)
+        for year, month in ((2026, 5), (2027, 1), (2029, 12)):
+            cross = first.rate("ZZD", "CAD", year, month)
+            self.assertEqual(cross, first.rate("ZZD", "USD", year, month) * first.rate("USD", "CAD", year, month))
+            self.assertEqual(cross, second.rate("ZZD", "CAD", year, month))
+
     def test_path_levels(self):
         model = _model(fx={"pairs": {"USD/ZZD": {"mode": "path", "rate": 4.0, "paths": {2028: 5.0, "2028-06": 5.5}}}})
         fx = model.fx

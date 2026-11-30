@@ -263,6 +263,21 @@ def _taxes_citizens_abroad(country: str) -> bool:
     return bool(getattr(system, "taxes_citizens_abroad", False))
 
 
+def _unconverted(a: str, b: str, pairs: set, reporting: str | None) -> "list[frozenset[str]]":
+    """The pairs a conversion between ``a`` and ``b`` lacks: none when the two are the same or have a pair of their
+    own; else the legs to the reporting currency that have none (the model converts through it,
+    :class:`~life_model.fx.FxService`)."""
+
+    def direct(x: str, y: str) -> bool:
+        return x == y or f"{x}/{y}" in pairs or f"{y}/{x}" in pairs
+
+    if direct(a, b):
+        return []
+    if reporting is None or reporting in (a, b):
+        return [frozenset((a, b))]
+    return [frozenset((code, reporting)) for code in (a, b) if not direct(code, reporting)]
+
+
 @dataclass(frozen=True)
 class _ResidencyMove:
     """A dated ``people[].residency`` entry, as ``check_moves`` reads it: a move of ``person`` alone to ``country``."""
@@ -1113,11 +1128,13 @@ class _SpecChecker:
                     held = item.currency or get_country(item.country or owner_country).currency.code
                 except UnknownCountryError:
                     continue  # reported by check_situs
-                if code != held and f"{code}/{held}" not in pairs and f"{held}/{code}" not in pairs:
-                    self.missing_pairs.add(frozenset((code, held)))
+                missing = _unconverted(code, held, pairs, reporting)
+                if missing:
+                    self.missing_pairs.update(missing)
                     self.error(
                         key_path,
-                        f"{key!r} is in {code}, the account in {held}, and no exchange rate converts the two.",
+                        f"{key!r} is in {code}, the account in {held}, and no exchange rate converts the two, "
+                        f"directly or through the reporting currency.",
                         f"add economy.fx.pairs['{held}/{code}'] to the config or scenario.",
                         "missing_fx_pair",
                     )
@@ -1175,9 +1192,10 @@ class _SpecChecker:
 
     def check_currency_coverage(self) -> None:
         """Every currency the household involves (:meth:`_currencies_in_use`) needs a direct exchange rate to the
-        reporting currency (``missing_fx_pair``): the model converts every balance, flow and tax into it and derives no
-        rate through a third currency. A country whose tax table the run projects past its last published year needs
-        its currency's economy series unless that is the reporting currency (``missing_currency_series``)."""
+        reporting currency (``missing_fx_pair``): the model converts every balance, flow and tax into it, and converts
+        two other currencies with no pair of their own through it. A country whose tax table the run projects past its
+        last published year needs its currency's economy series unless that is the reporting currency
+        (``missing_currency_series``)."""
         reporting, series, pairs = self._economy_coverage()
         if reporting is None:
             return
@@ -1191,7 +1209,7 @@ class _SpecChecker:
                     path,
                     f"the household involves {code} (first here), but no exchange rate converts {code} to the "
                     f"reporting currency, {reporting}: the model converts every balance, flow and tax into "
-                    f"{reporting}, and derives no rate through a third currency.",
+                    f"{reporting}, and converts other currencies to each other through it.",
                     f"add economy.fx.pairs['{code}/{reporting}'] to the spec, config or scenario, or set "
                     "meta.reporting_currency.",
                     "missing_fx_pair",
@@ -1406,12 +1424,15 @@ class _SpecChecker:
                         "conversion.",
                         "spending_converted_on_move",
                     )
-                    if f"{old_code}/{new_code}" not in pairs and f"{new_code}/{old_code}" not in pairs:
+                    missing = _unconverted(old_code, new_code, pairs, reporting)
+                    if missing:
                         self.missing_pairs.add(frozenset((old_code, new_code)))
+                        self.missing_pairs.update(missing)
                         self.error(
                             path,
                             f"the {how} to {destination} converts {people[pid].name}'s spending from {old_code} to "
-                            f"{new_code}, but no exchange rate converts the two.",
+                            f"{new_code}, but no exchange rate converts the two, directly or through the reporting "
+                            "currency.",
                             f"add economy.fx.pairs['{old_code}/{new_code}'] to the config or scenario, or give "
                             "new_spending.",
                             "missing_fx_pair",

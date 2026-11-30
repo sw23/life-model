@@ -398,8 +398,12 @@ class TestMoveValidation(unittest.TestCase):
         self.assertIn("unknown_country", self._codes(SPEC.replace("country: ZY}", "country: QQ}")))
 
     def test_missing_rate_and_series_are_errors(self):
-        codes = self._codes(SPEC, config=stub_fx_config({"USD/ZZD": (4.0, {}), "USD/ZYD": (8.0, {})}))
+        codes = self._codes(SPEC, config=stub_fx_config({"USD/ZZD": (4.0, {})}))
         self.assertIn("missing_fx_pair", codes)
+        self.assertIn("missing_spending_series", codes)
+        # A pair from each currency to the reporting one (USD) converts the budget through it.
+        codes = self._codes(SPEC, config=stub_fx_config({"USD/ZZD": (4.0, {}), "USD/ZYD": (8.0, {})}))
+        self.assertNotIn("missing_fx_pair", codes)
         self.assertIn("missing_spending_series", codes)
 
     def test_new_spending_replaces_the_warning_and_needs_a_country_change(self):

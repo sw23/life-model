@@ -48,8 +48,8 @@ U.S. pack (`countries/us/__init__.py`) is the worked example; the test packs ZZ 
 9. **Frame columns** (`frame_columns=`): the country's own model-frame columns, as `FrameColumn`s with a `capture`
    function (see [Outputs](#outputs)).
 10. **Economy.** The currency's series: pack defaults (`realized_economy=`), the config's `economy.currencies.<CODE>`
-    and an exchange rate to every currency it meets (`economy.fx.pairs`). A spec can override both
-    (`economy.currencies`, `economy.fx`).
+    and an exchange rate to the reporting currency (`economy.fx.pairs`; two other currencies convert through it). A
+    spec can override both (`economy.currencies`, `economy.fx`).
 11. **Tests and docs.** A hand-worked worksheet test in the style of the household goldens, strict checks with
     conservation per currency, and a section here. Run the neutral audits (`tests/test_config_set.py`): no
     neutral module may import the pack or read its config paths.
@@ -503,8 +503,9 @@ exchange rate (`missing_fx_pair`), on economy-following spending with no series 
 (`missing_spending_series`), on `new_spending` for a move within a country, on an unknown `remote_from` code and on a
 move into a country without a pack. Rates and series come from the config or the spec (`economy.fx.pairs`,
 `economy.currencies`). Whatever the moves, every currency the household involves needs a direct pair to the reporting
-currency (`missing_fx_pair`: no cross rates are derived), and a country whose table the run projects past its last
-published year needs its currency's series unless that is the reporting currency (`missing_currency_series`).
+currency (`missing_fx_pair`; two other currencies with no pair of their own convert through it, so a move between them
+needs no pair of its own), and a country whose table the run projects past its last published year needs its
+currency's series unless that is the reporting currency (`missing_currency_series`).
 
 **Pay across currencies.** A job paid into a bank in another currency (a remote job after a move, or any job whose
 pay currency differs from the payee's bank) books the paycheck in a clearing label, `Payroll:<job id>`, in the job's
