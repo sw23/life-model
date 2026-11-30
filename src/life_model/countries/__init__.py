@@ -142,6 +142,11 @@ class Country:
     mortality_table: Any | None = None
     #: The country's realized-economy series.
     realized_economy: Any | None = None
+    #: The pack's realized exchange-rate history: a mapping, or a zero-argument callable returning one, of
+    #: ``"BASE/QUOTE"`` tables in the format of ``config/data/realized_fx.yaml`` (units of the quote per unit of the
+    #: base, ``monthly`` and ``annual_average``), read by an FX pair in ``realized`` mode (``life_model.fx``) beside
+    #: that file's. A pair (or its inverse) may be given by one source only. None: none.
+    realized_fx: Any | None = None
     #: A zero-argument callable returning the pack's ``life_model.spec.fragments.SpecFragment``;
     #: the spec schema calls it at import, so it imports the schema lazily.
     spec_fragment: Any | None = None

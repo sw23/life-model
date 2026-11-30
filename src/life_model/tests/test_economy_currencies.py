@@ -394,6 +394,48 @@ class TestFxService(StubCurrencyCase):
         self.assertIsNone(fx_module.realized_fx("USD", "ZZD"))  # the packaged stub is empty
 
 
+#: A pack's realized FX history of ZZD in USD.
+ZZ_HISTORY = {"ZZD/USD": {"monthly": {"2026-02": 0.2}, "annual_average": {2027: 0.4}}}
+
+
+class TestPackRealizedFx(unittest.TestCase):
+    """A country pack supplies its own realized FX history (``Country.realized_fx``) without editing the neutral
+    file."""
+
+    def register(self, realized_fx) -> None:
+        from ..countries import Country, register_country, unregister_country
+
+        register_country(Country(code="ZZ", name="Zedland", currency=ZZD, realized_fx=realized_fx), test_only=True)
+        self.addCleanup(unregister_country, "ZZ")
+
+    def test_a_pack_s_history_is_read_like_the_neutral_file_s(self):
+        self.register(lambda: ZZ_HISTORY)
+        fx = _model(fx={"pairs": {"USD/ZZD": {"mode": "realized", "rate": 4.0}}}).fx
+        self.assertEqual(fx.rate("USD", "ZZD", 2026, 2), 5.0)  # the inverse of the stored pair
+        self.assertEqual(fx.rate("USD", "ZZD", 2026, 3), 4.0)  # past the history: the configured rate
+        self.assertEqual(fx.rate("USD", "ZZD", 2027, 8), 2.5)  # the annual average
+
+    def test_a_pair_given_twice_is_an_error_naming_both_sources(self):
+        self.register(ZZ_HISTORY)  # a mapping works as well as a callable
+        tables = {"USD/ZZD": {"monthly": {"2026-02": 5.0}}}
+        given_twice = r"config/data/realized_fx\.yaml and in the ZZ pack's realized_fx"
+        with (
+            mock.patch.object(fx_module, "_realized_fx_tables", return_value=tables),
+            self.assertRaisesRegex(ValueError, given_twice),
+        ):
+            fx_module.realized_fx("USD", "ZZD")
+
+    def test_a_removed_pack_s_history_is_gone(self):
+        from ..countries import Country, register_country, unregister_country
+
+        register_country(Country(code="ZZ", name="Zedland", currency=ZZD, realized_fx=ZZ_HISTORY), test_only=True)
+        try:
+            self.assertIsNotNone(fx_module.realized_fx("USD", "ZZD"))
+        finally:
+            unregister_country("ZZ")
+        self.assertIsNone(fx_module.realized_fx("USD", "ZZD"))
+
+
 class TestRealTerms(unittest.TestCase):
     def test_real_terms_deflates_by_the_reporting_cpi_and_real_dollars_is_an_alias(self):
         model = _model(inflation=4.0)

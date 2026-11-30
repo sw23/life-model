@@ -3,7 +3,9 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-# Realized exchange rates, read by the economy's FX series in `realized` mode (life_model.fx.realized_fx).
+# Realized exchange rates, read by the economy's FX series in `realized` mode (life_model.fx.realized_fx), beside
+# the tables a country pack supplies itself (`Country.realized_fx`, in the same format). A pair, or its inverse,
+# lives in one place: this file or one pack.
 # Append a month when it is published; never overwrite history. Each table is one pair, "BASE/QUOTE", in
 # units of the quote currency per unit of the base; the inverse pair is derived. Stamp each table with
 # its source, for example:

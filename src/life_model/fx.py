@@ -18,7 +18,8 @@ A direct pair, when configured, always wins. So a model whose every currency has
 stochastic leg walks on its own pair's generator.
 
 Modes (see :class:`~life_model.config.models.FxPairConfig`): ``fixed``, ``path`` (listed year or month
-levels), ``realized`` (the packaged history, :func:`realized_fx`) and ``stochastic`` (a monthly log random
+levels), ``realized`` (the packaged history, :func:`realized_fx`: ``config/data/realized_fx.yaml`` and each country
+pack's ``Country.realized_fx``) and ``stochastic`` (a monthly log random
 walk whose drift is the two currencies' inflation difference, drawn from the pair's child generator
 ``model.rng_for("fx:USD/CAD")``, never from the model's main stream).
 
@@ -46,25 +47,70 @@ class MissingFxPairError(ValueError):
     """No ``economy.fx.pairs`` series converts between two currencies (in either direction)."""
 
 
+#: Where the neutral history lives (the tables no country pack supplies).
+_NEUTRAL_SOURCE = "config/data/realized_fx.yaml"
+
+
 @cache
 def _realized_fx_tables() -> dict:
     text = (files("life_model.config") / "data" / "realized_fx.yaml").read_text(encoding="utf-8")
     return yaml.safe_load(text) or {}
 
 
+#: The country packs' tables, ``(registry generation, {pair: (table, pack code)})``.
+_PACK_TABLES: "tuple[int, dict[str, tuple[dict, str]]]" = (-1, {})
+
+
+def _pack_fx_tables() -> "dict[str, tuple[dict, str]]":
+    """Every registered pack's ``Country.realized_fx`` tables, by pair, with the pack's code (read again after the
+    registry changes)."""
+    global _PACK_TABLES
+    from .countries import known_countries, registry_generation
+
+    generation = registry_generation()
+    if _PACK_TABLES[0] != generation:
+        found: dict[str, tuple[dict, str]] = {}
+        for country in known_countries():
+            tables = country.realized_fx() if callable(country.realized_fx) else country.realized_fx
+            for pair, table in (tables or {}).items():
+                found.setdefault(pair, (table, country.code))
+        _PACK_TABLES = (generation, found)
+    return _PACK_TABLES[1]
+
+
+def _packaged_table(base: str, quote: str) -> "tuple[dict, bool] | None":
+    """The one packaged table of ``base/quote`` or its inverse, with whether it is the inverse; None without one.
+
+    Raises:
+        ValueError: two sources (the neutral file, a pack) give the pair or its inverse.
+    """
+    sources = [(_realized_fx_tables(), _NEUTRAL_SOURCE)]
+    sources += [({pair: table}, f"the {code} pack's realized_fx") for pair, (table, code) in _pack_fx_tables().items()]
+    found = [
+        (tables[pair], pair != f"{base}/{quote}", source)
+        for tables, source in sources
+        for pair in (f"{base}/{quote}", f"{quote}/{base}")
+        if pair in tables
+    ]
+    if len(found) > 1:
+        raise ValueError(f"the FX history of {base}/{quote} is given twice: in {found[0][2]} and in {found[1][2]}")
+    return (found[0][0], found[0][1]) if found else None
+
+
 def realized_fx(base: str, quote: str) -> "dict[str, dict] | None":
-    """The packaged FX history of ``base/quote`` (``config/data/realized_fx.yaml``), or None when the file
-    has no table for the pair or its inverse.
+    """The packaged FX history of ``base/quote`` (``config/data/realized_fx.yaml`` or a registered pack's
+    ``Country.realized_fx``), or None when none has a table for the pair or its inverse.
 
     The result has ``monthly`` (``{"YYYY-MM": rate}``) and ``annual_average`` (``{year: rate}``), in units of
     ``quote`` per ``base`` (a table stored for the inverse pair is inverted).
+
+    Raises:
+        ValueError: two sources give the pair or its inverse.
     """
-    tables = _realized_fx_tables()
-    table, invert = tables.get(f"{base}/{quote}"), False
-    if table is None:
-        table, invert = tables.get(f"{quote}/{base}"), True
-    if table is None:
+    packaged = _packaged_table(base, quote)
+    if packaged is None:
         return None
+    table, invert = packaged
 
     def level(value) -> float:
         return 1 / float(value) if invert else float(value)
@@ -92,8 +138,8 @@ class FxSeries:
             self._realized = realized_fx(base, quote)
             if self._realized is None:
                 raise ValueError(
-                    f"fx pair {base}/{quote} is in realized mode, but config/data/realized_fx.yaml has no history "
-                    "for it"
+                    f"fx pair {base}/{quote} is in realized mode, but no packaged history has it (neither "
+                    f"{_NEUTRAL_SOURCE} nor a country pack's realized_fx)"
                 )
 
     @property
