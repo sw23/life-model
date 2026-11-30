@@ -39,6 +39,12 @@ while she lives in ZY.
 ordinary income: ZZ's 2032 tax **555.56**; the fund ends 2032 at **94,444.44**. The year's ``rmd`` event and the
 model frame's RMDs column are in the reporting currency: 5,555.56 / 4 = **1,388.89** USD.
 
+**The minimum counts the year's other withdrawals** (:class:`TestTheMinimumAfterOtherWithdrawals`). Rex (ZZ, 72 in
+2032) has a 100,000 ZZD ``zz_rif``, an empty bank and a 20,000 ZZD expense in January. January's twelfth of the
+5,555.56 minimum (462.96) arrives first; the waterfall then draws the other 19,537.04 from the fund. The year's
+withdrawals, 20,000, already exceed the minimum, so nothing more is paid: the fund ends 2032 at **80,000**, the
+minimum paid is **462.96** and ZZ taxes **20,000** of income (paying the twelfths anyway would draw 5,092.59 more).
+
 **A deferred plan's annual limit and early-withdrawal penalty** (:class:`TestEarlyWithdrawalPenalty`). Max (ZZ, 50)
 has a 50,000 ZZD ``zz_rsp``, an empty bank and 12,000 ZZD of spending: the waterfall draws 12,000 from the plan
 (a resident: nothing withheld), ordinary income taxed 10% (1,200) plus the 10% penalty before 60 (1,200): ZZ
@@ -79,6 +85,7 @@ from ..account.bank import BankAccount
 from ..account.brokerage import BrokerageAccount, Lot
 from ..account.pension import Pension
 from ..account.registered import RegisteredAccount
+from ..checks import assert_conservation
 from ..dependents.child import Child
 from ..housing.home import Home, HomeExpenses, Mortgage
 from ..insurance.public_pension import PublicPensionClaim
@@ -91,7 +98,7 @@ from ..tax.income import IncomeType
 from ..work.job import Job, Salary
 from ..work.payroll import PayrollDeductions
 from .stub_countries import register_stub_countries, stub_fx_config
-from .stub_countries.accounts import ZY_RRSP, ZZ_RSP, ZZ_TFSA
+from .stub_countries.accounts import ZY_RRSP, ZZ_RIF, ZZ_RSP, ZZ_TFSA
 from .stub_countries.zy import ZY_PENSION, full_zy_system
 from .stub_countries.zz import full_zz_system
 
@@ -224,6 +231,25 @@ class TestConversionAndMinimum(_FullPacks):
         self.assertEqual([(e.year, round(e.amount, 2)) for e in rmds], [(2032, round(minimum / 4, 2))])
         self.assertAlmostEqual(result.model_frame.set_index("Year").loc[2032, "RMDs"], minimum / 4, places=4)
         self.assertEqual(self.result(self.zz, 2031, person).total, 0.0)
+
+
+class TestTheMinimumAfterOtherWithdrawals(_FullPacks):
+    def test_no_minimum_is_paid_once_the_years_withdrawals_reach_it(self):
+        model = LifeModel(start_year=2032, end_year=2032, seed=1, checks="strict", config=stub_fx_config())
+        person = _person(Family(model), "Rex", 72, country="ZZ", birth="1960-01")
+        bank = BankAccount(person, company="ZZ Bank", balance=0.0, interest_pct=0.0)
+        fund = RegisteredAccount(person, ZZ_RIF, balance=100_000, opening_room=0.0, growth_pct=0.0)
+        person.spending.add_expense(20_000)
+        _run(model)
+        assert_conservation(model, monthly=True)
+        twelfth = 100_000 / 18 / 12
+        frame = model.ledger.to_frame()
+        paid = frame[frame.from_account == f"RegisteredAccount:{fund.unique_id}"]
+        self.assertAlmostEqual(paid[paid.kind == "rmd"].amount.sum(), twelfth, places=6)
+        self.assertAlmostEqual(paid[paid.kind == "withdrawal"].amount.sum(), 20_000 - twelfth, places=6)
+        self.assertAlmostEqual(fund.balance, 80_000.0, places=6)
+        self.assertAlmostEqual(bank.balance, 0.0, places=6)
+        self.assertAlmostEqual(self.result(self.zz, 2032, person).detail.resident_income, 20_000.0, places=6)
 
 
 class TestTheChildBenefit(_FullPacks):

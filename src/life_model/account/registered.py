@@ -366,11 +366,18 @@ class RegisteredAccount(KindedAccount, Investment):
         self._rmd_paid = 0.0
 
     def pre_step(self):
-        """Pay this month's twelfth of the year's required minimum into the owner's bank (after the withholding)."""
+        """Pay this month's twelfth of the year's required minimum into the owner's bank (after the withholding). Every
+        withdrawal this year counts toward the minimum: once the year's other withdrawals have been made, a month pays
+        at most what the minimum still lacks."""
         super().pre_step()
         if self.rmd_for_year <= 0 or self.person.is_deceased:
             return
-        gross = min(self.rmd_for_year / 12, self.balance)
+        due = self.rmd_for_year / 12
+        if any(not d.required for d in self.distributions):
+            due = min(due, self.rmd_for_year - sum(d.amount for d in self.distributions))
+            if due < 0.005:
+                return
+        gross = min(due, self.balance)
         if gross <= 0:
             return
         withheld = sum(item.employee for item in self.withholding_on(gross, required=True))

@@ -90,6 +90,9 @@ class TraditionalIRA(TaxAdvantagedAccount):
         self.rmd_for_year = 0.0
         # The year's RMDs by recipient (an account can change hands mid-year), for the event log.
         self._rmd_by_person: dict = {}
+        # This year's required minimum taken, and the other distributions (which count toward it).
+        self._rmd_taken_ytd = 0.0
+        self._other_distributions_ytd = 0.0
         self.model.registries.traditional_iras.register(person, self)
 
     def contribute(self, amount: float, **kwargs) -> float:
@@ -104,6 +107,8 @@ class TraditionalIRA(TaxAdvantagedAccount):
 
     def on_year_start(self):
         self.basis_at_year_start[self.model.year] = self.nondeductible_basis
+        self._rmd_taken_ytd = 0.0
+        self._other_distributions_ytd = 0.0
         # The year's RMD from the balance at the start of the year (the prior year-end balance).
         required = self.rules.required_withdrawals.amount(self.person, self.balance, self.model.year)
         # Qualified charitable distributions are made now, with the year's donations, and count toward
@@ -113,10 +118,17 @@ class TraditionalIRA(TaxAdvantagedAccount):
 
     def pre_step(self):
         """Take this month's share of the year's required minimum distribution (ordinary income, no
-        FICA, never penalized)."""
+        FICA, never penalized). The year's other distributions from the account count toward the minimum: once
+        there are any, a month takes at most what the minimum still lacks."""
         if self.rmd_for_year <= 0:
             return
-        rmd = self.distribute(self.rmd_for_year / 12, source="rmd", penalize=False)
+        due = self.rmd_for_year / 12
+        if self._other_distributions_ytd > 0:
+            due = min(due, self.rmd_for_year - self._rmd_taken_ytd - self._other_distributions_ytd)
+            if due < 0.005:
+                return
+        rmd = self.distribute(due, source="rmd", penalize=False)
+        self._rmd_taken_ytd += rmd
         if rmd > 0:
             self.person.deposit_into_bank_account(
                 rmd, kind=FlowKind.RMD, from_account=self, cause=f"{self.model.year} required minimum distribution"
@@ -170,6 +182,8 @@ class TraditionalIRA(TaxAdvantagedAccount):
         withdrawn = self.withdraw(amount)
         if withdrawn <= 0:
             return 0.0
+        if source != "rmd":
+            self._other_distributions_ytd += withdrawn
         nontaxable = withdrawn * ratio
         if nontaxable > 0:
             _reduce_ira_basis(self.person, nontaxable)

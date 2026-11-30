@@ -215,7 +215,8 @@ is the country's (`unknown_account_kind`) and that its currency is allowed (`cur
 
 A registered account is drawn by the household waterfall in the classes its treatments give it (below): a
 `tax_deferred` one in the tax-deferred step after the U.S. pre-tax sources, a tax-free one in the tax-free steps.
-Its required minimum is paid in monthly twelfths. Every withdrawal books its income by the kind's own country's
+Its required minimum is paid in monthly twelfths; the year's other withdrawals count toward it, so once they have
+been made a month pays at most what the minimum still lacks. Every withdrawal books its income by the kind's own country's
 treatment (`RegisteredAccount.distribute`: the basis part, then the earnings, as a pre-tax distribution, a long-term
 gain or nothing, sourced in the kind's country, with the kind's code as the entry's `source`), and the kind's
 country's system may withhold from it (`TaxSystem.withdrawal_withholding`) before the rest reaches the owner's bank.
