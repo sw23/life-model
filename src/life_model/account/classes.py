@@ -26,12 +26,13 @@ that class. A step is one part of one kind (a kind's whole balance, or one bucke
 go across the person's accounts of the part. :func:`class_draws` gathers a person's steps from every account type
 they hold and orders them by rank: the kind's ``draw_rank`` (:data:`DEFAULT_DRAW_RANK` without one), then the part.
 :func:`withdraw_from_class` draws them in that order; :func:`class_balance`, :func:`class_value` and
-:func:`class_accounts` read them, and :func:`prospective_taxable` walks their sizing sources.
+:func:`class_accounts` read them, and :func:`prospective_taxable` and :func:`prospective_entries` walk their
+sizing sources (:class:`DrawSource`).
 """
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ..tax_system import TREATMENT_CLASSES
 
@@ -45,6 +46,7 @@ __all__ = [
     "SOURCE_ALIASES",
     "TREATMENT_CLASSES",
     "ClassDraw",
+    "DrawSource",
     "account_classes",
     "canonical_floor",
     "canonical_source",
@@ -61,7 +63,9 @@ __all__ = [
     "kind_penalty_rate",
     "kind_treatments",
     "legacy_source_name",
+    "prospective_entries",
     "prospective_taxable",
+    "sizes_as_one_entry",
     "taxing_systems",
     "withdraw_from_class",
 ]
@@ -198,6 +202,20 @@ def _no_parts() -> list:
     return []
 
 
+class DrawSource(NamedTuple):
+    """One ``tax_deferred`` sizing source of a step: its ``balance``, the ``fraction`` of a draw that is taxable and
+    the ``penalty`` rate (percent) on it, and ``entries(take)``: the ``(person, IncomeEntry)`` pairs a draw of
+    ``take`` (in ``currency``) from it would book (its kind's code as the source, its country, its currency). None:
+    the draw is sized as plain pre-tax income, folded with the person's other such sources into one entry (the U.S.
+    kinds, whose system figures their penalties itself)."""
+
+    balance: float
+    fraction: float
+    penalty: float
+    entries: "Callable[[float], list] | None" = None
+    currency: str | None = None
+
+
 @dataclass
 class ClassDraw:
     """One step of a waterfall class for one person: their money in one part of one kind, drawn in one go.
@@ -209,7 +227,7 @@ class ClassDraw:
       what arrived (0.0 when the part is not drawn in the class now);
     * ``accounts()`` the accounts holding the part;
     * ``balances()`` what the part holds, as the class's balance adds it up (one number per sizing source);
-    * ``sources()`` the sizing sources, ``(balance, taxable fraction, penalty rate in percent)``, in draw order;
+    * ``sources()`` the sizing sources (:class:`DrawSource`), in draw order;
     * ``held()`` ``(balance, currency)`` per account, for the class's value in another currency (an account whose
       parts are several steps of one class is held by the first).
     """
@@ -218,7 +236,7 @@ class ClassDraw:
     draw: Callable[[float], float]
     accounts: Callable[[], list]
     balances: Callable[[], list[float]]
-    sources: Callable[[], list[tuple[float, float, float]]] = field(default=_no_parts)
+    sources: Callable[[], list[DrawSource]] = field(default=_no_parts)
     held: Callable[[], list[tuple[float, str]]] = field(default=_no_parts)
 
 
@@ -305,13 +323,48 @@ def prospective_taxable(person: Any, amount: float) -> float:
     taxable = 0.0
     remaining = amount
     for step in class_draws(person, "tax_deferred"):
-        for balance, fraction, _penalty in step.sources():
+        for source in step.sources():
             if remaining <= 0:
                 break
-            take = min(remaining, balance)
-            taxable += take * fraction
+            take = min(remaining, source.balance)
+            taxable += take * source.fraction
             remaining -= take
     return taxable + max(0.0, remaining)
+
+
+def sizes_as_one_entry(person: Any) -> bool:
+    """Whether every ``tax_deferred`` sizing source of ``person`` is sized as plain pre-tax income (none books its
+    own entries)."""
+    return all(source.entries is None for step in class_draws(person, "tax_deferred") for source in step.sources())
+
+
+def prospective_entries(person: Any, amount: float, *, currency: str | None = None) -> list:
+    """The ``(person, IncomeEntry)`` pairs a ``tax_deferred`` draw of ``amount`` from ``person`` would book, walking
+    the sizing sources in draw order (side-effect free): the sources sized as plain pre-tax income folded into one
+    pre-tax entry in ``currency`` (with any part beyond every balance), then each other source's own entries (its
+    part converted from ``currency`` into the source's at this month's rate). The one entry is left out when it is
+    zero and other entries were booked."""
+    from ..tax.income import IncomeEntry, IncomeType
+
+    taxable = 0.0
+    remaining = amount
+    booked: list = []
+    for step in class_draws(person, "tax_deferred"):
+        for source in step.sources():
+            if remaining <= 0:
+                break
+            take = min(remaining, source.balance)
+            if source.entries is None:
+                taxable += take * source.fraction
+            elif currency is None or source.currency in (None, currency):
+                booked.extend(source.entries(take))
+            else:
+                booked.extend(source.entries(person.model.fx.convert(take, currency, source.currency)))
+            remaining -= take
+    plain = taxable + max(0.0, remaining)
+    if booked and plain == 0:
+        return booked
+    return [(person, IncomeEntry(IncomeType.PRETAX_DISTRIBUTION, plain, currency=currency)), *booked]
 
 
 def draw_penalty(person: Any, amount: float = 100.0) -> float:

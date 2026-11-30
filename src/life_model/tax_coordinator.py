@@ -133,29 +133,34 @@ class TaxCoordinator:
         """The tax systems that tax the members this year, in the order they are computed."""
         year = self.year
         if self._systems is None:
-            from .countries import get_country
-
-            ranked = []
-            for index, (code, links) in enumerate(self.connections().items()):
-                system = get_country(code).tax_system
-                if system.calendar.tax_year_end_month != 12:
-                    raise NotImplementedError(
-                        f"{code}'s tax year ends in month {system.calendar.tax_year_end_month}: only calendar-year "
-                        "tax systems are supported"
-                    )
-                segments = [segment for link in links for segment in link.segments]
-                resident = [segment.start_month for segment in segments if segment.kind is RESIDENT]
-                if any(segment.kind is CITIZEN_ABROAD for segment in segments):
-                    # Its citizen-abroad months credit the residence systems of those months, so it runs after
-                    # them, in a departure or arrival year too.
-                    ranked.append((_CITIZENSHIP, 1, index, system))
-                elif resident:
-                    ranked.append((_RESIDENCE, min(resident), index, system))
-                elif self._has_income_sourced_in(code, year):
-                    ranked.append((_SOURCE_ONLY, 1, index, system))
-            ranked.sort(key=lambda item: item[:3])
-            self._systems = _treaty_order([item[3] for item in ranked])
+            self._systems = self._ranked(year)
         return self._systems
+
+    def _ranked(self, year: int, sourced: "frozenset[str]" = frozenset()) -> "list[TaxSystem]":
+        """The connected systems in computing order; a source-only system takes part when the members have income
+        sourced in its country, booked or (``sourced``) hypothetical."""
+        from .countries import get_country
+
+        ranked = []
+        for index, (code, links) in enumerate(self.connections().items()):
+            system = get_country(code).tax_system
+            if system.calendar.tax_year_end_month != 12:
+                raise NotImplementedError(
+                    f"{code}'s tax year ends in month {system.calendar.tax_year_end_month}: only calendar-year "
+                    "tax systems are supported"
+                )
+            segments = [segment for link in links for segment in link.segments]
+            resident = [segment.start_month for segment in segments if segment.kind is RESIDENT]
+            if any(segment.kind is CITIZEN_ABROAD for segment in segments):
+                # Its citizen-abroad months credit the residence systems of those months, so it runs after
+                # them, in a departure or arrival year too.
+                ranked.append((_CITIZENSHIP, 1, index, system))
+            elif resident:
+                ranked.append((_RESIDENCE, min(resident), index, system))
+            elif self._has_income_sourced_in(code, year) or code in sourced:
+                ranked.append((_SOURCE_ONLY, 1, index, system))
+        ranked.sort(key=lambda item: item[:3])
+        return _treaty_order([item[3] for item in ranked])
 
     def _has_income_sourced_in(self, country: str, year: int) -> bool:
         return any(entry.source_country == country for member in self.unit.members for entry in member.income.entries)
@@ -184,11 +189,26 @@ class TaxCoordinator:
             raise ValueError(f"{country} files this payment unit's members on {len(units)} returns, not one")
         return units[0]
 
-    def _systems_and_units(self) -> "tuple[tuple[TaxSystem, tuple[FilingUnit, ...]], ...]":
-        self.year  # noqa: B018 - resets the plan in a new year
+    def _systems_and_units(self, entries=()) -> "tuple[tuple[TaxSystem, tuple[FilingUnit, ...]], ...]":
+        """The systems in computing order with their filing units; with hypothetical ``entries`` sourced in the
+        country of a connected source-only system that has no such income booked, that system too (it taxes them)."""
+        year = self.year
         if self._plan is None:
             self._plan = tuple((system, self.filing_units(system.country)) for system in self.systems())
-        return self._plan
+        if not entries:
+            return self._plan
+        planned = {system.country for system, _ in self._plan}
+        connected = self.connections()
+        sourced = frozenset(
+            entry.source_country
+            for _, entry in entries
+            if entry.source_country is not None
+            and entry.source_country not in planned
+            and entry.source_country in connected
+        )
+        if not sourced:
+            return self._plan
+        return tuple((system, self.filing_units(system.country)) for system in self._ranked(year, sourced))
 
     def region_packs(self) -> "dict[str, list[RegionPack]]":
         """The regional taxes that apply this year, by system in computing order: each system's answer for each of
@@ -211,12 +231,16 @@ class TaxCoordinator:
 
         Each system answers with :meth:`~life_model.tax_system.TaxSystem.preview`; a system that is not the
         last is computed in full, so its foreign tax reaches the systems after it. One system with one filing
-        unit (every U.S. household) is asked directly, so the float is exactly that system's.
+        unit (every U.S. household) is asked directly, so the float is exactly that system's. Each system sees the
+        additions as it books them (a prospective withdrawal of a kind it taxes by its own treatment:
+        :func:`~life_model.cross_border.accounts.prospective_entries_for`), and a source-only system joins the
+        question when an addition is sourced in its country.
         """
-        plan = self._systems_and_units()
+        plan = self._systems_and_units(entries)
         year = self._year
         if len(plan) == 1 and len(plan[0][1]) == 1:
             system, (unit,) = plan[0]
+            entries = _as_booked(system, entries)
             inputs = TaxInputs(hypothetical=tuple(entries)) if entries else _NO_INPUTS
             return self._in_payment_currency(system.preview(unit, year, inputs), system.currency)
         total = 0.0
@@ -392,7 +416,9 @@ class TaxCoordinator:
         if getattr(system, "credits_foreign_tax", True):
             later = self._later_source_tax(system, entries)
             citizenship = self._citizenship_source_tax(system, entries)
-        pairs = [(unit, self._inputs(unit, entries, foreign, system, later, citizenship)) for unit in units]
+        plan = self._systems_and_units(entries)
+        seen = _as_booked(system, entries)
+        pairs = [(unit, self._inputs(unit, seen, foreign, system, later, citizenship, plan)) for unit in units]
         if len(pairs) < 2:
             return pairs
         household_pass = getattr(system, "household_pass", None)
@@ -482,7 +508,7 @@ class TaxCoordinator:
         """The non-resident tax of the systems computed after ``system`` that tax a member as a non-resident: a
         source system that runs later (its country is also a residence of the year) still reaches ``system``'s
         credit. Each is computed with no foreign tax of its own (its non-resident tax does not depend on it)."""
-        plan = self._systems_and_units()
+        plan = self._systems_and_units(entries)
         if len(plan) < 2:
             return None
         index = next(i for i, (s, _) in enumerate(plan) if s is system)
@@ -496,8 +522,9 @@ class TaxCoordinator:
             ):
                 continue
             found = found if found is not None else _Passed()
+            seen = _as_booked(other, entries)
             for unit in units:
-                hypothetical = tuple((m, e) for m, e in entries if any(m is u for u in unit.members))
+                hypothetical = tuple((m, e) for m, e in seen if any(m is u for u in unit.members))
                 inputs = TaxInputs(hypothetical=hypothetical) if hypothetical else _NO_INPUTS
                 _collect_foreign_tax(found, other.country, other.compute(unit, self._year, inputs), unit, relief=False)
         return found
@@ -508,7 +535,7 @@ class TaxCoordinator:
         (those are :meth:`_source_caps`): the citizenship country is the source country there, so the residence
         system credits it. Each is computed with no foreign tax of its own, and reports it as
         :attr:`~life_model.tax_system.TaxResult.taxed_by_source`."""
-        plan = self._systems_and_units()
+        plan = self._systems_and_units(entries)
         if len(plan) < 2:
             return None
         index = next(i for i, (s, _) in enumerate(plan) if s is system)
@@ -521,8 +548,9 @@ class TaxCoordinator:
             ):
                 continue
             capped = self._capped_categories(system.country, other.country)
+            seen = _as_booked(other, entries)
             for unit in units:
-                hypothetical = tuple((m, e) for m, e in entries if any(m is u for u in unit.members))
+                hypothetical = tuple((m, e) for m, e in seen if any(m is u for u in unit.members))
                 inputs = TaxInputs(hypothetical=hypothetical) if hypothetical else _NO_INPUTS
                 result = other.compute(unit, self._year, inputs)
                 own = {
@@ -536,7 +564,7 @@ class TaxCoordinator:
                 _collect_foreign_tax(found, other.country, replace(result, taxed_by_source=own), unit)
         return found
 
-    def _inputs(self, unit: FilingUnit, entries, foreign, system, later=None, citizenship=None) -> TaxInputs:
+    def _inputs(self, unit: FilingUnit, entries, foreign, system, later=None, citizenship=None, plan=None) -> TaxInputs:
         """``unit``'s inputs in ``system``'s currency: the hypothetical entries of its members; the foreign tax other
         systems levied on its members' income sourced in their countries (each return's tax, by the members' shares
         when it filed others too, and by the share of the income in the months ``system`` taxes the member's worldwide
@@ -545,7 +573,7 @@ class TaxCoordinator:
         computed later, and that system's tax on its own source income where no treaty caps it."""
         currency = system.currency
         hypothetical = tuple((member, entry) for member, entry in entries if any(member is m for m in unit.members))
-        caps = self._source_caps(system, unit)
+        caps = self._source_caps(system, unit, plan)
         if not foreign and later is None and citizenship is None and not caps:
             return TaxInputs(hypothetical=hypothetical) if hypothetical else _NO_INPUTS
         fx = self.unit.members[0].model.fx
@@ -635,10 +663,10 @@ class TaxCoordinator:
         residence country may tax caps it at nothing)."""
         return frozenset(_treaty_caps(residence, citizenship))
 
-    def _source_caps(self, system, unit: FilingUnit) -> "dict[tuple[str, str], float]":
+    def _source_caps(self, system, unit: FilingUnit, plan=None) -> "dict[tuple[str, str], float]":
         """For a residence system: the treaty caps on the tax of each citizenship system computed after it that taxes
         ``unit``'s members abroad, ``{(country, category): percent}``."""
-        plan = self._systems_and_units()
+        plan = self._systems_and_units() if plan is None else plan
         if len(plan) < 2 or not any(RESIDENT in self._kinds(system.country, m) for m in unit.members):
             return {}
         caps: dict[tuple[str, str], float] = {}
@@ -662,6 +690,16 @@ class _Passed:
 
     def __bool__(self) -> bool:
         return bool(self.paid_out or self.relief)
+
+
+def _as_booked(system, entries):
+    """The hypothetical ``entries`` as ``system`` books them
+    (:func:`~life_model.cross_border.accounts.prospective_entries_for`)."""
+    if not entries:
+        return entries
+    from .cross_border.accounts import prospective_entries_for
+
+    return prospective_entries_for(system, entries)
 
 
 def registered_tax_systems() -> "list[TaxSystem]":

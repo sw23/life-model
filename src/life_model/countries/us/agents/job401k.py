@@ -509,7 +509,7 @@ class Job401kAccount(RetirementAccount):
         """The household waterfall's steps in ``treatment_class`` for ``person``'s 401(k)s (``accounts``): in
         ``tax_deferred`` the pre-tax buckets, then the after-tax buckets; in ``tax_free_earnings`` (and ``tax_free``)
         the Roth buckets."""
-        from ....account.classes import ClassDraw, draw_rank, kind_penalty_rate
+        from ....account.classes import ClassDraw, DrawSource, draw_rank, kind_penalty_rate
 
         rank = draw_rank(cls.kind)
         if treatment_class == "tax_deferred":
@@ -517,20 +517,20 @@ class Job401kAccount(RetirementAccount):
 
             def pretax() -> list:
                 penalty = kind_penalty_rate(cls.kind, person, year)
-                return [(sum(a.pretax_balance for a in accounts), 1.0, penalty)]
+                return [DrawSource(sum(a.pretax_balance for a in accounts), 1.0, penalty)]
 
             def after_tax() -> list:
                 penalty = kind_penalty_rate(cls.kind, person, year)
                 balance = sum(a.after_tax_balance for a in accounts)
                 earnings = sum(a.after_tax_balance * a.after_tax_earnings_fraction for a in accounts)
-                return [(balance, earnings / balance if balance > 0 else 0.0, penalty)]
+                return [DrawSource(balance, earnings / balance if balance > 0 else 0.0, penalty)]
 
             return [
                 ClassDraw(
                     (rank, 0),
                     person.withdraw_from_pretax_401ks,
                     lambda: accounts,
-                    lambda: [balance for balance, _, _ in pretax()],
+                    lambda: [source.balance for source in pretax()],
                     pretax,
                     lambda: [(a.pretax_balance + a.after_tax_balance, a.currency) for a in accounts],
                 ),
@@ -538,7 +538,7 @@ class Job401kAccount(RetirementAccount):
                     (rank, 1),
                     person.withdraw_from_after_tax_401ks,
                     lambda: accounts,
-                    lambda: [balance for balance, _, _ in after_tax()],
+                    lambda: [source.balance for source in after_tax()],
                     after_tax,
                 ),
             ]

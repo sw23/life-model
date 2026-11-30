@@ -23,7 +23,9 @@ A system asked for its treatment of a foreign kind (``TaxSystem.treatment``) ans
 the kind taxes a withdrawal's contributions or earnings differently (a treaty's deferral of a kind its country
 leaves tax-free, or a default that leaves withdrawals free) books it by its own treatment instead:
 :func:`withdrawal_entries` gives the kinds whose booked entries the system sets aside and the entries its own
-treatment books from the year's withdrawals (``RegisteredAccount.distributions``).
+treatment books from the year's withdrawals (``RegisteredAccount.distributions``). A withdrawal the waterfall is
+still sizing is booked the same way: its hypothetical entries carry the :class:`ProspectiveWithdrawal` as their
+``origin``, and :func:`prospective_entries_for` gives a system those entries as it would book them.
 """
 
 from dataclasses import dataclass
@@ -32,7 +34,15 @@ from typing import Any
 from ..tax.income import IncomeEntry, IncomeType
 from ..tax_system import CAPITAL_GAIN, EXEMPT, ORDINARY, AccountTreatment, WithdrawalTax
 
-__all__ = ["TREATY_DEFERRED", "ForeignAccountDefault", "annual_growth", "foreign_treatment", "withdrawal_entries"]
+__all__ = [
+    "TREATY_DEFERRED",
+    "ForeignAccountDefault",
+    "ProspectiveWithdrawal",
+    "annual_growth",
+    "foreign_treatment",
+    "prospective_entries_for",
+    "withdrawal_entries",
+]
 
 #: The withdrawal of an account a treaty makes deferred: the contributions come out free, the earnings as income.
 TREATY_DEFERRED = WithdrawalTax(basis=EXEMPT, earnings=ORDINARY)
@@ -119,6 +129,85 @@ def _withdrawal_taxes(treatment: "AccountTreatment | None", person: Any, year: i
     if treatment is None:
         return EXEMPT, EXEMPT
     return treatment.withdrawal.basis, treatment.withdrawal.earnings_tax(person, year)
+
+
+@dataclass(frozen=True, eq=False)
+class ProspectiveWithdrawal:
+    """A withdrawal the waterfall is sizing: from ``account``, ``amount`` (in its currency), of which ``basis`` comes
+    out of contributions and ``withheld`` is the tax withheld from it at payment. The ``origin`` of the hypothetical
+    entries it would book."""
+
+    account: Any
+    amount: float
+    basis: float
+    withheld: float = 0.0
+
+    @property
+    def earnings(self) -> float:
+        """The part of the withdrawal beyond its contributions."""
+        return self.amount - self.basis
+
+
+def prospective_entries_for(system: Any, entries: Any) -> Any:
+    """The hypothetical ``(person, IncomeEntry)`` pairs ``entries`` as ``system`` books them: a prospective withdrawal
+    (an entry whose ``origin`` is a :class:`ProspectiveWithdrawal`) from another country's kind that the system taxes
+    differently from the kind's own country is booked by the system's own treatment, one entry per taxed part, in
+    place of the entries the kind's country books (:func:`withdrawal_entries`' rule). ``entries`` itself when nothing
+    changes."""
+    if not any(isinstance(entry.origin, ProspectiveWithdrawal) for _, entry in entries):
+        return entries
+    from ..countries import get_country
+
+    out: list = []
+    done: set[int] = set()
+    changed = False
+    for member, entry in entries:
+        withdrawal = entry.origin
+        if not isinstance(withdrawal, ProspectiveWithdrawal):
+            out.append((member, entry))
+            continue
+        account = withdrawal.account
+        kind = account.kind
+        person = account.person
+        year = person.model.year
+        own = None
+        if kind.country != system.country:
+            try:
+                own = system.treatment(kind, person, year)
+            except NotImplementedError:
+                own = None
+        if own is None:
+            out.append((member, entry))
+            continue
+        home = get_country(kind.country).tax_system
+        taxes = _withdrawal_taxes(own, person, year)
+        if taxes == _withdrawal_taxes(None if home is None else home.treatment(kind, person, year), person, year):
+            out.append((member, entry))
+            continue
+        changed = True
+        if id(withdrawal) in done:
+            continue
+        done.add(id(withdrawal))
+        parts: dict[str, float] = {}
+        for tax, part in zip(taxes, (withdrawal.basis, withdrawal.earnings), strict=True):
+            if part > 0 and tax in _INCOME_TYPES:
+                parts[tax] = parts.get(tax, 0.0) + part
+        for tax, part in parts.items():
+            out.append(
+                (
+                    person,
+                    IncomeEntry(
+                        _INCOME_TYPES[tax],
+                        part,
+                        source=kind.code,
+                        currency=account.currency,
+                        source_country=account.jurisdiction.country,
+                        attributes=_LUMP_SUM,
+                        origin=withdrawal,
+                    ),
+                )
+            )
+    return tuple(out) if changed else entries
 
 
 def withdrawal_entries(system: Any, person: Any, year: int) -> "tuple[frozenset[str], list[IncomeEntry]]":

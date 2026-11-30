@@ -33,7 +33,9 @@ from ..account.classes import (
     draw_penalty,
     floor_class,
     legacy_source_name,
+    prospective_entries,
     prospective_taxable,
+    sizes_as_one_entry,
     withdraw_from_class,
 )
 from ..ledger import FlowKind, debt_label
@@ -1425,9 +1427,10 @@ class PaymentUnit:
     def _size_gross_withdrawal(self, bills: float, *, max_withdrawal: float | None = None) -> float:
         """Pure fixed-point solve for the pre-tax withdrawal needed to cover bills + taxes.
 
-        Each step asks the coordinator for the year's tax with the draw's taxable amount as a hypothetical
-        pre-tax distribution (:meth:`~life_model.tax_coordinator.TaxCoordinator.tax_with`; the U.S. splits its
-        early-withdrawal penalty across members in the order the draw takes them). Penalties scale linearly
+        Each step asks the coordinator for the year's tax with the entries the draw would book as hypothetical
+        additions (:meth:`~life_model.tax_coordinator.TaxCoordinator.tax_with`): each account's kind and country with
+        them, so every system taxing a member sizes its own tax, penalty and non-resident tax on them (the U.S. splits
+        its early-withdrawal penalty across members in the order the draw takes them). Penalties scale linearly
         with the draw (the treatment's rate), so the map stays a contraction as long as marginal tax plus penalty
         stays below 100%.
 
@@ -1436,11 +1439,12 @@ class PaymentUnit:
         bank = self.bank_account_balance
         coordinator = self.coordinator
         head = self.members[0]
-        # One system filing every member on one return (every U.S. household): one hypothetical entry naming the
-        # head, so the floats are the ones it always computed. Otherwise each member's share of the draw is their
-        # own entry, so each system (filing members individually, say) sees exactly its members' part, and the
-        # sizing reads the sum over every system taxing them.
-        one_return = coordinator.single_return()
+        # One system filing every member on one return (every U.S. household) and a draw sized as plain pre-tax
+        # income: one hypothetical entry naming the head, so the floats are the ones it always computed. Otherwise
+        # each member's share of the draw is their own entries, so each system (filing members individually, say)
+        # sees exactly its members' part, each account's part with its kind and country, and the sizing reads the
+        # sum over every system taxing them.
+        one_return = coordinator.single_return() and all(sizes_as_one_entry(member) for member in self.members)
         # In a model with more than one currency the draw is in the payment currency (what the banks receive).
         currency = self.currency if head.model.multi_currency else None
         gross = 0.0
@@ -1449,7 +1453,10 @@ class PaymentUnit:
                 draw = IncomeEntry(IncomeType.PRETAX_DISTRIBUTION, self._prospective_taxable(gross), currency=currency)
                 taxes = coordinator.tax_with(((head, draw),))
             else:
-                taxes = coordinator.tax_with(self._prospective_entries(gross))
+                entries = self._prospective_entries(gross)
+                # Tax withheld from the draw is paid out of the draw itself (a registered account pays out what is
+                # left after it), so the banks need not cover it.
+                taxes = coordinator.tax_with(entries) - self._withheld_from(entries)
             needed = max(0.0, bills + taxes - bank)
             if max_withdrawal is not None:
                 needed = min(needed, max_withdrawal)
@@ -1459,9 +1466,11 @@ class PaymentUnit:
         return gross
 
     def _prospective_entries(self, gross: float) -> "list[tuple[Person, IncomeEntry]]":
-        """Each member's taxable share of a tax-deferred draw of ``gross``, as hypothetical entries, in the order
-        :meth:`withdraw_from_class` takes it (any part beyond every balance is the head's). In a multi-currency model
-        the entries are in the payment currency (what the members' banks receive)."""
+        """The entries a tax-deferred draw of ``gross`` would book, as hypothetical additions, member by member in
+        the order :meth:`withdraw_from_class` takes it (any part beyond every balance is the head's): each member's
+        share of the plain pre-tax sources as one entry, in the payment currency in a multi-currency model (what the
+        members' banks receive), and each other source's own entries
+        (:func:`~life_model.account.classes.prospective_entries`)."""
         currency = self.currency if self.members[0].model.multi_currency else None
         entries = []
         remaining = gross
@@ -1469,16 +1478,19 @@ class PaymentUnit:
             if remaining <= 0:
                 break
             take = min(remaining, class_balance(member, "tax_deferred"))
-            entries.append(
-                (
-                    member,
-                    IncomeEntry(IncomeType.PRETAX_DISTRIBUTION, prospective_taxable(member, take), currency=currency),
-                )
-            )
+            entries.extend(prospective_entries(member, take, currency=currency))
             remaining -= take
         if remaining > 0:
             entries.append((self.members[0], IncomeEntry(IncomeType.PRETAX_DISTRIBUTION, remaining, currency=currency)))
         return entries
+
+    def _withheld_from(self, entries) -> float:
+        """The tax withheld at payment from the prospective withdrawals ``entries`` would book, in the payment
+        currency (each withdrawal once)."""
+        from ..cross_border.accounts import ProspectiveWithdrawal
+
+        withdrawals = {id(e.origin): e.origin for _, e in entries if isinstance(e.origin, ProspectiveWithdrawal)}
+        return sum(self._to_unit(w.withheld, w.account.currency) for w in withdrawals.values() if w.withheld)
 
     def _prospective_taxable(self, gross: float) -> float:
         """The taxable income a pre-tax draw of ``gross`` would produce across the members, in the order

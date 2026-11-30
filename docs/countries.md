@@ -326,10 +326,31 @@ view, and drawing a reclassified U.S. account in its new step is not modeled. Th
 and the registered accounts are drawn only in the classes the rule gives them.)
 
 **Sizing across returns.** The waterfall sizes its taxable steps against `TaxCoordinator.tax_with`, the year's tax
-summed over every system taxing the members. When one system files every member on one return (every U.S. household,
-`TaxCoordinator.single_return`), a prospective tax-deferred draw is one hypothetical entry naming the head, as it
-always was. Otherwise each member's share of the draw, in the order the draw takes them, is that member's own entry,
-so a system filing people individually taxes the part drawn from each person's accounts on that person's return.
+summed over every system taxing the members. A prospective tax-deferred draw is the entries it would book
+(`account.classes.prospective_entries`), walking each member's sizing sources (`DrawSource`) in draw order:
+
+- **Plain pre-tax income.** A source with no entries of its own (the U.S. kinds, whose system figures their penalties
+  from the amount) is sized as plain pre-tax income. A member's such sources fold into one entry.
+- **Entries of its own.** A registered account books what its withdrawal would book
+  (`RegisteredAccount.prospective_entries`): the grossed-up withdrawal's basis part, then its earnings, by its own
+  country's treatment. Each entry carries the kind's code as `source`, the account's country, its currency and the
+  kind's attribution. A withdrawal its country does not tax books one entry of 0.0, so that another system can still
+  see it.
+
+Every system then sizes its own tax and penalty on these entries: ZZ's penalty on a `zz_rsp` reads the entry's kind.
+
+- **The coordinator** gives each system the entries as it would book them
+  (`cross_border.accounts.prospective_entries_for`). A withdrawal of another country's kind that the system taxes
+  differently from that country is booked by its own treatment, `withdrawal_entries`' rule, through the entries'
+  `ProspectiveWithdrawal` origin.
+- **A source-only system** that is connected joins the question when an entry is sourced in its country, so its
+  non-resident tax is sized before anything is booked there.
+- **Withholding.** Tax withheld from the prospective withdrawal at payment is subtracted: the withdrawal pays it
+  itself.
+- **One return.** When one system files every member on one return (every U.S. household,
+  `TaxCoordinator.single_return`) and every source is plain pre-tax income, the draw is one hypothetical entry naming
+  the head, as it always was. Otherwise each member's share of the draw is that member's own entries, so a system
+  filing people individually taxes the part drawn from each person's accounts on that person's return.
 
 **Currencies.** Each bill line has a currency: living spending is in the spending's currency, housing in the
 home's (rent in the apartment's), a loan payment in the loan's, carried debt in the person's, and each tax system's
@@ -694,9 +715,13 @@ its own (the stub ZZ's `zz_statement`).
   inherited ten-year account keeps the currency of the account it came from.
 - **A spending budget that never moved** grows with the reporting currency's inflation, even in a foreign currency;
   only a moved budget follows its currency's CPI.
-- **Sizing a tax-deferred draw across returns** reads hypothetical pre-tax entries without their account kind, so a
-  system's penalty or withholding on a kind is not in the sizing (it is on the return the draw books). Withdrawal
-  withholding is figured on each account's draw; a waterfall step that pays as it goes (the monthly bills) is exact.
+- **Sizing a tax-deferred draw** walks each member's sources up to the member's balance added in the accounts' own
+  currencies; a registered account's part is converted into its currency at this month's rate. A member whose
+  accounts are in several currencies can be drained in the walk before or after the real draw drains them. The U.S.
+  return figures a prospective penalty on a registered account at its own country's rate as a U.S. penalty
+  (`Person.prospective_penalty`), so a household on a joint U.S. return sizes a foreign plan's penalty there too.
+  Withdrawal withholding is figured on each account's draw; a waterfall step that pays as it goes (the monthly bills)
+  is exact.
 - **Basis records of a system** (`keeps_basis`) see the engine's purchases, sales, gifts and step-ups of brokerage
   accounts whose owner it is connected to that year; the waterfall's sizing of a sale still reads the engine's lots.
   A joint account is reported once, to the systems of either owner. A rule that looks past the year's end (a loss

@@ -533,20 +533,76 @@ class RegisteredAccount(KindedAccount, Investment):
 
     # --- the household waterfall --------------------------------------------------------------------
 
-    def draw_source(self, year: int) -> tuple[float, float, float]:
-        """The account as a ``tax_deferred`` sizing source: ``(balance, taxable fraction, penalty rate)`` by its own
-        country's treatment (the whole balance taxable when the basis is; else the earnings share)."""
+    def draw_source(self, year: int):
+        """The account as a ``tax_deferred`` sizing source (:class:`~life_model.account.classes.DrawSource`): its
+        balance, the taxable fraction and penalty rate by its own country's treatment (the whole balance taxable when
+        the basis is; else the earnings share), and the entries a draw books (:meth:`prospective_entries`)."""
         from ..tax_system import EXEMPT
+        from .classes import DrawSource
 
         balance = self.balance
         treatment = self.treatment(year)
         if treatment is None:
-            return balance, 1.0, 0.0
+            return DrawSource(balance, 1.0, 0.0, self.prospective_entries, self.currency)
         if treatment.withdrawal.basis == EXEMPT:
             fraction = self.earnings / balance if balance > 0 else 0.0
         else:
             fraction = 1.0
-        return balance, fraction, treatment.penalty_rate_pct(self.person, year)
+        penalty = treatment.penalty_rate_pct(self.person, year)
+        return DrawSource(balance, fraction, penalty, self.prospective_entries, self.currency)
+
+    def prospective_entries(self, net: float) -> list:
+        """The ``(person, IncomeEntry)`` pairs a waterfall draw leaving ``net`` after withholding would book, as
+        :meth:`pay_out` and :meth:`distribute` book them (side-effect free): the basis part, then the earnings, by the
+        kind's own country's treatment, with the kind's code as the source, the account's country and currency, each
+        person's share by the kind's attribution, and the prospective withdrawal (with the tax withheld from it) as the
+        ``origin``
+        (:class:`~life_model.cross_border.accounts.ProspectiveWithdrawal`), so a system that taxes the kind by another
+        treatment can book it its own way. A withdrawal its country does not tax books one entry of 0.0."""
+        from ..cross_border.accounts import ProspectiveWithdrawal
+        from ..tax.income import IncomeEntry, IncomeType
+        from ..tax_system import CAPITAL_GAIN, ORDINARY
+
+        gross = self.gross_for(net) if net > 0 else 0.0
+        if gross <= 0:
+            return []
+        from_basis = min(self.contribution_basis, gross)
+        withheld = sum(item.employee for item in self.withholding_on(gross))
+        origin = ProspectiveWithdrawal(self, gross, from_basis, withheld)
+        treatment = self.treatment()
+        booked: dict[str, float] = {}
+        if treatment is not None:
+            parts = (
+                (treatment.withdrawal.basis, from_basis),
+                (treatment.withdrawal.earnings_tax(self.person, self.model.year), gross - from_basis),
+            )
+            for tax, part in parts:
+                if part > 0 and tax in (ORDINARY, CAPITAL_GAIN):
+                    booked[tax] = booked.get(tax, 0.0) + part
+        types = {ORDINARY: IncomeType.PRETAX_DISTRIBUTION, CAPITAL_GAIN: IncomeType.LONG_TERM_CAPITAL_GAIN}
+        place = self.jurisdiction.country
+        shares = self._attributed(gross)
+        owners = ((self.person, 1.0 - sum(shares.values())), *shares.items()) if shares else ((self.person, 1.0),)
+
+        def entry(income_type, amount):
+            return IncomeEntry(
+                income_type,
+                amount,
+                source=self.kind.code,
+                currency=self.currency,
+                source_country=place,
+                attributes=_LUMP_SUM,
+                origin=origin,
+            )
+
+        if not booked:
+            return [(self.person, entry(IncomeType.PRETAX_DISTRIBUTION, 0.0))]
+        return [
+            (who, entry(types[tax], part * share if shares else part))
+            for tax, part in booked.items()
+            for who, share in owners
+            if not shares or part * share > 0
+        ]
 
     @classmethod
     def waterfall_draws(cls, person: "Person", accounts: list, treatment_class: str) -> list:
@@ -577,7 +633,7 @@ class RegisteredAccount(KindedAccount, Investment):
 
             def balances() -> list:
                 if treatment_class == "tax_deferred":
-                    return [balance for balance, _, _ in sources()]
+                    return [source.balance for source in sources()]
                 return [sum(a.balance for a in members())]
 
             return ClassDraw(
