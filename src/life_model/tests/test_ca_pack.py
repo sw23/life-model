@@ -391,9 +391,9 @@ class TestEngineGaps(unittest.TestCase):
         event = {"action": "convert_rrsp_to_rrif", "person": "rae", "at": {"year": 2026}}
         build(_minimal(events=[event]), seed=1, checks="strict")
 
-    @unittest.expectedFailure
     def test_benefits_paid_through_the_return_reach_the_household(self):
-        """The engine never asks a tax system for ``benefits()``, so a CCB or GST/HST credit is never paid."""
+        """A tax system's ``benefits()`` are scheduled once its year is settled and paid in their months (a CCB or
+        GST/HST credit)."""
         from ..tax_system import ScheduledPayment
 
         def credit(system, unit, year):
