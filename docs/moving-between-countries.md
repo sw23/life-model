@@ -259,7 +259,7 @@ U.S. person for the year.
   §988 income (`US_FX_GAIN_RULE`: over $200 taxed in full, a loss not deductible).
 
 **The return.** A dual-status return has no standard deduction and no head of household status (Pub. 519), and a
-couple with a non-resident alien spouse files separately unless they elect. In a month the person lives in the U.S.,
+couple with a non-resident alien spouse files separately unless they elect (the other spouse, treated as unmarried, files as head of household with a qualifying person: IRC §2(b)(2)(B)). In a month the person lives in the U.S.,
 the U.S. includes the share of foreign-source income a treaty article has the residence country include
 (`residence_inclusion`). A head who lives abroad in some months pays no state tax on those months'
 income; the states' part-year returns leave out the foreign earned income exclusion (a state follows its own rules,

@@ -1165,5 +1165,37 @@ class TestTheExclusionInModifiedAGI(unittest.TestCase):
         self.assertEqual(credit(132_900.0), 0.0)
 
 
+class TestHeadOfHouseholdWithANonresidentSpouse(unittest.TestCase):
+    """A U.S. citizen married to a non-resident alien is treated as unmarried for head of household status (IRC
+    §2(b)(2)(B)); the non-resident spouse never is (§2(b)(3)(A)).
+
+    Al, a U.S. citizen, and Bea, a ZY citizen, live in ZY and do not make the joint-filing election. With a child, Al
+    files as **head of household** and Bea separately; without one, both file separately.
+    """
+
+    def _kinds(self, *, child: bool):
+        register_stub_countries(self)
+        model = _model()
+        al = _person(model, "Al", 40, country="ZY", citizenships=["US"])
+        bea = Person(al.family, "Bea", 40, 65, Spending(model, base_annual=0.0), country="ZY", citizenships=["ZY"])
+        al.get_married(bea)
+        if child:
+            al.add_child("Kid", birth_year=2018)
+        return [
+            (unit.kind, [p.name for p in unit.members]) for unit in us_filing_units(al.family.members, 2026, al.family)
+        ]
+
+    def test_the_citizen_is_head_of_household(self):
+        self.assertEqual(
+            self._kinds(child=True), [("head_of_household", ["Al"]), ("married_filing_separately", ["Bea"])]
+        )
+
+    def test_without_a_dependent_both_file_separately(self):
+        self.assertEqual(
+            self._kinds(child=False),
+            [("married_filing_separately", ["Al"]), ("married_filing_separately", ["Bea"])],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

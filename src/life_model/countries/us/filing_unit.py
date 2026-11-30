@@ -83,7 +83,8 @@ def us_filing_units(people: "list[Person]", year: int, household=None) -> "list[
     * QUALIFYING_SURVIVING_SPOUSE in the two years after the year their spouse died, while a dependent
       child (a qualifying child: under 19, or a student under 24) lives with them (IRC §2(a));
     * HEAD_OF_HOUSEHOLD with a dependent child or a qualifying relative who qualifies (a supported
-      parent wherever they live, another relative living with them; IRC §2(b));
+      parent wherever they live, another relative living with them; IRC §2(b)), and in a model with more than one
+      country for a married member whose spouse is a non-resident alien (treated as unmarried, §2(b)(2)(B));
     * SINGLE otherwise. When the config carries no head_of_household data the deduction/brackets fall
       back to single.
 
@@ -117,9 +118,15 @@ def us_filing_units(people: "list[Person]", year: int, household=None) -> "list[
             members = [member, spouse]
             status = member.filing_status
         elif member.filing_status == FilingStatus.MARRIED_FILING_JOINTLY and spouse is not None and spouse in people:
-            # A married couple who may not file jointly (a non-resident alien spouse) files separately.
+            # A married couple who may not file jointly (a non-resident alien spouse) files separately; a spouse who is
+            # not a non-resident alien is unmarried for head of household status (§2(b)(2)(B)).
+            from ...tax_system import NONRESIDENT
+            from .cross_border import us_kinds
+
             members = [member]
             status = FilingStatus.MARRIED_FILING_SEPARATELY
+            if NONRESIDENT not in us_kinds(member, year) and unmarried_status(member) is FilingStatus.HEAD_OF_HOUSEHOLD:
+                status = FilingStatus.HEAD_OF_HOUSEHOLD
         else:
             members = [member]
             status = member.filing_status
