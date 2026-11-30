@@ -75,6 +75,10 @@ class CAFederalYear(StrictModel):
     medical_expense_threshold_pct: float | None = _field("The threshold as a percent of net income.")
     charitable_first_tier: float | None = _field("Gifts credited at the lowest rate.")
     charitable_top_rate_pct: float | None = _field("The credit rate on gifts above the first tier.")
+    charitable_high_income_rate_pct: float | None = _field(
+        "The higher credit rate on gifts above the first tier to the extent of taxable income in the top bracket."
+    )
+    spouse_amount: float | None = _field("The spouse or common-law partner amount at its maximum.")
     eligible_dividend_gross_up_pct: float | None = _field("The gross-up of eligible dividends.")
     eligible_dividend_credit_pct: float | None = _field("The federal dividend tax credit on eligible dividends.")
     non_eligible_dividend_gross_up_pct: float | None = _field("The gross-up of other than eligible dividends.")
@@ -97,6 +101,23 @@ class CAOntarioYear(StrictModel):
         "The Ontario Health Premium: ``(taxable income from, premium at that income, percent of the income above it, "
         "maximum premium)`` rows."
     )
+    lowest_rate_pct: float | None = _field("The rate Ontario's non-refundable credits are worth.")
+    age_amount: float | None = _field("The Ontario age amount.")
+    age_amount_threshold: float | None = _field("Net income above which the Ontario age amount is reduced.")
+    age_amount_reduction_pct: float | None = _field("Its reduction, percent of net income above the threshold.")
+    pension_income_amount: float | None = _field("The maximum Ontario pension income amount.")
+    spouse_amount: float | None = _field("The Ontario spouse or common-law partner amount at its maximum.")
+    medical_expense_threshold: float | None = _field("The dollar cap of the Ontario medical-expense threshold.")
+    charitable_first_tier: float | None = _field("Gifts credited at Ontario's lower donation rate.")
+    charitable_first_tier_rate_pct: float | None = _field("The Ontario credit rate on the first tier of gifts.")
+    charitable_top_rate_pct: float | None = _field("The Ontario credit rate on gifts above the first tier.")
+    lift_maximum: float | None = _field(
+        "The Low-income Individuals and Families Tax (LIFT) credit's maximum, per person."
+    )
+    lift_employment_income_rate_pct: float | None = _field("The LIFT credit as a percent of employment income.")
+    lift_individual_threshold: float | None = _field("Adjusted net income above which a single person's LIFT falls.")
+    lift_family_threshold: float | None = _field("Adjusted family net income above which a couple's LIFT falls.")
+    lift_reduction_pct: float | None = _field("The LIFT reduction, percent of income above the threshold.")
     tax_reduction_basic: float | None = _field("The Ontario tax reduction's basic amount.")
     tax_reduction_per_dependant: float | None = _field("The reduction's amount per eligible dependant.")
     eligible_dividend_credit_pct: float | None = _field("The Ontario credit on eligible dividends.")
@@ -164,6 +185,7 @@ class CAFHSAYear(StrictModel):
     lifetime_limit: float | None = _field("The lifetime limit.")
     carry_forward_max: float | None = _field("The most unused room carried to the next year.")
     maximum_participation_years: int | None = _field("Years after opening by which the account must close.")
+    closing_age: int | None = _field("The age by the end of whose year the account must close.")
 
 
 class CAHBPYear(StrictModel):
@@ -221,6 +243,8 @@ class CABenefitsYear(StrictModel):
     gst_adult_amount: float | None = _field("The GST/HST credit per adult a year.")
     gst_child_amount: float | None = _field("The credit per child a year.")
     gst_single_supplement: float | None = _field("The single supplement's maximum.")
+    gst_single_supplement_threshold: float | None = _field("Net income above which the single supplement phases in.")
+    gst_single_supplement_rate_pct: float | None = _field("The supplement's phase-in, percent of income above it.")
     gst_phase_out_threshold: float | None = _field("Adjusted family net income above which the credit falls.")
     gst_phase_out_rate_pct: float | None = _field("The phase-out rate.")
 
@@ -238,6 +262,10 @@ class CAHousingYear(StrictModel):
         "The CMHC premium by loan-to-value: ``(loan-to-value up to, percent; premium, percent of the loan)`` rows."
     )
     insured_price_cap: float | None = _field("The highest purchase price an insured mortgage may have.")
+    cmhc_long_amortization_surcharge_pct: float | None = _field(
+        "The premium surcharge for an amortization above the standard (percent of the loan, added to the premium)."
+    )
+    cmhc_standard_amortization_years: int | None = _field("The longest amortization without the surcharge.")
     ontario_land_transfer_tax: list[BracketRow] | None = _field("Ontario land transfer tax brackets on the price.")
     toronto_land_transfer_tax: list[BracketRow] | None = _field("Toronto's municipal land transfer tax brackets.")
     ontario_first_time_buyer_refund_max: float | None = _field("The most Ontario refunds a first-time buyer.")

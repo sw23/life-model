@@ -431,6 +431,30 @@ class TestTheData(unittest.TestCase):
         self.assertEqual(config.published_years(), ())
         self.assertIsNone(config.for_year(2026).this_year)
 
+    def test_the_sections_have_the_fields_their_features_fill(self):
+        """The typed, optional fields a feature fills (nothing is set: the packaged year table is empty)."""
+        from ..countries.ca import config
+
+        expected = {
+            config.CAFederalYear: ("charitable_high_income_rate_pct", "spouse_amount"),
+            config.CAOntarioYear: (
+                "age_amount",
+                "pension_income_amount",
+                "spouse_amount",
+                "medical_expense_threshold",
+                "charitable_first_tier_rate_pct",
+                "charitable_top_rate_pct",
+                "lift_maximum",
+            ),
+            config.CAFHSAYear: ("closing_age",),
+            config.CABenefitsYear: ("gst_single_supplement_threshold", "gst_single_supplement_rate_pct"),
+            config.CAHousingYear: ("cmhc_long_amortization_surcharge_pct", "cmhc_standard_amortization_years"),
+        }
+        for model, names in expected.items():
+            for name in names:
+                with self.subTest(model=model.__name__, field=name):
+                    self.assertIsNone(model().__getattribute__(name))
+
     def test_the_data_files_ship_in_the_package(self):
         import tomllib
 
