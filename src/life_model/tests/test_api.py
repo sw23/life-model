@@ -254,6 +254,30 @@ class TestCompareAndMonteCarlo(unittest.TestCase):
         result.events = None  # the fallback definition (final net worth above zero)
         self.assertEqual(api.montecarlo_summary(result)["success_rate"], 1.0)
 
+    def test_the_trials_build_the_households_default_country_wherever_they_run(self):
+        from ..countries import default_country_as
+        from ..montecarlo import MonteCarlo
+        from .stub_countries import register_stub_countries
+        from .test_equal_footing import household
+
+        register_stub_countries(self, fragments=True)
+        factories = []
+
+        def capture(montecarlo):
+            factories.append(montecarlo.model_factory)
+            return mock.MagicMock()
+
+        with mock.patch.object(MonteCarlo, "run", autospec=True, side_effect=capture), warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            with default_country_as("ZZ"):
+                api.run_montecarlo(household(), n=2, seed=1, years=2)
+            api.run_montecarlo(_spec(), n=2, seed=1, years=2)
+            # A worker process starts from the registry's own default (the U.S.), not the one set here.
+            model = factories[0](1)
+        self.assertEqual((model.default_country, model.reporting_currency), ("ZZ", "ZZD"))
+        self.assertEqual(factories[0].spec.meta.default_country, "ZZ")
+        self.assertEqual(factories[1].spec.meta.default_country, "US")
+
     def test_summarize(self):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", SpecWarning)

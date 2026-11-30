@@ -713,6 +713,17 @@ class _SpecModelFactory:
         return model
 
 
+def _with_default_country(spec: "HouseholdSpec") -> "HouseholdSpec":
+    """``spec`` with its household default country written into ``meta.default_country``, so a trial built in a worker
+    process (which starts from the registry's own default) builds the same household as one built here."""
+    from .spec.residence import household_default
+
+    code = household_default(spec.meta)
+    if spec.meta.default_country == code:
+        return spec
+    return spec.model_copy(update={"meta": spec.meta.model_copy(update={"default_country": code})})
+
+
 def run_montecarlo(
     spec: SpecLike,
     *,
@@ -736,6 +747,7 @@ def run_montecarlo(
 
     spec = prepare_spec(spec, years=years, end_year=end_year, scenario=scenario)
     build(spec, checks=checks, collect_data=False)  # validate once, up front
+    spec = _with_default_country(spec)
     result = MonteCarlo(_SpecModelFactory(spec, checks), n=n, seed=seed, workers=workers, keep_events=True).run()
     if real_terms or real_dollars:
         result = result.real_terms()
