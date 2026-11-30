@@ -278,6 +278,10 @@ wherever its owner lives. A pack declares its kinds as `Country.account_kinds`, 
 | `transfers` | The direct transfers the kind allows (`Transfer(to_kind, uses_room=False, allowed=None)`): `RegisteredAccount.transfer_to(other, amount)` moves money to another account of the owner without income or withholding, charging the target's room only when `uses_room` (an FHSA to an RRSP is room-free). |
 | `accepts_rollovers` | Whether an employer pension's lump sum may be rolled into an account of the kind untaxed (`Pension(rollover_account=)`: the U.S. 401(k) and traditional IRA). |
 
+The rules also decide what plans and sweeps may do with a kind: a contribution plan can max out an account whose kind
+has a room (`account.rules.has_room`), and a bank contribution or a savings sweep goes to one whose kind takes cash
+contributions (`account.rules.takes_cash_contributions`: a room, and not payroll elections only, so not a 401(k)).
+
 A person's room under a kind lives in their profile for the kind's country (`person.profile(cc).rooms`, a
 `RoomState` per room group), so it follows them across accounts and years. Every room model rolls its state one
 January 1 at a time and answers `remaining` (the room left) and `excess` (an over-contribution beyond the room and

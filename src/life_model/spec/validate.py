@@ -82,6 +82,19 @@ MORTGAGE_BALANCE_TOLERANCE = 0.15
 MORTGAGE_PAYMENT_TOLERANCE = 0.05
 #: Bank account names/types that look like a stand-in for a fixed-income holding.
 _BOND_LIKE = re.compile(r"\b(bonds?|treasur(y|ies)|t-?bills?|cds?|certificates?|i-?bonds?)\b", re.IGNORECASE)
+#: The core account kinds a savings sweep moves cash into (a country's kind takes a sweep when its rules take cash
+#: contributions, :func:`~life_model.account.rules.takes_cash_contributions`).
+_SWEEP_KINDS = ("brokerage", "fixed_income", "bank")
+
+
+def _takes_cash(code: str) -> bool:
+    """Whether the registered account kind ``code`` takes contributions of cash (False for a code no country has)."""
+    from ..account.rules import find_kind, takes_cash_contributions
+
+    kind = find_kind(code)
+    return kind is not None and takes_cash_contributions(kind)
+
+
 #: Account kinds whose growth follows the economy when growth_pct is "economy".
 _INVESTMENT_KINDS = ("brokerage", "401k", "traditional_ira", "roth_ira", "hsa", "529", "trust")
 
@@ -1847,8 +1860,9 @@ class _SpecChecker:
     def check_policies(self, p: s.Person, path: str) -> None:
         """Contribution plans, the savings sweep and the Roth conversion name the person's own accounts of
         a kind they can use."""
+        from ..account.rules import find_kind, has_room
+
         accounts = self._person_accounts(p)
-        limited = ("401k", "traditional_ira", "roth_ira", "hsa", "529")
         for k, plan in enumerate(p.contribution_plans or ()):
             ppath = f"{path}.contribution_plans[{k}]"
             account = accounts.get(plan.account)
@@ -1873,7 +1887,8 @@ class _SpecChecker:
                 self.error(f"{ppath}.source", "payroll contributions go to a 401k or an HSA; use source: bank.")
             if plan.source == "payroll" and kind == "hsa" and not p.jobs:
                 self.error(f"{ppath}.source", f"{p.name} has no W-2 job to deduct the HSA contribution from.")
-            if plan.max_out and kind not in limited:
+            rules_kind = find_kind(kind)
+            if plan.max_out and (rules_kind is None or not has_room(rules_kind)):
                 self.error(f"{ppath}.max_out", f"a {kind} account has no annual limit to max out.")
             last = None
             if plan.until_age is not None:
@@ -1895,7 +1910,7 @@ class _SpecChecker:
                 self.error(
                     f"{path}.savings_policy.sweep_to", f"unknown account {policy.sweep_to!r}", code="unknown_reference"
                 )
-            elif account.kind not in ("brokerage", "fixed_income", "bank", "traditional_ira", "roth_ira", "hsa", "529"):
+            elif account.kind not in _SWEEP_KINDS and not _takes_cash(account.kind):
                 self.error(f"{path}.savings_policy.sweep_to", f"cannot sweep cash into a {account.kind} account.")
             if policy.source_bank is not None:
                 source = opening_accounts.get(policy.source_bank)

@@ -441,6 +441,27 @@ people:
         # 2026: 8,000 of room; 2027: 0 + 5,000 (the plan wants 9,000 a year)
         self.assertAlmostEqual(tfsa.balance, 2_000.0 + 8_000.0 + 5_000.0, places=6)
 
+    def test_a_kind_s_rules_say_whether_a_plan_maxes_it_out_or_a_sweep_fills_it(self):
+        """A registered kind with a room can be maxed out and swept into (``zz_rsp``); one without a room cannot
+        (``zz_rif``)."""
+        register_stub_countries(self, fragments=True)
+        text = self.SPEC.replace(
+            "      - {kind: zz_tfsa, country: ZZ, id: tfsa, balance: 2000, opening_room: 8000, growth_pct: 0}\n",
+            "      - {kind: zz_rsp, country: ZZ, id: rsp, growth_pct: 0}\n"
+            "      - {kind: zz_rif, country: ZZ, id: rif, growth_pct: 0}\n",
+        ).replace("      - {account: tfsa, amount_annual: 9000}\n", "      - {account: rsp, max_out: true}\n")
+
+        def errors(data: str) -> list:
+            found = validate_spec(loads(data), config=stub_fx_config())
+            return [(f.path, f.code) for f in found if f.level == "error"]
+
+        self.assertEqual(errors(text + "    savings_policy: {cash_floor: 10000, sweep_to: rsp}\n"), [])
+        rif = text.replace("{account: rsp, max_out: true}", "{account: rif, max_out: true}")
+        self.assertEqual(
+            [path for path, _ in errors(rif + "    savings_policy: {cash_floor: 10000, sweep_to: rif}\n")],
+            ["people[0].contribution_plans[0].max_out", "people[0].savings_policy.sweep_to"],
+        )
+
     def test_validator_checks_the_kind_and_currency(self):
         register_stub_countries(self, fragments=True)
         for account, code in (

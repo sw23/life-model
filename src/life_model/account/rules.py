@@ -684,6 +684,19 @@ def kind_for(country: str, code: str) -> AccountKind:
     raise UnknownAccountKindError(f"{country} has no account kind {code!r} (its kinds: {known})")
 
 
+def has_room(kind: AccountKind) -> bool:
+    """Whether accounts of ``kind`` have a contribution room (a yearly or lifetime limit a plan can max out)."""
+    return kind.rules.room is not None
+
+
+def takes_cash_contributions(kind: AccountKind) -> bool:
+    """Whether accounts of ``kind`` take a contribution of cash charged to their room (``account.contribute``): the kind
+    has a room and does not take its contributions only as payroll elections (an IRA, an HSA, a 529, a TFSA; not a
+    401(k))."""
+    payroll = kind.payroll
+    return has_room(kind) and not (payroll is not None and payroll.elective)
+
+
 def find_kind(code: str) -> AccountKind | None:
     """The registered kind ``code`` of any known country, or None."""
     from ..countries import known_countries

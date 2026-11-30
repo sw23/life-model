@@ -48,7 +48,6 @@ ALLOWLIST = (
     ("people/payment_unit.py", "PaymentUnit", "config", "tax_year", 2, "reads the U.S. year table"),
     ("people/tax_unit.py", "<module>", "import", "life_model.countries.us.tax_unit", 1, "an alias module: the legacy import path"),
     ("policies.py", "__getattr__", "import", "life_model.countries.us.policies", 1, "a lazy legacy re-export"),
-    ("policies.py", "_is_529", "import", "life_model.dependents.plan529", 1, "uses the 529 plan"),
     ("reconciliation.py", "<module>", "import", "life_model.countries.us.reconcile.reconciliation", 1, "an alias module: the legacy import path"),
     ("services/payment_service.py", "<module>", "import", "life_model.countries.us.services.payment_service", 1, "an alias module: the legacy import path"),
     ("services/tax_calculation_service.py", "<module>", "import", "life_model.countries.us.services.tax_calculation_service", 1, "an alias module: the legacy import path"),

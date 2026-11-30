@@ -125,8 +125,6 @@ class ContributionPlan:
                 December). None: until changed or removed. A 401(k) plan with a window sets the deferral
                 percent to 0 outside it.
         """
-        from .base_classes import TaxAdvantagedAccount
-
         if source not in CONTRIBUTION_SOURCES:
             raise ValueError(f"source must be one of {CONTRIBUTION_SOURCES}, got {source!r}")
         if (amount_annual is None) == (pct_of_pay is None):
@@ -155,9 +153,7 @@ class ContributionPlan:
                 "payroll contributions go to an account whose kind takes them (a 401(k) or an HSA); use source='bank' "
                 "for other accounts"
             )
-        if amount_annual == MAX and not (
-            elects or isinstance(account, TaxAdvantagedAccount) or _is_529(account) or _is_registered(account)
-        ):
+        if amount_annual == MAX and not (elects or _contributes_within_room(account)):
             raise ValueError("amount_annual='max' needs an account with an annual limit")
         self.account = account
         self.amount_annual = amount_annual
@@ -250,9 +246,9 @@ class ContributionPlan:
         """This year's dollar target (``"max"``: the account's annual limit). With ``year``, a dollar amount
         is prorated to the plan's months inside its start/end window that year."""
         if self.amount_annual == MAX:
-            if _is_529(self.account):
-                return self.account.annual_contribution_limit
-            return self.account.annual_contribution_limit()
+            # A method on most accounts; the U.S. 529 plan's is the figure it was given.
+            limit = self.account.annual_contribution_limit
+            return limit() if callable(limit) else limit
         amount = float(self.amount_annual or 0.0)
         if year is not None and self.has_window:
             amount *= sum(1 for m in self.months if self.active(year, m)) / len(self.months)
@@ -273,10 +269,15 @@ class ContributionPlan:
         return max(0.0, self.annual_target(year) - self.contributed_ytd(year)) / max(1, remaining_months)
 
 
-def _is_529(account) -> bool:
-    from .dependents.plan529 import Plan529
+def _contributes_within_room(account) -> bool:
+    """Whether ``account`` takes a contribution through its own ``contribute``, charged to its kind's room: a country's
+    registered kind, or a kind that takes cash contributions (``account.rules.takes_cash_contributions``: an IRA, an
+    HSA, a 529)."""
+    from .account.rules import KindedAccount, takes_cash_contributions
 
-    return isinstance(account, Plan529)
+    if _is_registered(account):
+        return True
+    return isinstance(account, KindedAccount) and account.kind is not None and takes_cash_contributions(account.kind)
 
 
 def _is_registered(account) -> bool:
@@ -429,9 +430,7 @@ class SweepRunner(LifeModelAgent):
     def sweeps_at_year_start(account) -> bool:
         """Whether a sweep into ``account`` is made at the start of the year (a contribution with a
         yearly limit) rather than at the year end."""
-        from .base_classes import TaxAdvantagedAccount
-
-        return isinstance(account, TaxAdvantagedAccount) or _is_529(account) or _is_registered(account)
+        return _contributes_within_room(account)
 
     def _sweep(self, *, year_start: bool) -> None:
         for person in self.runner._living():
@@ -599,10 +598,9 @@ def _pay_into(person: "Person", bank: "BankAccount", account, want: float, *, ca
     ``(0.0, 0.0)`` when the account takes nothing."""
     from .account.brokerage import BrokerageAccount
     from .account.fixed_income import FixedIncomeHolding
-    from .base_classes import TaxAdvantagedAccount
 
     ledger = person.model.ledger
-    if isinstance(account, TaxAdvantagedAccount) or _is_529(account) or _is_registered(account):
+    if _contributes_within_room(account):
         accepted = account.contribute(want, from_account=bank)
         if accepted <= 0:
             return 0.0, 0.0
