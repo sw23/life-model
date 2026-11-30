@@ -36,9 +36,13 @@ high_tax = LifeModel(scenario="high_tax")  # a packaged scenario
 custom = LifeModel(config=my_config)  # a FinancialConfig you built
 ```
 
-Domain code reads configuration through the model: the neutral sections through
-`self.model.base_config` (`self.model.base_config.economy`), the U.S. ones through
-`self.model.config` (`self.model.config.tax.state.tax_rate`,
+Domain code reads configuration through the model. The model's `FinancialConfig` is
+`model.financial_config`: the neutral base, the scenario's country configs and the U.S. tree, which is
+loaded only when something reads it. Neutral code reads the neutral sections through
+`self.model.base_config` (`self.model.base_config.economy`) and a country's config through
+`self.model.country_config(cc)` and `self.model.year_config_for(cc, year)`. U.S. code (the U.S. pack)
+reads the U.S. tree through `self.model.config`, the permanent U.S. spelling of
+`model.financial_config` (`self.model.config.tax.state.tax_rate`,
 `self.model.config.accounts.hsa.contribution_limit`), and so on. Module-level helpers (the tax functions such as
 `federal_income_tax` and `get_income_taxes_due`, the `limits` helpers, the Social
 Security table lookups, and the annuity pricing functions) accept an optional

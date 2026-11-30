@@ -1,10 +1,113 @@
 # Upgrading
 
-What to change in your code when a release removes something. Household specs (YAML/JSON) are not
-affected by the 0.5.0 removals: only Python code that calls the core constructors directly or imports
-the global config.
+What to change in your code when a release moves, renames or removes something.
+
+## Upgrading to 0.6.0
+
+0.6.0 makes life-model multi-country: every country, the United States included, is a *pack* under
+`life_model/countries/<cc>/` that plugs into a country-neutral engine ([Countries and tax systems](countries.md)).
+Nothing is removed. Household specs, CLI flags, output column titles, `result.json` fields and the Python names you
+used keep working without a warning, and the restructuring changes no U.S. household's results. What changes for
+your code is where the U.S. modules live, and which neutral names you may now meet.
+
+### Moved import paths
+
+The U.S. code moved into the U.S. pack. Each old module path is an *alias module*: importing it gives the new
+module itself (`import life_model.tax.federal` and `import life_model.countries.us.tax.federal` are one module
+object), so `from old import name`, private names and `mock.patch("old.name")` all keep working.
+
+The old paths are silent in 0.6.0. From the next minor release they raise a `DeprecationWarning` on first import,
+and they are removed one release after that. Switch to the new paths now; to find each import, run your code with
+`python -W error::DeprecationWarning` once the warnings are on.
+
+| Old path | New path |
+|---|---|
+| `life_model.tax.amt` | `life_model.countries.us.tax.amt` |
+| `life_model.tax.credits` | `life_model.countries.us.tax.credits` |
+| `life_model.tax.deductions` | `life_model.countries.us.tax.deductions` |
+| `life_model.tax.federal` | `life_model.countries.us.tax.federal` |
+| `life_model.tax.fica` | `life_model.countries.us.tax.fica` |
+| `life_model.tax.household` | `life_model.countries.us.tax.household` |
+| `life_model.tax.payments` | `life_model.countries.us.tax.payments` |
+| `life_model.tax.ptc` | `life_model.countries.us.tax.ptc` |
+| `life_model.tax.qbi` | `life_model.countries.us.tax.qbi` |
+| `life_model.tax.return_record` | `life_model.countries.us.tax.return_record` |
+| `life_model.tax.self_employment` | `life_model.countries.us.tax.self_employment` |
+| `life_model.tax.state` | `life_model.countries.us.tax.state` |
+| `life_model.tax.tax` | `life_model.countries.us.tax.tax` |
+| `life_model.account.job401k` | `life_model.countries.us.agents.job401k` |
+| `life_model.account.traditional_IRA` | `life_model.countries.us.agents.traditional_ira` |
+| `life_model.account.roth_IRA` | `life_model.countries.us.agents.roth_ira` |
+| `life_model.account.hsa` | `life_model.countries.us.agents.hsa` |
+| `life_model.account.inherited` | `life_model.countries.us.agents.inherited` |
+| `life_model.dependents.plan529` | `life_model.countries.us.agents.plan529` |
+| `life_model.insurance.social_security` | `life_model.countries.us.agents.social_security` |
+| `life_model.healthcare.medicare` | `life_model.countries.us.agents.medicare` |
+| `life_model.limits` | `life_model.countries.us.accounts` |
+| `life_model.people.mortality` | `life_model.countries.us.mortality` |
+| `life_model.people.tax_unit` | `life_model.countries.us.tax_unit` |
+| `life_model.reconciliation` | `life_model.countries.us.reconcile.reconciliation` |
+| `life_model.work.payroll` | `life_model.countries.us.payroll_deductions` |
+| `life_model.services.payment_service` | `life_model.countries.us.services.payment_service` |
+| `life_model.services.tax_calculation_service` | `life_model.countries.us.services.tax_calculation_service` |
+
+`life_model.tax` keeps the shared income vocabulary (`life_model.tax.income`) and the bracket engine
+(`life_model.tax.brackets`); `life_model.spec.actuals` (the filed-records models) stays where it was.
+
+Some moved names are still importable from the modules that stay, through a lazy re-export (the module imports the
+U.S. pack only when you read the name). They follow the same schedule, except `life_model.FilingStatus`, a
+top-level name, which stays:
+
+| Old name | New module |
+|---|---|
+| `life_model.config.models`: the U.S. config models (`FinancialConfigModel`, `US_STATE_CODES`, `UnknownStateError`, the tax, retirement and Social Security sections, ...) | `life_model.countries.us.config` |
+| `life_model.config.financial_config.YEAR_ONLY_FEDERAL_FIELDS` | `life_model.countries.us.config` |
+| `life_model.base_classes.TaxTreatment`, `TaxAdvantagedAccount`, `RetirementAccount` | `life_model.countries.us.agents.base` |
+| `life_model.policies.RothConversionPolicy`, `bracket_top`, `conversion_room`, `convert_to_roth` | `life_model.countries.us.policies` |
+| `life_model.healthcare.Medicare` | `life_model.countries.us.agents.medicare` |
+| `life_model.dependents.Plan529` | `life_model.countries.us.agents.plan529` |
+| `life_model.housing.home.qualified_residence_interest` | `life_model.countries.us.person_rules` |
+| `life_model.tax.income.PREFERENTIAL_TYPES`, `NON_TAXABLE_TYPES`, `NET_INVESTMENT_TYPES` | `life_model.countries.us.income_rules` |
+| `life_model.FilingStatus` (kept) | `life_model.countries.us.tax.federal` |
+
+### Neutral names you may meet
+
+The neutral engine has neutral names; the U.S. names you used are kept beside them, permanently and without a
+warning. You need to change nothing, but new code, and code for another country, uses the neutral name.
+
+| Neutral name | Kept U.S. or earlier name |
+|---|---|
+| `model.financial_config`: the model's `FinancialConfig` (the neutral base, a scenario's country configs and the U.S. tree, loaded when read) | `model.config` |
+| `model.base_config` (the neutral sections: economy, bank, brokerage, insurance products, credit cards, equity compensation, ...) | `model.config.<section>` |
+| `model.country_config(cc)`, `model.year_config_for(cc, year)`, `model.inflation_factor_for(cc, year)` | `model.config`, `model.config_for_year(year)`, `model.year_config`, `model.tax_params_for_year(year)` |
+| `model.default_country`, `LifeModel(default_country=)` (from the spec's `meta.default_country`) | The United States, the registry's default |
+| `PaymentUnit` (`life_model.people.payment_unit`): a single person or a couple who pool their money; returns are filed by each tax system's filing units | `TaxUnit` (now `PaymentUnit` under its U.S. name; its U.S. return methods, such as `agi()`, read the U.S. filing unit) |
+| `RunResult.real_terms()`, `--real-terms`, `run(..., real_terms=)` | `real_dollars()`, `--real-dollars`, `real_dollars=` |
+| `model.tax_returns[(system, year, unit_id)]` (any system's return) | `model.tax_returns[(year, unit_id)]` (the U.S. returns) |
+| `person.region_at(cc, year, month)`, `person.regions_in_year(cc, year)` | `person.state_at(year, month)`, `person.states_in_year(year)` |
+| `LongTermCare.program_paid_this_year`, `program_eligible()` | `medicaid_paid_this_year`, `medicaid_eligible()` |
+| `Mortgage.grandfathered_caps` (by country code) | `mortgage.grandfathered_cap` (the U.S. one) |
+| `people[].us.social_security` (and the other U.S. person fields under `people[].us`) | `people[].social_security` at the top level |
+| `life_model.supported_tools(model or spec)` | (new) |
+
+### What else you may notice
+
+- **Negative amounts** print with the sign before the symbol everywhere (`-$5`): styled tables and some event
+  messages used to print `$-5`.
+- **The spec reference** labels money fields of the neutral models `money` (the reporting currency) instead of
+  `USD`; the U.S. fields keep `USD`.
+- **Cost levels are country data.** The child cost bands, long-term-care costs and end-of-life costs are the
+  residence country's (`CountryConfigModel.cost_levels()`, read through `model.cost_level(person, part)`), with no
+  fallback to another country's: a household that relies on cost levels its country has not filled in is the
+  validator error `missing_cost_levels` (the engine raises `MissingCostLevelsError`). The U.S. publishes all of
+  them, so a U.S. household is unaffected. A new country's cost levels are an error until its pack fills them in;
+  Canada's are the `cost_levels` feature, so a Canadian household with a child, long-term care or healthcare costs
+  at a death is refused until that feature is done.
 
 ## Upgrading to 0.5.0
+
+Household specs (YAML/JSON) are not affected by the 0.5.0 removals: only Python code that calls the core
+constructors directly or imports the global config.
 
 0.5.0 removes the names deprecated in 0.4.0. Code that still uses them fails at construction time
 with an error that does not name the replacement:

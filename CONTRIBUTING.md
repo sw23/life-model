@@ -56,6 +56,29 @@ To run the fast unit suite directly:
 pytest src/life_model/tests/ -m "not notebooks" --cov
 ```
 
+## Proposing a country
+
+life-model is built to take more countries, and we would welcome a contributor who knows a country's tax and
+benefits law and wants to take it end to end: its income tax, payroll contributions, registered accounts and public
+pensions, with worksheets from that country's own forms. The United States is a country pack like any other, so a
+new country needs no change outside its own directory, `src/life_model/countries/<cc>/` (plus its docs, an example
+spec and its goldens).
+
+- Start with "Adding a country" in [docs/countries.md](docs/countries.md#adding-a-country): the checklist, every
+  `Country` slot, spec fragment slot and tax-system hook with its default, and the stub packs ZZ and ZY
+  (`src/life_model/tests/stub_countries/`) as a worked example of each. The [support matrix](docs/countries.md#support-matrix)
+  shows what each country supports today.
+- The guards tell you when a pack is complete and self-contained: the neutral audit
+  (`src/life_model/tests/test_neutral_audit.py`) fails if code outside the pack names it, and the acceptance tests
+  (`src/life_model/tests/test_equal_footing.py`) check that a country runs with nothing from the U.S. and that every
+  slot and hook a pack uses is one any pack can fill.
+- Open an issue first describing the country and its scope (the regions, the programs, what is left out), so we can
+  agree on the features and their order. If the pack seems to need a change to the engine, that is an engine gap:
+  describe it in the issue and we add the slot or hook, keeping the U.S. results identical.
+
+Canada is the first country being filled in this way; the next section is the guide for it, and its steps apply to
+any pack built feature by feature.
+
 ## Filling in a country pack
 
 A country pack lives in `src/life_model/countries/<cc>/` and plugs into the engine through the protocols in

@@ -79,9 +79,9 @@ fixtures use only synthetic names (a test enforces an allowlist).
   (`countries/us/tax_system.py`) files joint or separate, head of household and qualifying surviving
   spouse; a `FilingUnit`'s `state` is a `USFilingUnit` (`countries/us/filing_unit.py`), which owns the
   return. For a U.S. household the payment unit and its one U.S. filing unit hold the same people.
-  `TaxUnit` (`countries/us/tax_unit.py`) is `PaymentUnit` under its U.S. name; its U.S. return methods (`agi`,
-  `get_income_taxes_due`, ...) forward to the U.S. filing unit, but new code calls the filing unit
-  or the coordinator. The waterfall asks the coordinator its tax questions (`tax_with`, the year's tax
+  `TaxUnit` (`countries/us/tax_unit.py`) is `PaymentUnit` under its U.S. name; the U.S. return methods on a payment
+  unit (`agi()`, `get_income_taxes_due()`, ...) are the U.S. pack's alias entries over the U.S. filing unit, and new
+  code calls the filing unit or the coordinator. The waterfall asks the coordinator its tax questions (`tax_with`, the year's tax
   with a prospective draw or sale; `marginal_cost`), and December settlement runs each system's
   `prepare_year_end`, `realize_gains` and `settle`, which records the return and returns the tax lines
   the payment unit pays. `IncomeType` is the shared vocabulary; the U.S. groupings of it (preferential,
@@ -153,7 +153,9 @@ fixtures use only synthetic names (a test enforces an allowlist).
   release with a `DeprecationWarning` (`life_model/deprecated_names.py`); library code uses the canonical
   names. A module that moves keeps its old import path as an *alias module* (`life_model/_aliases.py`: the file
   holds only `alias_module(__name__, "<new path>")`, so the old path is the same module object;
-  `tests/test_alias_modules.py` lists every one). Aliases are silent until `_aliases.DEPRECATED_IN` is set.
+  `tests/test_alias_modules.py` lists every one). Aliases are silent until `_aliases.DEPRECATED_IN` is set: silent in
+  the release that moves a module, a `DeprecationWarning` from the next minor release, removed one release after
+  that; `docs/upgrading.md` lists each.
 - **Construction.** The recommended path is the household spec (`life_model.spec`):
   `build_model(load(path))` validates, canonicalizes list order and constructs agents in a fixed
   order (`spec/builder.py` docstring). Direct constructors remain the low-level API; keep their
@@ -196,7 +198,8 @@ fixtures use only synthetic names (a test enforces an allowlist).
   (residence, citizenship, an account or job, or a country block in the spec, `people[].canada`, which the builder
   delivers as `profile.spec_block`), and kept after they leave. The U.S. one, `USProfile`
   (`countries/us/profile.py`), holds the filing status, returns, AGI history, carryforwards, estimated-payment
-  policy, payment records and the April balance; `Person` keeps those old attribute names as properties over it.
+  policy, payment records and the April balance; the old attribute names on `Person` (`person.filing_status`, ...)
+  are the U.S. pack's alias entries over it (`countries/us/aliases.py`), and pack code reads `us_profile(person)`.
 - **Public pensions.** `Country.public_pensions` lists a country's programs (`PublicPension`,
   `public_pension.py`); each person's record in a program (`CoverageRecord` of covered earnings, or
   `ResidenceRecord` from the residence timeline) is in `profile(cc).pension_records`. A job writes coverage on every
@@ -216,9 +219,10 @@ fixtures use only synthetic names (a test enforces an allowlist).
   (loaded with `importlib.resources`, so it works from an installed wheel and any working
   directory), validated by Pydantic models in `countries/us/config.py` (the U.S. tree) and `config/models.py` (the
   neutral base and the models every country shares). Each `LifeModel` owns a
-  `FinancialConfig` (`model.config`); simulated years read brackets, deductions, wage base and
-  contribution limits from `model.year_config` (the `tax_years` table, inflation-projected past the
-  last published year). The tree is `USConfigModel` (alias `FinancialConfigModel`), which extends the
+  `FinancialConfig` (`model.financial_config`; `model.config` is its permanent U.S. spelling); U.S. code reads a
+  simulated year's brackets, deductions, wage base and contribution limits from `model.year_config_for("US", year)`
+  (`model.config_for_year(year)` and `model.year_config` are its U.S. spellings: the `tax_years` table,
+  inflation-projected past the last published year). The tree is `USConfigModel` (alias `FinancialConfigModel`), which extends the
   neutral `BaseFinancialConfigModel` (economy, bank, brokerage, insurance products, credit cards and unpaid bills,
   neutral housing, equity compensation, payroll, medical inflation), which neutral code reads as
   `model.base_config` (the U.S. tree is loaded only when read: at construction for a model whose default
@@ -311,15 +315,37 @@ notes go in the git-ignored `CLAUDE.local.md`.
 - New CLI subcommands: one handler plus one `Command(...)` line in `cli.py` (`COMMANDS`), and a
   section in `docs/cli.md` (a test checks every subcommand and flag is documented).
 - **Country packs.** A country is a pack under `countries/<cc>/` defining one `Country` as `COUNTRY`, which the
-  registry discovers and registers by `(order, code)`
-  ([docs/countries.md](docs/countries.md#adding-a-country-step-by-step) has the steps); every slot is optional. A
-  rule belongs to its owner (the tax system taxes, the product's country sets its account rules, the residence
-  country owns health and mortality, the property's country its property rules). Neutral modules reach a country
-  only through the registry: the neutral audit (`tests/test_neutral_audit.py`) scans every module outside the packs
-  for pack imports, country and currency codes and country config reads, against an allowlist that only shrinks
-  (`tests/neutral_audit_allowlist.py`). The U.S. names on neutral classes (`person.filing_status`, `unit.agi()`,
-  `ledger.ordinary_taxable`) are the U.S. pack's alias table (`countries/us/aliases.py`): code in the pack reads
-  `us_profile(person)`, the filing unit and the pack functions instead. A new output field follows the output-shape rule: written only when the model uses
+  registry discovers and registers by `(order, code)`; adding one needs no edit outside its directory (plus its
+  docs, examples and goldens). [docs/countries.md](docs/countries.md#adding-a-country) has the checklist and every
+  `Country` slot, `SpecFragment` slot and `TaxSystem` hook with its default and who is asked. A rule belongs to its
+  owner (the tax system taxes, the product's country sets its account rules, the residence country owns health and
+  mortality, the property's country its property rules). Per-run state goes in the person's profile or
+  `model.country_state(cc)`, never on a pack's shared parts. If a pack seems to need a neutral edit, the engine needs
+  a slot or hook instead: add it separately, with a stub using it and U.S. output byte-identical.
+- **The U.S. pack.** The U.S. is one pack among others, the first and most complete
+  ([docs/countries.md](docs/countries.md#the-united-states-pack)). All U.S. code lives in `countries/us/`: the
+  return engine `countries/us/tax/`, the account classes, the 529, Social Security, Medicare and the marketplace
+  `countries/us/agents/`, the config models and data `countries/us/config.py` and `countries/us/data/`, the
+  reconciler `countries/us/reconcile/`, and the policies, services, spec builders, extractors, checks, frame columns
+  and invariants beside them. **Edit only those paths.** The old paths (`tax/federal.py`, `account/job401k.py`,
+  `limits.py`, ... `MOVED` in `tests/test_alias_modules.py`) are alias modules that hold a docstring and an
+  `alias_module` call, nothing else; a few moved names are lazy re-exports (a module `__getattr__`) in neutral
+  modules. The U.S. names on neutral classes (`person.filing_status`, `unit.agi()`, `ledger.ordinary_taxable`,
+  `model.config`) are the pack's alias table (`countries/us/aliases.py`): permanent, but code in the pack reads
+  `us_profile(person)`, the filing unit and the pack's functions, and neutral code uses the neutral API
+  (`model.financial_config`, `model.base_config`, `model.country_config(cc)`, `model.year_config_for(cc, year)`).
+  The U.S. spec keys stay at the top level permanently; `people[].us` takes the U.S. person fields too.
+- **The neutral audit and the acceptance tests.** `tests/test_neutral_audit.py` scans every module outside the packs
+  and the tests for what would name a country (among others pack imports, an alias module's target included,
+  country and currency codes and country config reads), against `tests/neutral_audit_allowlist.py`, which only shrinks and holds only the final exception list
+  (alias modules, lazy legacy re-exports, the student loan's Repayment Assistance Plan; see "What neutral code may
+  name" in docs/countries.md): a new violation fails, and so does a stale line. `tests/test_equal_footing.py` holds
+  the acceptance tests (a stub default country with nothing from the U.S., an interpreter without the U.S. pack,
+  neutral generated docs, capability parity between the U.S. and the stubs, discovery by pattern); keep them
+  passing. `tests/test_import_isolation.py` imports every module and legacy path in a fresh interpreter (update its
+  `KNOWN_CYCLES` when imports change), and `tests/test_pack_discovery.py` and `tests/test_alias_modules.py` guard
+  discovery and the alias modules.
+- **Output shape.** A new output field follows the output-shape rule: written only when the model uses
   it (another country or currency), so a U.S. household's `result.json`, CSV, Parquet and `explain` stay
   byte-identical (`plans/_baseline/COMPARE.md` locally). Test a pack with the stub countries ZZ and ZY and a
   hand-worked worksheet; API and CLI names are currency-neutral (`real_terms`, `--real-terms`; the `dollars` names
