@@ -9,6 +9,7 @@ from ....jurisdiction import Jurisdiction
 from ....ledger import FlowKind
 from ....people.person import Person
 from ..accounts import US_HSA
+from ..income_rules import add_deduction
 from ..person_rules import withdraw_from_hsas
 from .base import TaxAdvantagedAccount, TaxTreatment
 
@@ -102,7 +103,7 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
         :meth:`TaxAdvantagedAccount.contribute`).
         """
         actual = super().contribute(amount, **kwargs)
-        self.person.income.add_deduction(actual, source="hsa_deduction")
+        add_deduction(self.person.income, actual, source="hsa_deduction")
         return actual
 
     def withdraw_medical(self, amount: float) -> float:

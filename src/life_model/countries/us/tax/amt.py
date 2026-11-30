@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 from .federal import FilingStatus
 
 if TYPE_CHECKING:
-    from ....config.models import AMTYear
+    from ..config import AMTYear
 
 
 @dataclass(frozen=True)

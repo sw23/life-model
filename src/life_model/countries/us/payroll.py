@@ -143,13 +143,14 @@ def income_tax_withheld(job: "Job", pay: Pay) -> WithheldTax:
 
 
 def _income_tax_withheld_usd(job: "Job", pay: Pay) -> WithheldTax:
-    from ...tax.payments import federal_withholding, state_withholding_monthly, supplemental_withholding, w4_status
     from .filing_unit import unmarried_status
+    from .profile import us_filing_status
+    from .tax.payments import federal_withholding, state_withholding_monthly, supplemental_withholding, w4_status
 
     policy = job.withholding
     config = job.model.year_config
     owner = job.owner
-    status = owner.filing_status
+    status = us_filing_status(owner)
     if status.name == "SINGLE":
         status = unmarried_status(owner) or status
     federal = federal_withholding(pay.regular, policy, w4_status(status), config)
@@ -169,7 +170,7 @@ def _income_tax_withheld_usd(job: "Job", pay: Pay) -> WithheldTax:
 def record(job: "Job", items: "tuple[PayrollItem, ...]") -> None:
     """Add the U.S. ``items`` withheld (or a paycheck true-up's differences), in the job's currency, to the owner's
     payments for the year in dollars (W-2 boxes 2, 4, 6 and 17, by employer)."""
-    from ...tax.payments import payments_for
+    from .tax.payments import payments_for
 
     rate = 1.0
     currency = job.currency

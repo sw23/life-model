@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 from .federal import FilingStatus
 
 if TYPE_CHECKING:
-    from ....config.models import QBIYear
+    from ..config import QBIYear
 
 
 @dataclass(frozen=True)

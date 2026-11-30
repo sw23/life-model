@@ -29,7 +29,7 @@ from .federal import FilingStatus
 
 if TYPE_CHECKING:
     from ....config.financial_config import FinancialConfig
-    from ....config.models import DependentCareYear, EITCYear
+    from ..config import DependentCareYear, EITCYear
 
 
 # --------------------------------------------------------------------------------------------------

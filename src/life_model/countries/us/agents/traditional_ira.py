@@ -12,6 +12,7 @@ from ....model import Event, EventKind, snap_money
 from ....people.person import Person
 from ....tax.income import IncomeType
 from ..accounts import IRA_CATCH_UP_AGE, US_TRADITIONAL_IRA, ira_contribution_limit
+from ..income_rules import add_deduction
 from ..person_rules import withdraw_from_traditional_iras
 from .base import TaxAdvantagedAccount, TaxTreatment
 
@@ -111,7 +112,7 @@ class TraditionalIRA(TaxAdvantagedAccount):
         workplace plan (IRC §219(g)); the nondeductible part becomes ``nondeductible_basis``.
         """
         actual = super().contribute(amount, **kwargs)
-        self.person.income.add_deduction(actual, source="ira_deduction")
+        add_deduction(self.person.income, actual, source="ira_deduction")
         return actual
 
     def on_year_start(self):

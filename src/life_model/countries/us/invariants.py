@@ -47,10 +47,10 @@ def contribution_limits(ctx: YearContext) -> list[Violation]:
     """Contributions stay within the year's limits: 402(g) elective deferrals (plus the age-50
     catch-up) across a person's 401(k)s, 415(c) annual additions per plan, the shared IRA limit (plus
     the age-50 catch-up) and the HSA limit for the coverage (plus the age-55 catch-up)."""
-    from ...account.hsa import HealthSavingsAccount, HSAType
-    from ...account.job401k import Job401kAccount
-    from ...account.roth_IRA import RothIRA
-    from ...account.traditional_IRA import TraditionalIRA
+    from .agents.hsa import HealthSavingsAccount, HSAType
+    from .agents.job401k import Job401kAccount
+    from .agents.roth_ira import RothIRA
+    from .agents.traditional_ira import TraditionalIRA
 
     config = ctx.model.config_for_year(ctx.year)
     params = ctx.model.tax_params_for_year(ctx.year)
@@ -130,9 +130,9 @@ def contribution_limits(ctx: YearContext) -> list[Violation]:
 def pretax_balances(model: "LifeModel") -> dict[str, Any]:
     """The year-start snapshot ``rmd_minimum`` reads: ``{"pretax": {account label: (owner id, balance)}}``, the
     prior year-end pre-tax balance of each living owner's 401(k) and traditional IRA."""
-    from ...account.job401k import Job401kAccount
-    from ...account.traditional_IRA import TraditionalIRA
     from ...ledger import account_label
+    from .agents.job401k import Job401kAccount
+    from .agents.traditional_ira import TraditionalIRA
 
     pretax = {}
     for agent in model.agents:

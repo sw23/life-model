@@ -36,8 +36,8 @@ Documented simplifications:
 from ....healthcare.inflation import medical_inflation_factor
 from ....healthcare.public_coverage import PublicHealthCoverage
 from ....people.person import Person
-from ....tax.federal import FilingStatus
 from ..profile import us_profile
+from ..tax.federal import FilingStatus
 
 __all__ = ["Medicare", "medicare_annual_premium", "medicare_lookback_magi", "medicare_tier"]
 

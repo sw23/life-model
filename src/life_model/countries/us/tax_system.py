@@ -22,10 +22,7 @@ step (:meth:`USTaxSystem.realize_gains`); ``preview`` of a sale nets the preview
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from ...tax.federal import FilingStatus
 from ...tax.income import IncomeType
-from ...tax.return_record import TaxReturn, build_tax_return
-from ...tax.tax import TaxesDue
 from ...tax_system import (
     NONRESIDENT,
     RESIDENT,
@@ -46,6 +43,9 @@ from ...tax_system import (
 from . import payroll, regions
 from .calendar import US_TAX_CALENDAR
 from .profile import us_profile, us_record
+from .tax.federal import FilingStatus
+from .tax.return_record import TaxReturn, build_tax_return
+from .tax.tax import TaxesDue
 
 if TYPE_CHECKING:
     from ...tax_system import CoveredEarnings, RegionPack
@@ -364,7 +364,7 @@ class USTaxSystem(TaxSystemDefaults):
         """Add the withheld ``items`` to the owner's payments for the year (``TaxPayments``): a job's FICA and income
         tax, or the non-resident alien tax a U.S. pension withheld (credited as federal withholding)."""
         if items and all(item.name == "nonresident_tax" for item in items):
-            from ...tax.payments import payments_for
+            from .tax.payments import payments_for
 
             person = getattr(job, "owner", None) or job.person
             amount = sum(item.employee for item in items)
@@ -413,7 +413,7 @@ class USTaxSystem(TaxSystemDefaults):
 
     def pays_instalments(self, person: Any) -> bool:
         """A person with an estimated tax policy (``Person(estimated_payments=EstimatedPayments(...))``)."""
-        return getattr(person, "estimated_payments", None) is not None
+        return getattr(us_record(person), "estimated_payments", None) is not None
 
     def instalments(self, unit: FilingUnit, year: int, month: int) -> list[Instalment]:
         """The Form 1040-ES installments ``unit``'s living members pay in ``month``, each recorded on the payer's
@@ -424,7 +424,7 @@ class USTaxSystem(TaxSystemDefaults):
         (``USFilingUnit._installment``). January pays the previous year's fourth installment, decided at
         December's settlement on the year's actual tax; its return is accrued, so the payment unit applies it to
         the balance due. Installments under half a cent are not paid."""
-        from ...tax.payments import installment_index, payments_for
+        from .tax.payments import installment_index, payments_for
 
         index = installment_index(month)
         if index is None:
@@ -434,7 +434,7 @@ class USTaxSystem(TaxSystemDefaults):
         due = self.calendar.instalment_due_dates(tax_year)[index]
         found = []
         for member in tax_unit.living_members:
-            policy = getattr(member, "estimated_payments", None)
+            policy = getattr(us_record(member), "estimated_payments", None)
             if policy is None:
                 continue
             if index == 3:

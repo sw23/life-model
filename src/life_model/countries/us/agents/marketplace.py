@@ -51,15 +51,16 @@ def _estimate_advance(policy: Any, premium: float, slcsp: float) -> float:
     """The marketplace's estimate: the monthly credit last year's household income would earn (no estimate without a
     prior return)."""
     from ....people.payment_unit import PaymentUnit
-    from ....tax.household import dependent_counts
-    from ....tax.ptc import estimated_advance_monthly
     from ..profile import us_profile
+    from ..tax.household import dependent_counts
+    from ..tax.ptc import estimated_advance_monthly
 
     params = policy.model.year_config.tax.federal.premium_tax_credit
     income = us_profile(policy.person).agi_history.get(policy.model.year - 1)
     if params is None or income is None:
         return 0.0
     unit = PaymentUnit.for_member(policy.person)
+    status = unit.coordinator.filing_unit("US").state.filing_status
     counts = dependent_counts(unit)
-    size = (2 if unit.filing_status.name == "MARRIED_FILING_JOINTLY" else 1) + counts["ctc"] + counts["other"]
-    return estimated_advance_monthly(income, size, premium, slcsp, unit.filing_status, params)
+    size = (2 if status.name == "MARRIED_FILING_JOINTLY" else 1) + counts["ctc"] + counts["other"]
+    return estimated_advance_monthly(income, size, premium, slcsp, status, params)

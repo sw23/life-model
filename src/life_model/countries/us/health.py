@@ -90,7 +90,7 @@ class USHealthSystem(HealthSystemDefaults):
     def annual_premium(self, person: Any, year: int) -> float:
         """The year's Medicare premium (Part B + Part D + IRMAA), with the Part B late-enrolment penalty of a person
         who returned from abroad."""
-        from ...healthcare.medicare import medicare_annual_premium
+        from .agents.medicare import medicare_annual_premium
 
         premium = medicare_annual_premium(person, year)
         penalty = _part_b_penalty_pct(person)
@@ -146,7 +146,7 @@ class USHealthSystem(HealthSystemDefaults):
     @staticmethod
     def premium_tax_credit(*args: Any, **kwargs: Any) -> Any:
         """The premium tax credit (Form 8962): :func:`life_model.tax.ptc.premium_tax_credit`."""
-        from ...tax.ptc import premium_tax_credit
+        from .tax.ptc import premium_tax_credit
 
         return premium_tax_credit(*args, **kwargs)
 

@@ -33,7 +33,7 @@ from ..regions import status_keys as _us_status_keys
 
 if TYPE_CHECKING:
     from ....config.financial_config import FinancialConfig
-    from ....config.models import StateTaxPack
+    from ..config import StateTaxPack
     from .federal import FilingStatus
 
 
@@ -318,7 +318,7 @@ def state_income_tax_detail(
     already resolved it). An unknown state raises :class:`~life_model.config.models.UnknownStateError`.
     """
     state_config = _fin(config).tax.state
-    from ....config.models import DEFAULT_STATE_KEY
+    from ..config import DEFAULT_STATE_KEY
 
     household = household or StateHousehold()
     resolved = state_config.resolve_state_code(state)

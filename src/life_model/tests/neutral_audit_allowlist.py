@@ -54,7 +54,7 @@ ALLOWLIST = (
     ("people/person.py", "<module>", "import", "life_model.tax.payments", 1, "uses the U.S. return engine"),
     ("people/person.py", "<module>", "import", "life_model.tax.tax", 1, "uses the U.S. return engine"),
     ("people/person.py", "Person", "config", "config.tax", 1, "reads the U.S. tax section"),
-    ("people/tax_unit.py", "<module>", "import", "life_model.countries.us.filing_unit", 1, "U.S. code outside the pack"),
+    ("people/tax_unit.py", "<module>", "import", "life_model.countries.us.tax_unit", 1, "an alias module: the legacy import path"),
     ("policies.py", "__getattr__", "import", "life_model.countries.us.policies", 1, "a lazy legacy re-export"),
     ("policies.py", "_is_529", "import", "life_model.dependents.plan529", 1, "uses the 529 plan"),
     ("reconciliation.py", "<module>", "import", "life_model.countries.us.reconcile.reconciliation", 1, "an alias module: the legacy import path"),

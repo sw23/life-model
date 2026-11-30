@@ -86,7 +86,9 @@ def bracket_top(person: "Person", rate_pct: float) -> float:
     from .tax.federal import get_federal_tax_brackets
 
     unit = PaymentUnit.for_member(person)
-    for low, high, rate in get_federal_tax_brackets(unit.filing_status, unit.config):
+    for low, high, rate in get_federal_tax_brackets(
+        unit.coordinator.filing_unit("US").state.filing_status, unit.config
+    ):
         if abs(rate - rate_pct) < 1e-9:
             return float(high)
     raise ValueError(f"no {rate_pct:g}% bracket for this return")
@@ -98,14 +100,15 @@ def conversion_room(person: "Person", rate_pct: float) -> float:
     from ...people.payment_unit import PaymentUnit
 
     unit = PaymentUnit.for_member(person)
+    filing_unit = unit.coordinator.filing_unit("US").state
     top = bracket_top(person, rate_pct)
 
     def ordinary(extra: float) -> float:
-        return unit.get_income_taxes_due(extra).taxable_ordinary
+        return filing_unit.get_income_taxes_due(extra).taxable_ordinary
 
     if ordinary(0.0) >= top:
         return 0.0
-    low, high = 0.0, max(top, 1.0) * 2 + unit.agi()
+    low, high = 0.0, max(top, 1.0) * 2 + filing_unit.agi()
     for _ in range(60):
         mid = (low + high) / 2
         if ordinary(mid) > top:
@@ -115,7 +118,7 @@ def conversion_room(person: "Person", rate_pct: float) -> float:
         if high - low < 0.5:
             break
     # Re-post the taxable Social Security share for the year's income without the prospective amount.
-    unit.get_income_taxes_due()
+    filing_unit.get_income_taxes_due()
     return low
 
 

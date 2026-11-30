@@ -50,6 +50,14 @@ from ....ledger import FlowKind
 from ....model import Event, LifeModelAgent, snap_money
 from ....people.person import Person
 from ....public_pension import CoveredYear
+from ..income_rules import (
+    ledger_fica_wages,
+    ledger_ordinary_taxable,
+    ledger_preferential_income,
+    ledger_self_employment_income,
+    ledger_tax_exempt_interest,
+    ledger_taxable_social_security,
+)
 from ..profile import us_profile
 from ..social_security import US_SOCIAL_SECURITY, taxable_social_security
 
@@ -832,7 +840,9 @@ class SocialSecurity(LifeModelAgent):
         """Record the year's earnings so far (wages and self-employment) for the earnings test."""
         if self.earnings_test:
             ledger = self.person.income
-            self._earnings_by_month[self.model.month] = ledger.fica_wages + ledger.self_employment_income
+            self._earnings_by_month[self.model.month] = ledger_fica_wages(ledger) + ledger_self_employment_income(
+                ledger
+            )
 
     def on_year_start(self):
         self._earnings_by_month = {}
@@ -887,10 +897,10 @@ class SocialSecurity(LifeModelAgent):
         """
         ledger = self.person.income
         other_income = (
-            ledger.ordinary_taxable
-            - ledger.taxable_social_security
-            + ledger.preferential_income
-            + ledger.tax_exempt_interest
+            ledger_ordinary_taxable(ledger)
+            - ledger_taxable_social_security(ledger)
+            + ledger_preferential_income(ledger)
+            + ledger_tax_exempt_interest(ledger)
         )
         return taxable_social_security(
             annual_benefit, other_income, us_profile(self.person).filing_status, self.model.config

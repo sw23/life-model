@@ -5,6 +5,7 @@
 
 from typing import TYPE_CHECKING
 
+from ..person_rules import withdraw_from_pretax_401ks
 from ..tax.tax import TaxesDue
 
 if TYPE_CHECKING:
@@ -79,5 +80,5 @@ class TaxCalculationService:
         """
         total_withdrawal = self.size_401k_withdrawal(expenses_without_taxes)
         if total_withdrawal > 0:
-            self.person.withdraw_from_pretax_401ks(total_withdrawal)
+            withdraw_from_pretax_401ks(self.person, total_withdrawal)
         return total_withdrawal, self.person.get_income_taxes_due()

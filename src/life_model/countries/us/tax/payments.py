@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from ..calendar import US_TAX_CALENDAR
-from ..profile import us_profile
+from ..profile import us_profile, us_record
 
 if TYPE_CHECKING:
     from ....config.financial_config import FinancialConfig
@@ -225,8 +225,8 @@ def state_withholding_monthly(
     """State income tax withheld from a paycheck (see the module docstring for the approximation): the pack's
     tax on the regular taxable wages annualized, a twelfth, plus the supplemental wages at the pack's flat rate
     or its marginal rate at the annualized regular wages. ``DEFAULT`` and no-tax states withhold nothing."""
-    from ....config.models import DEFAULT_STATE_KEY
     from ....tax.income import IncomeType
+    from ..config import DEFAULT_STATE_KEY
     from .state import _bracket_rows, state_income_tax_detail
 
     state_config = config.tax.state
@@ -342,7 +342,7 @@ class TaxPayments:
 
 def payments_of(person, year: int) -> TaxPayments:
     """``person``'s payments record for tax ``year`` (an empty one when nothing was paid; not stored)."""
-    return getattr(person, "tax_payments", {}).get(year) or TaxPayments()
+    return getattr(us_record(person), "tax_payments", {}).get(year) or TaxPayments()
 
 
 def payments_for(person, year: int) -> TaxPayments:

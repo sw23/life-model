@@ -36,11 +36,11 @@ from typing import TYPE_CHECKING, Any
 
 from ....tax.income import IncomeType
 from ....tax_returns import TaxReturns  # noqa: F401  (importable from here too)
-from ..income_rules import ledger_fica_wages
+from ..income_rules import ledger_fica_wages, ledger_self_employment_income
 
 if TYPE_CHECKING:
-    from ....people.tax_unit import TaxUnit
     from ....tax_system import TaxResult
+    from ..filing_unit import USFilingUnit
     from .tax import TaxesDue
 
 #: Ordinary-income entry sources that are above-the-line adjustments (Schedule 1, Part II).
@@ -517,7 +517,7 @@ def _sum_by_source(entries, predicate) -> dict[str, float]:
     return totals
 
 
-def build_tax_return(unit: "TaxUnit", taxes: "TaxesDue", payments: "dict | None" = None) -> TaxReturn:
+def build_tax_return(unit: "USFilingUnit", taxes: "TaxesDue", payments: "dict | None" = None) -> TaxReturn:
     """Build the record for ``unit``'s year from the final ``taxes`` its settlement paid.
 
     Must be called at the moment of settlement (after the waterfall, before any later ledger change),
@@ -610,7 +610,7 @@ def build_tax_return(unit: "TaxUnit", taxes: "TaxesDue", payments: "dict | None"
             wages=ledger_fica_wages(member.income),
             social_security=taxes.ss_by_worker[i] if i < len(taxes.ss_by_worker) else 0.0,
             medicare=taxes.medicare_by_worker[i] if i < len(taxes.medicare_by_worker) else 0.0,
-            self_employment_income=member.income.self_employment_income,
+            self_employment_income=ledger_self_employment_income(member.income),
             self_employment_tax=taxes.se_by_worker[i].total if i < len(taxes.se_by_worker) else 0.0,
             self_employment_net_earnings=taxes.se_by_worker[i].net_earnings if i < len(taxes.se_by_worker) else 0.0,
         )

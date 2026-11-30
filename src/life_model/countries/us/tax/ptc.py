@@ -31,7 +31,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from ....config.models import PremiumTaxCreditYear
+    from ..config import PremiumTaxCreditYear
     from .federal import FilingStatus
 
 

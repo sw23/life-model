@@ -49,7 +49,7 @@ def section_121_exclusion(home: Any, person: Any) -> float:
     """The §121 exclusion available on a sale of ``home`` now: the filing status's maximum, or 0 when the home was
     bought less than two years ago (the ownership test, IRC §121(a); the use test is assumed met, and the reduced
     exclusion of §121(c) is not modeled). A home owned before the run with no purchase year passes."""
-    from ...tax.federal import FilingStatus
+    from .tax.federal import FilingStatus
 
     model = home.model
     housing = model.config.housing

@@ -27,12 +27,13 @@ import warnings
 from typing import TYPE_CHECKING
 
 from ...tax.income import IncomeType
+from .income_rules import totals_by_type_and_month
 
 if TYPE_CHECKING:
-    from ...tax.federal import FilingStatus
-    from ...tax.state import StateHousehold, StateTaxDetail
     from ...tax_system import RegionPack
     from .filing_unit import USFilingUnit
+    from .tax.federal import FilingStatus
+    from .tax.state import StateHousehold, StateTaxDetail
 
 __all__ = [
     "STATE_STATUS_KEYS",
@@ -57,11 +58,6 @@ STATE_STATUS_KEYS = {
 def status_keys(filing_status: "FilingStatus") -> tuple[str, ...]:
     """The pack table keys ``filing_status`` reads, in the order tried (``single`` for an unknown status)."""
     return STATE_STATUS_KEYS.get(filing_status.name, ("single",))
-
-
-# The pack computation. Imported as a module (its names are read when called): ``tax.state`` reads the status keys
-# above, so either module may be imported first.
-from ...tax import state as _state_tax
 
 
 def _states_in_year(unit: "USFilingUnit", year: int) -> "list[str | None]":
@@ -100,7 +96,7 @@ def state_allocations(
         allocations.setdefault(code, {income_type: 0.0 for income_type in IncomeType})
     allocations.setdefault(unit.state, {income_type: 0.0 for income_type in IncomeType})
     for member in unit.members:
-        for month, totals in member.income.totals_by_type_and_month().items():
+        for month, totals in totals_by_type_and_month(member.income).items():
             code = head.state_at(year, month) if month is not None else unit.state
             bucket = allocations.setdefault(code, {income_type: 0.0 for income_type in IncomeType})
             for income_type, amount in totals.items():
@@ -128,6 +124,8 @@ def state_tax_detail(
     (:func:`~life_model.tax.state.part_year_state_tax_detail`). Prospective amounts being sized (a December
     draw) belong to the December state.
     """
+    from .tax import state as _state_tax
+
     states = _states_in_year(unit, year)
     head = unit.members[0]
     if head.model.multi_country and any(not _lives_in_the_us(head, year, month) for month in range(1, 13)):
@@ -175,6 +173,7 @@ def _abroad_state_tax_detail(unit, year, states, legacy_agi, household, prospect
     inclusion, a foreign account's growth, an exchange gain) accrued over the year: a twelfth belongs to each month's
     state."""
     from .cross_border import EXCLUSION_SOURCE, YEAR_END_SOURCES
+    from .tax import state as _state_tax
 
     if not states:
         return _state_tax.StateTaxDetail(

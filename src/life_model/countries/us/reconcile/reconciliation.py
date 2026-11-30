@@ -49,11 +49,12 @@ from typing import TYPE_CHECKING, Any
 
 from ....currency import format_money
 from ....ledger import FlowKind, account_label
+from ..profile import us_record
 
 if TYPE_CHECKING:
     from ....model import LifeModel
     from ....spec import HouseholdSpec
-    from ....tax.return_record import TaxReturn
+    from ..tax.return_record import TaxReturn
     from .actuals import ActualRecords, ReturnActuals
 
 GREEN, YELLOW, RED, NOT_MODELED = "green", "yellow", "red", "not_modeled"
@@ -623,7 +624,7 @@ def _returns_for(sim: _Year, records: "ActualRecords") -> "list[tuple[ReturnActu
 
 
 def _employer_flows(sim: _Year, person, employer: str) -> dict[str, float]:
-    from ....account.job401k import Job401kAccount
+    from ..agents.job401k import Job401kAccount
 
     agents = {account_label(a): a for a in sim.model.agents}
     gross = pretax = roth = 0.0
@@ -655,7 +656,7 @@ def _w2_simulated(sim: _Year, person, employer: str) -> dict[str, float | None]:
     medicare = gross * fica.medicare_rate / 100 + max(0.0, gross - 200000) * fica.medicare_additional_rate / 100
     jobs = [job for job in person.jobs if job.company == employer]
     withholds = any(getattr(job, "withholding", None) is not None for job in jobs)
-    payments = getattr(person, "tax_payments", {}).get(sim.year)
+    payments = getattr(us_record(person), "tax_payments", {}).get(sim.year)
     box_2 = box_17 = None
     if withholds:
         # What the paychecks (and vests) actually withheld.
@@ -699,8 +700,8 @@ def _information_return_simulated(sim: _Year, item, r: "TaxReturn | None") -> di
     """``box -> (simulated, cause when None)`` for a 1099 / 1098 / 5498 / 8606."""
     from ....account.bank import BankAccount
     from ....account.brokerage import BrokerageAccount
-    from ....account.job401k import Job401kAccount
-    from ....account.traditional_IRA import TraditionalIRA
+    from ..agents.job401k import Job401kAccount
+    from ..agents.traditional_ira import TraditionalIRA
 
     person = sim.person(item.person)
     labels = [sim.label(item.account)] if item.account is not None else None
@@ -1038,7 +1039,7 @@ def reconcile(
                 source=source,
             )
         withheld = None
-        records = getattr(person, "tax_payments", {}).get(year)
+        records = getattr(us_record(person), "tax_payments", {}).get(year)
         if records is not None and any(getattr(j, "withholding", None) is not None for j in person.jobs):
             withheld = sum(v for k, v in records.federal_by_employer.items() if k in employers) / 12
         for name, amount, sim_value in (

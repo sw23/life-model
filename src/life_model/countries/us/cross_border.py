@@ -66,7 +66,7 @@ from ...cross_border import (
 )
 from ...tax.income import IncomeEntry, IncomeType
 from ...tax_system import CITIZEN_ABROAD, NONRESIDENT, RESIDENT, ConnectionKind, TaxInputs
-from .income_rules import US_TAX_CURRENCY
+from .income_rules import US_TAX_CURRENCY, ledger_self_employment_income, ledger_wages
 from .profile import us_profile, us_record
 
 if TYPE_CHECKING:
@@ -744,7 +744,7 @@ class USReturnAbroad:
         less what the exclusion leaves out (an IRA contribution's limit, §219(b)(1)(B), §911(d)(9))."""
         ledger = member.income
         view = view_of(member)
-        compensation = ledger.wages + max(0.0, ledger.self_employment_income)
+        compensation = ledger_wages(ledger) + max(0.0, ledger_self_employment_income(ledger))
         return max(0.0, compensation - (view.excluded if view is not None else 0.0))
 
     def compensation_limit(self, member: Any) -> float:
@@ -798,7 +798,7 @@ class USReturnAbroad:
         excluded = self.excluded
         if excluded <= 0:
             return
-        from ...tax.federal import capital_gains_tax, federal_income_tax
+        from .tax.federal import capital_gains_tax, federal_income_tax
 
         ordinary = taxes.taxable_ordinary
         stacked_ordinary = federal_income_tax(ordinary + excluded, filing_status, config) - federal_income_tax(

@@ -26,7 +26,15 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ....tax.income import IncomeType
-from ..income_rules import US_TAX_CURRENCY, ledger_fica_wages
+from ..income_rules import (
+    US_TAX_CURRENCY,
+    ledger_fica_wages,
+    ledger_self_employment_income,
+    ledger_social_security_benefits,
+    ledger_tax_exempt_interest,
+    ledger_taxable_social_security,
+    ledger_wages,
+)
 from ..profile import us_profile
 from .amt import AMTInputs, alternative_minimum_tax, minimum_tax_credit_generated
 from .credits import ReturnFacts, Student, apply_credits, excluded_dependent_care_benefits
@@ -37,7 +45,7 @@ from .self_employment import self_employment_tax
 
 if TYPE_CHECKING:
     from ....people.person import Person
-    from ....people.tax_unit import TaxUnit
+    from ..filing_unit import USFilingUnit
     from .tax import TaxesDue
 
 #: Ledger sources of the year-end adjustments posted by :func:`post_year_end_adjustments`.
@@ -52,7 +60,7 @@ TAXABLE_CARE_BENEFITS_SOURCE = "taxable_dependent_care_benefits"
 # --------------------------------------------------------------------------------------------------
 
 
-def _children(unit: "TaxUnit"):
+def _children(unit: "USFilingUnit"):
     return [child for member in unit.members for child in member.children if child.age >= 0]
 
 
@@ -74,13 +82,13 @@ def has_dependent_child(member: "Person") -> bool:
     return any(_is_dependent_child(child, dep) for child in member.children)
 
 
-def qualifying_relatives(unit: "TaxUnit") -> list:
+def qualifying_relatives(unit: "USFilingUnit") -> list:
     """The unit's qualifying relatives this year (a supported parent)."""
     year = unit.members[0].model.year
     return [d for m in unit.members for d in getattr(m, "qualifying_relatives", ()) if d.qualifies(year)]
 
 
-def dependent_counts(unit: "TaxUnit") -> dict[str, int]:
+def dependent_counts(unit: "USFilingUnit") -> dict[str, int]:
     """Children by the credit they qualify for: ``ctc`` (under 17), ``other`` (credit for other
     dependents: 17-18, a student under 24, or a qualifying relative), ``eitc`` (under 19, or a student
     under 24), ``care`` (under 13 with care expenses this year) and ``relatives`` (qualifying relatives, a
@@ -102,11 +110,11 @@ def dependent_counts(unit: "TaxUnit") -> dict[str, int]:
     return {"ctc": ctc, "other": other + relatives, "eitc": eitc, "care": care, "relatives": relatives}
 
 
-def care_expenses(unit: "TaxUnit") -> float:
+def care_expenses(unit: "USFilingUnit") -> float:
     return sum(getattr(child, "care_expenses_this_year", 0.0) for child in _children(unit) if child.age < 13)
 
 
-def students(unit: "TaxUnit") -> list[Student]:
+def students(unit: "USFilingUnit") -> list[Student]:
     """Dependent students in college this year with expenses not paid by tax-free 529 withdrawals."""
     out = []
     for child in _children(unit):
@@ -118,28 +126,28 @@ def students(unit: "TaxUnit") -> list[Student]:
     return out
 
 
-def se_profits(unit: "TaxUnit") -> list[float]:
+def se_profits(unit: "USFilingUnit") -> list[float]:
     """Each member's Schedule SE profit: the self-employment income the SECA tax applies to (on a return abroad,
     :meth:`~life_model.countries.us.cross_border.USIncomeView.self_employment_covered`)."""
     if getattr(unit, "abroad", None) is not None:
         return [_se_profit(m) for m in unit.members]
-    return [m.income.self_employment_income for m in unit.members]
+    return [ledger_self_employment_income(m.income) for m in unit.members]
 
 
 def _se_profit(member: "Person") -> float:
     from ..cross_border import view_of
 
     view = view_of(member)
-    return view.self_employment_covered() if view is not None else member.income.self_employment_income
+    return view.self_employment_covered() if view is not None else ledger_self_employment_income(member.income)
 
 
-def ss_wages(unit: "TaxUnit") -> list[float]:
+def ss_wages(unit: "USFilingUnit") -> list[float]:
     """Each member's W-2 Social Security wages (FICA wages capped at the wage base)."""
     base = unit.config.tax.fica.social_security_max_income
     return [min(max(0.0, ledger_fica_wages(m.income)), base) for m in unit.members]
 
 
-def earned_incomes(unit: "TaxUnit", taxes: "TaxesDue | None" = None) -> list[float]:
+def earned_incomes(unit: "USFilingUnit", taxes: "TaxesDue | None" = None) -> list[float]:
     """Earned income per member (EIC / Schedule 8812 / Form 2441): W-2 box 1 wages plus net profit less
     the deductible half of SE tax."""
     out = []
@@ -147,11 +155,11 @@ def earned_incomes(unit: "TaxUnit", taxes: "TaxesDue | None" = None) -> list[flo
         se_half = 0.0
         if taxes is not None and index < len(taxes.se_by_worker):
             se_half = taxes.se_by_worker[index].deduction
-        out.append(member.income.wages + member.income.self_employment_income - se_half)
+        out.append(ledger_wages(member.income) + ledger_self_employment_income(member.income) - se_half)
     return out
 
 
-def investment_income(unit: "TaxUnit", additional_preferential: float = 0.0, additional_short_term: float = 0.0):
+def investment_income(unit: "USFilingUnit", additional_preferential: float = 0.0, additional_short_term: float = 0.0):
     """§32(i) disqualified income: interest (incl. tax-exempt), dividends and net capital gain."""
     total = additional_preferential + additional_short_term
     gains = 0.0
@@ -184,7 +192,7 @@ def retirement_distributions(member: "Person") -> float:
     )
 
 
-def savers_contributions(unit: "TaxUnit") -> list[float]:
+def savers_contributions(unit: "USFilingUnit") -> list[float]:
     """Form 8880 line 5 per member: elective deferrals and IRA contributions less the distributions of
     the testing period (this year and the two before; both spouses' on a joint return)."""
     from .. import person_rules
@@ -230,15 +238,15 @@ class DeductionPlan:
         return base + self.senior + self.qbi.deduction
 
 
-def _top_bracket_start(unit: "TaxUnit") -> float:
+def _top_bracket_start(unit: "USFilingUnit") -> float:
     brackets = unit.config.get_federal_tax_brackets(unit.filing_status)
     return float(brackets[-2][1]) if len(brackets) > 1 else float("inf")
 
 
-def _qbi_amount(unit: "TaxUnit") -> float:
+def _qbi_amount(unit: "USFilingUnit") -> float:
     """Qualified business income: net profit less the deductible half of SE tax and the self-employed
     plan deduction (both already on the ledger as adjustments)."""
-    profit = sum(m.income.self_employment_income for m in unit.members)
+    profit = sum(ledger_self_employment_income(m.income) for m in unit.members)
     if profit <= 0:
         return profit
     adjustments = sum(
@@ -251,7 +259,7 @@ def _qbi_amount(unit: "TaxUnit") -> float:
 
 
 def plan_deductions(
-    unit: "TaxUnit",
+    unit: "USFilingUnit",
     agi: float,
     standard: float,
     itemized: float,
@@ -307,7 +315,7 @@ def _child_unearned(child) -> tuple[float, float]:
     return getattr(child, "interest_annual", 0.0), getattr(child, "dividends_annual", 0.0)
 
 
-def _form_8814_children(unit: "TaxUnit"):
+def _form_8814_children(unit: "USFilingUnit"):
     """``(child, interest, dividends, base)`` for each child whose income the parents report (Form 8814:
     under 19 or a student under 24, interest and dividends only, gross under 10 x the base amount)."""
     params = unit.config.tax.federal.kiddie_tax
@@ -326,12 +334,12 @@ def _form_8814_children(unit: "TaxUnit"):
     return out
 
 
-def form_8814_tax(unit: "TaxUnit") -> float:
+def form_8814_tax(unit: "USFilingUnit") -> float:
     """Form 8814 Part II: 10% of each child's income over the base amount, at most 10% of the base."""
     return sum(min(0.10 * max(0.0, i + d - base), 0.10 * base) for _c, i, d, base in _form_8814_children(unit))
 
 
-def _post_form_8814(unit: "TaxUnit") -> None:
+def _post_form_8814(unit: "USFilingUnit") -> None:
     """Form 8814 lines 5-12: the child's income over twice the base goes on the head's return, the
     qualified-dividend share as qualified dividends (line 3a), the rest on Schedule 1 line 8z."""
     head = unit.members[0]
@@ -349,7 +357,7 @@ def _post_form_8814(unit: "TaxUnit") -> None:
             )
 
 
-def marketplace_months(unit: "TaxUnit") -> "list[tuple[float, float, float]]":
+def marketplace_months(unit: "USFilingUnit") -> "list[tuple[float, float, float]]":
     """The unit's marketplace coverage months this year, summed across its members' policies by month."""
     months: list[tuple[float, float, float]] = []
     for member in unit.members:
@@ -364,7 +372,7 @@ def marketplace_months(unit: "TaxUnit") -> "list[tuple[float, float, float]]":
     return months
 
 
-def premium_tax_credit_figures(unit: "TaxUnit", agi: float, counts: dict) -> "dict[str, float] | None":
+def premium_tax_credit_figures(unit: "USFilingUnit", agi: float, counts: dict) -> "dict[str, float] | None":
     """Form 8962 for the unit's marketplace coverage (None without any): household income is AGI plus
     tax-exempt interest and the nontaxable part of Social Security; the family is the filers and their
     dependents."""
@@ -374,8 +382,10 @@ def premium_tax_credit_figures(unit: "TaxUnit", agi: float, counts: dict) -> "di
     months = marketplace_months(unit)
     if params is None or not months:
         return None
-    exempt = sum(m.income.tax_exempt_interest for m in unit.members)
-    nontaxable_ss = sum(m.income.social_security_benefits - m.income.taxable_social_security for m in unit.members)
+    exempt = sum(ledger_tax_exempt_interest(m.income) for m in unit.members)
+    nontaxable_ss = sum(
+        ledger_social_security_benefits(m.income) - ledger_taxable_social_security(m.income) for m in unit.members
+    )
     household_income = max(0.0, agi + exempt + nontaxable_ss)
     abroad = getattr(unit, "abroad", None)
     if abroad is not None and abroad.excluded > 0:
@@ -391,7 +401,7 @@ def premium_tax_credit_figures(unit: "TaxUnit", agi: float, counts: dict) -> "di
 
 
 def finish_federal(
-    unit: "TaxUnit",
+    unit: "USFilingUnit",
     taxes: "TaxesDue",
     agi: float,
     plan: DeductionPlan,
@@ -538,7 +548,7 @@ def _ira_contributions(member: "Person", kind: str) -> float:
     return sum(a.contributions_ytd for a in accounts)
 
 
-def _apply_ira_phaseouts(unit: "TaxUnit") -> None:
+def _apply_ira_phaseouts(unit: "USFilingUnit") -> None:
     """Traditional IRA deduction (§219(g)) and Roth contribution (§408A(c)(3)) phase-outs."""
     params = unit.config.tax.federal.ira_phaseouts
     if params is None:
@@ -551,7 +561,7 @@ def _apply_ira_phaseouts(unit: "TaxUnit") -> None:
         if e.income_type == IncomeType.ORDINARY and e.source == "ira_deduction"
     )
     magi = unit.agi() + deducted
-    from ....account.traditional_IRA import ira_contribution_limit
+    from ..agents.traditional_ira import ira_contribution_limit
 
     abroad = getattr(unit, "abroad", None)
     if abroad is not None and abroad.excluded <= 0:
@@ -672,7 +682,7 @@ def _return_excess_roth(member: "Person", excess: float) -> None:
         remaining -= take
 
 
-def _student_loan_deduction(unit: "TaxUnit") -> None:
+def _student_loan_deduction(unit: "USFilingUnit") -> None:
     """§221: student loan interest paid, at most the cap per return, phased out by MAGI; not allowed on a
     separate return."""
     if unit.filing_status == FilingStatus.MARRIED_FILING_SEPARATELY:
@@ -698,7 +708,7 @@ def _student_loan_deduction(unit: "TaxUnit") -> None:
             member.income.add(IncomeType.ORDINARY, -share, source="student_loan_interest", currency=US_TAX_CURRENCY)
 
 
-def post_year_end_adjustments(unit: "TaxUnit") -> None:
+def post_year_end_adjustments(unit: "USFilingUnit") -> None:
     """Post the year's settlement-time adjustments to the members' ledgers, once, before the waterfall.
 
     Order follows the forms: half of SE tax (Schedule 1 line 15), taxable dependent care benefits
@@ -716,7 +726,7 @@ def post_year_end_adjustments(unit: "TaxUnit") -> None:
                 )
     benefits = sum(m.income.dependent_care_benefits for m in unit.members)
     if benefits > 0:
-        earned = [m.income.wages + m.income.self_employment_income for m in unit.members]
+        earned = [ledger_wages(m.income) + ledger_self_employment_income(m.income) for m in unit.members]
         excluded = excluded_dependent_care_benefits(
             benefits, care_expenses(unit), earned, unit.filing_status, config.tax.federal.dependent_care
         )
@@ -737,7 +747,7 @@ def post_year_end_adjustments(unit: "TaxUnit") -> None:
 # --------------------------------------------------------------------------------------------------
 
 
-def record_year_end(unit: "TaxUnit", taxes: "TaxesDue", agi: float) -> None:
+def record_year_end(unit: "USFilingUnit", taxes: "TaxesDue", agi: float) -> None:
     """Carry the year's results forward: the minimum tax credit, charitable carryovers, the AOTC years
     claimed per student and each member's retirement distributions (for later saver's credits)."""
     from .deductions import settle_charitable_carryforwards

@@ -26,9 +26,9 @@ from typing import TYPE_CHECKING, Any
 
 from ...config.financial_config import resolve_financial_config as _fin
 from ...public_pension import CoverageRecord, PublicPensionDefaults, totalized_periods
-from ...tax.federal import FilingStatus
 from ...tax_system import CoveredEarnings
 from .profile import us_profile
+from .tax.federal import FilingStatus
 
 if TYPE_CHECKING:
     from ...config.financial_config import FinancialConfig
@@ -118,7 +118,7 @@ class USSocialSecurity(PublicPensionDefaults):
     def new_record(self, person: Any, entries: Any = ()) -> CoverageRecord:
         """A coverage record of ``Income`` years, each clamped to the year's wage base (the FICA base: one
         source, including inflation-projected years)."""
-        from ...insurance.social_security import Income
+        from .agents.social_security import Income
 
         model = person.model
 
@@ -153,13 +153,13 @@ class USSocialSecurity(PublicPensionDefaults):
 
     def periods(self, person: Any, year: int) -> float:
         """Years of coverage: the credits through ``year`` over the four a year can earn."""
-        from ...insurance.social_security import get_max_credits_per_year
+        from .agents.social_security import get_max_credits_per_year
 
         return self.credits(person, year) / get_max_credits_per_year(person.model.config)
 
     def eligible(self, person: Any, year: int) -> bool:
         """Fully insured: the minimum credits (40), counting a totalized program's periods when short."""
-        from ...insurance.social_security import get_max_credits_per_year, get_min_eligible_credits
+        from .agents.social_security import get_max_credits_per_year, get_min_eligible_credits
 
         config = person.model.config
         needed = get_min_eligible_credits(config)
@@ -170,14 +170,14 @@ class USSocialSecurity(PublicPensionDefaults):
 
     def claim_range(self, person: Any) -> tuple[float, float]:
         """The earliest retirement age (62) to the last delayed-credit age (70)."""
-        from ...insurance.social_security import get_max_delayed_retirement_credit_age, get_min_early_retirement_age
+        from .agents.social_security import get_max_delayed_retirement_credit_age, get_min_early_retirement_age
 
         config = person.model.config
         return float(get_min_early_retirement_age(config)), float(get_max_delayed_retirement_credit_age(config))
 
     def claim_ages(self, config: Any) -> tuple[float, float]:
         """The same ages from ``config`` (a ``FinancialConfig``)."""
-        from ...insurance.social_security import get_max_delayed_retirement_credit_age, get_min_early_retirement_age
+        from .agents.social_security import get_max_delayed_retirement_credit_age, get_min_early_retirement_age
 
         return float(get_min_early_retirement_age(config)), float(get_max_delayed_retirement_credit_age(config))
 
@@ -200,7 +200,7 @@ class USSocialSecurity(PublicPensionDefaults):
     def indexation(self, year: int, currency: str | None = None, *, model: Any = None) -> float:
         """The COLA (percent) that applies from ``year``'s December benefit (from the model's economy, when
         given)."""
-        from ...insurance.social_security import get_cost_of_living_adj
+        from .agents.social_security import get_cost_of_living_adj
 
         if model is None:
             return get_cost_of_living_adj(year)

@@ -20,14 +20,14 @@ they connect later. A person nothing U.S. asks about has none.
 from typing import TYPE_CHECKING
 
 from ...people.country_profile import CountryProfile
-from ...tax.federal import FilingStatus
+from .tax.federal import FilingStatus
 
 if TYPE_CHECKING:
     from ...people.person import Person
-    from ...tax.payments import EstimatedPayments
-    from ...tax.return_record import TaxReturn
+    from .tax.payments import EstimatedPayments
+    from .tax.return_record import TaxReturn
 
-__all__ = ["USProfile", "us_profile", "us_record"]
+__all__ = ["USProfile", "us_filing_status", "us_profile", "us_record"]
 
 
 class USProfile(CountryProfile):
@@ -97,3 +97,9 @@ def us_record(person: "Person") -> USProfile | None:
     """The person's U.S. record when they hold one (connected, or kept aside for a later connection), else None: for
     U.S. code that only reads, so asking about a person the U.S. never touched makes no record."""
     return person.country_record("US", make=False)  # type: ignore[return-value]
+
+
+def us_filing_status(person: "Person") -> FilingStatus:
+    """The filing status on the person's U.S. record; single for a person without one (no record is made)."""
+    record = us_record(person)
+    return FilingStatus.SINGLE if record is None else record.filing_status

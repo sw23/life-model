@@ -39,6 +39,7 @@ MOVED = {
     "life_model.dependents.plan529": "life_model.countries.us.agents.plan529",
     "life_model.limits": "life_model.countries.us.accounts",
     "life_model.people.mortality": "life_model.countries.us.mortality",
+    "life_model.people.tax_unit": "life_model.countries.us.tax_unit",
     "life_model.tax.amt": "life_model.countries.us.tax.amt",
     "life_model.tax.credits": "life_model.countries.us.tax.credits",
     "life_model.tax.deductions": "life_model.countries.us.tax.deductions",
@@ -98,11 +99,15 @@ def alias_target(path: Path) -> str:
 
 
 def _own_callable(module) -> str:
-    """A function or class the module defines itself (to patch through the old path)."""
-    for name, value in sorted(vars(module).items()):
+    """A function or class the module defines itself, else a public one it holds (to patch through the old path)."""
+    named = sorted(vars(module).items())
+    for name, value in named:
         if callable(value) and getattr(value, "__module__", None) == module.__name__:
             return name
-    raise AssertionError(f"{module.__name__} defines no function or class")
+    for name, value in named:
+        if callable(value) and not name.startswith("_") and not isinstance(value, type(module)):
+            return name
+    raise AssertionError(f"{module.__name__} holds no function or class")
 
 
 class TestAliasModuleFiles(unittest.TestCase):

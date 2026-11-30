@@ -25,9 +25,24 @@ from typing import TYPE_CHECKING
 from ...ledger import FlowKind
 from ...model import Event, EventKind
 from ...people.payment_unit import BillLine, members_in_draw_order
-from ...tax.deductions import additional_standard_deduction, charitable_deduction, salt_cap, senior_deduction
-from ...tax.federal import FilingStatus, get_federal_standard_deduction
-from ...tax.household import (
+from ...tax.income import IncomeType
+from ...tax_system import FilingUnit, YearEndSettlement
+from . import person_rules, regions
+from .income_rules import (
+    US_TAX_CURRENCY,
+    ledger_net_investment_income,
+    ledger_ordinary_taxable,
+    ledger_preferential_income,
+    ledger_retirement_income,
+    ledger_social_security_benefits,
+    ledger_tax_exempt_interest,
+    ledger_taxable_social_security,
+    set_taxable_social_security,
+)
+from .profile import us_profile, us_record
+from .tax.deductions import additional_standard_deduction, charitable_deduction, salt_cap, senior_deduction
+from .tax.federal import FilingStatus, get_federal_standard_deduction
+from .tax.household import (
     dependent_counts,
     finish_federal,
     has_dependent_child,
@@ -37,25 +52,21 @@ from ...tax.household import (
     se_profits,
     ss_wages,
 )
-from ...tax.income import IncomeType
-from ...tax.return_record import TaxReturn, build_tax_return
-from ...tax.state import StateHousehold, StateMember, StateTaxDetail
-from ...tax.tax import TaxesDue, compute_taxes
-from ...tax_system import FilingUnit, YearEndSettlement
-from . import person_rules, regions
-from .income_rules import US_TAX_CURRENCY
-from .profile import us_profile
+from .tax.return_record import TaxReturn, build_tax_return
+from .tax.state import StateHousehold, StateMember, StateTaxDetail
+from .tax.tax import TaxesDue, compute_taxes
 
 if TYPE_CHECKING:
     from ...people.person import Person
-    from ...tax.payments import Form2210
+    from .tax.payments import Form2210
 
 __all__ = ["USFilingUnit", "tax_for_estimates", "unmarried_status", "us_filing_units"]
 
 
 def _pays_during_year(member: "Person") -> bool:
     """A member who withholds (a job with a withholding policy), pays estimates or has paid any tax for a year."""
-    if getattr(member, "estimated_payments", None) is not None or getattr(member, "tax_payments", None):
+    record = us_record(member)
+    if getattr(record, "estimated_payments", None) is not None or getattr(record, "tax_payments", None):
         return True
     return any(getattr(job, "withholding", None) is not None for job in member.jobs)
 
@@ -236,7 +247,7 @@ class USFilingUnit:
     @property
     def net_investment_income(self) -> float:
         """Combined §1411 net investment income for the unit."""
-        return sum(m.income.net_investment_income for m in self.members)
+        return sum(ledger_net_investment_income(m.income) for m in self.members)
 
     @property
     def total_itemized_deductions(self) -> float:
@@ -435,7 +446,7 @@ class USFilingUnit:
             children=counts["ctc"],
             other_dependents=counts["other"],
             members=tuple(
-                StateMember(m.age_in(year), m.income.retirement_income, getattr(m, "birth_year", None))
+                StateMember(m.age_in(year), ledger_retirement_income(m.income), getattr(m, "birth_year", None))
                 for m in self.members
             ),
         )
@@ -463,17 +474,17 @@ class USFilingUnit:
         """
         from .social_security import taxable_social_security
 
-        benefits = sum(m.income.social_security_benefits for m in self.members)
+        benefits = sum(ledger_social_security_benefits(m.income) for m in self.members)
         if benefits <= 0:
             return 0.0
         other_income = additional_income + additional_preferential
         for member in self.members:
             ledger = member.income
             other_income += (
-                ledger.ordinary_taxable
-                - ledger.taxable_social_security
-                + ledger.preferential_income
-                + ledger.tax_exempt_interest
+                ledger_ordinary_taxable(ledger)
+                - ledger_taxable_social_security(ledger)
+                + ledger_preferential_income(ledger)
+                + ledger_tax_exempt_interest(ledger)
             )
         if self.abroad is not None and self.abroad.excluded:
             other_income += self.abroad.excluded
@@ -487,13 +498,13 @@ class USFilingUnit:
         the recorded share always matches the income being taxed; the last computation of
         settlement (no prospective income) leaves the settled value.
         """
-        benefits = {m.unique_id: m.income.social_security_benefits for m in self.members}
+        benefits = {m.unique_id: ledger_social_security_benefits(m.income) for m in self.members}
         total = sum(benefits.values())
         if total <= 0:
             return
         taxable = self.taxable_social_security(additional_income, additional_preferential)
         for member in self.members:
-            member.income.set_taxable_social_security(taxable * benefits[member.unique_id] / total)
+            set_taxable_social_security(member.income, taxable * benefits[member.unique_id] / total)
 
     def get_income_taxes_due(
         self,
@@ -753,7 +764,7 @@ class USFilingUnit:
 
     def _installment(self, member: "Person", policy, index: int) -> float:
         """The estimated tax installment ``index`` (0-2) ``member``'s policy pays now."""
-        from ...tax.payments import payments_of
+        from .tax.payments import payments_of
 
         if policy.quarterly is not None:
             return float(policy.quarterly[index])
@@ -785,7 +796,7 @@ class USFilingUnit:
         if prior is not None:
             return prior.tax_for_estimates, prior.agi
         for m in self.members:
-            policy = getattr(m, "estimated_payments", None)
+            policy = getattr(us_record(m), "estimated_payments", None)
             if policy is not None and policy.prior_year_tax is not None:
                 return policy.prior_year_tax, policy.prior_year_agi
         return None, None
@@ -793,7 +804,7 @@ class USFilingUnit:
     def _withholding_for_estimates(self, year: int) -> float:
         """Withholding that counts as estimated tax so far this year: federal income tax and the Additional
         Medicare Tax withheld (Form 2210 line 6, before any excess Social Security)."""
-        from ...tax.payments import payments_of
+        from .tax.payments import payments_of
 
         return sum(
             payments_of(m, year).federal_withheld + payments_of(m, year).additional_medicare_withheld
@@ -835,7 +846,7 @@ class USFilingUnit:
         """The tax this year's income so far still owes beyond what has been paid toward it: the projected
         year's tax (income tax, payroll and state taxes) times the share of the year elapsed, less the year's
         withholding and estimated payments so far."""
-        from ...tax.payments import payments_of
+        from .tax.payments import payments_of
 
         model = self.members[0].model
         year = model.year
@@ -897,7 +908,7 @@ class USFilingUnit:
         """The return of a unit that withholds or pays estimates: computed the usual way (no waterfall draw:
         nothing is paid now), with the January installment and the Form 2210 penalty figured. The lines are the
         return's liabilities less the withholding and estimated payments already posted."""
-        from ...tax.payments import payments_of
+        from .tax.payments import payments_of
 
         model = self.members[0].model
         year = model.year
@@ -952,7 +963,7 @@ class USFilingUnit:
 
     def _payments_summary(self, taxes: TaxesDue, form2210, estimated_q4: float = 0.0) -> dict:
         """The year's payments toward the return (Form 1040 lines 25-38) for the record."""
-        from ...tax.payments import payments_of
+        from .tax.payments import payments_of
 
         year = self.members[0].model.year
         records = [payments_of(m, year) for m in self.members]
@@ -979,13 +990,13 @@ class USFilingUnit:
         ``taxes``, without recording anything: each living member's January installment (those over half a
         cent), their total, and the Form 2210 figured with them. :meth:`_settle_year_paid_as_you_go` records
         the installments; ``USTaxSystem.compute`` reads the same figures for the year's return."""
-        from ...tax.payments import payments_of, underpayment_penalty
+        from .tax.payments import payments_of, underpayment_penalty
 
         year = self.members[0].model.year
         installments: list[tuple[Person, float]] = []
         estimated_q4 = 0.0
         for member in self.living_members:
-            policy = getattr(member, "estimated_payments", None)
+            policy = getattr(us_record(member), "estimated_payments", None)
             if policy is None:
                 continue
             if policy.quarterly is not None:
@@ -1112,7 +1123,8 @@ class USFilingUnit:
         """Each member's share of the unit's income taxes: their own ordinary plus preferential income
         over the unit's (negative contributions count as 0). Equal shares when nobody has income."""
         weights = {
-            m.unique_id: max(0.0, m.income.ordinary_taxable + m.income.preferential_income) for m in self.members
+            m.unique_id: max(0.0, ledger_ordinary_taxable(m.income) + ledger_preferential_income(m.income))
+            for m in self.members
         }
         total = sum(weights.values())
         if total <= 0:
