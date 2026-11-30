@@ -8,8 +8,8 @@
 The tree is the neutral base (:class:`~life_model.config.models.BaseFinancialConfigModel`) plus the U.S. sections:
 the federal, FICA and state taxes (with :data:`US_STATE_CODES` and the state tax packs), retirement-plan limits,
 Social Security, the HSA and the 529, the U.S. parts of the insurance, debt, housing and healthcare sections (the
-Simplified Method, the student loan, PMI and §121, Medicare), the estate rule, dependents and the ``tax_years`` table
-with its projection rules. Its packaged data is the base's (``config/data/base_defaults.yaml``) merged with the pack's
+Simplified Method, the student loan, PMI and §121, Medicare, Medicaid's long-term-care limits), the estate rule,
+dependents and the ``tax_years`` table with its projection rules. Its packaged data is the base's (``config/data/base_defaults.yaml``) merged with the pack's
 ``data/financial_defaults.yaml``.
 
 The neutral sections and the models every country uses stay in :mod:`life_model.config.models`, which also answers
@@ -73,6 +73,7 @@ __all__ = [
     "Job401kContribLimitConfig",
     "KiddieTaxYear",
     "LTCPremiumLimit",
+    "MedicaidLTCConfig",
     "MedicalCostBandConfig",
     "MedicareConfig",
     "MedicareIRMAATierConfig",
@@ -105,6 +106,7 @@ __all__ = [
     "TaxBracketsConfig",
     "TaxConfig",
     "USConfigModel",
+    "USLongTermCareConfig",
     "UnknownStateError",
     "WithholdingTable",
     "WithholdingYear",
@@ -1358,6 +1360,30 @@ class MedicareConfig(StrictModel):
     )
 
 
+class MedicaidLTCConfig(StrictModel):
+    """Medicaid long-term-care eligibility (the federal spousal-impoverishment standards; states vary)."""
+
+    #: Countable assets an unmarried applicant may keep (the SSI resource limit; not inflation-indexed).
+    # vintage: 2026, source: 20 CFR 416.1205 (SSI resource limit, individual).
+    asset_limit: float = Field(default=2000, ge=0)
+    #: Assets a spouse living at home keeps on top of ``asset_limit`` (start-year dollars, CPI-indexed).
+    # vintage: 2026, source: CMS Informational Bulletin 2025-12-09 (maximum community spouse resource standard).
+    community_spouse_resource_allowance: float = Field(default=162660, ge=0)
+    #: Monthly income a spouse at home may keep, topped up from the patient's income (CPI-indexed).
+    # vintage: 2026, source: CMS Informational Bulletin 2026-04-27 (from 2026-07-01).
+    minimum_monthly_maintenance_needs_allowance: float = Field(default=2705.00, ge=0)
+    #: Monthly income the patient keeps; the rest of their income pays toward care (not indexed).
+    # vintage: 2025, source: Consumer Voice personal needs allowance chart (state median; federal minimum $30).
+    personal_needs_allowance_monthly: float = Field(default=60, ge=0)
+
+
+class USLongTermCareConfig(LongTermCareConfig):
+    """The U.S. long-term-care section (``healthcare.long_term_care``): the cost levels every country publishes plus
+    Medicaid's long-term-care limits (:mod:`life_model.countries.us.medicaid`)."""
+
+    medicaid: MedicaidLTCConfig = Field(default_factory=MedicaidLTCConfig)
+
+
 class HealthcareConfig(BaseHealthcareConfig):
     """Healthcare, Medicare, and long-term-care parameters (the U.S. ``healthcare`` section, with the base's
     medical inflation).
@@ -1377,7 +1403,7 @@ class HealthcareConfig(BaseHealthcareConfig):
         ]
     )
     medicare: MedicareConfig = Field(default_factory=MedicareConfig)
-    long_term_care: LongTermCareConfig = Field(default_factory=LongTermCareConfig)
+    long_term_care: USLongTermCareConfig = Field(default_factory=USLongTermCareConfig)
     # vintage: 2023, source: NFDA median cost of a funeral with viewing and burial ($8,300).
     funeral_cost: float = Field(default=8300, ge=0)
     # Final-year medical cost as a multiple of the person's annual medical cost (the year's total).

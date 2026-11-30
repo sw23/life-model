@@ -11,6 +11,8 @@ figures:
 
 * a ZZ resident charged ZZ's premium pays 1,200 / 12 = 100 ZZD a covered month;
 * a ZY home bought for 200,000 ZYD pays a 4,000 ZYD transfer tax at closing;
+* ZZ's care aid pays a care month of a resident with at most 50,000 ZZD less a 25% co-payment
+  (:class:`TestLongTermCareProgram` has the worksheet);
 * a ZY resident dying with 50,000 ZYD in a bank and a brokerage account of 30,000 ZYD (basis 10,000) leaves a ZY estate
   of 80,000 ZYD and pays a 1,200 ZYD probate fee, after ZY's death rules (on_death, then the step-up of the brokerage
   account to its value) and its (empty) estate tax.
@@ -18,17 +20,27 @@ figures:
 
 import unittest
 import warnings
+from unittest import mock
 
 from ..account.bank import BankAccount
 from ..account.brokerage import BrokerageAccount, Lot
 from ..countries import get_country
+from ..countries.ca.hooks import CA_LONG_TERM_CARE
 from ..countries.us import estate as us_estate
 from ..countries.us import mortality as us_mortality
 from ..countries.us.health import MEDICARE, US_HEALTH_SYSTEM, US_MEDICAID
+from ..countries.us.medicaid import USMedicaid, medicaid_rules
 from ..countries.us.property import US_PROPERTY_RULES, section_121_exclusion
 from ..countries.us.tax_system import US_TAX_SYSTEM
 from ..death import Estate, death_tax_systems
-from ..health_system import HealthSystem, NoHealthSystem, active_health_system, health_system_for, switch_health_system
+from ..health_system import (
+    HealthSystem,
+    MeansTestedCare,
+    NoHealthSystem,
+    active_health_system,
+    health_system_for,
+    switch_health_system,
+)
 from ..healthcare.long_term_care import LongTermCare
 from ..healthcare.medical_costs import MedicalCosts
 from ..healthcare.medicare import Medicare
@@ -43,7 +55,7 @@ from ..property_rules import PropertyRules
 from ..spec.validate import validate_spec
 from .stub_countries import ZYTaxSystem, register_stub_countries, stub_fx_config
 from .stub_countries.zy import ZY_PROBATE_PCT, ZY_TRANSFER_TAX_PCT, ZYPropertyRules
-from .stub_countries.zz import ZZ_HEALTH_PREMIUM, ZZ_HEALTH_SYSTEM, ZZ_MORTALITY_Q, ZZ_MORTALITY_TABLE
+from .stub_countries.zz import ZZ_CARE_AID, ZZ_HEALTH_PREMIUM, ZZ_HEALTH_SYSTEM, ZZ_MORTALITY_Q, ZZ_MORTALITY_TABLE
 
 
 def _model(**kwargs) -> LifeModel:
@@ -213,6 +225,78 @@ class TestHealth(unittest.TestCase):
         switch_health_system(person, "US", "ZZ", (2026, 2))
         switch_health_system(person, "ZZ", "US", (2027, 2))
         self.assertEqual(person._us.health["medicare_enrolled"], (2026, 1))
+
+
+class TestLongTermCareProgram(unittest.TestCase):
+    """The long-term-care agent asks only the residence country's health system for its means-tested program.
+
+    Worksheet (ZZ's care aid: cash and bank balances at most 50,000 ZZD, a 25% co-payment; home care at the stub
+    levels' 80,080 ZZD a year, 6,673.33 a month in the start year):
+
+    * with 40,000 ZZD the resident is eligible every month and pays 12 x 1,668.33 = 20,020; ZZ pays 60,060;
+    * with 60,000 ZZD the resident pays two full months (13,346.67, leaving 46,653.33), then ten co-payments
+      (16,683.33): 30,030 in all; ZZ pays 10 x 5,005 = 50,050.
+    """
+
+    def setUp(self):
+        register_stub_countries(self)
+
+    def _care_year(self, balance: float) -> tuple[Person, LongTermCare, LifeModel]:
+        """A ZZ resident of 75 with ``balance`` ZZD in a bank, in home care all of the start year, with U.S. Medicaid
+        refusing to be asked."""
+        model = _model(end_year=2026)
+        person = _person(model, age=75)
+        BankAccount(person, company="ZZ Bank", balance=balance, interest_pct=0.0, currency="ZZD")
+        care = LongTermCare(person, medicaid=True)
+        care.start_episode("home_care", months=12)
+        with (
+            mock.patch.object(USMedicaid, "eligible", side_effect=AssertionError("asked U.S. Medicaid")),
+            warnings.catch_warnings(),
+        ):
+            warnings.simplefilter("ignore")
+            for _ in range(12):
+                model.step()
+        return person, care, model
+
+    def test_every_program_is_a_means_tested_care(self):
+        for program in (US_MEDICAID, ZZ_CARE_AID, CA_LONG_TERM_CARE):
+            self.assertIsInstance(program, MeansTestedCare)
+        self.assertIs(ZZ_HEALTH_SYSTEM.long_term_care_program(None), ZZ_CARE_AID)
+
+    def test_zz_care_aid_pays_all_but_the_co_payment(self):
+        person, care, model = self._care_year(40_000.0)
+        self.assertIs(care.means_tested_program(), ZZ_CARE_AID)
+        self.assertAlmostEqual(care.stat_medical_costs, 20_020.0, delta=0.01)
+        self.assertAlmostEqual(care.program_paid_this_year, 60_060.0, delta=0.01)
+        self.assertEqual(care.medicaid_paid_this_year, care.program_paid_this_year)
+        self.assertAlmostEqual(person.bank_accounts[0].balance, 19_980.0, delta=0.01)
+        self.assertIn("ZZ care aid began paying Ann's long-term care", [e.message for e in model.event_log.list])
+
+    def test_zz_care_aid_pays_once_the_balances_are_under_its_limit(self):
+        person, care, _ = self._care_year(60_000.0)
+        self.assertAlmostEqual(care.stat_medical_costs, 30_030.0, delta=0.01)
+        self.assertAlmostEqual(care.program_paid_this_year, 50_050.0, delta=0.01)
+        self.assertAlmostEqual(person.bank_accounts[0].balance, 29_970.0, delta=0.01)
+
+    def test_the_legacy_names_ask_the_residence_program(self):
+        model = _model(end_year=2026)
+        rich, poor = _person(model, age=75), _person(model, "Bo", age=75)
+        BankAccount(rich, company="ZZ Bank", balance=80_000.0, interest_pct=0.0, currency="ZZD")
+        BankAccount(poor, company="ZZ Bank", balance=1_000.0, interest_pct=0.0, currency="ZZD")
+        self.assertFalse(LongTermCare(rich, medicaid=True).medicaid_eligible())
+        self.assertTrue(LongTermCare(poor, medicaid=True).medicaid_eligible())
+        self.assertEqual(LongTermCare(poor, medicaid=True).patient_pay(1_000.0), 250.0)
+        # ZY has no program: nobody is eligible and the person pays the whole cost.
+        zy = LongTermCare(_person(model, "Cy", age=75, country="ZY"), medicaid=True)
+        self.assertFalse(zy.medicaid_eligible())
+        self.assertEqual(zy.patient_pay(1_000.0), 1_000.0)
+
+    def test_the_us_program_reads_its_limits_from_the_us_tree(self):
+        model = _model(end_year=2026)
+        care = LongTermCare(_person(model, age=75, country="US"), medicaid=True)
+        self.assertIs(care.means_tested_program(), US_MEDICAID)
+        self.assertIs(medicaid_rules(care), model.config.healthcare.long_term_care.medicaid)
+        self.assertIs(care.config, model.config.healthcare.long_term_care)
 
 
 class TestProperty(unittest.TestCase):

@@ -20,8 +20,9 @@ import unittest
 import warnings
 
 from ..config.financial_config import FinancialConfig
-from ..config.models import ChildCostLevels, CostLevels, MissingCostLevelsError
+from ..config.models import ChildCostLevels, CostLevels, LongTermCareConfig, MissingCostLevelsError
 from ..countries import CountryRuleMissing, register_country, unregister_country
+from ..countries.us.config import MedicaidLTCConfig, USLongTermCareConfig
 from ..dependents.child import Child
 from ..model import LifeModel
 from ..people.family import Family
@@ -61,6 +62,16 @@ class TestUSCostLevels(unittest.TestCase):
 
     def test_the_stub_levels_are_the_us_numbers(self):
         self.assertEqual(STUB_COST_LEVELS.model_dump(), FinancialConfig().model.cost_levels().model_dump())
+
+    def test_medicaid_limits_are_the_us_trees_not_a_cost_level(self):
+        """Every country's long-term-care levels are the neutral model; only the U.S. section adds Medicaid's limits
+        (at the same path as before)."""
+        tree = FinancialConfig().model
+        self.assertNotIn("medicaid", LongTermCareConfig.model_fields)
+        self.assertIsInstance(tree.healthcare.long_term_care, USLongTermCareConfig)
+        self.assertIsInstance(tree.healthcare.long_term_care.medicaid, MedicaidLTCConfig)
+        self.assertNotIn("medicaid", tree.cost_levels().model_dump()["long_term_care"])
+        self.assertNotIn("medicaid", STUB_COST_LEVELS.long_term_care.model_dump())
 
 
 class TestResidenceCountryLevels(unittest.TestCase):

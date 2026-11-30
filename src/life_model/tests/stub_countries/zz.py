@@ -50,10 +50,13 @@ arrival; the engine's lots, and the other systems, keep their basis.
 variant: a waiting period, a totalized pension).
 
 **Health and mortality**: :data:`ZZ_HEALTH_SYSTEM` covers every resident of ZZ, at every age, for a flat
-:data:`ZZ_HEALTH_PREMIUM` (1,200 ZZD) a year, charged under ``zz_health_premium``; it has no out-of-pocket curve and no
-long-term-care program. A private health policy bought in ZZ with a :class:`ZZSubsidy` (``Insurance(marketplace=)``)
-has its stated share of each covered month's premium paid in advance by ZZ. :data:`ZZ_MORTALITY_TABLE` is a stub table: ``q`` is :data:`ZZ_MORTALITY_Q` (1%) for men and
-half that for women below age 80, and 1.0 from 80 (a resident of 80 dies in the first month). ZZ has no property rules.
+:data:`ZZ_HEALTH_PREMIUM` (1,200 ZZD) a year, charged under ``zz_health_premium``; it has no out-of-pocket curve. Its
+long-term-care program, :data:`ZZ_CARE_AID` (a :class:`ZZCareAid`), pays a care month of a resident whose cash and bank
+balances are at most :data:`ZZ_CARE_AID_LIMIT` (50,000 ZZD), less the resident's :data:`ZZ_CARE_AID_COPAY_PCT` (25%)
+co-payment. A private health policy bought in ZZ with a :class:`ZZSubsidy` (``Insurance(marketplace=)``) has its stated
+share of each covered month's premium paid in advance by ZZ. :data:`ZZ_MORTALITY_TABLE` is a stub table: ``q`` is
+:data:`ZZ_MORTALITY_Q` (1%) for men and half that for women below age 80, and 1.0 from 80 (a resident of 80 dies in the
+first month). ZZ has no property rules.
 
 **Cost levels**: :data:`~._common.STUB_COST_LEVELS` in ZZD, through ZZ's config model
 (:class:`~._common.StubConfigModel`, which holds nothing else).
@@ -117,6 +120,9 @@ from .treatments import zz_treatment
 __all__ = [
     "FOREIGN_TAX_CATEGORY",
     "ZZ_CALENDAR",
+    "ZZ_CARE_AID",
+    "ZZ_CARE_AID_COPAY_PCT",
+    "ZZ_CARE_AID_LIMIT",
     "ZZ_CURRENCY",
     "ZZ_HEALTH_PREMIUM",
     "ZZ_HEALTH_SYSTEM",
@@ -129,6 +135,7 @@ __all__ = [
     "ZZ_PENSION_CONTRIBUTION_PCT",
     "ZZ_PENSION_PCT",
     "ZZ_RESIDENT_PCT",
+    "ZZCareAid",
     "ZZCoveragePension",
     "ZZHealthSystem",
     "ZZProfile",
@@ -202,9 +209,38 @@ class ZZSubsidy:
     pct: float
 
 
+#: The cash and bank balances (ZZD) at or below which ZZ's care aid pays, and the resident's co-payment (percent of
+#: a care month's cost).
+ZZ_CARE_AID_LIMIT = 50_000.0
+ZZ_CARE_AID_COPAY_PCT = 25.0
+
+
+class ZZCareAid:
+    """ZZ's means-tested long-term-care program: a care month of a resident whose cash and bank balances are at most
+    :data:`ZZ_CARE_AID_LIMIT` is paid by ZZ, less a :data:`ZZ_CARE_AID_COPAY_PCT` co-payment. It records nothing
+    between months."""
+
+    name = "ZZ care aid"
+
+    def eligible(self, care) -> bool:
+        person = care.person
+        return person.cash + sum(account.balance for account in person.bank_accounts) <= ZZ_CARE_AID_LIMIT
+
+    def patient_pay(self, care, cost, **inputs) -> float:
+        return cost * ZZ_CARE_AID_COPAY_PCT / 100
+
+    def after_month(self, care) -> None:
+        return None
+
+
+#: ZZ's long-term-care program.
+ZZ_CARE_AID = ZZCareAid()
+
+
 class ZZHealthSystem(HealthSystemDefaults):
-    """ZZ's public health system: every resident is covered, for a flat :data:`ZZ_HEALTH_PREMIUM` a year; a private
-    policy with a :class:`ZZSubsidy` has its share of the premium paid in advance."""
+    """ZZ's public health system: every resident is covered, for a flat :data:`ZZ_HEALTH_PREMIUM` a year; its care
+    aid (:data:`ZZ_CARE_AID`) pays long-term care; a private policy with a :class:`ZZSubsidy` has its share of the
+    premium paid in advance."""
 
     country = "ZZ"
     currency = "ZZD"
@@ -214,6 +250,9 @@ class ZZHealthSystem(HealthSystemDefaults):
 
     def annual_premium(self, person, year):
         return ZZ_HEALTH_PREMIUM
+
+    def long_term_care_program(self, person):
+        return ZZ_CARE_AID
 
     def advance_premium_credit(self, policy, premium):
         return premium * policy.marketplace.pct / 100

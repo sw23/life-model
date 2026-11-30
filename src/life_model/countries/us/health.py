@@ -16,8 +16,8 @@
 * **premiums**: Part B and Part D with the IRMAA surcharge from the two-year MAGI lookback
   (:func:`~life_model.healthcare.medicare.medicare_annual_premium`);
 * **out-of-pocket bands**: the configured age-banded cost curve (``healthcare.medical_cost_bands``);
-* **long-term care**: Medicaid (:data:`US_MEDICAID`), the #261 asset test and patient pay of
-  :class:`~life_model.healthcare.long_term_care.LongTermCare`.
+* **long-term care**: Medicaid (:data:`US_MEDICAID`, :mod:`life_model.countries.us.medicaid`): its asset test and
+  patient pay.
 
 The Medicare enrolment month is kept in the U.S. profile (``profile("US").health["medicare_enrolled"]``), so a move
 abroad and back finds it again.
@@ -33,31 +33,12 @@ U.S. residence, so a marketplace policy ends when the person leaves the U.S.
 from typing import Any
 
 from ...health_system import Coverage, HealthSystemDefaults
+from .medicaid import US_MEDICAID, USMedicaid
 
 __all__ = ["MEDICARE", "US_HEALTH_SYSTEM", "US_MEDICAID", "USHealthSystem", "USMedicaid"]
 
 #: Medicare coverage (its premiums are charged under the ``medicare_premium`` spending category).
 MEDICARE = Coverage("US", "medicare", "medicare_premium")
-
-
-class USMedicaid:
-    """Medicaid's long-term care: the asset test (with the community spouse resource allowance) and patient pay (with
-    the personal needs and spouse maintenance allowances), as :class:`~life_model.healthcare.long_term_care.LongTermCare`
-    figures them."""
-
-    name = "Medicaid"
-
-    def eligible(self, care: Any) -> bool:
-        return care.medicaid_eligible()
-
-    def patient_pay(self, care: Any, cost: float) -> float:
-        spouse = care._community_spouse()
-        spouse_income = care._last_spouse_income if spouse is not None else None
-        return care.patient_pay(cost, monthly_income=care._last_month_income, spouse_monthly_income=spouse_income)
-
-
-#: U.S. Medicaid's long-term care.
-US_MEDICAID = USMedicaid()
 
 
 class USHealthSystem(HealthSystemDefaults):

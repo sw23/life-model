@@ -285,7 +285,7 @@ FEATURES: tuple[Feature, ...] = (
         "expense credit's inputs.",
         "Health costs for a Canadian resident (people[].healthcare).",
         ("tax_years.<year>.health",),
-        ("CAHealthSystem",),
+        ("CAHealthSystem", "CALongTermCare.eligible, patient_pay and after_month (Ontario long-term care)"),
     ),
     Feature(
         "cost_levels",

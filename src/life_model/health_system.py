@@ -16,7 +16,8 @@ month (:func:`active_health_system`). It answers:
 * :meth:`~HealthSystem.out_of_pocket_bands`: the age-banded out-of-pocket cost curve
   (:class:`~life_model.healthcare.medical_costs.MedicalCosts`), or None for no curve;
 * :meth:`~HealthSystem.long_term_care_program`: the means-tested program that pays long-term care
-  (:class:`MeansTestedCare`; :class:`~life_model.healthcare.long_term_care.LongTermCare` asks it), or None.
+  (:class:`MeansTestedCare`: its means test, the person's share and what it records each month;
+  :class:`~life_model.healthcare.long_term_care.LongTermCare` asks it), or None;
 * :meth:`~HealthSystem.advance_premium_credit`: the subsidy the system pays in advance toward a month's premium of
   a private health policy bought with its subsidy (``Insurance(marketplace=...)``, bought in the system's country);
   the person pays the rest.
@@ -38,7 +39,7 @@ move; a move can carry a bridge plan instead (``Person.move(bridge_coverage=)``,
 :class:`~life_model.healthcare.public_coverage.BridgeCoverage` charged monthly for its months).
 
 The U.S. system (:mod:`life_model.countries.us.health`) wraps Medicare with IRMAA, the ACA marketplace and Medicaid's
-long-term care.
+long-term care (:mod:`life_model.countries.us.medicaid`).
 """
 
 from collections.abc import Sequence
@@ -74,17 +75,31 @@ class Coverage:
 
 @runtime_checkable
 class MeansTestedCare(Protocol):
-    """A means-tested program that pays long-term care (U.S. Medicaid)."""
+    """A means-tested program that pays long-term care (:meth:`HealthSystem.long_term_care_program`).
 
-    #: The name its payments show (``"Medicaid"``).
+    A :class:`~life_model.healthcare.long_term_care.LongTermCare` agent that opts into the program (``medicaid=True``,
+    the switch's legacy name) asks the program of the person's residence country each care month whether it pays
+    (:meth:`eligible`) and the person's share (:meth:`patient_pay`); the program pays the rest. At each month's end it
+    calls :meth:`after_month`, so the program can record what its next test reads. What a program keeps about an agent
+    lives in ``care.program_state`` under the program's :attr:`name`, not on the program (one program serves every
+    resident).
+    """
+
+    #: The name its payments show in events, and its key in ``care.program_state``.
     name: str
 
     def eligible(self, care: Any) -> bool:
-        """Whether the program pays ``care``'s month (a ``LongTermCare`` agent): the means test."""
+        """Whether the program pays ``care``'s month (a ``LongTermCare`` agent): its means test."""
         ...
 
-    def patient_pay(self, care: Any, cost: float) -> float:
-        """The person's share of ``cost`` (a care month's cost) under the program; the program pays the rest."""
+    def patient_pay(self, care: Any, cost: float, **inputs: Any) -> float:
+        """The person's share of ``cost`` (a care month's cost) under the program; the program pays the rest.
+        ``inputs`` are the program's own inputs given in place of what it recorded (a test's or a what-if's)."""
+        ...
+
+    def after_month(self, care: Any) -> None:
+        """Called at the end of each month, in care or not, for an agent that opts into the program while the person
+        lives in the program's country: record what the next month's test reads."""
         ...
 
 

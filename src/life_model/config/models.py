@@ -55,6 +55,7 @@ _US_MODELS = frozenset(
         "Job401kContribLimitConfig",
         "KiddieTaxYear",
         "LTCPremiumLimit",
+        "MedicaidLTCConfig",
         "MedicalCostBandConfig",
         "MedicareConfig",
         "MedicareIRMAATierConfig",
@@ -87,6 +88,7 @@ _US_MODELS = frozenset(
         "TaxBracketsConfig",
         "TaxConfig",
         "USConfigModel",
+        "USLongTermCareConfig",
         "UnknownStateError",
         "WithholdingTable",
         "WithholdingYear",
@@ -458,26 +460,8 @@ class CareSettingConfig(StrictModel):
     mortality_multiplier: float = Field(default=1.0, ge=0)
     #: Percent of the resident's living spending (the base and essential categorized lines) the setting's fee
     #: replaces, cut for each care month there; 0 (home care) keeps it all. A setting with an offset above 0 is
-    #: a facility: on Medicaid the resident there keeps only the personal needs allowance, so all of their
-    #: living spending is cut.
+    #: a facility: while a means-tested program pays the resident's care there, all of their living spending is cut.
     spending_offset_pct: float = Field(default=0.0, ge=0, le=100)
-
-
-class MedicaidLTCConfig(StrictModel):
-    """Medicaid long-term-care eligibility (the federal spousal-impoverishment standards; states vary)."""
-
-    #: Countable assets an unmarried applicant may keep (the SSI resource limit; not inflation-indexed).
-    # vintage: 2026, source: 20 CFR 416.1205 (SSI resource limit, individual).
-    asset_limit: float = Field(default=2000, ge=0)
-    #: Assets a spouse living at home keeps on top of ``asset_limit`` (start-year dollars, CPI-indexed).
-    # vintage: 2026, source: CMS Informational Bulletin 2025-12-09 (maximum community spouse resource standard).
-    community_spouse_resource_allowance: float = Field(default=162660, ge=0)
-    #: Monthly income a spouse at home may keep, topped up from the patient's income (CPI-indexed).
-    # vintage: 2026, source: CMS Informational Bulletin 2026-04-27 (from 2026-07-01).
-    minimum_monthly_maintenance_needs_allowance: float = Field(default=2705.00, ge=0)
-    #: Monthly income the patient keeps; the rest of their income pays toward care (not indexed).
-    # vintage: 2025, source: Consumer Voice personal needs allowance chart (state median; federal minimum $30).
-    personal_needs_allowance_monthly: float = Field(default=60, ge=0)
 
 
 def _default_care_settings() -> "list[CareSettingConfig]":
@@ -509,7 +493,6 @@ class LongTermCareConfig(StrictModel):
     mean_duration_years: float = Field(default=1.33, gt=0)
     #: Care settings an episode can start in (a setting without a cost costs ``annual_cost``).
     settings: list[CareSettingConfig] = Field(default_factory=_default_care_settings)
-    medicaid: MedicaidLTCConfig = Field(default_factory=MedicaidLTCConfig)
 
     @model_validator(mode="after")
     def _settings_valid(self) -> "LongTermCareConfig":
