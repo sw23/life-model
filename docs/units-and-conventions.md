@@ -83,7 +83,11 @@ Exchange rates are `economy.fx.pairs` (`BASE/QUOTE`: quote units per base unit, 
 inverse is derived), from the config, a scenario or the spec. Each currency's inflation and market returns are the
 top-level `economy` series for the reporting currency and `economy.currencies.<CODE>` for any other. A
 foreign-currency account whose growth follows the economy earns its home market's return, so its currency needs a
-series (the validator's `missing_market_series`). A model with one currency writes exactly what it always did.
+series (the validator's `missing_market_series`). Every currency the household holds or is taxed in (residences,
+moves, citizenships, accounts and other items) needs a pair to the reporting currency itself, since no rate is derived
+through a third currency (`missing_fx_pair`), and a country whose tax table the run projects past its last published
+year needs its currency's series unless that is the reporting currency (`missing_currency_series`; the U.S. table
+counts only when the household involves the U.S.). A model with one currency writes exactly what it always did.
 
 ## Spending is per person and adds up
 

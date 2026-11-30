@@ -500,7 +500,9 @@ the same ledger. (`Person.move` called directly changes the residence when it is
 exchange rate (`missing_fx_pair`), on economy-following spending with no series for the new currency
 (`missing_spending_series`), on `new_spending` for a move within a country, on an unknown `remote_from` code and on a
 move into a country without a pack. Rates and series come from the config or the spec (`economy.fx.pairs`,
-`economy.currencies`).
+`economy.currencies`). Whatever the moves, every currency the household involves needs a direct pair to the reporting
+currency (`missing_fx_pair`: no cross rates are derived), and a country whose table the run projects past its last
+published year needs its currency's series unless that is the reporting currency (`missing_currency_series`).
 
 **Pay across currencies.** A job paid into a bank in another currency (a remote job after a move, or any job whose
 pay currency differs from the payee's bank) books the paycheck in a clearing label, `Payroll:<job id>`, in the job's

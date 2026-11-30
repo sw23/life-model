@@ -377,7 +377,7 @@ people:
         spec = loads(self.SPEC)
         account = spec.people[0].accounts[1]
         self.assertIsInstance(account, schema.RegisteredAccount)
-        self.assertEqual([f.code for f in validate_spec(spec) if f.level == "error"], [])
+        self.assertEqual([f.code for f in validate_spec(spec, config=stub_fx_config()) if f.level == "error"], [])
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             from ..spec.builder import build_model

@@ -261,6 +261,8 @@ class TestReportingCurrency(StubCountryCase):
     def test_default_country_supplies_the_reporting_currency(self):
         data = minimal()
         data["meta"]["default_country"] = "ZZ"
+        # The U.S. household's dollars need a rate to ZZD, and the U.S. table past its last year the USD series.
+        data["economy"] = {"currencies": {"USD": {}}, "fx": {"pairs": {"USD/ZZD": {"rate": 4}}}}
         self.assertEqual(validate_spec(data), [])
         model = build_model(spec_of(data))
         self.assertEqual(model.reporting_currency, "ZZD")
@@ -270,9 +272,11 @@ class TestReportingCurrency(StubCountryCase):
     def test_explicit_reporting_currency(self):
         data = minimal()
         data["meta"]["reporting_currency"] = "CAD"
+        data["economy"] = {"currencies": {"USD": {}}, "fx": {"pairs": {"USD/CAD": {"rate": 1.37}}}}
         model = build_model(spec_of(data))
         self.assertEqual(model.reporting_currency, "CAD")
         self.assertEqual(spec_from_model(model).meta.reporting_currency, "CAD")
+        del data["economy"]
         data["meta"]["reporting_currency"] = "USD"  # explicit, equal to the default: kept
         self.assertEqual(spec_from_model(build_model(spec_of(data))).meta.reporting_currency, "USD")
 

@@ -183,7 +183,8 @@ def build(spec):
 
 
 def errors(spec) -> list[str]:
-    return [f.code for f in validate_spec(spec) if f.level == "error"]
+    """The error codes of ``spec`` validated against the config :func:`build` uses."""
+    return [f.code for f in validate_spec(spec, config=stub_fx_config()) if f.level == "error"]
 
 
 class TestCountryBlocks(unittest.TestCase):

@@ -273,6 +273,8 @@ class _SpecChecker:
         self.end = spec.meta.end_year if spec.meta.end_year is not None else self.start + 50
         self.people = {p.id: p for p in spec.people}
         self.person_index = {p.id: i for i, p in enumerate(spec.people)}
+        #: The currency pairs already reported ``missing_fx_pair`` (each pair once).
+        self.missing_pairs: set[frozenset[str]] = set()
 
     def error(self, path: str, message: str, fix: str | None = None, code: str = "invalid") -> None:
         self.findings.append(Finding(ERROR, path, message, fix, code))
@@ -291,6 +293,7 @@ class _SpecChecker:
         self.check_registered_accounts()
         self.check_economy_blocks()
         self.check_markets()
+        self.check_currency_coverage()
         self.check_births()
         self.check_people()
         self.check_marriages()
@@ -1043,12 +1046,101 @@ class _SpecChecker:
                 except UnknownCountryError:
                     continue  # reported by check_situs
                 if code != held and f"{code}/{held}" not in pairs and f"{held}/{code}" not in pairs:
+                    self.missing_pairs.add(frozenset((code, held)))
                     self.error(
                         key_path,
                         f"{key!r} is in {code}, the account in {held}, and no exchange rate converts the two.",
                         f"add economy.fx.pairs['{held}/{code}'] to the config or scenario.",
                         "missing_fx_pair",
                     )
+
+    def _currencies_in_use(self) -> "tuple[dict[str, str], dict[str, str]]":
+        """``(currency -> first path, country -> first path)`` of what the household involves: each person's
+        residences, move destinations and citizenships, and each situs item's country and currency. Unknown codes are
+        left out (other checks report them)."""
+        currencies: dict[str, str] = {}
+        countries: dict[str, str] = {}
+
+        def add(country: str | None, path: str, currency: str | None = None) -> None:
+            try:
+                code = get_country(country or US).code
+                held = get_currency(currency).code if currency is not None else get_country(code).currency.code
+            except (UnknownCountryError, UnknownCurrencyError):
+                return
+            countries.setdefault(code, path)
+            currencies.setdefault(held, path)
+
+        for i, p in enumerate(self.spec.people):
+            add(p.country, f"people[{i}]")
+            for k, entry in enumerate(p.residency or ()):
+                country = getattr(entry, "country", None) if isinstance(entry, s.ResidenceEntry) else US
+                add(country, f"people[{i}].residency[{k}]")
+            for k, entry in enumerate(p.citizenship or ()):
+                add(entry if isinstance(entry, str) else entry.country, f"people[{i}].citizenship[{k}]")
+        for i, event in enumerate(self.spec.events):
+            if isinstance(event, s.MoveEvent) and (event.country is not None or fragments.region_values(event)):
+                add(event.country, f"events[{i}]")
+        for path, item, owner_country in self._situs_items():
+            add(item.country or owner_country, path, item.currency)
+        return currencies, countries
+
+    def _projected_past(self, country: str) -> int | None:
+        """The last published year of ``country``'s tax table when the run goes past it and the table is then
+        projected by inflation (None when it is not, or the country has no config)."""
+        from ..config.config_set import ConfigSet, MissingCountryConfigError
+
+        try:
+            config = ConfigSet(self.config).country(country)
+        except MissingCountryConfigError:
+            return None
+        if isinstance(config, FinancialConfig):
+            published = tuple(sorted(config.model.tax_years))
+            indexes = config.model.tax_years_projection != "frozen"
+        else:
+            published, indexes = config.published_years(), config.indexes_unpublished_years()
+        if not indexes or not published or self.end <= published[-1]:
+            return None
+        return published[-1]
+
+    def check_currency_coverage(self) -> None:
+        """Every currency the household involves (:meth:`_currencies_in_use`) needs a direct exchange rate to the
+        reporting currency (``missing_fx_pair``): the model converts every balance, flow and tax into it and derives no
+        rate through a third currency. A country whose tax table the run projects past its last published year needs
+        its currency's economy series unless that is the reporting currency (``missing_currency_series``)."""
+        reporting, series, pairs = self._economy_coverage()
+        if reporting is None:
+            return
+        currencies, countries = self._currencies_in_use()
+        for code, path in currencies.items():
+            if code == reporting or frozenset((code, reporting)) in self.missing_pairs:
+                continue
+            if f"{code}/{reporting}" not in pairs and f"{reporting}/{code}" not in pairs:
+                self.missing_pairs.add(frozenset((code, reporting)))
+                self.error(
+                    path,
+                    f"the household involves {code} (first here), but no exchange rate converts {code} to the "
+                    f"reporting currency, {reporting}: the model converts every balance, flow and tax into "
+                    f"{reporting}, and derives no rate through a third currency.",
+                    f"add economy.fx.pairs['{code}/{reporting}'] to the spec, config or scenario, or set "
+                    "meta.reporting_currency.",
+                    "missing_fx_pair",
+                )
+        for country, path in countries.items():
+            pack = get_country(country)
+            code = pack.currency.code
+            if code == reporting or code in series:
+                continue
+            last = self._projected_past(country)
+            if last is None:
+                continue
+            self.error(
+                path,
+                f"the {pack.name} ({country}) tax table ends in {last}; the run projects it to {self.end} with {code} "
+                f"inflation, but the economy has no series for {code}.",
+                f"add economy.currencies.{code} to the spec, config or scenario (the top-level series are "
+                f"{reporting}'s), or end the run in {last}.",
+                "missing_currency_series",
+            )
 
     def check_residence(self) -> None:
         countries: set[str] = set()
@@ -1194,6 +1286,7 @@ class _SpecChecker:
                         "spending_converted_on_move",
                     )
                     if f"{old_code}/{new_code}" not in pairs and f"{new_code}/{old_code}" not in pairs:
+                        self.missing_pairs.add(frozenset((old_code, new_code)))
                         self.error(
                             path,
                             f"the {how} to {destination} converts {people[pid].name}'s spending from {old_code} to "
