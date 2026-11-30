@@ -291,6 +291,10 @@ notes go in the git-ignored `CLAUDE.local.md`.
   byte-identical (`plans/_baseline/COMPARE.md` locally). Test a pack with the stub countries ZZ and ZY and a
   hand-worked worksheet; API and CLI names are currency-neutral (`real_terms`, `--real-terms`; the `dollars` names
   stay as aliases).
+- **The Canadian pack** (`countries/ca/`) is a scaffold filled in feature by feature (`countries/ca/features.py`):
+  a rule that needs Canadian law raises `CountryFeatureMissing` and the validator refuses a household needing an
+  unfilled feature (`country_data_incomplete`). Never put a placeholder number in it; see "Filling in a country
+  pack" in `CONTRIBUTING.md`.
 
 ## Known landmines
 

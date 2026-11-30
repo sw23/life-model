@@ -47,7 +47,7 @@ CI also builds the wheel, installs it into a clean virtual environment and runs
 the `life-model` console script end to end (`build-and-smoke`).
 
 Some docs are generated from the code; regenerate them after changing their
-sources (`make -C docs generated`, or the three `scripts/generate_*.py`
+sources (`make -C docs generated`, or the `scripts/generate_*.py`
 scripts); tests fail while they are stale.
 
 To run the fast unit suite directly:
@@ -55,6 +55,74 @@ To run the fast unit suite directly:
 ```bash
 pytest src/life_model/tests/ -m "not notebooks" --cov
 ```
+
+## Filling in a country pack
+
+A country pack lives in `src/life_model/countries/<cc>/` and plugs into the engine through the protocols in
+[docs/countries.md](docs/countries.md). The Canadian pack (`countries/ca/`) has its structure in place (registered,
+typed, wired into the spec, the validator, the docs and the golden runner) and its Canadian law is filled in one
+*feature* at a time. This section is for whoever fills one in.
+
+### What a feature is
+
+`countries/ca/features.py` lists the features (`federal_tax`, `ontario_tax`, `payroll`, `rrsp`, `tfsa`, `cpp`, ...).
+Each one says:
+
+- **what it covers** (`covers`) and **what in a household needs it** (`needed_by`);
+- **what it implements** (`methods`): the protocol methods and parts that raise `CountryFeatureMissing` until it is
+  filled in. Each of those methods says so in its docstring, so `grep -n 'missing("tfsa")' -r src/life_model/countries/ca`
+  finds every place a feature plugs in;
+- **what data it adds** (`config_keys`): the sections of `CAConfigModel` (`countries/ca/config.py`) it fills, in
+  `countries/ca/data/financial_defaults.yaml`;
+- **its status**: `missing`, `partial` (with a `note` saying what is left) or `done`.
+
+The validator works out which features a spec uses (`countries/ca/validate.py`) and refuses a household that needs a
+`missing` one with `country_data_incomplete`, naming the feature; a `partial` one warns `country_data_partial`. The
+status table in `docs/countries.md` is generated from the same list.
+
+### Filling one in
+
+1. Read the feature's `methods` and the docstrings of the code they name. Replace each `raise missing("<feature>")`
+   with the rule. Read the year's values from `member.model.year_config_for("CA", year).this_year`.
+2. Add the values to the YAML from **primary sources only**: the CRA (the T1 and provincial forms, T4127, the limits
+   pages), Finance Canada, ESDC / Service Canada (CPP and OAS), the Ontario Ministry of Finance, Statistics Canada,
+   the Bank of Canada and CMHC. Never a value from memory or a secondary site, and never a placeholder: leave a value
+   out (and the feature `partial`) until it is published.
+3. Stamp every section you touch with `# vintage: <year>, source: <document>`. `tax_years` is appended to, never
+   overwritten: a new tax year is a new key.
+4. Write the feature's tests next to the pack's (`src/life_model/tests/test_ca_pack.py` shows the style; dollar
+   amounts in tests come from the data you added or from a worksheet, never from the engine's own output).
+5. Add the goldens the feature unlocks (below).
+6. Set the feature's `status` to `done` (or `partial` with a `note`), then regenerate the docs:
+   `make -C docs generated` (or `python scripts/generate_country_status.py` and
+   `python scripts/generate_household_spec_docs.py`).
+
+A feature may rename or add spec fields and config fields within its own part; keep their descriptions current.
+The yearly refresh of the Canadian data is in the `refresh-financial-data` skill (`.claude/skills/`), section
+"Canada".
+
+### Running only the Canadian tests
+
+```bash
+pytest src/life_model/tests/test_ca_pack.py
+pytest src/life_model/tests/test_household_goldens.py -k Canadian
+```
+
+Run the whole suite before you open a pull request: the U.S. results must not move.
+
+### Adding a golden
+
+A Canadian golden is a directory `src/life_model/tests/goldens/households/ca_<case>_<year>/` with `spec.yaml`,
+`expected.json` and `worksheet.md`, worked by hand from the forms on the CAD worksheet template
+(`goldens/households/ca_worksheet_template.md`). The golden runner finds every `ca_*` directory and compares each
+line of `expected.json` with the person's Canadian return. The goldens `README.md` in that directory has the format.
+
+### Engine gaps
+
+If filling in a feature seems to need a change outside `countries/ca/` (the engine, the spec schema, the builder,
+another country's pack), that is an engine gap, not part of the feature: don't change the neutral code; open an
+issue describing what the feature needs, and we fix the engine separately, keeping the U.S. results identical. The
+known gaps are the expected failures in `TestEngineGaps` (`test_ca_pack.py`).
 
 ## Code style
 
