@@ -1267,5 +1267,28 @@ class TestTheEstateOfAUSPersonAbroad(unittest.TestCase):
         self.assertAlmostEqual(self._estate_tax(model.ledger.to_frame()), 3_132_800.0, places=4)
 
 
+class TestAForeignFundsDollarBasis(unittest.TestCase):
+    """A foreign fund's mark-to-market is measured in dollars against a dollar basis at the purchase month's rate.
+
+    Sam, a U.S. citizen in ZY, buys a ZY fund for 80,000 ZYD in January 2025, when the dollar buys 8 ZYD: a basis of
+    **$10,000**. The fund does not move in ZYD; in 2026 the dollar buys 4. 2025's inclusion is 0 (80,000 / 8 - 10,000);
+    2026's is 80,000 / 4 - 10,000 = **$10,000**, ordinary income (converting the ZYD basis at 2026's rate would give 0).
+    """
+
+    def test_the_inclusion_follows_the_exchange_rate(self):
+        register_stub_countries(self)
+        fx = {"USD/ZZD": (4.0, {}), "USD/ZYD": (8.0, {2026: 4.0}), "ZZD/ZYD": (2.0, {})}
+        model = LifeModel(start_year=2025, end_year=2026, seed=1, checks="strict", config=stub_fx_config(fx))
+        sam = _person(model, "Sam", 50, country="ZY", citizenships=["US"])
+        BankAccount(sam, company="ZY Bank", balance=10_000, interest_pct=0.0)
+        BrokerageAccount(
+            sam, company="ZY Fund", lots=[Lot(80_000, 80_000, "2025-01")], growth_pct=0.0, dividend_yield_pct=0.0
+        )
+        _run(self, model)
+        first, second = (model.tax_returns[(year, sam.unique_id)] for year in (2025, 2026))
+        self.assertAlmostEqual(first.total_income, 0.0, places=6)
+        self.assertAlmostEqual(second.total_income, 10_000.0, places=6)
+
+
 if __name__ == "__main__":
     unittest.main()

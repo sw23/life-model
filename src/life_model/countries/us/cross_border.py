@@ -459,14 +459,18 @@ class USIncomeView:
 
     def pfic_inclusion(self, account: Any) -> float:
         """The year's mark-to-market inclusion of a foreign fund account (IRC §1296), in dollars: the change in its
-        unrealized gain since the last year's end (its value less its basis, at this month's rate), a loss only up
-        to the earlier inclusions not yet reversed. Its dividends and realized gains are ordinary income too, so the
-        year's total is the fund's return."""
+        unrealized gain since the last year's end (its value at this month's rate less its dollar basis: each lot's
+        cost at the rate of the month it was bought, the run's first month for a lot bought before the run), a loss
+        only up to the earlier inclusions not yet reversed. Its dividends and realized gains are ordinary income too,
+        so the year's total is the fund's return."""
+        from ...cross_border import LotBasis
+
         profile = us_profile(self.person)
         model = self.person.model
         unrealized = account.balance - account.cost_basis
         if account.currency != US_TAX_CURRENCY:
-            unrealized = model.fx.convert(unrealized, account.currency, US_TAX_CURRENCY)
+            value = model.fx.convert(account.balance, account.currency, US_TAX_CURRENCY)
+            unrealized = value - LotBasis(US_TAX_CURRENCY).cost(account)
         change = unrealized - profile.pfic_unrealized.get(id(account), 0.0)
         if change < 0:
             change = max(change, -profile.pfic_inclusions.get(id(account), 0.0))
