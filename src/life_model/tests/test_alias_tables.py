@@ -64,7 +64,7 @@ class TestTheUSTable(unittest.TestCase):
                     self.assertIsNotNone(owner)
                     self.assertEqual(owner[0], "US")
         functions = {function.__name__ for function in (*PERSON_PROPERTIES, *PERSON_METHODS)}
-        services = {"tax_service", "payment_service"}
+        services = {"tax_service", "payment_service", "pay_bills"}
         self.assertEqual(set(US_ALIASES.for_class("Person")), set(PROFILE_NAMES) | functions | services)
         self.assertEqual(
             set(US_ALIASES.for_class("PaymentUnit")),
@@ -78,7 +78,13 @@ class TestTheUSTable(unittest.TestCase):
         )
         self.assertEqual(
             set(US_ALIASES.for_class("Family")),
-            {"filing_status", "federal_deductions", "total_itemized_deductions", "withdraw_from_pretax_401ks"},
+            {
+                "filing_status",
+                "combined_taxable_income",
+                "federal_deductions",
+                "total_itemized_deductions",
+                "withdraw_from_pretax_401ks",
+            },
         )
 
     def test_a_function_alias_is_the_function_itself(self):

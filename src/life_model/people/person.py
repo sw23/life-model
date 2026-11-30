@@ -15,7 +15,6 @@ from ..mortality_table import monthly_hazard
 from ..services.debt_service import DebtService
 from ..situs import assign_situs
 from ..tax.income import IncomeLedger
-from ..tax.tax import TaxesDue
 from .country_profile import CountryProfile, accepts_aliases
 from .family import Family
 from .types import GenderAtBirth, MortalityMode
@@ -24,8 +23,6 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from ..dependents.child import Child
-    from ..insurance.social_security import SocialSecurity
-    from ..tax.payments import EstimatedPayments
 
 
 #: The region field of ``Person(state=)``, the bare residency entries and the ``state_at`` / ``states_in_year``
@@ -154,7 +151,7 @@ class Person(LifeModelAgent):
         residency: "Sequence[tuple[str, str | Jurisdiction | None]] | None" = None,
         citizenships: "Sequence[Citizenship | str] | None" = None,
         widowed_year: int | None = None,
-        estimated_payments: "EstimatedPayments | None" = None,
+        estimated_payments: Any = None,
         unpaid_bills_debt: float = 0.0,
     ):
         """Person
@@ -207,7 +204,7 @@ class Person(LifeModelAgent):
                 files as a qualifying surviving spouse for the two following years while a dependent child
                 lives with them (IRC §2(a)).
             estimated_payments (optional): Quarterly federal estimated tax payments
-                (:class:`~life_model.tax.payments.EstimatedPayments`; keyword-only).
+                (:class:`~life_model.countries.us.tax.payments.EstimatedPayments`; keyword-only).
             unpaid_bills_debt (float, optional): Opening balance of unpaid bills due in the first month.
         """
         if not math.isfinite(unpaid_bills_debt) or unpaid_bills_debt < 0:
@@ -314,7 +311,7 @@ class Person(LifeModelAgent):
         self.spouse = None
         # Medical costs reimbursed tax-free from HSAs this year (reset at year end).
         self.hsa_medical_reimbursed = 0.0
-        self.social_security: SocialSecurity | None = None
+        self.social_security: Any = None
         #: The person's claims on public pension programs, by program: ``SocialSecurity`` under
         #: ``"social_security"``, a ``PublicPensionClaim`` for any other program.
         self.public_pension_claims: dict[str, Any] = {}
@@ -481,11 +478,6 @@ class Person(LifeModelAgent):
         for index, place in entries:
             merged[index] = place
         self._residency = sorted(merged.items())
-
-    def _check_state(self, code: str | None) -> None:
-        """Raise :class:`~life_model.countries.us.config.UnknownStateError` for a state with no tax pack."""
-        if code is not None:
-            self.model.config.tax.state.resolve_state_code(code)
 
     def move_to(self, place: "Jurisdiction") -> None:
         """Live in ``place`` from the current month on (later entries of the timeline are kept).
@@ -1278,11 +1270,12 @@ class Person(LifeModelAgent):
 
     @property
     def spendable_resources(self) -> float:
-        """Everything the payment waterfall can draw to pay this person's bills: bank, brokerage,
-        pre-tax 401k/IRA/HSA, Roth 401k and Roth IRA balances."""
-        roth_401k = sum(a.roth_balance for a in self.all_retirement_accounts)
-        roth_ira = sum(a.balance for a in self.roth_iras)
-        return self.bank_account_balance + self.brokerage_balance + self.pretax_account_balance + roth_401k + roth_ira
+        """Everything the payment waterfall can draw to pay this person's bills: bank and brokerage balances and the
+        accounts in the tax-deferred and tax-free classes."""
+        from ..account.classes import class_balance
+
+        deferred = class_balance(self, "tax_deferred")
+        return self.bank_account_balance + self.brokerage_balance + deferred + class_balance(self, "tax_free")
 
     def _kind_treatment(self, kind):
         """How ``kind``'s own country taxes this person's money in it this year (an ``AccountTreatment`` or None)."""
@@ -1505,41 +1498,6 @@ class Person(LifeModelAgent):
             amount (float): Amount to deposit.
         """
         self.receive_cash(amount, source, **kwargs)
-
-    def pay_bills(self, spending_balance: float) -> float:
-        """Pays bills from this person's own accounts using the payment service.
-
-        Person-level only (bank, brokerage, Roth 401k, tax-free Roth IRA). The engine pays through
-        the household waterfall instead (:meth:`PaymentUnit.pay_bills`, via ``PaymentUnit.for_member``),
-        which uses a spouse's bank before anyone's brokerage and can draw pre-tax money.
-
-        Args:
-            spending_balance (float): Amount of money spent.
-
-        Returns:
-            float: Amount that could not be paid.
-        """
-        return self.payment_service.pay_bills_with_prioritization(spending_balance)
-
-    def get_income_taxes_due(self, additional_income: float = 0) -> TaxesDue:
-        """Income taxes due this year on this person's own return, at their filing status.
-
-        A thin view over the one tax path: it is ``PaymentUnit([self]).get_income_taxes_due`` (state
-        pack, SALT, Child Tax Credit, Social Security provisional income, early-withdrawal
-        penalties), so it can never disagree with settlement for a one-person unit. FICA is on the
-        person's own wages; ``additional_income`` (e.g. a prospective pre-tax 401k withdrawal) is
-        ordinary income but not FICA wages. A married person's joint liability comes from their
-        actual unit, ``PaymentUnit.for_member(person)``.
-
-        Args:
-            additional_income (float, optional): Additional ordinary income not present in the ledger.
-
-        Returns:
-            TaxesDue: Taxes due, split by type.
-        """
-        from .payment_unit import PaymentUnit
-
-        return PaymentUnit([self]).get_income_taxes_due(additional_income)
 
     def get_married(self, spouse: "Person", link_spouse: bool = True, *, log_event: bool = True):
         """Get married.
@@ -2178,13 +2136,16 @@ class Person(LifeModelAgent):
             inheritor.receive_cash(self.cash, kind=FlowKind.INHERITANCE, from_account=cash_label(self), cause=cause)
             self.cash = 0.0
         # A return's balance due or refund passes with the estate, in the currency its label is in.
+        from .payment_unit import set_tax_balance, tax_balance
+
         ledger = self.model.ledger
-        for attribute, prefix in (("taxes_owed", "TaxDue"), ("tax_refund_due", "TaxRefund")):
-            amount = getattr(self, attribute)
+        for prefix in ("TaxDue", "TaxRefund"):
+            own, heir = f"{prefix}:{self.unique_id}", f"{prefix}:{inheritor.unique_id}"
+            amount = tax_balance(self, own)
             if amount:
-                setattr(self, attribute, 0.0)
-                setattr(inheritor, attribute, getattr(inheritor, attribute) + amount)
-                ends = (f"{prefix}:{inheritor.unique_id}", f"{prefix}:{self.unique_id}")
+                set_tax_balance(self, own, 0.0)
+                set_tax_balance(inheritor, heir, tax_balance(inheritor, heir) + amount)
+                ends = (heir, own)
                 currency = ledger.label_currency(ends[1])
                 if currency is not None:
                     what = "taxes owed" if prefix == "TaxDue" else "tax refund due"

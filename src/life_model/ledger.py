@@ -777,15 +777,19 @@ def balance_sheet_lines(agent: Any) -> list[tuple[str, float, Any]]:
     Person, FinancialAccount, Loan, RevolvingDebt, Home, Annuity, Trust, TrustType, LifeInsurance = _sheet_types()
 
     if isinstance(agent, Person):
+        from .people.payment_unit import tax_balance
+
         lines = [
             (cash_label(agent), agent.cash, agent),
             (debt_label(agent), -agent.debt, agent),
         ]
         # A filed return's balance due (a liability) or refund (an asset) until April.
-        if getattr(agent, "taxes_owed", 0.0):
-            lines.append((f"TaxDue:{agent.unique_id}", -agent.taxes_owed, agent))
-        if getattr(agent, "tax_refund_due", 0.0):
-            lines.append((f"TaxRefund:{agent.unique_id}", agent.tax_refund_due, agent))
+        owed = tax_balance(agent, f"TaxDue:{agent.unique_id}")
+        if owed:
+            lines.append((f"TaxDue:{agent.unique_id}", -owed, agent))
+        refund = tax_balance(agent, f"TaxRefund:{agent.unique_id}")
+        if refund:
+            lines.append((f"TaxRefund:{agent.unique_id}", refund, agent))
         # Other tax systems' balances (``TaxDue:<id>:<cc>`` liabilities, ``TaxRefund:<id>:<cc>`` assets).
         for label, amount in getattr(agent, "tax_balances", {}).items():
             if amount:

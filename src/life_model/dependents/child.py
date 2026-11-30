@@ -210,10 +210,9 @@ class Child(LifeModelAgent):
             # actually reduces other assets. This keeps bank+529 money conserved while paying
             # college from the 529 first.
             #
-            # Expenses paid with tax-free 529 money cannot also earn the American opportunity credit
-            # (Pub. 970 ch. 7), so while AOTC years remain and the parents' last AGI was not past the
-            # phase-out, the first $4,000 of the year's expenses is left for other money.
-            reserve = self._aotc_reserve(cost)
+            # Expenses paid with tax-free 529 money cannot also earn an education credit, so the plan
+            # says how much of them to leave for other money (``Plan529.education_credit_reserve``).
+            reserve = self._education_credit_reserve(cost)
             shortfall = self._draw_college_from_529s(cost - reserve)
             self.education_expenses_this_year += cost
             self.education_paid_by_529 += cost - reserve - shortfall
@@ -224,25 +223,13 @@ class Child(LifeModelAgent):
     #: from the 13th birthday on does not count, Form 2441), so ``care_expenses_annual`` stops then.
     CARE_CREDIT_AGE = 13
 
-    def _aotc_reserve(self, cost: float) -> float:
-        """This month's expenses kept out of the 529 draw so they can earn the AOTC: the year's first
-        $4,000 (0 once its years are used, when the parents' prior-year AGI was past the phase-out, or
-        without a 529 to draw)."""
-        if not any(plan.beneficiary is self for plan in self.person.plan_529s):
-            return 0.0
-        federal = self.model.year_config.tax.federal
-        edu = federal.credits.education
-        if edu is None or self.aotc_years_claimed >= edu.aotc_max_years:
-            return 0.0
-        last_agi = self.person.agi_history.get(self.model.year - 1)
-        joint = getattr(self.person.filing_status, "name", "") == "MARRIED_FILING_JOINTLY"
-        phaseout = edu.phaseout_joint if joint else edu.phaseout_single
-        if last_agi is not None and last_agi >= phaseout.end:
-            return 0.0
-        room = edu.aotc_full_expenses + edu.aotc_partial_expenses - self._aotc_reserved_this_year
-        reserve = max(0.0, min(cost, room))
-        self._aotc_reserved_this_year += reserve
-        return reserve
+    def _education_credit_reserve(self, cost: float) -> float:
+        """This month's expenses kept out of the 529 draw so they can earn an education credit: the first plan's
+        answer whose beneficiary is this child (``Plan529.education_credit_reserve``), 0 without one."""
+        for plan in self.person.plan_529s:
+            if plan.beneficiary is self:
+                return plan.education_credit_reserve(self, cost)
+        return 0.0
 
     def _draw_college_from_529s(self, amount: float) -> float:
         """Draw ``amount`` of qualified education expenses from the owner's 529 plans whose

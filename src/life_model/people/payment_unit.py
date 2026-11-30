@@ -43,6 +43,7 @@ from ..ledger import FlowKind, debt_label
 from ..model import Event, EventKind, round_money, snap_money
 from ..tax.income import IncomeEntry, IncomeType
 from ..tax_coordinator import TaxCoordinator, registered_tax_systems
+from ..tax_returns import legacy_return_system
 from ..tax_system import TREATMENT_CLASSES
 from .country_profile import accepts_aliases
 
@@ -1696,8 +1697,9 @@ def _received_for(model, account, amount: float, currency: str) -> float:
 
 
 def tax_due_label(person) -> str:
-    """Label of a person's own balance due on a filed return (a liability): the U.S. return's
-    (``USTaxSystem.balance_labels``); other systems' carry their country code (``TaxDue:<id>:<cc>``)."""
+    """Label of a person's own balance due on a filed return (a liability): the return of the system whose returns
+    answer to the two-part keys (``USTaxSystem.balance_labels``); other systems' carry their country code
+    (``TaxDue:<id>:<cc>``)."""
     return f"TaxDue:{person.unique_id}"
 
 
@@ -1707,20 +1709,30 @@ def tax_refund_label(person) -> str:
 
 
 def _balance_attribute(person, label: str) -> str | None:
-    """The person attribute holding ``label``'s balance: ``taxes_owed`` / ``tax_refund_due`` for the person's own
-    labels (:func:`tax_due_label`, :func:`tax_refund_label`), None for another system's (``tax_balances``)."""
+    """The record attribute holding ``label``'s balance: ``taxes_owed`` / ``tax_refund_due`` for the person's own
+    labels (:func:`tax_due_label`, :func:`tax_refund_label`) while a system answers to the two-part keys, None for
+    another system's (``tax_balances``)."""
     if label == f"TaxDue:{person.unique_id}":
-        return "taxes_owed"
-    if label == f"TaxRefund:{person.unique_id}":
-        return "tax_refund_due"
-    return None
+        attribute = "taxes_owed"
+    elif label == f"TaxRefund:{person.unique_id}":
+        attribute = "tax_refund_due"
+    else:
+        return None
+    return attribute if legacy_return_system() is not None else None
+
+
+def _two_part_record(person, *, make: bool):
+    """The person's record for the system whose returns answer to the two-part keys, which holds the balances on
+    their own labels (:attr:`CountryProfile.taxes_owed`); None without one when ``make`` is False."""
+    return person.country_record(legacy_return_system(), make=make)
 
 
 def tax_balance(person, label: str) -> float:
     """``person``'s balance (positive) on tax balance label ``label``: a balance due or a refund receivable."""
     attribute = _balance_attribute(person, label)
     if attribute is not None:
-        return getattr(person, attribute)
+        record = _two_part_record(person, make=False)
+        return 0.0 if record is None else getattr(record, attribute)
     return person.tax_balances.get(label, 0.0)
 
 
@@ -1728,7 +1740,7 @@ def set_tax_balance(person, label: str, amount: float) -> None:
     """Set ``person``'s balance on tax balance label ``label`` (a zero balance on another system's label is dropped)."""
     attribute = _balance_attribute(person, label)
     if attribute is not None:
-        setattr(person, attribute, amount)
+        setattr(_two_part_record(person, make=True), attribute, amount)
     elif amount:
         person.tax_balances[label] = amount
     else:

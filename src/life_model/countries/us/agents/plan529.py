@@ -168,6 +168,27 @@ class Plan529(KindedAccount, Investment):
         self.total_earnings -= earnings_withdrawn
         return earnings_withdrawn
 
+    def education_credit_reserve(self, child, cost: float) -> float:
+        """The part of ``child``'s education ``cost`` this month to keep out of the plan's draw so it can earn the
+        American opportunity credit (expenses paid with tax-free 529 money cannot also earn it, Pub. 970 ch. 7): the
+        year's first $4,000 while AOTC years remain and the owner's prior-year AGI was not past the phase-out (0
+        otherwise). Adds the amount kept to ``child``'s reserve for the year."""
+        from ..profile import us_profile
+
+        edu = self.model.year_config.tax.federal.credits.education
+        if edu is None or child.aotc_years_claimed >= edu.aotc_max_years:
+            return 0.0
+        record = us_profile(child.person)
+        last_agi = record.agi_history.get(self.model.year - 1)
+        joint = getattr(record.filing_status, "name", "") == "MARRIED_FILING_JOINTLY"
+        phaseout = edu.phaseout_joint if joint else edu.phaseout_single
+        if last_agi is not None and last_agi >= phaseout.end:
+            return 0.0
+        room = edu.aotc_full_expenses + edu.aotc_partial_expenses - child._aotc_reserved_this_year
+        reserve = max(0.0, min(cost, room))
+        child._aotc_reserved_this_year += reserve
+        return reserve
+
     def withdraw_qualified(self, amount: float) -> float:
         """Withdraw funds for qualified education expenses (tax-free)
 

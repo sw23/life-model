@@ -52,6 +52,7 @@ from .person_rules import (
     deduct_from_roth_iras,
     early_withdrawal_penalty,
     elective_deferrals_ytd,
+    family_combined_taxable_income,
     family_federal_deductions,
     family_filing_status,
     family_total_itemized_deductions,
@@ -59,6 +60,7 @@ from .person_rules import (
     federal_deductions,
     federal_deductions_with_state_tax,
     fica_wages,
+    get_income_taxes_due,
     ira_contributions_ytd,
     itemized_deduction_components,
     itemized_deductions,
@@ -89,7 +91,7 @@ from .person_rules import (
     withdraw_from_traditional_iras,
     withdraw_tax_free_from_roth_iras,
 )
-from .services import person_payment_service, person_tax_service, set_payment_service, set_tax_service
+from .services import pay_bills, person_payment_service, person_tax_service, set_payment_service, set_tax_service
 
 if TYPE_CHECKING:
     from ...people.payment_unit import PaymentUnit
@@ -188,6 +190,7 @@ PERSON_METHODS = (
     total_itemized_deductions_with,
     federal_deductions_with_state_tax,
     agi,
+    get_income_taxes_due,
     _spouse_itemizes_separately,
     remaining_401k_elective_room,
     record_401k_elective_deferral,
@@ -217,12 +220,14 @@ def _person() -> dict[str, Alias]:
     aliases.update({function.__name__: Alias.function(function, method=True) for function in PERSON_METHODS})
     aliases["tax_service"] = Alias.function(person_tax_service, setter=set_tax_service)
     aliases["payment_service"] = Alias.function(person_payment_service, setter=set_payment_service)
+    aliases["pay_bills"] = Alias.function(pay_bills, method=True)
     return aliases
 
 
 def _family() -> dict[str, Alias]:
     return {
         "filing_status": Alias.function(family_filing_status),
+        "combined_taxable_income": Alias.function(family_combined_taxable_income),
         "federal_deductions": Alias.function(family_federal_deductions),
         "total_itemized_deductions": Alias.function(family_total_itemized_deductions),
         "withdraw_from_pretax_401ks": Alias.function(family_withdraw_from_pretax_401ks, method=True),

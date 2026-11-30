@@ -8,12 +8,13 @@ money in turn (:mod:`.payment_service`), and sizing a pre-tax 401(k) withdrawal 
 (:mod:`.tax_calculation_service`).
 
 ``person.tax_service`` and ``person.payment_service`` (U.S. aliases on ``Person``) are each person's services, made
-when first read (:func:`person_tax_service`, :func:`person_payment_service`).
+when first read (:func:`person_tax_service`, :func:`person_payment_service`); ``person.pay_bills`` pays through the
+payment service (:func:`pay_bills`).
 """
 
 from typing import Any
 
-__all__ = ["person_payment_service", "person_tax_service", "set_payment_service", "set_tax_service"]
+__all__ = ["pay_bills", "person_payment_service", "person_tax_service", "set_payment_service", "set_tax_service"]
 
 
 def person_tax_service(person: Any) -> Any:
@@ -44,3 +45,14 @@ def person_payment_service(person: Any) -> Any:
 def set_payment_service(person: Any, service: Any) -> None:
     """Give ``person`` another payment service (another draw order)."""
     person.__dict__["_us_payment_service"] = service
+
+
+def pay_bills(person: Any, spending_balance: float) -> float:
+    """Pay ``spending_balance`` of bills from ``person``'s own accounts with their payment service, returning what
+    could not be paid.
+
+    Person-level only (bank, brokerage, Roth 401k, tax-free Roth IRA). The engine pays through the household
+    waterfall instead (``PaymentUnit.pay_bills``, via ``PaymentUnit.for_member``), which uses a spouse's bank before
+    anyone's brokerage and can draw pre-tax money.
+    """
+    return person_payment_service(person).pay_bills_with_prioritization(spending_balance)

@@ -92,10 +92,6 @@ class Family(LifeModelAgent):
         """This year's spending across members: base spending plus the year's one-time expenses."""
         return sum(x.spending.get_yearly_spending() for x in self.members)
 
-    @property
-    def combined_taxable_income(self) -> float:
-        return sum(x.taxable_income for x in self.members)
-
     def __getitem__(self, key):
         matches = {x.name: x for x in self.members}
         return matches[key]

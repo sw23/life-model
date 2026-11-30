@@ -44,6 +44,13 @@ __all__ = ["Alias", "AliasTable", "CountryProfile", "accepts_aliases", "installe
 class CountryProfile:
     """One country's part of a person (a pack subclasses it for its own state)."""
 
+    #: The balance due (a liability) and the refund receivable (an asset) on the return whose balances carry the
+    #: person's own two-part labels (``TaxDue:<id>``, ``TaxRefund:<id>``): the return of the country whose returns
+    #: answer to the two-part keys (``Country.legacy_return_keys``), kept on that country's record. Every other
+    #: system's balances are in ``Person.tax_balances``.
+    taxes_owed: float = 0.0
+    tax_refund_due: float = 0.0
+
     def __init__(self, person: "Person", country: str):
         #: The person it belongs to.
         self.person = person

@@ -42,6 +42,7 @@ if TYPE_CHECKING:
     from ...people.family import Family
     from ...people.payment_unit import PaymentUnit
     from ...people.person import Person
+    from .tax.tax import TaxesDue
 
 
 def charitable_deductions(person: "Person") -> float:
@@ -221,6 +222,20 @@ def agi(person: "Person", additional_income: float = 0.0) -> float:
     """Adjusted gross income on this person's own return (ordinary income is already net of
     above-the-line deductions), with an optional prospective ordinary amount."""
     return max(taxable_income(person) + preferential_income(person) + additional_income, 0.0)
+
+
+def get_income_taxes_due(person: "Person", additional_income: float = 0) -> "TaxesDue":
+    """Income taxes due this year on this person's own return, at their filing status.
+
+    A thin view over the one tax path: it is the U.S. filing unit's ``get_income_taxes_due`` for a one-person payment
+    unit (state pack, SALT, Child Tax Credit, Social Security provisional income, early-withdrawal penalties), so it
+    can never disagree with settlement for a one-person unit. FICA is on the person's own wages;
+    ``additional_income`` (e.g. a prospective pre-tax 401k withdrawal) is ordinary income but not FICA wages. A married
+    person's joint liability comes from their actual unit, ``PaymentUnit.for_member(person)``.
+    """
+    from ...people.payment_unit import PaymentUnit
+
+    return PaymentUnit([person]).coordinator.filing_unit("US").state.get_income_taxes_due(additional_income)
 
 
 def federal_deductions(person: "Person") -> float:
@@ -783,6 +798,11 @@ def family_federal_deductions(family: "Family") -> float:
     standard = get_federal_standard_deduction(family_filing_status(family), family.model.year_config)
     itemized = family_total_itemized_deductions(family)
     return max(standard, itemized)
+
+
+def family_combined_taxable_income(family: "Family") -> float:
+    """The members' taxable incomes added together (:func:`taxable_income`)."""
+    return sum(taxable_income(member) for member in family.members)
 
 
 def family_withdraw_from_pretax_401ks(family: "Family", amount: float) -> float:

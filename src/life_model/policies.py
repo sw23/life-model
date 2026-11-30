@@ -490,15 +490,15 @@ def unit_tax_holdback(unit: "PaymentUnit") -> float:
     tax accrued so far and not yet withheld or paid (:meth:`PaymentUnit.expected_unpaid_tax`)."""
     members = unit.living_members
     model = unit.members[0].model
-    if model.multi_currency:
-        from .people.payment_unit import tax_due_label
+    from .people.payment_unit import tax_balance, tax_due_label
 
-        # The U.S. balance is kept in its label's currency (dollars), not the member's.
+    if model.multi_currency:
+        # The two-part label's balance is kept in its label's currency, not the member's.
         owed = sum(
-            unit._to_unit(getattr(m, "taxes_owed", 0.0), model.ledger.currency_of(tax_due_label(m))) for m in members
+            unit._to_unit(tax_balance(m, tax_due_label(m)), model.ledger.currency_of(tax_due_label(m))) for m in members
         )
     else:
-        owed = sum(getattr(m, "taxes_owed", 0.0) for m in members)
+        owed = sum(tax_balance(m, tax_due_label(m)) for m in members)
     for member in members:
         for label, amount in getattr(member, "tax_balances", {}).items():
             if label.startswith("TaxDue:") and amount > 0:

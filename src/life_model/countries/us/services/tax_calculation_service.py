@@ -5,7 +5,7 @@
 
 from typing import TYPE_CHECKING
 
-from ..person_rules import withdraw_from_pretax_401ks
+from ..person_rules import get_income_taxes_due, withdraw_from_pretax_401ks
 from ..tax.tax import TaxesDue
 
 if TYPE_CHECKING:
@@ -50,8 +50,8 @@ class TaxCalculationService:
         """
         if withdrawal_amount <= 0:
             return 0.0
-        taxes_before = self.person.get_income_taxes_due()
-        taxes_after = self.person.get_income_taxes_due(withdrawal_amount)
+        taxes_before = get_income_taxes_due(self.person)
+        taxes_after = get_income_taxes_due(self.person, withdrawal_amount)
         return taxes_after.total - taxes_before.total
 
     def size_401k_withdrawal(self, expenses_without_taxes: float) -> float:
@@ -63,7 +63,7 @@ class TaxCalculationService:
         bank = self.person.bank_account_balance
         gross = 0.0
         for _ in range(100):
-            needed = max(0.0, expenses_without_taxes + self.person.get_income_taxes_due(gross).total - bank)
+            needed = max(0.0, expenses_without_taxes + get_income_taxes_due(self.person, gross).total - bank)
             if abs(needed - gross) < 0.001:
                 return needed
             gross = needed
@@ -81,4 +81,4 @@ class TaxCalculationService:
         total_withdrawal = self.size_401k_withdrawal(expenses_without_taxes)
         if total_withdrawal > 0:
             withdraw_from_pretax_401ks(self.person, total_withdrawal)
-        return total_withdrawal, self.person.get_income_taxes_due()
+        return total_withdrawal, get_income_taxes_due(self.person)
