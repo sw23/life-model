@@ -54,6 +54,7 @@ MOVED = {
     "life_model.tax.tax": "life_model.countries.us.tax.tax",
     "life_model.reconciliation": "life_model.countries.us.reconcile.reconciliation",
     "life_model.spec.actuals": "life_model.countries.us.reconcile.actuals",
+    "life_model.work.payroll": "life_model.countries.us.payroll_deductions",
 }
 
 

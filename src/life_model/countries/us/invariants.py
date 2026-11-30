@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 
 def _contributions_by(ctx: YearContext) -> dict[str, dict[int, float]]:
     """``{account label: {person_id: dollars}}`` of contributions (employee and employer) this year."""
-    from ...work.job import AFTER_TAX_401K_CAUSE, SELF_EMPLOYED_EMPLOYER_CAUSE
+    from .employer_plans import AFTER_TAX_401K_CAUSE, SELF_EMPLOYED_EMPLOYER_CAUSE
 
     out: dict[str, dict[int, float]] = {}
     for entry in ctx.entries:
@@ -77,7 +77,7 @@ def contribution_limits(ctx: YearContext) -> list[Violation]:
                 base = config.accounts.hsa.contribution_limit
             paid, limit = hsa.get(owner, (0.0, 0.0))
             hsa[owner] = (paid + total, max(limit, base))
-    from ...work.job import AFTER_TAX_401K_CAUSE, SELF_EMPLOYED_EMPLOYER_CAUSE
+    from .employer_plans import AFTER_TAX_401K_CAUSE, SELF_EMPLOYED_EMPLOYER_CAUSE
 
     for entry in ctx.entries:
         employer = entry.kind == FlowKind.MATCH.value or (

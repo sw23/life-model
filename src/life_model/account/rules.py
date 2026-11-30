@@ -58,6 +58,7 @@ __all__ = [
     "EarnedIncomeRoom",
     "Eligibility",
     "KindedAccount",
+    "PayrollContribution",
     "RequiredWithdrawals",
     "RoomModel",
     "RoomState",
@@ -530,6 +531,25 @@ class AccountRules:
 
 
 @dataclass(frozen=True)
+class PayrollContribution:
+    """How a kind takes a planned contribution out of its owner's pay (``ContributionPlan(source="payroll")``).
+
+    Either the plan sets an election on the account (``elective``: a percent of plan pay per bucket, which the
+    employer plan on the account's job then defers from each paycheck), or a pay part books the plan's amount on the
+    paychecks of the job paying it (``part``).
+    """
+
+    #: Whether a plan sets the account's deferral election (``account.set_election(bucket, percent)``) rather than an
+    #: amount; such an account takes contributions only while it has a job (``account.job``).
+    elective: bool = False
+    #: The buckets an elective plan names, the first being the default (empty: a plan names none).
+    buckets: tuple[str, ...] = ()
+    #: ``(job) -> pay part``: the part of ``job``'s pay (:class:`~life_model.work.employer_plan.PayPart`) that books
+    #: a plan's amount, for a kind that is not elective.
+    part: Callable[[Any], Any] | None = None
+
+
+@dataclass(frozen=True)
 class AccountKind:
     """A country's account product: ``code`` (unique among all registered countries' kinds) and its rules."""
 
@@ -544,6 +564,8 @@ class AccountKind:
     #: Where the kind's money is drawn within each waterfall class it falls in: a person's accounts of a class are
     #: drawn by rank, lowest first (``account.classes.class_draws``). None ranks after every kind with a rank.
     draw_rank: int | None = None
+    #: How the kind takes planned contributions through payroll (:class:`PayrollContribution`); None: it takes none.
+    payroll: PayrollContribution | None = None
 
     def currencies(self) -> tuple[str, ...]:
         """The currencies the kind may hold (its country's currency unless the rules list others)."""

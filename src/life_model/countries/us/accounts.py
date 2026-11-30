@@ -27,6 +27,7 @@ from ...account.rules import (
     AnnualAndLifetime,
     AnnualLimit,
     CatchUp,
+    PayrollContribution,
     RequiredWithdrawals,
     Successor,
 )
@@ -254,6 +255,20 @@ INHERITED_PRETAX_YEARS = 10
 _PRETAX_SUCCESSOR = Successor(spouse=ROLLOVER, others=INHERITED, distribution_years=INHERITED_PRETAX_YEARS)
 _USD = ("USD",)
 
+
+def _hsa_payroll_part(job):
+    """The part of ``job``'s pay that books a planned HSA contribution through payroll (the job's U.S. payroll
+    benefits)."""
+    from .payroll_deductions import benefits_part
+
+    return benefits_part(job)
+
+
+#: A 401(k) plan through payroll sets the account's deferral percent per bucket (the employer plan defers it).
+US_401K_PAYROLL = PayrollContribution(elective=True, buckets=("pretax", "roth", "after_tax"))
+#: An HSA plan through payroll is a §125 deferral, booked with the job's other pre-tax benefits.
+US_HSA_PAYROLL = PayrollContribution(part=_hsa_payroll_part)
+
 # The draw ranks order the kinds within a waterfall class: in tax_deferred the 401(k) (its pre-tax bucket, then its
 # after-tax bucket), the traditional IRA, then the HSA; in tax_free_earnings the 401(k)'s Roth bucket, then the Roth
 # IRA. Kinds of other countries without a rank are drawn after them.
@@ -266,6 +281,7 @@ US_401K = AccountKind(
     name="401(k)",
     account_class="pension",
     draw_rank=10,
+    payroll=US_401K_PAYROLL,
 )
 US_TRADITIONAL_IRA = AccountKind(
     "traditional_ira",
@@ -289,6 +305,7 @@ US_HSA = AccountKind(
     AccountRules(room=US_HSA_LIMIT, successor=Successor(spouse=ROLLOVER), currencies=_USD),
     name="HSA",
     draw_rank=30,
+    payroll=US_HSA_PAYROLL,
 )
 US_529 = AccountKind(
     "529", "US", AccountRules(room=US_529_ROOM, currencies=_USD), name="529 plan", account_class="education"

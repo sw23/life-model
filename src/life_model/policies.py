@@ -29,7 +29,6 @@ policies are these objects):
   ``convert_to_roth`` event) uses.
 """
 
-import math
 from typing import TYPE_CHECKING, ClassVar
 
 from .ledger import FlowKind
@@ -116,8 +115,6 @@ class ContributionPlan:
                 December). None: until changed or removed. A 401(k) plan with a window sets the deferral
                 percent to 0 outside it.
         """
-        from .account.hsa import HealthSavingsAccount
-        from .account.job401k import Job401kAccount
         from .base_classes import TaxAdvantagedAccount
 
         if source not in CONTRIBUTION_SOURCES:
@@ -130,21 +127,26 @@ class ContributionPlan:
             raise ValueError("amount_annual must be non-negative")
         if pct_of_pay is not None and not 0 <= pct_of_pay <= 100:
             raise ValueError("pct_of_pay must be 0-100")
-        is_401k = isinstance(account, Job401kAccount)
-        if is_401k:
+        kind = getattr(account, "kind", None)
+        payroll = getattr(kind, "payroll", None)
+        elects = payroll is not None and payroll.elective
+        if elects:
             if source != "payroll":
-                raise ValueError("401(k) contributions come from payroll (source='payroll')")
-            bucket = bucket or "pretax"
-            if bucket not in BUCKETS_401K:
-                raise ValueError(f"bucket must be one of {BUCKETS_401K}")
+                raise ValueError(f"{kind.name} contributions come from payroll (source='payroll')")
+            bucket = bucket or payroll.buckets[0]
+            if bucket not in payroll.buckets:
+                raise ValueError(f"bucket must be one of {payroll.buckets}")
             if account.job is None:
-                raise ValueError("a standalone (old-employer) 401(k) takes no contributions")
+                raise ValueError(f"a standalone (old-employer) {kind.name} takes no contributions")
         elif bucket is not None:
-            raise ValueError("bucket is for 401(k) plans")
-        if source == "payroll" and not is_401k and not isinstance(account, HealthSavingsAccount):
-            raise ValueError("payroll contributions go to a 401(k) or an HSA; use source='bank' for other accounts")
+            raise ValueError("bucket is for a plan that sets a payroll election (a 401(k) plan)")
+        if source == "payroll" and payroll is None:
+            raise ValueError(
+                "payroll contributions go to an account whose kind takes them (a 401(k) or an HSA); use source='bank' "
+                "for other accounts"
+            )
         if amount_annual == MAX and not (
-            is_401k or isinstance(account, TaxAdvantagedAccount) or _is_529(account) or _is_registered(account)
+            elects or isinstance(account, TaxAdvantagedAccount) or _is_529(account) or _is_registered(account)
         ):
             raise ValueError("amount_annual='max' needs an account with an annual limit")
         self.account = account
@@ -189,10 +191,16 @@ class ContributionPlan:
     # --- changing it ---
 
     @property
-    def is_401k(self) -> bool:
-        from .account.job401k import Job401kAccount
+    def elects(self) -> bool:
+        """Whether the plan sets the account's payroll deferral election (its kind's ``PayrollContribution`` is
+        elective: a 401(k)) rather than moving an amount."""
+        payroll = getattr(getattr(self.account, "kind", None), "payroll", None)
+        return payroll is not None and payroll.elective
 
-        return isinstance(self.account, Job401kAccount)
+    @property
+    def is_401k(self) -> bool:
+        """The U.S. spelling of :attr:`elects` (a 401(k) is the elective kind)."""
+        return self.elects
 
     def set_rate(self, pct_of_pay: float) -> None:
         """Contribute ``pct_of_pay`` percent of pay from now on."""
@@ -209,25 +217,16 @@ class ContributionPlan:
         self.apply_401k_election()
 
     def apply_401k_election(self) -> None:
-        """Write a 401(k) plan's percent onto the account (``"max"``/dollars become the percent of this
-        year's plan pay that reaches them; the job's 402(g) room check stops the deferral at the limit)."""
-        if not self.is_401k:
+        """Write an elective plan's percent onto the account (:attr:`elects`; ``"max"`` and an amount become the
+        percent of this year's plan pay that reaches them, ``account.election_percent``)."""
+        if not self.elects:
             return
         account = self.account
         if self.pct_of_pay is not None:
             pct = self.pct_of_pay
         else:
-            job = account.job
-            pay = account.plan_compensation(job.salary.base, job.salary.bonus) if job is not None else 0.0
-            if self.amount_annual == MAX:
-                owner = account.person
-                target = owner.model.year_config.get_job_401k_contrib_limit(owner.age_in(owner.model.year))
-                if self.bucket == "after_tax":
-                    target = owner.model.year_config.get_job_401k_annual_additions_limit()
-            else:
-                target = float(self.amount_annual or 0.0)
-            pct = min(100.0, math.ceil(target / pay * 10000) / 100) if pay > 0 else 0.0
-        setattr(account, f"{self.bucket}_contrib_percent", pct)
+            pct = account.election_percent(self.bucket, self.amount_annual)
+        account.set_election(self.bucket, pct)
 
     # --- amounts ---
 
@@ -548,7 +547,7 @@ class PolicyRunner(LifeModelAgent):
     def on_year_start(self):
         for person in self._living():
             for plan in person.contribution_plans:
-                if plan.is_401k and plan.pct_of_pay is None:
+                if plan.elects and plan.pct_of_pay is None:
                     plan.apply_401k_election()
 
     def pre_step(self):
@@ -557,12 +556,12 @@ class PolicyRunner(LifeModelAgent):
         year, month = self.model.year, self.model.month
         for person in self._living():
             for plan in person.contribution_plans:
-                if not (plan.is_401k and plan.has_window):
+                if not (plan.elects and plan.has_window):
                     continue
                 if plan.active(year, month):
                     plan.apply_401k_election()
                 else:
-                    setattr(plan.account, f"{plan.bucket}_contrib_percent", 0.0)
+                    plan.account.set_election(plan.bucket, 0.0)
 
     def post_step(self):
         for person in self._living():

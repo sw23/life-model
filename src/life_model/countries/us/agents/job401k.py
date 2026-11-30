@@ -3,6 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
+import math
 import warnings
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, ClassVar
@@ -211,6 +212,37 @@ class Job401kAccount(RetirementAccount):
         """Plan pay, which the deferral percentages and the match apply to (``bonus_is_plan_pay`` adds the
         bonus)."""
         return salary + bonus if self.bonus_is_plan_pay else salary
+
+    def employer_plan(self, job: "Job"):
+        """The plan through which ``job`` contributes to this 401(k): a W-2 job's :class:`US401kPlan
+        <life_model.countries.us.employer_plans.US401kPlan>`, or a self-employed job's solo 401(k)
+        (:class:`USSelfEmployedPlan <life_model.countries.us.employer_plans.USSelfEmployedPlan>`)."""
+        from ..employer_plans import US401kPlan, USSelfEmployedPlan
+
+        if job.kind == "self_employed":
+            return USSelfEmployedPlan(self, job)
+        return US401kPlan(self)
+
+    def set_election(self, bucket: str, percent: float) -> None:
+        """Defer ``percent`` of plan pay into ``bucket`` (``"pretax"``, ``"roth"`` or ``"after_tax"``) from each
+        paycheck (a planned payroll contribution's election)."""
+        setattr(self, f"{bucket}_contrib_percent", percent)
+
+    def election_percent(self, bucket: str, amount_annual: "float | str | None") -> float:
+        """The percent of this year's plan pay that reaches ``amount_annual`` dollars in ``bucket`` (``"max"``: the
+        402(g) limit with the owner's catch-up, or the 415(c) limit for the after-tax bucket), rounded up to a
+        hundredth of a percent and at most 100; 0 without plan pay. The job's 402(g) room check stops the deferral
+        at the limit."""
+        job = self.job
+        pay = self.plan_compensation(job.salary.base, job.salary.bonus) if job is not None else 0.0
+        if amount_annual == "max":
+            owner = self.person
+            target = owner.model.year_config.get_job_401k_contrib_limit(owner.age_in(owner.model.year))
+            if bucket == "after_tax":
+                target = owner.model.year_config.get_job_401k_annual_additions_limit()
+        else:
+            target = float(amount_annual or 0.0)
+        return min(100.0, math.ceil(target / pay * 10000) / 100) if pay > 0 else 0.0
 
     def employer_match(self, elective: float, compensation: float) -> float:
         """The employer match on a year's ``elective`` deferral out of ``compensation`` plan pay.

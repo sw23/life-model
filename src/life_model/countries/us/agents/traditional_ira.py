@@ -95,6 +95,13 @@ class TraditionalIRA(TaxAdvantagedAccount):
         self._other_distributions_ytd = 0.0
         self.model.registries.traditional_iras.register(person, self)
 
+    def employer_plan(self, job):
+        """The plan through which a self-employed ``job`` contributes to this IRA: a SEP
+        (:class:`USSelfEmployedPlan <life_model.countries.us.employer_plans.USSelfEmployedPlan>`)."""
+        from ..employer_plans import USSelfEmployedPlan
+
+        return USSelfEmployedPlan(self, job)
+
     def contribute(self, amount: float, **kwargs) -> float:
         """Contribute pre-tax dollars, recording an above-the-line deduction for the amount.
 

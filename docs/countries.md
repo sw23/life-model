@@ -78,7 +78,10 @@ test packs ZZ and ZY (`life_model/tests/stub_countries/`) are small ones, regist
    `TaxCalendar`.
 5. **Account kinds** (`account_kinds=`): `AccountKind(code, country, rules)` with `AccountRules` (room,
    eligibility, required withdrawals, conversions, successor, currencies). Spec accounts are the generic
-   `{kind: <code>, country: <cc>}` entry, built as `RegisteredAccount`; no new agent classes are needed.
+   `{kind: <code>, country: <cc>}` entry, built as `RegisteredAccount`; no new agent classes are needed. A kind
+   that takes planned contributions from pay declares `payroll=PayrollContribution(...)`, and a country's employer
+   plans (a group plan on a registered account) are `EmployerPlan`s attached to a job (see
+   [Account kinds](#account-kinds), "Employer plans and payroll").
 6. **Public pensions** (`public_pensions=`): `PublicPension` objects with their coverage or residence records.
 7. **Hooks**: `health_system=`, `mortality_table=`, `property_rules=`, each optional (a warning names the missing
    one).
@@ -285,6 +288,49 @@ rules (a minimum table, no contributions) apply from the next year.
 
 `registries.accounts_by_kind` lists every kinded account by `(country, code)`, and
 `registries.by_treatment_class(cls, owner, year)` those the classification rule below puts in a waterfall class.
+
+### Employer plans and payroll
+
+A job pays gross pay. What comes out of a paycheck before the take-home pay, other than the taxes withheld, comes
+from the job's **pay parts** (`PayPart`, `life_model/work/employer_plan.py`), which a country supplies: the neutral
+`Job` has no plan of its own. Each month the job asks its parts, lowest `order` first, for their items of the paycheck
+(`on_paycheck(job, paycheck, booked)`; `booked` is what the job already booked this month, so a mid-month change
+recomputes the month), has each move its money (`apply`) and records the wages, then lets each record what follows
+them (`book`). A part says how its items treat the pay:
+
+| Method | What it gives |
+|---|---|
+| `deferred(paycheck)` | Amounts out of taxable wages but still payroll wages (a pre-tax deferral). |
+| `excluded(paycheck)` | Amounts out of taxable wages and payroll wages alike (a cafeteria-plan benefit). |
+| `deductions(paycheck)` | Amounts out of the take-home pay, in the order they are taken. |
+| `contributions(paycheck)` | The employee's and the employer's plan contributions (the job's columns). |
+| `plan_pay`, `after_paycheck`, `on_job_end` | The pay a plan's formulas apply to (the job keeps the year's total), a vesting check, a forfeiture. |
+
+The paycheck (`life_model.work.job.Payroll`) holds the gross pay, its bonus part, the parts' items by name (read as
+attributes: `paycheck.pretax`) and the taxes withheld: its taxable wages are the gross less the parts' `deferred` and
+`excluded` amounts, its payroll wages the gross less the `excluded` ones. A job's parts are:
+
+- its **employer plans** (`job.plans`): an `EmployerPlan` contributes from the pay into an `account` and may limit
+  elective deferrals (`elective_room(person, year)`). Attach one with `job.add_plan(plan)`. An account that takes a
+  job's contributions attaches its own plan when it becomes the job's `retirement_account` or `sep_account`
+  (`account.employer_plan(job)`);
+- the parts its **payroll deductions** supply (`Job(payroll=...)`, `payroll.pay_parts(job)`). One part that several
+  things bring to a job is shared by key (`job.pay_part(key, make)`);
+- the parts booking the owner's **planned payroll contributions** (`ContributionPlan(source="payroll")`). A kind
+  takes them when it declares `AccountKind.payroll`, a `PayrollContribution`: `elective` with its `buckets` (the plan
+  sets the account's deferral percent, `account.set_election(bucket, percent)` and `account.election_percent(bucket,
+  amount)`, and the employer plan defers it), or a `part(job)` that books the plan's amount on the paying job's
+  paychecks.
+
+**The U.S.** supplies `US401kPlan` (a W-2 job's 401(k), attached by `Job401kAccount(job)`) and `USSelfEmployedPlan`
+(a self-employed owner's SEP IRA or solo 401(k), with the December payment), both in
+`countries/us/employer_plans.py`, and `USPayrollBenefits` (`countries/us/payroll_deductions.py`): the
+`PayrollDeductions` items (§125 premiums and FSAs, HSA money, the commuter benefit) and planned HSA contributions
+through payroll. The `401k` kind is elective with the buckets `pretax`, `roth` and `after_tax`; the `hsa` kind's part
+is the payroll benefits. SIMPLE IRAs are not modeled. `life_model.work.payroll` is the old import path of
+`PayrollDeductions`. **Canada**'s `CAGroupPlan` (`countries/ca/employer_plans.py`) is a group RRSP or a DC RPP on a
+job (an `rrsp` or `rpp_dc` account); its contributions are part of the `rrsp` feature. The stub country ZZ's
+`ZZGroupPlan` (in the tests) is a group plan on a `zz_rsp`, attached with `add_plan`.
 
 ## The waterfall's treatment classes
 

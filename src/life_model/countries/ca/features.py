@@ -141,6 +141,7 @@ FEATURES: tuple[Feature, ...] = (
             "the rrsp room's adjustment: the pension adjustment (jobs[].canada.pension_adjustment)",
             "spousal_rrsp: its contributors (the spouse's room, s.146(5.1)) and attribution (s.146(8.3)) rules",
             "the monthly over-contribution tax on RoomState.highest_excess",
+            "CAGroupPlan.on_paycheck and apply (a group RRSP or DC RPP on a job: its contributions within the room)",
             "CATaxSystem.treatment",
             "CATaxSystem.withdrawal_withholding",
         ),
