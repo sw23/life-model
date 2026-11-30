@@ -29,6 +29,12 @@ PACKAGE = Path(__file__).resolve().parents[1]
 
 #: Every moved module's old import path and its new one.
 MOVED = {
+    "life_model.account.hsa": "life_model.countries.us.agents.hsa",
+    "life_model.account.inherited": "life_model.countries.us.agents.inherited",
+    "life_model.account.job401k": "life_model.countries.us.agents.job401k",
+    "life_model.account.roth_IRA": "life_model.countries.us.agents.roth_ira",
+    "life_model.account.traditional_IRA": "life_model.countries.us.agents.traditional_ira",
+    "life_model.dependents.plan529": "life_model.countries.us.agents.plan529",
     "life_model.limits": "life_model.countries.us.accounts",
     "life_model.people.mortality": "life_model.countries.us.mortality",
     "life_model.tax.amt": "life_model.countries.us.tax.amt",
@@ -84,12 +90,12 @@ def alias_target(path: Path) -> str:
     raise AssertionError(f"{path} calls no alias_module")
 
 
-def _own_function(module) -> str:
-    """A function the module defines itself (to patch through the old path)."""
+def _own_callable(module) -> str:
+    """A function or class the module defines itself (to patch through the old path)."""
     for name, value in sorted(vars(module).items()):
-        if callable(value) and getattr(value, "__module__", None) == module.__name__ and hasattr(value, "__code__"):
+        if callable(value) and getattr(value, "__module__", None) == module.__name__:
             return name
-    raise AssertionError(f"{module.__name__} defines no function")
+    raise AssertionError(f"{module.__name__} defines no function or class")
 
 
 class TestAliasModuleFiles(unittest.TestCase):
@@ -154,7 +160,7 @@ class TestAliasIdentity(unittest.TestCase):
         for old, new in MOVED.items():
             with self.subTest(old=old):
                 module = importlib.import_module(new)
-                name = _own_function(module)
+                name = _own_callable(module)
                 original = getattr(module, name)
                 with mock.patch(f"{old}.{name}") as patched:
                     self.assertIs(getattr(module, name), patched)
