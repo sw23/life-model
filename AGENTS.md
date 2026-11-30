@@ -213,7 +213,8 @@ fixtures use only synthetic names (a test enforces an allowlist).
 - **Config.** Financial constants live in `src/life_model/config/data/base_defaults.yaml` (the neutral
   sections) and `src/life_model/countries/us/data/financial_defaults.yaml` (the U.S. ones), merged into the U.S. tree
   (loaded with `importlib.resources`, so it works from an installed wheel and any working
-  directory), validated by Pydantic models in `config/models.py`. Each `LifeModel` owns a
+  directory), validated by Pydantic models in `countries/us/config.py` (the U.S. tree) and `config/models.py` (the
+  neutral base and the models every country shares). Each `LifeModel` owns a
   `FinancialConfig` (`model.config`); simulated years read brackets, deductions, wage base and
   contribution limits from `model.year_config` (the `tax_years` table, inflation-projected past the
   last published year). The tree is `USConfigModel` (alias `FinancialConfigModel`), which extends the

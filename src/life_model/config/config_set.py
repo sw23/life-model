@@ -8,7 +8,7 @@
 Every model has one base, :class:`~life_model.config.models.BaseFinancialConfigModel` (``model.base_config``):
 the economy, the bank and brokerage sections, the insurance products, credit cards and unpaid bills, the neutral
 housing keys, stock compensation, payroll timing and medical inflation. It stands alone: the U.S. tree
-(:class:`~life_model.config.models.USConfigModel`, ``model.config``) is loaded only when something reads it, and
+(:class:`~life_model.countries.us.config.USConfigModel`, ``model.config``) is loaded only when something reads it, and
 once loaded it carries the base (the same objects), so a scenario patch is seen by both.
 
 Each other country's config is an instance of its pack's ``Country.config_model`` (a

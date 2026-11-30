@@ -7,9 +7,9 @@ description: Annual refresh of tax/retirement/Social Security constants (bracket
 
 The U.S. constants live in `src/life_model/countries/us/data/financial_defaults.yaml` and the neutral sections
 (economy, insurance products, credit cards, medical inflation) in `src/life_model/config/data/base_defaults.yaml`,
-validated by `config/models.py` (`extra='forbid'` everywhere, so a misspelled key fails at load). A test compares
-every leaf of the merged U.S. tree with `src/life_model/tests/fixtures/us_config_leaves.txt`: regenerate it after a
-refresh (`test_config_data.write_snapshot()`) and review its diff. The point of
+validated by `countries/us/config.py` and `config/models.py` (`extra='forbid'` everywhere, so a misspelled key fails
+at load). A test compares every leaf of the merged U.S. tree with `src/life_model/tests/fixtures/us_config_leaves.txt`:
+regenerate it after a refresh (`test_config_data.write_snapshot()`) and review its diff. The point of
 this skill is that refreshes are complete, sourced, and don't silently break.
 `docs/configuration.md` describes every key, its source and its projection rule — read its
 "Year-indexed tax parameters" and "Withholding, estimated tax and the premium tax credit" sections
@@ -59,7 +59,7 @@ there — don't add live values to it.
 | `tax.federal.charitable`, `credits.education`, `credits.savers_credit_last_year` | 60% cash / 30% appreciated-property limits, carryover, non-itemizer deduction, 0.5% floor, §68 limit; §25A phase-outs; saver's credit sunset | IRC §170, §68, §25A; OBBBA; SECURE 2.0 §103 |
 | `tax.federal.niit`, `capital_loss_ordinary_offset`, `mortgage_interest_*`, `tax.fica.medicare_additional_rate_threshold`, `social_security.benefit_taxation` | unindexed statutory thresholds (never projected) | IRC §1411, §1211(b), §163(h)(3), §3101(b)(2), §86 |
 | `tax.federal.estimated_tax` (except the rates) | Form 2210 safe-harbor rules and the $1,000 threshold | IRC §6654 |
-| `tax.self_employment` (defaults in `config/models.py`, `SelfEmploymentTaxConfig`; not in the YAML), `dependents.odc_per_dependent`, `actc_earned_income_threshold` | SE tax rules; ODC and the ACTC formula | IRC §1401-1402, §24 |
+| `tax.self_employment` (defaults in `countries/us/config.py`, `SelfEmploymentTaxConfig`; not in the YAML), `dependents.odc_per_dependent`, `actc_earned_income_threshold` | SE tax rules; ODC and the ACTC formula | IRC §1401-1402, §24 |
 | `retirement.early_withdrawal_penalty_rate`, `accounts.hsa.non_medical_penalty_*` | 10% / 20% additional taxes and ages | IRC §72(t), §223(f)(4) |
 | `debt.student_loan` | interest deduction cap; Repayment Assistance Plan tiers, credits, match, horizon, forgiveness taxability | IRC §221; OBBBA / studentaid.gov |
 

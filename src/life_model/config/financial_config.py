@@ -209,7 +209,7 @@ class FinancialConfig:
         index the dollar-denominated parameters — bracket thresholds, standard deduction,
         and contribution limits — instead of freezing them. Values are rounded with IRS-style
         conventions (see :meth:`USConfigModel.project_tax_params
-        <life_model.config.models.USConfigModel.project_tax_params>`). The default ``1.0`` reproduces the
+        <life_model.countries.us.config.USConfigModel.project_tax_params>`). The default ``1.0`` reproduces the
         frozen-at-latest behavior.
         """
         return self.model.tax_year(year, inflation_factor=inflation_factor)

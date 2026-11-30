@@ -475,7 +475,7 @@ class USTaxSystem(TaxSystemDefaults):
     def region_packs(self, unit: FilingUnit, year: int) -> "list[RegionPack]":
         """The state packs that apply to ``unit``'s return for ``year``
         (:func:`~life_model.countries.us.regions.region_packs`): the head's states of residence with their months,
-        each with its :class:`~life_model.config.models.StateTaxPack`."""
+        each with its :class:`~life_model.countries.us.config.StateTaxPack`."""
         return regions.region_packs(self._tax_unit(unit, year), year)
 
     def on_payment_unit(self, unit: Any) -> None:

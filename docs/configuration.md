@@ -11,8 +11,9 @@ The packaged defaults are in
 `src/life_model/config/data/base_defaults.yaml` (the neutral sections) and
 `src/life_model/countries/us/data/financial_defaults.yaml` (the U.S. sections),
 merged into one tree. Every value is validated
-against the Pydantic models in `src/life_model/config/models.py`
-(`FinancialConfigModel` and its nested models). Validation is strict:
+against the Pydantic models in `src/life_model/countries/us/config.py`
+(`FinancialConfigModel` and its nested U.S. models) and `src/life_model/config/models.py`
+(the neutral base, `BaseFinancialConfigModel`). Validation is strict:
 `extra='forbid'` is set on **every** nested model, so a misspelled or unknown key
 — in the defaults *or* in a scenario override — raises a `ValidationError` at load
 time instead of being silently dropped.

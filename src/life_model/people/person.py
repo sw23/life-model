@@ -81,7 +81,7 @@ def _initial_residence(
 def _check_residence(model: LifeModel, place: Jurisdiction) -> None:
     """Refuse a residence the engine cannot simulate: its country must be registered and simulated (or a test-only
     stub), and its region pass the country's ``check_region`` (a U.S. state needs a tax pack:
-    :class:`~life_model.config.models.UnknownStateError`), or without one be a code of its table, not an alias."""
+    :class:`~life_model.countries.us.config.UnknownStateError`), or without one be a code of its table, not an alias."""
     from ..countries import require_supported
 
     pack = require_supported(place.country)
@@ -205,7 +205,7 @@ class Person(LifeModelAgent):
                 tax pack, or ``"DEFAULT"`` for the flat default rate); ``state`` is the U.S. region field, so
                 ``state="CA"`` is California whatever the model's default country. Defaults to ``None``: a U.S.
                 resident without a state files in ``config.tax.state.default_state``. A code without a pack
-                raises :class:`~life_model.config.models.UnknownStateError`.
+                raises :class:`~life_model.countries.us.config.UnknownStateError`.
             country (str, optional): The country of residence (ISO 3166-1 alpha-2; keyword-only). None is
                 the model's default country (``LifeModel.default_country``), or the United States with
                 ``state``. A country is given alone (a country-level residence) or through ``jurisdiction``;
@@ -511,7 +511,7 @@ class Person(LifeModelAgent):
         self._residency = sorted(merged.items())
 
     def _check_state(self, code: str | None) -> None:
-        """Raise :class:`~life_model.config.models.UnknownStateError` for a state with no tax pack."""
+        """Raise :class:`~life_model.countries.us.config.UnknownStateError` for a state with no tax pack."""
         if code is not None:
             self.model.config.tax.state.resolve_state_code(code)
 

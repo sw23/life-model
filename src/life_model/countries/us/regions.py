@@ -6,7 +6,7 @@
 """The U.S. region packs: state income tax behind the U.S. tax system.
 
 A U.S. state is a region pack of the U.S. tax system. The packs keep their format
-(:class:`~life_model.config.models.StateTaxPack`, year-keyed in ``countries/us/data/financial_defaults.yaml``) and
+(:class:`~life_model.countries.us.config.StateTaxPack`, year-keyed in ``countries/us/data/financial_defaults.yaml``) and
 their computation (:mod:`life_model.tax.state`); this module is the U.S. pack's side of them:
 
 * :data:`STATE_STATUS_KEYS` / :func:`status_keys`: which of a pack's filing-status tables a U.S. federal
@@ -72,7 +72,7 @@ def _states_in_year(unit: "USFilingUnit", year: int) -> "list[str | None]":
 def region_packs(unit: "USFilingUnit", year: int) -> "list[RegionPack]":
     """The state packs that apply to ``unit``'s return for ``year``: one per state the head lived in, in the order
     lived in, with the months lived there (a return files in the head's state, part-year when the head moves).
-    Each record's ``pack`` is the resolved :class:`~life_model.config.models.StateTaxPack`."""
+    Each record's ``pack`` is the resolved :class:`~life_model.countries.us.config.StateTaxPack`."""
     from ...tax_system import RegionPack
 
     head = unit.members[0]

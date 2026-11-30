@@ -400,7 +400,7 @@ class RegionPack:
 
     The neutral layer only asks which apply (:meth:`TaxSystem.region_packs`): ``region`` is the country's region
     code, ``months`` the months of the year it applies to (the head lived there) and ``pack`` the country's own
-    object for it (a U.S. :class:`~life_model.config.models.StateTaxPack`). There is no general region-pack
+    object for it (a U.S. :class:`~life_model.countries.us.config.StateTaxPack`). There is no general region-pack
     format: each country computes its regions its own way.
     """
 

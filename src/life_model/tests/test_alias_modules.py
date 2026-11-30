@@ -171,6 +171,38 @@ class TestAliasIdentity(unittest.TestCase):
                 self.assertIs(getattr(module, name), original)
 
 
+class TestLazyReExports(unittest.TestCase):
+    """A module that kept its neutral part answers the moved part's names under their legacy path: the same objects,
+    imported from the U.S. pack on first use (a module ``__getattr__``)."""
+
+    def test_the_us_config_models_answer_under_config_models(self):
+        from ..config import models
+        from ..countries.us import config
+
+        defined = {
+            name
+            for name, value in vars(config).items()
+            if not name.startswith("_") and getattr(value, "__module__", None) == config.__name__
+        }
+        self.assertLessEqual(defined, set(config.__all__))
+        self.assertEqual(models._US_MODELS, frozenset(config.__all__))
+        for name in config.__all__:
+            with self.subTest(name=name):
+                self.assertNotIn(name, vars(models))
+                self.assertIs(getattr(models, name), getattr(config, name))
+                self.assertIs(
+                    getattr(__import__("life_model.config.models", fromlist=[name]), name), getattr(config, name)
+                )
+
+    def test_another_name_is_not_answered(self):
+        from ..config import models
+
+        with self.assertRaises(AttributeError):
+            models.NoSuchConfig  # noqa: B018
+        with self.assertRaises(AttributeError):
+            models.__path__  # noqa: B018
+
+
 _FRESH = r"""
 import importlib, json, sys
 

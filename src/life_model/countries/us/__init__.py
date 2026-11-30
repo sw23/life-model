@@ -6,11 +6,11 @@
 """The United States pack.
 
 Its region field is ``state``. The regions are the two-letter state codes of the state tax table
-(:data:`~life_model.config.models.US_STATE_CODES`) plus ``DEFAULT``, the deliberate flat-rate pack,
+(:data:`~life_model.countries.us.config.US_STATE_CODES`) plus ``DEFAULT``, the deliberate flat-rate pack,
 so there is one list of states. A code being a known region does not mean it has a state tax pack:
-the config still raises :class:`~life_model.config.models.UnknownStateError` for a state it cannot tax.
+the config still raises :class:`~life_model.countries.us.config.UnknownStateError` for a state it cannot tax.
 
-Its config model is :class:`~life_model.config.models.USConfigModel` (``model.config``): its packaged data is the
+Its config model is :class:`~life_model.countries.us.config.USConfigModel` (``model.config``): its packaged data is the
 neutral base's (``config/data/base_defaults.yaml``) merged with the pack's ``data/financial_defaults.yaml``, so the
 tree also carries the base.
 
@@ -53,9 +53,9 @@ state they live in needs a state tax pack (``check_region``).
 
 from typing import Any
 
-from ...config.models import DEFAULT_STATE_KEY, US_STATE_CODES, USConfigModel
 from ...currency import Currency
 from .. import Country
+from .config import DEFAULT_STATE_KEY, US_STATE_CODES, USConfigModel
 from .frame import us_frame_columns
 from .health import US_HEALTH_SYSTEM
 from .invariants import US_INVARIANTS
@@ -75,7 +75,7 @@ def _account_kinds():
 
 def _check_state(model: Any, region: str) -> None:
     """A state a person lives in needs a state tax pack: raises
-    :class:`~life_model.config.models.UnknownStateError` otherwise (``Country.check_region``)."""
+    :class:`~life_model.countries.us.config.UnknownStateError` otherwise (``Country.check_region``)."""
     model.config.tax.state.resolve_state_code(region)
 
 
