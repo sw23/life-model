@@ -91,7 +91,7 @@ from ...tax_system import (
     WithheldTax,
     YearEndSettlement,
 )
-from ._common import booked, deductible_contributions, money_lines, resident_months, segments
+from ._common import booked, deductible_contributions, in_system_currency, money_lines, resident_months, segments
 from .accounts import ZZ_ACCOUNT_KINDS, stub_fragment
 from .treatments import zz_treatment
 
@@ -488,7 +488,8 @@ class ZZTaxSystem(TaxSystemDefaults):
         ]
 
     def record_withholding(self, job, items):
-        """Keep the year's pension contributions (from pay) and non-resident tax (from withdrawals)."""
+        """Keep the year's pension contributions (from pay) and non-resident tax (from withdrawals and payments), in
+        ZZD: each item is in the payer's currency, converted at this month's rate."""
         owner = getattr(job, "owner", None) or job.person
         profile = owner.connect_country(self.country)
         if not isinstance(profile, ZZProfile):
@@ -496,7 +497,7 @@ class ZZTaxSystem(TaxSystemDefaults):
         year = owner.model.year
         for item in items:
             book = profile.contributions if item.name == "pension" else profile.withheld
-            book[year] = book.get(year, 0.0) + item.employee
+            book[year] = book.get(year, 0.0) + in_system_currency(self, job, item.employee)
 
     def withdrawal_withholding(self, account, amount, *, required=False):
         """The non-resident tax (:attr:`nonresident`, 15%) on a ``zz_rsp`` or ``zz_rif`` withdrawal by someone not

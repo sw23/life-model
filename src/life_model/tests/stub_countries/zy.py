@@ -129,7 +129,15 @@ from ...tax_system import (
     WithheldTax,
     YearEndSettlement,
 )
-from ._common import booked, booked_entries, deductible_contributions, money_lines, resident_months, segments
+from ._common import (
+    booked,
+    booked_entries,
+    deductible_contributions,
+    in_system_currency,
+    money_lines,
+    resident_months,
+    segments,
+)
 from .accounts import ZY_ACCOUNT_KINDS, stub_fragment
 from .treatments import zy_treatment
 
@@ -607,13 +615,15 @@ class ZYTaxSystem(TaxSystemDefaults):
         return [PayrollItem("withholding", tax, system=self.country, sink="ZY: revenue", description="ZY tax withheld")]
 
     def record_withholding(self, job, items):
-        """Keep the tax withheld from withdrawals, by year, for the return."""
+        """Keep the tax withheld from withdrawals, by year, for the return, in ZYD: each item is in the payer's
+        currency, converted at this month's rate."""
         owner = getattr(job, "owner", None) or job.person
         profile = owner.connect_country(self.country)
         if not isinstance(profile, ZYProfile):
             return
         year = owner.model.year
-        profile.withheld[year] = profile.withheld.get(year, 0.0) + sum(item.employee for item in items)
+        withheld = in_system_currency(self, job, sum(item.employee for item in items))
+        profile.withheld[year] = profile.withheld.get(year, 0.0) + withheld
 
     def treatment(self, kind, person, year):
         """ZY's own view (:mod:`.treatments`), else a treaty's recognition of the kind's class, else the foreign

@@ -4,7 +4,8 @@
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
 """What the stub tax systems share: months of residence, connection segments, the year's entries of a member in
-a system's currency, the contributions a system deducts and the detail lines of a return."""
+a system's currency, a payer's amount in a system's currency, the contributions a system deducts and the detail
+lines of a return."""
 
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
@@ -31,6 +32,15 @@ def deductible_contributions(member: Any, system: Any, year: int) -> float:
             amount = fx.convert(amount, account.currency, system.currency)
         total += amount
     return total
+
+
+def in_system_currency(system: Any, payer: Any, amount: float) -> float:
+    """``amount`` in ``payer``'s currency (a job's pay, an account's, a pension's) in ``system``'s currency at this
+    month's rate (a payer without a currency pays in the system's)."""
+    currency = getattr(payer, "currency", None) or system.currency
+    if currency == system.currency:
+        return amount
+    return payer.model.fx.convert(amount, currency, system.currency)
 
 
 def money_lines(currency: str, items: "list[tuple[str, float]]") -> list[str]:

@@ -100,8 +100,9 @@ A system taxes non-residents with a `NonresidentWithholding(country, rates_pct, 
   account of the country's kinds, `TaxSystem.withdrawal_withholding`), `"pension"` (a `Pension`) and
   `"public_pension"` (a `PublicPensionClaim`), the last two through `TaxSystem.payment_withholding`. The tax is
   posted as a `TAX` ledger entry to the system's sink (an account pays it out of the withdrawal; a pension's is
-  paid from the person's bank right after the payment arrives) and recorded with the system for the return. Only a
-  model with more than one country asks a pension or a public pension claim.
+  paid from the person's bank right after the payment arrives, and only what the bank could pay is collected), and
+  what was collected is recorded with the system for the return, in the payer's currency, which the system converts
+  into its own. Only a model with more than one country asks a pension or a public pension claim.
 - **On the return.** `tax_on` figures the year's tax on the non-resident months' income sourced in the country. With
   `final`, the withheld amount settles it; otherwise the withholding is credited on a return.
 

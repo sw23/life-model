@@ -849,8 +849,10 @@ class TaxSystem(Protocol):
 
     def record_withholding(self, job: Any, items: "tuple[PayrollItem, ...]") -> None:
         """Record ``items`` (this system's, from :meth:`payroll` and :meth:`withholding`, or from
-        :meth:`withdrawal_withholding`), once posted, toward the year's return. ``job`` is the payer: a job, or an
-        account paying a withdrawal. A paycheck's later true-up records its differences."""
+        :meth:`withdrawal_withholding` and :meth:`payment_withholding`), once posted, toward the year's return.
+        ``job`` is the payer: a job, an account paying a withdrawal, or a pension or public pension claim paying a
+        benefit. The items are in the payer's currency (``job.currency``), which a system taxing in another currency
+        converts, and hold what was collected. A paycheck's later true-up records its differences."""
         ...
 
     def covered_earnings(

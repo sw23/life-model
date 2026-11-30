@@ -24,7 +24,7 @@ person files or elects (the system's rule).
 """
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Any
 
@@ -161,8 +161,9 @@ class NonresidentWithholding:
 def withhold_from_payment(payer: Any, person: Any, amount: float, category: str, country: str, currency: str) -> float:
     """Withhold country ``country``'s tax from a payment of ``amount`` (in ``currency``) that ``payer`` (a pension or a
     public pension claim) has just paid ``person`` (:meth:`~life_model.tax_system.TaxSystem.payment_withholding`):
-    each item is paid from the person's banks to its sink as ``TAX`` and recorded with the system. Returns what was
-    withheld. Only a model with more than one country asks; a one-country model withholds nothing here."""
+    each item is paid from the person's banks to its sink as ``TAX``, and what was collected of it is recorded with
+    the system, still in ``currency`` (the payer's; the system converts it). Returns what was withheld. Only a model
+    with more than one country asks; a one-country model withholds nothing here."""
     model = person.model
     if amount <= 0 or not model.multi_country:
         return 0.0
@@ -176,10 +177,15 @@ def withhold_from_payment(payer: Any, person: Any, amount: float, category: str,
     if not items:
         return 0.0
     withheld = 0.0
+    collected = []
     for item in items:
-        person.deduct_from_bank_accounts(
+        unpaid = person.deduct_from_bank_accounts(
             item.employee, kind=FlowKind.TAX, sink=item.paid_to, cause=item.cause, currency=currency
         )
-        withheld += item.employee
-    system.record_withholding(payer, tuple(items))
+        paid = item.employee - unpaid
+        if paid > 0:
+            collected.append(item if unpaid <= 0 else replace(item, employee=paid))
+            withheld += paid
+    if collected:
+        system.record_withholding(payer, tuple(collected))
     return withheld

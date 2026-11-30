@@ -57,6 +57,11 @@ class PublicPensionClaim(LifeModelAgent):
         return f"PublicPensionClaim({self.program!r}, id={self.unique_id})"
 
     @property
+    def currency(self) -> str:
+        """The currency the benefit is paid in (the program's)."""
+        return self.pension.currency
+
+    @property
     def claim_period(self) -> tuple[int, int]:
         """``(year, month)`` of the first benefit."""
         return self.person.get_period_at_age(self.claim_age)
