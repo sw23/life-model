@@ -19,8 +19,13 @@ A job without a withholding policy has nothing withheld (:func:`withholds_from`)
 settled on the return. :func:`record` adds what was withheld to the owner's year of payments
 (:class:`~life_model.tax.payments.TaxPayments`), and :func:`payroll_checks` gives the ``payroll_maximums``
 invariant each worker's Social Security and Medicare tax on the year's returns.
+
+A job paid in another currency than the dollar has its pay converted to dollars at the month's rate, the tax figured
+on the dollars and each item converted back into the job's currency, which the job posts it in; :func:`record`
+converts the items to dollars again for the W-2.
 """
 
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from ...tax_system import Pay, PayrollCheck, PayrollItem, WithheldTax
@@ -34,6 +39,42 @@ __all__ = ["fica", "income_tax_withheld", "payroll_checks", "record", "withholds
 FEDERAL, SOCIAL_SECURITY, MEDICARE, STATE = "federal_income_tax", "social_security", "medicare", "state_income_tax"
 #: The Additional Medicare Tax part of the Medicare item.
 ADDITIONAL_MEDICARE = "additional_medicare"
+#: The currency U.S. payroll amounts are figured in.
+USD = "USD"
+
+
+def _foreign(pay: Pay) -> bool:
+    """Whether ``pay`` is in another currency than the dollar (None is the dollar)."""
+    return pay.currency is not None and pay.currency != USD
+
+
+def _pay_in_usd(job: "Job", pay: Pay) -> Pay:
+    """``pay``'s amounts in dollars at the month's rate (the earlier amounts too: the year's wages and
+    supplemental wages so far, for the wage base and the supplemental threshold)."""
+    rate = job.model.fx.rate(pay.currency, USD)
+    return Pay(
+        pay.regular * rate,
+        pay.supplemental * rate,
+        pay.payroll_wages * rate,
+        pay.prior_payroll_wages * rate,
+        pay.prior_supplemental * rate,
+        USD,
+    )
+
+
+def _in_pay_currency(job: "Job", pay: Pay, items: list[PayrollItem]) -> list[PayrollItem]:
+    """``items`` figured in dollars, converted into ``pay``'s currency at the month's rate."""
+    rate = job.model.fx.rate(USD, pay.currency)
+    return [
+        replace(
+            item,
+            employee=item.employee * rate,
+            employer=item.employer * rate,
+            parts={name: value * rate for name, value in item.parts.items()},
+            wages=item.wages * rate,
+        )
+        for item in items
+    ]
 
 
 def withholds_from(job: "Job") -> bool:
@@ -43,7 +84,13 @@ def withholds_from(job: "Job") -> bool:
 
 def fica(job: "Job", pay: Pay) -> list[PayrollItem]:
     """Social Security and Medicare withheld from ``pay`` by ``job``'s employer (per employer: two employers can
-    over-withhold Social Security, credited on the return)."""
+    over-withhold Social Security, credited on the return), in ``pay``'s currency."""
+    if _foreign(pay):
+        return _in_pay_currency(job, pay, _fica_usd(job, _pay_in_usd(job, pay)))
+    return _fica_usd(job, pay)
+
+
+def _fica_usd(job: "Job", pay: Pay) -> list[PayrollItem]:
     config = job.model.year_config
     rates = config.tax.fica
     base = rates.social_security_max_income
@@ -81,7 +128,15 @@ def fica(job: "Job", pay: Pay) -> list[PayrollItem]:
 def income_tax_withheld(job: "Job", pay: Pay) -> WithheldTax:
     """Federal (Pub. 15-T) and state income tax withheld from ``pay`` under the job's withholding policy, the W-4
     status taken from the owner's return status (head of household or qualifying surviving spouse for an
-    unmarried owner who qualifies)."""
+    unmarried owner who qualifies), in ``pay``'s currency."""
+    if _foreign(pay):
+        taxes = _income_tax_withheld_usd(job, _pay_in_usd(job, pay))
+        national, regional = _in_pay_currency(job, pay, [taxes.national, taxes.regional])
+        return WithheldTax(national=national, regional=regional)
+    return _income_tax_withheld_usd(job, pay)
+
+
+def _income_tax_withheld_usd(job: "Job", pay: Pay) -> WithheldTax:
     from ...tax.payments import federal_withholding, state_withholding_monthly, supplemental_withholding, w4_status
     from .filing_unit import unmarried_status
 
@@ -106,27 +161,31 @@ def income_tax_withheld(job: "Job", pay: Pay) -> WithheldTax:
 
 
 def record(job: "Job", items: "tuple[PayrollItem, ...]") -> None:
-    """Add the U.S. ``items`` withheld (or a paycheck true-up's differences) to the owner's payments for the year
-    (W-2 boxes 2, 4, 6 and 17, by employer)."""
+    """Add the U.S. ``items`` withheld (or a paycheck true-up's differences), in the job's currency, to the owner's
+    payments for the year in dollars (W-2 boxes 2, 4, 6 and 17, by employer)."""
     from ...tax.payments import payments_for
 
+    rate = 1.0
+    currency = job.currency
+    if currency is not None and currency != USD:
+        rate = job.model.fx.rate(currency, USD)
     amounts = {item.name: item for item in items}
     medicare = amounts.get(MEDICARE)
     total_medicare = medicare.employee if medicare is not None else 0.0
     additional = medicare.parts.get(ADDITIONAL_MEDICARE, 0.0) if medicare is not None else 0.0
     payments_for(job.owner, job.model.year).add_withholding(
         job.company,
-        federal=_amount(amounts, FEDERAL),
-        ss=_amount(amounts, SOCIAL_SECURITY),
-        medicare=total_medicare - additional,
-        additional=additional,
-        state=_amount(amounts, STATE),
+        federal=_amount(amounts, FEDERAL, rate),
+        ss=_amount(amounts, SOCIAL_SECURITY, rate),
+        medicare=(total_medicare - additional) * rate,
+        additional=additional * rate,
+        state=_amount(amounts, STATE, rate),
     )
 
 
-def _amount(amounts: dict, name: str) -> float:
+def _amount(amounts: dict, name: str, rate: float = 1.0) -> float:
     item = amounts.get(name)
-    return item.employee if item is not None else 0.0
+    return item.employee * rate if item is not None else 0.0
 
 
 def payroll_checks(model: Any, year: int) -> list[PayrollCheck]:

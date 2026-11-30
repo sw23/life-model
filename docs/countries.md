@@ -501,8 +501,11 @@ move into a country without a pack. Rates and series come from the config or the
 **Pay across currencies.** A job paid into a bank in another currency (a remote job after a move, or any job whose
 pay currency differs from the payee's bank) books the paycheck in a clearing label, `Payroll:<job id>`, in the job's
 currency: wages, bonus, deferrals, withholding and premiums post there in the job's units, and the take-home moves
-into the bank converted (`FX:<cc>` is the conversion counterparty). `person.currency`, the currency of the person's
-own pseudo-accounts (cash, unpaid-bills debt, return balances), stays the construction residence's.
+into the bank converted (`FX:<cc>` is the conversion counterparty). Withholding items (`PayrollItem`) are in the pay's
+currency: a system that taxes in another currency converts the pay and its items itself (the U.S. figures FICA and
+Pub. 15-T withholding on the pay in dollars at the month's rate, posts each item back in the job's currency and
+records the dollars on the W-2). `person.currency`, the currency of the person's own pseudo-accounts (cash,
+unpaid-bills debt, return balances), stays the construction residence's.
 
 ## Outputs
 

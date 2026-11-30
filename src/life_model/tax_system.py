@@ -577,7 +577,8 @@ class Pay:
 
 @dataclass(frozen=True)
 class PayrollItem:
-    """One amount withheld from one payment, in the withholding system's currency: a payroll contribution
+    """One amount withheld from one payment, in the payment's currency (``Pay.currency``, which the job posts it
+    in; a system taxing in another currency converts the pay and its items itself): a payroll contribution
     (``"social_security"``, ``"medicare"``; another country's, such as CPP and EI) or, inside a
     :class:`WithheldTax`, income tax.
 
