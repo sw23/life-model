@@ -21,8 +21,8 @@ Each name reads U.S. state, so the neutral classes hold none of it:
   ``config.tax_year(year)``, :mod:`life_model.countries.us.tree`);
 * ``Dependent``: whether a qualifying relative makes the supporter a head of household
   (``qualifies_for_head_of_household``, IRC §2(b));
-* ``Mortgage``: the balance the U.S. grandfathers under the $1,000,000 limit (``grandfathered_cap``, the ``"US"``
-  entry of ``grandfathered_caps``); ``Person``: ``estate_exemption_used``, the U.S. record's.
+* ``Mortgage``: the balance the U.S. grandfathers under the $1,000,000 limit (``grandfathered_cap``,
+  ``grandfathered_cap_for("US")``); ``Person``: ``estate_exemption_used``, the U.S. record's.
 
 They are permanent legacy spellings (documented in ``docs/countries.md``). Code in the U.S. pack reads the profile,
 the filing unit and the functions directly; code outside it uses the neutral API.

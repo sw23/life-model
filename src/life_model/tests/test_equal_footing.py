@@ -44,7 +44,7 @@ EVERY_COUNTRY_TOOLS = frozenset({"run", "explain", "compare", "montecarlo", "val
 
 def household(country: str | None = None) -> dict:
     """Two people with a job and a bank each, a child, a rental, a marriage in 2027 and a move in 2031 that ends the
-    rental and buys a home, 2026-2035. With ``country``, every residence and the default country name it; without,
+    rental and buys a home with a mortgage, 2026-2035. With ``country``, every residence and the default country name it; without,
     nothing names a country or a currency."""
 
     def person(pid: str, name: str, birth: str, salary: float, balance: float) -> dict:
@@ -69,7 +69,8 @@ def household(country: str | None = None) -> dict:
         "kind": "home",
         "id": "house",
         "purchase_price": 300000,
-        "down_payment": 300000,
+        "down_payment": 60000,
+        "mortgage": {"original_amount": 240000, "rate_pct": 5.0, "term_years": 30},
         "value_growth_pct": 2,
         "expenses": {"property_tax_pct": 1.0, "insurance_pct": 0.5},
     }

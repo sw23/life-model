@@ -59,13 +59,13 @@ US_PROPERTY_RULES = USPropertyRules()
 
 
 def mortgage_grandfathered_cap(mortgage: Any) -> float:
-    """The most of ``mortgage``'s balance the U.S. grandfathers under the $1,000,000 limit (its ``"US"`` entry of
-    ``Mortgage.grandfathered_caps``; ``mortgage.grandfathered_cap`` is this function)."""
-    return mortgage.grandfathered_caps.get("US", 0.0)
+    """The most of ``mortgage``'s balance the U.S. grandfathers under the $1,000,000 limit
+    (``Mortgage.grandfathered_cap_for("US")``; ``mortgage.grandfathered_cap`` is this function)."""
+    return mortgage.grandfathered_cap_for("US")
 
 
 def set_mortgage_grandfathered_cap(mortgage: Any, value: float) -> None:
-    mortgage.grandfathered_caps["US"] = value
+    mortgage.set_grandfathered_cap("US", value)
 
 
 def section_121_exclusion(home: Any, person: Any) -> float:

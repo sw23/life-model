@@ -16,6 +16,7 @@ A country the model does not involve is asked nothing.
 """
 
 import unittest
+from unittest import mock
 
 from ..account.bank import BankAccount
 from ..countries.us.person_rules import qualified_residence_interest
@@ -265,24 +266,37 @@ class TestTheStubRules(unittest.TestCase):
         BankAccount(person, company="Bank", balance=300_000, interest_pct=0, currency=currency)
         return Home(person, "House", 200_000, 0.0, 20_000, mortgage, _expenses(self.model))
 
-    def test_each_registered_system_grandfathers_by_its_own_month(self):
+    def test_each_system_grandfathers_by_its_own_month(self):
         year, month = ZY_GRANDFATHER_MONTH
         person = _person(self.model, country="ZY")
         old = Mortgage(
             original_amount=180_000, term_years=30, rate_pct=5.0, origination=f"{year}-{month:02d}", start_year=year
         )
         self._home(person, old, "ZYD")
-        # ZY's month (2010-06) and the U.S.'s (2017-12) both grandfather it; ZZ has no such rule.
-        self.assertEqual(old.grandfathered_caps, {"US": old.principal, "ZY": old.principal})
+        # ZY, the only system taxing the borrower, grandfathers it (its month is 2010-06).
+        self.assertEqual(old.grandfathered_caps, {"ZY": old.principal})
+        # Asked directly, the U.S. (2017-12) grandfathers it too; ZZ has no such rule.
+        self.assertEqual(old.grandfathered_cap_for("US"), old.principal)
+        self.assertEqual(old.grandfathered_cap_for("ZZ"), 0.0)
         later = Mortgage(
             original_amount=180_000, term_years=30, rate_pct=5.0, origination=f"{year}-{month + 1:02d}", start_year=year
         )
         self._home(_person(self.model, "Bo", country="ZY"), later, "ZYD")
-        self.assertEqual(later.grandfathered_caps, {"US": later.principal})
+        self.assertEqual(later.grandfathered_caps, {})
+        self.assertEqual(later.grandfathered_cap_for("US"), later.principal)
         recent = Mortgage(original_amount=180_000, term_years=30, rate_pct=5.0, origination="2019-01", start_year=2019)
         self._home(_person(self.model, "Cy", country="ZZ"), recent, "ZZD")
         self.assertEqual(recent.grandfathered_caps, {})
         self.assertEqual(recent.acquisition_split("US")[1], 0.0)
+
+    def test_only_the_system_asked_is_asked(self):
+        mortgage = Mortgage(
+            original_amount=180_000, term_years=30, rate_pct=5.0, origination="2009-01", start_year=2009
+        )
+        with mock.patch.object(type(US_TAX_SYSTEM), "mortgage_grandfather_month") as us_month:
+            self._home(_person(self.model, country="ZY"), mortgage, "ZYD")
+            self.assertEqual(mortgage.acquisition_split("ZY")[1], mortgage.average_balance_this_year)
+            us_month.assert_not_called()
 
     def test_a_refinance_keeps_each_cap_up_to_the_refinanced_balance(self):
         mortgage = Mortgage(
@@ -290,7 +304,11 @@ class TestTheStubRules(unittest.TestCase):
         )
         self._home(_person(self.model, country="ZY"), mortgage, "ZYD")
         mortgage._on_refinance(100_000.0, 150_000.0)
-        self.assertEqual(mortgage.grandfathered_caps, {"US": 100_000.0, "ZY": 100_000.0})
+        self.assertEqual(mortgage.grandfathered_caps, {"ZY": 100_000.0})
+        self.assertEqual(mortgage.grandfathered_cap_for("US"), 100_000.0)
+        mortgage.set_grandfathered_cap("US", 90_000.0)
+        mortgage._on_refinance(80_000.0, 120_000.0)
+        self.assertEqual((mortgage.grandfathered_cap_for("US"), mortgage.grandfathered_cap_for("ZY")), (80_000, 80_000))
 
     def test_mortgage_insurance_ends_at_the_home_country_s_loan_to_value(self):
         cancel, _ = ZY_MORTGAGE_INSURANCE_LTV

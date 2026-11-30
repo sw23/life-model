@@ -1119,9 +1119,9 @@ class TaxSystem(Protocol):
 
     def mortgage_grandfather_month(self, mortgage: Any) -> "tuple[int, int] | None":
         """The ``(year, month)`` on or before which a home loan's origination keeps its balance under an earlier
-        interest-deduction limit (the system's entry of ``Mortgage.grandfathered_caps``; the U.S.: debt incurred by
-        2017-12-15 keeps the $1,000,000 limit); asked of every registered system when the mortgage is attached, so the
-        answer does not follow a later move. The default is None: no such rule."""
+        interest-deduction limit (``Mortgage.grandfathered_cap_for``; the U.S.: debt incurred by 2017-12-15 keeps
+        the $1,000,000 limit); asked of this system only, when its return reads the mortgage's grandfathered balance
+        (the answer depends on the loan, not on where the borrower lives). The default is None: no such rule."""
         ...
 
 
