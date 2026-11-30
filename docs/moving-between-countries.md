@@ -133,9 +133,10 @@ would bear on top of the excluded amount.
 A system that keeps its own basis (`keeps_basis`) holds a basis record, in its own currency:
 
 - `LotBasis`: the engine's lots, with the system's own basis for the lots it has reset (the rest keep the engine's);
-- `PoolBasis`: one average-cost pool per account.
+- `PoolBasis`: one average-cost pool per account, starting at the engine's basis of its lots.
 
-Both are told of every purchase, sale, gift and step-up (`TaxSystem.record_basis`), keep the year's gains that differ
+A lot's cost in another currency is converted at the rate of the month it was acquired (the run's first month for a
+lot acquired before the run), and a purchase or a value at the month it is recorded. Both are told of every purchase, sale, gift and step-up (`TaxSystem.record_basis`), keep the year's gains that differ
 from the engine's, and answer the system's `capital_gain(disposition)` for an account. The engine's lots never
 change, so every other system keeps its own view.
 
@@ -215,6 +216,7 @@ premium through the wait.
 | The exclusion | Foreign earned income up to the limit, prorated by months abroad. | Day-count tests, the housing exclusion and the exclusion's effect on other credits. |
 | A deemed disposition | Every account in scope at its value in the move month; exemptions are predicates. | Elections to defer, security posting and property brought in by a short-term resident (the exemption covers all of their accounts). |
 | A basis reset | Each account in scope to its value in the arrival month. | Per-property elections. |
+| A system's basis of a lot in another currency | The cost at the rate of the lot's acquisition month; a lot acquired before the run at the run's first month's rate. | The rate history before the run (a statement's basis in the system's currency). |
 | The foreign-account default | Growth taxed each year (prorated by the months taxed), withdrawals untaxed. | Tracking which part of a withdrawal was taxed before arrival. |
 | A treaty's deferral recognition | Growth not taxed; withdrawals of earnings ordinary, of contributions free. | Contributions after arrival undoing the recognition. |
 | Totalization | The program's benefit on the combined periods times its own share. | Minimum periods for counting a program's coverage, and each agreement's own formula. |

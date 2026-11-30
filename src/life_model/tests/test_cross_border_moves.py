@@ -410,6 +410,85 @@ class TestAnExchangeGainOnALoan(unittest.TestCase):
         self.assertAlmostEqual(zy.settled[(2030, lou.unique_id)][0].total, 0.0, places=6)
 
 
+#: ZYD weakens against ZZD in July 2030: 2 ZYD per ZZD until June, 4 from July (USD/ZYD follows, USD/ZZD stays 4).
+_ZYD_WEAKENS = {
+    "USD/ZZD": (4.0, {}),
+    "USD/ZYD": (8.0, {f"2030-{m:02d}": 16.0 for m in range(7, 13)}),
+    "ZZD/ZYD": (2.0, {f"2030-{m:02d}": 4.0 for m in range(7, 13)}),
+}
+#: ZYD strengthens against ZZD in July 2030: 2 ZYD per ZZD until June, 1 from July.
+_ZYD_STRENGTHENS = {
+    "USD/ZZD": (4.0, {}),
+    "USD/ZYD": (8.0, {f"2030-{m:02d}": 4.0 for m in range(7, 13)}),
+    "ZZD/ZYD": (2.0, {f"2030-{m:02d}": 1.0 for m in range(7, 13)}),
+}
+
+
+class TestGainsInTheSystemsCurrency(unittest.TestCase):
+    """A system's own basis of a fund in another currency is the cost at the rate of each lot's acquisition month (the
+    run's first month for a lot bought before it), so its gain includes the currency's move."""
+
+    def _fund(self, country, fund_country, fx, **systems):
+        zz, zy = register_stub_countries(self, **systems)
+        model = _model(fx=fx)
+        pat = _person(model, "Pat", 50, country)
+        BankAccount(pat, company=f"{country} Bank", balance=10_000, interest_pct=0.0)
+        fund = BrokerageAccount(
+            pat,
+            company="Fund",
+            lots=[Lot(10_000, 10_000, "2025-06")],
+            growth_pct=0.0,
+            dividend_yield_pct=0.0,
+            jurisdiction=fund_country,
+        )
+        return zz, zy, model, pat, fund
+
+    def test_an_average_cost_pool(self):
+        """Pat lives in ZY (average cost) with a ZZD fund of 10,000 bought in 2025 at cost, so ZY's pool is 10,000 ZZD
+        at the run's first rate, 2: 20,000 ZYD. ZYD weakens to 4 per ZZD in July, and in December Pat raises 10,000 ZYD by
+        selling 2,500 ZZD: proceeds 2,500 x 4 = 10,000 ZYD less a quarter of the pool, 5,000: a gain of **5,000 ZYD**
+        (the engine's gain, in ZZD, is 0); ZY tax 10% = **500 ZYD**."""
+        _zz, zy, model, pat, fund = self._fund("ZY", "ZZ", _ZYD_WEAKENS, zy=ZYTaxSystem(average_cost=True))
+        _step_to(model, 2030, 12)
+        pat.withdraw_from_brokerage_accounts(10_000)
+        self.assertAlmostEqual(fund.balance, 7_500.0, places=6)
+        self.assertAlmostEqual(zy.pools[id(fund)][1], 15_000.0, places=6)
+        _quiet(model.run)
+        _checked(self, model)
+        result = zy.settled[(2030, pat.unique_id)][0]
+        self.assertAlmostEqual(result.detail.pool_gains, 5_000.0, places=6)
+        self.assertAlmostEqual(result.total, 500.0, places=6)
+
+    def test_the_engines_lots(self):
+        """Pat lives in ZZ (the engine's lots) with a ZYD fund of 10,000 bought in 2025 at cost: ZZ's basis is 10,000
+        ZYD at the run's first rate, 0.5 ZZD per ZYD: 5,000 ZZD. ZYD strengthens to 1 ZZD in July, and in December Pat
+        sells 2,500 ZYD (2,500 ZZD): proceeds 2,500 ZZD less a quarter of the basis, 1,250: a gain of **1,250 ZZD** (ZZ's
+        adjustment to the engine's gain of 0); ZZ tax 10% = **125 ZZD**."""
+        zz, _zy, model, pat, fund = self._fund("ZZ", "ZY", _ZYD_STRENGTHENS)
+        _step_to(model, 2030, 12)
+        pat.withdraw_from_brokerage_accounts(2_500)
+        self.assertAlmostEqual(fund.balance, 7_500.0, places=6)
+        _quiet(model.run)
+        _checked(self, model)
+        result = zz.settled[(2030, pat.unique_id)][0]
+        self.assertAlmostEqual(result.detail.gain_adjustment, 1_250.0, places=6)
+        self.assertAlmostEqual(result.total, 125.0, places=6)
+
+    def test_a_deemed_disposition(self):
+        """The same ZZ resident moves to ZY in July, when ZYD has strengthened to 1 ZZD; ZZ deems the fund sold:
+        10,000 ZZD less ZZ's basis of 5,000 ZZD: a gain of **5,000 ZZD**, ZZ tax **500 ZZD**."""
+        zz, _zy, model, pat, _fund = self._fund(
+            "ZZ", "ZY", _ZYD_STRENGTHENS, zz=ZZTaxSystem(departure=DeemedDisposition())
+        )
+        _step_to(model, 2030, 7)
+        pat.move(Jurisdiction("ZY"))
+        _quiet(model.run)
+        _checked(self, model)
+        result = zz.settled[(2030, pat.unique_id)][0]
+        self.assertAlmostEqual(result.detail.deemed_gain, 5_000.0, places=6)
+        self.assertAlmostEqual(result.total, 500.0, places=6)
+
+
 class TestFxRules(unittest.TestCase):
     def test_the_gain_rule(self):
         self.assertEqual(FxGainRule(de_minimis=200).taxable_amount([300.0, -50.0]), 50.0)

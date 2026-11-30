@@ -11,8 +11,10 @@
   engine's basis);
 * :class:`PoolBasis`: one average-cost pool per account.
 
-Both keep the system's basis in the system's own currency (an amount in another currency is converted at the
-month it is recorded), are told of every purchase, sale, gift and step-up (:meth:`record`, from
+Both keep the system's basis in the system's own currency: a lot's cost in another currency is converted at the rate
+of the month it was acquired (the run's first month for a lot acquired before the run), and a value or a purchase at
+the month it is recorded, so a gain includes the currency's move. Both are told of every purchase, sale, gift and
+step-up (:meth:`record`, from
 :meth:`~life_model.tax_system.TaxSystem.record_basis`), keep the year's gains that differ from the engine's, and
 answer :meth:`gain` for a :class:`~life_model.tax_system.Disposition` (the system's
 :meth:`~life_model.tax_system.TaxSystem.capital_gain`). The engine's own lots never change.
@@ -60,6 +62,19 @@ def _convert(account: Any, amount: float, currency: str, month: "YearMonth | Non
     return account.model.fx.convert(amount, account.currency, currency, when=None if month is None else tuple(month))
 
 
+def _acquired(account: Any, lot: Any) -> YearMonth:
+    """The month ``lot`` of ``account`` was acquired, or the run's first month for a lot acquired before it."""
+    model = account.model
+    return max((lot.acquired_year, lot.acquired_month), (model.start_year, model.start_month))
+
+
+def _cost(account: Any, lot: Any, basis: float, currency: str) -> float:
+    """``basis`` of ``lot`` (in the account's currency) in ``currency``, at the rate of the lot's acquisition month."""
+    if account.currency == currency:
+        return basis
+    return _convert(account, basis, currency, _acquired(account, lot))
+
+
 class _BasisRecord:
     """What both records share: the system's currency and the year's gains that differ from the engine's."""
 
@@ -96,8 +111,9 @@ class _BasisRecord:
 
 class LotBasis(_BasisRecord):
     """A system's basis on the engine's lots: its own basis for the lots it reset (``held``), the engine's for the
-    rest. A sale's gain adjustment (the system's gain less the engine's, which the engine's income entries carry) is
-    kept by seller and year."""
+    rest (at the rate of each lot's acquisition month, for an account in another currency). A sale's gain adjustment
+    (the system's gain less the engine's, which the engine's income entries carry at the sale month's rate) is kept by
+    seller and year."""
 
     def __init__(self, currency: str):
         super().__init__(currency)
@@ -110,47 +126,55 @@ class LotBasis(_BasisRecord):
             self.held[id(lot)] = [lot, _convert(account, lot.value, self.currency, month)]
 
     def cost(self, account: Any, month: "YearMonth | None" = None) -> float:
-        """The account's basis: each held lot's own, each other lot's engine basis (at ``month``'s rate)."""
+        """The account's basis: each held lot's own, each other lot's engine basis (at the rate of its acquisition
+        month)."""
         total = 0.0
         for lot in account.lots:
             held = self.held.get(id(lot))
-            total += held[1] if held is not None else _convert(account, lot.cost_basis, self.currency, month)
+            total += held[1] if held is not None else _cost(account, lot, lot.cost_basis, self.currency)
         return total
 
     def record(self, change: Any) -> None:
         """Move the held lots' basis along with a sale, a gift or a step-up of the engine's, and keep each sale's
-        adjustment for the seller's return."""
-        if not self.held:
-            return
+        adjustment for the seller's return. In an account in another currency every lot differs from the engine's
+        (its cost is at its acquisition month's rate), so a sale books an adjustment and a step-up holds the lot."""
         account = change.account
+        foreign = account.currency != self.currency
+        if not self.held and not foreign:
+            return
         if change.kind == "stepped_up":
             for lot in account.lots:
                 held = self.held.get(id(lot))
-                if held is not None:
-                    if change.fraction >= 1.0:
-                        del self.held[id(lot)]
-                    else:
-                        value = _convert(account, lot.value, self.currency, change.month)
-                        held[1] += (value - held[1]) * change.fraction
+                if held is None and not foreign:
+                    continue
+                if change.fraction >= 1.0 and not foreign:
+                    del self.held[id(lot)]
+                    continue
+                ours = held[1] if held is not None else _cost(account, lot, lot.cost_basis, self.currency)
+                value = _convert(account, lot.value, self.currency, change.month)
+                self.held[id(lot)] = [lot, ours + (value - ours) * change.fraction]
             return
         delta = 0.0
         for lot, take, value, basis in change.lots:
             held = self.held.get(id(lot))
-            if held is None or value <= 0:
+            if (held is None and not foreign) or value <= 0:
                 continue
-            ours = held[1] * take / value
+            ours = (
+                held[1] * take / value if held is not None else _cost(account, lot, basis * take / value, self.currency)
+            )
             delta += _convert(account, basis * take / value, self.currency, change.month) - ours
-            held[1] -= ours
-            if take >= value - 1e-9:
-                del self.held[id(lot)]
+            if held is not None:
+                held[1] -= ours
+                if take >= value - 1e-9:
+                    del self.held[id(lot)]
         if change.kind == "disposed" and delta:
             self._book(account.person, change.month, delta)
 
 
 class PoolBasis(_BasisRecord):
     """A system's average-cost pool per account: a sale of ``x`` from an account worth ``V`` with pool cost ``C``
-    uses ``C x / V``. A pool starts at the engine's basis when the account is first seen. Each sale's gain is kept
-    by seller and year."""
+    uses ``C x / V``. A pool starts at the engine's basis of the account's lots when the account is first seen, each
+    lot's at the rate of its acquisition month. Each sale's gain is kept by seller and year."""
 
     def __init__(self, currency: str):
         super().__init__(currency)
@@ -160,15 +184,29 @@ class PoolBasis(_BasisRecord):
     def _pool(self, account: Any, basis: float, month: "YearMonth | None") -> list:
         pool = self.pools.get(id(account))
         if pool is None:
-            pool = self.pools[id(account)] = [account, _convert(account, basis, self.currency, month)]
+            pool = self.pools[id(account)] = [account, self._seed(account, basis, month)]
         return pool
+
+    def _seed(self, account: Any, basis: float, month: "YearMonth | None") -> float:
+        """The account's engine basis in the system's currency: its lots' at the rate of each one's acquisition month
+        (``basis`` at ``month``'s rate for an account without lots)."""
+        lots = getattr(account, "lots", None)
+        if lots is None:
+            return _convert(account, basis, self.currency, month)
+        if account.currency == self.currency:
+            return sum(lot.cost_basis for lot in lots)
+        by_month: dict[YearMonth, float] = {}
+        for lot in lots:
+            when = _acquired(account, lot)
+            by_month[when] = by_month.get(when, 0.0) + lot.cost_basis
+        return sum(_convert(account, amount, self.currency, when) for when, amount in by_month.items())
 
     def reset(self, account: Any, month: YearMonth) -> None:
         """Reset the account's pool to its value (at ``month``'s rate)."""
         self._pool(account, account.cost_basis, month)[1] = _convert(account, account.balance, self.currency, month)
 
     def cost(self, account: Any, month: "YearMonth | None" = None) -> float:
-        """The account's pool cost (the engine's basis when first seen)."""
+        """The account's pool cost (the engine's basis of its lots when first seen)."""
         return self._pool(account, account.cost_basis, month)[1]
 
     def record(self, change: Any) -> None:
