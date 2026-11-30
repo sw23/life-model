@@ -20,7 +20,7 @@ the country is asked for. Nothing is loaded for a model that only reads the U.S.
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from ..countries import Country, get_country, known_countries, registry_generation
+from ..countries import Country, get_country, known_countries, on_register, registry_generation
 from .models import BaseFinancialConfigModel, CostLevels, CountryConfigModel
 
 if TYPE_CHECKING:
@@ -35,8 +35,28 @@ class MissingCountryConfigError(ValueError):
 
 def is_tree_model(config_model: "type | None") -> bool:
     """Whether ``config_model`` is a ``FinancialConfig`` tree's: a config model that extends the neutral base
-    (:class:`~life_model.config.models.BaseFinancialConfigModel`), so its tree carries the base's sections."""
+    (:class:`~life_model.config.models.BaseFinancialConfigModel`), so its tree carries the base's sections. One
+    registered pack's may: registering a second is refused."""
     return isinstance(config_model, type) and issubclass(config_model, BaseFinancialConfigModel)
+
+
+def _one_tree(country: Country) -> None:
+    """Refuse ``country`` when its config model extends the neutral base and another registered country's does: the
+    ``FinancialConfig`` tree (``model.config``) is one pack's, and a second would silently stand in for it."""
+    if not is_tree_model(country.config_model):
+        return
+    for other in known_countries():
+        if other.code != country.code and is_tree_model(other.config_model):
+            raise ValueError(
+                f"{country.name} ({country.code})'s config model {country.config_model.__name__} extends "
+                f"BaseFinancialConfigModel, as {other.name} ({other.code})'s {other.config_model.__name__} does: only "
+                "one pack's config model may (it is the FinancialConfig tree behind model.config). Extend "
+                "CountryConfigModel instead, read the shared neutral sections from model.base_config, and reuse or "
+                "extend the neutral section models (BaseHousingConfig, BaseInsuranceConfig, ...) for your own sections."
+            )
+
+
+on_register(_one_tree)
 
 
 class ConfigSet:

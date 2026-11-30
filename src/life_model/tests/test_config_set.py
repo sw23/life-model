@@ -27,7 +27,14 @@ from ..config.models import (
     USConfigModel,
 )
 from ..config.scenarios import set_scenario_directory
-from ..countries import Country, UnknownCountryError, get_country, register_country, unregister_country
+from ..countries import (
+    Country,
+    UnknownCountryError,
+    get_country,
+    known_countries,
+    register_country,
+    unregister_country,
+)
 from ..currency import Currency
 from ..model import LifeModel
 from .spec_helpers import FIXTURE_CONFIG
@@ -349,6 +356,20 @@ class TestCountryConfigs(StubCountryCase):
         finally:
             register_country(STUB, test_only=True)
         self.assertEqual(model.year_config_for("ZZ", 2026).max_pension, 10400)
+
+
+class TestOneTreeModel(unittest.TestCase):
+    """Only one registered pack's config model may extend the neutral base: it is the tree behind ``model.config``."""
+
+    def test_a_second_tree_model_is_refused(self):
+        class SecondTree(BaseFinancialConfigModel, CountryConfigModel):
+            pass
+
+        country = Country(code="ZX", name="Treeland", currency=Currency("ZXD", "X$", 2), config_model=SecondTree)
+        with self.assertRaisesRegex(ValueError, r"Treeland.*\(US\).*only one pack's config model may"):
+            register_country(country, test_only=True)
+        self.assertNotIn("ZX", {c.code for c in known_countries()})
+        self.assertIs(ConfigSet.tree_country(), get_country("US"))
 
 
 class TestCountriesScenarioBlock(StubCountryCase):
