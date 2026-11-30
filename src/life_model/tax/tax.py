@@ -166,6 +166,7 @@ def compute_taxes(
     net_investment_income: float = 0.0,
     se_incomes: "Sequence[float] | None" = None,
     ss_wage_incomes: "Sequence[float] | None" = None,
+    magi_addition: float = 0.0,
 ) -> TaxesDue:
     """Compute income and payroll taxes for a tax unit.
 
@@ -197,6 +198,8 @@ def compute_taxes(
             Schedule SE with the Social Security wage base shared with that worker's W-2 wages.
         ss_wage_incomes: Each worker's W-2 Social Security wages for that sharing (defaults to
             ``wage_incomes``).
+        magi_addition: Income left out of the total that the surtax's MAGI adds back (the foreign earned income
+            excluded, §1411(d)).
     """
     # Deductions are applied to ordinary income first and spill onto the gain only once ordinary
     # income is exhausted — the clamp below is what makes a retiree living on gains alone come out
@@ -213,7 +216,8 @@ def compute_taxes(
 
     # The surtax is levied on the lesser of net investment income and the amount by which MAGI
     # exceeds the threshold. MAGI is a pre-deduction figure, unlike the taxable-income base above.
-    tax_niit = net_investment_income_tax(net_investment_income, total_income, filing_status, config)
+    magi = total_income + magi_addition if magi_addition else total_income
+    tax_niit = net_investment_income_tax(net_investment_income, magi, filing_status, config)
 
     if state_tax is None:
         # ``DEFAULT`` flat rate on the federal *taxable income* (post-deduction) base, not AGI.

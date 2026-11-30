@@ -359,6 +359,9 @@ def premium_tax_credit_figures(unit: "TaxUnit", agi: float, counts: dict) -> "di
     exempt = sum(m.income.tax_exempt_interest for m in unit.members)
     nontaxable_ss = sum(m.income.social_security_benefits - m.income.taxable_social_security for m in unit.members)
     household_income = max(0.0, agi + exempt + nontaxable_ss)
+    abroad = getattr(unit, "abroad", None)
+    if abroad is not None and abroad.excluded > 0:
+        household_income += abroad.excluded  # §36B(d)(2)(B)(i)
     filers = 2 if unit.filing_status.name == "MARRIED_FILING_JOINTLY" else 1
     size = filers + counts["ctc"] + counts["other"]
     return premium_tax_credit(household_income, size, months, unit.filing_status, params)
@@ -464,6 +467,7 @@ def finish_federal(
     if abroad is not None:
         facts.eitc_allowed = abroad.eitc_allowed()
         facts.refundable_ctc_allowed = abroad.excluded <= 0
+        facts.foreign_income_excluded = abroad.excluded
     for line in apply_credits(facts, config):
         taxes.credits += line.total
         taxes.nonrefundable_credits += line.nonrefundable
@@ -534,6 +538,8 @@ def _apply_ira_phaseouts(unit: "TaxUnit") -> None:
     abroad = getattr(unit, "abroad", None)
     if abroad is not None and abroad.excluded <= 0:
         abroad = None
+    if abroad is not None:
+        magi += abroad.excluded  # §219(g)(3)(A)(ii), and §408A(c)(3)(B)(i) through it
     for member in unit.members:
         # The phase-out reduces the member's own limit, the age-50 catch-up included (Pub. 590-A worksheets).
         limit = ira_contribution_limit(member, member.model.year)

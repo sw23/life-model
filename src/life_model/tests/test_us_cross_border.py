@@ -1086,5 +1086,84 @@ class TestRefundableCreditsAbroad(unittest.TestCase):
         self.assertEqual(self._credits(back="2026-07"), (0.0, 2_625.0))
 
 
+class TestTheExclusionInModifiedAGI(unittest.TestCase):
+    """The excluded foreign earned income is added back to every modified AGI that names §911.
+
+    * **Net investment income tax** (§1411(d)): Sam, a U.S. citizen in ZY, earns 1,040,000 ZYD ($130,000), all
+      excluded with Form 2555, and $150,000 of U.S. dividends. MAGI 150,000 + 130,000 = 280,000: 3.8% x min(150,000,
+      280,000 - 200,000) = **3,040**, as without the election.
+    * **Social Security** (§86(b)(2)(A)): Ty, 67, in ZY, earns 400,000 ZYD ($50,000), all excluded, and Social Security
+      of B dollars. Provisional income 50,000 + B / 2 is over the 34,000 upper base, so 85% x B is taxable (the lesser
+      of that and 85% x (provisional - 34,000) + 4,500). Without the add-back it would be B / 2, under 25,000: none.
+    * **The Roth limit** (§408A(c)(3)(B)(i), through §219(g)(3)(A)(ii)): Sam earns 1,360,000 ZYD ($170,000), 132,900
+      excluded, and puts $7,000 in a Roth IRA. MAGI 170,000 is over 2026's 168,000 single phase-out end: returned.
+    * **The child tax credit** (§24(b)(1)), the saver's credit (§25B(e)) and the education credits (§25A(d)(2)) read
+      AGI plus the excluded income: one child on AGI 167,100 with 132,900 excluded is 100,000 over the 200,000
+      threshold, a reduction of 5% x 100,000 = 5,000, more than the 2,200 credit.
+    """
+
+    def _abroad(self, *, wages: float, age: int = 50, dividends: bool = False, roth: bool = False, ss: bool = False):
+        register_stub_countries(self)
+        model = _model()
+        sam = _person(model, "Sam", age, 70, country="ZY", citizenships=["US"], birth=f"{2026 - age}-01")
+        BankAccount(sam, company="ZY Bank", balance=5_000_000, interest_pct=0.0)
+        BankAccount(sam, company="US Bank", balance=10_000, interest_pct=0.0, jurisdiction="US", currency="USD")
+        Job(sam, company="ZY Works", salary=Salary(model, base_annual=wages))
+        if dividends:
+            BrokerageAccount(
+                sam, company="US Broker", lots=[Lot(3_750_000, 3_750_000, "2020-01")], growth_pct=0.0,
+                dividend_yield_pct=4.0, jurisdiction="US", currency="USD",
+            )  # fmt: skip
+        if ss:
+            from ..insurance.social_security import SocialSecurity
+
+            SocialSecurity(sam, claim_age=67, pia_override_monthly=2_000.0)
+        sam.connect_country("US").elections["feie"] = True
+        account = RothIRA(owner=sam, balance=0, growth_pct=0, jurisdiction="US", currency="USD") if roth else None
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            while (model.year, model.month) < (2026, 6):
+                model.step()
+            if account is not None:
+                account.contribute(7_000)
+        _run(self, model)
+        return model, model.tax_returns[(2026, sam.unique_id)], account
+
+    def test_the_net_investment_income_tax(self):
+        _, tax_return, _ = self._abroad(wages=1_040_000, dividends=True)
+        self.assertAlmostEqual(tax_return.total_income, 150_000.0, places=6)
+        self.assertAlmostEqual(tax_return.niit, 0.038 * 80_000, places=6)
+
+    def test_the_taxable_part_of_social_security(self):
+        _, tax_return, _ = self._abroad(wages=400_000, age=67, ss=True)
+        benefits = tax_return.social_security_gross
+        self.assertGreater(benefits, 20_000)
+        provisional = 50_000 + benefits / 2
+        expected = min(0.85 * benefits, 0.85 * (provisional - 34_000) + min(4_500, benefits / 2))
+        self.assertAlmostEqual(tax_return.social_security_taxable, round(expected, 2), places=6)
+
+    def test_the_roth_limit(self):
+        model, _return, account = self._abroad(wages=1_360_000, roth=True)
+        self.assertEqual(account.balance, 0.0)
+        frame = model.ledger.to_frame()
+        returned = frame[frame.cause == "excess Roth IRA contribution returned (MAGI over the limit)"]
+        out = returned[(returned.kind == "withdrawal") & (returned.currency == "USD")]
+        self.assertAlmostEqual(out.amount.sum(), 7_000.0, places=6)
+
+    def test_the_credits_modified_agi(self):
+        from ..tax.credits import ReturnFacts, child_tax_credit_line
+        from ..tax.federal import FilingStatus
+
+        def credit(excluded: float) -> float:
+            facts = ReturnFacts(
+                year=2026, filing_status=FilingStatus.SINGLE, agi=167_100.0, tax_before_credits=30_000.0,
+                ctc_children=1, foreign_income_excluded=excluded,
+            )  # fmt: skip
+            return child_tax_credit_line(facts, _model().config).total
+
+        self.assertEqual(credit(0.0), 2_200.0)
+        self.assertEqual(credit(132_900.0), 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()

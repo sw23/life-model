@@ -67,7 +67,7 @@ class ReturnFacts:
 
     year: int
     filing_status: FilingStatus
-    #: Adjusted gross income (also the MAGI of every credit modeled: no foreign exclusions).
+    #: Adjusted gross income.
     agi: float
     #: Form 1040 line 18: regular tax (line 16) plus AMT.
     tax_before_credits: float
@@ -112,6 +112,16 @@ class ReturnFacts:
     eitc_allowed: bool = True
     #: Whether the additional child tax credit is allowed (not with the foreign earned income exclusion, §24(d)(3)).
     refundable_ctc_allowed: bool = True
+    #: Foreign earned income the return excludes (Form 2555), which the credits' modified AGI adds back.
+    foreign_income_excluded: float = 0.0
+
+    @property
+    def magi(self) -> float:
+        """The modified AGI of the child tax credit (§24(b)(1)), the saver's credit (§25B(e)) and the education
+        credits (§25A(d)(2)): AGI plus the excluded foreign earned income."""
+        if self.foreign_income_excluded:
+            return self.agi + self.foreign_income_excluded
+        return self.agi
 
     @property
     def joint(self) -> bool:
@@ -263,10 +273,10 @@ def _ctc_line(
 
 def child_tax_credit_line(facts: ReturnFacts, config: "FinancialConfig") -> CreditLine:
     """Schedule 8812: the child tax credit and credit for other dependents (line 19) and the
-    additional child tax credit (line 28, none when not allowed), with MAGI = AGI (preferential income included)."""
+    additional child tax credit (line 28, none when not allowed), on the modified AGI (:attr:`ReturnFacts.magi`)."""
     line = _ctc_line(
         facts.ctc_children,
-        facts.agi,
+        facts.magi,
         facts.tax_left,
         facts.filing_status,
         config,
@@ -431,7 +441,7 @@ def education_credits(facts: ReturnFacts, config: "FinancialConfig") -> CreditLi
             llc_expenses += expenses
     phaseout = edu.phaseout_joint if facts.joint else edu.phaseout_single
     # Form 8863 line 6: the fraction is rounded to at least three places (three here).
-    fraction = round(phaseout.fraction_allowed(facts.agi), 3)
+    fraction = round(phaseout.fraction_allowed(facts.magi), 3)
     aotc *= fraction
     llc = min(llc_expenses, edu.llc_expense_limit) * edu.llc_rate / 100 * fraction
     refundable = aotc * edu.aotc_refundable_percent / 100
@@ -475,7 +485,7 @@ def savers_credit(facts: ReturnFacts, config: "FinancialConfig") -> CreditLine:
         for amount, age in zip(facts.savers_contributions, facts.ages, strict=False)
         if age >= statute.savers_credit_min_age
     )
-    rate = savers_credit_rate(facts.agi, facts.filing_status, params)
+    rate = savers_credit_rate(facts.magi, facts.filing_status, params)
     if eligible <= 0 or rate <= 0:
         return CreditLine("savers_credit")
     credit = min(eligible * rate / 100, facts.tax_left)

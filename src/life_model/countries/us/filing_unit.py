@@ -434,7 +434,8 @@ class USFilingUnit:
         member's benefits, plus any prospective ordinary (``additional_income``: a pre-tax draw or
         short-term gain being sized) or preferential income. So a joint return pools the spouse's
         wages, RSU vests and the year's gains count whenever they were booked, and a withdrawal the
-        solver sizes raises the taxable share it is sized against (the "tax torpedo").
+        solver sizes raises the taxable share it is sized against (the "tax torpedo"). The foreign earned income
+        excluded counts too (§86(b)(2)(A)).
         """
         from .social_security import taxable_social_security
 
@@ -450,6 +451,8 @@ class USFilingUnit:
                 + ledger.preferential_income
                 + ledger.tax_exempt_interest
             )
+        if self.abroad is not None and self.abroad.excluded:
+            other_income += self.abroad.excluded
         return taxable_social_security(benefits, other_income, self.filing_status, self.config)
 
     def _post_taxable_social_security(self, additional_income: float = 0.0, additional_preferential: float = 0.0):
@@ -525,6 +528,7 @@ class USFilingUnit:
             net_investment_income=self.net_investment_income + additional_preferential + additional_short_term,
             se_incomes=se_profits(self),
             ss_wage_incomes=ss_wages(self),
+            magi_addition=self.abroad.excluded if self.abroad is not None else 0.0,
         )
         if self.abroad is not None:
             self.abroad.stack(taxes, self.filing_status, self.config)

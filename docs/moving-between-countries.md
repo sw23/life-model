@@ -273,7 +273,11 @@ months abroad up to the year's limit (`tax_years.<year>.foreign_earned_income_ex
 months, with §911(f) stacking; the foreign tax on the excluded part is not creditable, and an IRA contribution is
 limited to the U.S.-taxable compensation (on a joint return, a spouse with less may use the couple's, less the other
 spouse's own IRA contributions: IRC §219(c)); the excess is returned at the year end. Without an exclusion the
-compensation test is not applied, as in a U.S.-only model. The earned income credit needs the head's main home in
+compensation test is not applied, as in a U.S.-only model. The excluded income is added back to every modified AGI
+that names §911: the net investment income tax's (§1411(d)), Social Security's provisional income (§86(b)(2)(A)), the
+IRA deduction and Roth phase-outs (§219(g)(3)(A)(ii), §408A(c)(3)(B)(i)), the premium tax credit's household income
+(§36B(d)(2)(B)), and the child tax, saver's and education credits (§24(b)(1), §25B(e), §25A(d)(2)). The earned
+income credit needs the head's main home in
 the U.S. for more than half the year (seven months of residence), and neither it nor the refundable child tax credit
 is allowed with the exclusion; a return with a non-resident alien month gets no earned income credit (IRC §32(c),
 §24(d)(3)).
@@ -309,7 +313,7 @@ FBAR and Form 8938 are not modeled) and `medicare_part_b_gap` (a U.S. person abr
 | Non-resident tax | Final: withheld at payment or figured on the return, and nothing more is due. | A withholding credited on a return the person files or elects (`final=False`, refused), such as an election to be taxed on net income. |
 | Withholding on a pension paid abroad | Paid from the person's bank right after the payment arrives (in a model with more than one country). | Withholding by a payer's certificate or a reduced-rate form; a pension in a one-country model is not asked. |
 | The tax by source a residence system reports | Its tax spread over its income in proportion to each category and source, less the credit for each. | The system's own ordering of income slices. |
-| The exclusion | Foreign earned income up to the limit, prorated by months abroad. | Day-count tests, the housing exclusion and the exclusion's effect on other credits. |
+| The exclusion | Foreign earned income up to the limit, prorated by months abroad. | Day-count tests and the housing exclusion. |
 | A deemed disposition | Every account in scope at its value in the move month; exemptions are predicates. | Elections to defer, security posting and property brought in by a short-term resident (the exemption covers all of their accounts). |
 | A basis reset | Each account in scope to its value in the arrival month. | Per-property elections. |
 | A system's basis of a lot in another currency | The cost at the rate of the lot's acquisition month; a lot acquired before the run at the run's first month's rate. | The rate history before the run (a statement's basis in the system's currency). |
@@ -325,7 +329,7 @@ FBAR and Form 8938 are not modeled) and `medicare_part_b_gap` (a U.S. person abr
 | Form 1116 limit | Gross foreign-source income over the return's total income, by passive and general categories; re-sourced income in a separate category for each treaty and category (§904(d)(6), Treas. Reg. §1.904-4(k)), with its own carryovers. | Allocating deductions, and the qualified dividend and capital gain adjustments. |
 | A state's part-year return after months abroad | The income of the months abroad is in the year's income but taxed by no state; the exclusion is left out; the year-end additions are spread evenly over the months. | A state that follows the federal exclusion (its year's income would be less), and when in the year a fund's value or a loan's exchange gain arose. |
 | The earned income credit abroad | A U.S. main home for more than half the year is more than six months of U.S. residence of the head. | Days, and the main home of U.S. military personnel stationed abroad (which counts as in the U.S.). |
-| Form 2555 | Foreign wages and self-employment income of the months abroad, prorated by those months; §911(f) stacking on the regular tax. | Day counts, the bona fide residence and physical presence tests, the housing exclusion, and the AMT's stacking. |
+| Form 2555 | Foreign wages and self-employment income of the months abroad, prorated by those months; §911(f) stacking on the regular tax; the whole excluded amount added back to each modified AGI. | Day counts, the bona fide residence and physical presence tests, the housing exclusion, the AMT's stacking, and the deductions §911(d)(6) disallows netted from an add-back (§1411(d)(2)). |
 | PFIC | Mark-to-market every year as ordinary income; the first year includes the whole unrealized gain. | The §1291 excess-distribution regime and the qualified electing fund election. |
 | A U.S. person's foreign pension | Treaty-deferred: the engine's basis-first withdrawals; contributions are basis except a later U.S. person's that the foreign country deducted. | Pro-rata recovery, and contributions made while a U.S. person counted apart. |
 | §988 on a loan | Each loan's year of principal repaid is one transaction (a gain over $200 taxed, a loss not deducted), at the year's average rate. | Each payment as its own transaction. |
