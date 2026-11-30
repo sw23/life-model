@@ -96,6 +96,8 @@ class USTaxSystem(TaxSystemDefaults):
     #: The U.S. foreign tax credit is not modeled, so the coordinator passes no later system's source tax and no
     #: residence system's tax to the U.S. return.
     credits_foreign_tax = False
+    #: A U.S. citizen or permanent resident is taxed on worldwide income wherever they live (``connections``).
+    taxes_citizens_abroad = True
 
     # ----------------------------------------------------------------------------------------------
     # Who the U.S. taxes, and their returns

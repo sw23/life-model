@@ -1,0 +1,449 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""Departure and arrival rules, a retiree drawing from abroad, health gaps, foreign accounts and currency in the tax
+base, run with the stub countries ZZ and ZY under strict checks with per-currency conservation.
+
+Rates are fixed at 2 ZYD per ZZD (4 ZZD and 8 ZYD per USD), with no spread, unless a test says otherwise. ZZ taxes
+residents 10% and a non-resident's ZZ-source pension 15%; ZY taxes residents 10% up to 10,000 ZYD and 30% above.
+
+Worksheet
+=========
+
+**A ZZ citizen emigrates to ZY in July** (:class:`TestAnEmigrantInJuly`). Ema lives in ZZ, earns 5,000 ZZD a month
+from a ZZ job (which ends with the move) and a ZY pension of 1,000 ZYD a month, and holds a ZZD fund worth 30,000
+(cost 10,000) that does not grow. She moves to ZY in July 2030 and sells 15,000 ZZD of the fund in October. ZZ deems
+the fund sold at departure; ZY resets its average-cost pool to the value on arrival and prorates its 1,000 ZYD personal
+credit by the months it taxes her.
+
+* **ZZ (resident January-June).** Wages 30,000, the pension's 6,000 ZYD = 3,000 ZZD, the deemed gain
+  30,000 - 10,000 = 20,000: income 53,000, tax **5,300 ZZD**. ZZ's own basis of the fund is now 30,000; the October
+  sale is a non-resident's capital gain, which ZZ does not tax.
+* **ZY (resident July-December).** The pension's 6,000 ZYD; the sale: proceeds 15,000 ZZD = 30,000 ZYD against half of
+  the 60,000 ZYD pool = 0 gain (the engine's gain is 10,000 ZZD). Tax 600, less the personal credit prorated to
+  1,000 x 6 / 12 = 500: **100 ZYD**.
+
+**A ZZ retiree in ZY** (:class:`TestARetireeAbroad`). Rae (born 1956-01) is a ZZ citizen living in ZY. Her ``zz_rif`` of
+150,000 ZZD pays its minimum, 150,000 / (90 - 74) = 9,375 ZZD in 2030 (781.25 a month). ZZ's pension here is a flat 300
+ZZD a month after 10 years of coverage, paid abroad on 5 years of its own record; she has 6 ZZ years and 8 years in a
+ZY coverage program the treaty links to it. The treaty caps a periodic pension's source tax at 10% and leaves public
+pensions to the residence country.
+
+* **Totalized eligibility:** 6 + 8 = 14 years, so the pension is 300 x 6 / 14 = **128.57 ZZD** a month (1,542.86 a
+  year); with only 4 ZZ years it is eligible (4 + 8 = 12) but not paid abroad.
+* **ZZ:** 10% (not 15%) withheld from each minimum, 78.125 a month, **937.50** in the year, its final tax; nothing from
+  the public pension.
+* **ZY:** income 2 x (9,375 + 1,542.86) = 21,835.71 ZYD; tax 1,000 + 30% x 11,835.71 = 4,550.71; credit 2 x 937.50 =
+  1,875: **2,675.71 ZYD**.
+
+**A move into a waiting period** (:class:`TestAHealthWaitingPeriod`). Hal moves from ZY (no public health model) to
+ZZ in July 2030; ZZ covers a new resident after **3** months, at 1,200 ZZD a year. Without a bridge plan he is
+uncovered July-September and pays ZZ's premium from October: **300 ZZD**. With a bridge plan of 3 months at 150 ZZD,
+he pays **450** for July-September, then the same 300. Had ZY covered him abroad, there would be no gap.
+
+**A foreign account by default** (:class:`TestAForeignAccountByDefault`). Zoe lives in ZY with a ``zz_tfsa`` of 10,000
+ZZD growing 12% a year. ZY has no rule for it and, by default, taxes its growth every year: 1,200 ZZD = 2,400 ZYD, tax
+**240 ZYD**; under a treaty that recognizes tax-free savings as deferred when the owner elects it, and with the
+election, **0**.
+
+**An exchange gain on a loan** (:class:`TestAnExchangeGainOnALoan`). Lou lives in ZY with a ZZD loan of 12,000 at 0%
+over two years (500 a month), taken in January 2030 at 2 ZYD per ZZD; in 2031 the rate is 1.6. 2031's 6,000 ZZD of
+principal cost 6,000 x 1.6 = 9,600 ZYD against 12,000 when borrowed: a gain of 2,400, of which ZY taxes the part above
+its 200 de-minimis: 2,200, tax **220 ZYD**.
+"""
+
+import unittest
+import warnings
+
+from ..account.bank import BankAccount
+from ..account.brokerage import BrokerageAccount, Lot
+from ..account.pension import Pension
+from ..account.registered import RegisteredAccount
+from ..checks import assert_conservation
+from ..countries.treaties import Article, Recognition, Treaty, register_treaty, unregister_treaty
+from ..cross_border import (
+    DeemedDisposition,
+    ForeignAccountDefault,
+    FxConversion,
+    FxGainRule,
+    asset_fx_gain,
+    short_term_resident,
+    situated_in,
+)
+from ..debt.car_loan import CarLoan
+from ..health_system import coverage_gap_months
+from ..healthcare.public_coverage import BridgeCoverage, PublicHealthCoverage
+from ..insurance.public_pension import PublicPensionClaim
+from ..jurisdiction import Jurisdiction
+from ..model import EventKind, LifeModel
+from ..people.family import Family
+from ..people.person import Person, Spending
+from ..public_pension import PublicPensionDefaults, Totalization
+from ..spec.io import loads
+from ..spec.validate import validate_spec
+from ..work.job import Job, Salary
+from .stub_countries import register_stub_countries, stub_fx_config
+from .stub_countries.accounts import ZZ_RIF, ZZ_TFSA
+from .stub_countries.zy import ZY_PERSONAL_CREDIT, ZYTaxSystem, register_zy
+from .stub_countries.zz import ZZCoveragePension, ZZHealthSystem, ZZTaxSystem, register_zz, zz_nonresident
+
+
+def _model(end_year: int = 2030, fx=None) -> LifeModel:
+    return LifeModel(start_year=2030, end_year=end_year, seed=1, checks="strict", config=stub_fx_config(fx))
+
+
+def _quiet(fn, *args):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return fn(*args)
+
+
+def _step_to(model, year: int, month: int) -> None:
+    while (model.year, model.month) < (year, month):
+        _quiet(model.step)
+
+
+def _person(model, name, age, country, **kwargs) -> Person:
+    return Person(Family(model), name, age, 65, Spending(model, base_annual=0.0), country=country, **kwargs)
+
+
+def _checked(test, model) -> None:
+    test.assertEqual(model.invariant_violations, [])
+    assert_conservation(model, monthly=True)
+
+
+class TestAnEmigrantInJuly(unittest.TestCase):
+    def test_a_deemed_disposition_at_departure_and_a_basis_reset_on_arrival(self):
+        zz, zy = register_stub_countries(
+            self,
+            zz=ZZTaxSystem(departure=DeemedDisposition()),
+            zy=ZYTaxSystem(
+                average_cost=True, steps_up_on_arrival=True, personal_credit=ZY_PERSONAL_CREDIT, prorate_part_year=True
+            ),
+        )
+        model = _model()
+        ema = _person(model, "Ema", 60, "ZZ", citizenships=["ZZ"])
+        BankAccount(ema, company="ZZ Bank", balance=10_000, interest_pct=0.0)
+        Job(ema, company="ZZ Works", salary=Salary(model, base_annual=60_000))
+        Pension(ema, company="ZY Fund", vesting_years=0, benefit_annual=12_000, start_age=59, jurisdiction="ZY")
+        fund = BrokerageAccount(
+            ema, company="ZZ Fund", lots=[Lot(30_000, 10_000, "2020-01")], growth_pct=0.0, dividend_yield_pct=0.0
+        )
+        _step_to(model, 2030, 7)
+        ema.move(Jurisdiction("ZY"))
+        self.assertEqual(zz.deemed[(ema.unique_id, 2030)], [(7, 20_000.0)])
+        self.assertEqual([basis for _, basis in zz.lot_basis.values()], [30_000.0])
+        self.assertEqual(zy.pools[id(fund)][1], 60_000.0)
+        _step_to(model, 2030, 10)
+        ema.withdraw_from_brokerage_accounts(15_000)
+        _quiet(model.run)
+        _checked(self, model)
+        zz_return = zz.settled[(2030, ema.unique_id)][0]
+        self.assertAlmostEqual(zz_return.detail.deemed_gain, 20_000.0, places=6)
+        self.assertAlmostEqual(zz_return.detail.resident_income, 53_000.0, places=6)
+        self.assertAlmostEqual(zz_return.total, 5_300.0, places=6)
+        zy_return = zy.settled[(2030, ema.unique_id)][0]
+        self.assertAlmostEqual(zy_return.detail.pool_gains, 0.0, places=6)
+        self.assertAlmostEqual(zy_return.detail.income, 6_000.0, places=6)
+        self.assertAlmostEqual(zy_return.credits_nonrefundable_used, 500.0, places=6)
+        self.assertAlmostEqual(zy_return.total, 100.0, places=6)
+        # The engine's lot keeps its basis: its gain on the sale is 10,000 ZZD.
+        self.assertEqual([lot.cost_basis for lot in fund.lots], [5_000.0])
+
+    def test_exemptions_read_the_timeline_and_the_situs(self):
+        register_stub_countries(self)
+        model = _model()
+        ema = _person(model, "Ema", 70, "ZZ")
+        fund = BrokerageAccount(ema, company="ZZ Fund", balance=1_000, growth_pct=0.0, jurisdiction="ZZ")
+        self.assertTrue(short_term_resident("ZY")(fund, ema, (2030, 7)))
+        self.assertFalse(short_term_resident("ZZ")(fund, ema, (2030, 7)))
+        self.assertTrue(short_term_resident("ZZ", months=200)(fund, ema, (2030, 7)))
+        self.assertTrue(situated_in("ZZ")(fund, ema, (2030, 7)))
+        self.assertFalse(situated_in("ZY")(fund, ema, (2030, 7)))
+        with self.assertRaises(ValueError):
+            DeemedDisposition(at="cost")
+
+
+class _FlatZZPension(ZZCoveragePension):
+    """A ZZ pension of a flat 300 ZZD a month after 10 years of coverage, paid abroad on 5 years of its own record."""
+
+    minimum_years = 10.0
+    abroad_minimum_years = 5.0
+
+    def benefit(self, claim) -> float:
+        return 300.0
+
+    def benefit_for_periods(self, claim, periods):
+        return 300.0
+
+
+class _ZYCoverage(PublicPensionDefaults):
+    """A ZY coverage program (the ZY periods the treaty links to the ZZ pension)."""
+
+    program = "zy_coverage"
+    country = "ZY"
+    currency = "ZYD"
+    name = "ZY coverage"
+
+    def benefit(self, claim) -> float:
+        return 0.0
+
+
+class TestARetireeAbroad(unittest.TestCase):
+    def _run(self, zz_years: int):
+        nonresident = zz_nonresident(
+            rates_pct={"pension": 15.0, "pension_lump_sum": 15.0, "public_pension": 15.0},
+            at_payment={"account", "public_pension"},
+        )
+        zz_pension, zy_coverage = _FlatZZPension(), _ZYCoverage()
+        zz = register_zz(self, system=ZZTaxSystem(nonresident=nonresident), pension=zz_pension).tax_system
+        zy = register_zy(self, system=ZYTaxSystem(taxes_public_pensions=True), pensions=(zy_coverage,)).tax_system
+        treaty = Treaty(
+            {"ZZ", "ZY"},
+            articles={"pension": {"source_cap_pct": 10}, "public_pension": Article("residence")},
+            totalization=Totalization(frozenset({frozenset({"zz_pension", "zy_coverage"})})),
+        )
+        register_treaty(treaty, test_only=True)
+        self.addCleanup(unregister_treaty, "ZZ", "ZY")
+        model = _model()
+        rae = _person(model, "Rae", 74, "ZY", citizenships=["ZZ"], birth="1956-01")
+        BankAccount(rae, company="ZY Bank", balance=10_000, interest_pct=0.0)
+        rif = RegisteredAccount(rae, ZZ_RIF, balance=150_000, opening_room=0.0, growth_pct=0.0)
+        for year in range(2010, 2010 + zz_years):
+            zz_pension.record_for(rae).add(40_000.0, year)
+        for year in range(2015, 2023):
+            zy_coverage.record_for(rae).add(50_000.0, year)
+        claim = PublicPensionClaim(rae, "zz_pension", claim_age=65)
+        _quiet(model.run)
+        _checked(self, model)
+        return zz, zy, rae, rif, claim
+
+    def test_treaty_caps_totalized_eligibility_and_payment_abroad(self):
+        zz, zy, rae, rif, claim = self._run(zz_years=6)
+        self.assertTrue(claim.eligible)
+        self.assertAlmostEqual(rif.balance, 150_000 - 9_375, places=6)
+        frame = rae.model.ledger.to_frame()
+        paid = frame[frame.source == "ZZ pension"]
+        self.assertEqual(len(paid), 12)
+        self.assertAlmostEqual(paid.amount.sum(), 300 * 6 / 14 * 12, places=4)
+        withheld = frame[frame.cause == "ZZ non-resident tax withheld"]
+        self.assertEqual(len(withheld), 12)
+        self.assertAlmostEqual(withheld.amount.sum(), 937.5, places=6)
+        zz_return = zz.settled[(2030, rae.unique_id)][0]
+        self.assertAlmostEqual(zz_return.detail.nonresident_tax, 937.5, places=6)
+        self.assertAlmostEqual(zz_return.balance_due, 0.0, places=6)
+        zy_return = zy.settled[(2030, rae.unique_id)][0]
+        self.assertAlmostEqual(zy_return.detail.income, 2 * (9_375 + 300 * 6 / 14 * 12), places=4)
+        self.assertAlmostEqual(zy_return.foreign_tax_credit, 1_875.0, places=6)
+        self.assertAlmostEqual(zy_return.total, 2_675.71, places=2)
+
+    def test_eligible_by_totalization_but_not_paid_abroad(self):
+        _zz, _zy, rae, _rif, claim = self._run(zz_years=4)
+        self.assertTrue(claim.eligible)
+        frame = rae.model.ledger.to_frame()
+        self.assertTrue(frame[frame.source == "ZZ pension"].empty)
+
+
+class TestAHealthWaitingPeriod(unittest.TestCase):
+    def _run(self, bridge=None):
+        health = ZZHealthSystem()
+        health.waiting_period_months = 3
+        register_zz(self, health_system=health)
+        register_zy(self)
+        model = _model()
+        hal = Person(Family(model), "Hal", 50, 65, Spending(model, base_annual=1_200.0), country="ZY")
+        BankAccount(hal, company="ZY Bank", balance=20_000, interest_pct=0.0)
+        BankAccount(hal, company="ZZ Bank", balance=5_000, interest_pct=0.0, jurisdiction="ZZ")
+        coverage = PublicHealthCoverage(hal)
+        _step_to(model, 2030, 7)
+        hal.move(Jurisdiction("ZZ"), bridge_coverage=bridge)
+        _quiet(model.run)
+        _checked(self, model)
+        (switched,) = [e for e in model.event_log.list if e.kind == EventKind.HEALTH_SYSTEM_SWITCHED]
+        return model, coverage, switched
+
+    def test_no_coverage_during_the_wait(self):
+        _, coverage, switched = self._run()
+        self.assertEqual(switched.details["coverage_gap_months"], 3)
+        self.assertNotIn("bridge_months", switched.details)
+        self.assertAlmostEqual(coverage.stat_medical_costs, 300.0, places=6)
+
+    def test_a_bridge_plan_covers_the_gap(self):
+        model, coverage, switched = self._run({"months": 3, "monthly_premium": 150.0})
+        self.assertEqual(switched.details["bridge_months"], 3)
+        (bridge,) = [a for a in model.agents if isinstance(a, BridgeCoverage)]
+        self.assertEqual(bridge.charged, 3)
+        self.assertAlmostEqual(bridge.stat_medical_costs, 450.0, places=6)
+        self.assertAlmostEqual(coverage.stat_medical_costs, 300.0, places=6)
+
+    def test_a_system_that_covers_abroad_leaves_no_gap(self):
+        health = ZZHealthSystem()
+        health.waiting_period_months = 3
+        register_zz(self, health_system=health)
+        register_zy(self)
+        self.assertEqual(coverage_gap_months("ZY", "ZZ"), 3)
+        self.assertEqual(coverage_gap_months("ZZ", "ZY"), 0)
+        health.covers_abroad = True
+        self.assertEqual(coverage_gap_months("ZZ", "ZZ"), 0)
+
+
+class TestAForeignAccountByDefault(unittest.TestCase):
+    def _run(self, treaty: bool):
+        _zz, zy = register_stub_countries(self, zy=ZYTaxSystem(foreign_account_default=ForeignAccountDefault()))
+        if treaty:
+            recognition = Recognition("tax_free_savings", "zz_tfsa_election")
+            register_treaty(Treaty({"ZZ", "ZY"}, deferral_recognition={"ZY": (recognition,)}), test_only=True)
+            self.addCleanup(unregister_treaty, "ZZ", "ZY")
+        model = _model()
+        zoe = _person(model, "Zoe", 50, "ZY")
+        BankAccount(zoe, company="ZY Bank", balance=10_000, interest_pct=0.0)
+        tfsa = RegisteredAccount(zoe, ZZ_TFSA, balance=10_000, opening_room=0.0, growth_pct=12.0)
+        if treaty:
+            zoe.connect_country("ZY").elections["zz_tfsa_election"] = True
+        _quiet(model.run)
+        _checked(self, model)
+        return zy, zoe, tfsa
+
+    def test_growth_is_taxed_every_year(self):
+        zy, zoe, tfsa = self._run(treaty=False)
+        self.assertEqual(zy.treatment_source(ZZ_TFSA, zoe, 2030), "default")
+        self.assertEqual(tfsa.classes(2030), ("taxable",))
+        self.assertAlmostEqual(tfsa.balance, 11_200.0, places=6)
+        result = zy.settled[(2030, zoe.unique_id)][0]
+        self.assertAlmostEqual(result.detail.income, 2_400.0, places=6)
+        self.assertAlmostEqual(result.total, 240.0, places=6)
+
+    def test_a_treaty_election_defers_it(self):
+        zy, zoe, tfsa = self._run(treaty=True)
+        self.assertEqual(zy.treatment_source(ZZ_TFSA, zoe, 2030), "treaty")
+        self.assertEqual(tfsa.classes(2030), ("tax_deferred",))
+        self.assertAlmostEqual(zy.settled[(2030, zoe.unique_id)][0].total, 0.0, places=6)
+
+
+class TestAnExchangeGainOnALoan(unittest.TestCase):
+    def test_the_gain_above_the_de_minimis_is_taxed(self):
+        fx = {"USD/ZZD": (4.0, {}), "USD/ZYD": (8.0, {}), "ZZD/ZYD": (2.0, {2031: 1.6})}
+        _zz, zy = register_stub_countries(self, zy=ZYTaxSystem(fx_gain_rule=FxGainRule(de_minimis=200.0)))
+        model = _model(2031, fx)
+        lou = _person(model, "Lou", 50, "ZY")
+        BankAccount(lou, company="ZY Bank", balance=50_000, interest_pct=0.0)
+        CarLoan(lou, original_amount=12_000, term_years=2, rate_pct=0.0, jurisdiction="ZZ")
+        _quiet(model.run)
+        _checked(self, model)
+        (gain,) = zy.fx_gains(lou, 2031)
+        self.assertAlmostEqual(gain, 2_400.0, places=6)
+        result = zy.settled[(2031, lou.unique_id)][0]
+        self.assertAlmostEqual(result.detail.income, 2_200.0, places=6)
+        self.assertAlmostEqual(result.total, 220.0, places=6)
+        self.assertAlmostEqual(zy.settled[(2030, lou.unique_id)][0].total, 0.0, places=6)
+
+
+class TestFxRules(unittest.TestCase):
+    def test_the_gain_rule(self):
+        self.assertEqual(FxGainRule(de_minimis=200).taxable_amount([300.0, -50.0]), 50.0)
+        self.assertEqual(FxGainRule(de_minimis=200, per="transaction").taxable_amount([300.0, 150.0]), 100.0)
+        self.assertEqual(FxGainRule(losses_deductible=False).taxable_amount([-300.0]), 0.0)
+        self.assertEqual(FxGainRule().taxable_amount([-300.0]), -300.0)
+        self.assertEqual(FxGainRule(taxable=False).taxable_amount([300.0]), 0.0)
+
+    def test_conversion_rules_and_an_asset_gain(self):
+        from ..tax.income import IncomeEntry, IncomeType
+
+        fx = {"USD/ZZD": (4.0, {}), "USD/ZYD": (8.0, {}), "ZZD/ZYD": (2.0, {"2030-12": 3.2})}
+        register_stub_countries(self)
+        model = _model(fx=fx)
+        entry = IncomeEntry(IncomeType.WAGES, 100.0, month=12, currency="ZZD", year=2030)
+        self.assertAlmostEqual(FxConversion().amount(entry, "ZYD", model.fx, 2030), 320.0)
+        self.assertAlmostEqual(
+            FxConversion(by_category={"wages": "annual_average"}).amount(entry, "ZYD", model.fx, 2030), 210.0
+        )
+        self.assertAlmostEqual(asset_fx_gain(100.0, "ZZD", "ZYD", (2030, 1), (2030, 12), model.fx), 120.0)
+        with self.assertRaises(ValueError):
+            FxConversion(default="weekly")
+
+
+SPEC = """
+meta: {name: Movers, start_year: 2030, end_year: 2031, reporting_currency: ZYD}
+economy:
+  currencies:
+    ZZD: {inflation_pct: 0}
+  fx:
+    cost_pct: 0
+    pairs:
+      ZZD/ZYD: {rate: 2}
+people:
+  - id: hal
+    name: Hal
+    age: 50
+    retirement_age: 65
+    country: ZY
+    citizenship: [ZY]
+    spending: {amount_annual: 12000, growth_pct: 0}
+    accounts:
+      - {kind: bank, id: hal_bank, company: ZY Bank, balance: 1000, interest_pct: 0}
+      - {kind: zz_tfsa, country: ZZ, id: hal_tfsa, balance: 1000, opening_room: 0, growth_pct: 0}
+events:
+  - {action: move, person: hal, at: {year: 2030, month: 7}, country: ZZ}
+"""
+
+
+class TestTheValidator(unittest.TestCase):
+    def test_a_health_gap_and_a_foreign_account_default_are_warned(self):
+        health = ZZHealthSystem()
+        health.waiting_period_months = 3
+        register_zz(self, health_system=health, fragment=True)
+        register_zy(self, system=ZYTaxSystem(foreign_account_default=ForeignAccountDefault()), fragment=True)
+        findings = validate_spec(loads(SPEC))
+        codes = {(f.code, f.path) for f in findings}
+        self.assertIn(("health_coverage_gap", "events[0]"), codes)
+        self.assertIn(("foreign_account_default_treatment", "people[0].accounts[1]"), codes)
+        self.assertEqual([f for f in findings if f.level == "error"], [])
+
+
+CITIZEN_SPEC = """
+meta: {name: Citizen, start_year: 2030, end_year: 2030, reporting_currency: ZZD}
+economy:
+  fx:
+    cost_pct: 0
+    pairs:
+      USD/ZZD: {rate: 4}
+people:
+  - id: cy
+    name: Cy
+    age: 50
+    retirement_age: 65
+    country: ZZ
+    citizenship: [ZZ, ZY]
+    spending: {amount_annual: 12000, growth_pct: 0}
+    accounts:
+      - {kind: bank, id: cy_bank, company: ZZ Bank, balance: 1000, interest_pct: 0}
+"""
+
+
+class TestTheValidatorsCurrencyChecks(unittest.TestCase):
+    def _codes(self, text, zy=None):
+        register_zz(self, fragment=True)
+        register_zy(self, system=zy, fragment=True)
+        return {(f.code, f.path) for f in validate_spec(loads(text))}
+
+    def test_a_citizenship_needs_a_rate_only_when_its_country_taxes_citizens_abroad(self):
+        self.assertNotIn(("missing_fx_pair", "people[0].citizenship[1]"), self._codes(CITIZEN_SPEC))
+
+    def test_a_citizenship_of_a_country_taxing_citizens_abroad_needs_a_rate(self):
+        codes = self._codes(CITIZEN_SPEC, zy=ZYTaxSystem(taxes_citizens_abroad=True))
+        self.assertIn(("missing_fx_pair", "people[0].citizenship[1]"), codes)
+
+    def test_a_stochastic_rate_correlated_with_equities_needs_their_series(self):
+        text = CITIZEN_SPEC.replace(
+            "      USD/ZZD: {rate: 4}",
+            "      USD/ZZD: {rate: 4, mode: stochastic, volatility_pct: 8, equity_correlation: {USD: 0.3}}",
+        )
+        codes = self._codes(text)
+        self.assertIn(("missing_currency_series", "economy.fx.pairs['USD/ZZD'].equity_correlation"), codes)
+        self.doCleanups()
+        text = text.replace("economy:\n", "economy:\n  currencies:\n    USD: {}\n")
+        self.assertNotIn(
+            ("missing_currency_series", "economy.fx.pairs['USD/ZZD'].equity_correlation"), self._codes(text)
+        )

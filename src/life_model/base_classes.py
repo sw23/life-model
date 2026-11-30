@@ -508,6 +508,11 @@ class Loan(LifeModelAgent, ABC):
         self.interest_paid_this_year += interest
         self._principal_paid_this_year = getattr(self, "_principal_paid_this_year", 0.0) + principal
 
+    @property
+    def principal_paid_this_year(self) -> float:
+        """The principal repaid so far this year (scheduled and extra payments)."""
+        return getattr(self, "_principal_paid_this_year", 0.0)
+
     def on_year_start(self):
         # The year's interest accumulates from zero (the deduction and stats read it at year end).
         self.interest_paid_this_year = 0.0

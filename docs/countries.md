@@ -677,8 +677,10 @@ mechanism a real country needs, so a pack like Canada's needs no engine change f
 | A benefit clawed back through the tax | ZY recovers its pension at 15% of income above 40,000 ZYD | `TestThePensionRecovery` |
 | Property rules at closing and probate | ZY's 2% transfer tax and 1.5% probate | `test_country_hooks`, `test_two_country_exit` |
 | A mortgage insurance premium added to the principal | ZY's 4% premium below 20% down | `TestFinancedPremium` |
-| A departure tax and an arrival step-up | ZY's deemed disposition at 30% and its step-up of its own cost; ZZ steps an arriving resident's lots up | `test_two_country_exit` |
-| A source country's final tax withheld at payment | ZZ's 15% on a non-resident's plan withdrawals | `test_two_country_exit` |
+| A departure tax and an arrival step-up | ZY's deemed disposition at 30% and its step-up of its own cost; ZZ steps an arriving resident's lots up (`DeemedDisposition`, `BasisReset`) | `test_two_country_exit`, `test_cross_border_moves` |
+| A source country's final tax withheld at payment | ZZ's 15% on a non-resident's plan withdrawals (`NonresidentWithholding`), and optionally on pensions and public pensions | `test_two_country_exit`, `test_cross_border_relief` |
+| Taxing citizens abroad, a foreign tax credit with carryovers and re-sourcing | ZY's `taxes_citizens_abroad` and `foreign_tax_credit`; ZZ's `foreign_tax_credit` | `test_cross_border_relief` |
+| Totalization and payment abroad, health waiting periods, foreign accounts, exchange gains | `PublicPension.payable_benefit` / `payable_abroad`; ZZ's waiting period; ZY's `foreign_account_default` and `fx_gain_rule` | `test_cross_border_moves` |
 
 `tests/test_two_country_exit.py` runs a couple through both full packs from a spec under strict checks: working and
 saving in ZZ, a move to ZY in July 2032, a drawdown of the ZZ plan from ZY (ZZ's 15% withheld, ZY's tax with its

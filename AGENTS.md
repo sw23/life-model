@@ -170,6 +170,15 @@ fixtures use only synthetic names (a test enforces an allowlist).
   cross-country `residency` entry (`Person.events`, that person alone) run the same steps in order: departure and
   arrival rules, account eligibility, the health switch, the spending budget, jobs in the old country (kept when
   `remote_from` the new one). See [docs/countries.md](docs/countries.md#moving-between-countries).
+- **Cross-border tax.** A tax system composes the neutral parts in `life_model/cross_border/` rather than writing its
+  own cross-border code: what it sees under its connection segments (`entries_seen`), `NonresidentWithholding`
+  (withheld at payment from accounts, pensions and public pensions, capped by treaty), `ForeignTaxCredit`
+  (categories, carryovers in `CountryProfile`) and `ForeignIncomeExclusion`, `DeemedDisposition` / `BasisReset` on a
+  `LotBasis` or `PoolBasis` record, `foreign_treatment` with `ForeignAccountDefault`, and `FxConversion` /
+  `FxGainRule`. A `Treaty` (`countries/treaties/`) is validated data: articles, deferral recognition, re-sourcing,
+  totalization. The coordinator passes a later system's source tax, a residence system's tax for a citizen abroad
+  (`TaxResult.taxed_by_source`) and re-sourced income. See
+  [docs/moving-between-countries.md](docs/moving-between-countries.md).
 - **Country profiles.** Per-person state that belongs to one country lives in `person.profile(cc)`, a
   `CountryProfile` made by the pack's `Country.profile_factory` when the country first connects to the person
   (residence, citizenship, an account or job, or a country block in the spec, `people[].canada`, which the builder

@@ -477,6 +477,9 @@ class AccountKind:
     rules: AccountRules
     #: Display name (``"Traditional IRA"``).
     name: str = ""
+    #: The kind's class for another country's tax system (``"pension"``, ``"tax_free_savings"``, ``"education"``;
+    #: ``countries.treaties.ACCOUNT_CLASSES``), which a treaty can recognize as deferred; None: none.
+    account_class: str | None = None
 
     def currencies(self) -> tuple[str, ...]:
         """The currencies the kind may hold (its country's currency unless the rules list others)."""

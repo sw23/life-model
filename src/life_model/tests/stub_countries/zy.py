@@ -48,7 +48,18 @@ The optional rules (off by default, all on in :func:`full_zy_system`):
   of the engine's lots: a sale of ``x`` from an account worth ``V`` with ZY cost ``C`` uses ``C x / V``.
 * ``departure_tax_pct``: on **emigration** every brokerage account is deemed sold at its value, the gain over ZY's
   cost taxed at this percent (``other_taxes``), and on **immigration** ZY's cost of every brokerage account steps up
-  to its value. (Both read ZY's own record, so they need nothing else on.)
+  to its value (a :class:`~life_model.cross_border.DeemedDisposition` and a
+  :class:`~life_model.cross_border.BasisReset` on ZY's :class:`~life_model.cross_border.PoolBasis`; both read ZY's
+  own record, so they need nothing else on).
+
+Further options, off by default and in :func:`full_zy_system`: ``steps_up_on_arrival`` (the arrival step-up without a
+departure tax); ``prorate_part_year`` (the personal credit times the months ZY taxes the person over 12);
+``foreign_account_default`` (a :class:`~life_model.cross_border.ForeignAccountDefault`: a foreign kind ZY has no view
+of and no treaty recognizes has its growth taxed each year, prorated by the months taxed, and its withdrawals left
+untaxed); ``fx_conversion`` (a :class:`~life_model.cross_border.FxConversion`); ``fx_gain_rule`` (a
+:class:`~life_model.cross_border.FxGainRule` on the exchange gain of repaying a loan in another currency: the year's
+principal at the rate when borrowed less the year's average rate). ``zy_country`` / ``register_zy`` take extra public
+pension programs (``pensions``).
 
 **Withholding** (always on): ZY withholds :data:`ZY_WITHHOLDING_PCT` (20%) from a ``zy_rrsp`` withdrawal that is
 not a required minimum, credited on the return (``withheld``, out of the balance due).
@@ -81,7 +92,19 @@ import unittest
 from dataclasses import dataclass, field
 
 from ...countries import Country, register_country, unregister_country
-from ...cross_border import ForeignIncomeExclusion, ForeignTaxCredit, income_category
+from ...cross_border import (
+    BasisReset,
+    DeemedDisposition,
+    ForeignAccountDefault,
+    ForeignIncomeExclusion,
+    ForeignTaxCredit,
+    FxConversion,
+    FxGainRule,
+    PoolBasis,
+    annual_growth,
+    foreign_treatment,
+    income_category,
+)
 from ...currency import Currency
 from ...death import Charge
 from ...ledger import FlowKind
@@ -284,10 +307,19 @@ class ZYTaxSystem(TaxSystemDefaults):
     foreign_tax_credit: "ForeignTaxCredit | None" = None
     #: An elected exclusion of foreign earned income (None: none).
     foreign_income_exclusion: "ForeignIncomeExclusion | None" = None
-    #: ZY's average-cost pools: ``id(account) -> [account, cost]``, ZYD of the account's currency.
-    pools: dict = field(default_factory=dict)
-    #: ``(person id, year) -> [(month, gain), ...]``: sales on the pools, and deemed dispositions on emigration.
-    pool_gains: dict = field(default_factory=dict)
+    #: ZY's treatment of a foreign account kind it has no rule for and no treaty recognizes (None: no view).
+    foreign_account_default: "ForeignAccountDefault | None" = None
+    #: How ZY converts income in another currency (None: at each entry's month's rate).
+    fx_conversion: "FxConversion | None" = None
+    #: How ZY taxes the exchange gain on repaying a loan in another currency (None: not at all).
+    fx_gain_rule: "FxGainRule | None" = None
+    #: Reset ZY's basis of an arriving resident's brokerage accounts to their value (with or without a departure tax).
+    steps_up_on_arrival: bool = False
+    #: Prorate the personal credit by the months of the year ZY taxes the person (a part-year return).
+    prorate_part_year: bool = False
+    #: ZY's average-cost pool per account (``cross_border.PoolBasis``, in ZYD).
+    basis: PoolBasis = field(default_factory=lambda: PoolBasis("ZYD"))
+    #: ``(person id, year) -> [(month, gain), ...]``: the deemed dispositions on emigration.
     deemed: dict = field(default_factory=dict)
 
     country = "ZY"
@@ -296,8 +328,8 @@ class ZYTaxSystem(TaxSystemDefaults):
 
     @property
     def keeps_basis(self) -> bool:
-        """ZY keeps its own basis record with ``average_cost`` or a departure tax."""
-        return self.average_cost or self.departure_tax_pct is not None
+        """ZY keeps its own basis record with ``average_cost``, a departure tax or a step-up on arrival."""
+        return self.average_cost or self.departure_tax_pct is not None or self.steps_up_on_arrival
 
     def connections(self, person, year):
         """Resident in the months the person lives in ZY; with ``taxes_citizens_abroad``, a ZY citizen abroad in the
@@ -331,10 +363,13 @@ class ZYTaxSystem(TaxSystemDefaults):
         months = self._taxed_months(member, year)
         income = foreign = pension = 0.0
         fx = member.model.fx
-        for item in booked(member, unit, inputs, self.currency):
+        growth, untaxed = self._default_growth(member, year, months)
+        for item in booked(member, unit, inputs, self.currency, self.fx_conversion):
             if item.month not in months:
                 continue
             entry = item.entry
+            if untaxed and entry.source in untaxed:
+                continue
             if self.average_cost and entry.income_type in _GAIN_TYPES and entry.source == "brokerage_sale":
                 continue
             amount = item.amount
@@ -349,9 +384,19 @@ class ZYTaxSystem(TaxSystemDefaults):
             if by_source is not None:
                 key = (income_category(entry), entry.source_country or self.country)
                 by_source[key] = by_source.get(key, 0.0) + amount
+        fx_gain = self.fx_gain(member, year) if self.fx_gain_rule is not None and months else 0.0
+        if fx_gain:
+            income += fx_gain
+            if by_source is not None:
+                by_source[("other", self.country)] = by_source.get(("other", self.country), 0.0) + fx_gain
+        for country, amount in growth.items():
+            income += amount
+            foreign += amount
+            if by_source is not None:
+                by_source[("other", country)] = by_source.get(("other", country), 0.0) + amount
         gains = 0.0
         if self.average_cost:
-            gains = sum(gain for month, gain in self.pool_gains.get((member.unique_id, year), ()) if month in months)
+            gains = self.basis.gains_in(member, year, months)
             income += gains
         return income, foreign, pension, gains
 
@@ -368,7 +413,10 @@ class ZYTaxSystem(TaxSystemDefaults):
             tax = zy_tax(taxable)
         limit = tax - zy_tax(taxable - foreign)
         transferred = float(inputs.household.get("credit_transfer_in", 0.0)) if inputs.household else 0.0
-        personal = min(tax, self.personal_credit + transferred) if self.personal_credit else 0.0
+        own = self.personal_credit
+        if own and self.prorate_part_year:
+            own = own * len(self._taxed_months(member, year)) / 12
+        personal = min(tax, own + transferred) if self.personal_credit else 0.0
         after = tax - personal
         foreign_tax = sum(inputs.foreign_tax.values())
         figures = None
@@ -565,61 +613,96 @@ class ZYTaxSystem(TaxSystemDefaults):
         profile.withheld[year] = profile.withheld.get(year, 0.0) + sum(item.employee for item in items)
 
     def treatment(self, kind, person, year):
-        return zy_treatment(kind, person, year)
+        """ZY's own view (:mod:`.treatments`), else a treaty's recognition of the kind's class, else the foreign
+        account default when configured."""
+        return self.treatment_and_source(kind, person, year)[0]
+
+    def treatment_and_source(self, kind, person, year):
+        return foreign_treatment(
+            self.country, kind, person, zy_treatment(kind, person, year), self.foreign_account_default
+        )
+
+    def treatment_source(self, kind, person, year):
+        return self.treatment_and_source(kind, person, year)[1]
+
+    def fx_gains(self, member, year: int) -> list:
+        """The year's exchange gains, in ZYD, on repaying each of ``member``'s loans in another currency: the year's
+        principal repaid at the rate of the month it was borrowed less at the year's average rate."""
+        from ...base_classes import Loan
+
+        model = member.model
+        gains = []
+        for agent in model.agents:
+            if not isinstance(agent, Loan) or agent.person is not member or agent.currency == self.currency:
+                continue
+            principal = agent.principal_paid_this_year
+            if principal <= 0:
+                continue
+            borrowed = agent.origination or (model.start_year, model.start_month)
+            then = model.fx.rate(agent.currency, self.currency, *tuple(borrowed))
+            average = model.fx.annual_average(agent.currency, self.currency, year)
+            gains.append(principal * (then - average))
+        return gains
+
+    def fx_gain(self, member, year: int) -> float:
+        """The year's taxable exchange gain (negative: a deductible loss) under :attr:`fx_gain_rule`."""
+        return self.fx_gain_rule.taxable_amount(self.fx_gains(member, year))
+
+    def _default_growth(self, member, year, months) -> "tuple[dict, frozenset]":
+        """The year's growth of ``member``'s accounts ZY taxes by its foreign-account default (prorated by the months
+        ZY taxes them), in ZYD by the account's country, and those accounts' kind codes (whose withdrawals ZY leaves
+        untaxed)."""
+        if self.foreign_account_default is None or not months:
+            return {}, frozenset()
+        growth: dict = {}
+        codes = set()
+        for account in member.registered_accounts:
+            if self.treatment_source(account.kind, member, year) != "default":
+                continue
+            codes.add(account.kind.code)
+            amount = annual_growth(account) * len(months) / 12
+            if account.currency != self.currency:
+                amount = member.model.fx.convert(amount, account.currency, self.currency)
+            growth[account.kind.country] = growth.get(account.kind.country, 0.0) + amount
+        return growth, frozenset(codes)
 
     def capital_gain(self, disposition, person):
-        return None
+        """ZY's gain on a disposition of a brokerage account: its value less its average-cost pool (None for anything
+        else)."""
+        if disposition.holding is None:
+            return None
+        return self.basis.gain(disposition, person)
+
+    @property
+    def pools(self) -> dict:
+        """ZY's average-cost pools, ``id(account) -> [account, cost]`` in ZYD (the basis record's)."""
+        return self.basis.pools
 
     # -- basis ----------------------------------------------------------------------------------------
 
-    def _pool(self, account, cost: float) -> list:
-        pool = self.pools.get(id(account))
-        if pool is None:
-            pool = self.pools[id(account)] = [account, cost]
-        return pool
-
     def record_basis(self, change):
-        """Keep ZY's average-cost pool of the account (created at the engine's basis when first seen)."""
-        pool = self._pool(change.account, change.basis_before)
-        if change.kind == "acquired":
-            pool[1] += change.cost_basis
-        elif change.kind == "stepped_up":
-            pool[1] += (change.value_before - pool[1]) * change.fraction
-        elif change.value_before > 0:
-            used = pool[1] * change.amount / change.value_before
-            pool[1] -= used
-            if change.kind == "disposed":
-                year, month = change.month
-                key = (change.account.person.unique_id, year)
-                gain = self._in_zyd(change.account, change.amount - used, change.month)
-                self.pool_gains.setdefault(key, []).append((month, gain))
-
-    def _in_zyd(self, account, amount: float, month) -> float:
-        """``amount`` of ``account``'s currency in ZYD at ``month``'s rate."""
-        if account.currency == self.currency:
-            return amount
-        return account.model.fx.convert(amount, account.currency, self.currency, when=tuple(month))
+        """Keep ZY's average-cost pool of the account (created at the engine's basis when first seen;
+        :class:`~life_model.cross_border.PoolBasis`)."""
+        self.basis.record(change)
 
     # -- moves ----------------------------------------------------------------------------------------
 
     def on_emigrate(self, person, month):
-        """Record the call; with a departure tax, deem every brokerage account sold at its value."""
+        """Record the call; with a departure tax, deem every brokerage account sold at its value
+        (:class:`~life_model.cross_border.DeemedDisposition`)."""
         self._record_move("emigrate", person, month)
         if self.departure_tax_pct is None:
             return
-        for account in person.brokerage_accounts:
-            pool = self._pool(account, account.cost_basis)
-            gain = self._in_zyd(account, account.balance - pool[1], month)
-            self.deemed.setdefault((person.unique_id, month[0]), []).append((month[1], gain))
-            pool[1] = account.balance
+        for _account, gain in DeemedDisposition().apply(self, person, month, self.basis):
+            self.deemed.setdefault((person.unique_id, month[0]), []).append((month[1], gain.amount))
 
     def on_immigrate(self, person, month):
-        """Record the call; with a departure tax, step ZY's cost of every brokerage account up to its value."""
+        """Record the call; with a departure tax or ``steps_up_on_arrival``, reset ZY's cost of every brokerage account
+        to its value (:class:`~life_model.cross_border.BasisReset`)."""
         self._record_move("immigrate", person, month)
-        if self.departure_tax_pct is None:
+        if self.departure_tax_pct is None and not self.steps_up_on_arrival:
             return
-        for account in person.brokerage_accounts:
-            self._pool(account, account.cost_basis)[1] = account.balance
+        BasisReset().apply(person, month, self.basis)
 
     def _record_move(self, hook, person, month):
         self.moves.append((hook, tuple(month), person.unique_id))
@@ -692,9 +775,11 @@ class ZYPropertyRules(PropertyRulesDefaults):
         return Charge(fee, self.currency, "ZY: probate court", "ZY probate fee") if fee > 0 else None
 
 
-def zy_country(system: "ZYTaxSystem | None" = None, property_rules: "ZYPropertyRules | None" = None) -> Country:
+def zy_country(
+    system: "ZYTaxSystem | None" = None, property_rules: "ZYPropertyRules | None" = None, *, pensions=None
+) -> Country:
     """ZY's registry entry, with ``system`` (or a fresh :class:`ZYTaxSystem`) and ``property_rules`` (or fresh
-    :class:`ZYPropertyRules`)."""
+    :class:`ZYPropertyRules`); ``pensions`` are public pension programs listed after :data:`ZY_PENSION`."""
     return Country(
         code="ZY",
         name="Whyland",
@@ -703,7 +788,7 @@ def zy_country(system: "ZYTaxSystem | None" = None, property_rules: "ZYPropertyR
         regions=ZY_REGIONS,
         tax_system=system or ZYTaxSystem(),
         account_kinds=ZY_ACCOUNT_KINDS,
-        public_pensions=(ZY_PENSION,),
+        public_pensions=(ZY_PENSION, *(pensions or ())),
         property_rules=property_rules or ZYPropertyRules(),
         profile_factory=ZYProfile,
     )
@@ -715,10 +800,11 @@ def register_zy(
     system: "ZYTaxSystem | None" = None,
     fragment: bool = False,
     property_rules: "ZYPropertyRules | None" = None,
+    pensions=None,
 ) -> Country:
     """Register ZY until ``case`` cleans up; with ``fragment``, its spec fragment too (its registered account kinds,
     :func:`~.accounts.stub_fragment`)."""
-    country = register_country(zy_country(system, property_rules), test_only=True)
+    country = register_country(zy_country(system, property_rules, pensions=pensions), test_only=True)
     case.addCleanup(unregister_country, "ZY")
     if fragment:
         from ...spec import fragments

@@ -46,6 +46,7 @@ from ..countries import (
     require_supported,
 )
 from ..currency import UnknownCurrencyError, get_currency, known_currencies
+from ..health_system import coverage_gap_months
 from . import fragments
 from . import schema as s
 
@@ -253,6 +254,15 @@ def validate_spec(
     return findings
 
 
+def _taxes_citizens_abroad(country: str) -> bool:
+    """Whether ``country``'s tax system taxes its citizens while they live abroad (``taxes_citizens_abroad``)."""
+    try:
+        system = get_country(country).tax_system
+    except UnknownCountryError:
+        return False
+    return bool(getattr(system, "taxes_citizens_abroad", False))
+
+
 @dataclass(frozen=True)
 class _ResidencyMove:
     """A dated ``people[].residency`` entry, as ``check_moves`` reads it: a move of ``person`` alone to ``country``."""
@@ -291,6 +301,7 @@ class _SpecChecker:
         self.check_country_hooks()
         self.check_situs()
         self.check_registered_accounts()
+        self.check_foreign_accounts()
         self.check_economy_blocks()
         self.check_markets()
         self.check_currency_coverage()
@@ -886,6 +897,63 @@ class _SpecChecker:
                     "currency_not_allowed",
                 )
 
+    def _taxing_countries(self, index: int) -> set[str]:
+        """The countries whose tax systems may tax ``people[index]`` during the run: their residences (the start, dated
+        entries and every move event, which moves a spouse along) and the citizenships whose country taxes citizens
+        abroad."""
+        p = self.spec.people[index]
+        countries = {p.country or US}
+        for entry in p.residency or ():
+            countries.add((getattr(entry, "country", None) if isinstance(entry, s.ResidenceEntry) else US) or US)
+        for event in self.spec.events:
+            if isinstance(event, s.MoveEvent) and (event.country is not None or fragments.region_values(event)):
+                countries.add(event.country or US)
+        for entry in p.citizenship or ():
+            code = entry if isinstance(entry, str) else entry.country
+            if _taxes_citizens_abroad(code):
+                countries.add(code)
+        return countries
+
+    def check_foreign_accounts(self) -> None:
+        """Warn ``foreign_account_default_treatment`` once per account kind and tax system when a system that may
+        tax the owner treats the kind by its foreign-account default (no rule of its own and no treaty recognition:
+        growth taxed each year, withdrawals free)."""
+        from ..account.rules import UnknownAccountKindError, kind_for
+
+        warned: set[tuple[str, str]] = set()
+        taxing: dict[int, set[str]] = {}
+        for path, item, _owner in self._situs_items():
+            if not isinstance(item, s.RegisteredAccount):
+                continue
+            match = re.match(r"people\[(\d+)\]", path)
+            if match is None:
+                continue
+            index = int(match.group(1))
+            try:
+                kind = kind_for(item.country, item.kind)
+            except (UnknownAccountKindError, UnknownCountryError):
+                continue
+            if index not in taxing:
+                taxing[index] = self._taxing_countries(index)
+            for country in sorted(taxing[index]):
+                if country == kind.country or (country, kind.code) in warned:
+                    continue
+                try:
+                    system = get_country(country).tax_system
+                except UnknownCountryError:
+                    continue
+                source = getattr(system, "treatment_source", None)
+                if source is None or source(kind, None, self.start) != "default":
+                    continue
+                warned.add((country, kind.code))
+                self.warn(
+                    path,
+                    f"{get_country(country).name} ({country}) has no rule for a {kind.code} account and no treaty "
+                    f"recognizes it: its default taxes the account's growth every year and its withdrawals not at all.",
+                    "check how that country taxes the account; a treaty election or the country's rule may defer it.",
+                    "foreign_account_default_treatment",
+                )
+
     def _economy_coverage(self) -> tuple[str | None, set[str], set[str]]:
         """``(reporting currency, currencies with economy series, configured FX pairs)``, from the config plus
         ``meta.scenario``'s economy block. The reporting currency is None when its code is invalid (reported
@@ -1056,8 +1124,8 @@ class _SpecChecker:
 
     def _currencies_in_use(self) -> "tuple[dict[str, str], dict[str, str]]":
         """``(currency -> first path, country -> first path)`` of what the household involves: each person's
-        residences, move destinations and citizenships, and each situs item's country and currency. Unknown codes are
-        left out (other checks report them)."""
+        residences, move destinations and the citizenships whose country taxes citizens abroad, and each situs item's
+        country and currency. Unknown codes are left out (other checks report them)."""
         currencies: dict[str, str] = {}
         countries: dict[str, str] = {}
 
@@ -1076,7 +1144,10 @@ class _SpecChecker:
                 country = getattr(entry, "country", None) if isinstance(entry, s.ResidenceEntry) else US
                 add(country, f"people[{i}].residency[{k}]")
             for k, entry in enumerate(p.citizenship or ()):
-                add(entry if isinstance(entry, str) else entry.country, f"people[{i}].citizenship[{k}]")
+                # A citizenship involves its country only when that country taxes its citizens abroad.
+                code = entry if isinstance(entry, str) else entry.country
+                if _taxes_citizens_abroad(code):
+                    add(code, f"people[{i}].citizenship[{k}]")
         for i, event in enumerate(self.spec.events):
             if isinstance(event, s.MoveEvent) and (event.country is not None or fragments.region_values(event)):
                 add(event.country, f"events[{i}]")
@@ -1141,6 +1212,45 @@ class _SpecChecker:
                 f"{reporting}'s), or end the run in {last}.",
                 "missing_currency_series",
             )
+        for key, code, path in self._fx_equity_correlations():
+            if code in series:
+                continue
+            self.error(
+                path,
+                f"the stochastic exchange rate {key} is correlated with {code} equity returns, but the economy has no "
+                f"series for {code}.",
+                f"add economy.currencies.{code} to the spec, config or scenario, or drop {code} from "
+                "equity_correlation.",
+                "missing_currency_series",
+            )
+
+    def _fx_equity_correlations(self) -> "list[tuple[str, str, str]]":
+        """``(pair, currency, path)`` for each currency a stochastic FX pair's ``equity_correlation`` names: the config's
+        pairs, then the scenario's and the spec's (each replacing a pair of the same name)."""
+        found: dict[str, tuple[str, dict, str]] = {}
+        for key, pair in self.config.economy.fx.pairs.items():
+            found[key] = (pair.mode, dict(pair.equity_correlation or {}), "economy.fx")
+        meta = self.spec.meta
+        if meta.scenario is not None:
+            from ..config.scenarios import get_scenario
+
+            try:
+                block = (get_scenario(meta.scenario) or {}).get("economy") or {}
+            except (KeyError, FileNotFoundError):
+                block = {}
+            for key, pair in ((block.get("fx") or {}).get("pairs") or {}).items():
+                found[key] = (pair.get("mode"), dict(pair.get("equity_correlation") or {}), "meta.scenario")
+        declared = self.spec.economy
+        if declared is not None and declared.fx is not None:
+            for key, pair in (declared.fx.pairs or {}).items():
+                path = f"economy.fx.pairs[{key!r}].equity_correlation"
+                found[key] = (getattr(pair, "mode", None), dict(getattr(pair, "equity_correlation", None) or {}), path)
+        return [
+            (key, code, path)
+            for key, (mode, correlation, path) in found.items()
+            if mode == "stochastic"
+            for code in correlation
+        ]
 
     def check_residence(self) -> None:
         countries: set[str] = set()
@@ -1261,6 +1371,17 @@ class _SpecChecker:
                     )
                 continue
             when = f"{index // 12}-{index % 12 + 1:02d}"
+            gap = coverage_gap_months(old, destination)
+            if gap:
+                how = "residency entry" if entry else "move"
+                self.warn(
+                    path,
+                    f"the {how} to {destination} in {when} leaves {gap} month(s) without public health coverage: "
+                    f"{get_country(destination).name}'s health system has a waiting period and "
+                    f"{get_country(old).name}'s does not cover a resident abroad.",
+                    "budget the gap, or buy a bridge plan with the move (Person.move(bridge_coverage=)).",
+                    "health_coverage_gap",
+                )
             old_code, new_code = get_country(old).currency.code, get_country(destination).currency.code
             # A residency entry is the person's own (spouses apart are spouses_in_different_countries' error).
             movers = [event.person] + ([spouses[event.person]] if event.person in spouses and not entry else [])

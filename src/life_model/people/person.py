@@ -266,6 +266,7 @@ class Person(LifeModelAgent):
         self._entry_months: set[int] = {index for index, _ in self._residency if index > first}
         self._moved_in: int | None = None
         self._pending_new_spending: SpendingBudget | None = None
+        self._pending_bridge: dict | None = None
         #: The person's citizenships, in the order given.
         self.citizenships: tuple[Citizenship, ...] = held
         # One CountryProfile per country the person connects to, in connection order, and the
@@ -526,7 +527,13 @@ class Person(LifeModelAgent):
         self.connect_country(place.country)
         self.model.register_country(place.country)
 
-    def move_residence(self, place: "Jurisdiction | str | None", *, new_spending: "SpendingBudget | None" = None):
+    def move_residence(
+        self,
+        place: "Jurisdiction | str | None",
+        *,
+        new_spending: "SpendingBudget | None" = None,
+        bridge_coverage: "dict | None" = None,
+    ):
         """Live in ``place`` from the start of this month, before the month's pay and mortality (a ``move`` event to
         another country in a spec): the residence timeline changes now and the move's steps run in the events stage
         (:meth:`events`), with ``new_spending`` for the budget, exactly as for a dated residency entry."""
@@ -536,6 +543,8 @@ class Person(LifeModelAgent):
         self._entry_months.add(month_index(self.model.year, self.model.month))
         if new_spending is not None:
             self._pending_new_spending = new_spending
+        if bridge_coverage is not None:
+            self._pending_bridge = bridge_coverage
 
     def move(
         self,
@@ -543,6 +552,7 @@ class Person(LifeModelAgent):
         month: "tuple[int, int] | None" = None,
         *,
         new_spending: "SpendingBudget | None" = None,
+        bridge_coverage: "dict | None" = None,
     ) -> None:
         """Move to ``place`` (a :class:`~life_model.jurisdiction.Jurisdiction`, or a U.S. state code) in ``month``,
         the current month (``(year, month)``; default: now). ``MoveEvent`` calls it for the person and the spouse.
@@ -564,6 +574,11 @@ class Person(LifeModelAgent):
         6. every job in the old country ends (``job_ended_by_move``) unless it is ``remote_from`` the new country
            (``job_kept_remote``: its pay is converted into the payee's bank currency).
 
+        ``bridge_coverage`` (``{"months": n, "monthly_premium": amount}``, in the new country's currency) buys a
+        private plan for a gap in public health coverage, charged from the move month
+        (:class:`~life_model.healthcare.public_coverage.BridgeCoverage`); the ``health_system_switched`` event then
+        says ``bridge_months``, and ``coverage_gap_months`` when the move leaves a gap.
+
         ``person.currency`` (the currency of the person's own pseudo-accounts) stays the construction residence's.
         A dated entry of the residency timeline that changes the country runs the same steps in its month
         (:meth:`events`).
@@ -580,7 +595,7 @@ class Person(LifeModelAgent):
         self.move_to(place)
         if place.country == old.country:
             return
-        self._run_move_hooks(old, place, now, new_spending)
+        self._run_move_hooks(old, place, now, new_spending, bridge_coverage)
 
     def events(self):
         """A dated ``residency`` entry that changes the country runs the move's steps in its month: the
@@ -600,14 +615,20 @@ class Person(LifeModelAgent):
         place = self.residence
         if old.country != place.country:
             budget, self._pending_new_spending = self._pending_new_spending, None
-            self._run_move_hooks(old, place, (year, month), budget)
+            bridge, self._pending_bridge = self._pending_bridge, None
+            self._run_move_hooks(old, place, (year, month), budget, bridge)
 
     def _run_move_hooks(
-        self, old: "Jurisdiction", place: "Jurisdiction", now: tuple[int, int], new_spending: "SpendingBudget | None"
+        self,
+        old: "Jurisdiction",
+        place: "Jurisdiction",
+        now: tuple[int, int],
+        new_spending: "SpendingBudget | None",
+        bridge: "dict | None" = None,
     ) -> None:
         """The steps of a move from ``old`` to ``place``, another country, in the current month ``now`` (see
         :meth:`move`); the residence timeline already says ``place``."""
-        from ..health_system import switch_health_system
+        from ..health_system import coverage_gap_months, switch_health_system
         from ..model import month_index
 
         self._moved_in = month_index(*now)
@@ -653,14 +674,21 @@ class Person(LifeModelAgent):
                         message=f"{self.name}'s planned contribution to {kind.name or kind.code} stopped ({reason})",
                     )
                 )
-        # 4. Health system and mortality table.
+        # 4. Health system (with any gap and bridge plan) and mortality table.
         switch_health_system(self, old.country, place.country, now)
+        health = {}
+        gap = coverage_gap_months(old.country, place.country)
+        if gap:
+            health["coverage_gap_months"] = gap
+        if bridge is not None:
+            health["bridge_months"] = int(bridge["months"])
         log(
             Event(
                 EventKind.HEALTH_SYSTEM_SWITCHED,
                 person=self,
                 message=f"{self.name}'s public health system is {after.name}'s",
                 **details,
+                **health,
             )
         )
         table = after.mortality_table
@@ -676,6 +704,15 @@ class Person(LifeModelAgent):
         )
         # 5. The spending budget.
         self._move_spending(place, after.currency.code, new_spending)
+        if bridge is not None:  # charged from this month, into the budget in its new currency
+            from ..healthcare.public_coverage import BridgeCoverage
+
+            BridgeCoverage(
+                self,
+                months=int(bridge["months"]),
+                monthly_premium=float(bridge["monthly_premium"]),
+                currency=after.currency.code,
+            )
         # 6. Jobs in the old country.
         for job in list(self.jobs):
             if job.retired or job.jurisdiction.country != old.country:

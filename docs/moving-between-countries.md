@@ -14,14 +14,18 @@ the worked examples, and each mechanism has a test with a hand-worked worksheet.
 A `move` event to another country (or a dated `residency` entry that changes the country) changes the residence
 from the start of its month, then runs these steps in the events stage, each posting its typed event:
 
-1. **Departure rules.** The old country's tax system's `on_emigrate(person, month)` (`emigrated`).
-2. **Arrival rules.** The new country's `on_immigrate` (`immigrated`).
+1. **Departure rules.** The old country's tax system's `on_emigrate(person, month)` (`emigrated`): a
+   `DeemedDisposition` there treats the person's accounts in its scope as sold at their value.
+2. **Arrival rules.** The new country's `on_immigrate` (`immigrated`): a `BasisReset` there sets its own basis of the
+   accounts in its scope to their value.
 3. **Accounts.** Each owned account kind's `on_owner_moved`: the year's contribution room is re-figured, and planned
    contributions the owner may no longer make stop (`contribution_stopped`).
-4. **Health and mortality.** The public health system switches to the new country's (`health_system_switched`),
-   and the mortality table follows the residence (`mortality_table_switched`).
+4. **Health and mortality.** The public health system switches to the new country's (`health_system_switched`,
+   with `coverage_gap_months` when the new system's waiting period leaves a gap and `bridge_months` for a bridge
+   plan), and the mortality table follows the residence (`mortality_table_switched`).
 5. **Spending.** The budget is restated in the new currency, or replaced by the event's `new_spending`
-   (`spending_converted`, `spending_replaced`).
+   (`spending_converted`, `spending_replaced`); a bridge plan's premium is charged from this month, in the new
+   currency.
 6. **Jobs.** Jobs in the old country end, unless `remote_from` lists the new one (`job_ended_by_move`,
    `job_kept_remote`).
 
@@ -123,6 +127,73 @@ foreign-source.
 limit, prorated by the months abroad, is left out of the base, and with `stacking` the rest is taxed at the rates it
 would bear on top of the excluded amount.
 
+## Departure and arrival: `DeemedDisposition` and `BasisReset`
+
+A system that keeps its own basis (`keeps_basis`) holds a basis record, in its own currency:
+
+- `LotBasis`: the engine's lots, with the system's own basis for the lots it has reset (the rest keep the engine's);
+- `PoolBasis`: one average-cost pool per account.
+
+Both are told of every purchase, sale, gift and step-up (`TaxSystem.record_basis`), keep the year's gains that differ
+from the engine's, and answer the system's `capital_gain(disposition)` for an account. The engine's lots never
+change, so every other system keeps its own view.
+
+- **`DeemedDisposition(scope, at="market", exemptions, holdings)`**, run in `on_emigrate` (or `on_death`): each account
+  in scope and not exempt is deemed sold at its value; the system's gain over its own basis (`capital_gain`) goes on
+  its return for the year, and the basis is reset to the value. Exemptions are predicates `(account, person, month)`:
+  `situated_in(country)` (property in the departure country) and `short_term_resident(country, months, within_years)`,
+  which reads the residence timeline.
+- **`BasisReset(scope, to="market", holdings)`**, run in `on_immigrate`: the system's basis of each account in scope
+  becomes its value, so a later sale's gain is the gain since arrival.
+
+## Foreign accounts
+
+A system asked for its treatment of another country's account kind (`TaxSystem.treatment`) answers through
+`foreign_treatment`:
+
+1. its own rule for the kind, when it has one;
+2. otherwise, when the treaty recognizes the kind's `account_class` (`"pension"`, `"tax_free_savings"`,
+   `"education"`) for this country, with the owner's election when the recognition needs one
+   (`profile.elections`), a deferred treatment: growth not taxed, withdrawals of earnings ordinary income;
+3. otherwise its `ForeignAccountDefault`, when it declares one: growth taxed every year
+   (`annual_growth`: the year's change in balance plus withdrawals less contributions), withdrawals free, and a
+   `taxable` account in the waterfall.
+
+The validator warns `foreign_account_default_treatment` once per kind and system that falls to the default
+(`TaxSystemDefaults.treatment_source`). Contribution eligibility after a move is the kind's own rule: the move's
+account step stops contributions the owner may no longer make.
+
+## Public pensions across the border
+
+- **Totalization.** When a treaty's `Totalization` links two programs, a program short of its own minimum counts the
+  linked program's periods for eligibility, and the benefit of a person eligible only that way is the program's
+  benefit on the combined periods times its own share of them (`PublicPensionDefaults.payable_benefit`). A program
+  whose formula is not proportional to its periods says what it pays on a number of periods (`benefit_for_periods`).
+- **Payment abroad** is the program's rule (`payable_abroad`): with `abroad_minimum_years`, a person living outside
+  the program's country is paid only on that many years of its own record.
+- **Tax** on a benefit paid abroad is each system's: the source country's `NonresidentWithholding` (capped, or
+  nothing when the treaty leaves public pensions to the residence country) and the residence country's own rule.
+
+## Health coverage gaps
+
+Each `HealthSystem` declares `waiting_period_months` (how long a new resident waits for coverage) and
+`covers_abroad` (whether it keeps covering a resident who moves away). A move into a waiting period, from a system that
+does not cover abroad, leaves the person uncovered for those months: no public premium is charged
+(`health_system.coverage_now`), and the validator warns `health_coverage_gap`. A move can carry a bridge plan
+(`Person.move(place, bridge_coverage={"months": n, "monthly_premium": amount})`, in the new currency), a
+`BridgeCoverage` charged to the spending for its months. When the old system covers abroad, it charges its own
+premium through the wait.
+
+## Currency in the tax base
+
+- **Conversion.** A system converts income in another currency by its `FxConversion`: at the rate of the entry's
+  month (`"spot_month"`) or at the year's average (`"annual_average"`), per income category.
+- **Gains on holdings** are measured in the system's own currency against its own basis (the basis records above), so a
+  foreign-currency fund's gain includes the currency move.
+- **Exchange gains** on a foreign-currency amount or liability follow the system's `FxGainRule(taxable,
+  losses_deductible, de_minimis, per)`: `asset_fx_gain` and `liability_fx_gain` measure them against the rate when
+  the amount was acquired or borrowed.
+
 ## Simplifications
 
 | Rule | What the engine does | What it leaves out |
@@ -135,6 +206,13 @@ would bear on top of the excluded amount.
 | Withholding on a pension paid abroad | Paid from the person's bank right after the payment arrives (in a model with more than one country). | Withholding by a payer's certificate or a reduced-rate form; a pension in a one-country model is not asked. |
 | The tax by source a residence system reports | Its tax spread over its income in proportion to each category and source, less the credit for each. | The system's own ordering of income slices. |
 | The exclusion | Foreign earned income up to the limit, prorated by months abroad. | Day-count tests, the housing exclusion and the exclusion's effect on other credits. |
+| A deemed disposition | Every account in scope at its value in the move month; exemptions are predicates. | Elections to defer, security posting and property brought in by a short-term resident (the exemption covers all of their accounts). |
+| A basis reset | Each account in scope to its value in the arrival month. | Per-property elections. |
+| The foreign-account default | Growth taxed each year (prorated by the months taxed), withdrawals untaxed. | Tracking which part of a withdrawal was taxed before arrival. |
+| A treaty's deferral recognition | Growth not taxed; withdrawals of earnings ordinary, of contributions free. | Contributions after arrival undoing the recognition. |
+| Totalization | The program's benefit on the combined periods times its own share. | Minimum periods for counting a program's coverage, and each agreement's own formula. |
+| Health gaps | No public premium in the waiting months; a bridge plan is a flat monthly premium. | Medical costs incurred while uncovered. |
+| Exchange gains on a loan (the stub ZY's) | The year's principal repaid, valued at the rate when borrowed less the year's average. | Each payment at its own month's rate. |
 
 ## Limitations
 
@@ -145,4 +223,8 @@ would bear on top of the excluded amount.
 - **The tax year is the calendar year** for every system.
 - **Paying as you go is decided for the whole payment unit.**
 - **The U.S. side** (citizens abroad, non-resident aliens, the foreign tax credit and exclusion on the U.S. return)
-  is not modeled: the U.S. return refuses foreign tax inputs.
+  is not modeled: the U.S. return refuses foreign tax inputs (`credits_foreign_tax = False`).
+- **Draw sizing** reads a tax-deferred draw's hypothetical entries without their account kind or source country, so
+  a source system's penalty on the kind is not in the sizing (withholding at payment is: the account grosses the draw
+  up for it).
+- **A bridge plan** is given only through the Python API (`Person.move(bridge_coverage=)`), not in the spec.

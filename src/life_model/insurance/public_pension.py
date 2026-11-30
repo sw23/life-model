@@ -27,7 +27,9 @@ class PublicPensionClaim(LifeModelAgent):
 
     From ``claim_period`` (the month the owner's exact age reaches ``claim_age``), while the owner lives and the
     program finds them eligible (asked once, in the first month of benefits), it pays
-    ``max(program.benefit(claim), survivor_floor) + program.spousal(claim)`` a month into the owner's bank,
+    ``max(program.payable_benefit(claim), survivor_floor) + program.spousal(claim)`` a month into the owner's
+    bank (nothing in a month the owner lives outside the program's country unless it pays abroad,
+    ``payable_abroad``),
     booked as a public pension benefit (``IncomeType.SS_BENEFIT``) in the program's currency, sourced in its
     country; the program's country's tax system withholds from it what it withholds from a payment abroad
     (``TaxSystem.payment_withholding``). ``statement_estimate`` is the program's own estimate of the monthly
@@ -71,7 +73,9 @@ class PublicPensionClaim(LifeModelAgent):
 
     def monthly_benefit(self) -> float:
         """This month's benefit: the program's, floored at the survivor benefit, plus the spousal benefit."""
-        return max(self.pension.benefit(self), self.survivor_floor) + self.pension.spousal(self)
+        pension = self.pension
+        own = getattr(pension, "payable_benefit", pension.benefit)(self)
+        return max(own, self.survivor_floor) + pension.spousal(self)
 
     def pre_step(self):
         person = self.person
@@ -80,6 +84,10 @@ class PublicPensionClaim(LifeModelAgent):
         if self.eligible is None:
             self.eligible = bool(self.pension.eligible(person, self.model.year))
         if not self.eligible:
+            return
+        abroad = getattr(self.pension, "payable_abroad", None)
+        living_abroad = abroad is not None and person.residence.country != self.pension.country
+        if living_abroad and not abroad(person, self.model.year):
             return
         benefit = self.monthly_benefit()
         if benefit <= 0:

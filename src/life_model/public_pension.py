@@ -26,7 +26,13 @@ A person's claim on a program is an agent that pays the benefit: U.S. Social Sec
 
 **Totalization.** A treaty may link two programs (``Treaty.totalization``, a :class:`Totalization`):
 :meth:`PublicPensionDefaults.eligible` then counts the other program's periods when the program's own are short
-(:func:`totalized_periods`). No packaged treaty carries the data; without it a program counts only its own
+(:func:`totalized_periods`), and the benefit of a person eligible only that way is the program's benefit on the
+combined periods times its own share of them (:meth:`PublicPensionDefaults.payable_benefit`; a program overrides
+:meth:`~PublicPensionDefaults.benefit_for_periods` when its formula is not proportional to its periods). No packaged
+treaty carries the data; without it a program counts only its own record.
+
+**Payment abroad** is the program's rule (:meth:`PublicPensionDefaults.payable_abroad`): with
+``abroad_minimum_years``, a person living outside the program's country is paid only on that many years of its own
 record.
 
 Taxing a benefit is each tax system's job (the U.S. §86 is in the U.S. filing unit): a benefit is booked as
@@ -264,6 +270,9 @@ class PublicPensionDefaults:
 
     #: Years of record (covered years, or years of residence) needed for a benefit.
     minimum_years: float = 0.0
+    #: Years of the program's own record needed for it to pay a person living outside its country (None: it pays
+    #: abroad on any record).
+    abroad_minimum_years: float | None = None
     earliest_claim_age: float = 0.0
     latest_claim_age: float = math.inf
 
@@ -292,6 +301,35 @@ class PublicPensionDefaults:
         if own >= self.minimum_years:
             return True
         return own + totalized_periods(self, person, year) >= self.minimum_years  # type: ignore[arg-type]
+
+    def benefit_for_periods(self, claim: Any, periods: float) -> float | None:
+        """The program's monthly benefit for ``claim`` had the person ``periods`` years of record, for a totalized
+        benefit; None: the program's formula is proportional to its own periods (the benefit on the combined periods,
+        prorated, is the benefit on its own)."""
+        return None
+
+    def payable_benefit(self, claim: Any) -> float:
+        """The claimant's own monthly benefit: :meth:`benefit`, or, for a person eligible only through a
+        totalization agreement, the program's benefit on the combined periods times its own share of them (the
+        default pro-rata, through :meth:`benefit_for_periods`)."""
+        own_benefit = self.benefit(claim)  # type: ignore[attr-defined]
+        person = claim.person
+        year = person.model.year
+        own = self.periods(person, year)
+        if own >= self.minimum_years:
+            return own_benefit
+        combined = own + totalized_periods(self, person, year)  # type: ignore[arg-type]
+        theoretical = self.benefit_for_periods(claim, combined)
+        if theoretical is None or combined <= 0:
+            return own_benefit
+        return theoretical * own / combined
+
+    def payable_abroad(self, person: Any, year: int) -> bool:
+        """Whether the program pays ``person`` while they live outside its country this month: with
+        ``abroad_minimum_years``, only on that many years of its own record; without, always."""
+        if self.abroad_minimum_years is None:
+            return True
+        return self.periods(person, year) >= self.abroad_minimum_years
 
     def claim_range(self, person: Any) -> tuple[float, float]:
         return self.earliest_claim_age, self.latest_claim_age

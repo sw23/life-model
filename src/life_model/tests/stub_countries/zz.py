@@ -20,7 +20,15 @@ in December to ``TaxDue:<id>:ZZ`` (in ZZD) and paid in March of the next year
 (``ZZTaxSystem(settles_next_year=False)`` pays it with December's bills instead). ZZ withholds no income tax from
 pay and has no instalments. **Withholding at payment**: a withdrawal from a ``zz_rsp`` or ``zz_rif`` by someone not
 living in ZZ that month has the 15% non-resident tax withheld (``withdrawal_withholding``), credited on the return,
-so the final tax leaves nothing due.
+so the final tax leaves nothing due. The non-resident tax is ``ZZTaxSystem.nonresident``, a
+:class:`~life_model.cross_border.NonresidentWithholding` (:func:`zz_nonresident`): its rates are capped by a treaty,
+and it can withhold from ZZ pensions and public pensions paid abroad too (``at_payment``).
+
+**Options** (off by default and in :func:`full_zz_system`): ``foreign_tax_credit`` (a
+:class:`~life_model.cross_border.ForeignTaxCredit`) credits foreign tax against the resident tax, counting a citizenship
+country's tax on its own source income at the treaty's cap, and reports the resident tax by source
+(``TaxResult.taxed_by_source``); ``departure`` (a :class:`~life_model.cross_border.DeemedDisposition`) deems an
+emigrant's brokerage accounts sold at their value, the gain over ZZ's basis taxed as resident income of the year.
 
 **The ZZ pension**, :data:`ZZ_PENSION` (``"zz_pension"``), is a coverage pension: every ZZ job's pay is covered. A
 job with a withholding policy pays a :data:`ZZ_PENSION_CONTRIBUTION_PCT` (5%) contribution, a payroll item naming
@@ -32,8 +40,12 @@ ZZD. With ``payroll_maximum`` (wages, ZZD) each employer takes the contribution 
 gets the excess back on the return (``credits_refundable``, out of the balance due).
 
 **Basis.** ZZ figures gains on the engine's lots. With ``steps_up_on_arrival``, a person who becomes resident gets
-each brokerage lot's ZZ basis set to its value that month (ZZ's own lot record, ``keeps_basis``), so a later sale's
-ZZ gain is the gain since the arrival; the engine's lots, and the other systems, keep their basis.
+each brokerage lot's ZZ basis set to its value that month (a :class:`~life_model.cross_border.BasisReset` on ZZ's own
+:class:`~life_model.cross_border.LotBasis` record, ``keeps_basis``), so a later sale's ZZ gain is the gain since the
+arrival; the engine's lots, and the other systems, keep their basis.
+
+``zz_country`` / ``register_zz`` take another public pension program or health system in place of ZZ's (a test's
+variant: a waiting period, a totalized pension).
 
 **Health and mortality**: :data:`ZZ_HEALTH_SYSTEM` covers every resident of ZZ, at every age, for a flat
 :data:`ZZ_HEALTH_PREMIUM` (1,200 ZZD) a year, charged under ``zz_health_premium``; it has no out-of-pocket curve and no
@@ -49,7 +61,16 @@ from dataclasses import dataclass, field
 
 from ...account.rules import find_kind
 from ...countries import Country, register_country, unregister_country
-from ...cross_border import ForeignTaxCredit, NonresidentWithholding, SeenEntry, income_category, tax_by_source
+from ...cross_border import (
+    BasisReset,
+    DeemedDisposition,
+    ForeignTaxCredit,
+    LotBasis,
+    NonresidentWithholding,
+    SeenEntry,
+    income_category,
+    tax_by_source,
+)
 from ...currency import Currency
 from ...health_system import Coverage, HealthSystemDefaults
 from ...ledger import FlowKind
@@ -208,6 +229,8 @@ class ZZReturn:
     payroll_refund: float = 0.0
     #: How far ZZ's own lot basis moved the year's resident gains from the engine's.
     gain_adjustment: float = 0.0
+    #: The departure rule's deemed gain (in ``resident_income``).
+    deemed_gain: float = 0.0
     #: With a foreign tax credit: the credit against the resident tax, and the excess carried back (refunded).
     foreign_tax_credit: float = 0.0
     credit_carried_back: float = 0.0
@@ -222,6 +245,7 @@ class ZZReturn:
                 ("resident income", self.resident_income),
                 ("contributions deducted", self.deduction),
                 ("ZZ's gain adjustment", self.gain_adjustment),
+                ("deemed disposition gain", self.deemed_gain),
                 ("resident tax (10%)", self.resident_tax),
                 ("non-resident income", self.nonresident_income),
                 ("foreign tax credit", self.foreign_tax_credit),
@@ -244,7 +268,10 @@ class ZZTaxSystem(TaxSystemDefaults):
     ``(year, person id) -> (TaxResult, TaxInputs)``. ``moves`` records each ``on_emigrate`` / ``on_immigrate`` call
     as ``(hook, (year, month), person id)`` (``log`` gets ``("ZZ", hook, (year, month), person id)``).
     ``payroll_maximum`` caps the pension contribution's wages per employer (None: no maximum);
-    ``steps_up_on_arrival`` gives an arriving resident's lots a ZZ basis at their value.
+    ``steps_up_on_arrival`` gives an arriving resident's lots a ZZ basis at their value (a
+    :class:`~life_model.cross_border.BasisReset`); ``departure`` (a :class:`~life_model.cross_border.DeemedDisposition`)
+    deems an emigrant's brokerage accounts sold at their value, the gain over ZZ's basis taxed as resident income of
+    the year.
     """
 
     settles_next_year: bool = True
@@ -253,10 +280,12 @@ class ZZTaxSystem(TaxSystemDefaults):
     moves: list = field(default_factory=list)
     payroll_maximum: float | None = None
     steps_up_on_arrival: bool = False
-    #: ZZ's own basis of lots it stepped up: ``id(lot) -> [lot, basis]``.
-    lot_basis: dict = field(default_factory=dict)
-    #: ``(person id, year) -> [(month, ZZ gain - engine gain), ...]`` for sales of those lots.
-    gain_adjustments: dict = field(default_factory=dict)
+    #: The departure rule (None: none).
+    departure: "DeemedDisposition | None" = None
+    #: ZZ's own basis record on the engine's lots (the lots it reset, and each sale's gain adjustment).
+    basis: LotBasis = field(default_factory=lambda: LotBasis("ZZD"))
+    #: ``(person id, year) -> [(month, gain), ...]``: the departure rule's deemed gains.
+    deemed: dict = field(default_factory=dict)
     #: ZZ's tax on non-residents (:func:`zz_nonresident`).
     nonresident: NonresidentWithholding = field(default_factory=zz_nonresident)
     #: A foreign tax credit against the resident tax (None: none).
@@ -300,10 +329,10 @@ class ZZTaxSystem(TaxSystemDefaults):
                 sourced.append((SeenEntry(entry, item.month, NONRESIDENT, category), amount))
             if entry.income_type == IncomeType.PRETAX_DISTRIBUTION and entry.source is not None:
                 penalty += self._penalty(entry.source, item.amount, member, year)
-        adjustment = sum(
-            delta for month, delta in self.gain_adjustments.get((member.unique_id, year), ()) if month in months
-        )
+        adjustment = self.basis.gains_in(member, year, months)
         resident += adjustment
+        deemed = sum(gain for _, gain in self.deemed.get((member.unique_id, year), ()))
+        resident += deemed
         deduction = min(max(0.0, resident), deductible_contributions(member, self, year)) if months else 0.0
         profile = member.profiles.get(self.country)
         withheld = profile.withheld.get(year, 0.0) if isinstance(profile, ZZProfile) else 0.0
@@ -327,6 +356,7 @@ class ZZTaxSystem(TaxSystemDefaults):
             withheld=withheld,
             payroll_refund=refund,
             gain_adjustment=adjustment,
+            deemed_gain=deemed,
             foreign_tax_credit=credit,
             credit_carried_back=carried_back,
             credit_figures=figures,
@@ -406,7 +436,16 @@ class ZZTaxSystem(TaxSystemDefaults):
         return zz_treatment(kind, person, year)
 
     def capital_gain(self, disposition, person):
-        return None
+        """ZZ's gain on a disposition of a brokerage account: its value less ZZ's basis of its lots (None for anything
+        else)."""
+        if disposition.holding is None:
+            return None
+        return self.basis.gain(disposition, person)
+
+    @property
+    def lot_basis(self) -> dict:
+        """ZZ's own basis of the lots it reset: ``id(lot) -> [lot, basis]`` (the basis record's)."""
+        return self.basis.held
 
     # -- the year end ---------------------------------------------------------------------------------
 
@@ -486,47 +525,24 @@ class ZZTaxSystem(TaxSystemDefaults):
     # -- basis ----------------------------------------------------------------------------------------
 
     def record_basis(self, change):
-        """Move ZZ's basis of the lots it stepped up along with a sale, a gift or a step-up of the engine's, and keep
-        each sale's ZZ gain less the engine's for the seller's return."""
-        if not self.lot_basis:
-            return
-        if change.kind == "stepped_up":
-            for lot in change.account.lots:
-                held = self.lot_basis.get(id(lot))
-                if held is not None:
-                    if change.fraction >= 1.0:
-                        del self.lot_basis[id(lot)]
-                    else:
-                        held[1] += (lot.value - held[1]) * change.fraction
-            return
-        delta = 0.0
-        for lot, take, value, basis in change.lots:
-            held = self.lot_basis.get(id(lot))
-            if held is None or value <= 0:
-                continue
-            ours = held[1] * take / value
-            delta += basis * take / value - ours
-            held[1] -= ours
-            if take >= value - 1e-9:
-                del self.lot_basis[id(lot)]
-        if change.kind == "disposed" and delta:
-            year, month = change.month
-            key = (change.account.person.unique_id, year)
-            if change.currency != self.currency:
-                delta = change.account.model.fx.convert(delta, change.currency, self.currency, when=change.month)
-            self.gain_adjustments.setdefault(key, []).append((month, delta))
+        """Move ZZ's basis of the lots it reset along with a sale, a gift or a step-up of the engine's, and keep each
+        sale's ZZ gain less the engine's for the seller's return (:class:`~life_model.cross_border.LotBasis`)."""
+        self.basis.record(change)
 
     # -- moves (the departure and arrival rules record the call; an arriving resident's lots may be stepped up) ---
 
     def on_emigrate(self, person, month):
+        """Record the call; with ``departure``, deem the person's brokerage accounts sold at their value."""
         self._record_move("emigrate", person, month)
+        if self.departure is not None:
+            for _account, gain in self.departure.apply(self, person, month, self.basis):
+                self.deemed.setdefault((person.unique_id, month[0]), []).append((month[1], gain.amount))
 
     def on_immigrate(self, person, month):
+        """Record the call; with ``steps_up_on_arrival``, reset ZZ's basis of each lot to its value."""
         self._record_move("immigrate", person, month)
         if self.steps_up_on_arrival:
-            for account in person.brokerage_accounts:
-                for lot in account.lots:
-                    self.lot_basis[id(lot)] = [lot, lot.value]
+            BasisReset().apply(person, month, self.basis)
 
     def _record_move(self, hook, person, month):
         self.moves.append((hook, tuple(month), person.unique_id))
@@ -541,25 +557,33 @@ def full_zz_system(**kwargs) -> ZZTaxSystem:
     return ZZTaxSystem(**kwargs)
 
 
-def zz_country(system: "ZZTaxSystem | None" = None) -> Country:
-    """ZZ's registry entry, with ``system`` (or a fresh :class:`ZZTaxSystem`)."""
+def zz_country(system: "ZZTaxSystem | None" = None, *, pension=None, health_system=None) -> Country:
+    """ZZ's registry entry, with ``system`` (or a fresh :class:`ZZTaxSystem`), and ``pension`` and ``health_system``
+    in place of :data:`ZZ_PENSION` and :data:`ZZ_HEALTH_SYSTEM` when given."""
     return Country(
         code="ZZ",
         name="Zedland",
         currency=ZZ_CURRENCY,
         tax_system=system or ZZTaxSystem(),
         account_kinds=ZZ_ACCOUNT_KINDS,
-        public_pensions=(ZZ_PENSION,),
-        health_system=ZZ_HEALTH_SYSTEM,
+        public_pensions=(pension or ZZ_PENSION,),
+        health_system=health_system or ZZ_HEALTH_SYSTEM,
         mortality_table=ZZ_MORTALITY_TABLE,
         profile_factory=ZZProfile,
     )
 
 
-def register_zz(case: unittest.TestCase, *, system: "ZZTaxSystem | None" = None, fragment: bool = False) -> Country:
+def register_zz(
+    case: unittest.TestCase,
+    *,
+    system: "ZZTaxSystem | None" = None,
+    fragment: bool = False,
+    pension=None,
+    health_system=None,
+) -> Country:
     """Register ZZ until ``case`` cleans up; with ``fragment``, its spec fragment too (its registered account kinds,
     :func:`~.accounts.stub_fragment`)."""
-    country = register_country(zz_country(system), test_only=True)
+    country = register_country(zz_country(system, pension=pension, health_system=health_system), test_only=True)
     case.addCleanup(unregister_country, "ZZ")
     if fragment:
         from ...spec import fragments

@@ -73,6 +73,7 @@ ZZ_TFSA = AccountKind(
         successor=Successor(spouse=SUCCESSOR_HOLDER),
     ),
     name="Zedland tax-free savings",
+    account_class="tax_free_savings",
 )
 
 #: The ZZ retirement savings plan's yearly limit (ZZD), its early-withdrawal penalty (percent of the taxable part)
@@ -104,6 +105,7 @@ ZZ_RSP = AccountKind(
         successor=Successor(spouse=ROLLOVER),
     ),
     name="Zedland retirement savings plan",
+    account_class="pension",
 )
 ZZ_RIF = AccountKind(
     "zz_rif",
@@ -114,6 +116,7 @@ ZZ_RIF = AccountKind(
         successor=Successor(spouse=ROLLOVER),
     ),
     name="Zedland retirement income fund",
+    account_class="pension",
 )
 ZZ_ACCOUNT_KINDS = (ZZ_TFSA, ZZ_RSP, ZZ_RIF)
 
@@ -142,6 +145,7 @@ ZY_RRSP = AccountKind(
         )
     ),
     name="Whyland retirement savings",
+    account_class="pension",
 )
 ZY_ACCOUNT_KINDS = (ZY_RRSP,)
 

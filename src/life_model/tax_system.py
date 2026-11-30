@@ -980,6 +980,9 @@ class TaxSystemDefaults:
     #: Whether the system credits foreign tax it is passed beyond the earlier systems' non-resident tax: a later
     #: system's non-resident tax in a year both tax the person, and a residence system's tax for a citizen abroad.
     credits_foreign_tax: bool = True
+    #: Whether the system taxes its citizens while they live abroad (``CITIZEN_ABROAD`` connections); the validator
+    #: then counts a citizenship of the country as involving its currency.
+    taxes_citizens_abroad: bool = False
 
     def withholds_from(self, job: Any) -> bool:
         return True

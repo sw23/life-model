@@ -65,15 +65,23 @@ class Booked:
     amount: float
 
 
-def booked(member: Any, unit: FilingUnit, inputs: TaxInputs, currency: str) -> Iterator[Booked]:
+def booked(member: Any, unit: FilingUnit, inputs: TaxInputs, currency: str, conversion: Any = None) -> Iterator[Booked]:
     """``member``'s entries for the year so far, then their hypothetical additions in ``inputs``, each converted into
-    ``currency`` at the rate of its own month (a hypothetical one, without a month, at the current month's)."""
+    ``currency`` at the rate of its own month (a hypothetical one, without a month, at the current month's), or by
+    ``conversion`` (a :class:`~life_model.cross_border.FxConversion`) when given."""
     model = member.model
     fx = model.fx
+    year = model.year
+
+    def amount(entry):
+        if conversion is None:
+            return entry.amount_in(currency, fx)
+        return conversion.amount(entry, currency, fx, year)
+
     for entry in member.income.entries:
         month = entry.month if entry.month is not None else model.month
-        yield Booked(entry, month, entry.amount_in(currency, fx))
+        yield Booked(entry, month, amount(entry))
     for who, entry in inputs.hypothetical:
         if who is member:
             month = entry.month if entry.month is not None else model.month
-            yield Booked(entry, month, entry.amount_in(currency, fx))
+            yield Booked(entry, month, amount(entry))

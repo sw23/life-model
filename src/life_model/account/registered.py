@@ -325,7 +325,9 @@ class RegisteredAccount(KindedAccount, Investment):
     # --- the year ------------------------------------------------------------------------------------
 
     def on_year_start(self):
-        """Figure the year's required minimum withdrawal from the balance at the start of the year."""
+        """Figure the year's required minimum withdrawal from the balance at the start of the year, and keep that
+        balance (a system that taxes the year's growth reads it)."""
+        self.balance_at_year_start = self.balance
         required = self.rules.required_withdrawals
         self.rmd_for_year = 0.0 if required is None else required.amount(self.person, self.balance, self.model.year)
         self._rmd_paid = 0.0
