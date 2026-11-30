@@ -318,6 +318,59 @@ class TestFrameByInvolvement(unittest.TestCase):
             Odd(LifeModel(start_year=2026, end_year=2026))
 
 
+class TestExplainThroughThePacks(unittest.TestCase):
+    """``explain()`` names the reporting currency's unit and asks each return's tax system for its section."""
+
+    def test_a_zzd_model_reads_in_zzd(self):
+        model = TestFrameByInvolvement._zz_model(self, "ZZD")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            result = model.run()
+        text = result.explain(2026)
+        self.assertIn("All amounts in nominal ZZD.", text)
+        self.assertIn("All amounts in start-year ZZD.", result.real_terms().explain(2026))
+        self.assertIn("### Rae (Zedland, ZZ)", text)
+        self.assertNotRegex(text, r"dollars|(?<![A-Z])\$")
+        self.assertIn("nominal ZZD)", repr(result))
+
+    def test_each_system_writes_its_own_section(self):
+        from .stub_countries.zy import ZYTaxSystem
+
+        model, *_ = _household(self, "ZY", zz_pension=48000.0, zy_pension=12000.0, run=False)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            result = model.run()
+        default = result.explain(2027)
+
+        def section(system, result, names):
+            return [f"### {names}: the {system.country} return", f"- total {result.total:,.0f} {result.currency}"]
+
+        with mock.patch.object(ZYTaxSystem, "explain_section", section):
+            text = result.explain(2027)
+        self.assertIn("### Rae: the ZY return\n- total ", text)
+        self.assertIn("### Rae (Zedland, ZZ)", text)
+        self.assertNotIn("(Whyland, ZY)", text)
+        self.assertIn("(Whyland, ZY)", default)
+
+    def test_the_us_section_is_the_us_systems(self):
+        from ..countries import get_country
+
+        _, result = _us_result()
+        (tax_return,) = result.tax_returns.for_year(2030)
+        names = ", ".join(tax_return.member_names)
+        lines = get_country("US").tax_system.explain_section(tax_return.neutral_result(), names)
+        self.assertEqual(lines[0], f"### {names} (married filing jointly, {tax_return.state})")
+        self.assertIn("\n".join(lines), result.explain(2030))
+
+    def test_an_unregistered_system_gets_the_neutral_paragraph(self):
+        from ..tax_system import TaxResult, neutral_explain_section
+
+        result = TaxResult(system="QQ", year=2026, currency="USD", total=100.0, balance_due=100.0)
+        lines = neutral_explain_section(result, "Ann", country_name="QQ", settlement_month=None)
+        self.assertEqual(lines[0], "### Ann (QQ, QQ)")
+        self.assertIn("balance due $100, settled in its settlement month 2027", lines[-1])
+
+
 class TestOneRecordForEverySystem(unittest.TestCase):
     """``tax_returns`` keeps every system's returns the same way; the pack that sets ``legacy_return_keys`` (the
     U.S.) also answers to the two-part keys."""

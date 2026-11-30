@@ -49,7 +49,8 @@ formats its money in that currency (`CA$1,234`); a U.S. summary has no `currency
 Builds and runs the household and prints the key columns per year (Year, Income, Taxes, Spending,
 Housing, Bank Balance, Debt, Net Worth) and a summary: the span (`2026-05 to 2030-12` when
 `meta.start` is mid-year; `start` in the JSON summary), final net worth, run totals, the net-worth
-peak and the lowest year-end cash (each in nominal and start-year dollars, and the lowest cash after
+peak and the lowest year-end cash (each in nominal and start-year money, named by the reporting currency's
+unit, "dollars" or its code, and the lowest cash after
 the last worker reaches `retirement_age`: `net_worth_peak`, `lowest_cash`, `lowest_cash_retired`),
 the years with unpaid bills (`shortfall years ...: none` when there are none) and the conservation
 line (`conservation check: passed in every year`, or the years that failed, a model bug to report). `--collect month` also

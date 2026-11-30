@@ -147,8 +147,10 @@ results across systems and `.units_for_year(year)` who each return was filed for
 iteration and `len` are the returns of the pack that sets `Country.legacy_return_keys` (the U.S.).
 Other systems' results are written as
 `tax_results` in `result.json` and `meta.json` only when there are any (the output-shape rule).
-`explain(year)` gives each other system's return a paragraph of neutral totals in its currency,
-with each system's settlement month from its calendar.
+`explain(year)` asks each return's tax system for its section (`TaxSystem.explain_section`): the
+U.S. return form by form, and by default a paragraph of neutral totals in the system's currency,
+with each system's settlement month from its calendar. Its amounts are in the reporting currency,
+named by `Currency.unit_name` ("nominal dollars") or by the code ("nominal ZZD").
 
 | Field | Type | Description |
 | --- | --- | --- |

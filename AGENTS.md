@@ -163,11 +163,12 @@ fixtures use only synthetic names (a test enforces an allowlist).
   model (`RunResult.neutral_frame`), written to the model frame unless every country the model involves sets
   `Country.frame_replaces_neutral` (the U.S.), and always with more than one currency; `Country.frame_columns` registers
   a country's own columns (the U.S. ones are agent stats in their places, `countries/us/frame.py`), which a model's
-  frames carry only when the model involves the country. `tax_returns[(system, year, unit_id)]` reaches any system's return (`tax_returns.py`; the
-  coordinator records other systems' `TaxResult`s; `(year, unit_id)`, iteration and `len` are the returns of the pack
-  that sets `Country.legacy_return_keys`, the U.S.), and `explain()`
-  adds a neutral paragraph per other system, with each system's settlement month. `life_model.supported_tools`
-  (`tools.py`) says which tools support a household's jurisdictions, from each pack's `Country.supported_tools`; the
+  frames carry only when the model involves the country. `tax_returns[(system, year, unit_id)]` reaches any system's
+  return (`tax_returns.py`; the coordinator records other systems' `TaxResult`s; `(year, unit_id)`, iteration and `len`
+  are the returns of the pack that sets `Country.legacy_return_keys`, the U.S.), and `explain()` asks each return's
+  tax system for its section (`TaxSystem.explain_section`; the default is a neutral paragraph, the U.S. writes its
+  form-by-form one), with each system's settlement month, and names money by the reporting currency's
+  `Currency.unit_name` (or its code). `life_model.supported_tools` (`tools.py`) says which tools support a household's jurisdictions, from each pack's `Country.supported_tools`; the
   RL env, the SLM, `reconcile`, the goldens script and the dashboard are the U.S. pack's and raise
   `UnsupportedJurisdictionError` for anything not U.S.
 - **Moves between countries.** `Person.move` (from `MoveEvent`, for the mover and spouse) and a dated

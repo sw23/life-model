@@ -458,6 +458,12 @@ class USTaxSystem(TaxSystemDefaults):
             )
         return found
 
+    def explain_section(self, result: TaxResult, names: str) -> list[str]:
+        """The return form by form, from its ``TaxReturn`` (:func:`~life_model.countries.us.explain.us_explain_section`)."""
+        from .explain import us_explain_section
+
+        return us_explain_section(result, self.calendar.settlement_month)
+
     def payroll_checks(self, model: Any, year: int) -> list[PayrollCheck]:
         """Each worker's Social Security and Medicare tax on the year's returns (``payroll.payroll_checks``)."""
         return payroll.payroll_checks(model, year)

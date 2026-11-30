@@ -23,6 +23,7 @@ __all__ = [
     "get_currency",
     "known_currencies",
     "register_currency",
+    "unit_name",
     "unregister_currency",
 ]
 
@@ -43,6 +44,8 @@ class Currency:
     decimals: int
     #: Whether the symbol precedes the amount (``$1`` rather than ``1 $``).
     symbol_first: bool = True
+    #: What prose calls an amount of it (``"dollars"``); None: its code (``"ZZD"``).
+    unit_name: str | None = None
 
     def __post_init__(self) -> None:
         if not (isinstance(self.code, str) and len(self.code) == 3 and self.code.isascii() and self.code.isupper()):
@@ -118,6 +121,13 @@ def _default_currency() -> Currency:
 def _default_currency_code() -> str:
     """The default country's currency code (a record's currency when none is given)."""
     return _default_currency().code
+
+
+def unit_name(currency: "str | Currency | None" = None) -> str:
+    """What prose calls amounts in ``currency`` ("All amounts in nominal dollars"): its :attr:`Currency.unit_name`,
+    else its code. None is the default country's currency."""
+    unit = _default_currency() if currency is None else get_currency(currency)
+    return unit.unit_name or unit.code
 
 
 def format_money(

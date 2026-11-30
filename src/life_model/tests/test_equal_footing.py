@@ -115,7 +115,7 @@ class TestStubDefaultCountry(unittest.TestCase):
     @pytest.mark.xfail(
         strict=True,
         reason="waits for a neutral base config that stands alone with the U.S. tree loaded only when involved, country "
-        "profiles made only on connection, explain() wording from the currency and neutral validator wording",
+        "profiles made only on connection and neutral validator wording",
     )
     def test_a_stub_default_country_needs_nothing_from_the_us(self):
         from ..config.models import USConfigModel

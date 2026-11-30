@@ -42,7 +42,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__, api
-from .currency import format_money
+from .currency import format_money, unit_name
 
 EXIT_OK = 0
 EXIT_RUNTIME = 1
@@ -165,6 +165,11 @@ def _money(summary: dict[str, Any]):
     return money
 
 
+def _unit(summary: dict[str, Any]) -> str:
+    """What prose calls the summary's money (``"dollars"``, or a currency code)."""
+    return unit_name(summary.get("currency"))
+
+
 def _table(rows: list[dict[str, Any]], currency: str | None = None) -> str:
     if not rows:
         return ""
@@ -184,7 +189,7 @@ def _summary_text(summary: dict[str, Any]) -> str:
     lines = [
         (
             f"{summary.get('household') or 'household'}: {span}, "
-            f"seed {summary.get('seed')}, {summary['dollars']} dollars"
+            f"seed {summary.get('seed')}, {summary['dollars']} {_unit(summary)}"
         ),
     ]
     if summary.get("months"):
@@ -200,12 +205,12 @@ def _summary_text(summary: dict[str, Any]) -> str:
         if failures:
             lines.append(f"conservation check failed in: {failures} (a model bug: please report it)")
         else:
-            lines.append("conservation check: passed in every year (checked in nominal dollars)")
+            lines.append(f"conservation check: passed in every year (checked in nominal {_unit(summary)})")
     return "\n".join(lines)
 
 
 def _extremes_text(summary: dict[str, Any]) -> list[str]:
-    """The net-worth peak and lowest-cash lines of a run summary (both in nominal and start-year dollars)."""
+    """The net-worth peak and lowest-cash lines of a run summary (both in nominal and start-year money)."""
     format_money = _money(summary)
     lines = []
     for key, label in (
@@ -219,7 +224,7 @@ def _extremes_text(summary: dict[str, Any]) -> list[str]:
         nominal, real = block["nominal"], block["real"]
         lines.append(
             f"{label}: {format_money(nominal['amount'])} in {nominal['year']} (nominal); "
-            f"{format_money(real['amount'])} in {real['year']} (start-year dollars)"
+            f"{format_money(real['amount'])} in {real['year']} (start-year {_unit(summary)})"
         )
     return lines
 
@@ -380,7 +385,7 @@ def _compare(args: argparse.Namespace) -> tuple[dict, str]:
     ):
         if key not in base or key not in changed:
             continue
-        for dollars, unit in (("nominal", "nominal"), ("real", "start-year dollars")):
+        for dollars, unit in (("nominal", "nominal"), ("real", f"start-year {_unit(base)}")):
             old, new = base[key][dollars], changed[key][dollars]
             lines.append(
                 f"{label} ({unit}): {format_money(old['amount'])} in {old['year']} -> {format_money(new['amount'])} in "
@@ -445,7 +450,7 @@ def _montecarlo(args: argparse.Namespace) -> tuple[dict, str]:
     money = _money(summary)
     pct = ", ".join(f"{k} {money(v)}" for k, v in summary["final_net_worth"].items())
     text = (
-        f"{summary['trials']} trials, {summary['years'][0]}-{summary['years'][1]}, {summary['dollars']} dollars\n"
+        f"{summary['trials']} trials, {summary['years'][0]}-{summary['years'][1]}, {summary['dollars']} {_unit(summary)}\n"
         f"success rate: {summary['success_rate']:.1%} ({summary['success_definition']})\n"
         f"final net worth: {pct}"
     )

@@ -80,7 +80,7 @@ def _check_state(model: Any, region: str) -> None:
 
 
 #: The U.S. dollar.
-USD = Currency("USD", "$", 2)
+USD = Currency("USD", "$", 2, unit_name="dollars")
 
 #: The United States pack's registry entry (the registry discovers it).
 COUNTRY = Country(

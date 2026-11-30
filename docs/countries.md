@@ -618,10 +618,16 @@ each was filed for (the cash-floor invariant checks every system's units). A pac
 own items, so iteration, `len` and `for_year` are its returns, and each record answers `neutral_result()`. Other
 systems' results are serialized as `tax_results` only when there are any.
 
-**`explain()`.** The U.S. return keeps its form-by-form section. Every other system's return gets a paragraph of
-neutral totals in its currency (income tax, credits, the foreign tax credit, payroll, total, what was paid and what is
-due), with the system's detail lines only when its record has `explain_lines()`. Balances due and refunds are named
-with each system's settlement month from its calendar (April for the U.S.).
+**`explain()`.** Each return's section is written by its tax system: `TaxSystem.explain_section(result, names)`
+returns Markdown lines from the return's `TaxResult` (its `detail` is the system's own record), starting with a `###`
+heading. The default (`TaxSystemDefaults`, `life_model.tax_system.neutral_explain_section`) is a paragraph of neutral
+totals in the system's currency (income tax, credits, the foreign tax credit, payroll, total, what was paid and what is
+due), with the record's detail lines when it has `explain_lines()`; the U.S. system writes its return form by form
+(`countries/us/explain.py`). The sections follow the returns' order (`tax_returns.results_for_year`), and a system that
+is not registered (a loaded result) gets the default. Balances due and refunds are named with each system's settlement
+month from its calendar (April for the U.S.), in registry order. "All amounts in nominal dollars" and the CLI's
+summaries name the reporting currency's unit: `Currency.unit_name` (`"dollars"` for USD and CAD), else its code
+(`life_model.currency.unit_name`), so a ZZD household reads "nominal ZZD".
 
 **Invariants.** `Country.invariants` adds a pack's own rules to the invariant checker (`life_model.invariants`):
 `(name, check, after)` triples, `check(ctx) -> list[Violation]` on the year's `YearContext`, run at each year end of a

@@ -45,7 +45,7 @@ def _account_kinds():
 
 
 #: The Canadian dollar. ``CA$`` is the unambiguous international symbol.
-CAD = Currency("CAD", "CA$", 2)
+CAD = Currency("CAD", "CA$", 2, unit_name="dollars")
 
 #: Canada's registry entry (the registry discovers it).
 COUNTRY = Country(

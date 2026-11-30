@@ -20,7 +20,14 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .. import cli
-from ..currency import Currency, format_money, get_currency, register_currency, unregister_currency
+from ..currency import (
+    Currency,
+    format_money,
+    get_currency,
+    register_currency,
+    unit_name,
+    unregister_currency,
+)
 
 GOLDENS = Path(__file__).resolve().parent / "goldens" / "money_strings"
 EXAMPLES = ("single_renter", "married_homeowners", "retiree_couple", "self_employed")
@@ -144,6 +151,40 @@ class TestFormatMoney(unittest.TestCase):
 
         with self.assertRaises(UnknownCurrencyError):
             format_money(1, "usd")
+
+
+class TestUnitNames(unittest.TestCase):
+    """Prose names a currency's amounts by its ``unit_name``, else by its code."""
+
+    def test_dollars_or_the_code(self):
+        self.assertEqual((unit_name("USD"), unit_name("CAD"), unit_name()), ("dollars", "dollars", "dollars"))
+        stub = register_currency(Currency("ZZD", "Z$", 2), test_only=True)
+        self.addCleanup(unregister_currency, "ZZD")
+        self.assertIsNone(stub.unit_name)
+        self.assertEqual(unit_name(stub), "ZZD")
+
+    def test_the_cli_names_the_summarys_currency(self):
+        register_currency(Currency("ZZD", "Z$", 2), test_only=True)
+        self.addCleanup(unregister_currency, "ZZD")
+        extreme = {"nominal": {"amount": 5.0, "year": 2030}, "real": {"amount": 4.0, "year": 2030}}
+        summary = {
+            "household": "h",
+            "years": [2026, 2030],
+            "seed": 1,
+            "dollars": "nominal",
+            "currency": "ZZD",
+            "final_year": 2030,
+            "final_net_worth": 10.0,
+            "totals": {},
+            "net_worth_peak": extreme,
+        }
+        text = cli._summary_text(summary)
+        self.assertIn("h: 2026-2030, seed 1, nominal ZZD", text)
+        self.assertIn("Z$4 in 2030 (start-year ZZD)", text)
+        self.assertIn("(checked in nominal ZZD)", text)
+        self.assertNotIn("dollars", text)
+        del summary["currency"]
+        self.assertIn("seed 1, nominal dollars", cli._summary_text(summary))
 
 
 if __name__ == "__main__":  # pragma: no cover - rewrites the goldens

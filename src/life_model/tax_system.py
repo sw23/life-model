@@ -299,6 +299,47 @@ def tax_result_to_dict(result: TaxResult) -> dict[str, Any]:
     return data
 
 
+def neutral_explain_section(
+    result: TaxResult, names: str, *, country_name: str, settlement_month: int | None
+) -> list[str]:
+    """``explain()``'s neutral paragraph for a return: its totals in its currency (income tax, credits, the foreign tax
+    credit, payroll contributions, the marginal rate, what was paid and what is due, settled in ``settlement_month``
+    of the next year), then the system's own detail lines (``result.detail.explain_lines()``) when its record has
+    them. The heading names the filers and the country (``country_name``)."""
+    import calendar
+
+    from .currency import format_money
+
+    def money(value: float) -> str:
+        return format_money(value, result.currency)
+
+    credits = result.credits_nonrefundable_used + result.credits_refundable
+    income_tax = result.total - result.payroll_employee
+    lines = [f"### {names} ({country_name}, {result.system})"]
+    lines.append(
+        f"- income tax: national {money(result.income_tax_national)} + regional {money(result.income_tax_regional)} "
+        f"+ other {money(result.other_taxes)} − credits {money(credits)} − foreign tax credit "
+        f"{money(result.foreign_tax_credit)} = {money(income_tax)}"
+    )
+    lines.append(f"- payroll contributions on the return {money(result.payroll_employee)}; total {money(result.total)}")
+    lines.append(f"- marginal rate {result.marginal_rate:.0f}%")
+    if result.balance_due > 0:
+        due = f"balance due {money(result.balance_due)}"
+    elif result.balance_due < 0:
+        due = f"refund {money(-result.balance_due)}"
+    else:
+        due = "nothing due"
+    month = calendar.month_name[settlement_month] if settlement_month else "its settlement month"
+    lines.append(
+        f"- paid during the year: withheld {money(result.withheld)}, instalments {money(result.instalments_paid)}; "
+        f"{due}, settled in {month} {result.year + 1}"
+    )
+    detail = result.detail
+    if hasattr(detail, "explain_lines"):
+        lines += list(detail.explain_lines())
+    return lines
+
+
 @dataclass(frozen=True)
 class DetailLines:
     """A round-tripped return's detail: the country record's ``data`` (its ``to_dict``, or None) and the
@@ -1010,6 +1051,12 @@ class TaxSystem(Protocol):
         """The tax this system levies on ``estate`` (an :class:`~life_model.death.Estate`), or None."""
         ...
 
+    def explain_section(self, result: TaxResult, names: str) -> list[str]:
+        """``explain()``'s section for one of this system's returns: Markdown lines from its ``result`` (whose
+        ``detail`` is the system's own record), starting with a ``###`` heading; ``names`` are the filers' names.
+        The default is the neutral paragraph (:func:`neutral_explain_section`)."""
+        ...
+
     def housing_items(self, home: Any, person: Any, year: int) -> "HousingItems":
         """What this system allows ``person`` for ``home`` in ``year``
         (:class:`~life_model.property_rules.HousingItems`: deductible mortgage interest, a sale's exclusion). ``home``
@@ -1137,6 +1184,16 @@ class TaxSystemDefaults:
 
     def estate_tax(self, estate: "Estate") -> "Charge | None":
         return None
+
+    def explain_section(self, result: TaxResult, names: str) -> list[str]:
+        from .countries import UnknownCountryError, get_country
+
+        try:
+            country_name = get_country(self.country).name
+        except UnknownCountryError:
+            country_name = self.country
+        month = getattr(getattr(self, "calendar", None), "settlement_month", None)
+        return neutral_explain_section(result, names, country_name=country_name, settlement_month=month)
 
     def housing_items(self, home: Any, person: Any, year: int) -> "HousingItems":
         from .property_rules import HousingItems
