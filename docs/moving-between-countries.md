@@ -221,6 +221,64 @@ premium through the wait.
   losses_deductible, de_minimis, per)`: `asset_fx_gain` and `liability_fx_gain` measure them against the rate when
   the amount was acquired or borrowed.
 
+## The United States
+
+The U.S. side is `countries/us/cross_border.py` (its pieces are the components above) and applies only in a model
+with more than one country; a U.S.-only household never reaches it.
+
+**Connections.** A U.S. person (a citizen, or a green-card holder: `Citizenship("US", kind="permanent_resident")`) is
+`RESIDENT` in the months they live in the U.S. and `CITIZEN_ABROAD` in the others: the U.S. runs after the residence
+country and credits its tax. Anyone else is `RESIDENT` in the months they live in the U.S. and `NONRESIDENT` in the
+others, so an arrival or departure year is a dual-status year. The §6013(g)/(h) election
+(`people[].us.us_joint_election`, or `profile("US").elections`) makes a non-resident alien married to a U.S. person a
+U.S. person for the year.
+
+**What the U.S. return sees.** Each person's income ledger carries a U.S. view (`IncomeLedger.view`):
+
+- a non-resident month keeps only effectively connected income (the wages and self-employment income of a U.S. job;
+  a job's work is sourced in its country) and the return's own adjustments. The other U.S.-source income of those
+  months is FDAP income, taxed apart at 30% (IRC §871(a)) or the treaty's cap, Social Security at 30% of 85%;
+  interest and capital gains are exempt (§871(h), (i), (a)(2)). A U.S. pension withholds the tax as it pays
+  (`NonresidentWithholding`, credited as federal withholding); the rest is due with the return
+  (`penalties["nonresident_alien_tax"]` on the return);
+- FICA wages are kept only where FICA applies: a U.S. job (an American employer), or a foreign affiliate's job under
+  a §3121(l) agreement (`people[].us.section_3121l_affiliates`, by the affiliate's country). A totalization agreement
+  whose `Totalization.coverage` is `"residence"` moves the coverage to the country the person lives in;
+- for a U.S. person, a foreign account is booked under the U.S. treatment (`withdrawal_entries`): a kind a treaty
+  recognizes for the U.S. is deferred (withdrawals of earnings are income, of contributions free, except the
+  contributions of a person who became a U.S. person later that the pension's country deducted: IRC §72(w)); any
+  other foreign kind's growth is taxed each year and its withdrawals are free (`US_FOREIGN_ACCOUNT_DEFAULT`). A
+  foreign brokerage account's funds are PFICs: marked to market each year (§1296; a loss only up to the earlier
+  inclusions) with their dividends and gains ordinary. The exchange gain on repaying a foreign-currency loan is
+  §988 income (`US_FX_GAIN_RULE`: over $200 taxed in full, a loss not deductible).
+
+**The return.** A dual-status return has no standard deduction (Pub. 519) and a couple with a non-resident alien
+spouse files separately unless they elect. A head who lives abroad in some months pays no state tax on those months'
+income. The foreign tax credit is Form 1116 (`US_FOREIGN_TAX_CREDIT`: passive and general categories, the
+proportional limit against the regular tax and the AMT, a 1-year carryback and a 10-year carryforward in the head's
+U.S. profile, the income a treaty re-sources counted as foreign-source); it is the first nonrefundable credit. The
+foreign earned income exclusion is Form 2555 (`people[].us.feie`): foreign wages and self-employment income of the
+months abroad up to the year's limit (`tax_years.<year>.foreign_earned_income_exclusion`), prorated by those
+months, with §911(f) stacking; the foreign tax on the excluded part is not creditable, and an IRA contribution is
+limited to the U.S.-taxable compensation (the excess is returned at the year end).
+
+**Estates.** A U.S. person or resident is taxed on the worldwide estate in dollars at the death month's rate. A
+non-resident alien is taxed on the estate situated in the U.S. (`taxes_nonresident_estates`): the §2001(c) tax less
+the §2102(b)(1) $13,000 credit ($60,000 sheltered), or with a treaty whose `Treaty.estate` gives
+`prorated_unified_credit` the citizen's credit times the U.S. share of the gross estate.
+
+**Health and Social Security.** Medicare does not cover care abroad; a person back at 65 or later after full
+12-month periods abroad pays the Part B late-enrollment penalty, 10% per period, for life. An ACA marketplace policy
+ends when the person leaves. A person short of 40 credits whom a totalization agreement insures gets the
+theoretical PIA on the U.S. record times the U.S. credits over 40. There is no Windfall Elimination Provision or
+Government Pension Offset (repealed by the Social Security Fairness Act for benefits after December 2023).
+
+**Expatriation** (an `expatriate` event, `countries.us.spec.expatriate`) raises `NotImplementedError`: the §877A exit
+tax is not modeled.
+
+The validator warns `pfic_simplified` (a U.S. person's foreign brokerage account), `fbar_fatca_reporting` (a note:
+FBAR and Form 8938 are not modeled) and `medicare_part_b_gap` (a U.S. person abroad at 65 or later).
+
 ## Simplifications
 
 | Rule | What the engine does | What it leaves out |
@@ -242,6 +300,19 @@ premium through the wait.
 | A treaty's deferral recognition | Growth not taxed; withdrawals of earnings ordinary, of contributions free. | Contributions after arrival undoing the recognition. |
 | Totalization | The program's benefit on the combined periods times its own share. | Minimum periods for counting a program's coverage, and each agreement's own formula. |
 | Health gaps | No public premium in the waiting months; a bridge plan is a flat monthly premium. | Medical costs incurred while uncovered. |
+| U.S. tax residence | Months of residence (the substantial presence test approximated); a citizen or green-card holder abroad is a U.S. person. | Day counts, the first-year choice, the closer-connection exception, and treaty tie-breakers. |
+| U.S. dual-status year | No standard deduction for the whole return; separate returns without the election. | The non-resident part's itemized-deduction limits and the year-end-resident spouse's own rules. |
+| U.S. source of a job's pay | The job's country (its jurisdiction). | Where each day's work is performed. |
+| FICA on a job abroad | A U.S. job is covered; a foreign job only under §3121(l) or a totalization assignment by residence. | Work physically in the U.S. for a foreign employer, the detached-worker period, and Social Security credits for §3121(l) wages. |
+| U.S. FDAP tax | 30% or the treaty cap on the non-resident months' U.S.-source dividends, pensions and other income; Social Security at 25.5%; interest and gains exempt. | Withholding by other payers (dividends are taxed on the return), and the 183-day capital gains rule. |
+| Form 1116 limit | Gross foreign-source income over the return's total income, by passive and general categories; re-sourced income in its own category. | Allocating deductions, the qualified dividend and capital gain adjustments, and the separate §904(d)(6) category for re-sourced income. |
+| Form 2555 | Foreign wages and self-employment income of the months abroad, prorated by those months; §911(f) stacking on the regular tax. | Day counts, the bona fide residence and physical presence tests, the housing exclusion, and the AMT's stacking. |
+| PFIC | Mark-to-market every year as ordinary income; the first year includes the whole unrealized gain. | The §1291 excess-distribution regime and the qualified electing fund election. |
+| A U.S. person's foreign pension | Treaty-deferred: the engine's basis-first withdrawals; contributions are basis except a later U.S. person's that the foreign country deducted. | Pro-rata recovery, and contributions made while a U.S. person counted apart. |
+| §988 on a loan | Each loan's year of principal repaid is one transaction (a gain over $200 taxed, a loss not deducted), at the year's average rate. | Each payment as its own transaction. |
+| U.S. estate of a non-resident alien | Every asset situated in the U.S. counts; deductions prorated by the U.S. share. | The §2105 exclusions (bank deposits, life insurance), the marital credit of a treaty, and the step-up of the U.S. property's basis. |
+| Medicare abroad | Part B is taken to be dropped while abroad; the penalty counts the full 12-month periods from leaving (or 65) to the return. | Keeping Part B abroad, the general enrollment period's wait, and Part A premiums. |
+| Totalized Social Security | The theoretical PIA on the U.S. record times the U.S. credits over 40. | The agreement's own minimum (six U.S. quarters) and the foreign periods in the computation years. |
 | Exchange gains on a loan (the stub ZY's) | The year's principal repaid (`Loan.principal_repaid_by_origination`: payments, a payoff at a sale, and the old loan's balance at a refinance, by the month each loan was borrowed), valued at the rate when borrowed less the year's average. | Each payment at its own month's rate; a home equity line's repayments. |
 
 ## Limitations
@@ -252,8 +323,9 @@ premium through the wait.
   already allow it.
 - **The tax year is the calendar year** for every system.
 - **Paying as you go is decided for the whole payment unit.**
-- **The U.S. side** (citizens abroad, non-resident aliens, the foreign tax credit and exclusion on the U.S. return)
-  is not modeled: the U.S. return refuses foreign tax inputs (`credits_foreign_tax = False`).
+- **U.S. expatriation** (§877A) is refused, and the FBAR and FATCA reports are not modeled.
+- **A dual-status spouse** must live with the U.S. spouse (spouses in different countries are refused), so the joint
+  election covers a couple who arrive or leave together.
 - **Draw sizing** reads a tax-deferred draw's hypothetical entries without their account kind or source country, so
   a source system's penalty on the kind is not in the sizing (withholding at payment is: the account grosses the draw
   up for it).

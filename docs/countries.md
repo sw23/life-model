@@ -557,8 +557,9 @@ anything else, including a U.S. household with one foreign item.
 - **Paying as you go is decided for the whole payment unit**: if any system is paid during the year, every system's
   balance is accrued to its settlement month.
 - **Cross-border tax.** Treaties, segments, citizens abroad and re-sourcing are described in
-  [moving-between-countries.md](moving-between-countries.md); the U.S. side (foreign tax credits on the U.S. return,
-  citizens abroad) is not modeled, and the U.S. refuses foreign tax inputs.
+  [moving-between-countries.md](moving-between-countries.md), with the U.S. side (citizens abroad, dual-status
+  years, non-resident aliens, Form 1116 and Form 2555, foreign accounts and PFICs, §988, estates, Medicare abroad)
+  in its "The United States" section.
 - **Currencies.** A person's U.S. tax stats are in dollars whatever the reporting currency; `explain()`'s ledger
   sections add amounts in their own currencies. The cost bands of children, dependants and long-term care come from
   the configuration in the spending's currency (an entered cost is the spending's); medical cost bands are in the

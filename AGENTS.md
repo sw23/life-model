@@ -177,7 +177,10 @@ fixtures use only synthetic names (a test enforces an allowlist).
   `LotBasis` or `PoolBasis` record, `foreign_treatment` with `ForeignAccountDefault` (and `withdrawal_entries` for a
   withdrawal it taxes by its own treatment), and `FxConversion` / `FxGainRule`. A `Treaty` (`countries/treaties/`) is validated data: articles, deferral recognition, re-sourcing,
   totalization. The coordinator passes a later system's source tax, a residence system's tax for a citizen abroad
-  (`TaxResult.taxed_by_source`) and re-sourced income. See
+  (`TaxResult.taxed_by_source`) and re-sourced income, each system's source tax by the months a system taxes the
+  person's worldwide income. The U.S. side is `countries/us/cross_border.py`: the U.S. view of a person's income
+  (`IncomeLedger.view`, installed only in a model with more than one country), `USReturnAbroad` on a return (Form
+  1116, Form 2555, FDAP tax), and the elections in `people[].us`. See
   [docs/moving-between-countries.md](docs/moving-between-countries.md).
 - **Country profiles.** Per-person state that belongs to one country lives in `person.profile(cc)`, a
   `CountryProfile` made by the pack's `Country.profile_factory` when the country first connects to the person
