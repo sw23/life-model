@@ -10,13 +10,16 @@ The U.S. fragment uses the *legacy placement*: its fields sit at the top level (
 529, an inherited pre-tax account) and events (``convert_to_roth``, ``claim_social_security``, ``expatriate``), and
 places them among the core fragment's where they have always been (:data:`AFTER`), so the assembled unions, the
 JSON Schema and ``docs/household-spec.md`` keep their order. Its residence entry is ``{from, country: US, state}``
-(:func:`residence`). Its person block, ``people[].us`` (:func:`person_block`), holds the U.S. elections of a person
-whose life crosses the border; the builder delivers it to the person's U.S. profile, where
+(:func:`residence`). Its person block, ``people[].us`` (:func:`person_block`), takes the U.S. person fields
+(:data:`BLOCK_ALIASES`; ``people[].us.social_security`` is ``people[].social_security``, given one way, and the
+person holds the value at the top level) and the U.S. elections of a person whose life crosses the border; the
+builder delivers a block holding elections to the person's U.S. profile, where
 :func:`~life_model.countries.us.cross_border.us_setting` reads it.
 
 The schema imports this lazily (``Country.spec_fragment``), after its models are defined.
 """
 
+from copy import copy
 from functools import cache
 from typing import Any, Literal
 
@@ -41,6 +44,18 @@ LEGACY_FIELDS = (
     "people[].jobs[].payroll",
     "relationships.marriages[].filing_status",
     "actuals",
+)
+
+#: The U.S. person fields the ``people[].us`` block also takes (``people[].us.social_security``), in ``Person`` order.
+#: The state and the residency are not among them: every country's region field and residence entries are written
+#: at the top level of the person.
+BLOCK_ALIASES = (
+    "widowed_year",
+    "estimated_payments",
+    "social_security",
+    "healthcare",
+    "self_employment",
+    "roth_conversion",
 )
 
 #: Where the U.S. account kinds and events go among the core fragment's: ``{kind or action: what it follows}``.
@@ -79,9 +94,23 @@ def person_block() -> Any:
     """The ``people[].us`` block model (built once, after the schema's models)."""
     from ...spec import schema as s
 
-    class USPerson(s.SpecModel):
-        """U.S. elections of a person whose life crosses the U.S. border (people[].us)."""
+    def person_field(name: str) -> Any:
+        """The ``Person`` field ``name`` (its default, description, unit and core mapping)."""
+        return copy(s.Person.model_fields[name])
 
+    class USPerson(s.SpecModel):
+        """The U.S. fields of a person (people[].us): the U.S. person fields, which may also be written at the top
+        level of the person (their legacy placement; give each one way), and the U.S. elections of a person whose life
+        crosses the U.S. border."""
+
+        _OMIT_WHEN_NONE = BLOCK_ALIASES
+
+        widowed_year: s.Year | None = person_field("widowed_year")
+        estimated_payments: s.EstimatedPayments | None = person_field("estimated_payments")
+        social_security: s.SocialSecurity | None = person_field("social_security")
+        healthcare: s.Healthcare | None = person_field("healthcare")
+        self_employment: s.SelfEmployment | None = person_field("self_employment")
+        roth_conversion: s.RothConversion | None = person_field("roth_conversion")
         us_joint_election: bool = s.spec_field(
             False,
             description="The election to treat a non-resident alien spouse as a U.S. resident for the whole year "
@@ -151,6 +180,7 @@ def fragment() -> Any:
         event_builders={"expatriate": _build_expatriate},
         after=AFTER,
         legacy_fields=LEGACY_FIELDS,
+        block_aliases=BLOCK_ALIASES,
         checks=(_check_spec,),
     )
 

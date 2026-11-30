@@ -34,6 +34,11 @@ every country shares. A pack describes its own part of the spec as a :class:`Spe
 * ``legacy_fields``: the spec paths of its fields that live outside its block, at the top level (the U.S.
   fields keep that placement, so every existing spec validates unchanged). The docs list them in the country's
   section and show the money units of the fields and of the models under them in the country's currency;
+* ``block_aliases``: person fields in the legacy placement that its person block also takes under the same name
+  (``people[].us.social_security`` for ``people[].social_security``). The block's spelling is the canonical one
+  in the docs; either spelling gives the same person, and giving both is the schema error
+  ``duplicate_country_field``. The person holds the value at the top level, so the builder, the validator and
+  the extractor read one place, and a dump writes each field the way the spec spelled it;
 * ``checks``: the country's own validator checks, each ``(spec, config) -> findings``, run by
   :func:`life_model.spec.validate.validate_spec` after the neutral checks.
 
@@ -112,6 +117,9 @@ class SpecFragment:
     after: Mapping[str, str] = field(default_factory=dict, hash=False)
     #: Spec paths of the country's fields placed outside its block (``"people[].state"``).
     legacy_fields: tuple[str, ...] = ()
+    #: Person fields in the legacy placement that ``person_block`` also declares, under the same name and type: either
+    #: spelling sets the person's field (see the module docstring).
+    block_aliases: tuple[str, ...] = ()
     #: The country's own validator checks: each is called with the spec and its ``FinancialConfig`` and returns
     #: ``life_model.spec.validate.Finding`` objects (it should return none for a spec that does not involve the
     #: country, and be cheap then).
@@ -127,10 +135,15 @@ class SpecFragment:
         if self.block_field is not None and self.person_block is None and not self.item_blocks:
             raise ValueError(f"fragment {self.country}: person_block and block_field must be given together")
         object.__setattr__(self, "item_blocks", MappingProxyType(dict(self.item_blocks)))
-        for name in ("accounts", "account_kinds", "events", "elections", "legacy_fields", "checks"):
+        for name in ("accounts", "account_kinds", "events", "elections", "legacy_fields", "block_aliases", "checks"):
             object.__setattr__(self, name, tuple(getattr(self, name)))
         object.__setattr__(self, "event_builders", MappingProxyType(dict(self.event_builders)))
         object.__setattr__(self, "after", MappingProxyType(dict(self.after)))
+        for name in self.block_aliases:
+            if self.person_block is None or name not in self.person_block.model_fields:
+                raise ValueError(f"fragment {self.country}: block alias {name!r} is not a field of its person block")
+            if f"people[].{name}" not in self.legacy_fields:
+                raise ValueError(f"fragment {self.country}: block alias {name!r} is not one of its legacy fields")
         placeable = {value for model in self.accounts for value in discriminator_values(model, "kind")}
         placeable |= {value for model in self.events for value in discriminator_values(model, "action")}
         for value, anchor in self.after.items():

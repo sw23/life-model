@@ -313,6 +313,12 @@ def _countries_section() -> list[str]:
             items.append(f"Residence entry: {_model_link(fragment.residence)}.")
         if fragment.person_block is not None:
             items.append(f"Person block: `people[].{fragment.block_field}` ({_model_link(fragment.person_block)}).")
+        if fragment.block_aliases:
+            spelled = ", ".join(f"`people[].{fragment.block_field}.{name}`" for name in fragment.block_aliases)
+            items.append(
+                f"Person fields: {spelled}. Each may also be written at the top level of the person "
+                f"(`people[].{fragment.block_aliases[0]}`), its legacy placement: the same field, given one way."
+            )
         if fragment.legacy_fields:
             items.append("Legacy placement: " + ", ".join(f"`{path}`" for path in fragment.legacy_fields) + ".")
         for label, models, key in (
@@ -333,9 +339,22 @@ def _countries_section() -> list[str]:
 _EXTRA_SECTIONS = {"Child": _child_bands_section}
 
 
+def _block_alias_notes() -> dict[str, str]:
+    """The note on each ``Person`` field a country's person block also takes: the block's spelling is canonical."""
+    notes = {}
+    for fragment in fragments.fragments():
+        for name in fragment.block_aliases:
+            notes[name] = (
+                f"Legacy placement of `{fragment.block_field}.{name}` ({_model_link(fragment.person_block)}), the "
+                "canonical spelling: the same field, given one way."
+            )
+    return notes
+
+
 def render_markdown() -> str:
     """The full ``docs/household-spec.md`` text."""
     currencies, field_currencies = _owned_currencies()
+    alias_notes = _block_alias_notes()
     lines = [_INTRO]
     lines.append("## Event actions\n")
     lines.append(", ".join(f"`{a}`" for a in s.EVENT_ACTIONS) + ".\n")
@@ -361,6 +380,8 @@ def render_markdown() -> str:
                 unit = f"{unit} (typically > 1)"
             core_arg = str(extra.get(s.CORE_KEY, ""))
             description = info.description or ""
+            if model is s.Person and name in alias_notes:
+                description = f"{alias_notes[name]} {description}"
             row = [
                 f"`{info.alias or name}`",
                 _type_name(info.annotation),

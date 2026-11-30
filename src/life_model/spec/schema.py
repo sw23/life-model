@@ -39,12 +39,14 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    PrivateAttr,
     SerializerFunctionWrapHandler,
     field_validator,
     model_serializer,
     model_validator,
 )
 from pydantic.fields import FieldInfo
+from pydantic_core import PydanticCustomError
 
 #: Version of the spec format written by :func:`life_model.spec.io.dump`.
 SPEC_VERSION = 1
@@ -114,12 +116,18 @@ class SpecModel(BaseModel):
     @model_serializer(mode="wrap")
     def _omit_unset_fields(self, handler: SerializerFunctionWrapHandler) -> Any:
         data = handler(self)
+        if isinstance(data, dict):
+            data = self._spelled_as_given(data)
         if self._OMIT_WHEN_NONE and isinstance(data, dict):
             for name in self._OMIT_WHEN_NONE:
                 if data.get(name, "") is None:
                     del data[name]
         if self._KEYS and isinstance(data, dict):
             data = {self._KEYS.get(name, name): value for name, value in data.items()}
+        return data
+
+    def _spelled_as_given(self, data: dict[str, Any]) -> dict[str, Any]:
+        """The serialized fields, each written where the spec gave it (a model with two spellings rearranges them)."""
         return data
 
 
@@ -3271,6 +3279,50 @@ class Person(SpecModel):
             raise ValueError("mortality 'fixed_age' needs death_age")
         return self
 
+    #: The fields given in a country's person block (``people[].us.social_security``), by field: the block's name.
+    _in_block: dict[str, str] = PrivateAttr(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _block_aliases(self) -> "Person":
+        """Move each field given in a country's person block (``SpecFragment.block_aliases``) to the person's own
+        field, remembering the spelling; a field given both ways is an error."""
+        for block_field, (_, names) in _BLOCK_ALIASES.items():
+            block = self.__dict__.get(block_field)
+            given = [name for name in names if block is not None and name in block.model_fields_set]
+            if not given:
+                continue
+            twice = [name for name in given if name in self.model_fields_set]
+            if twice:
+                raise PydanticCustomError(
+                    "duplicate_country_field",
+                    "{field} is given twice, as people[].{field} and as people[].{block}.{field}: give it once",
+                    {"field": twice[0], "block": block_field},
+                )
+            rest = block.model_copy(update=dict.fromkeys(given))
+            rest.__pydantic_fields_set__.difference_update(given)
+            self.__dict__[block_field] = rest if rest.model_fields_set else None
+            if not rest.model_fields_set:
+                self.__pydantic_fields_set__.discard(block_field)
+            for name in given:
+                self.__dict__[name] = getattr(block, name)
+                self.__pydantic_fields_set__.add(name)
+            self._in_block = {**self._in_block, **dict.fromkeys(given, block_field)}
+        return self
+
+    def _spelled_as_given(self, data: dict[str, Any]) -> dict[str, Any]:
+        if not self._in_block:
+            return data
+        for name, block_field in self._in_block.items():
+            if name in data:
+                value = data.pop(name)
+                data[block_field] = {**(data.get(block_field) or {}), name: value}
+        fields = list(type(self).model_fields)
+        for block_field in set(self._in_block.values()):
+            if isinstance(data.get(block_field), dict):
+                inner = list(_BLOCK_ALIASES[block_field][0].model_fields)
+                data[block_field] = dict(sorted(data[block_field].items(), key=lambda item: inner.index(item[0])))
+        return dict(sorted(data.items(), key=lambda item: fields.index(item[0])))
+
 
 # --- Relationships -------------------------------------------------------------------------------
 
@@ -3899,6 +3951,9 @@ _ITEM_BLOCK_MODELS: dict[type, None] = {}
 #: The region fields ``_assemble`` added to ``Person`` and ``MoveEvent`` (a country's region field that is not
 #: already one of their fields, such as a stub country's ``district``).
 _REGION_FIELDS: tuple[str, ...] = ()
+#: The person fields a country's person block also takes (``SpecFragment.block_aliases``): ``{block field: (block
+#: model, names)}``.
+_BLOCK_ALIASES: dict[str, tuple[type[BaseModel], tuple[str, ...]]] = {}
 
 
 def _union(models: list[type[BaseModel]], key: str) -> Any:
@@ -3956,6 +4011,7 @@ def _set_registered_kinds(codes: tuple[str, ...]) -> None:
 def _assemble() -> None:
     """Build the fragment unions, region fields and person blocks, and rebuild the models that hold them."""
     global Account, Event, Residence, ResidencyEntry, Election, EVENT_ACTIONS, _PERSON_BLOCKS, _REGION_FIELDS
+    global _BLOCK_ALIASES
     found = _fragments.fragments()
     events = _fragments.union_members("events", "action")
     accounts = _fragments.union_members("accounts", "kind")
@@ -3997,6 +4053,28 @@ def _assemble() -> None:
             fragment.person_block | None, spec_field(None, description=_fragments.block_description(fragment))
         )
         _PERSON_BLOCKS += (name,)
+    aliased: dict[str, str] = {}
+    for name, fragment in blocks.items():
+        for alias in fragment.block_aliases:
+            own_field = Person.__pydantic_fields__.get(alias)
+            if own_field is None or alias in _PERSON_BLOCKS + _REGION_FIELDS:
+                raise _fragments.FragmentRegistrationError(
+                    f"fragment {fragment.country}: block alias {alias!r} is not a Person field"
+                )
+            if fragment.person_block.model_fields[alias].annotation != own_field.annotation:
+                raise _fragments.FragmentRegistrationError(
+                    f"fragment {fragment.country}: block alias {alias!r} has another type than the Person field"
+                )
+            if alias in aliased:
+                raise _fragments.FragmentRegistrationError(
+                    f"fragment {fragment.country}: block alias {alias!r} is already people[].{aliased[alias]}'s"
+                )
+            aliased[alias] = name
+    _BLOCK_ALIASES = {
+        name: (fragment.person_block, fragment.block_aliases)
+        for name, fragment in blocks.items()
+        if fragment.block_aliases
+    }
     # Person's own optional fields, then the region fields, then the blocks
     Person._OMIT_WHEN_NONE = own + _REGION_FIELDS + _PERSON_BLOCKS
     _assemble_item_blocks(found)

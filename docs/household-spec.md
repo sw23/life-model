@@ -53,6 +53,7 @@ Region field: `state`. Currency: USD.
 
 - Residence entry: [USResidence](#usresidence).
 - Person block: `people[].us` ([USPerson](#usperson)).
+- Person fields: `people[].us.widowed_year`, `people[].us.estimated_payments`, `people[].us.social_security`, `people[].us.healthcare`, `people[].us.self_employment`, `people[].us.roth_conversion`. Each may also be written at the top level of the person (`people[].widowed_year`), its legacy placement: the same field, given one way.
 - Legacy placement: `meta.default_state`, `people[].state`, `people[].residency`, `people[].widowed_year`, `people[].estimated_payments`, `people[].social_security`, `people[].healthcare`, `people[].self_employment`, `people[].roth_conversion`, `people[].jobs[].payroll`, `relationships.marriages[].filing_status`, `actuals`.
 - Account kinds: `401k`, `traditional_ira`, `roth_ira`, `hsa`, `529`, `inherited_pretax`.
 - Events: `convert_to_roth`, `claim_social_security`, `expatriate`.
@@ -208,8 +209,8 @@ Builds: `Person`.
 | `country` | string (optional) |  | — | `Person.country` | Country of residence in the first month (ISO 3166-1 alpha-2); unset or 'US' is the United States, whose region field is 'state'. Another country's region is given in its own field (see Countries), and a U.S. state with another country is an error. |
 | `residency` | list[list[string, string] \\| one of: [USResidence](#usresidence), [CAResidence](#caresidence)] (optional) |  | — | `Person.residency` | Moves: [[YYYY-MM, state], ...] (a U.S. state) or {from: YYYY-MM, country: XX, <region field>: ...} entries (any country's residence entry; see Countries), the residence from each month on (before the first, 'country' and 'state'). A year with a move files part-year state returns: wages by the months worked in each state, other income by residence when received. |
 | `citizenship` | list[string \\| [Citizenship](#citizenship)] (optional) |  | — | `Person.citizenships` | Citizenships: country codes, or {country, kind, from} entries. Unset: a citizen of the first residence country only (the validator warns when the household involves more than one country). |
-| `widowed_year` | integer (optional) | year | — | `Person.widowed_year` | The year a spouse died before the run: qualifying surviving spouse for the two following years while a dependent child lives with the person. |
-| `estimated_payments` | [EstimatedPayments](#estimatedpayments) (optional) |  | — | `Person.estimated_payments` | Federal estimated tax payments. |
+| `widowed_year` | integer (optional) | year | — | `Person.widowed_year` | Legacy placement of `us.widowed_year` ([USPerson](#usperson)), the canonical spelling: the same field, given one way. The year a spouse died before the run: qualifying surviving spouse for the two following years while a dependent child lives with the person. |
+| `estimated_payments` | [EstimatedPayments](#estimatedpayments) (optional) |  | — | `Person.estimated_payments` | Legacy placement of `us.estimated_payments` ([USPerson](#usperson)), the canonical spelling: the same field, given one way. Federal estimated tax payments. |
 | `mortality` | `"immortal"` \\| `"stochastic"` \\| `"fixed_age"` |  | `"immortal"` | `Person.mortality_mode` | How death is decided each year. |
 | `death_age` | integer (optional) | age | — | `Person.death_age` | Age of death for mortality 'fixed_age'. |
 | `spending` | [Spending](#spending) (optional) |  | — |  | This person's living spending. Spending is per person and adds across the household: the household's budget is the sum of every person's amount_annual, so give the whole household budget on one spouse (and leave the other spouse's spending out, or 0) or split it between them, never the full budget on each. Required for a person without a spouse (relationships.marriages) whose spending holds the budget; a spouse who leaves it out spends nothing of their own. |
@@ -219,15 +220,15 @@ Builds: `Person`.
 | `debts` | list[one of: [CarLoan](#carloan), [StudentLoan](#studentloan), [CreditCard](#creditcard), [HomeEquityLine](#homeequityline), [BridgeLine](#bridgeline)] |  | [] |  | Debts (car, student, credit_card, heloc, bridge_line). |
 | `housing` | list[one of: [Home](#home), [Rental](#rental)] |  | [] |  | Homes and rentals. |
 | `insurance` | list[one of: [LifeInsurance](#lifeinsurance), [GeneralInsurance](#generalinsurance)] |  | [] |  | Insurance policies. |
-| `social_security` | [SocialSecurity](#socialsecurity) (optional) |  | — |  | Social Security benefits. |
-| `healthcare` | [Healthcare](#healthcare) (optional) |  | — |  | Opt-in healthcare cost agents. |
+| `social_security` | [SocialSecurity](#socialsecurity) (optional) |  | — |  | Legacy placement of `us.social_security` ([USPerson](#usperson)), the canonical spelling: the same field, given one way. Social Security benefits. |
+| `healthcare` | [Healthcare](#healthcare) (optional) |  | — |  | Legacy placement of `us.healthcare` ([USPerson](#usperson)), the canonical spelling: the same field, given one way. Opt-in healthcare cost agents. |
 | `giving` | list[[Donation](#donation)] |  | [] |  | Charitable giving. |
 | `children` | list[[Child](#child)] |  | [] |  | Child dependents. |
 | `dependents` | list[[Dependent](#dependent)] |  | [] |  | Dependents other than children (e.g. a supported parent). |
-| `self_employment` | [SelfEmployment](#selfemployment) (optional) |  | — |  | Self-employment income (Schedule C). |
+| `self_employment` | [SelfEmployment](#selfemployment) (optional) |  | — |  | Legacy placement of `us.self_employment` ([USPerson](#usperson)), the canonical spelling: the same field, given one way. Self-employment income (Schedule C). |
 | `contribution_plans` | list[[ContributionPlan](#contributionplan)] (optional) |  | — | `ContributionPlan` | Recurring contributions (person.add_contribution_plan). |
 | `savings_policy` | [SavingsPolicy](#savingspolicy) (optional) |  | — | `SavingsPolicy` | Surplus sweep above a cash floor (person.savings_policy). |
-| `roth_conversion` | [RothConversion](#rothconversion) (optional) |  | — | `RothConversionPolicy` | A standing yearly Roth conversion (person.roth_conversion_policy). |
+| `roth_conversion` | [RothConversion](#rothconversion) (optional) |  | — | `RothConversionPolicy` | Legacy placement of `us.roth_conversion` ([USPerson](#usperson)), the canonical spelling: the same field, given one way. A standing yearly Roth conversion (person.roth_conversion_policy). |
 | `province` | string (optional) |  | — |  | Region of residence in the first month with country CA: the province code (see Countries). |
 | `us` | [USPerson](#usperson) (optional) |  | — |  | United States (US) fields of this person. |
 | `canada` | [CanadaPerson](#canadaperson) (optional) |  | — |  | Canada (CA) fields of this person. |
@@ -1261,10 +1262,16 @@ Builds: `RothConversionPolicy`.
 
 ## USPerson
 
-U.S. elections of a person whose life crosses the U.S. border (people[].us).
+The U.S. fields of a person (people[].us): the U.S. person fields, which may also be written at the top level of the person (their legacy placement; give each one way), and the U.S. elections of a person whose life crosses the U.S. border.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
+| `widowed_year` | integer (optional) | year | — | `Person.widowed_year` | The year a spouse died before the run: qualifying surviving spouse for the two following years while a dependent child lives with the person. |
+| `estimated_payments` | [EstimatedPayments](#estimatedpayments) (optional) |  | — | `Person.estimated_payments` | Federal estimated tax payments. |
+| `social_security` | [SocialSecurity](#socialsecurity) (optional) |  | — |  | Social Security benefits. |
+| `healthcare` | [Healthcare](#healthcare) (optional) |  | — |  | Opt-in healthcare cost agents. |
+| `self_employment` | [SelfEmployment](#selfemployment) (optional) |  | — |  | Self-employment income (Schedule C). |
+| `roth_conversion` | [RothConversion](#rothconversion) (optional) |  | — | `RothConversionPolicy` | A standing yearly Roth conversion (person.roth_conversion_policy). |
 | `us_joint_election` | boolean |  | `False` |  | The election to treat a non-resident alien spouse as a U.S. resident for the whole year (IRC §6013(g), or §6013(h) in the year of arrival), so the couple files a joint return on their worldwide income. Made by either spouse. Without it a U.S. person married to a non-resident alien files separately. |
 | `feie` | boolean |  | `False` |  | Elect the foreign earned income exclusion (Form 2555): foreign-source wages and self-employment income of the months abroad, up to the year's limit prorated by those months, are left out of U.S. taxable income and the rest is taxed at the rates it would bear on top of them; the foreign tax on the excluded part is not creditable. Without it the foreign tax credit (Form 1116) applies. |
 | `section_3121l_affiliates` | list[string] |  | [] |  | Countries (ISO 3166-1 alpha-2) of the foreign employers, affiliates of an American employer, whose §3121(l) agreement brings this U.S. person's wages under FICA. Unset: FICA applies only to U.S. jobs. |

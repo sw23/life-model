@@ -42,7 +42,11 @@ test packs ZZ and ZY (`life_model/tests/stub_countries/`) are small ones, regist
    event at once. Fragment `checks` add the country's validator checks. The account kinds and events every
    country shares (a bank, a brokerage, `marry`, `move`, ...) are the core fragment's (`spec/core_fragment.py`),
    registered first; a fragment's own models follow them in the assembled unions, or go where its `after` says
-   (`{kind or action: the kind or action it follows}`).
+   (`{kind or action: the kind or action it follows}`). A pack whose fields sit at the top level of the person
+   (`legacy_fields`, the U.S. pack's `social_security` and others) can let its person block take them too
+   (`block_aliases`): `people[].us.social_security` and `people[].social_security` are one field, given one way
+   (giving both is the schema error `duplicate_country_field`), and a dump writes each the way the spec did. New
+   packs keep their fields in their block.
 4. **Tax system** (`tax_system=`): a `TaxSystem` (below), usually inheriting `TaxSystemDefaults`. Start with
    `connections`, `filing_units`, `compute` and `settle`; add `payroll` / `withholding` / `covered_earnings` for its
    jobs, `instalments` and `balance_labels` for paying as it goes, `treatment` for account kinds, `on_death` /
