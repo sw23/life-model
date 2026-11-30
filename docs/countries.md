@@ -135,8 +135,8 @@ the optional methods.
 | `benefits(unit, year)` | Benefits paid through the return (a child benefit), as `ScheduledPayment`s asked for once the year is settled and paid in their months to their recipients, in the system's currency, as non-taxable benefits. |
 | `withholds_at_payment(payer, person, category)`, `payment_withholding(payer, person, amount, category)` | The tax a pension or public pension claim of the country withholds when it pays (a payer's income tax withholding, a benefit's recovery tax, a non-resident's source tax), in any model: the cheap `withholds_at_payment` gate (default False) says whether `payment_withholding` is asked. Each item is paid to its sink and recorded with `record_withholding`, the payer as `job`. |
 | `withdrawal_withholding(account, amount, *, required=)` | The tax withheld from a withdrawal from one of the country's account kinds (a lump-sum withholding, a non-resident's final tax), paid to the item's sink and recorded with `record_withholding`. |
-| `keeps_basis`, `record_basis(change)` | A system's own basis record for taxable accounts (an average-cost pool, its own lot adjustments): told of every purchase, sale, gift and step-up as a `BasisChange`, before the engine's lots change. |
-| `capital_gain`, `on_emigrate`, `on_immigrate` | Gains by the system's own rule (the engine does not call it; a system keeps its own basis through `record_basis`), and the departure and arrival rules of a move (a deemed disposition, a step-up). |
+| `keeps_basis`, `record_basis(change)` | A system's own basis record for taxable accounts (an average-cost pool, its own lot adjustments): told, by value, of every purchase, sale, gift and step-up of an account whose owner (or joint owner) the system is connected to that year, as a `BasisChange`, before the engine's lots change. The system books the year's gains from its record and sets the engine's sale gains (`source="brokerage_sale"`) aside. An account's `security` (on each of its lots) lets a record pool identical property across a person's accounts (`PoolBasis(by_security=True)`). |
+| `capital_gain`, `on_emigrate`, `on_immigrate` | The gain on a disposition from the system's own basis record, which a deemed disposition asks (the engine does not ask it on a sale), and the departure and arrival rules of a move (a deemed disposition, a step-up). |
 
 `TaxInputs` is what the coordinator passes besides the recorded income: `hypothetical` additions (a
 prospective draw or sale, as `(member, IncomeEntry)` pairs), the `foreign_tax` earlier systems levied on the return's
@@ -587,7 +587,10 @@ anything else, including a U.S. household with one foreign item.
   system's penalty or withholding on a kind is not in the sizing (it is on the return the draw books). Withdrawal
   withholding is figured on each account's draw; a waterfall step that pays as it goes (the monthly bills) is exact.
 - **Basis records of a system** (`keeps_basis`) see the engine's purchases, sales, gifts and step-ups of brokerage
-  accounts; the waterfall's sizing of a sale still reads the engine's lots.
+  accounts whose owner it is connected to that year; the waterfall's sizing of a sale still reads the engine's lots.
+  A joint account is reported once, to the systems of either owner. A rule that looks past the year's end (a loss
+  denied by a repurchase in the next month, such as Canada's superficial-loss rule across December and January)
+  cannot reach back into a year already settled.
 
 ## Canada
 
@@ -619,7 +622,8 @@ What is real today:
 - **The other parts.** The Canada Pension Plan (`ca_cpp`, a coverage record) and Old Age Security (`ca_oas`, a
   residence record), the account kinds, the health system, the property rules, the mortality table, and the person
   profile (`person.profile("CA")`), which keeps the year's payments, the settled returns and the adjusted cost base
-  pools (`ACBPool`, one per security across a person's accounts).
+  pools (`ACBPools`, value-based, one per security across a person's accounts that name the same `security`, an
+  account without one its own pool), which the tax system keeps through `keeps_basis` and `record_basis`.
 
 The features and their status (generated from `features.py` by `scripts/generate_country_status.py`):
 

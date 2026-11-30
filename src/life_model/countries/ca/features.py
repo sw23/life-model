@@ -186,7 +186,10 @@ FEATURES: tuple[Feature, ...] = (
         "superficial-loss rule, and foreign-currency holdings at each transaction's rate.",
         "A brokerage account of a Canadian resident.",
         ("tax_years.<year>.federal.capital_gain_inclusion_pct",),
-        ("CATaxSystem.capital_gain", "ACBPool.record_purchase", "ACBPool.record_disposition"),
+        (
+            "ACBPools.record (CATaxSystem.record_basis)",
+            "ACBPools.gain (CATaxSystem.capital_gain)",
+        ),
     ),
     Feature(
         "cpp",

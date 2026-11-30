@@ -30,6 +30,9 @@ class TaxLot:
     acquired_year: int
     #: Month (1-12) the lot was acquired. A lot held 12 months or more is long-term.
     acquired_month: int = 1
+    #: The security the lot is a holding of (its account's ``security``; None: the account's own fund). A tax system
+    #: that pools identical property across a person's accounts keys its pools by it.
+    security: str | None = None
 
     @property
     def gain(self) -> float:
@@ -65,6 +68,18 @@ def basis_keepers(model) -> tuple:
         keepers = tuple(system for system in registered_tax_systems() if getattr(system, "keeps_basis", False))
         model.__dict__["_basis_keepers"] = keepers
     return keepers
+
+
+def keepers_taxing(account) -> tuple:
+    """The :func:`basis_keepers` connected this year to ``account``'s owner or joint owner (``connections``): the
+    systems told of a change to the account. A system that taxes neither is never asked, so its pack does not
+    connect its country to a household it does not tax."""
+    keepers = basis_keepers(account.model)
+    if not keepers:
+        return keepers
+    year = account.model.year
+    owners = [account.person] + ([account.joint_owner] if getattr(account, "joint_owner", None) is not None else [])
+    return tuple(system for system in keepers if any(system.connections(owner, year) for owner in owners))
 
 
 def _acquired(acquired: "int | str | None") -> "tuple[int | None, int | None]":
@@ -113,6 +128,7 @@ class BrokerageAccount(Investment):
         joint_owner: Person | None = None,
         jurisdiction: "Jurisdiction | str | None" = None,
         currency: str | None = None,
+        security: str | None = None,
     ):
         """Models a brokerage/investment account
 
@@ -136,6 +152,9 @@ class BrokerageAccount(Investment):
                 are split half and half between their returns, and at a death the account passes to the
                 survivor outside the estate with half the basis stepped up (IRC §1014(b)(9), §2040(b)). The
                 titled ``owner``'s waterfall sells it.
+            security: The security the account holds (a fund's ticker), carried by each of its lots, so a tax
+                system that pools identical property can pool it across the owner's accounts (None: the account
+                is its own fund).
         """
         if lots is not None and balance:
             raise ValueError("pass either balance or lots, not both")
@@ -152,6 +171,8 @@ class BrokerageAccount(Investment):
         self.company = company
         self._dividend_yield_override = dividend_yield_pct
         self.reinvest_dividends = reinvest_dividends
+        #: The security the account holds (None: the account is its own fund); every lot carries it.
+        self.security = security
         # Basis is tracked per lot; an opening balance is treated as freshly purchased at cost.
         self.lots: list[TaxLot] = []
         if lots is not None:
@@ -181,12 +202,18 @@ class BrokerageAccount(Investment):
             acquired_year = self.model.year
         if acquired_month is None:
             acquired_month = self.model.month if acquired_year == self.model.year else 1
-        return TaxLot(value=value, cost_basis=cost_basis, acquired_year=acquired_year, acquired_month=acquired_month)
+        return TaxLot(
+            value=value,
+            cost_basis=cost_basis,
+            acquired_year=acquired_year,
+            acquired_month=acquired_month,
+            security=getattr(self, "security", None),
+        )
 
     def _report_basis(self, kind: str, amount: float, cost_basis: float, lots: tuple = (), fraction: float = 0.0):
-        """Tell every tax system that keeps its own basis record of a change about to be made (a
-        :class:`~life_model.tax_system.BasisChange`)."""
-        keepers = basis_keepers(self.model)
+        """Tell every tax system that keeps its own basis record and taxes the account's owner of a change about to
+        be made (a :class:`~life_model.tax_system.BasisChange`; :func:`keepers_taxing`)."""
+        keepers = keepers_taxing(self)
         if not keepers:
             return
         from ..tax_system import BasisChange
@@ -355,7 +382,7 @@ class BrokerageAccount(Investment):
         if amount < 0:
             return 0.0, 0.0, 0.0  # Cannot withdraw negative amounts
         actual_withdrawal = min(amount, self.balance)
-        if actual_withdrawal > 0 and basis_keepers(self.model):
+        if actual_withdrawal > 0 and keepers_taxing(self):
             lots = self._lots_taken(actual_withdrawal, self.lots)
             used = sum(basis * (take / value) if value > 0 else basis for _, take, value, basis in lots)
             self._report_basis("disposed", actual_withdrawal, used, lots)
@@ -394,7 +421,7 @@ class BrokerageAccount(Investment):
             (lot for lot in self.lots if self._is_long_term(lot) and lot.value > 0),
             key=lambda lot: -(lot.gain / lot.value),
         )
-        if basis_keepers(self.model):
+        if keepers_taxing(self):
             lots = self._lots_taken(amount, candidates)
             if lots:
                 given = sum(take for _, take, _, _ in lots)

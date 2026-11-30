@@ -829,6 +829,7 @@ class _Builder:
                 dividend_yield_pct=account.dividend_yield_pct,
                 reinvest_dividends=account.reinvest_dividends,
                 joint_owner=joint_owner,
+                security=account.security,
                 **invest,
                 **_situs(account),
             )

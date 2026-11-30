@@ -185,18 +185,49 @@ class LotBasis(_BasisRecord):
 class PoolBasis(_BasisRecord):
     """A system's average-cost pool per account: a sale of ``x`` from an account worth ``V`` with pool cost ``C``
     uses ``C x / V``. A pool starts at the engine's basis of the account's lots when the account is first seen, each
-    lot's at the rate of its acquisition month. Each sale's gain is kept by seller and year."""
+    lot's at the rate of its acquisition month. Each sale's gain is kept by seller and year.
 
-    def __init__(self, currency: str):
+    With ``by_security``, an account that names its ``security`` shares one pool with the owner's other accounts of
+    the same security (identical property pooled across accounts): ``V`` is the value of all of them and a pool
+    starts at the engine's basis of all of them when the first is seen. An account without a security is its own
+    pool."""
+
+    def __init__(self, currency: str, *, by_security: bool = False):
         super().__init__(currency)
-        #: ``id(account) -> [account, cost]``, the cost in the system's currency.
-        self.pools: dict[int, list] = {}
+        #: Whether accounts of one owner and one security share a pool.
+        self.by_security = by_security
+        #: pool key -> ``[account, cost]``, the cost in the system's currency (the key is ``id(account)``, or
+        #: ``(owner id, security)`` for a pooled security; the account is the first one seen).
+        self.pools: dict[Any, list] = {}
+
+    def _members(self, account: Any) -> list:
+        """The accounts sharing ``account``'s pool (itself alone unless pooled by security)."""
+        security = getattr(account, "security", None) if self.by_security else None
+        if security is None:
+            return [account]
+        return [other for other in account.person.brokerage_accounts if getattr(other, "security", None) == security]
+
+    def _key(self, account: Any) -> Any:
+        security = getattr(account, "security", None) if self.by_security else None
+        return id(account) if security is None else (account.person.unique_id, security)
 
     def _pool(self, account: Any, basis: float, month: "YearMonth | None") -> list:
-        pool = self.pools.get(id(account))
+        key = self._key(account)
+        pool = self.pools.get(key)
         if pool is None:
-            pool = self.pools[id(account)] = [account, self._seed(account, basis, month)]
+            members = self._members(account)
+            if len(members) == 1:
+                cost = self._seed(account, basis, month)
+            else:
+                cost = sum(self._seed(member, member.cost_basis, month) for member in members)
+            pool = self.pools[key] = [account, cost]
         return pool
+
+    def _value(self, account: Any, value: float) -> float:
+        """The value a sale from ``account`` is a fraction of: ``value`` (the account's, before the change) plus the
+        other accounts sharing its pool."""
+        others = [member for member in self._members(account) if member is not account]
+        return value + sum(other.balance for other in others)
 
     def _seed(self, account: Any, basis: float, month: "YearMonth | None") -> float:
         """The account's engine basis in the system's currency: its lots' at the rate of each one's acquisition month
@@ -213,12 +244,20 @@ class PoolBasis(_BasisRecord):
         return sum(_convert(account, amount, self.currency, when) for when, amount in by_month.items())
 
     def reset(self, account: Any, month: YearMonth) -> None:
-        """Reset the account's pool to its value (at ``month``'s rate)."""
-        self._pool(account, account.cost_basis, month)[1] = _convert(account, account.balance, self.currency, month)
+        """Reset the account's cost to its value (at ``month``'s rate): its pool's, or its share of a shared pool."""
+        pool = self._pool(account, account.cost_basis, month)
+        value = _convert(account, account.balance, self.currency, month)
+        if len(self._members(account)) == 1:
+            pool[1] = value
+        else:
+            pool[1] += value - self.cost(account, month)
 
     def cost(self, account: Any, month: "YearMonth | None" = None) -> float:
-        """The account's pool cost (the engine's basis of its lots when first seen)."""
-        return self._pool(account, account.cost_basis, month)[1]
+        """The account's share of its pool's cost (the engine's basis when first seen): all of it for an account with
+        its own pool, else the part its value is of the pool's."""
+        cost = self._pool(account, account.cost_basis, month)[1]
+        total = self._value(account, account.balance)
+        return cost if total <= 0 or total == account.balance else cost * account.balance / total
 
     def record(self, change: Any) -> None:
         """Keep the account's pool through a purchase, a step-up, a sale or a gift."""
@@ -228,9 +267,10 @@ class PoolBasis(_BasisRecord):
             pool[1] += _convert(account, change.cost_basis, self.currency, change.month)
         elif change.kind == "stepped_up":
             value = _convert(account, change.value_before, self.currency, change.month)
-            pool[1] += (value - pool[1]) * change.fraction
+            share = self.cost(account, change.month)
+            pool[1] += (value - share) * change.fraction
         elif change.value_before > 0:
-            used = pool[1] * change.amount / change.value_before
+            used = pool[1] * change.amount / self._value(account, change.value_before)
             pool[1] -= used
             if change.kind == "disposed":
                 self._book(account, change.month, _convert(account, change.amount, self.currency, change.month) - used)

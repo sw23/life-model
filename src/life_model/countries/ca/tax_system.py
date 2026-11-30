@@ -36,7 +36,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from ...ledger import FlowKind
-from ...tax.income import IncomeType
+from ...tax.income import IncomeEntry, IncomeType
 from ...tax_system import (
     NONRESIDENT,
     RESIDENT,
@@ -64,6 +64,8 @@ __all__ = ["CA_TAX_SYSTEM", "PAY_TYPES", "CATaxSystem", "spread_over_benefit_yea
 
 #: The income types that are pay from work (a person with Canadian pay has a payroll part on the return).
 PAY_TYPES = (IncomeType.WAGES, IncomeType.SELF_EMPLOYMENT)
+#: The income types of a sale's gain.
+_GAIN_TYPES = (IncomeType.LONG_TERM_CAPITAL_GAIN, IncomeType.SHORT_TERM_CAPITAL_GAIN)
 
 
 class CATaxSystem(TaxSystemDefaults):
@@ -132,10 +134,15 @@ class CATaxSystem(TaxSystemDefaults):
         amount received (``IncomeEntry.received``: a public pension benefit's gross, never the U.S. return's
         taxable share). A benefit's program is its entry's ``source`` (``"ca_cpp"``, ``"ca_oas"``).
 
+        A brokerage sale's gains are the ACB pools' (``non_registered_acb``), in place of the engine's lot gains.
+
         This conversion is the scaffold's; the CRA's rule for foreign-currency income (the rate on the day, or the
         year's average) is the ``cross_border`` feature's to set."""
         model = member.model
         fx = model.fx
+
+        def sale_gain(entry) -> bool:
+            return entry.income_type in _GAIN_TYPES and entry.source == "brokerage_sale"
 
         def item(entry) -> CAIncomeItem:
             month = entry.month if entry.month is not None else model.month
@@ -146,8 +153,13 @@ class CATaxSystem(TaxSystemDefaults):
                 entry.amount_in(self.currency, fx, field="gross"),
             )
 
-        items = [item(entry) for entry in member.income.entries]
+        items = [item(entry) for entry in member.income.entries if not sale_gain(entry)]
         items += [item(entry) for who, entry in inputs.hypothetical if who is member]
+        pools = ca_profile(member).acb_pools
+        for month, gain, source in pools.gains.get((member.unique_id, year), ()):
+            entry = IncomeEntry(IncomeType.LONG_TERM_CAPITAL_GAIN, gain, source="acb_pool", month=month, currency="CAD")
+            entry.source_country = source
+            items.append(CAIncomeItem(entry, month, gain, 0.0))
         return CAIncome(year, tuple(items))
 
     def province_of(self, member: Any, year: int) -> str:
@@ -377,12 +389,17 @@ class CATaxSystem(TaxSystemDefaults):
             raise missing(KIND_FEATURES[kind.code])
         raise missing("cross_border")
 
-    def capital_gain(self, disposition: Any, person: Any):
-        """The gain on ``disposition`` from the person's ACB pool (``person.profile("CA").acb_pools``).
+    #: Canada keeps its own basis of non-registered holdings: the ACB pools (``person.profile("CA").acb_pools``).
+    keeps_basis = True
 
-        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``non_registered_acb``
-        feature is filled in."""
-        raise missing("non_registered_acb")
+    def record_basis(self, change: Any) -> None:
+        """Route ``change`` (a purchase, sale, gift or step-up of a taxable account, by value) to the owner's ACB
+        pools. Asked only for an owner Canada is connected to that year."""
+        ca_profile(change.account.person).acb_pools.record(change)
+
+    def capital_gain(self, disposition: Any, person: Any):
+        """The gain on ``disposition`` (a deemed disposition at departure or death) over the person's ACB pool."""
+        return ca_profile(person).acb_pools.gain(disposition, person)
 
     # ----------------------------------------------------------------------------------------------
     # Benefits paid through the return

@@ -36,9 +36,9 @@ from ..countries.ca.config import CAConfigModel, CATaxYear
 from ..countries.ca.features import CountryFeatureMissing
 from ..countries.ca.hooks import CA_HEALTH_SYSTEM, CA_MORTALITY_TABLE, CA_PROPERTY_RULES
 from ..countries.ca.pensions import CA_CPP, CA_OAS, CanadaPensionPlan
-from ..countries.ca.profile import ACBPool, CAProfile
+from ..countries.ca.profile import CAProfile
 from ..countries.ca.provinces import PROVINCE_CODES
-from ..countries.ca.tax_system import CA_TAX_SYSTEM, CATaxSystem
+from ..countries.ca.tax_system import CA_TAX_SYSTEM
 from ..insurance.public_pension import PublicPensionClaim
 from ..model import LifeModel
 from ..people.family import Family
@@ -284,7 +284,7 @@ class TestTheCodeRaisesUntilFilled(unittest.TestCase):
             (lambda: CA_PROPERTY_RULES.transfer_tax(None, 1.0), "housing"),
             (lambda: CA_PROPERTY_RULES.probate(None), "death"),
             (lambda: CA_MORTALITY_TABLE.annual_probability(40, GenderAtBirth.FEMALE), "life_table"),
-            (lambda: ACBPool("fund").record_purchase(1, 1, (2026, 1)), "non_registered_acb"),
+            (lambda: person.profile("CA").acb_pools.record(None), "non_registered_acb"),
             (lambda: CA_TAX_SYSTEM.on_emigrate(person, (2026, 1)), "cross_border"),
             (lambda: CA_TAX_SYSTEM.payment_withholding(None, person, 100.0, "pension"), "payroll"),
             (lambda: CA_TAX_SYSTEM.payment_withholding(CA_OAS, person, 100.0, "public_pension"), "oas"),
@@ -516,16 +516,20 @@ class TestEngineGaps(unittest.TestCase):
 
         self.assertAlmostEqual(bank_at_end(gst_credit=credit) - bank_at_end(), 120.0, places=6)
 
-    @unittest.expectedFailure
-    def test_a_sale_asks_the_tax_system_for_its_gain(self):
-        """Gains are booked from the engine's lots; nothing asks ``TaxSystem.capital_gain`` (the ACB pool's route)."""
-        asked = []
+    def test_a_sale_reaches_the_acb_pools_by_value(self):
+        """Canada keeps its own basis (``keeps_basis``): a resident's purchases and sales reach ``record_basis`` as
+        values (a ``BasisChange``), which the ACB pools record; the engine's sale gains are set aside on the return
+        for the pools'."""
+        from ..countries.ca.profile import ACBPools
+        from ..tax_system import DISPOSED
 
-        def capital_gain(system, disposition, person):
-            asked.append(disposition)
+        seen = []
+
+        def record(pools, change):
+            seen.append(change)
 
         fill(self, *MINIMAL_FEATURES, "non_registered_acb")
-        patcher = mock.patch.object(CATaxSystem, "capital_gain", capital_gain)
+        patcher = mock.patch.object(ACBPools, "record", record)
         patcher.start()
         self.addCleanup(patcher.stop)
         spec = _minimal(
@@ -537,8 +541,28 @@ class TestEngineGaps(unittest.TestCase):
                 ],
             }
         )
-        build(spec, seed=1, checks="strict").run()
-        self.assertTrue(asked)
+        model = build(spec, seed=1, checks="strict")
+        model.run()
+        sales = [change for change in seen if change.kind == DISPOSED]
+        self.assertTrue(sales)
+        fund = next(a for a in model.agents if getattr(a, "company", None) == "Lakeshore Funds")
+        self.assertTrue(all(change.account is fund and change.amount > 0 for change in sales))
+
+    def test_a_household_canada_does_not_tax_is_not_reported_to_it(self):
+        """Only systems connected to the account's owner are told of a change: a U.S. household's sales never reach
+        Canada's pools, so Canada is never connected to it."""
+        from ..countries.ca.profile import ACBPools
+
+        seen = []
+        patcher = mock.patch.object(ACBPools, "record", lambda pools, change: seen.append(change))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        data = minimal()
+        data["people"][0]["accounts"].append({"kind": "brokerage", "company": "Broker", "balance": 50_000})
+        model = build(yaml.safe_dump(data), seed=1)
+        model.run()
+        self.assertEqual(seen, [])
+        self.assertFalse(any("CA" in getattr(a, "profiles", {}) for a in model.agents))
 
     def test_a_canadian_household_needs_no_us_series(self):
         """Every model builds the U.S. year config each year; with no U.S. connection it is projected past the U.S.

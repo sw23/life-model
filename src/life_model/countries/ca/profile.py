@@ -13,78 +13,55 @@ It holds what Canada keeps about a person across years, and stays with them afte
 * :attr:`CAProfile.payments`: what was paid toward each tax year during it (income tax withheld, instalments,
   payroll contributions), recorded as it is paid;
 * :attr:`CAProfile.returns`: each settled year's ``TaxResult``;
-* :attr:`CAProfile.acb_pools`: the adjusted cost base of each security the person holds outside registered plans,
-  pooled across all of their accounts (:class:`ACBPool`). This is the Canadian tax system's own record of basis:
-  the engine's lots stay the engine's record, and a gain on a sale is figured from the pool.
+* :attr:`CAProfile.acb_pools`: the adjusted cost base of the person's holdings outside registered plans, in CAD
+  (:class:`ACBPools`): one pool per security across all of their accounts (the accounts naming the same
+  ``security``; an account without one is its own pool). This is the Canadian tax system's own record of basis
+  (``keeps_basis``): the tax system routes every purchase, sale, gift and step-up to it by value
+  (``CATaxSystem.record_basis``, a :class:`~life_model.tax_system.BasisChange`), the engine's lots stay the
+  engine's record, and the return books the pool's gains in place of the engine's.
 
-The ACB pool's rules (the average cost on each purchase, the gain on a disposition, reinvested distributions, the
-superficial-loss rule) are the ``non_registered_acb`` feature's. Until it is filled in, recording anything raises
-:class:`~life_model.countries.ca.features.CountryFeatureMissing`. A pool is keyed by a security id; until lots carry
-one, use :func:`pool_key` (one pooled fund per account), so holding one fund in two accounts gives two pools.
+The pool's rules (the average cost in CAD at each transaction's rate, the gain on a disposition, the superficial-loss
+rule) are the ``non_registered_acb`` feature's: until it is filled in, :meth:`ACBPools.record` and
+:meth:`ACBPools.gain` raise :class:`~life_model.countries.ca.features.CountryFeatureMissing`. The neutral
+:class:`~life_model.cross_border.PoolBasis` they extend already keeps a value-based average-cost pool per security.
 """
 
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from ...cross_border import PoolBasis
 from ...people.country_profile import CountryProfile
 from .features import missing
 
 if TYPE_CHECKING:
     from ...people.person import Person
 
-__all__ = ["ACBPool", "ACBPools", "CAPayments", "CAProfile", "ca_profile", "pool_key"]
+__all__ = ["ACBPools", "CAPayments", "CAProfile", "ca_profile"]
 
 
-@dataclass
-class ACBPool:
-    """One security's adjusted cost base for one person, in CAD: the ``units`` held and their total ``cost``."""
+class ACBPools(PoolBasis):
+    """A person's adjusted cost base by security, in CAD (see the module docstring): a
+    :class:`~life_model.cross_border.PoolBasis` pooled by security across the person's accounts. ``gains`` keeps
+    each disposition's gain by year for the return (``gains_by_source``)."""
 
-    security: str
-    units: float = 0.0
-    cost: float = 0.0
+    def __init__(self) -> None:
+        super().__init__("CAD", by_security=True)
 
-    @property
-    def cost_per_unit(self) -> float:
-        """The average cost of one unit (0.0 for an empty pool)."""
-        return self.cost / self.units if self.units else 0.0
-
-    def record_purchase(self, units: float, cost: float, month: tuple[int, int]) -> None:
-        """Add ``units`` bought in ``month`` for ``cost`` (CAD, with the costs of acquiring them) to the pool.
+    def record(self, change: Any) -> None:
+        """Keep the pool of ``change``'s account through a purchase (cost in CAD at the transaction's rate), a
+        reinvested distribution, a sale (the average cost of the part sold, and the gain after the superficial-loss
+        rule), a gift and a step-up.
 
         Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``non_registered_acb``
         feature is filled in."""
         raise missing("non_registered_acb")
 
-    def record_disposition(self, units: float, proceeds: float, month: tuple[int, int]) -> float:
-        """Remove ``units`` sold in ``month`` for ``proceeds`` (CAD, net of selling costs) and return the gain
-        (negative for a loss), after the superficial-loss rule.
+    def gain(self, disposition: Any, person: Any) -> Any:
+        """The gain on ``disposition`` (a deemed disposition) over the pool's cost, in CAD.
 
         Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``non_registered_acb``
         feature is filled in."""
         raise missing("non_registered_acb")
-
-    def record_reinvested_distribution(self, units: float, amount: float, month: tuple[int, int]) -> None:
-        """Add a distribution of ``amount`` reinvested in ``units`` in ``month``.
-
-        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``non_registered_acb``
-        feature is filled in."""
-        raise missing("non_registered_acb")
-
-
-class ACBPools(dict):
-    """A person's :class:`ACBPool` by security id."""
-
-    def pool(self, security: str) -> ACBPool:
-        """The pool of ``security``, created empty the first time."""
-        found = self.get(security)
-        if found is None:
-            found = self[security] = ACBPool(security)
-        return found
-
-
-def pool_key(account: Any, security: str | None = None) -> str:
-    """The pool id of a holding: ``security`` when the holding names one, else one pooled fund per account."""
-    return security if security is not None else f"account:{account.unique_id}"
 
 
 @dataclass
@@ -107,7 +84,7 @@ class CAProfile(CountryProfile):
         self.payments: dict[int, CAPayments] = {}
         #: Each settled year's ``TaxResult``, by year.
         self.returns: dict[int, Any] = {}
-        #: The adjusted cost base of each security held outside registered plans.
+        #: The adjusted cost base of the holdings outside registered plans, by security.
         self.acb_pools = ACBPools()
 
     def payments_for(self, year: int) -> CAPayments:

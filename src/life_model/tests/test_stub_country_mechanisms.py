@@ -55,7 +55,8 @@ one child; Ann's 40,000 ZYD of ZY wages are the family income. The 2030 benefit 
 **1,400 ZYD**, paid in twelfths of **116.67** from July 2031 to June 2032; 2031's (the same) from July 2032. So 2031
 pays 700 and 2032 pays 1,400.
 
-**Average cost in ZY, lots in ZZ** (:class:`TestAverageCostAndLots`). A brokerage account with two lots, 10,000 of
+**Average cost in ZY, lots in ZZ** (:class:`TestAverageCostAndLots`; the pool of a security held in two accounts is
+in its test). A brokerage account with two lots, 10,000 of
 value at a cost of 2,000 and 10,000 at a cost of 8,000, sells 5,000 in January 2030. The engine (and ZZ) take the
 first lot: cost 1,000, gain **4,000**. ZY's pool has cost 10,000 on a value of 20,000: cost 2,500, gain **2,500**.
 
@@ -287,6 +288,34 @@ class TestAverageCostAndLots(_FullPacks):
         person.withdraw_from_brokerage_accounts(5_000)
         _run(model)
         return person
+
+    def test_a_security_held_in_two_accounts_is_one_pool(self):
+        """Lou (in ZY) holds fund XYZ in two accounts worth 10,000 each, bought for 2,000 and 6,000, and sells 5,000
+        from the first. Pooled across the accounts the cost used is 8,000 x 5,000 / 20,000 = 2,000: a gain of
+        **3,000**. Without a security each account is its own pool: 2,000 x 5,000 / 10,000 = 1,000, a gain of
+        **4,000**."""
+        for security, gain in (("XYZ", 3_000.0), (None, 4_000.0)):
+            with self.subTest(security=security):
+                model = _model()
+                lou = _person(Family(model), "Lou", 50, country="ZY")
+                BankAccount(lou, company="Bank", balance=10_000, interest_pct=0.0)
+                first, second = (
+                    BrokerageAccount(
+                        lou,
+                        company=company,
+                        lots=[Lot(10_000, cost, "2020-01")],
+                        growth_pct=0.0,
+                        dividend_yield_pct=0.0,
+                        security=security,
+                    )
+                    for company, cost in (("Broker A", 2_000), ("Broker B", 6_000))
+                )
+                self.assertEqual({lot.security for lot in first.lots + second.lots}, {security})
+                model.step()
+                lou.withdraw_from_brokerage_accounts(5_000)
+                self.assertEqual((first.balance, second.balance), (5_000.0, 10_000.0))
+                _run(model)
+                self.assertAlmostEqual(self.result(self.zy, 2030, lou).detail.pool_gains, gain, places=6)
 
     def test_zy_uses_its_pool_and_zz_the_lots(self):
         person = self._sale("ZY")

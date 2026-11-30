@@ -1099,6 +1099,7 @@ class BrokerageAccount(SpecModel):
     """
 
     CORE_CLASS = "BrokerageAccount"
+    _OMIT_WHEN_NONE = ("security",)
 
     kind: Literal["brokerage"]
     id: Identifier | None = _id_field("account")
@@ -1114,6 +1115,13 @@ class BrokerageAccount(SpecModel):
         None,
         description="Opening tax lots (value, cost basis, acquired year and month).",
         core="BrokerageAccount.lots",
+    )
+    security: str | None = spec_field(
+        None,
+        description="The security the account holds (a fund's ticker), carried by its lots: a tax system that pools "
+        "identical property (Canada's adjusted cost base) pools the person's accounts that name the same security. "
+        "Unset: the account is its own fund.",
+        core="BrokerageAccount.security",
     )
     growth_pct: GrowthPct = spec_field(
         "economy",

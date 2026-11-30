@@ -46,7 +46,8 @@ The optional rules (off by default, all on in :func:`full_zy_system`):
   from the year's family income (both spouses' ZY income) and paid monthly over the benefit year that starts the
   next July (:data:`ZY_CALENDAR`'s ``benefit_years``), to the spouse with the lower id.
 * ``average_cost``: gains on an **average-cost pool** per account, ZY's own basis record (``keeps_basis``) in place
-  of the engine's lots: a sale of ``x`` from an account worth ``V`` with ZY cost ``C`` uses ``C x / V``.
+  of the engine's lots: a sale of ``x`` from an account worth ``V`` with ZY cost ``C`` uses ``C x / V``. Accounts of
+  one owner that name the same ``security`` share one pool (``V`` and ``C`` are theirs together).
 * ``departure_tax_pct``: on **emigration** every brokerage account is deemed sold at its value, the gain over ZY's
   cost taxed at this percent (``other_taxes``), and on **immigration** ZY's cost of every brokerage account steps up
   to its value (a :class:`~life_model.cross_border.DeemedDisposition` and a
@@ -360,7 +361,7 @@ class ZYTaxSystem(TaxSystemDefaults):
     def basis(self, model) -> PoolBasis:
         """ZY's average-cost pool per account in ``model`` (``cross_border.PoolBasis``, in ZYD), kept in
         ``model.country_state("ZY")``: the system is shared by every model."""
-        return model.country_state(self.country).setdefault("basis", PoolBasis(self.currency))
+        return model.country_state(self.country).setdefault("basis", PoolBasis(self.currency, by_security=True))
 
     def deemed(self, model) -> dict:
         """``(person id, year) -> [(month, gain), ...]``: the deemed dispositions on emigration in ``model``."""

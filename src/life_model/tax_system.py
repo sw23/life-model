@@ -833,7 +833,10 @@ class TaxSystem(Protocol):
         ...
 
     def capital_gain(self, disposition: Disposition, person: Any) -> Gain:
-        """This system's gain on ``disposition``."""
+        """This system's gain on ``disposition`` from its own basis record: what a deemed disposition
+        (:class:`~life_model.cross_border.DeemedDisposition`) asks. The engine does not ask it on a sale: a system
+        with its own record books the year's gains from the record (``record_basis``, ``gains_by_source``) and sets
+        the engine's sale gains aside."""
         ...
 
     def withholds_from(self, job: Any) -> bool:
@@ -930,7 +933,8 @@ class TaxSystem(Protocol):
 
     def record_basis(self, change: BasisChange) -> None:
         """Record ``change`` to a taxable account in the system's own basis record, before the engine's lots change.
-        Called only on a system whose ``keeps_basis`` is True, for every taxable account whoever owns it. The record
+        Called only on a system whose ``keeps_basis`` is True, for a taxable account whose owner (or joint owner)
+        the system is connected to that year (``connections``), with the change in values. The record
         is the run's: a system keeps it in the owner's profile or in ``model.country_state(cc)``
         (``change.account.model``), never on the system, which every model in the process shares."""
         ...

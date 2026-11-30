@@ -781,6 +781,7 @@ class _Extractor:
                     dividend_yield_pct=account._dividend_yield_override,
                     reinvest_dividends=account.reinvest_dividends,
                     joint=getattr(account, "joint_owner", None) is not None,
+                    security=account.security,
                     **_invest(account),
                     **self.situs(account),
                 )

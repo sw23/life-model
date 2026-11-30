@@ -22,7 +22,7 @@ Its parts, one module each:
 * :mod:`.accounts`: the registered account kinds;
 * :mod:`.pensions`: the Canada Pension Plan (``ca_cpp``) and Old Age Security (``ca_oas``);
 * :mod:`.hooks`: the health system, the property rules and the mortality table;
-* :mod:`.profile`: :class:`~.profile.CAProfile` (``person.profile("CA")``), with the ACB pools.
+* :mod:`.profile`: :class:`~.profile.CAProfile` (``person.profile("CA")``), with the ACB pools by security.
 """
 
 from ...currency import get_currency

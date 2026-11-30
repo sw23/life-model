@@ -151,7 +151,8 @@ tax given by credit category keeps the share of that category's foreign income n
 A system that keeps its own basis (`keeps_basis`) holds a basis record, in its own currency:
 
 - `LotBasis`: the engine's lots, with the system's own basis for the lots it has reset (the rest keep the engine's);
-- `PoolBasis`: one average-cost pool per account, starting at the engine's basis of its lots.
+- `PoolBasis`: one average-cost pool per account, starting at the engine's basis of its lots; with `by_security`, one
+  pool per owner and security across the owner's accounts that name the same `security` (identical property).
 
 A lot's cost in another currency is converted at the rate of the month it was acquired (the run's first month for a
 lot acquired before the run), and a purchase or a value at the month it is recorded. Both are told of every purchase,
