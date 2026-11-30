@@ -532,9 +532,12 @@ anything else, including a U.S. household with one foreign item.
   balance is accrued to its settlement month.
 - **Cross-border tax** (foreign tax credits on the U.S. return, treaties' tie-breakers, citizens abroad,
   non-resident withholding beyond the stubs) is not modeled; the U.S. refuses foreign tax inputs.
-- **Currencies.** Inheritance transfers at a death are not converted (same-currency by construction); a
-  person's U.S. tax stats are in dollars whatever the reporting currency; `explain()`'s ledger sections add amounts in
-  their own currencies.
+- **Currencies.** A person's U.S. tax stats are in dollars whatever the reporting currency; `explain()`'s ledger
+  sections add amounts in their own currencies. The cost bands of children, dependants and long-term care come from
+  the configuration in the spending's currency (an entered cost is the spending's); medical cost bands are in the
+  health system's currency and insurance premiums in the policy's, both converted. Inheritances are converted: a
+  decedent's carried debt becomes the heir's in the heir's currency, an inherited lump sum lands converted, and an
+  inherited ten-year account keeps the currency of the account it came from.
 - **A spending budget that never moved** grows with the reporting currency's inflation, even in a foreign currency;
   only a moved budget follows its currency's CPI.
 

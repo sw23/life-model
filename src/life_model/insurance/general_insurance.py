@@ -289,7 +289,7 @@ class Insurance(LifeModelAgent):
         if not self.is_coverage_active:
             return False
 
-        self.person.spending.add_expense(self.annual_premium, category="insurance_premium")
+        self.person.spending.add_expense(self.annual_premium, category="insurance_premium", currency=self.currency)
         self.stat_premiums_paid += self.annual_premium
         self.premium_paid_year = (self.model.year, self.annual_premium)
         return True
@@ -468,7 +468,7 @@ class Insurance(LifeModelAgent):
         slcsp = self.marketplace.slcsp_monthly * growth
         advance = self._advance_monthly(premium, slcsp)
         self.ptc_months.append((premium, slcsp, advance))
-        self.person.spending.add_expense(premium - advance, category="insurance_premium")
+        self.person.spending.add_expense(premium - advance, category="insurance_premium", currency=self.currency)
         self.stat_premiums_paid += premium - advance
 
     def _advance_monthly(self, premium: float, slcsp: float) -> float:

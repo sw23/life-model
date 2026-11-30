@@ -271,7 +271,7 @@ class LifeInsurance(LifeModelAgent):
             household.append(self.person.spouse)
         amount_paid = 0.0
         if sum(member.spendable_resources for member in household) >= yearly_cost:
-            self.person.spending.add_expense(yearly_cost, category="life_insurance_premium")
+            self.person.spending.add_expense(yearly_cost, category="life_insurance_premium", currency=self.currency)
             amount_paid = yearly_cost
 
         if amount_paid >= yearly_cost:

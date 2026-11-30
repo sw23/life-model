@@ -130,7 +130,11 @@ class MedicalCosts(LifeModelAgent):
         if cost <= 0:
             return
         self.stat_medical_costs = snap_money(self.stat_medical_costs + cost)
-        self.person.spending.add_expense(cost, category="medical")
+        # The bands are in the active health system's currency; an entered annual cost is in the spending's.
+        currency = None
+        if self.annual_cost_override is None:
+            currency = getattr(active_health_system(self.person), "currency", None)
+        self.person.spending.add_expense(cost, category="medical", currency=currency)
 
     def _repr_html_(self):
         return (

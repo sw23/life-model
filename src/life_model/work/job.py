@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar
 
 from ..jurisdiction import Jurisdiction
-from ..ledger import FlowKind
+from ..ledger import FlowKind, debt_label
 from ..limits import job_401k_annual_additions_limit
 from ..model import Event, EventKind, LifeModel, LifeModelAgent, snap_money
 from ..people.person import Person
@@ -715,7 +715,12 @@ class Job(LifeModelAgent):
         short = owner.deduct_from_bank_accounts(
             -take_home, kind=FlowKind.TRANSFER, to_account=clearing, cause=cause, currency=self.currency
         )
-        owner.add_debt(short, to_account=clearing, cause=cause)
+        if short > 0:
+            # The shortfall is in the job's currency; the owner's debt is in theirs.
+            ledger = self.model.ledger
+            owner.add_debt(
+                ledger.source_amount_for(short, debt_label(owner), clearing), to_account=clearing, cause=cause
+            )
 
     def _apply_payroll(self, delta: "Payroll") -> None:
         """Move ``delta`` of payroll: take-home pay to the bank, deferrals and match to the 401k,

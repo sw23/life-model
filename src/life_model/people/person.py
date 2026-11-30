@@ -2449,7 +2449,7 @@ class Person(LifeModelAgent):
         if unpaid <= 0:
             return
         self._unpaid_final_expenses = 0.0
-        inheritor.spending.add_expense(unpaid, category="end_of_life")
+        inheritor.spending.add_expense(unpaid, category="end_of_life", currency=self.currency)
         self.model.event_log.add(
             Event(
                 f"{inheritor.name} pays {self.model.format_money(unpaid)} of {self.name}'s end-of-life costs "
@@ -2724,6 +2724,9 @@ class Person(LifeModelAgent):
         sources = [(account, taken) for account, taken in (sources or []) if taken > 0]
         cause = f"estate of {self.name}"
         mode = self.model.config.estate.inherited_pretax_mode
+        if self.model.multi_currency and sources:
+            self._distribute_inherited_pretax_converting(sources, beneficiary, mode, cause)
+            return
         if mode == "lump_sum":
             beneficiary.income.add(IncomeType.PRETAX_DISTRIBUTION, amount, source="inherited", currency=self.currency)
             destination = beneficiary.cash_destination
@@ -2737,6 +2740,38 @@ class Person(LifeModelAgent):
             self.model.ledger.post_transfer(
                 taken, account, destination, FlowKind.INHERITANCE, cause=cause, agent=beneficiary
             )
+
+    def _distribute_inherited_pretax_converting(self, sources, beneficiary: "Person", mode: str, cause: str) -> None:
+        """:meth:`_distribute_inherited_pretax` in a model with more than one currency: a lump sum lands in the
+        beneficiary's bank converted (the income is the decedent's accounts' amounts, in their currency); the ten-year
+        accounts are one per source currency, so the money stays in the currency it was held in."""
+        ledger = self.model.ledger
+        if mode == "lump_sum":
+            destination = beneficiary.cash_destination
+            arrived = 0.0
+            for account, taken in sources:
+                beneficiary.income.add(IncomeType.PRETAX_DISTRIBUTION, taken, source="inherited", origin=account)
+                arrived += ledger.post_transfer(
+                    taken, account, destination, FlowKind.INHERITANCE, cause=cause, agent=beneficiary
+                )
+            beneficiary.receive_cash(arrived, source=f"inherited retirement from {self.name}", post=False)
+            return
+        from ..account.inherited import InheritedPretaxAccount
+
+        by_currency: dict[str, list] = {}
+        for account, taken in sources:
+            by_currency.setdefault(ledger.currency_of(account) or self.currency, []).append((account, taken))
+        for currency, parts in by_currency.items():
+            with ledger.moving_balances():
+                destination = InheritedPretaxAccount(
+                    beneficiary,
+                    balance=sum(taken for _, taken in parts),
+                    decedent_name=self.name,
+                    jurisdiction=getattr(parts[0][0], "jurisdiction", None),
+                    currency=currency,
+                )
+            for account, taken in parts:
+                ledger.post_transfer(taken, account, destination, FlowKind.INHERITANCE, cause=cause, agent=beneficiary)
 
     def _reassign_owned_agents(self, inheritor: "Person"):
         """Reassign ownership of every owned agent (accounts, homes, jobs, insurance, debts) to
@@ -2786,10 +2821,16 @@ class Person(LifeModelAgent):
         if self.debt:
             debt = self.debt
             self.debt = 0
-            inheritor.debt += debt
             self.model.ledger.name_label(debt_label(inheritor), f"{inheritor.name}'s unpaid-bills debt")
+            # The heir's debt is in the heir's currency: what clears the decedent's, converted.
+            owed = (
+                ledger.source_amount_for(debt, debt_label(inheritor), debt_label(self))
+                if self.model.multi_currency
+                else debt
+            )
+            inheritor.debt += owed
             self.model.ledger.post_transfer(
-                debt, debt_label(inheritor), debt_label(self), FlowKind.INHERITANCE, cause=cause, agent=inheritor
+                owed, debt_label(inheritor), debt_label(self), FlowKind.INHERITANCE, cause=cause, agent=inheritor
             )
 
     def _dissolve_estate(self) -> None:
@@ -3147,7 +3188,7 @@ class Spending(LifeModelAgent):
         self.inflation_currency = None if currency == self.model.reporting_currency else currency
         self.model.register_currency(currency, self)
 
-    def add_expense(self, amount: float, *, category: str = "one_time"):
+    def add_expense(self, amount: float, *, category: str = "one_time", currency: str | None = None):
         """Adds a one-time expense, paid with this month's bills (or next month's, when added after
         this month's bills were paid).
 
@@ -3155,7 +3196,14 @@ class Spending(LifeModelAgent):
             amount (float): Amount of expense to add.
             category (str, optional): What it is for (``"medical"``, ``"dependents"``,
                 ``"insurance_premium"``, ...), shown on the ledger and in ``explain``. Keyword-only.
+            currency (str, optional): The amount's currency (keyword-only). In a model with more than one currency,
+                an amount in another currency than the spending's is converted into it at this month's rate. None: the
+                spending's currency.
         """
+        if currency is not None and self.model.multi_currency:
+            own = self.currency or getattr(self.person, "currency", None)
+            if own is not None and currency != own:
+                amount = self.model.fx.convert(amount, currency, own)
         self.one_time_expenses += amount
         self.one_time_by_category[category] = self.one_time_by_category.get(category, 0.0) + amount
         self._unpaid_by_category[category] = self._unpaid_by_category.get(category, 0.0) + amount
