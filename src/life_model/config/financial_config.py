@@ -8,6 +8,7 @@ from typing import Any
 import yaml
 from pydantic import ValidationError
 
+from ..people.country_profile import accepts_aliases
 from .models import (
     BaseDebtConfig,
     BaseFinancialConfigModel,
@@ -56,8 +57,9 @@ class FinancialConfig:
     :class:`~life_model.countries.us.config.USConfigModel`) is *the* runtime
     object: domain code reads typed attributes via the ``tax``/``retirement``/...
     properties instead of navigating an untyped dict. Each :class:`~life_model.model.LifeModel`
-    owns its own instance (``model.config``); module-level helpers that take an optional
-    ``config`` fall back to :func:`default_financial_config`.
+    owns its own instance (``model.financial_config``); module-level helpers that take an optional
+    ``config`` fall back to :func:`default_financial_config`. The U.S. pack's alias table adds its legacy spelling
+    ``tax_year(year, inflation_factor=1.0)``, the tree's tax parameters of a year.
 
     The U.S. tree is validated the first time it is read (:attr:`model` or a section), so a config that is
     only asked for its neutral sections (:attr:`base`) never loads it. A config file is read at construction.
@@ -201,25 +203,11 @@ class FinancialConfig:
     def payroll(self) -> PayrollConfig:
         return self.model.payroll
 
-    def tax_year(self, year: int, inflation_factor: float = 1.0) -> Any:
-        """Get the tax parameters applicable to a given calendar year.
-
-        Years present in the table return their published values. Years outside
-        the table are projected by the documented rule: years before the earliest
-        published year use the earliest entry, years after the latest published
-        year are frozen at the latest entry, and gaps within the range use the most
-        recent published year at or before the requested year. The returned object
-        has ``year`` stamped with the requested year.
-
-        For years beyond the last published year, pass ``inflation_factor`` (the cumulative
-        price growth from the last published year to ``year``, e.g. ``1.34`` for +34%) to
-        index the dollar-denominated parameters — bracket thresholds, standard deduction,
-        and contribution limits — instead of freezing them. Values are rounded with IRS-style
-        conventions (see :meth:`USConfigModel.project_tax_params
-        <life_model.countries.us.config.USConfigModel.project_tax_params>`). The default ``1.0`` reproduces the
-        frozen-at-latest behavior.
-        """
-        return self.model.tax_year(year, inflation_factor=inflation_factor)
+    def for_year(self, year: int, inflation_factor: float = 1.0) -> "FinancialConfig":
+        """This config for one simulated year: a :meth:`year_view` of the tree's year (its config model's
+        ``for_year``: the year's table, projected with ``inflation_factor`` past the last published year). What
+        ``LifeModel.year_config_for`` caches for the tree's country."""
+        return self._view(self.model.for_year(year, inflation_factor))
 
     def year_view(self, params: Any, inflation_factor: float = 1.0) -> "FinancialConfig":
         """A config for one simulated year: this config with ``params``' values swapped in.
@@ -233,11 +221,15 @@ class FinancialConfig:
         The view is a shallow copy that shares every other sub-model with this config, so it must be
         treated as read-only.
         """
+        return self._view(self.model.year_model(params, inflation_factor))
+
+    def _view(self, model: Any) -> "FinancialConfig":
+        """A read-only copy of this config holding ``model`` as its tree."""
         view = object.__new__(FinancialConfig)
         view.config_file = self.config_file
         view.scenario = self.scenario
         view.country_models = self.country_models
-        view._model = self.model.year_model(params, inflation_factor)
+        view._model = model
         view._base = None
         view._pending = []
         return view
@@ -494,3 +486,6 @@ def default_financial_config() -> FinancialConfig:
 def resolve_financial_config(config: FinancialConfig | None) -> FinancialConfig:
     """Return ``config`` if given, else the packaged defaults (see :func:`default_financial_config`)."""
     return config if config is not None else default_financial_config()
+
+
+accepts_aliases(FinancialConfig)

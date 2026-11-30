@@ -1216,7 +1216,7 @@ class YearlyTaxParameters(StrictModel):
 
     A table of published years (see ``tax_years`` in the YAML) lets a multi-decade
     simulation apply the parameters in effect for each simulated year instead of a
-    single frozen snapshot. ``year`` is stamped by ``FinancialConfig.tax_year`` and
+    single frozen snapshot. ``year`` is stamped by ``USConfigModel.tax_year`` and
     is not stored in the YAML (it is the table key).
     """
 
@@ -1601,8 +1601,8 @@ class USConfigModel(BaseFinancialConfigModel, CountryConfigModel):
         return self.year_model(self.tax_year(year, inflation_factor=inflation_factor), inflation_factor)
 
     def tax_year(self, year: int, inflation_factor: float = 1.0) -> YearlyTaxParameters:
-        """The tax parameters of calendar ``year`` (see :meth:`FinancialConfig.tax_year
-        <life_model.config.financial_config.FinancialConfig.tax_year>` for the projection rule)."""
+        """The tax parameters of calendar ``year`` (see :func:`config_tax_year
+        <life_model.countries.us.tree.config_tax_year>` for the projection rule)."""
         table = self.tax_years
         published_years = sorted(table)
         if not published_years:

@@ -315,10 +315,21 @@ class TestCountryConfigs(StubCountryCase):
         model.year_config_for("ZZ", 2033)
         self.assertIs(model.year_config_for("US", 2033), before)
 
-    def test_the_set_refuses_a_us_year_projection(self):
-        configs = ConfigSet(FinancialConfig())
-        with self.assertRaises(TypeError):
-            configs.year_config("US", 2030, 1.0)
+    def test_the_set_projects_the_tree_like_any_country(self):
+        config = FinancialConfig()
+        configs = ConfigSet(config)
+        calls = []
+
+        def factor():
+            calls.append(1)
+            return 1.0
+
+        view = configs.for_year("US", 2030, factor)
+        self.assertIsInstance(view, FinancialConfig)
+        self.assertEqual(view.model, config.model.for_year(2030, 1.0))
+        self.assertIs(configs.for_year("US", 2030, factor), view)
+        self.assertEqual(len(calls), 1)  # asked only for the year it projected
+        self.assertIs(configs.country_model("US"), config.model)
 
 
 class TestCountriesScenarioBlock(StubCountryCase):

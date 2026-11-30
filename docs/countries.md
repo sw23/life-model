@@ -50,8 +50,9 @@ test packs ZZ and ZY (`life_model/tests/stub_countries/`) are small ones, regist
    country's: a household that relies on a missing part is the validator error `missing_cost_levels` (a child, care
    costs, or a death with healthcare costs), and the engine raises `MissingCostLevelsError`. The out-of-pocket medical
    curve is the health system's (`HealthSystem.out_of_pocket_bands`), not a cost level. Neutral code reads the
-   config through `model.country_config(cc)` and `model.year_config_for(cc, year)`, never `model.config` (which stays
-   the U.S. view, loaded only when read), and the neutral sections through `model.base_config`. A scenario patches it
+   config through `model.country_config(cc)` and `model.year_config_for(cc, year)`, never `model.config` (the U.S.
+   spelling of `model.financial_config`, whose U.S. tree is loaded only when read), and the neutral sections through
+   `model.base_config`. A scenario patches it
    under `countries: {CC: ...}`.
 3. **Spec fragment** (`spec_fragment=`, a zero-argument callable returning a `SpecFragment`): the residence entry
    model (`{from, country: CC, <region field>}`), a person block, account kinds, events and elections. The schema
@@ -120,12 +121,15 @@ test packs ZZ and ZY (`life_model/tests/stub_countries/`) are small ones, regist
     household filed there (see **Reconcile** under [Outputs](#outputs)). `frame_replaces_neutral` and
     `legacy_return_keys` (legacy output shapes) are read: see [Outputs](#outputs).
 12. **Legacy spellings** (`aliases=`): an `AliasTable` (`people/country_profile.py`) of attribute names the pack
-    installs on `Person`, `Family`, `PaymentUnit`, `IncomeLedger` and `LongTermCare`, by class name. An `Alias`
+    installs on `Person`, `Family`, `PaymentUnit`, `IncomeLedger`, `LongTermCare`, `LifeModel`, `YearContext` and
+    `FinancialConfig`, by class name. An `Alias`
     reads an attribute of the person's record for the country (`Alias.profile`), an attribute or method of the
     payment unit's filing unit for it (`Alias.filing_unit`), or a pack function of the object (`Alias.function`,
     installed as the method itself or a property). A name the class already has, or another country's alias, refuses the registration. The U.S.
     keeps its legacy names this way (`countries/us/aliases.py`: `person.filing_status`, `unit.agi()`,
-    `ledger.ordinary_taxable`, the single-person services `person.tax_service` and `person.payment_service`, ...); its own code reads the profile, the filing unit and the functions directly, and
+    `ledger.ordinary_taxable`, the single-person services `person.tax_service` and `person.payment_service`, the
+    config tree's `model.config`, `model.config_for_year(year)`, `model.year_config`, `model.tax_params_for_year(year)`,
+    `ctx.config` and `config.tax_year(year)`, ...); its own code reads the profile, the filing unit and the functions directly, and
     code outside the pack uses the neutral API. A new pack should not add legacy spellings; the stub ZY declares one
     (`person.zy_withheld`) so the mechanism is exercised.
 13. **Tests and docs.** A hand-worked worksheet test in the style of the household goldens, strict checks with

@@ -23,6 +23,7 @@ from .countries import get_country
 from .currency import format_money, get_currency
 from .frame_columns import StatList
 from .ledger import LEDGER_COLUMNS, CashFlowLedger
+from .people.country_profile import accepts_aliases
 from .registry import ModelRegistries
 
 if TYPE_CHECKING:
@@ -720,8 +721,10 @@ class LifeModel(mesa.Model):
             from .config.scenarios import get_scenario
 
             config.apply_scenario(scenario, get_scenario(scenario))
-        self.config = config
-        self._year_configs: dict[tuple[int, int], FinancialConfig] = {}
+        #: The model's :class:`~life_model.config.financial_config.FinancialConfig`: the neutral base
+        #: (:attr:`base_config`), the scenario's country configs, and the tree of the country whose config model extends
+        #: the base (loaded when read). Replacing it replaces :attr:`config_set`.
+        self.financial_config: FinancialConfig = config
         self._config_set: ConfigSet | None = None  # built on first use (see ``config_set``)
 
         # Initialize registries
@@ -1157,26 +1160,17 @@ class LifeModel(mesa.Model):
         """Get the inclusive range of simulated years ``[start_year, end_year]``."""
         return range(self.start_year, self.end_year + 1)
 
-    def tax_params_for_year(self, year: int):
-        """Tax parameters for ``year``, inflation-projected past the published table.
-
-        For years beyond the last published tax year, the dollar-denominated parameters are
-        indexed by the economy's realized cumulative inflation from the last published year to
-        ``year`` (so a 50-year simulation doesn't apply frozen present-day brackets in 2050).
-        Years within the published table are returned unchanged.
-        """
-        return self.config.tax_year(year, inflation_factor=self._tax_projection_factor(year))
-
-    def _tax_projection_factor(self, year: int) -> float:
-        """Cumulative realized inflation from the last published year of ``model.config``'s table to ``year`` (1.0
-        if the year is published, earlier, or the config freezes unpublished years), in the CPI of its country's
-        currency, as :meth:`year_config_for` projects every country's table."""
-        tree = self.config.model
-        published = tree.published_years()
+    def inflation_factor_for(self, code: str, year: int) -> float:
+        """The factor country ``code``'s year config for ``year`` is projected with (:meth:`year_config_for`): the
+        cumulative realized inflation of the country's currency from the last year its config's table publishes to
+        ``year``; 1.0 for a published or earlier year, a config without a table, or one that freezes unpublished
+        years."""
+        config = self.config_set.country_model(code)
+        published = config.published_years()
         last_published = published[-1] if published else year
-        if year <= last_published or not tree.indexes_unpublished_years():
+        if year <= last_published or not config.indexes_unpublished_years():
             return 1.0
-        return self._inflation_since(last_published, year, get_country(self.config_set.tree_code()).currency.code)
+        return self._inflation_since(last_published, year, get_country(code).currency.code)
 
     def _inflation_since(self, start: int, year: int, currency: str | None = None) -> float:
         """Cumulative realized inflation from ``start`` to ``year`` in ``currency``'s CPI (the reporting
@@ -1223,25 +1217,27 @@ class LifeModel(mesa.Model):
         the bank and brokerage sections, the insurance products, credit cards and unpaid bills, the neutral housing
         keys, stock compensation, payroll timing and medical inflation.
 
-        Reading it never loads a country's tree: it is ``model.config``'s base
-        (:attr:`FinancialConfig.base <life_model.config.financial_config.FinancialConfig.base>`), the U.S. tree's own
+        Reading it never loads a country's tree: it is :attr:`financial_config`'s base
+        (:attr:`FinancialConfig.base <life_model.config.financial_config.FinancialConfig.base>`), the tree's own
         model once that tree is loaded and a standalone base until then.
         """
-        return self.config.base
+        return self.financial_config.base
 
     @property
     def config_set(self) -> ConfigSet:
         """The base config plus one config per country (:class:`~life_model.config.config_set.ConfigSet`).
 
-        Built on first use around ``model.config`` (and rebuilt if ``model.config`` is replaced), so a
-        model that reads only the U.S. tree builds nothing extra.
+        Built on first use around :attr:`financial_config` (and rebuilt if it is replaced); it caches each country's
+        year configs.
         """
-        if self._config_set is None or self._config_set.us is not self.config:
-            self._config_set = ConfigSet(self.config)
-        return self._config_set
+        configs = self._config_set
+        if configs is None or configs.us is not self.financial_config:
+            configs = self._config_set = ConfigSet(self.financial_config)
+        return configs
 
     def country_config(self, code: str):
-        """Country ``code``'s config: ``model.config`` for ``"US"``, else the pack's config model.
+        """Country ``code``'s config: :attr:`financial_config` for the country whose config model is its tree, else
+        the pack's config model.
 
         Raises :class:`~life_model.countries.UnknownCountryError` for an unregistered code.
         """
@@ -1267,44 +1263,14 @@ class LifeModel(mesa.Model):
         return found
 
     def year_config_for(self, code: str, year: int):
-        """Country ``code``'s config with ``year``'s table in effect.
+        """Country ``code``'s config with ``year``'s table in effect, cached per year.
 
-        For the U.S. this is :meth:`config_for_year`. Another country projects its own year table: past
-        its last published year, indexed by the cumulative inflation of its own currency unless its
-        config freezes unpublished years, and rounded by its own rules (``CountryConfigModel.for_year``).
+        Each country projects its own year table (``for_year`` of its config): past its last published year,
+        indexed by the cumulative inflation of its own currency (:meth:`inflation_factor_for`) unless its config
+        freezes unpublished years, and rounded by its own rules. The tree's country gets a view of
+        :attr:`financial_config` (``FinancialConfig.for_year``), any other country its config model's year.
         """
-        configs = self.config_set
-        config = configs.country(code)
-        if isinstance(config, FinancialConfig):  # the U.S. tree
-            return self.config_for_year(year)
-        published = config.published_years()
-        last_published = published[-1] if published else year
-        factor = 1.0
-        if year > last_published and config.indexes_unpublished_years():
-            factor = self._inflation_since(last_published, year, get_country(code).currency.code)
-        return configs.year_config(code, year, factor)
-
-    def config_for_year(self, year: int) -> FinancialConfig:
-        """This model's config with ``year``'s tax parameters and contribution limits in effect.
-
-        Built from :meth:`tax_params_for_year` (published values, else the projection rule) and
-        cached per year. Tax and contribution-limit code reads this instead of the static config so
-        a multi-decade run applies each year's brackets, deductions, wage base and limits.
-        """
-        # Keyed on the underlying validated model too: applying a scenario replaces it, which must
-        # invalidate views built from the old values.
-        key = (year, id(self.config.model))
-        cached = self._year_configs.get(key)
-        if cached is None:
-            factor = self._tax_projection_factor(year)
-            cached = self.config.year_view(self.config.tax_year(year, inflation_factor=factor), factor)
-            self._year_configs[key] = cached
-        return cached
-
-    @property
-    def year_config(self) -> FinancialConfig:
-        """:meth:`config_for_year` for the current simulated year."""
-        return self.config_for_year(self.year)
+        return self.config_set.for_year(code, year, lambda: self.inflation_factor_for(code, year))
 
     def run(self, *, spec=None) -> "RunResult":
         """Run the simulation over every remaining month through ``end_year``'s December.
@@ -1628,3 +1594,6 @@ class LifeModelAgent(mesa.Agent):
 
 class ModelSetupException(Exception):
     """Exception raised when there is an error setting up the model."""
+
+
+accepts_aliases(LifeModel)

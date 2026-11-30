@@ -145,7 +145,7 @@ class TestCurrencyAccessors(StubCurrencyCase):
         cfg = _config(inflation=3.0, currencies={"USD": {"inflation": 1.0}})
         model = LifeModel(start_year=2026, end_year=2035, config=cfg, reporting_currency="ZZD")
         last = max(model.config.model.tax_years)
-        self.assertAlmostEqual(model._tax_projection_factor(last + 3), 1.01**3)
+        self.assertAlmostEqual(model.inflation_factor_for("US", last + 3), 1.01**3)
         self.assertEqual(model.economy.inflation(2027), 3.0)  # the top level is now ZZD's
 
 

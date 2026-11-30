@@ -8,8 +8,8 @@
 Every model has one base, :class:`~life_model.config.models.BaseFinancialConfigModel` (``model.base_config``):
 the economy, the bank and brokerage sections, the insurance products, credit cards and unpaid bills, the neutral
 housing keys, stock compensation, payroll timing and medical inflation. It stands alone: the U.S. tree
-(:class:`~life_model.countries.us.config.USConfigModel`, ``model.config``) is loaded only when something reads it, and
-once loaded it carries the base (the same objects), so a scenario patch is seen by both.
+(:class:`~life_model.countries.us.config.USConfigModel`, the tree of ``model.financial_config``) is loaded only when
+something reads it, and once loaded it carries the base (the same objects), so a scenario patch is seen by both.
 
 Each other country's config is an instance of its pack's ``Country.config_model`` (a
 :class:`~life_model.config.models.CountryConfigModel`): the version a scenario's ``countries:`` block
@@ -17,7 +17,8 @@ patched (``FinancialConfig.country_models``), else the pack's packaged defaults,
 the country is asked for. Nothing is loaded for a model that only reads the U.S. tree.
 """
 
-from typing import TYPE_CHECKING
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
 
 from ..countries import Country, get_country, known_countries
 from .models import BaseFinancialConfigModel, CostLevels, CountryConfigModel
@@ -43,15 +44,14 @@ class ConfigSet:
 
     ``config_set.country(cc)`` is the :class:`~life_model.config.financial_config.FinancialConfig` itself for the
     country whose config model is its tree (:meth:`tree_country`, the U.S.); any other code returns its pack's config
-    model instance. :meth:`year_config` caches the per-year projection of the other countries (the tree's stays on
-    ``LifeModel.config_for_year``).
+    model instance. :meth:`for_year` caches every country's per-year projection the same way.
     """
 
     def __init__(self, us: "FinancialConfig"):
-        #: The U.S. config (``model.config``), which carries the base.
+        #: The model's ``FinancialConfig`` (``model.financial_config``): the base, and the tree of :meth:`tree_country`.
         self.us = us
         self._defaults: dict[str, CountryConfigModel] = {}
-        self._year_configs: dict[tuple[str, int, int], CountryConfigModel] = {}
+        self._year_configs: dict[tuple[str, int, int], Any] = {}
         self._cost_levels: dict[tuple[str, int], CostLevels | None] = {}
 
     @property
@@ -107,23 +107,30 @@ class ConfigSet:
         that publishes none or has no config model; cached per config. A pack whose cost levels are not filled in
         may raise from its hook (Canada's ``CountryFeatureMissing``)."""
         try:
-            config = self.country(code)
+            model = self.country_model(code)
         except MissingCountryConfigError:
             return None
-        model = config.model if config is self.us else config
         key = (code, id(model))
         if key not in self._cost_levels:
             self._cost_levels[key] = model.cost_levels()
         return self._cost_levels[key]
 
-    def year_config(self, code: str, year: int, inflation_factor: float) -> CountryConfigModel:
-        """Non-U.S. country ``code``'s config for ``year``, projected with ``inflation_factor`` and cached."""
-        model = self.country(code)
-        if not isinstance(model, CountryConfigModel):
-            raise TypeError(f"{code}'s year config is LifeModel.config_for_year(year)")
+    def country_model(self, code: str) -> CountryConfigModel:
+        """Country ``code``'s validated config model: the tree's model (``FinancialConfig.model``, loaded on first use)
+        for :meth:`tree_country`, else :meth:`country`. It publishes the country's year table
+        (``published_years``, ``indexes_unpublished_years``)."""
+        config = self.country(code)
+        return config.model if config is self.us else config
+
+    def for_year(self, code: str, year: int, inflation_factor: Callable[[], float]) -> Any:
+        """Country ``code``'s config for ``year`` (its config's ``for_year``: a ``FinancialConfig`` view for the
+        tree's country, a config model for any other), projected with ``inflation_factor()`` and cached by year and
+        validated model (a scenario that replaces the model starts a new entry). ``inflation_factor`` is called only
+        when the year is not cached."""
+        config = self.country(code)
+        model = config.model if config is self.us else config
         key = (code, year, id(model))
         cached = self._year_configs.get(key)
         if cached is None:
-            cached = model.for_year(year, inflation_factor)
-            self._year_configs[key] = cached
+            cached = self._year_configs[key] = config.for_year(year, inflation_factor())
         return cached

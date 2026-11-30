@@ -20,8 +20,9 @@ import dataclasses
 import unittest
 import warnings
 
+from ..config.financial_config import FinancialConfig
 from ..countries import get_country, register_country, unregister_country
-from ..countries.us import income_rules, person_rules
+from ..countries.us import income_rules, person_rules, tree
 from ..countries.us.aliases import (
     FILING_UNIT_METHODS,
     FILING_UNIT_PROPERTIES,
@@ -32,6 +33,7 @@ from ..countries.us.aliases import (
 )
 from ..countries.us.profile import USProfile, us_profile, us_record
 from ..healthcare.long_term_care import LongTermCare
+from ..invariants import YearContext
 from ..jurisdiction import Jurisdiction
 from ..model import LifeModel
 from ..people.country_profile import Alias, AliasTable, CountryProfile, installed_alias
@@ -53,11 +55,30 @@ class TestTheUSTable(unittest.TestCase):
     def test_the_us_pack_declares_its_table(self):
         self.assertIs(get_country("US").aliases, US_ALIASES)
         self.assertEqual(
-            set(US_ALIASES.class_names), {"Person", "Family", "PaymentUnit", "IncomeLedger", "LongTermCare"}
+            set(US_ALIASES.class_names),
+            {
+                "Person",
+                "Family",
+                "PaymentUnit",
+                "IncomeLedger",
+                "LongTermCare",
+                "LifeModel",
+                "YearContext",
+                "FinancialConfig",
+            },
         )
 
     def test_every_us_name_is_installed_as_the_us_pack_s(self):
-        for cls in (Person, Family, PaymentUnit, IncomeLedger, LongTermCare):
+        for cls in (
+            Person,
+            Family,
+            PaymentUnit,
+            IncomeLedger,
+            LongTermCare,
+            LifeModel,
+            YearContext,
+            FinancialConfig,
+        ):
             for name in US_ALIASES.for_class(cls.__name__):
                 with self.subTest(cls=cls.__name__, name=name):
                     owner = installed_alias(cls, name)
@@ -76,6 +97,11 @@ class TestTheUSTable(unittest.TestCase):
                 "withdraw_from_pretax_accounts",
             },
         )
+        self.assertEqual(
+            set(US_ALIASES.for_class("LifeModel")), {"config", "config_for_year", "year_config", "tax_params_for_year"}
+        )
+        self.assertEqual(set(US_ALIASES.for_class("YearContext")), {"config"})
+        self.assertEqual(set(US_ALIASES.for_class("FinancialConfig")), {"tax_year"})
         self.assertEqual(
             set(US_ALIASES.for_class("Family")),
             {
@@ -136,6 +162,43 @@ class TestTheUSTable(unittest.TestCase):
 
     def test_the_ledger_s_legacy_currency_is_the_legacy_systems(self):
         self.assertEqual(IncomeLedger().legacy_currency, "USD")
+
+
+class TestTheConfigAccessors(unittest.TestCase):
+    """The U.S. tree's legacy accessors are U.S. alias entries over the model's ``financial_config`` and its
+    ``year_config_for``."""
+
+    def test_they_are_the_pack_s_functions(self):
+        self.assertIs(LifeModel.config_for_year, tree.config_for_year)
+        self.assertIs(LifeModel.tax_params_for_year, tree.tax_params_for_year)
+        self.assertIs(LifeModel.config.fget, tree.model_config)
+        self.assertIs(LifeModel.year_config.fget, tree.year_config)
+        self.assertIs(YearContext.config.fget, tree.context_config)
+        self.assertIs(FinancialConfig.tax_year, tree.config_tax_year)
+
+    def test_model_config_is_the_model_s_financial_config(self):
+        model = LifeModel(start_year=2026, end_year=2027)
+        self.assertIs(model.config, model.financial_config)
+        replacement = FinancialConfig()
+        model.config = replacement
+        self.assertIs(model.financial_config, replacement)
+        self.assertIs(model.config_set.us, replacement)
+
+    def test_the_year_configs_are_the_model_s_us_year_configs(self):
+        model = LifeModel(start_year=2026, end_year=2027)
+        self.assertIs(model.config_for_year(2040), model.year_config_for("US", 2040))
+        self.assertIs(model.year_config, model.year_config_for("US", 2026))
+        factor = model.inflation_factor_for("US", 2040)
+        self.assertEqual(model.tax_params_for_year(2040), model.config.tax_year(2040, inflation_factor=factor))
+        self.assertEqual(model.config.tax_year(2026), model.config.model.tax_year(2026))
+        self.assertEqual(model.config_for_year(2040).model, model.config.model.for_year(2040, factor))
+
+    def test_an_invariant_context_reads_its_year_s(self):
+        from ..checks import YearBalances
+
+        model = LifeModel(start_year=2026, end_year=2027)
+        ctx = YearContext(model, 2027, YearBalances(2027, None, None, 0, 0), [], [], [])
+        self.assertIs(ctx.config, model.config_for_year(2027))
 
 
 class TestTheMechanism(unittest.TestCase):

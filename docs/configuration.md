@@ -90,7 +90,8 @@ if it involves the U.S. Until then `model.base_config` is a base validated from
 (the same objects), so a scenario patch is seen by both.
 
 `model.config_set` (a `ConfigSet`, built on first use) holds the base plus one
-config per country. `model.country_config("US")` is `model.config`; any other
+config per country. `model.country_config("US")` is `model.config` (the U.S.
+spelling of `model.financial_config`, the model's `FinancialConfig`); any other
 registered country returns an instance of its pack's `Country.config_model` (a
 `CountryConfigModel`), loaded from the pack's `countries/<cc>/data/*.yaml` the
 first time it is asked for. `model.year_config_for(cc, year)` is that country's

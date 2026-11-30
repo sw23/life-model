@@ -15,7 +15,10 @@ Each name reads U.S. state, so the neutral classes hold none of it:
   :mod:`life_model.countries.us.income_rules`);
 * ``Person``, ``Family`` and ``PaymentUnit``: the U.S. return helpers and the waterfall's U.S. draws
   (``itemized_deductions()``, ``agi()``, ``withdraw_from_pretax_401ks()``, ``family.filing_status``, ...,
-  :mod:`life_model.countries.us.person_rules`).
+  :mod:`life_model.countries.us.person_rules`);
+* ``LifeModel``, ``YearContext`` and ``FinancialConfig``: the U.S. config tree (``model.config``,
+  ``model.config_for_year(year)``, ``model.year_config``, ``model.tax_params_for_year(year)``, ``ctx.config``,
+  ``config.tax_year(year)``, :mod:`life_model.countries.us.tree`).
 
 They are permanent legacy spellings (documented in ``docs/countries.md``). Code in the U.S. pack reads the profile,
 the filing unit and the functions directly; code outside it uses the neutral API.
@@ -92,6 +95,15 @@ from .person_rules import (
     withdraw_tax_free_from_roth_iras,
 )
 from .services import pay_bills, person_payment_service, person_tax_service, set_payment_service, set_tax_service
+from .tree import (
+    config_for_year,
+    config_tax_year,
+    context_config,
+    model_config,
+    set_model_config,
+    tax_params_for_year,
+    year_config,
+)
 
 if TYPE_CHECKING:
     from ...people.payment_unit import PaymentUnit
@@ -262,7 +274,6 @@ def _income_ledger() -> dict[str, Alias]:
     }
 
 
-#: The U.S. pack's alias table.
 def _long_term_care() -> dict[str, Alias]:
     return {
         "medicaid_paid_this_year": Alias.function(
@@ -272,6 +283,16 @@ def _long_term_care() -> dict[str, Alias]:
     }
 
 
+def _life_model() -> dict[str, Alias]:
+    return {
+        "config": Alias.function(model_config, setter=set_model_config),
+        "config_for_year": Alias.function(config_for_year, method=True),
+        "year_config": Alias.function(year_config),
+        "tax_params_for_year": Alias.function(tax_params_for_year, method=True),
+    }
+
+
+#: The U.S. pack's alias table.
 US_ALIASES = AliasTable(
     {
         "Person": _person(),
@@ -279,5 +300,8 @@ US_ALIASES = AliasTable(
         "PaymentUnit": _payment_unit(),
         "IncomeLedger": _income_ledger(),
         "LongTermCare": _long_term_care(),
+        "LifeModel": _life_model(),
+        "YearContext": {"config": Alias.function(context_config)},
+        "FinancialConfig": {"tax_year": Alias.function(config_tax_year, method=True)},
     }
 )

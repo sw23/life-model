@@ -54,6 +54,7 @@ from typing import TYPE_CHECKING, Any
 
 from .checks import CONSERVATION_TOLERANCE, entry_value
 from .ledger import FlowKind
+from .people.country_profile import accepts_aliases
 
 if TYPE_CHECKING:
     from .checks import MonthBalances, YearBalances
@@ -127,7 +128,8 @@ def validate_mode(mode: str) -> str:
 
 @dataclass
 class YearContext:
-    """Everything an invariant reads about one simulated year (all results, no engine internals)."""
+    """Everything an invariant reads about one simulated year (all results, no engine internals). A country's year
+    config is ``ctx.model.year_config_for(code, ctx.year)``."""
 
     model: "LifeModel"
     year: int
@@ -159,10 +161,6 @@ class YearContext:
             return [(None, self.balances.closing)]
         return [(month, self.months[month].closing) for month in sorted(self.months)]
 
-    @property
-    def config(self):
-        return self.model.config_for_year(self.year)
-
     def agents_by_label(self) -> dict[str, Any]:
         from .ledger import account_label
 
@@ -177,6 +175,8 @@ class YearContext:
 
         return {agent.unique_id: agent for agent in self.model.agents if isinstance(agent, Person)}
 
+
+accepts_aliases(YearContext)
 
 Invariant = Callable[[YearContext], "list[Violation]"]
 

@@ -143,9 +143,9 @@ class TestTheUSTableWithoutTheUS(unittest.TestCase):
     def test_the_us_table_follows_the_dollar_cpi(self):
         model = self._zz_household(_config(inflation=3.0, currencies={"USD": {"inflation": 1.0}}), 3)
         last = max(model.config.model.tax_years)
-        self.assertAlmostEqual(model._tax_projection_factor(last + 3), 1.01**3)
+        self.assertAlmostEqual(model.inflation_factor_for("US", last + 3), 1.01**3)
         model.register_country("US")
-        self.assertAlmostEqual(model._tax_projection_factor(last + 3), 1.01**3)
+        self.assertAlmostEqual(model.inflation_factor_for("US", last + 3), 1.01**3)
 
 
 class TestTheValidatorChecksRatesAndSeries(unittest.TestCase):
