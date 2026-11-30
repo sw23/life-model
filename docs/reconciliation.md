@@ -162,6 +162,10 @@ events, tax returns), not engine internals, and run at each year end, after Dece
 | `return_identities` | The Form 1040 identities of each `TaxReturn`. |
 | `currency_consistency` | With more than one currency: no ledger entry joins accounts in two currencies (a movement between currencies goes through `ledger.post_transfer`), and every income entry has a currency. With more than one currency, the three conservation rules also hold in each currency on its own, and in the reporting currency with the `fx_revaluation` entries. |
 
+`contribution_limits`, `rmd_minimum`, `taxes_non_negative`, `deduction_choice` and `return_identities` are the U.S.
+pack's (`countries/us/invariants.py`): they run, in the order above, for a model that involves the U.S. Any country
+pack adds its own rules the same way, with `Country.invariants` (see [Countries](countries.md#outputs)).
+
 Run them every year with `LifeModel(checks="strict" | "warn" | "off")` (library default `off`;
 `strict` raises `InvariantError` at the end of the first bad year, `warn` emits `InvariantWarning`),
 on a finished run with `life_model.invariants.check_model(model)`, or from the command line with

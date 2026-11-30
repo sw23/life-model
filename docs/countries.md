@@ -63,7 +63,7 @@ test packs ZZ and ZY (`life_model/tests/stub_countries/`) are small ones, regist
     spec can override both (`economy.currencies`, `economy.fx`).
 11. **Registry slots the engine does not read.** The registry checks and keeps these, and no engine code reads
     them: `check_region` (`(model, region) -> None`, the pack's check of a region a person lives in),
-    `invariants` (`(name, check, after)` triples), `supported_tools` (the tool names that support the country),
+    `supported_tools` (the tool names that support the country),
     `reconciler` (a reconciliation with the forms filed there), `frame_replaces_neutral` and `legacy_return_keys`
     (legacy output shapes), `aliases` (legacy attribute names on neutral classes), and the config model's
     `cost_levels()` (None by default).
@@ -582,6 +582,14 @@ settlement order. Other systems' results are serialized as `tax_results` only wh
 neutral totals in its currency (income tax, credits, the foreign tax credit, payroll, total, what was paid and what is
 due), with the system's detail lines only when its record has `explain_lines()`. Balances due and refunds are named
 with each system's settlement month from its calendar (April for the U.S.).
+
+**Invariants.** `Country.invariants` adds a pack's own rules to the invariant checker (`life_model.invariants`):
+`(name, check, after)` triples, `check(ctx) -> list[Violation]` on the year's `YearContext`, run at each year end of a
+model that involves the country, right after the invariant `after` names (None: last; `invariants_for(model)` is the
+year's list). A check that needs the state at the year's start is marked with `snapshots_at_year_start(take)`;
+`take(model)` adds its items to `ctx.snapshot`. The U.S. pack's are `contribution_limits`, `rmd_minimum`,
+`taxes_non_negative`, `deduction_choice` and `return_identities` (`countries/us/invariants.py`); the stub ZZ adds
+`zz_taxes_non_negative`. `payroll_maximums` asks only the involved countries' tax systems.
 
 **Tools.** `life_model.supported_tools(model or spec)` lists the tools that support every jurisdiction the household
 involves (`life_model.tools.TOOL_COUNTRIES`). The RL environment, the SLM adviser, `reconcile` and

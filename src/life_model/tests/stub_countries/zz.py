@@ -54,6 +54,9 @@ variant: a waiting period, a totalized pension).
 long-term-care program. :data:`ZZ_MORTALITY_TABLE` is a stub table: ``q`` is :data:`ZZ_MORTALITY_Q` (1%) for men and
 half that for women below age 80, and 1.0 from 80 (a resident of 80 dies in the first month). ZZ has no property rules.
 
+**Invariant**: :func:`zz_taxes_non_negative` (no ZZ return has a negative resident or non-resident tax), run after
+``payroll_maximums`` for a model that involves ZZ.
+
 ``register_zz(case)`` registers the country for one test; ``zz_country(system)`` is its registry entry;
 :func:`full_zz_system` is the system with every optional rule on (the two-country exit test's).
 """
@@ -121,6 +124,7 @@ __all__ = [
     "full_zz_system",
     "register_zz",
     "zz_country",
+    "zz_taxes_non_negative",
 ]
 
 ZZ_CURRENCY = Currency("ZZD", "Z$", 2)
@@ -606,6 +610,23 @@ def full_zz_system(**kwargs) -> ZZTaxSystem:
     return ZZTaxSystem(**kwargs)
 
 
+def zz_taxes_non_negative(ctx) -> list:
+    """ZZ's invariant: no ZZ return has a negative resident or non-resident tax."""
+    from ...invariants import MONEY_TOLERANCE, Violation
+
+    violations = []
+    for system, unit_id, result in ctx.model.tax_returns.results_for_year(ctx.year):
+        if system != "ZZ" or not isinstance(result.detail, ZZReturn):
+            continue
+        for name in ("resident_tax", "nonresident_tax"):
+            value = getattr(result.detail, name)
+            if value < -MONEY_TOLERANCE:
+                violations.append(
+                    Violation(ctx.year, "zz_taxes_non_negative", f"unit {unit_id}: {name} {value:,.2f}", value, unit_id)
+                )
+    return violations
+
+
 def zz_country(system: "ZZTaxSystem | None" = None, *, pension=None, health_system=None) -> Country:
     """ZZ's registry entry, with ``system`` (or a fresh :class:`ZZTaxSystem`), and ``pension`` and ``health_system``
     in place of :data:`ZZ_PENSION` and :data:`ZZ_HEALTH_SYSTEM` when given."""
@@ -619,6 +640,7 @@ def zz_country(system: "ZZTaxSystem | None" = None, *, pension=None, health_syst
         health_system=health_system or ZZ_HEALTH_SYSTEM,
         mortality_table=ZZ_MORTALITY_TABLE,
         profile_factory=ZZProfile,
+        invariants=(("zz_taxes_non_negative", zz_taxes_non_negative, "payroll_maximums"),),
     )
 
 

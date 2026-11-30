@@ -38,6 +38,9 @@ estate tax, :mod:`life_model.countries.us.estate`) and the home's tax items (§1
 Its model-frame columns (:mod:`life_model.countries.us.frame`) are every core column that names a U.S.
 form, program or product, each under its name and in its place.
 
+Its invariants (:mod:`life_model.countries.us.invariants`) check the contribution limits, the required minimum
+distributions and the return's lines.
+
 Its currency is the U.S. dollar (:data:`USD`). It is the first pack (``order`` 0), and a person may live in it.
 """
 
@@ -46,6 +49,7 @@ from ...currency import Currency
 from .. import Country
 from .frame import US_FRAME_COLUMNS
 from .health import US_HEALTH_SYSTEM
+from .invariants import US_INVARIANTS
 from .mortality import US_MORTALITY_TABLE
 from .profile import USProfile
 from .property import US_PROPERTY_RULES
@@ -82,6 +86,7 @@ COUNTRY = Country(
     frame_columns=US_FRAME_COLUMNS,
     order=0,
     simulated=True,
+    invariants=US_INVARIANTS,
 )
 
 #: :data:`COUNTRY` under the pack's own name.

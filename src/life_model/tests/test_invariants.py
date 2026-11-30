@@ -10,12 +10,15 @@ sells brokerage while a spouse's bank still holds cash."""
 import unittest
 import warnings
 from dataclasses import replace
+from types import SimpleNamespace
 from unittest import mock
 
 from .. import invariants
 from ..account.bank import BankAccount
 from ..account.brokerage import BrokerageAccount
 from ..account.traditional_IRA import TraditionalIRA
+from ..countries import register_country, unregister_country
+from ..countries.us import invariants as us_invariants
 from ..invariants import InvariantError, InvariantWarning, check_model
 from ..ledger import FlowKind
 from ..model import LifeModel
@@ -25,6 +28,7 @@ from ..people.tax_unit import TaxUnit
 from ..spec import ERROR, EXAMPLES, build_model, load_example, validate_spec
 from ..work.job import Job, Salary
 from . import scenarios
+from .stub_countries import register_stub_countries, stub_fx_config, zz_country
 
 
 def _quiet(function, *args, **kwargs):
@@ -278,6 +282,107 @@ class TestEachInvariant(unittest.TestCase):
             found = self._run(model)
         for name in ("fica_wage_base", "taxes_non_negative", "deduction_choice", "return_identities"):
             self.assertIn(name, found)
+
+
+def _flag(name: str):
+    """A pack invariant that reports one violation named ``name`` each year."""
+
+    def check(ctx):
+        return [invariants.Violation(ctx.year, name, "flagged")]
+
+    return check
+
+
+class TestInvariantsFromPacks(unittest.TestCase):
+    """The neutral invariants run for every model; a country pack's run for a model that involves the country, placed
+    after the invariant each one names."""
+
+    US_ORDER = (
+        "conservation",
+        "monthly_conservation",
+        "continuity",
+        "no_negative_balances",
+        "no_draw_above_cash_floor",
+        "contribution_limits",
+        "no_income_after_job_end",
+        "payroll_maximums",
+        "rmd_minimum",
+        "taxes_non_negative",
+        "deduction_choice",
+        "return_identities",
+        "currency_consistency",
+    )
+
+    def _register_zz(self, entries):
+        country = replace(zz_country(), invariants=entries)
+        register_country(country, test_only=True)
+        self.addCleanup(unregister_country, "ZZ")
+
+    def test_a_us_model_runs_the_us_invariants_in_report_order(self):
+        model = _simple_model()
+        self.assertEqual(list(invariants.invariants_for(model)), list(self.US_ORDER))
+        self.assertEqual(list(invariants.INVARIANTS), [n for n in self.US_ORDER if n in invariants.INVARIANTS])
+        self.assertEqual(len(invariants.INVARIANTS), 8)
+        # A pack's invariant is an attribute of the module by its name.
+        self.assertIs(invariants.rmd_minimum, us_invariants.rmd_minimum)
+        with self.assertRaises(AttributeError):
+            invariants.no_such_invariant  # noqa: B018
+
+    def test_a_model_without_the_us_runs_no_us_invariant(self):
+        register_stub_countries(self)
+        model = LifeModel(start_year=2026, end_year=2026, seed=1, checks="strict", config=stub_fx_config())
+        person = Person(Family(model), "Rae", 40, 65, Spending(model, base_annual=6000), country="ZZ")
+        BankAccount(owner=person, company="Bank", balance=20000.0, currency="ZZD")
+        expected = [*invariants.INVARIANTS]
+        expected.insert(expected.index("payroll_maximums") + 1, "zz_taxes_non_negative")
+        self.assertEqual(list(invariants.invariants_for(model)), expected)
+        _quiet(model.run)
+        self.assertEqual(model.invariant_violations, [])
+        self.assertNotIn("pretax", model._invariant_snapshots[2026])  # no U.S. pre-tax snapshot
+
+    def test_a_pack_invariant_runs_after_the_one_it_names(self):
+        self._register_zz(
+            (
+                ("zz_a", _flag("zz_a"), "no_negative_balances"),
+                ("zz_b", _flag("zz_b"), "no_negative_balances"),
+                ("zz_c", _flag("zz_c"), "zz_a"),
+                ("zz_last", _flag("zz_last"), None),
+                ("zz_after_us", _flag("zz_after_us"), "payroll_maximums"),
+            )
+        )
+        both = SimpleNamespace(countries={"ZZ": None, "US": None})
+        order = list(invariants.invariants_for(both))
+        self.assertEqual(order[3:8], ["no_negative_balances", "zz_a", "zz_c", "zz_b", "no_draw_above_cash_floor"])
+        # The U.S. registers first, so its invariants hold their places and ZZ's goes after the ones placed below.
+        tail = ["payroll_maximums", "rmd_minimum", "taxes_non_negative", "deduction_choice", "return_identities"]
+        self.assertEqual(
+            order[order.index("payroll_maximums") :], [*tail, "zz_after_us", "currency_consistency", "zz_last"]
+        )
+        self.assertNotIn("zz_a", invariants.invariants_for(SimpleNamespace(countries={"US": None})))
+
+    def test_a_pack_invariant_reports_and_is_selected_by_name(self):
+        self._register_zz((("zz_flag", _flag("zz_flag"), "conservation"),))
+        model = LifeModel(start_year=2026, end_year=2027, seed=1, checks="warn", config=stub_fx_config())
+        person = Person(Family(model), "Rae", 40, 65, Spending(model, base_annual=6000), country="ZZ")
+        BankAccount(owner=person, company="Bank", balance=20000.0, currency="ZZD")
+        _quiet(model.run)
+        self.assertEqual(
+            [(v.year, v.invariant) for v in model.invariant_violations], [(2026, "zz_flag"), (2027, "zz_flag")]
+        )
+        self.assertEqual(len(check_model(model, only=["zz_flag"])), 2)
+        self.assertEqual(check_model(model, only=["conservation"]), [])
+
+    def test_a_clash_or_an_unknown_anchor_is_an_error(self):
+        for entries, message in (
+            ((("conservation", _flag("x"), None),), "'conservation' is already defined"),
+            ((("fica_wage_base", _flag("x"), None),), "'fica_wage_base' is already defined"),
+            ((("zz_x", _flag("x"), "nope"),), "runs after unknown invariant 'nope'"),
+        ):
+            with self.subTest(message):
+                self._register_zz(entries)
+                with self.assertRaisesRegex(ValueError, message):
+                    invariants.invariants_for(SimpleNamespace(countries={"ZZ": None}))
+                self.doCleanups()
 
 
 class TestCashFloorCatchesAPerSpouseWaterfall(unittest.TestCase):
