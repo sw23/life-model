@@ -127,6 +127,9 @@ class RegisteredAccount(KindedAccount, Investment):
         #: Contributions and withdrawals this year (reset at the year end).
         self.contributions_ytd = 0.0
         self.withdrawals_ytd = 0.0
+        #: The balance the year's growth is measured from: the balance at the start of the year, or the opening
+        #: balance for an account opened during it (in the account's currency).
+        self.balance_at_year_start = float(balance)
         #: Contributions still in the account (withdrawals take basis first).
         self.contribution_basis = float(balance) if basis is None else float(basis)
         #: The year's required minimum withdrawal (figured at the year start; 0.0 without required withdrawals).
@@ -326,8 +329,10 @@ class RegisteredAccount(KindedAccount, Investment):
 
     def on_year_start(self):
         """Figure the year's required minimum withdrawal from the balance at the start of the year, and keep that
-        balance (a system that taxes the year's growth reads it)."""
-        self.balance_at_year_start = self.balance
+        balance (a system that taxes the year's growth reads it). Money put in or taken out before the first year's
+        start (the year's counters are not yet reset) is not part of the starting balance, so an account funded
+        before the first step measures its growth from its opening balance."""
+        self.balance_at_year_start = self.balance - self.contributions_ytd + self.withdrawals_ytd
         required = self.rules.required_withdrawals
         self.rmd_for_year = 0.0 if required is None else required.amount(self.person, self.balance, self.model.year)
         self._rmd_paid = 0.0

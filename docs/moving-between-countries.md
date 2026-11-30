@@ -156,8 +156,8 @@ A system asked for its treatment of another country's account kind (`TaxSystem.t
    `"education"`) for this country, with the owner's election when the recognition needs one
    (`profile.elections`), a deferred treatment: growth not taxed, withdrawals of earnings ordinary income;
 3. otherwise its `ForeignAccountDefault`, when it declares one: growth taxed every year
-   (`annual_growth`: the year's change in balance plus withdrawals less contributions), withdrawals free, and a
-   `taxable` account in the waterfall.
+   (`annual_growth`: the year's change in balance plus withdrawals less contributions, measured from the opening
+   balance for an account opened during the year), withdrawals free, and a `taxable` account in the waterfall.
 
 The validator warns `foreign_account_default_treatment` once per kind and system that falls to the default
 (`TaxSystemDefaults.treatment_source`). Contribution eligibility after a move is the kind's own rule: the move's

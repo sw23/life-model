@@ -92,7 +92,8 @@ def _elected(person: Any, system: str, recognition: Any) -> bool:
 
 
 def annual_growth(account: Any) -> float:
-    """The account's growth so far this year: its balance less its balance at the year's start, plus the year's
-    withdrawals, less the year's contributions (in the account's currency)."""
+    """The account's growth so far this year: its balance less its balance at the year's start (its opening balance,
+    for an account opened during the year), plus the year's withdrawals, less the year's contributions (in the
+    account's currency)."""
     start = getattr(account, "balance_at_year_start", account.balance)
     return account.balance - start + account.withdrawals_ytd - account.contributions_ytd

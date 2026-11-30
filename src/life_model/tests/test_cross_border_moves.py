@@ -321,6 +321,38 @@ class TestAForeignAccountByDefault(unittest.TestCase):
         self.assertEqual(tfsa.classes(2030), ("tax_deferred",))
         self.assertAlmostEqual(zy.settled[(2030, zoe.unique_id)][0].total, 0.0, places=6)
 
+    def _new_account(self, opened_in: int):
+        """Zoe (in ZY, 100,000 ZYD in the bank) opens an empty ``zz_tfsa`` growing 12% in month ``opened_in`` of 2030
+        and puts 5,000 ZZD of new money into it at once, before that month's step."""
+        _zz, zy = register_stub_countries(self, zy=ZYTaxSystem(foreign_account_default=ForeignAccountDefault()))
+        model = _model()
+        zoe = _person(model, "Zoe", 50, "ZY")
+        BankAccount(zoe, company="ZY Bank", balance=100_000, interest_pct=0.0)
+        _step_to(model, 2030, opened_in)
+        tfsa = RegisteredAccount(zoe, ZZ_TFSA, balance=0, opening_room=10_000.0, growth_pct=12.0)
+        self.assertEqual(tfsa.contribute(5_000.0, explicit=True), 5_000.0)
+        _quiet(model.run)
+        _checked(self, model)
+        return zy.settled[(2030, zoe.unique_id)][0], tfsa
+
+    def test_the_growth_of_an_account_funded_before_the_first_step(self):
+        """Opened empty at the start and funded with 5,000 before January's step: the balance grows to
+        5,000 x 1.12 = 5,600. Growth = 5,600 - 0 (opening balance) + 0 (withdrawals) - 5,000 (contributions) = 600 ZZD
+        = 1,200 ZYD; tax 10% x 1,200 = **120 ZYD** (not a negative income from counting the 5,000 twice)."""
+        result, tfsa = self._new_account(1)
+        self.assertAlmostEqual(tfsa.balance, 5_600.0, places=6)
+        self.assertAlmostEqual(result.detail.income, 1_200.0, places=6)
+        self.assertAlmostEqual(result.total, 120.0, places=6)
+
+    def test_the_growth_of_an_account_opened_in_july(self):
+        """Opened empty in July and funded with 5,000: six months at 12% a year give 5,000 x 1.12 ** 0.5 = 5,291.50.
+        Growth = 5,291.50 - 0 + 0 - 5,000 = 291.50 ZZD = 583.01 ZYD; tax **58.30 ZYD**."""
+        result, tfsa = self._new_account(7)
+        growth = 5_000 * 1.12**0.5 - 5_000
+        self.assertAlmostEqual(tfsa.balance, 5_000 + growth, places=6)
+        self.assertAlmostEqual(result.detail.income, 2 * growth, places=6)
+        self.assertAlmostEqual(result.total, 0.2 * growth, places=6)
+
 
 class TestAnExchangeGainOnALoan(unittest.TestCase):
     def test_the_gain_above_the_de_minimis_is_taxed(self):
