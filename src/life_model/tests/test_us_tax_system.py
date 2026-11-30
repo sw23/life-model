@@ -76,14 +76,12 @@ class TestUSTaxSystem(unittest.TestCase):
         self.assertIs(system.calendar, US_TAX_CALENDAR)
 
     def test_later_tasks_are_explicit(self):
-        # ``treatment`` covers U.S. kinds; a foreign kind's U.S. treatment is not modeled.
+        # ``treatment`` covers U.S. kinds and, for a U.S. person, foreign kinds (the foreign-account default).
         from ..account.rules import AccountKind, AccountRules
 
         unit = FilingUnit("US", 2030, (object(),), "single")
         foreign = AccountKind("zz_savings", "ZZ", AccountRules())
-        for call, task in ((lambda: US_TAX_SYSTEM.treatment(foreign, object(), 2030), "is not modeled"),):
-            with self.subTest(task=task), self.assertRaisesRegex(NotImplementedError, task):
-                call()
+        self.assertEqual(US_TAX_SYSTEM.treatment_source(foreign, object(), 2030), "default")
         self.assertEqual(US_TAX_SYSTEM.benefits(unit, 2030), [])
 
 

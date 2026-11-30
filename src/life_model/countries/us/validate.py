@@ -1,0 +1,133 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""The U.S. validator checks (the U.S. fragment's ``SpecFragment.checks``), for a U.S. person whose life crosses the
+border. A U.S. person is a person with a U.S. citizenship or green card, or with none given whose first residence is
+the U.S. (the default citizenship).
+
+* ``pfic_simplified`` (a warning): a U.S. person holds a brokerage account outside the U.S. Its funds are taxed by
+  mark-to-market each year as ordinary income (the PFIC default); a real filing may differ (the §1291 excess
+  distribution regime without an election, a qualified electing fund).
+* ``fbar_fatca_reporting`` (a warning, as a note): a U.S. person holds an account outside the U.S. The FBAR
+  (FinCEN 114) and FATCA (Form 8938) reports are not modeled; they carry no tax, but missing them carries penalties.
+* ``medicare_part_b_gap`` (a warning): a U.S. person lives outside the U.S. at 65 or later. Medicare does not cover
+  care abroad and the model charges no premium there (Part B is taken to be dropped); on a return, Part B costs 10%
+  more for each full 12 months without it.
+
+A spec with no U.S. person abroad and no foreign account gets no finding.
+"""
+
+from collections.abc import Iterator
+from typing import Any
+
+__all__ = ["check_spec"]
+
+US = "US"
+#: The spec account models that are not accounts in a country's financial system (no FBAR record).
+_NOT_FINANCIAL = frozenset({"Pension", "Annuity", "Trust"})
+
+
+def _citizenships(p: Any) -> "list[tuple[str, str]]":
+    """``(country, kind)`` of each citizenship the spec person lists (the default: their first residence country)."""
+    listed = getattr(p, "citizenship", None)
+    if not listed:
+        return [(p.country or US, "citizen")]
+    return [(c, "citizen") if isinstance(c, str) else (c.country, c.kind) for c in listed]
+
+
+def _us_person(p: Any) -> bool:
+    return any(country == US for country, _ in _citizenships(p))
+
+
+def _residences(spec: Any, index: int) -> "list[tuple[int, str]]":
+    """``(month index, country)`` of each residence of ``people[index]`` from the run's start, in order: the first
+    residence, its dated entries and the move events (which move a spouse along)."""
+    from ...model import month_index
+
+    p = spec.people[index]
+    meta = spec.meta
+    start_month = int(meta.start.split("-")[1]) if meta.start is not None else 1
+    found = [(month_index(meta.start_year, start_month), p.country or US)]
+    for entry in p.residency or ():
+        if isinstance(entry, (list, tuple)):
+            when, country = entry[0], US
+        else:
+            when, country = getattr(entry, "from_", None), getattr(entry, "country", None) or US
+        if when is not None:
+            year, month = (int(part) for part in str(when).split("-")[:2])
+            found.append((month_index(year, month), country))
+    spouses = {p.id}
+    for marriage in getattr(getattr(spec, "relationships", None), "marriages", None) or ():
+        partners = set(getattr(marriage, "spouses", ()) or ())
+        if p.id in partners:
+            spouses |= partners
+    for event in spec.events:
+        if type(event).__name__ != "MoveEvent" or getattr(event, "person", None) not in spouses:
+            continue
+        year = getattr(getattr(event, "at", None), "year", None)
+        if year is None:
+            continue  # an event at an age or relative to another: its month is the builder's to resolve
+        month = getattr(event.at, "month", None) or 1
+        found.append((month_index(int(year), int(month)), getattr(event, "country", None) or US))
+    return sorted(found, key=lambda item: item[0])
+
+
+def check_spec(spec: Any, config: Any) -> "Iterator[Any]":
+    """The U.S. findings of ``spec`` (see the module docstring)."""
+    from ...model import month_index
+    from ...spec.validate import WARNING, Finding
+
+    meta = spec.meta
+    end_year = meta.end_year if meta.end_year is not None else meta.start_year + 50
+    for i, p in enumerate(spec.people):
+        if not _us_person(p):
+            continue
+        home = p.country or US
+        for k, item in enumerate(p.accounts):
+            country = getattr(item, "country", None) or home
+            if country == US:
+                continue
+            name = type(item).__name__
+            path = f"people[{i}].accounts[{k}]"
+            if name == "BrokerageAccount":
+                yield Finding(
+                    WARNING,
+                    path,
+                    f"{p.name} is a U.S. person holding a brokerage account in {country}: its funds are taxed by the "
+                    "U.S. on their mark-to-market gain each year, as ordinary income (the PFIC default).",
+                    "real filings may differ: the §1291 excess-distribution regime applies without a mark-to-market "
+                    "election, and a qualified electing fund is taxed on its earnings.",
+                    "pfic_simplified",
+                )
+            if name not in _NOT_FINANCIAL:
+                yield Finding(
+                    WARNING,
+                    path,
+                    f"note: {p.name} is a U.S. person with an account in {country}. The FBAR (FinCEN 114) and FATCA "
+                    "(Form 8938) reports it may need are not modeled (they carry no tax).",
+                    None,
+                    "fbar_fatca_reporting",
+                )
+        birth = getattr(p, "birth", None)
+        if birth is not None:
+            born = month_index(*(int(part) for part in str(birth).split("-")[:2]))
+        else:
+            born = month_index(meta.start_year - p.age, 1)
+        sixty_five = born + 65 * 12
+        residences = _residences(spec, i)
+        for n, (start, country) in enumerate(residences):
+            end = residences[n + 1][0] if n + 1 < len(residences) else month_index(end_year, 12) + 1
+            if country != US and end > sixty_five and start <= month_index(end_year, 12):
+                yield Finding(
+                    WARNING,
+                    f"people[{i}]",
+                    f"{p.name} lives in {country} at 65 or later: Medicare does not cover care abroad and the model "
+                    "charges no Medicare premium there (Part B is taken to be dropped). Back in the U.S., Part B costs "
+                    "10% more for each full 12 months without it.",
+                    "budget for health coverage abroad (Person.move(bridge_coverage=...) for a gap), or keep Part B "
+                    "while abroad.",
+                    "medicare_part_b_gap",
+                )
+                break

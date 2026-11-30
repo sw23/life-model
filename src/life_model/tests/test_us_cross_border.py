@@ -62,6 +62,28 @@ from January), the U.S. second (resident from July): a dual-status year.
   tax 1,000 + 30% x 80,000 = 25,000. The U.S. tax on the pension, 900 x 8 = 7,200, is credited (limit 25,000 -
   tax(42,000) = 25,000 - 10,600 = 14,400): **17,800 ZYD**.
 
+**A ZYD mortgage paid off after ZYD weakened** (:class:`TestAZYDMortgagePayoff`). Mia, a U.S. citizen living in ZY,
+borrowed 800,000 ZYD in January 2025 at 0% for 30 years ($100,000 at 8 ZYD per dollar). After eleven payments she
+owes 800,000 - 11 x 2,222.22 = 775,555.56 ZYD, and pays it off in January 2026; the dollar buys 10 ZYD all of 2026.
+The repayment costs 775,555.56 / 10 = 77,555.56 dollars for a debt worth 775,555.56 / 8 = 96,944.44 when borrowed: a
+§988 gain of **$19,388.89**, over $200, so taxed in full as ordinary (passive) income. Her ZY job pays 480,000 ZYD
+($48,000); ZY taxes it 1,000 + 30% x 470,000 = 142,000 ZYD ($14,200) and not the gain. U.S.: 48,000 + 19,388.89 =
+67,388.89, taxable 51,288.89, tax 1,240 + 4,560 + 22% x 888.89 = **5,995.56**; the general limit 5,995.56 x 48,000 /
+67,388.89 = 4,270.54 is credited, nothing against the passive gain: U.S. tax **$1,725.02** (the gain's share). Had
+the ZYD strengthened, the loss would not be deductible; a gain of $200 or less is not taxed.
+
+**Foreign accounts of a U.S. person** (:class:`TestForeignAccounts`):
+
+* A ZY fund account of 80,000 ZYD ($10,000) growing 10% with no dividends: the 2026 mark-to-market inclusion is its
+  gain, 8,000 ZYD = **$1,000**, ordinary; a 20% fall in 2027 (value 70,400 ZYD, $1,200 below its basis) is a loss of
+  $2,200, allowed only up to the $1,000 included before: **-$1,000**.
+* A ZZ savings account (``zz_tfsa``, no treaty recognizes it) of 10,000 ZZD growing 10%: the year's growth, 1,000 ZZD
+  = **$250**, is ordinary income each year (the U.S. default).
+* A ``zy_rrsp`` (contributions deducted in ZY) of 80,000 ZYD of contributions, under a treaty the U.S. defers: an
+  8,000 ZYD ($1,000) withdrawal comes out of the contributions (basis first). For a U.S. citizen it is free (the U.S.
+  never deducted them); for a ZY citizen living in the U.S. it is **$1,000** of income (IRC §72(w): the contributions
+  were made from pay no country taxed).
+
 **FICA on a foreign employer's wages** (:class:`TestFicaCoverage`). Alex, a U.S. citizen in Texas, works for a ZZ
 employer for 400,000 ZZD a year ($100,000): no FICA (it was $7,650 = 7.65% of $100,000 before; the job is a foreign
 employer's). A U.S. job paying $100,000 has FICA of $7,650; so does the ZZ job when the ZZ employer is a foreign
@@ -297,6 +319,154 @@ class TestAUSCitizenInZY(unittest.TestCase):
         returned = frame[frame.cause == "excess Roth IRA contribution returned (MAGI over the limit)"]
         out = returned[(returned.kind == "withdrawal") & (returned.currency == "USD")]
         self.assertAlmostEqual(out.amount.sum(), 7_000.0, places=6)
+
+
+#: The stub rates with the dollar buying 10 ZYD all of 2026 (8 before).
+WEAKER_ZYD = {"USD/ZZD": (4.0, {}), "USD/ZYD": (8.0, {2026: 10.0}), "ZZD/ZYD": (2.0, {})}
+
+
+class TestAZYDMortgagePayoff(unittest.TestCase):
+    def test_the_section_988_gain_on_paying_off_a_foreign_currency_mortgage(self):
+        from ..housing.home import Home, HomeExpenses, Mortgage
+
+        _, zy = register_stub_countries(self, zy=ZYTaxSystem(foreign_tax_credit=ForeignTaxCredit()))
+        register_us_zy_treaty(self)
+        model = LifeModel(start_year=2026, end_year=2026, seed=1, checks="strict", config=stub_fx_config(WEAKER_ZYD))
+        mia = _person(model, "Mia", 45, country="ZY", citizenships=["US"])
+        BankAccount(mia, company="ZY Bank", balance=1_000_000, interest_pct=0.0)
+        Job(mia, company="ZY Works", salary=Salary(model, base_annual=480_000))
+        mortgage = Mortgage(original_amount=800_000, origination="2025-01", term_years=30, rate_pct=0.0)
+        expenses = HomeExpenses(
+            model=model, property_tax_pct=0.0, insurance_pct=0.0, maintenance_annual=0, maintenance_growth_pct=0.0,
+            improvement_annual=0, improvement_growth_pct=0.0, hoa_annual=0, hoa_growth_pct=0.0,
+        )  # fmt: skip
+        Home(mia, "ZY House", 1_000_000, 0.0, 200_000, mortgage, expenses, purchase=False)
+        self.assertEqual(mortgage.currency, "ZYD")
+        owed = mortgage.principal
+        self.assertAlmostEqual(owed, 800_000 - 11 * 800_000 / 360, places=4)
+        mortgage.extra_principal_monthly = owed
+        _run(self, model)
+        self.assertEqual(mortgage.principal, 0.0)
+        self.assertAlmostEqual(zy.settled[(2026, mia.unique_id)][0].total, 142_000.0, places=6)
+        us = model.tax_returns[(2026, mia.unique_id)]
+        gain = owed * (1 / 8 - 1 / 10)
+        self.assertAlmostEqual(gain, 19_388.89, places=2)
+        self.assertAlmostEqual(us.total_income, 48_000 + gain, places=4)
+        self.assertAlmostEqual(us.ordinary_tax, 1_240 + 4_560 + 0.22 * (48_000 + gain - 16_100 - 50_400), places=4)
+        limit = us.ordinary_tax * 48_000 / (48_000 + gain)
+        self.assertAlmostEqual(us.credits["foreign_tax_credit"], limit, places=4)
+        self.assertAlmostEqual(us.federal_tax, us.ordinary_tax - limit, places=4)
+        self.assertAlmostEqual(us.federal_tax, 1_725.02, places=2)
+
+    def test_the_rule(self):
+        from ..countries.us.cross_border import US_FX_GAIN_RULE
+
+        self.assertEqual(US_FX_GAIN_RULE.taxable_amount([150.0, 200.0]), 0.0)
+        self.assertEqual(US_FX_GAIN_RULE.taxable_amount([250.0, -5_000.0]), 250.0)
+
+
+class TestForeignAccounts(unittest.TestCase):
+    def test_a_foreign_fund_is_marked_to_market(self):
+        register_stub_countries(self)
+        model = _model(2026, 2027)
+        sam = _person(model, "Sam", 50, country="ZY", citizenships=["US"])
+        BankAccount(sam, company="ZY Bank", balance=10_000, interest_pct=0.0)
+        fund = BrokerageAccount(
+            sam, company="ZY Fund", lots=[Lot(80_000, 80_000, "2020-01")], growth_pct=10.0, dividend_yield_pct=0.0
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            while model.year == 2026:
+                model.step()
+            fund.growth_rate = -20.0
+            model.run()
+        self.assertEqual(model.invariant_violations, [])
+        first, second = (model.tax_returns[(year, sam.unique_id)] for year in (2026, 2027))
+        profile = sam.profile("US")
+        self.assertAlmostEqual(first.total_income, 1_000.0, places=4)
+        self.assertAlmostEqual(second.total_income, -1_000.0, places=4)
+        self.assertAlmostEqual(profile.pfic_unrealized[id(fund)], 0.0, places=4)
+        self.assertAlmostEqual(profile.pfic_inclusions[id(fund)], 0.0, places=4)
+
+    def _registered(self, kind, *, citizen: bool, treaty: bool, balance: float, withdraw: float = 0.0):
+        from ..account.registered import RegisteredAccount
+        from ..countries.us.cross_border import GROWTH_SOURCE
+
+        register_stub_countries(self)
+        if treaty:
+            register_us_zy_treaty(self, deferral_recognition={"US": ("pension",)})
+        model = _model()
+        kwargs = {"citizenships": ["US"]} if citizen else {"citizenships": ["ZY"]}
+        holder = _person(model, "Ira", 50, state="TX", **kwargs)
+        BankAccount(holder, company="US Bank", balance=10_000, interest_pct=0.0)
+        account = RegisteredAccount(
+            holder, kind, balance=balance, opening_room=0.0, growth_pct=0.0 if withdraw else 10.0
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            while (model.year, model.month) < (2026, 6):
+                model.step()
+            if withdraw:
+                # ``withdraw`` ZYD gross: ZY withholds 20%, and what is left reaches the dollar bank.
+                net = model.fx.convert(withdraw * 0.8, account.currency, "USD")
+                holder.withdraw_from_registered(account.classes(2026)[0], net)
+        _run(self, model)
+        tax_return = model.tax_returns[(2026, holder.unique_id)]
+        return tax_return, GROWTH_SOURCE
+
+    def test_a_foreign_savings_account_is_taxed_on_its_growth(self):
+        from .stub_countries.accounts import ZZ_TFSA
+
+        tax_return, _ = self._registered(ZZ_TFSA, citizen=True, treaty=False, balance=10_000)
+        self.assertAlmostEqual(tax_return.total_income, 250.0, places=4)
+
+    def test_a_deferred_foreign_pensions_contributions_give_basis_only_to_a_us_person(self):
+        from .stub_countries.accounts import ZY_RRSP
+
+        citizen, _ = self._registered(ZY_RRSP, citizen=True, treaty=True, balance=80_000, withdraw=8_000)
+        self.assertAlmostEqual(citizen.total_income, 0.0, places=6)
+        self.doCleanups()
+        immigrant, _ = self._registered(ZY_RRSP, citizen=False, treaty=True, balance=80_000, withdraw=8_000)
+        self.assertAlmostEqual(immigrant.total_income, 1_000.0, places=6)
+
+
+ABROAD_SPEC = """
+meta: {name: Abroad, start_year: 2030, end_year: 2032}
+economy:
+  currencies:
+    ZYD: {inflation_pct: 0}
+  fx:
+    cost_pct: 0
+    pairs:
+      USD/ZYD: {rate: 8}
+people:
+  - id: al
+    name: Al
+    age: 64
+    birth: 1966-01
+    retirement_age: 65
+    state: TX
+    spending: {amount_annual: 12000, growth_pct: 0}
+    accounts:
+      - {kind: bank, id: al_bank, company: US Bank, balance: 1000, interest_pct: 0}
+      - {kind: brokerage, id: al_fund, company: ZY Fund, country: ZY, balance: 1000}
+events:
+  - {action: move, person: al, at: {year: 2030, month: 7}, country: ZY}
+"""
+
+
+class TestTheValidator(unittest.TestCase):
+    def test_a_us_person_abroad_is_warned(self):
+        from ..spec import loads
+        from ..spec.validate import validate_spec
+
+        register_stub_countries(self, fragments=True)
+        findings = validate_spec(loads(ABROAD_SPEC))
+        codes = {(f.code, f.path) for f in findings}
+        self.assertIn(("pfic_simplified", "people[0].accounts[1]"), codes)
+        self.assertIn(("fbar_fatca_reporting", "people[0].accounts[1]"), codes)
+        self.assertIn(("medicare_part_b_gap", "people[0]"), codes)
+        self.assertNotIn(("fbar_fatca_reporting", "people[0].accounts[0]"), codes)
 
 
 class TestFicaCoverage(unittest.TestCase):

@@ -9,7 +9,9 @@ Each U.S. account class is an assembler: ``Job401kAccount``, ``TraditionalIRA``,
 ``HealthSavingsAccount``, ``Plan529`` and ``InheritedPretaxAccount`` keep their constructors and carry ``kind``
 (one of the :class:`~life_model.account.rules.AccountKind`\\ s below) and ``rules``. Their limits, required minimum
 distributions and successors come from these rules; their penalties from the U.S. treatment
-(:mod:`life_model.countries.us.treatment`). The kind codes are the spec's ``kind`` literals.
+(:mod:`life_model.countries.us.treatment`). The kind codes are the spec's ``kind`` literals. Each kind's
+``account_class`` (``"pension"`` for the 401(k), the IRAs and the inherited pre-tax account, ``"education"`` for the
+529 plan; the HSA has none) is what another country's treaty can recognize as deferred.
 
 The functions here are the old ``life_model.limits`` and the IRA limit of ``account.traditional_IRA``, which keep
 re-exporting them under their legacy names.
@@ -259,24 +261,31 @@ US_401K = AccountKind(
         room=US_401K_ELECTIVE_LIMIT, required_withdrawals=US_RMD, successor=_PRETAX_SUCCESSOR, currencies=_USD
     ),
     name="401(k)",
+    account_class="pension",
 )
 US_TRADITIONAL_IRA = AccountKind(
     "traditional_ira",
     "US",
     AccountRules(room=US_IRA_LIMIT, required_withdrawals=US_RMD, successor=_PRETAX_SUCCESSOR, currencies=_USD),
     name="Traditional IRA",
+    account_class="pension",
 )
 US_ROTH_IRA = AccountKind(
     "roth_ira",
     "US",
     AccountRules(room=US_IRA_LIMIT, successor=Successor(spouse=ROLLOVER), currencies=_USD),
     name="Roth IRA",
+    account_class="pension",
 )
 US_HSA = AccountKind(
     "hsa", "US", AccountRules(room=US_HSA_LIMIT, successor=Successor(spouse=ROLLOVER), currencies=_USD), name="HSA"
 )
-US_529 = AccountKind("529", "US", AccountRules(room=US_529_ROOM, currencies=_USD), name="529 plan")
-US_INHERITED_PRETAX = AccountKind("inherited_pretax", "US", AccountRules(currencies=_USD), name="Inherited pre-tax")
+US_529 = AccountKind(
+    "529", "US", AccountRules(room=US_529_ROOM, currencies=_USD), name="529 plan", account_class="education"
+)
+US_INHERITED_PRETAX = AccountKind(
+    "inherited_pretax", "US", AccountRules(currencies=_USD), name="Inherited pre-tax", account_class="pension"
+)
 
 #: Every U.S. kind with its own rules, in spec order (``Country.account_kinds``).
 US_ACCOUNT_KINDS = (US_401K, US_TRADITIONAL_IRA, US_ROTH_IRA, US_HSA, US_529, US_INHERITED_PRETAX)

@@ -63,12 +63,15 @@ class FxConversion:
 @dataclass(frozen=True)
 class FxGainRule:
     """How a system taxes foreign-exchange gains (see the module docstring). ``per`` is ``"year"`` (the de-minimis
-    amount is taken off the year's net gain) or ``"transaction"`` (off each gain)."""
+    amount applies to the year's net gain) or ``"transaction"`` (to each gain). By default the de-minimis amount is
+    taken off the gain (an exemption); with ``threshold`` a gain at or under it is not taxed and a larger gain is
+    taxed in full."""
 
     taxable: bool = True
     losses_deductible: bool = True
     de_minimis: float = 0.0
     per: str = "year"
+    threshold: bool = False
 
     def __post_init__(self) -> None:
         if self.per not in ("year", "transaction"):
@@ -85,14 +88,19 @@ class FxGainRule:
             total = 0.0
             for gain in gains:
                 if gain > 0:
-                    total += max(0.0, gain - self.de_minimis)
+                    total += self._gain(gain)
                 elif self.losses_deductible:
                     total += min(0.0, gain + self.de_minimis)
             return total
         net = sum(gains)
         if net > 0:
-            return max(0.0, net - self.de_minimis)
+            return self._gain(net)
         return min(0.0, net + self.de_minimis) if self.losses_deductible else 0.0
+
+    def _gain(self, gain: float) -> float:
+        if self.threshold:
+            return gain if gain > self.de_minimis else 0.0
+        return max(0.0, gain - self.de_minimis)
 
 
 def asset_fx_gain(

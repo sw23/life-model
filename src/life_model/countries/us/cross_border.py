@@ -47,8 +47,10 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from ...cross_border import (
+    ForeignAccountDefault,
     ForeignIncomeExclusion,
     ForeignTaxCredit,
+    FxGainRule,
     NonresidentWithholding,
     SeenEntry,
     income_category,
@@ -120,6 +122,23 @@ NONRESIDENT_TAX_LINE = "nonresident_alien_tax"
 US_FOREIGN_TAX_CREDIT = ForeignTaxCredit(
     {"passive": frozenset({"dividends", "interest", "capital_gains"}), "general": None}, carryback=1, carryforward=10
 )
+#: The U.S. rule for exchange gains on a personal transaction: a gain over $200 is taxed in full, a smaller one
+#: not at all, and a loss is not deductible.
+# vintage: statutory, source: IRC §988(e)(2) ($200 per personal transaction), §165(c) (personal losses)
+US_FX_GAIN_RULE = FxGainRule(taxable=True, losses_deductible=False, de_minimis=200.0, per="transaction", threshold=True)
+#: The U.S. treatment of a foreign account kind it has no rule for and no treaty recognizes: growth taxed each year
+#: (as ordinary income: the PFIC mark-to-market default), withdrawals free.
+US_FOREIGN_ACCOUNT_DEFAULT = ForeignAccountDefault()
+#: The income sources of the entries the U.S. adds for a U.S. person (all ordinary, in December).
+PFIC_SOURCE = "pfic_mark_to_market"
+GROWTH_SOURCE = "foreign_account_growth"
+FX_GAIN_SOURCE = "section_988_gain"
+_PASSIVE_ADDITIONS = frozenset({PFIC_SOURCE, GROWTH_SOURCE, FX_GAIN_SOURCE})
+#: A foreign fund's income the engine books with preferential character, which the U.S. taxes as ordinary.
+_PFIC_TYPES = frozenset(
+    {IncomeType.QUALIFIED_DIVIDEND, IncomeType.LONG_TERM_CAPITAL_GAIN, IncomeType.SHORT_TERM_CAPITAL_GAIN}
+)
+_PFIC_SOURCES = frozenset({"dividend", "brokerage_sale"})
 #: The election name of the foreign earned income exclusion (Form 2555), in ``people[].us`` or the U.S. profile.
 FEIE_ELECTION = "feie"
 #: The income source of the exclusion's adjustment entry (Form 2555 line 45, Schedule 1 line 8d).
@@ -271,10 +290,17 @@ class USIncomeView:
         person, year = self.person, self.person.model.year
         seen = []
         earned_abroad = 0.0
-        for entry in entries:
+        us_person = self.us_person
+        set_aside, rebooked = self.withdrawals() if us_person else (frozenset(), [])
+        for entry in (*entries, *rebooked) if rebooked else entries:
             if not self.keeps(entry):
                 continue
             month = entry.month if entry.month is not None else person.model.month
+            if us_person and entry.source_country not in (None, US):
+                if entry.source in set_aside and not any(entry is r for r in rebooked):
+                    continue  # booked again under the U.S. treatment
+                if entry.income_type in _PFIC_TYPES and entry.source in _PFIC_SOURCES:
+                    entry = replace(entry, income_type=IncomeType.ORDINARY)
             if (
                 entry.fica_wages
                 and entry.income_type is IncomeType.WAGES
@@ -288,6 +314,8 @@ class USIncomeView:
             ):
                 earned_abroad += entry.amount
             seen.append(entry)
+        if us_person:
+            seen.extend(self.added_entries())
         self.excluded = self._exclusion(earned_abroad)
         if self.excluded > 0:
             seen.append(
@@ -303,6 +331,176 @@ class USIncomeView:
 
     #: The foreign earned income excluded the last time the entries were read (Form 2555 line 43).
     excluded = 0.0
+
+    # -- a U.S. person's foreign accounts and loans --------------------------------------------------
+
+    @property
+    def us_person(self) -> bool:
+        """Whether the person is a U.S. person at the year's end (not a non-resident alien in December): the
+        foreign-account, PFIC and foreign-currency rules apply to the year."""
+        return self.kinds[11] is not NONRESIDENT
+
+    @property
+    def taxed_months(self) -> int:
+        return sum(1 for kind in self.kinds if kind is not NONRESIDENT)
+
+    def foreign_accounts(self) -> "list[tuple[Any, str]]":
+        """The person's registered accounts of another country's kinds, each with the source of its U.S.
+        treatment (``"treaty"`` or ``"default"``; accounts with no U.S. view are left out)."""
+        from . import tax_system
+
+        year = self.person.model.year
+        found = []
+        for account in self.person.registered_accounts:
+            if account.kind.country == US:
+                continue
+            source = tax_system.US_TAX_SYSTEM.treatment_source(account.kind, self.person, year)
+            if source in ("treaty", "default"):
+                found.append((account, source))
+        return found
+
+    def withdrawals(self) -> "tuple[frozenset[str], list[IncomeEntry]]":
+        """The U.S. booking of the person's foreign-account withdrawals: the kinds it taxes differently from their
+        own country, whose booked entries it sets aside, and the entries in their place, in dollars
+        (:func:`~life_model.cross_border.withdrawal_entries` under the U.S. treatment: a treaty-deferred account's
+        earnings are income and its contributions come out free, a default-treated account's withdrawals are free).
+        A pension's contributions the U.S. gives no basis for (:meth:`excluded_basis_share`) are income too."""
+        from ...cross_border import withdrawal_entries
+        from ...tax.income import entry_in_usd
+        from . import tax_system
+
+        model = self.person.model
+        codes, entries = withdrawal_entries(tax_system.US_TAX_SYSTEM, self.person, model.year)
+        fx = model.fx
+        booked = [entry_in_usd(entry, fx) for entry in entries]
+        for account, source in self.foreign_accounts():
+            share = self.excluded_basis_share(account) if source == "treaty" else 0.0
+            if share <= 0:
+                continue
+            for withdrawal in account.distributions:
+                if withdrawal.basis > 0:
+                    booked.append(
+                        entry_in_usd(
+                            IncomeEntry(
+                                IncomeType.PRETAX_DISTRIBUTION,
+                                withdrawal.basis * share,
+                                source=account.kind.code,
+                                month=withdrawal.month,
+                                currency=account.currency,
+                                source_country=account.jurisdiction.country,
+                                year=model.year,
+                            ),
+                            fx,
+                        )
+                    )
+        return codes, booked
+
+    def excluded_basis_share(self, account: Any) -> float:
+        """The share of a treaty-deferred foreign pension's contributions the U.S. gives no basis for, set the first
+        year the person is a U.S. person: none for a person who was a U.S. person from before the run (every
+        contribution was a U.S. person's, which the U.S. did not deduct); for one who became a U.S. person later,
+        all of it when the pension's own country deducted the contributions (IRC §72(w): pay that no country taxed
+        gives no basis), none otherwise. Contributions made while a U.S. person are taken to share it."""
+        profile = us_profile(self.person)
+        key = id(account)
+        if key not in profile.foreign_pension_basis:
+            model = self.person.model
+            share = 0.0
+            if not _holds_us_status(self.person, model.start_year, model.start_month):
+                from .. import get_country
+
+                own = get_country(account.kind.country).tax_system
+                treatment = own.treatment(account.kind, self.person, model.year) if own is not None else None
+                if treatment is not None and treatment.contribution_deductible:
+                    share = 1.0
+            profile.foreign_pension_basis[key] = share
+        return profile.foreign_pension_basis[key]
+
+    def foreign_brokerage(self) -> list:
+        """The person's taxable brokerage accounts outside the U.S. (funds: PFICs for a U.S. person)."""
+        return [a for a in self.person.brokerage_accounts if a.jurisdiction.country != US]
+
+    def pfic_inclusion(self, account: Any) -> float:
+        """The year's mark-to-market inclusion of a foreign fund account (IRC §1296), in dollars: the change in its
+        unrealized gain since the last year's end (its value less its basis, at this month's rate), a loss only up
+        to the earlier inclusions not yet reversed. Its dividends and realized gains are ordinary income too, so the
+        year's total is the fund's return."""
+        profile = us_profile(self.person)
+        model = self.person.model
+        unrealized = account.balance - account.cost_basis
+        if account.currency != US_TAX_CURRENCY:
+            unrealized = model.fx.convert(unrealized, account.currency, US_TAX_CURRENCY)
+        change = unrealized - profile.pfic_unrealized.get(id(account), 0.0)
+        if change < 0:
+            change = max(change, -profile.pfic_inclusions.get(id(account), 0.0))
+        return change
+
+    def fx_gains(self) -> "list[float]":
+        """The year's exchange gains, in dollars, on repaying each of the person's loans in another currency
+        (:func:`~life_model.cross_border.liability_fx_gain` measured against the year's average rate): the principal
+        repaid this year (scheduled payments, extra principal, and a payoff at a sale or refinance) by the month it
+        was borrowed, at that month's rate less the year's average rate. Each loan's year is one transaction."""
+        from ...base_classes import Loan
+
+        model = self.person.model
+        gains = []
+        for agent in model.agents:
+            if not isinstance(agent, Loan) or agent.person is not self.person:
+                continue
+            currency = getattr(agent, "currency", None)
+            if currency in (None, US_TAX_CURRENCY):
+                continue
+            average = model.fx.annual_average(currency, US_TAX_CURRENCY, model.year)
+            gain = 0.0
+            for borrowed, principal in agent.principal_repaid_by_origination.items():
+                if principal <= 0:
+                    continue
+                month = borrowed or (model.start_year, model.start_month)
+                gain += principal * (model.fx.rate(currency, US_TAX_CURRENCY, *tuple(month)) - average)
+            if gain:
+                gains.append(gain)
+        return gains
+
+    def added_entries(self) -> "list[IncomeEntry]":
+        """The income the U.S. adds for a U.S. person: each foreign fund's mark-to-market inclusion, the growth of a
+        default-treated foreign account (prorated by the months the U.S. taxes worldwide income), and the
+        taxable §988 gain on repaying a foreign-currency loan (:data:`US_FX_GAIN_RULE`), all ordinary, in
+        December."""
+        from ...cross_border import annual_growth
+
+        model = self.person.model
+        added = []
+        for account in self.foreign_brokerage():
+            inclusion = self.pfic_inclusion(account)
+            if inclusion:
+                added.append(_december(inclusion, PFIC_SOURCE, account.jurisdiction.country))
+        for account, source in self.foreign_accounts():
+            if source != "default":
+                continue
+            growth = annual_growth(account) * self.taxed_months / 12
+            if account.currency != US_TAX_CURRENCY:
+                growth = model.fx.convert(growth, account.currency, US_TAX_CURRENCY)
+            if growth:
+                added.append(_december(growth, GROWTH_SOURCE, account.kind.country))
+        gain = US_FX_GAIN_RULE.taxable_amount(self.fx_gains())
+        if gain:
+            added.append(_december(gain, FX_GAIN_SOURCE, self.person.residence_at(model.year, 12).country))
+        return added
+
+    def record(self) -> None:
+        """Write the settled year's foreign fund state: each fund's unrealized gain taxed so far and its net
+        inclusions."""
+        if not self.us_person:
+            return
+        profile = us_profile(self.person)
+        for account in self.foreign_brokerage():
+            inclusion = self.pfic_inclusion(account)
+            key = id(account)
+            profile.pfic_unrealized[key] = profile.pfic_unrealized.get(key, 0.0) + inclusion
+            profile.pfic_inclusions[key] = profile.pfic_inclusions.get(key, 0.0) + inclusion
+        for account, source in self.foreign_accounts():
+            if source == "treaty":
+                self.excluded_basis_share(account)
 
     def _exclusion(self, earned_abroad: float) -> float:
         """The foreign earned income the person's Form 2555 election excludes: the foreign-source wages and
@@ -334,6 +532,23 @@ class USIncomeView:
     def nonresident_tax(self) -> "NonresidentTax":
         """The year's tax on the non-resident months' FDAP income (:data:`US_NONRESIDENT`)."""
         return US_NONRESIDENT.tax_on(self.fdap_entries(), self.person, self.person.model.year)
+
+
+def _december(amount: float, source: str, country: str) -> IncomeEntry:
+    return IncomeEntry(
+        IncomeType.ORDINARY, amount, source=source, month=12, currency=US_TAX_CURRENCY, source_country=country
+    )
+
+
+def us_category(entry: IncomeEntry) -> str:
+    """The income category of ``entry`` for the U.S. return: :func:`~life_model.cross_border.income_category`, with
+    the U.S. additions in the passive basket (a fund's mark-to-market inclusion, a foreign account's growth, a
+    §988 gain) and a foreign fund's sale as capital gains."""
+    if entry.source in _PASSIVE_ADDITIONS:
+        return "dividends"
+    if entry.source == "brokerage_sale" and entry.income_type is IncomeType.ORDINARY:
+        return "capital_gains"
+    return income_category(entry)
 
 
 def view_of(person: Any) -> "USIncomeView | None":
@@ -395,7 +610,7 @@ class USReturnAbroad:
             for entry in member.income.usd_entries():
                 if entry.source_country in (None, US):
                     continue
-                category = income_category(entry)
+                category = us_category(entry)
                 income[category] = income.get(category, 0.0) + entry.amount
         return income
 
@@ -406,7 +621,7 @@ class USReturnAbroad:
             for entry in member.income.usd_entries():
                 if entry.source == EXCLUSION_SOURCE:
                     continue
-                key = (income_category(entry), entry.source_country or US)
+                key = (us_category(entry), entry.source_country or US)
                 income[key] = income.get(key, 0.0) + entry.amount
         excluded = self.excluded
         if excluded:
@@ -485,9 +700,12 @@ class USReturnAbroad:
         return tax_by_source(tax, income, credits, US_FOREIGN_TAX_CREDIT.category_of)
 
     def record(self, year: int) -> None:
-        """Write the settled year's credit carryovers to the head's U.S. profile."""
+        """Write the settled year's credit carryovers to the head's U.S. profile, and each member's foreign-account
+        state (:meth:`USIncomeView.record`)."""
         if self.credit is not None:
             US_FOREIGN_TAX_CREDIT.record(us_profile(self.unit.members[0]), year, self.credit)
+        for view in self.views():
+            view.record()
 
     def finish(self, taxes: Any) -> None:
         """Add the non-resident months' FDAP tax to the federal tax as an additional tax (after the credits, which

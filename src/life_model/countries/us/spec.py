@@ -122,4 +122,12 @@ def fragment() -> Any:
             s.DisabilityEvent,
         ),
         legacy_fields=LEGACY_FIELDS,
+        checks=(_check_spec,),
     )
+
+
+def _check_spec(spec: Any, config: Any) -> Any:
+    """The U.S. validator checks (:func:`~life_model.countries.us.validate.check_spec`)."""
+    from .validate import check_spec
+
+    return list(check_spec(spec, config))

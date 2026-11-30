@@ -483,11 +483,31 @@ class USTaxSystem(TaxSystemDefaults):
     # ----------------------------------------------------------------------------------------------
 
     def treatment(self, kind: Any, person: Any, year: int) -> Any:
-        """The U.S. treatment of a U.S. account kind (:func:`~life_model.countries.us.treatment.us_treatment`; a
-        foreign kind's U.S. treatment is not modeled)."""
+        """The U.S. treatment of an account kind: a U.S. kind's own (:func:`~life_model.countries.us.treatment.us_treatment`);
+        another country's kind, for a person the U.S. taxes on worldwide income in some month of ``year``, deferred
+        when a treaty recognizes its class for the U.S., else the foreign-account default
+        (:data:`~life_model.countries.us.cross_border.US_FOREIGN_ACCOUNT_DEFAULT`: growth taxed each year as ordinary
+        income, withdrawals free); none for a non-resident alien all year."""
+        return self.treatment_and_source(kind, person, year)[0]
+
+    def treatment_and_source(self, kind: Any, person: Any, year: int) -> Any:
+        from ...cross_border import foreign_treatment
+        from .cross_border import US_FOREIGN_ACCOUNT_DEFAULT
         from .treatment import us_treatment
 
-        return us_treatment(kind)
+        if getattr(kind, "country", self.country) == self.country:
+            own = us_treatment(kind)
+            return own, ("own" if own is not None else None)
+        if person is not None and hasattr(person, "residence_at"):
+            from .cross_border import us_kinds
+
+            if all(k is NONRESIDENT for k in us_kinds(person, year)):
+                return None, None  # a non-resident alien's foreign account is foreign-source: no U.S. view
+        return foreign_treatment(self.country, kind, person, None, US_FOREIGN_ACCOUNT_DEFAULT)
+
+    def treatment_source(self, kind: Any, person: Any, year: int) -> "str | None":
+        """Where the U.S. treatment of ``kind`` comes from: ``"own"``, ``"treaty"`` or ``"default"``."""
+        return self.treatment_and_source(kind, person, year)[1]
 
     def capital_gain(self, disposition: Disposition, person: Any) -> Gain:
         raise NotImplementedError("the U.S. return figures capital gains itself (realize_gains), not capital_gain")

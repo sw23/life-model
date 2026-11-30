@@ -200,8 +200,9 @@ class TestUSKinds(unittest.TestCase):
         self.assertEqual(roth.treatment_classes, ("tax_free_basis", "tax_free_earnings"))
         with self.assertRaisesRegex(ValueError, "unknown U.S. account kind 'ira'"):
             US_TAX_SYSTEM.treatment("ira", None, 2030)
-        with self.assertRaisesRegex(NotImplementedError, "is not modeled"):
-            US_TAX_SYSTEM.treatment(AccountKind("x", "ZZ", AccountRules()), None, 2030)
+        # A foreign kind no treaty recognizes: the U.S. default, growth taxed each year and withdrawals free.
+        foreign = US_TAX_SYSTEM.treatment(AccountKind("x", "ZZ", AccountRules()), None, 2030)
+        self.assertEqual((foreign.treatment_classes, foreign.growth_taxed_annually), (("taxable",), True))
 
 
 class TestRegisteredAccount(unittest.TestCase):

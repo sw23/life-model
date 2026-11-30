@@ -61,6 +61,12 @@ class USProfile(CountryProfile):
         #: The fourth estimated-tax installment decided at December's settlement, ``(tax year, amount)``,
         #: paid in January.
         self.estimated_q4: tuple[int, float] | None = None
+        #: A U.S. person's foreign fund accounts under mark-to-market (IRC §1296), by ``id(account)``: the unrealized
+        #: gain already taxed and the net inclusions not yet reversed by a loss (dollars).
+        self.pfic_unrealized: dict[int, float] = {}
+        self.pfic_inclusions: dict[int, float] = {}
+        #: The U.S. basis of each treaty-deferred foreign pension, by ``id(account)`` (the account's currency).
+        self.foreign_pension_basis: dict[int, float] = {}
 
 
 def us_profile(person: "Person") -> USProfile:
