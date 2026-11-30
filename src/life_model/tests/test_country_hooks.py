@@ -163,6 +163,22 @@ class TestHealth(unittest.TestCase):
         self._year(model)
         self.assertAlmostEqual(coverage.stat_medical_costs, ZZ_HEALTH_PREMIUM, places=6)
 
+    def test_a_zz_subsidy_pays_its_share_of_a_private_premium(self):
+        from ..insurance.general_insurance import Insurance, InsuranceType
+        from .stub_countries.zz import ZZSubsidy
+
+        model = _model()
+        person = _person(model)
+        BankAccount(person, company="ZZ Bank", balance=10_000.0, interest_pct=0.0, currency="ZZD")
+        policy = Insurance(
+            person, InsuranceType.HEALTH, "ZZ Care", premium_annual=2_400, coverage_amount=1e6,
+            marketplace=ZZSubsidy(pct=25), currency="ZZD",
+        )  # fmt: skip
+        self._year(model)
+        # 200 ZZD a month, a quarter paid by ZZ: the person pays 150 a month.
+        self.assertAlmostEqual(policy.stat_premiums_paid, 12 * 150.0, places=6)
+        self.assertEqual(policy.ptc_months, [])
+
     def test_a_country_without_a_health_model_charges_nothing(self):
         model = _model()
         person = _person(model, country="ZY", age=70)

@@ -17,6 +17,9 @@ month (:func:`active_health_system`). It answers:
   (:class:`~life_model.healthcare.medical_costs.MedicalCosts`), or None for no curve;
 * :meth:`~HealthSystem.long_term_care_program`: the means-tested program that pays long-term care
   (:class:`MeansTestedCare`; :class:`~life_model.healthcare.long_term_care.LongTermCare` asks it), or None.
+* :meth:`~HealthSystem.advance_premium_credit`: the subsidy the system pays in advance toward a month's premium of
+  a private health policy bought with its subsidy (``Insurance(marketplace=...)``, bought in the system's country);
+  the person pays the rest.
 
 A country that defines no health system has none: :class:`NoHealthSystem` covers nobody and charges nothing, and
 the validator warns ``no_public_health_model`` once per such country.
@@ -113,6 +116,12 @@ class HealthSystem(Protocol):
         """The means-tested program that pays ``person``'s long-term care, or None."""
         ...
 
+    def advance_premium_credit(self, policy: Any, premium: float) -> float:
+        """The subsidy paid in advance toward ``premium``, this month's premium of ``policy`` (a HEALTH ``Insurance``
+        bought here with this system's subsidy, ``policy.marketplace``), in the policy's currency. Called once for
+        each covered month; the system records on the policy what its return needs."""
+        ...
+
     def on_enter(self, person: Any, month: YearMonth) -> None:
         """Called when this becomes ``person``'s active system (a move here)."""
         ...
@@ -124,7 +133,7 @@ class HealthSystem(Protocol):
 
 class HealthSystemDefaults:
     """The protocol's defaults, for a health system class to inherit: no coverage, no premium, no out-of-pocket
-    curve and no long-term-care program; nothing to record on coverage or a move; no waiting period on arrival and no
+    curve, no long-term-care program and no premium subsidy; nothing to record on coverage or a move; no waiting period on arrival and no
     coverage abroad."""
 
     #: Months a new resident waits before the system covers them.
@@ -146,6 +155,9 @@ class HealthSystemDefaults:
 
     def long_term_care_program(self, person: Any) -> MeansTestedCare | None:
         return None
+
+    def advance_premium_credit(self, policy: Any, premium: float) -> float:
+        return 0.0
 
     def on_enter(self, person: Any, month: YearMonth) -> None:
         return None

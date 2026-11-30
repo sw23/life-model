@@ -478,16 +478,20 @@ a country without one).
 | `out_of_pocket_bands(model)` | The age-banded out-of-pocket cost curve, or None. |
 | `long_term_care_program(person)` | The means-tested program that pays long-term care (a `MeansTestedCare`: `eligible(care)`, `patient_pay(care, cost)`), or None. |
 | `on_enter`, `on_leave` | A move here or away (`switch_health_system(person, old, new, month)`, which a move runs). |
+| `advance_premium_credit(policy, premium)` | The subsidy the system pays in advance toward a covered month's premium of a private health policy bought in its country with its subsidy (`Insurance(marketplace=...)`); the person pays the rest. Default 0. |
 
 The opt-in health agents ask the active system: `PublicHealthCoverage` (`healthcare/public_coverage.py`) charges a
-twelfth of the premium each covered month, `MedicalCosts` reads the out-of-pocket curve and `LongTermCare` asks the
+twelfth of the premium each covered month, a subsidized `Insurance` asks the system of the country it was bought in
+for each month's advance subsidy, `MedicalCosts` reads the out-of-pocket curve and `LongTermCare` asks the
 long-term-care program. What a system remembers about a person lives in their profile for its country
 (`person.profile(cc).health`), so it is kept across a move away and back.
 
 **The U.S. system** (`countries/us/health.py`) covers a U.S. resident with Medicare from the eligibility age, charges
 Part B and Part D with IRMAA (`Medicare` is the U.S. spelling of `PublicHealthCoverage`), records the enrolment month
 in `profile("US").health["medicare_enrolled"]`, uses the configured cost bands and Medicaid's asset test and patient
-pay, and exposes the ACA marketplace (`marketplace(person)`, `premium_tax_credit`).
+pay, and runs the ACA marketplace: a marketplace policy's advance premium tax credit is its
+`advance_premium_credit` (`countries/us/agents/marketplace.py`, which records the months Form 8962 reads), and it
+exposes `marketplace(person)` and `premium_tax_credit`. The stub ZZ pays a stated share of a subsidized premium.
 
 ### Mortality
 

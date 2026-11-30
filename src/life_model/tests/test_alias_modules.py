@@ -29,6 +29,8 @@ PACKAGE = Path(__file__).resolve().parents[1]
 
 #: Every moved module's old import path and its new one.
 MOVED = {
+    "life_model.healthcare.medicare": "life_model.countries.us.agents.medicare",
+    "life_model.insurance.social_security": "life_model.countries.us.agents.social_security",
     "life_model.account.hsa": "life_model.countries.us.agents.hsa",
     "life_model.account.inherited": "life_model.countries.us.agents.inherited",
     "life_model.account.job401k": "life_model.countries.us.agents.job401k",

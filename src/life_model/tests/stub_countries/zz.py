@@ -51,7 +51,8 @@ variant: a waiting period, a totalized pension).
 
 **Health and mortality**: :data:`ZZ_HEALTH_SYSTEM` covers every resident of ZZ, at every age, for a flat
 :data:`ZZ_HEALTH_PREMIUM` (1,200 ZZD) a year, charged under ``zz_health_premium``; it has no out-of-pocket curve and no
-long-term-care program. :data:`ZZ_MORTALITY_TABLE` is a stub table: ``q`` is :data:`ZZ_MORTALITY_Q` (1%) for men and
+long-term-care program. A private health policy bought in ZZ with a :class:`ZZSubsidy` (``Insurance(marketplace=)``)
+has its stated share of each covered month's premium paid in advance by ZZ. :data:`ZZ_MORTALITY_TABLE` is a stub table: ``q`` is :data:`ZZ_MORTALITY_Q` (1%) for men and
 half that for women below age 80, and 1.0 from 80 (a resident of 80 dies in the first month). ZZ has no property rules.
 
 **Cost levels**: :data:`~._common.STUB_COST_LEVELS` in ZZD, through ZZ's config model
@@ -194,8 +195,16 @@ ZZ_HEALTH_PREMIUM = 1200.0
 ZZ_COVERAGE = Coverage("ZZ", "zz_health", "zz_health_premium")
 
 
+@dataclass(frozen=True)
+class ZZSubsidy:
+    """ZZ's subsidy on a private health policy: ZZ pays ``pct`` percent of each covered month's premium."""
+
+    pct: float
+
+
 class ZZHealthSystem(HealthSystemDefaults):
-    """ZZ's public health system: every resident is covered, for a flat :data:`ZZ_HEALTH_PREMIUM` a year."""
+    """ZZ's public health system: every resident is covered, for a flat :data:`ZZ_HEALTH_PREMIUM` a year; a private
+    policy with a :class:`ZZSubsidy` has its share of the premium paid in advance."""
 
     country = "ZZ"
     currency = "ZZD"
@@ -205,6 +214,9 @@ class ZZHealthSystem(HealthSystemDefaults):
 
     def annual_premium(self, person, year):
         return ZZ_HEALTH_PREMIUM
+
+    def advance_premium_credit(self, policy, premium):
+        return premium * policy.marketplace.pct / 100
 
 
 #: ZZ's health system.

@@ -13,7 +13,15 @@ settlement (withdrawal sizing, ``stat_money_spent``) rather than bypassing it.
 
 from .long_term_care import LongTermCare
 from .medical_costs import MedicalCosts
-from .medicare import Medicare
 from .public_coverage import PublicHealthCoverage
 
 __all__ = ["LongTermCare", "MedicalCosts", "Medicare", "PublicHealthCoverage"]
+
+
+def __getattr__(name: str):
+    """``Medicare``, the U.S. spelling of public coverage, from the U.S. pack (imported on first use)."""
+    if name == "Medicare":
+        from .medicare import Medicare
+
+        return Medicare
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

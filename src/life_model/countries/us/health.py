@@ -10,8 +10,9 @@
 * **coverage**: Medicare from the configured eligibility age (65) while the person lives in the U.S.
   (``Coverage("US", "medicare", "medicare_premium")``); before that age there is no public coverage. Marketplace
   coverage is private insurance with a tax credit: :meth:`USHealthSystem.marketplace` is the person's
-  ``MarketplaceCoverage`` (Form 1095-A), and :meth:`USHealthSystem.premium_tax_credit` is
-  :func:`life_model.tax.ptc.premium_tax_credit` (Form 8962), which the U.S. return applies;
+  ``MarketplaceCoverage`` (Form 1095-A), :meth:`USHealthSystem.advance_premium_credit` is each covered month's
+  advance credit (:mod:`life_model.countries.us.agents.marketplace`), and :meth:`USHealthSystem.premium_tax_credit`
+  is :func:`life_model.tax.ptc.premium_tax_credit` (Form 8962), which the U.S. return applies;
 * **premiums**: Part B and Part D with the IRMAA surcharge from the two-year MAGI lookback
   (:func:`~life_model.healthcare.medicare.medicare_annual_premium`);
 * **out-of-pocket bands**: the configured age-banded cost curve (``healthcare.medical_cost_bands``);
@@ -146,6 +147,13 @@ class USHealthSystem(HealthSystemDefaults):
             if found is not None and policy.is_coverage_active:
                 return found
         return None
+
+    def advance_premium_credit(self, policy: Any, premium: float) -> float:
+        """A marketplace policy's advance premium tax credit for the month, recorded on the policy for Form 8962
+        (:func:`~life_model.countries.us.agents.marketplace.advance_premium_credit`)."""
+        from .agents.marketplace import advance_premium_credit
+
+        return advance_premium_credit(policy, premium)
 
     @staticmethod
     def premium_tax_credit(*args: Any, **kwargs: Any) -> Any:
