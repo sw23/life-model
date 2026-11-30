@@ -1064,6 +1064,12 @@ class TaxSystem(Protocol):
         The default is the neutral paragraph (:func:`neutral_explain_section`)."""
         ...
 
+    def pension_exclusion(self, pension: Any) -> float:
+        """The tax-free part of each monthly payment of ``pension`` (an employer pension of this country whose owner
+        made after-tax contributions, ``Pension.employee_basis``), fixed when payments start: how the basis is
+        recovered (the U.S.: the Simplified Method, IRS Pub. 575). The default is 0 (every payment taxable)."""
+        ...
+
     def load_return(self, data: dict) -> Any:
         """One of the system's returns rebuilt from the record a saved result holds for it under the two-part
         ``(year, unit_id)`` keys (``meta.json``'s ``tax_returns``, written by the return's ``to_dict``): asked of the
@@ -1210,6 +1216,9 @@ class TaxSystemDefaults:
             country_name = self.country
         month = getattr(getattr(self, "calendar", None), "settlement_month", None)
         return neutral_explain_section(result, names, country_name=country_name, settlement_month=month)
+
+    def pension_exclusion(self, pension: Any) -> float:
+        return 0.0
 
     def load_return(self, data: dict) -> Any:
         raise NotImplementedError(f"the {self.country} tax system keeps no returns under the two-part keys")

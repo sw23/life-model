@@ -163,7 +163,7 @@ def fragment() -> Any:
     from ...spec import schema as s
     from ...spec.fragments import SpecFragment
     from .checks import CHECK_POINTS
-    from .spec_builders import ACCOUNT_BUILDERS, PERSON_BUILDERS
+    from .spec_builders import ACCOUNT_BUILDERS, EVENT_BUILDERS, PERSON_BUILDERS
 
     return SpecFragment(
         country="US",
@@ -179,7 +179,7 @@ def fragment() -> Any:
             s.InheritedPretaxAccount,
         ),
         events=(s.ConvertToRothEvent, s.ClaimSocialSecurityEvent, expatriate_event()),
-        event_builders={"expatriate": _build_expatriate},
+        event_builders={**EVENT_BUILDERS, "expatriate": _build_expatriate},
         account_builders=ACCOUNT_BUILDERS,
         person_builders=PERSON_BUILDERS,
         after=AFTER,

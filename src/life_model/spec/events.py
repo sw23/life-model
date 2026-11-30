@@ -28,11 +28,11 @@ The builder never creates a past-dated ``LifeEvent`` (see
 :mod:`life_model.spec.builder`).
 
 The claims and ``die`` are compiled into constructor inputs instead of ``LifeEvent`` callables, because the
-engine decides them inside ``pre_step`` by comparing the person's age with a threshold:
-``claim_social_security`` (and ``claim_public_pension`` with ``program: social_security``, its neutral
-spelling) sets ``SocialSecurity.withdrawal_start_age``; ``claim_public_pension`` of any other registered program
-(``Country.public_pensions``) gives the person a ``PublicPensionClaim`` on it from that claim age; and ``die`` sets
-fixed-age mortality (``Person.death_age``). ``at: {age: A}`` is that threshold directly; a ``year`` or
+engine decides them inside ``pre_step`` by comparing the person's age with a threshold: a claim (an event with a
+``claimed_program``: ``claim_public_pension``, or a country's own spelling such as the U.S.
+``claim_social_security``) gives its program's claiming age to the builder, which passes it to the person builder
+of the country that owns the program (the U.S. ``SocialSecurity.withdrawal_start_age``) or gives the person a
+``PublicPensionClaim`` on it from that age; and ``die`` sets fixed-age mortality (``Person.death_age``). ``at: {age: A}`` is that threshold directly; a ``year`` or
 ``relative`` time becomes the person's age in that year (the inverse of ``get_year_at_age``). Either
 way the effect lands in the same year as an ordinary event with the same ``at``.
 
@@ -57,12 +57,18 @@ from . import schema as s
 if TYPE_CHECKING:
     from .builder import _Builder
 
-#: Event actions applied at build time (constructor inputs) rather than as LifeEvent callables.
-BUILD_TIME_ACTIONS = ("claim_social_security", "claim_public_pension", "die")
-#: The claim actions among them (``claim_public_pension`` names its program; the other is Social Security).
-CLAIM_ACTIONS = ("claim_social_security", "claim_public_pension")
-#: The program a person's ``social_security`` block is the claim on.
-SOCIAL_SECURITY = "social_security"
+
+def is_claim(event: s.EventBase) -> bool:
+    """Whether ``event`` claims a public pension program (it names one: ``claimed_program``)."""
+    return hasattr(event, "claimed_program")
+
+
+def is_build_time(event: s.EventBase) -> bool:
+    """Whether ``event`` is applied at build time (a constructor input) rather than as a ``LifeEvent``: a claim or
+    ``die``."""
+    return event.action == "die" or is_claim(event)
+
+
 #: Actions compiled to a stage other than ``events`` (a prepayment waits for the month's bills).
 ACTION_STAGES = {"prepay_mortgage": "post_step"}
 
@@ -157,20 +163,21 @@ class EventTiming:
 
 
 def apply_build_time_events(builder: "_Builder", timing: EventTiming) -> dict[tuple[str, str], float]:
-    """Apply ``die`` (fixed-age mortality) and collect the claiming ages of the public pension claims
-    (``claim_social_security``, and ``claim_public_pension`` of any program).
+    """Apply ``die`` (fixed-age mortality) and collect the claiming ages of the public pension claims (:func:`is_claim`).
 
     Returns the claiming age by ``(person id, program)``, in event order (a later claim of the same program replaces
-    an earlier one): Social Security's is passed to ``SocialSecurity``, any other program's to a
-    ``PublicPensionClaim``. Each applied event is recorded in ``model.household_build_time_events`` with the values
-    it replaced, so the extractor can reproduce the spec.
+    an earlier one): the person builder of the country owning a program takes its claim (the U.S. Social Security),
+    and the builder gives the person a ``PublicPensionClaim`` on each program left. Each applied event is recorded in
+    ``model.household_build_time_events`` with the values it replaced (for a program whose block the spec person
+    keeps in a field of the program's name, ``people[].social_security``: that block's claim age), so the extractor
+    can reproduce the spec.
     """
     from ..people.types import MortalityMode
 
     records = []
     claims: dict[tuple[str, str], float] = {}
     for event in builder.spec.events:
-        if event.action not in BUILD_TIME_ACTIONS:
+        if not is_build_time(event):
             continue
         person = builder.person(event.person)
         age = timing.age_of(event.at, event.person)
@@ -180,13 +187,14 @@ def apply_build_time_events(builder: "_Builder", timing: EventTiming) -> dict[tu
             )
             person.mortality_mode = MortalityMode.FIXED_AGE
             person.death_age = age
-        elif event.claimed_program == SOCIAL_SECURITY:
-            ss = builder.spec.person(event.person).social_security
-            records.append({"event": event, "previous": {"claim_age": ss.claim_age if ss is not None else None}})
-            claims[(event.person, SOCIAL_SECURITY)] = age
         else:
-            records.append({"event": event, "previous": {}})
-            claims[(event.person, event.claimed_program)] = age
+            program = event.claimed_program
+            previous = {}
+            if program in s.Person.model_fields:
+                block = getattr(builder.spec.person(event.person), program)
+                previous = {"claim_age": block.claim_age if block is not None else None}
+            records.append({"event": event, "previous": previous})
+            claims[(event.person, program)] = age
     builder.model.household_build_time_events = records
     return claims
 
@@ -251,7 +259,7 @@ def compile_events(builder: "_Builder", timing: EventTiming) -> list[LifeEvent]:
             compiled.append(((marriage.year, 0, 1, 0, -1, index), le))
 
     for index, event in enumerate(spec.events):
-        if event.action in BUILD_TIME_ACTIONS:
+        if is_build_time(event):
             continue
         year = timing.year_of(event)
         month = timing.month_of(event)
@@ -393,18 +401,6 @@ def _compile_one(builder: "_Builder", timing: EventTiming, event, year: int) -> 
     if action in ("draw_bridge", "repay_bridge"):
         name = _name(event, f"{person.name}: {action.replace('_', ' ')}")
         return [_life_event(year, name, event, _bridge_transaction, builder, event)]
-
-    if action == "convert_to_roth":
-        what = (
-            f"{person.model.format_money(event.amount)}"
-            if event.amount is not None
-            else f"to the top of the {event.fill_bracket_pct:g}% bracket"
-        )
-        name = _name(event, f"{person.name} converts {what} to Roth")
-        life_event = _life_event(year, name, event, _convert_to_roth, builder, person, event)
-        if event.fill_bracket_pct is not None:
-            life_event.fixed_month = 12  # it needs the year's income: December, before the year's taxes
-        return [life_event]
 
     build = fragments.event_builder(action)
     if build is not None:
@@ -695,34 +691,43 @@ def _contribute(builder: "_Builder", person, account_id: str, amount: float) -> 
     move_from_bank(person, account, amount, cause=f"contribution to {account_id}")
 
 
-def _stop_contribution(builder: "_Builder", person, event: s.StopContributionEvent) -> None:
-    from ..account.job401k import Job401kAccount
+def _elective_payroll(account) -> Any:
+    """The payroll contribution of ``account``'s kind when its plans set a deferral election (a 401(k)), else None."""
+    from ..account.rules import KindedAccount
 
+    if not isinstance(account, KindedAccount) or account.kind is None:
+        return None
+    payroll = account.kind.payroll
+    return payroll if payroll is not None and payroll.elective else None
+
+
+def _stop_contribution(builder: "_Builder", person, event: s.StopContributionEvent) -> None:
     account = builder.built.items[event.account]
     person.remove_contribution_plan(account, bucket=event.bucket)
-    if isinstance(account, Job401kAccount):
-        for bucket in (event.bucket,) if event.bucket is not None else ("pretax", "roth", "after_tax"):
-            setattr(account, f"{bucket}_contrib_percent", 0.0)
+    payroll = _elective_payroll(account)
+    if payroll is not None:
+        for bucket in (event.bucket,) if event.bucket is not None else payroll.buckets:
+            account.set_election(bucket, 0.0)
     builder.model.event_log.add(Event(f"{person.name} stopped contributing to {event.account}"))
 
 
 def _change_contribution(builder: "_Builder", person, event: s.ChangeContributionEvent) -> None:
-    from ..account.job401k import Job401kAccount
     from ..policies import MAX, ContributionPlan
 
     account = builder.built.items[event.account]
-    is_401k = isinstance(account, Job401kAccount)
-    bucket = (event.bucket or "pretax") if is_401k else None
+    payroll = _elective_payroll(account)
+    elective = payroll is not None
+    bucket = (event.bucket or payroll.buckets[0]) if payroll is not None else None
     amount = MAX if event.max_out else event.amount_annual
     plan = next(
-        (p for p in person.contribution_plans if p.account is account and (not is_401k or p.bucket == bucket)), None
+        (p for p in person.contribution_plans if p.account is account and (not elective or p.bucket == bucket)), None
     )
     if plan is None:
         plan = ContributionPlan(
             account,
             amount_annual=amount,
             pct_of_pay=event.pay_pct,
-            source="payroll" if is_401k else "bank",
+            source="payroll" if elective else "bank",
             bucket=bucket,
         )
         person.add_contribution_plan(plan)
@@ -857,16 +862,3 @@ def _disability(person) -> None:
         if not job.retired:
             job.retire()
     person.model.event_log.add(Event(f"{person.name} became disabled and stopped working"))
-
-
-def _convert_to_roth(builder: "_Builder", person, event: s.ConvertToRothEvent) -> None:
-    from ..policies import convert_to_roth
-
-    items = builder.built.items
-    convert_to_roth(
-        person,
-        event.amount,
-        fill_bracket_pct=event.fill_bracket_pct,
-        source=items[event.source] if event.source is not None else None,
-        target=items[event.target] if event.target is not None else None,
-    )

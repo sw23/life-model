@@ -528,6 +528,9 @@ class AccountRules:
     #: ``(account, amount, year) -> {person: amount}``: the part of a withdrawal of ``amount`` whose income is
     #: another person's (a spousal RRSP's recent contributions are the contributor's). None: all the owner's.
     attribution: Callable[[Any, float, int], dict] | None = None
+    #: Whether an employer pension's lump sum may be rolled directly into an account of the kind, untaxed
+    #: (``Pension(rollover_account=)``).
+    accepts_rollovers: bool = False
 
 
 @dataclass(frozen=True)

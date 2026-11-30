@@ -464,6 +464,18 @@ class USTaxSystem(TaxSystemDefaults):
 
         return us_explain_section(result, self.calendar.settlement_month)
 
+    def pension_exclusion(self, pension: Any) -> float:
+        """The Simplified Method (IRS Pub. 575): the employee's basis over the number of anticipated payments, by the
+        pensioner's age (Table 1), or the two ages added together for a benefit with a survivor (Table 2)."""
+        cfg = pension.model.config.insurance.pension
+        person, spouse = pension.person, pension.person.spouse
+        if pension.survivor_percent and spouse is not None:
+            combined = person.age + spouse.age
+            payments = next(n for limit, n in cfg.simplified_method_joint if combined <= limit)
+        else:
+            payments = next(n for limit, n in cfg.simplified_method_single if person.age <= limit)
+        return pension.employee_basis / payments
+
     def load_return(self, data: dict) -> TaxReturn:
         """A U.S. return from its saved record (:meth:`TaxReturn.from_dict
         <life_model.countries.us.tax.return_record.TaxReturn.from_dict>`)."""

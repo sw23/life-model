@@ -43,7 +43,7 @@ from .builder import (
     INSURANCE_KIND_ORDER,
     _sorted,
 )
-from .events import CLAIM_ACTIONS, SOCIAL_SECURITY
+from .events import is_claim
 from .residence import default_region_country, pair_country
 
 
@@ -1308,7 +1308,7 @@ class _Extractor:
         claim = ss.withdrawal_start_age
         for record in self.build_time:
             event = record["event"]
-            if event.action in CLAIM_ACTIONS and event.claimed_program == SOCIAL_SECURITY and event.person == pid:
+            if is_claim(event) and event.claimed_program == "social_security" and event.person == pid:
                 claim = record["previous"]["claim_age"]
         flags = {
             "spousal_benefit": ss.spousal_benefit,

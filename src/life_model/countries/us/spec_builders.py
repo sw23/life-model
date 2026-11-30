@@ -3,7 +3,8 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The U.S. builders of a household spec (the U.S. fragment's ``account_builders`` and ``person_builders``).
+"""The U.S. builders of a household spec (the U.S. fragment's ``account_builders``, ``person_builders`` and
+``event_builders``).
 
 * **Account kinds** (:data:`ACCOUNT_BUILDERS`): the 401(k), the traditional and Roth IRAs, the HSA, the 529 plan and
   the inherited pre-tax account, each built from its spec entry when the builder reaches it.
@@ -19,12 +20,14 @@
     (or ``claim_public_pension`` of ``social_security``) gives, else at its ``claim_age``;
   * ``policies``: the standing Roth conversion (``roth_conversion``);
   * ``marriage``: married filing separately (``filing_status: separate``).
+* **Events** (:data:`EVENT_BUILDERS`): ``convert_to_roth``, a Roth conversion in the event's year.
 """
 
 from typing import Any
 
 __all__ = [
     "ACCOUNT_BUILDERS",
+    "EVENT_BUILDERS",
     "FIRST_EARNINGS_YEAR",
     "PERSON_BUILDERS",
     "build_social_security",
@@ -331,10 +334,12 @@ def attach_roth_conversion(context: Any) -> None:
 def marry(context: Any) -> None:
     """A marriage's filing status: ``separate`` makes both spouses married filing separately (``joint`` is what the
     marriage already gives)."""
+    from .profile import us_profile
     from .tax.federal import FilingStatus
 
     if context.item == "separate":
-        context.person.filing_status = context.spouse.filing_status = FilingStatus.MARRIED_FILING_SEPARATELY
+        separate = FilingStatus.MARRIED_FILING_SEPARATELY
+        us_profile(context.person).filing_status = us_profile(context.spouse).filing_status = separate
 
 
 #: The U.S. person builders by build stage (``SpecFragment.person_builders``).
@@ -349,6 +354,39 @@ PERSON_BUILDERS = {
     "policies": attach_roth_conversion,
     "marriage": marry,
 }
+
+
+# --- events --------------------------------------------------------------------------------------
+
+
+def build_convert_to_roth(context: Any) -> list:
+    """The ``convert_to_roth`` event: a conversion of ``amount``, or to the top of a bracket, in the event's year. One
+    that fills a bracket needs the year's income, so it fires in December, before the year's taxes."""
+    event, person = context.event, context.person
+    if event.amount is not None:
+        what = person.model.format_money(event.amount)
+    else:
+        what = f"to the top of the {event.fill_bracket_pct:g}% bracket"
+    life_event = context.life_event(f"{person.name} converts {what} to Roth", _convert_to_roth, context, person, event)
+    if event.fill_bracket_pct is not None:
+        life_event.fixed_month = 12
+    return [life_event]
+
+
+def _convert_to_roth(context: Any, person: Any, event: Any) -> None:
+    from .policies import convert_to_roth
+
+    convert_to_roth(
+        person,
+        event.amount,
+        fill_bracket_pct=event.fill_bracket_pct,
+        source=context.item(event.source) if event.source is not None else None,
+        target=context.item(event.target) if event.target is not None else None,
+    )
+
+
+#: The U.S. event builders by action (``SpecFragment.event_builders``).
+EVENT_BUILDERS = {"convert_to_roth": build_convert_to_roth}
 
 
 # --- spec values as engine objects ---------------------------------------------------------------

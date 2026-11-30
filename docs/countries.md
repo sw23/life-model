@@ -199,6 +199,7 @@ the optional methods.
 | `region_packs(unit, year)` | The regional taxes that apply to the return (the U.S.: its states). |
 | `on_death`, `basis_at_death`, `estate_tax` | A death's rules, a decedent's asset basis and the estate tax (see [Health, mortality, death and property](#health-mortality-death-and-property)). |
 | `inherit_deferred(decedent, beneficiary, accounts)` | The successor rule for the decedent's accounts of the country's kinds passing to someone other than the spouse (the U.S.: a 401(k)'s pre-tax money and traditional IRAs under `estate.inherited_pretax_mode`). Default: nothing. |
+| `pension_exclusion(pension)` | The tax-free part of each monthly payment of an employer pension of the country whose owner made after-tax contributions (the U.S.: the Simplified Method). Default: 0, every payment taxable. |
 | `housing_items(home, person, year)` | A home's tax items, `HousingItems(deductible_interest, sale_exclusion)` (the U.S.: §163(h)(3) and §121). |
 | `on_payment_unit(unit)` | A check when a payment unit is built (the U.S. warns when spouses declare different states). |
 | `treatment(kind, person, year)` | How the system taxes an account kind, as an `AccountTreatment` (see [Account kinds](#account-kinds)). |
@@ -275,6 +276,7 @@ wherever its owner lives. A pack declares its kinds as `Country.account_kinds`, 
 | `ineligible_contribution` | The country's rule for an explicit contribution made while ineligible (a penalty tax, say). |
 | `contributors`, `attribution` | Who other than the owner may contribute, from their own room under the kind's room key (`RegisteredAccount.contribute(..., contributor=)`, kept in `contributions_by`), and the part of a withdrawal whose income is another person's (a spousal plan's recent contributions are the contributor's). |
 | `transfers` | The direct transfers the kind allows (`Transfer(to_kind, uses_room=False, allowed=None)`): `RegisteredAccount.transfer_to(other, amount)` moves money to another account of the owner without income or withholding, charging the target's room only when `uses_room` (an FHSA to an RRSP is room-free). |
+| `accepts_rollovers` | Whether an employer pension's lump sum may be rolled into an account of the kind untaxed (`Pension(rollover_account=)`: the U.S. 401(k) and traditional IRA). |
 
 A person's room under a kind lives in their profile for the kind's country (`person.profile(cc).rooms`, a
 `RoomState` per room group), so it follows them across accounts and years. Every room model rolls its state one

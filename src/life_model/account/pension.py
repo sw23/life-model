@@ -113,8 +113,9 @@ class Pension(Benefit):
                 own benefit: a percent (the plan's joint-and-survivor factor, e.g. 10 for 90%), or
                 ``"actuarial"`` (equal present value at ``insurance.pension.lump_sum_interest_rate``
                 with the spouse's age). None keeps the full benefit (no reduction).
-            employee_basis: After-tax employee contributions: recovered tax-free over the Simplified
-                Method's number of payments (IRS Pub. 575), then the benefit is fully taxable.
+            employee_basis: After-tax employee contributions: recovered tax-free by the rule of the pension's
+                country's tax system (the U.S.: over the Simplified Method's number of payments, IRS Pub. 575), then
+                the benefit is fully taxable.
             lump_sum: Take the benefit as a lump sum at the start age instead of an annuity.
             lump_sum_amount: The plan's stated lump sum (else its present value at
                 ``lump_sum_rate_pct``, default the configured rate, over the owner's life expectancy).
@@ -278,14 +279,13 @@ class Pension(Benefit):
         )
         return single / joint if joint > 0 else 1.0
 
-    def _expected_payments(self) -> int:
-        """The Simplified Method's number of anticipated payments (IRS Pub. 575 Table 1 or 2)."""
-        cfg = self.model.config.insurance.pension
-        spouse = self.person.spouse
-        if self.survivor_percent and spouse is not None:
-            combined = self.person.age + spouse.age
-            return next(n for limit, n in cfg.simplified_method_joint if combined <= limit)
-        return next(n for limit, n in cfg.simplified_method_single if self.person.age <= limit)
+    def _basis_exclusion(self) -> float:
+        """The tax-free part of each monthly payment, recovering the employee's basis: the rule of the tax system of
+        the pension's country (``TaxSystem.pension_exclusion``; the U.S.: the Simplified Method), 0 without one."""
+        from ..countries import get_country
+
+        system = get_country(self.jurisdiction.country).tax_system
+        return 0.0 if system is None else system.pension_exclusion(self)
 
     def _commence(self) -> None:
         """Fix the benefit when payments start: early-retirement and survivor reductions, the tax-free
@@ -295,17 +295,17 @@ class Pension(Benefit):
             factor = self.early_retirement_factor(self.person.age_years_fractional) * self.survivor_factor()
         self.commencement_factor = factor
         if self.employee_basis > 0:
-            self.monthly_exclusion = self.employee_basis / self._expected_payments()
+            self.monthly_exclusion = self._basis_exclusion()
         if self.lump_sum:
             self._pay_lump_sum()
 
     @staticmethod
     def _accepts_rollover(account) -> bool:
-        """Whether ``account`` holds pre-tax money a lump sum can be rolled into untaxed."""
-        from .job401k import Job401kAccount
-        from .traditional_IRA import TraditionalIRA
+        """Whether a lump sum can be rolled into ``account`` untaxed: its kind's rules accept rollovers
+        (``AccountRules.accepts_rollovers``: a traditional IRA or 401(k))."""
+        from .rules import KindedAccount
 
-        return isinstance(account, (TraditionalIRA, Job401kAccount))
+        return isinstance(account, KindedAccount) and account.kind is not None and account.rules.accepts_rollovers
 
     def _pay_lump_sum(self) -> None:
         from ..insurance.annuity import AnnuityPayoutType, calculate_annuity_factor, residence_country

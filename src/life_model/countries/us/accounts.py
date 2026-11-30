@@ -276,7 +276,11 @@ US_401K = AccountKind(
     "401k",
     "US",
     AccountRules(
-        room=US_401K_ELECTIVE_LIMIT, required_withdrawals=US_RMD, successor=_PRETAX_SUCCESSOR, currencies=_USD
+        room=US_401K_ELECTIVE_LIMIT,
+        required_withdrawals=US_RMD,
+        successor=_PRETAX_SUCCESSOR,
+        currencies=_USD,
+        accepts_rollovers=True,
     ),
     name="401(k)",
     account_class="pension",
@@ -286,7 +290,13 @@ US_401K = AccountKind(
 US_TRADITIONAL_IRA = AccountKind(
     "traditional_ira",
     "US",
-    AccountRules(room=US_IRA_LIMIT, required_withdrawals=US_RMD, successor=_PRETAX_SUCCESSOR, currencies=_USD),
+    AccountRules(
+        room=US_IRA_LIMIT,
+        required_withdrawals=US_RMD,
+        successor=_PRETAX_SUCCESSOR,
+        currencies=_USD,
+        accepts_rollovers=True,
+    ),
     name="Traditional IRA",
     account_class="pension",
     draw_rank=20,
