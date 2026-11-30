@@ -285,15 +285,21 @@ class USIncomeView:
     def __init__(self, person: Any):
         self.person = person
         self._year: int | None = None
+        self._timelines: tuple = (None, None)
         self._kinds: list[ConnectionKind] = []
 
     @property
     def kinds(self) -> "list[ConnectionKind]":
-        """The year's U.S. connection kind of each month (index 0 is January)."""
-        year = self.person.model.year
-        if year != self._year:
+        """The year's U.S. connection kind of each month (index 0 is January), read again after a change to the
+        person's or the spouse's residence timeline (a move replaces the timeline)."""
+        person = self.person
+        year = person.model.year
+        spouse = getattr(person, "spouse", None)
+        timelines = (getattr(person, "_residency", None), getattr(spouse, "_residency", None))
+        if year != self._year or any(a is not b for a, b in zip(timelines, self._timelines, strict=True)):
             self._year = year
-            self._kinds = us_kinds(self.person, year)
+            self._timelines = timelines
+            self._kinds = us_kinds(person, year)
         return self._kinds
 
     def kind_in(self, month: "int | None") -> ConnectionKind:

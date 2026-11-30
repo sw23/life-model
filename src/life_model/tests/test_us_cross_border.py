@@ -1314,5 +1314,30 @@ class TestAForeignFundsDollarBasis(unittest.TestCase):
         self.assertAlmostEqual(second.total_income, 10_000.0, places=6)
 
 
+class TestTheViewAfterAMove(unittest.TestCase):
+    """The U.S. view's months follow a move made during the year: Zoe, a ZY citizen, lives in Texas until a move to ZY
+    in July, so July to December are non-resident months, whenever the view first read the year."""
+
+    def test_the_months_are_read_again_after_the_move(self):
+        from ..countries.us.cross_border import install_views, view_of
+
+        register_stub_countries(self)
+        model = _model()
+        zoe = _person(model, "Zoe", 40, state="TX", citizenships=["ZY"])
+        BankAccount(zoe, company="US Bank", balance=50_000, interest_pct=0.0)
+        BankAccount(zoe, company="ZY Bank", balance=10_000, interest_pct=0.0, jurisdiction="ZY", currency="ZYD")
+        Job(zoe, company="US Works", salary=Salary(model, base_annual=60_000), end_year="2026-06")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            while (model.year, model.month) < (2026, 7):
+                model.step()
+            install_views([zoe])
+            view = view_of(zoe)
+            self.assertEqual(view.kinds, [RESIDENT] * 12)
+            zoe.move(Jurisdiction("ZY"))
+        self.assertEqual(view.kinds, [RESIDENT] * 6 + [NONRESIDENT] * 6)
+        self.assertEqual(view.kinds, us_kinds(zoe, 2026))
+
+
 if __name__ == "__main__":
     unittest.main()
