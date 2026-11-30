@@ -19,6 +19,10 @@ withheld: **$11,570** due, accrued in December to ``TaxDue:<Ann>`` in dollars.
 46,280 "ZZD" and break conservation by 34,710 ZZD.
 
 **A death in February 2027.** The $11,570 passes to Kid with the estate, still in dollars, and Kid pays it in April.
+
+**Held back until April.** Until it is paid, the balance is held back from optional payments funded from the bank, in
+the payment currency (ZZD): 11,570 x 4 = **46,280 ZZD**, plus the tax 2027's income so far still owes (converted
+too), not 11,570 "ZZD".
 """
 
 import unittest
@@ -28,7 +32,9 @@ from ..account.bank import BankAccount
 from ..ledger import household_balance_sheet
 from ..model import LifeModel
 from ..people.family import Family
+from ..people.payment_unit import PaymentUnit
 from ..people.person import Person, Spending
+from ..policies import available_cash_after_tax, unit_tax_holdback
 from ..tax.payments import FlatWithholding
 from ..work.job import Job, Salary
 from ..work.payroll import PayrollDeductions
@@ -86,6 +92,17 @@ class TestAUSBalanceForAZZDPerson(unittest.TestCase):
         paid = frame[(frame.year == 2027) & (frame.month == 4) & (frame.from_account == bank)]
         self.assertEqual(set(paid.currency), {"ZZD"})
         self.assertAlmostEqual(paid.amount.sum(), DUE * 4, places=2)
+
+    def test_the_balance_is_held_back_in_the_payment_currency(self):
+        self._step_to(2027, 1)
+        unit = PaymentUnit.for_member(self.ann)
+        self.assertEqual(unit.currency, "ZZD")
+        unpaid = unit.expected_unpaid_tax()
+        self.assertAlmostEqual(unit_tax_holdback(unit), DUE * 4 + unpaid, places=6)
+        cash = unit.bank_account_balance
+        self.assertAlmostEqual(available_cash_after_tax(self.ann), cash - DUE * 4 - unpaid, places=6)
+        self._step_to(2027, 4)
+        self.assertAlmostEqual(unit_tax_holdback(unit), unit.expected_unpaid_tax(), places=6)
 
     def test_the_balance_passes_to_the_heir_in_dollars(self):
         self._step_to(2027, 1)

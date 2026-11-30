@@ -663,11 +663,20 @@ def available_cash_after_tax(person: "Person") -> float:
 
 def unit_tax_holdback(unit: "TaxUnit") -> float:
     """Tax the unit still owes from its bank cash: last year's balance due on every system's return until it is
-    paid (the U.S. return's ``taxes_owed``, plus each other system's ``TaxDue:<id>:<cc>`` balance in
-    ``Person.tax_balances``, converted to the payment currency) plus this year's tax accrued so far and not yet
-    withheld or paid (:meth:`TaxUnit.expected_unpaid_tax`)."""
+    paid (the U.S. return's ``taxes_owed`` on ``TaxDue:<id>``, plus each other system's ``TaxDue:<id>:<cc>`` balance
+    in ``Person.tax_balances``, each converted from its label's currency to the payment currency) plus this year's
+    tax accrued so far and not yet withheld or paid (:meth:`TaxUnit.expected_unpaid_tax`)."""
     members = unit.living_members
-    owed = sum(getattr(m, "taxes_owed", 0.0) for m in members)
+    model = unit.members[0].model
+    if model.multi_currency:
+        from .people.payment_unit import tax_due_label
+
+        # The U.S. balance is kept in its label's currency (dollars), not the member's.
+        owed = sum(
+            unit._to_unit(getattr(m, "taxes_owed", 0.0), model.ledger.currency_of(tax_due_label(m))) for m in members
+        )
+    else:
+        owed = sum(getattr(m, "taxes_owed", 0.0) for m in members)
     for member in members:
         for label, amount in getattr(member, "tax_balances", {}).items():
             if label.startswith("TaxDue:") and amount > 0:
