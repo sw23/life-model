@@ -14,8 +14,8 @@ policies are these objects):
   (``bucket`` pre-tax, Roth or after-tax); into an HSA it is a §125 payroll deferral (excluded from wages
   and FICA). Otherwise (``source="bank"``) it moves money from the owner's bank after the month's bills,
   using spendable cash after the monthly tax holdback, and a tax-advantaged
-  account takes at most its remaining room. ``amount_annual`` (dollars a year, or ``"max"``: the account's
-  limit) is spread evenly over the plan's ``months``; ``pct_of_pay`` takes that percent of the month's
+  account takes at most its remaining room. ``amount_annual`` (a year's amount in the account's currency, or
+  ``"max"``: the account's limit) is spread evenly over the plan's ``months``; ``pct_of_pay`` takes that percent of the month's
   gross W-2 pay. ``start`` / ``end`` bound the months a plan contributes in. Change it with :meth:`ContributionPlan.set_rate` / :meth:`ContributionPlan.set_amount`, or
   replace it (``person.add_contribution_plan`` replaces the plan for the same account and bucket).
 * :class:`SavingsPolicy` (``person.savings_policy = SavingsPolicy(cash_floor=, sweep_to=)``; None holds
@@ -102,8 +102,8 @@ class ContributionPlan:
         Args:
             account: The account receiving the money (a 401(k), IRA, HSA, brokerage, 529, fixed-income
                 holding or bank account).
-            amount_annual: Dollars a year, or ``"max"`` (the account's annual limit; 401(k): the 402(g)
-                limit). Give this or ``pct_of_pay``.
+            amount_annual: A year's amount in the account's currency (dollars for a U.S. account), or ``"max"``
+                (the account's annual limit; 401(k): the 402(g) limit). Give this or ``pct_of_pay``.
             pct_of_pay: Percent of gross pay (a 401(k)'s deferral percent; for other accounts, of each
                 month's gross W-2 pay).
             source: ``"bank"`` (moved from the owner's bank after the month's bills) or ``"payroll"`` (a
@@ -687,12 +687,53 @@ def unit_tax_holdback(unit: "TaxUnit") -> float:
 def _contribute_from_bank(person: "Person", plan: ContributionPlan) -> float:
     model = person.model
     wanted = plan.month_amount(model.year, model.month, _gross_pay_this_month(person))
+    if model.multi_currency:
+        with model.ledger.caused_by("contribution plan"):
+            credited = _contribute_converting(person, plan.account, wanted)
+        plan._record(model.year, credited)
+        return credited
     amount = min(wanted, available_cash_after_tax(person))
     if amount < 0.005:
         return 0.0
     moved = move_from_bank(person, plan.account, amount, cause="contribution plan")
     plan._record(model.year, moved)
     return moved
+
+
+def _contribute_converting(person: "Person", account, wanted: float) -> float:
+    """A planned contribution in a multi-currency model: ``wanted`` is in ``account``'s currency. Each of the
+    person's non-reserve banks pays what converts into the rest of it (grossed up for the spread), within the cash
+    left after tax (:func:`available_cash_after_tax`, in the payment currency). Returns the amount credited, in
+    ``account``'s currency."""
+    from .account.cash_reserve import CashReserve
+    from .people.tax_unit import TaxUnit
+
+    if isinstance(account, CashReserve):
+        raise TypeError("Cash reserves are funded at creation")
+    model = person.model
+    ledger = model.ledger
+    unit = TaxUnit.for_member(person)
+    cash = available_cash_after_tax(person)
+    credited = 0.0
+    for bank in person.usable_bank_accounts:
+        if bank.reserve or bank is account or bank.balance <= 0:
+            continue
+        if wanted - credited < 0.005 or cash < 0.005:
+            break
+        currency = getattr(bank, "currency", None) or unit.currency
+        want = min(
+            ledger.source_amount_for(wanted - credited, bank, account),
+            bank.balance,
+            model.fx.convert(cash, unit.currency, currency),
+        )
+        if want <= 0.005:
+            continue
+        taken, arrived = _pay_into(person, bank, account, want, cause="contribution plan")
+        if taken <= 0:
+            break
+        credited += arrived
+        cash -= unit._to_unit(taken, currency)
+    return credited
 
 
 def move_from_bank(
@@ -709,10 +750,7 @@ def move_from_bank(
 def _move_from_bank(
     person: "Person", account, amount: float, *, cause: str, source_bank: "BankAccount | None" = None
 ) -> float:
-    from .account.brokerage import BrokerageAccount
     from .account.cash_reserve import CashReserve
-    from .account.fixed_income import FixedIncomeHolding
-    from .base_classes import TaxAdvantagedAccount
 
     if isinstance(account, CashReserve):
         raise TypeError("Cash reserves are funded at creation")
@@ -726,23 +764,37 @@ def _move_from_bank(
         want = min(amount - moved, bank.balance)
         if want <= 0.005:
             break
-        if isinstance(account, TaxAdvantagedAccount) or _is_529(account) or _is_registered(account):
-            accepted = account.contribute(want, from_account=bank)
-            if accepted <= 0:
-                break
-            bank.withdraw(accepted)
-            moved += accepted
-            continue
-        bank.withdraw(want)
-        kind = FlowKind.CONTRIBUTION if isinstance(account, BrokerageAccount) else FlowKind.TRANSFER
-        # What reaches the account, in its currency (the amount itself unless the currencies differ).
-        credited = person.model.ledger.post_transfer(want, bank, account, kind, cause=cause, agent=person)
-        if isinstance(account, FixedIncomeHolding):
-            account.buy(credited)
-        else:
-            account.deposit(credited)
-        moved += want
+        taken, _ = _pay_into(person, bank, account, want, cause=cause)
+        if taken <= 0:
+            break
+        moved += taken
     return moved
+
+
+def _pay_into(person: "Person", bank: "BankAccount", account, want: float, *, cause: str) -> "tuple[float, float]":
+    """Move ``want`` (in ``bank``'s currency) from ``bank`` into ``account`` and post it: a contribution within the
+    account's room, or a deposit or purchase. Returns ``(taken from the bank, credited in the account's currency)``;
+    ``(0.0, 0.0)`` when the account takes nothing."""
+    from .account.brokerage import BrokerageAccount
+    from .account.fixed_income import FixedIncomeHolding
+    from .base_classes import TaxAdvantagedAccount
+
+    ledger = person.model.ledger
+    if isinstance(account, TaxAdvantagedAccount) or _is_529(account) or _is_registered(account):
+        accepted = account.contribute(want, from_account=bank)
+        if accepted <= 0:
+            return 0.0, 0.0
+        bank.withdraw(accepted)
+        return accepted, ledger.received_for(accepted, bank, account)
+    bank.withdraw(want)
+    kind = FlowKind.CONTRIBUTION if isinstance(account, BrokerageAccount) else FlowKind.TRANSFER
+    # What reaches the account, in its currency (the amount itself unless the currencies differ).
+    credited = ledger.post_transfer(want, bank, account, kind, cause=cause, agent=person)
+    if isinstance(account, FixedIncomeHolding):
+        account.buy(credited)
+    else:
+        account.deposit(credited)
+    return want, credited
 
 
 def sweep(person: "Person", policy: SavingsPolicy) -> float:

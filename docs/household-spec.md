@@ -1196,7 +1196,7 @@ Builds: `ContributionPlan`.
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `account` | string |  | **required** |  | Target account id (a 401k, IRA, HSA, brokerage, 529, bank or fixed income). |
-| `amount_annual` | number (optional) | USD/year | — | `ContributionPlan.amount_annual` | Dollars per year, spread over the months. |
+| `amount_annual` | number (optional) | USD/year | — | `ContributionPlan.amount_annual` | Amount per year in the account's currency, spread over the months. |
 | `max_out` | boolean |  | `False` | `ContributionPlan.amount_annual` | Contribute the account's annual limit (instead of amount_annual / pay_pct). |
 | `pay_pct` | number (optional) | percent | — | `ContributionPlan.pct_of_pay` | Percent of gross pay. |
 | `source` | `"bank"` \\| `"payroll"` |  | `"bank"` | `ContributionPlan.source` | 'bank' (moved after the month's bills, never more than the bank holds) or 'payroll' (a 401k deferral, or a pre-tax HSA deferral). |

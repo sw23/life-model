@@ -2910,7 +2910,7 @@ class ContributionPlan(SpecModel):
     )
     amount_annual: NonNegativeMoney | None = spec_field(
         None,
-        description="Dollars per year, spread over the months.",
+        description="Amount per year in the account's currency, spread over the months.",
         unit="money/year",
         core="ContributionPlan.amount_annual",
     )

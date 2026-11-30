@@ -14,6 +14,9 @@ Rates (fixed, no spread): 4 ZZD and 8 ZYD per USD, 2 ZYD per ZZD.
 * **A payroll clawback** of 500 ZZD from a ZZ job paid into an empty ZYD bank is carried as **1,000 ZYD** of debt.
 * **A forced sale**: a ZZ resident whose bank is empty sells 400 ZZD of brokerage a month for her bills, 4,800 ZZD a
   year: the year's forced-sale tally, kept in the reporting currency (USD), is 4,800 / 4 = **1,200**.
+* **A planned contribution across currencies.** Yan lives in ZY and has a ``zy_rrsp`` (ZYD, 20,000 of room) and only
+  a ZZD bank. A plan of 6,000 a year is in the account's currency: 500 ZYD a month, paid with 250 ZZD. The year
+  credits **6,000 ZYD** for **3,000 ZZD** from the bank, leaves **14,000** of room, and the plan records 6,000.
 """
 
 import unittest
@@ -22,14 +25,21 @@ import warnings
 from ..account.bank import BankAccount
 from ..account.brokerage import BrokerageAccount
 from ..account.inherited import InheritedPretaxAccount
+from ..account.registered import RegisteredAccount
 from ..account.traditional_IRA import TraditionalIRA
+from ..checks import assert_conservation
+from ..jurisdiction import Jurisdiction
 from ..ledger import debt_label
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
+from ..policies import ContributionPlan
 from ..tax.income import IncomeType
 from ..work.job import Job, Salary
 from .stub_countries import register_stub_countries, stub_fx_config
+from .stub_countries.accounts import ZY_RRSP
+from .stub_countries.zy import full_zy_system
+from .stub_countries.zz import full_zz_system
 
 
 def _model() -> LifeModel:
@@ -102,3 +112,34 @@ class TestForcedSaleTally(unittest.TestCase):
             for _ in range(12):
                 model.step()
         self.assertAlmostEqual(person.stat_forced_sales, 1_200.0, places=6)
+
+
+class TestAPlannedContributionAcrossCurrencies(unittest.TestCase):
+    def test_the_plan_is_in_the_accounts_currency(self):
+        register_stub_countries(self, zz=full_zz_system(), zy=full_zy_system())
+        model = LifeModel(start_year=2030, end_year=2030, seed=1, checks="strict", config=stub_fx_config())
+        yan = Person(
+            Family(model),
+            "Yan",
+            40,
+            65,
+            Spending(model, base_annual=0),
+            country="ZZ",
+            residency=[("2030-01", Jurisdiction("ZY"))],
+        )
+        bank = BankAccount(yan, company="ZZ Bank", balance=50_000, interest_pct=0.0, currency="ZZD")
+        rrsp = RegisteredAccount(yan, ZY_RRSP, opening_room=20_000.0, growth_pct=0.0)
+        plan = ContributionPlan(rrsp, amount_annual=6_000, source="bank")
+        yan.add_contribution_plan(plan)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            model.run()
+        assert_conservation(model, monthly=True)
+        self.assertEqual((rrsp.currency, bank.currency), ("ZYD", "ZZD"))
+        self.assertAlmostEqual(rrsp.balance, 6_000.0, places=6)
+        self.assertAlmostEqual(50_000 - bank.balance, 3_000.0, places=6)
+        self.assertAlmostEqual(rrsp.remaining_contribution_room(), 14_000.0, places=6)
+        self.assertAlmostEqual(plan.contributed_ytd(2030), 6_000.0, places=6)
+        frame = model.ledger.to_frame()
+        paid = frame[frame.from_account == f"BankAccount:{bank.unique_id}"]
+        self.assertEqual(sorted(set(paid.amount.round(6))), [250.0])

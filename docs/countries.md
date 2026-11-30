@@ -282,8 +282,10 @@ remaining gap, in the payment currency, into each member's bank; within a step a
 currency are drawn first, the others through `post_transfer`, and the bank is credited with what arrives. Income
 lands converted too (`Person.receive_cash(..., currency=)`, `ledger.post_inflow`). The unit's cash
 (`bank_account_balance`), the cash-floor invariant and the tax hold-back of optional payments (every system's balance
-due, not only the U.S. one) are in the payment or reporting currency. A one-currency model takes none of these
-branches, so its floats are unchanged.
+due, not only the U.S. one) are in the payment or reporting currency. A contribution plan's amount is in its
+account's currency: a bank in another currency pays what converts into it, within the cash left after tax, and the
+plan counts what the account was credited. A one-currency model takes none of these branches, so its floats are
+unchanged.
 
 The U.S. 401(k) has a treatment per bucket (`countries/us/treatment.py`): the pre-tax and after-tax buckets are
 `tax_deferred`, the Roth bucket `tax_free_earnings`. Within a class, members are taken in name order, except that
