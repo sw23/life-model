@@ -25,7 +25,6 @@ from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
-from .countries.us.tax.return_record import TaxReturn
 from .currency import format_money, unit_name
 from .ledger import LEDGER_COLUMNS
 from .tax_returns import TaxReturns, legacy_return_system
@@ -222,7 +221,8 @@ def position_type(label: str) -> str:
 class RunResult:
     """The outputs of one simulation run (see the module docstring).
 
-    Attributes are DataFrames except :attr:`tax_returns` (``{(year, unit_id): TaxReturn}``) and the
+    Attributes are DataFrames except :attr:`tax_returns` (``{(year, unit_id): return}``, the returns of the system
+    whose returns answer to the two-part keys: the U.S. ``TaxReturn``) and the
     metadata (:attr:`seed`, :attr:`spec`, :attr:`deflators`, :attr:`real`).
     """
 
@@ -231,7 +231,7 @@ class RunResult:
         *,
         model_frame: pd.DataFrame | None = None,
         agent_frame: pd.DataFrame | None = None,
-        tax_returns: "dict[tuple[int, int], TaxReturn] | None" = None,
+        tax_returns: "dict[tuple[int, int], Any] | None" = None,
         tax_results: "dict[tuple[str, int, int], TaxResult] | None" = None,
         ledger: pd.DataFrame | None = None,
         events: pd.DataFrame | None = None,
@@ -683,9 +683,15 @@ class RunResult:
             return pd.read_csv(path)
 
         tax_returns = {}
-        for record in meta.get("tax_returns", []):
-            tax_return = TaxReturn.from_dict(record)
-            tax_returns[(tax_return.year, tax_return.unit_id)] = tax_return
+        records = meta.get("tax_returns", [])
+        if records:
+            from .countries import get_country
+
+            # The records are the returns of the system that answers to the two-part keys.
+            system = get_country(legacy_return_system()).tax_system
+            for record in records:
+                tax_return = system.load_return(record)
+                tax_returns[(tax_return.year, tax_return.unit_id)] = tax_return
         tax_results = {}
         for record in meta.get("tax_results", []):
             record = dict(record)

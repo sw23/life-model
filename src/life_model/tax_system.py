@@ -1064,6 +1064,12 @@ class TaxSystem(Protocol):
         The default is the neutral paragraph (:func:`neutral_explain_section`)."""
         ...
 
+    def load_return(self, data: dict) -> Any:
+        """One of the system's returns rebuilt from the record a saved result holds for it under the two-part
+        ``(year, unit_id)`` keys (``meta.json``'s ``tax_returns``, written by the return's ``to_dict``): asked of the
+        system whose pack sets ``Country.legacy_return_keys``. The default raises ``NotImplementedError``."""
+        ...
+
     def housing_items(self, home: Any, person: Any, year: int) -> "HousingItems":
         """What this system allows ``person`` for ``home`` in ``year``
         (:class:`~life_model.property_rules.HousingItems`: deductible mortgage interest, a sale's exclusion). ``home``
@@ -1204,6 +1210,9 @@ class TaxSystemDefaults:
             country_name = self.country
         month = getattr(getattr(self, "calendar", None), "settlement_month", None)
         return neutral_explain_section(result, names, country_name=country_name, settlement_month=month)
+
+    def load_return(self, data: dict) -> Any:
+        raise NotImplementedError(f"the {self.country} tax system keeps no returns under the two-part keys")
 
     def housing_items(self, home: Any, person: Any, year: int) -> "HousingItems":
         from .property_rules import HousingItems

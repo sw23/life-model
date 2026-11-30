@@ -464,6 +464,11 @@ class USTaxSystem(TaxSystemDefaults):
 
         return us_explain_section(result, self.calendar.settlement_month)
 
+    def load_return(self, data: dict) -> TaxReturn:
+        """A U.S. return from its saved record (:meth:`TaxReturn.from_dict
+        <life_model.countries.us.tax.return_record.TaxReturn.from_dict>`)."""
+        return TaxReturn.from_dict(data)
+
     def payroll_checks(self, model: Any, year: int) -> list[PayrollCheck]:
         """Each worker's Social Security and Medicare tax on the year's returns (``payroll.payroll_checks``)."""
         return payroll.payroll_checks(model, year)

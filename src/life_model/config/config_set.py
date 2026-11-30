@@ -20,16 +20,22 @@ the country is asked for. Nothing is loaded for a model that only reads the U.S.
 from typing import TYPE_CHECKING
 
 from ..countries import Country, get_country, known_countries
-from .models import BaseFinancialConfigModel, CostLevels, CountryConfigModel, FinancialConfigModel
+from .models import BaseFinancialConfigModel, CostLevels, CountryConfigModel
 
 if TYPE_CHECKING:
     from .financial_config import FinancialConfig
 
-__all__ = ["ConfigSet", "MissingCountryConfigError"]
+__all__ = ["ConfigSet", "MissingCountryConfigError", "is_tree_model"]
 
 
 class MissingCountryConfigError(ValueError):
     """A registered country whose pack has no config model (``Country.config_model`` is None)."""
+
+
+def is_tree_model(config_model: "type | None") -> bool:
+    """Whether ``config_model`` is a ``FinancialConfig`` tree's: a config model that extends the neutral base
+    (:class:`~life_model.config.models.BaseFinancialConfigModel`), so its tree carries the base's sections."""
+    return isinstance(config_model, type) and issubclass(config_model, BaseFinancialConfigModel)
 
 
 class ConfigSet:
@@ -55,21 +61,26 @@ class ConfigSet:
 
     @staticmethod
     def tree_country() -> Country | None:
-        """The registered country whose config model is the ``FinancialConfig`` tree's (the U.S.), or None when no
-        registered pack owns it."""
+        """The registered country whose config model is the ``FinancialConfig`` tree's (:func:`is_tree_model`: the
+        model that extends the neutral base, the U.S. pack's), or None when no registered pack owns it."""
         for country in known_countries():
-            if country.config_model is FinancialConfigModel:
+            if is_tree_model(country.config_model):
                 return country
         return None
+
+    @classmethod
+    def tree_country_or_raise(cls) -> Country:
+        """:meth:`tree_country`; raises :class:`MissingCountryConfigError` when no registered pack owns the tree."""
+        country = cls.tree_country()
+        if country is None:
+            raise MissingCountryConfigError("no registered country's config model is the FinancialConfig tree")
+        return country
 
     @classmethod
     def tree_code(cls) -> str:
         """:meth:`tree_country`'s code; raises :class:`MissingCountryConfigError` when no registered pack owns the
         tree."""
-        country = cls.tree_country()
-        if country is None:
-            raise MissingCountryConfigError("no registered country's config model is the FinancialConfig tree")
-        return country.code
+        return cls.tree_country_or_raise().code
 
     def country(self, code: str) -> "FinancialConfig | CountryConfigModel":
         """Country ``code``'s config: the U.S. ``FinancialConfig`` for ``"US"``, else the pack's model.
@@ -78,7 +89,7 @@ class ConfigSet:
         :class:`MissingCountryConfigError` for a country whose pack has no config model.
         """
         country = get_country(code)
-        if country.config_model is FinancialConfigModel:
+        if is_tree_model(country.config_model):
             return self.us
         # A scenario's patched config wins; it is looked up on every call, so applying a scenario to
         # ``model.config`` later takes effect (the year cache is keyed on the model's identity).

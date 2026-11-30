@@ -52,7 +52,6 @@ LEGACY_PATHS = (
 #: Import-time edges into a module that is still initializing: ``(importer, imported)``.
 KNOWN_CYCLES = frozenset(
     {
-        ("life_model.config.models", "life_model.countries.us"),
         ("life_model.countries.ca", "life_model.countries"),
         ("life_model.countries.ca.features", "life_model.countries"),
         ("life_model.countries.ca.provinces", "life_model.countries"),

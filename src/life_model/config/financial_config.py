@@ -3,51 +3,57 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import yaml
 from pydantic import ValidationError
 
 from .models import (
-    YEAR_ONLY_FEDERAL_FIELDS,
-    AccountsConfig,
+    BaseDebtConfig,
     BaseFinancialConfigModel,
+    BaseHealthcareConfig,
+    BaseInsuranceConfig,
     CountryConfigModel,
-    DebtConfig,
-    DependentsConfig,
     EconomyConfig,
     EquityCompConfig,
-    EstateConfig,
-    FinancialConfigModel,
-    HealthcareConfig,
-    HousingConfig,
-    InsuranceConfig,
     PayrollConfig,
-    RetirementConfig,
-    SocialSecurityConfig,
-    TaxBracketsConfig,
-    TaxConfig,
-    YearlyTaxParameters,
     base_defaults_data,
     deep_merge,
     split_neutral,
 )
 
-if TYPE_CHECKING:
-    from ..tax.federal import FilingStatus
-
 __all__ = [
-    "YEAR_ONLY_FEDERAL_FIELDS",
+    "YEAR_ONLY_FEDERAL_FIELDS",  # noqa: F822 - from the module __getattr__
     "FinancialConfig",
     "default_financial_config",
     "resolve_financial_config",
 ]
 
 
+def __getattr__(name: str) -> Any:
+    """``YEAR_ONLY_FEDERAL_FIELDS`` under its legacy import path, from the U.S. pack's config (imported on first
+    use)."""
+    if name == "YEAR_ONLY_FEDERAL_FIELDS":
+        from ..countries.us.config import YEAR_ONLY_FEDERAL_FIELDS
+
+        return YEAR_ONLY_FEDERAL_FIELDS
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def tree_model() -> type[BaseFinancialConfigModel]:
+    """The config model of the tree a :class:`FinancialConfig` holds: the config model of the registered country
+    whose model extends :class:`~life_model.config.models.BaseFinancialConfigModel` (the U.S. pack's). Raises
+    :class:`~life_model.config.config_set.MissingCountryConfigError` when no registered pack has one."""
+    from .config_set import ConfigSet
+
+    return ConfigSet.tree_country_or_raise().config_model  # type: ignore[return-value]
+
+
 class FinancialConfig:
     """Configuration for financial parameters, limits, and rates.
 
-    The validated Pydantic model (:class:`FinancialConfigModel`) is *the* runtime
+    The validated Pydantic model (the tree: :func:`tree_model`, the U.S. pack's
+    :class:`~life_model.countries.us.config.USConfigModel`) is *the* runtime
     object: domain code reads typed attributes via the ``tax``/``retirement``/...
     properties instead of navigating an untyped dict. Each :class:`~life_model.model.LifeModel`
     owns its own instance (``model.config``); module-level helpers that take an optional
@@ -72,7 +78,7 @@ class FinancialConfig:
         self.country_models: dict[str, CountryConfigModel] = {}
         # The U.S. tree, validated on first use (a config file is read at once); the base that stands alone
         # until then (see ``base``).
-        self._model: FinancialConfigModel | None = None
+        self._model: Any = None
         self._base: BaseFinancialConfigModel | None = None
         # Scenario patches of neutral keys applied to the base before the tree was loaded, replayed onto it at load.
         self._pending: list[tuple[str, dict[str, Any]]] = []
@@ -83,14 +89,15 @@ class FinancialConfig:
 
             self.apply_scenario(scenario, get_scenario(scenario))
 
-    def _load(self) -> FinancialConfigModel:
+    def _load(self) -> Any:
         """Load and validate the configuration file (packaged defaults when no file is given)."""
+        tree = tree_model()
         try:
             if self.config_file is None:
-                model = FinancialConfigModel.load_defaults()
+                model = tree.load_defaults()
             else:
                 with open(self.config_file, "r") as f:
-                    model = FinancialConfigModel(**yaml.safe_load(f))
+                    model = tree(**yaml.safe_load(f))
         except ValidationError as e:
             source = self.config_file or "packaged defaults"
             raise ValueError(f"Invalid configuration in {source}: {e}")
@@ -115,7 +122,7 @@ class FinancialConfig:
     # Typed access to the validated configuration model
     # ------------------------------------------------------------------
     @property
-    def model(self) -> FinancialConfigModel:
+    def model(self) -> Any:
         """The validated configuration model (the U.S. tree), loaded on first use."""
         model = self._model
         if model is None:
@@ -143,35 +150,35 @@ class FinancialConfig:
         return base
 
     @property
-    def tax(self) -> TaxConfig:
+    def tax(self) -> Any:
         return self.model.tax
 
     @property
-    def retirement(self) -> RetirementConfig:
+    def retirement(self) -> Any:
         return self.model.retirement
 
     @property
-    def social_security(self) -> SocialSecurityConfig:
+    def social_security(self) -> Any:
         return self.model.social_security
 
     @property
-    def accounts(self) -> AccountsConfig:
+    def accounts(self) -> Any:
         return self.model.accounts
 
     @property
-    def insurance(self) -> InsuranceConfig:
+    def insurance(self) -> BaseInsuranceConfig:
         return self.model.insurance
 
     @property
-    def debt(self) -> DebtConfig:
+    def debt(self) -> BaseDebtConfig:
         return self.model.debt
 
     @property
-    def housing(self) -> HousingConfig:
+    def housing(self) -> Any:
         return self.model.housing
 
     @property
-    def estate(self) -> EstateConfig:
+    def estate(self) -> Any:
         return self.model.estate
 
     @property
@@ -179,11 +186,11 @@ class FinancialConfig:
         return self.model.economy
 
     @property
-    def healthcare(self) -> HealthcareConfig:
+    def healthcare(self) -> BaseHealthcareConfig:
         return self.model.healthcare
 
     @property
-    def dependents(self) -> DependentsConfig:
+    def dependents(self) -> Any:
         return self.model.dependents
 
     @property
@@ -194,7 +201,7 @@ class FinancialConfig:
     def payroll(self) -> PayrollConfig:
         return self.model.payroll
 
-    def tax_year(self, year: int, inflation_factor: float = 1.0) -> YearlyTaxParameters:
+    def tax_year(self, year: int, inflation_factor: float = 1.0) -> Any:
         """Get the tax parameters applicable to a given calendar year.
 
         Years present in the table return their published values. Years outside
@@ -214,7 +221,7 @@ class FinancialConfig:
         """
         return self.model.tax_year(year, inflation_factor=inflation_factor)
 
-    def year_view(self, params: YearlyTaxParameters, inflation_factor: float = 1.0) -> "FinancialConfig":
+    def year_view(self, params: Any, inflation_factor: float = 1.0) -> "FinancialConfig":
         """A config for one simulated year: this config with ``params``' values swapped in.
 
         The year-table values replace the static ones everywhere the model reads them: the federal
@@ -238,7 +245,7 @@ class FinancialConfig:
     # ------------------------------------------------------------------
     # Convenience methods (typed, read from the model)
     # ------------------------------------------------------------------
-    def get_federal_standard_deduction(self, filing_status: "FilingStatus") -> float:
+    def get_federal_standard_deduction(self, filing_status: Any) -> float:
         """Get federal standard deduction for filing status.
 
         HEAD_OF_HOUSEHOLD uses its own configured value when present and falls back to
@@ -256,7 +263,7 @@ class FinancialConfig:
             return deduction.married_filing_jointly / 2
         return deduction.single
 
-    def get_federal_tax_brackets(self, filing_status: "FilingStatus") -> list:
+    def get_federal_tax_brackets(self, filing_status: Any) -> list:
         """Get federal tax brackets for filing status (HEAD_OF_HOUSEHOLD falls back to single)."""
         brackets = self.model.tax.federal.tax_brackets
         if filing_status.value in (2, 5):
@@ -267,7 +274,7 @@ class FinancialConfig:
             return self._separate_brackets(brackets)
         return brackets.single
 
-    def get_capital_gains_brackets(self, filing_status: "FilingStatus") -> list:
+    def get_capital_gains_brackets(self, filing_status: Any) -> list:
         """Get preferential capital-gains brackets for filing status (HEAD_OF_HOUSEHOLD falls back
         to single)."""
         brackets = self.model.tax.federal.capital_gains
@@ -280,7 +287,7 @@ class FinancialConfig:
         return brackets.single
 
     @staticmethod
-    def _separate_brackets(brackets: TaxBracketsConfig) -> list:
+    def _separate_brackets(brackets: Any) -> list:
         """Married-filing-separately brackets: configured, else the joint thresholds halved."""
         if brackets.married_filing_separately is not None:
             return brackets.married_filing_separately
@@ -300,7 +307,7 @@ class FinancialConfig:
         """Get the 415(c) overall annual-additions limit (employee + employer, per plan)."""
         return self.model.retirement.job_401k_contrib_limit.annual_additions_limit
 
-    def get_max_tax_rate(self, filing_status: "FilingStatus") -> float:
+    def get_max_tax_rate(self, filing_status: Any) -> float:
         """Get maximum tax rate for filing status"""
         brackets = self.get_federal_tax_brackets(filing_status)
         return brackets[-1][2] if brackets else 0.0
@@ -312,7 +319,7 @@ class FinancialConfig:
         """Apply scenario overrides, re-validating the merged config.
 
         Overrides are deep-merged into the current configuration and re-validated
-        through :class:`FinancialConfigModel`, so a misspelled key or an
+        through the tree's model (:func:`tree_model`), so a misspelled key or an
         out-of-range value in a scenario raises an error instead of silently
         creating a dead branch.
 
@@ -351,7 +358,7 @@ class FinancialConfig:
         merged = self._deep_merge(self.model.model_dump(), overrides)
         self._propagate_to_tax_years(merged, overrides)
         try:
-            self._model = FinancialConfigModel(**merged)
+            self._model = tree_model()(**merged)
         except ValidationError as e:
             raise ValueError(f"Invalid scenario '{scenario}': {e}")
         self._base = None
@@ -360,6 +367,7 @@ class FinancialConfig:
         """Validate a scenario's ``countries:`` block: each country's patched config, by code, and the block of the
         country whose config is the U.S. tree (empty when there is none), which patches the tree."""
         from ..countries import UnknownCountryError, get_country
+        from .config_set import is_tree_model
 
         if not isinstance(blocks, dict):
             # A malformed scenario is a ValueError, like every other scenario error.
@@ -376,7 +384,7 @@ class FinancialConfig:
                 raise ValueError(f"{where}: {country.name} has no config")
             if not isinstance(block, dict):
                 raise ValueError(f"{where}: expected a mapping of config keys")  # noqa: TRY004
-            if country.config_model is FinancialConfigModel:
+            if is_tree_model(country.config_model):
                 neutral, _ = split_neutral(block)
                 if neutral:
                     raise ValueError(

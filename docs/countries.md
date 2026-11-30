@@ -747,8 +747,9 @@ stats are kept in the reporting currency as they accrue. A one-currency model su
 its neutral `TaxResult`, `.results_for_year(year)` a year's results in settlement order and `.units_for_year(year)` who
 each was filed for (the cash-floor invariant checks every system's units). A pack that sets
 `Country.legacy_return_keys` (the U.S.) also keeps its records under the two-part `(year, unit_id)` keys: the dict's
-own items, so iteration, `len` and `for_year` are its returns, and each record answers `neutral_result()`. Other
-systems' results are serialized as `tax_results` only when there are any.
+own items, so iteration, `len` and `for_year` are its returns, and each record answers `neutral_result()`; its
+`TaxSystem.load_return(data)` rebuilds one from a saved result's `meta.json`. Other systems' results are serialized as
+`tax_results` only when there are any.
 
 **`explain()`.** Each return's section is written by its tax system: `TaxSystem.explain_section(result, names)`
 returns Markdown lines from the return's `TaxResult` (its `detail` is the system's own record), starting with a `###`
