@@ -71,6 +71,11 @@ test packs ZZ and ZY (`life_model/tests/stub_countries/`) are small ones, regist
    `PersonBuild` for every person at that point of the builder's fixed order. The U.S. pack builds its account kinds,
    payroll, self-employment, SEP IRA, marketplace coverage, Medicare, Social Security, standing Roth conversion and
    filing status this way (`countries/us/spec_builders.py`); Canada can use the same stages (it uses none yet).
+   The inverse are the fragment's `extractors`, by extraction stage (`spec.fragments.EXTRACT_STAGES`: `meta`,
+   `policy_accounts`, `job`, `accounts`, `insurance`, `healthcare`, `person`, `marriage`), each given a
+   `PersonExtract` when `spec_from_model` reads a model back into a spec; they return the fields of the country's
+   parts (or its account entries), so the neutral extractor writes none of them. The U.S. pack writes its
+   legacy-placement fields and account kinds this way (`countries/us/spec_extract.py`).
    Fragment `checks` add the country's validator checks, run after the neutral ones; `check_points`
    (`spec.fragments.CHECK_POINTS`) run a country's checks among the neutral ones, for each person, event or built
    agent where its findings belong (the U.S. checks are `countries/us/checks.py`). The account kinds and events every

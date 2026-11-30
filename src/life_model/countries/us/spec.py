@@ -16,6 +16,9 @@ person holds the value at the top level) and the U.S. elections of a person whos
 builder delivers a block holding elections to the person's U.S. profile, where
 :func:`~life_model.countries.us.cross_border.us_setting` reads it.
 
+Its builders are :mod:`~life_model.countries.us.spec_builders` and its extractors, which write the U.S. fields back
+from a model, :mod:`~life_model.countries.us.spec_extract`.
+
 The schema imports this lazily (``Country.spec_fragment``), after its models are defined.
 """
 
@@ -164,6 +167,7 @@ def fragment() -> Any:
     from ...spec.fragments import SpecFragment
     from .checks import CHECK_POINTS
     from .spec_builders import ACCOUNT_BUILDERS, EVENT_BUILDERS, PERSON_BUILDERS
+    from .spec_extract import EXTRACTORS
 
     return SpecFragment(
         country="US",
@@ -182,6 +186,7 @@ def fragment() -> Any:
         event_builders={**EVENT_BUILDERS, "expatriate": _build_expatriate},
         account_builders=ACCOUNT_BUILDERS,
         person_builders=PERSON_BUILDERS,
+        extractors=EXTRACTORS,
         after=AFTER,
         legacy_fields=LEGACY_FIELDS,
         block_aliases=BLOCK_ALIASES,

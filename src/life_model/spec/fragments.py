@@ -46,6 +46,11 @@ every country shares. A pack describes its own part of the spec as a :class:`Spe
   called with a :class:`~life_model.spec.builder.PersonBuild` for every person, in people order, at that stage of
   the builder's fixed order (the ``person``, ``job`` and ``insurance`` stages return extra keyword arguments of the
   ``Person``, ``Job`` or ``Insurance`` being made; the others build or attach what they need);
+* ``extractors``: the inverse of ``person_builders``, by extraction stage (:data:`EXTRACT_STAGES`): each is called
+  with a :class:`~life_model.spec.extract.PersonExtract` when :func:`life_model.spec.spec_from_model` reads a model
+  back into a spec, and returns the fields of the country's parts it writes (extra fields of the ``Meta``, ``Job``,
+  ``GeneralInsurance``, ``Healthcare``, ``Person`` or ``Marriage`` being written, or the person's account entries of
+  the country's kinds), so the neutral extractor never names a country's fields;
 * ``checks``: the country's own validator checks, each ``(spec, config) -> findings``, run by
   :func:`life_model.spec.validate.validate_spec` after the neutral checks;
 * ``check_points``: its validator checks that run among the neutral ones, by check point (:data:`CHECK_POINTS`), so
@@ -72,6 +77,7 @@ from ..countries import get_country, known_countries
 __all__ = [
     "BUILD_STAGES",
     "CHECK_POINTS",
+    "EXTRACT_STAGES",
     "FragmentRegistrationError",
     "SpecFragment",
     "account_builder",
@@ -80,6 +86,7 @@ __all__ = [
     "close_registration",
     "discriminator_values",
     "event_builder",
+    "extractor_functions",
     "fragment_for",
     "fragments",
     "load_pack_fragments",
@@ -124,6 +131,30 @@ BUILD_STAGES = (
     "healthcare",
     "public_pensions",
     "policies",
+    "marriage",
+)
+
+#: The stages of the extractor (:func:`life_model.spec.spec_from_model`) a fragment's ``extractors`` run at, in the
+#: extractor's order, with what each returns (:class:`~life_model.spec.extract.PersonExtract` says what the extractor
+#: passes; each function's answer is merged in fragment order):
+#:
+#: * ``meta``: extra ``Meta`` fields (``person`` is None);
+#: * ``policy_accounts``: the accounts the country's standing policies of the person reference, which are given ids
+#:   after the accounts the neutral policies reference;
+#: * ``job``: extra ``Job`` fields of each of the person's jobs written to ``jobs[]`` (``item``: the job);
+#: * ``accounts``: the person's account entries of the country's kinds (sorted with the others by kind);
+#: * ``insurance``: extra ``GeneralInsurance`` fields of each of the person's non-life policies (``item``: the policy);
+#: * ``healthcare``: extra ``Healthcare`` fields (the block is written when any field is set);
+#: * ``person``: extra ``Person`` fields;
+#: * ``marriage``: extra ``Marriage`` fields of a married couple (``item``: the spouse).
+EXTRACT_STAGES = (
+    "meta",
+    "policy_accounts",
+    "job",
+    "accounts",
+    "insurance",
+    "healthcare",
+    "person",
     "marriage",
 )
 
@@ -201,6 +232,9 @@ class SpecFragment:
     #: Builders of the parts of a person the country owns, by build stage (:data:`BUILD_STAGES`):
     #: ``(PersonBuild) -> extra keyword arguments or None``.
     person_builders: Mapping[str, Callable[[Any], Any]] = field(default_factory=dict, hash=False)
+    #: Extractors of the parts of a household the country owns, by extraction stage (:data:`EXTRACT_STAGES`):
+    #: ``(PersonExtract) -> extra fields, account entries or None``.
+    extractors: Mapping[str, Callable[[Any], Any]] = field(default_factory=dict, hash=False)
     #: The country's own validator checks: each is called with the spec and its ``FinancialConfig`` and returns
     #: ``life_model.spec.validate.Finding`` objects (it should return none for a spec that does not involve the
     #: country, and be cheap then).
@@ -222,7 +256,7 @@ class SpecFragment:
         object.__setattr__(self, "item_blocks", MappingProxyType(dict(self.item_blocks)))
         for name in ("accounts", "account_kinds", "events", "elections", "legacy_fields", "block_aliases", "checks"):
             object.__setattr__(self, name, tuple(getattr(self, name)))
-        for name in ("event_builders", "account_builders", "person_builders", "check_points"):
+        for name in ("event_builders", "account_builders", "person_builders", "extractors", "check_points"):
             object.__setattr__(self, name, MappingProxyType(dict(getattr(self, name))))
         object.__setattr__(self, "after", MappingProxyType(dict(self.after)))
         kinds = {value for model in self.accounts for value in discriminator_values(model, "kind")}
@@ -235,6 +269,7 @@ class SpecFragment:
                 raise TypeError(f"fragment {self.country}: the builder for account kind {kind!r} is not callable")
         for names, slot, known in (
             (self.person_builders, "person_builders", BUILD_STAGES),
+            (self.extractors, "extractors", EXTRACT_STAGES),
             (self.check_points, "check_points", CHECK_POINTS),
         ):
             for name, fn in names.items():
@@ -380,6 +415,12 @@ def person_builder_functions(stage: str) -> tuple[Callable[[Any], Any], ...]:
     """Every registered fragment's person builder for build stage ``stage`` (:data:`BUILD_STAGES`), in fragment
     order."""
     return tuple(f.person_builders[stage] for f in fragments() if stage in f.person_builders)
+
+
+def extractor_functions(stage: str) -> tuple[Callable[[Any], Any], ...]:
+    """Every registered fragment's extractor for extraction stage ``stage`` (:data:`EXTRACT_STAGES`), in fragment
+    order."""
+    return tuple(f.extractors[stage] for f in fragments() if stage in f.extractors)
 
 
 def check_point_functions(point: str) -> tuple[Callable[..., Any], ...]:

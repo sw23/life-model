@@ -18,6 +18,10 @@ model: ``model.household.spec.meta`` (name, description, as-of date, seed, defau
 ``die`` and claim events, a country event applied at once, and the values they replaced). Explicit item ids are
 read from ``agent.spec_id``.
 
+The parts of a household a country owns are written by its spec fragment's ``extractors``
+(``SpecFragment.extractors``, by :data:`~life_model.spec.fragments.EXTRACT_STAGES`; the U.S. legacy-placement fields
+are the U.S. fragment's), each called with a :class:`PersonExtract`.
+
 Lossy cases (documented, not errors): a value equal to the core/config default extracts as
 "unset"; an age-banded term policy with custom multipliers extracts as ``age_banded``; a home
 bought with ``purchase: true`` extracts as already owned; a fired event is gone (its effect is in
@@ -26,7 +30,7 @@ a claim on a public pension other than Social Security is dropped (no spec field
 """
 
 import re
-from dataclasses import asdict
+from dataclasses import asdict, dataclass, field
 from datetime import date
 from typing import Any, Literal, cast
 
@@ -43,7 +47,6 @@ from .builder import (
     INSURANCE_KIND_ORDER,
     _sorted,
 )
-from .events import is_claim
 from .residence import default_region_country, pair_country
 
 
@@ -64,10 +67,46 @@ def _pcts(schedule) -> list[float] | None:
     return None if schedule is None else [round(f * 100, 10) for f in schedule.fractions]
 
 
+@dataclass
+class PersonExtract:
+    """What a fragment's extractor (``SpecFragment.extractors``) is called with: the extractor and the person whose
+    parts it writes (None at the ``meta`` stage), with the helpers the neutral extractor uses for its own fields."""
+
+    #: The extractor: its ``model``, ``source_meta`` (the source spec's meta, or None), ``build_time`` (the build-time
+    #: events and the values they replaced), ``stepped``, ``start`` and ``item_ids``.
+    extractor: "_Extractor"
+    #: The person, or None at the ``meta`` stage.
+    person: Any = None
+    #: The person's spec id.
+    pid: str | None = None
+    #: The stage's item: the job (``job``), the policy (``insurance``) or the spouse (``marriage``).
+    item: Any = None
+    #: The spec ids of the person's jobs, by the job's ``unique_id`` (the jobs written so far at the ``job`` stage).
+    job_ids: dict[int, str] = field(default_factory=dict)
+
+    def item_id(self, agent: Any) -> str | None:
+        """The agent's spec id: its explicit one, else the one the extractor gave it for a reference."""
+        return self.extractor.item_id(agent)
+
+    def situs(self, agent: Any) -> dict[str, Any]:
+        """An item's ``country`` / ``currency`` fields, where they differ from the builder's defaults."""
+        return self.extractor.situs(agent)
+
+    @staticmethod
+    def growth(override: float | None) -> "float | Literal['economy']":
+        """A growth rate's spec value: ``"economy"`` for None."""
+        return _growth(override)
+
+    @staticmethod
+    def invest(account: Any) -> dict[str, Any]:
+        """An investment account's allocation and expense-ratio fields (omitted at their defaults)."""
+        return _invest(account)
+
+
 class _Extractor:
     def __init__(self, model):
         self.model = model
-        #: The model's config: its scenario, and the U.S. tree for a U.S. account's defaults (read only then).
+        #: The model's config: its scenario name.
         self.config = model.config
         #: The neutral sections, read without loading a country's tree.
         self.base = model.base_config
@@ -82,6 +121,25 @@ class _Extractor:
         self.spec_built = household is not None
         self.person_ids: dict[int, str] = {}
         self.item_ids: dict[int, str] = {}
+
+    # --- the fragments' extractors ---
+
+    def fragment_fields(self, stage: str, person: Any = None, **context: Any) -> dict[str, Any]:
+        """The fields every fragment's extractor at ``stage`` writes (``SpecFragment.extractors``), merged in
+        fragment order."""
+        out: dict[str, Any] = {}
+        pid = self.person_ids.get(person.unique_id) if person is not None else None
+        for extract in fragments.extractor_functions(stage):
+            out.update(extract(PersonExtract(self, person, pid, **context)) or {})
+        return out
+
+    def fragment_items(self, stage: str, person: Any, **context: Any) -> list:
+        """The items every fragment's extractor at ``stage`` lists (accounts), in fragment order."""
+        out: list = []
+        pid = self.person_ids.get(person.unique_id)
+        for extract in fragments.extractor_functions(stage):
+            out.extend(extract(PersonExtract(self, person, pid, **context)) or ())
+        return out
 
     # --- ids ---
 
@@ -272,10 +330,10 @@ class _Extractor:
             end_year=max(self.model.end_year, self.start),
             seed=src.seed if src is not None else None,
             scenario=self.config.scenario,
-            default_state=src.default_state if src is not None else None,
             default_country=self.default_country(),
             reporting_currency=self.reporting_currency(),
             accepted_warnings=src.accepted_warnings if src is not None else None,
+            **self.fragment_fields("meta"),
         )
 
     def default_country(self) -> str | None:
@@ -400,12 +458,6 @@ class _Extractor:
             **self.residence(person, self._first_period(), default_state, self.model.default_country),
             residency=self.residency(person),
             citizenship=self.citizenship(person, self._first_period()),
-            widowed_year=person.spouse_death_year
-            if person.spouse_death_year is not None and person.spouse is None
-            else None,
-            estimated_payments=_estimated_payments_spec(
-                getattr(_legacy_record(person, "people[].estimated_payments"), "estimated_payments", None)
-            ),
             mortality=mortality,
             death_age=death_age,
             spending=self.spending(person.spending),
@@ -415,7 +467,6 @@ class _Extractor:
             debts=_sorted(self.debts(person, housing), DEBT_KIND_ORDER),
             housing=_sorted(housing, HOUSING_KIND_ORDER),
             insurance=_sorted(self.insurance(person), INSURANCE_KIND_ORDER),
-            social_security=self.social_security(person, pid),
             healthcare=self.healthcare(person),
             giving=_sorted(self.giving(person)),
             children=_sorted(children),
@@ -433,9 +484,9 @@ class _Extractor:
                     for d in person.qualifying_relatives
                 ]
             ),
-            self_employment=self.self_employment(person, job_ids),
             **self.policies(person),
             **self.country_blocks(person),
+            **self.fragment_fields("person", person, job_ids=job_ids),
         )
 
     @staticmethod
@@ -498,9 +549,7 @@ class _Extractor:
         policy = person.savings_policy
         if policy is not None:
             referenced += [account for account in (policy.sweep_to, policy.source_bank) if account is not None]
-        rc = person.roth_conversion_policy
-        if rc is not None:
-            referenced += [a for a in (rc.source, rc.target) if a is not None]
+        referenced += self.fragment_items("policy_accounts", person)
         for n, account in enumerate(referenced, start=1):
             if getattr(account, "spec_id", None) is None and id(account) not in self.item_ids:
                 self.item_ids[id(account)] = f"{pid}_account{n}"
@@ -542,39 +591,7 @@ class _Extractor:
                 start_year=policy.start_year,
                 end_year=policy.end_year,
             )
-        rc = person.roth_conversion_policy
-        if rc is not None:
-            out["roth_conversion"] = s.RothConversion(
-                fill_bracket_pct=rc.fill_bracket_pct,
-                amount_annual=rc.amount_annual,
-                source=self.item_id(rc.source) if rc.source is not None else None,
-                target=self.item_id(rc.target) if rc.target is not None else None,
-                until_age=rc.until_age,
-            )
         return out
-
-    def self_employment(self, person, job_ids: dict[int, str]) -> s.SelfEmployment | None:
-        """The person's (first active) self-employed job as the spec's ``self_employment``."""
-        job = next((j for j in person.jobs if not j.retired and j.kind == "self_employed"), None)
-        if job is None:
-            return None
-        sep = None
-        if job.sep_account is not None:
-            sep = self.item_id(job.sep_account)
-        receipts_only = job.expenses_annual > 0
-        return s.SelfEmployment(
-            id=job_ids.get(job.unique_id),
-            business=job.company,
-            net_profit_annual=None if receipts_only else job.salary.base,
-            gross_receipts_annual=job.salary.base if receipts_only else None,
-            expenses_annual=job.expenses_annual * (job.salary.base / job._receipts_at_start)
-            if receipts_only and job._receipts_at_start > 0
-            else job.expenses_annual,
-            growth_pct=_growth(job.salary._yearly_increase_override),
-            sep_ira_contrib_pct=job.plan_contribution_percent,
-            sep_account=sep,
-            sstb=job.sstb,
-        )
 
     # --- jobs ---
 
@@ -588,12 +605,6 @@ class _Extractor:
                 ids[job.unique_id] = job_id
             if job.kind == "self_employed":
                 continue  # extracted as the person's self_employment
-            payroll = None
-            if job.payroll is not None:
-                values = asdict(job.payroll)
-                values["withholding"] = _withholding_spec(job.payroll.withholding)
-                if any(values.values()):
-                    payroll = s.Payroll(**values)
             salary = job.salary
             bonus = salary.bonus_plan
             jobs.append(
@@ -613,11 +624,11 @@ class _Extractor:
                     else None,
                     end_year=_job_month(job.end, first=False) if job.end is not None else None,
                     stock_plan=self.stock_plan(job.stock_plan) if job.stock_plan is not None else None,
-                    payroll=payroll,
                     remote_from=list(job.remote_from) or None,
                     detached=True if job.detached else None,
                     **self.situs(job),
                     **self.item_blocks(job, "Job"),
+                    **self.fragment_fields("job", person, item=job, job_ids=ids),
                 )
             )
         return _sorted(jobs), ids
@@ -690,10 +701,8 @@ class _Extractor:
 
     def accounts(self, person, job_ids: dict[int, str]) -> list:
         from ..account.cash_reserve import CashReserve
-        from ..countries.us.agents.inherited import InheritedPretaxAccount
         from ..insurance.annuity import AnnuityType
 
-        cfg = self.config
         out: list = []
         banks = person.bank_accounts
         for index, bank in enumerate(banks):
@@ -756,35 +765,6 @@ class _Extractor:
                     **self.situs(holding),
                 )
             )
-        for account in person.all_retirement_accounts:
-            job = account.job
-            out.append(
-                s.Job401k(
-                    kind="401k",
-                    id=self.item_id(account),
-                    job=job_ids.get(job.unique_id) if job is not None else None,
-                    pretax_balance=account.pretax_balance,
-                    roth_balance=account.roth_balance,
-                    pretax_contrib_pct=account.pretax_contrib_percent,
-                    roth_contrib_pct=account.roth_contrib_percent,
-                    growth_pct=_growth(account._growth_rate_override),
-                    company_match_pct=account.company_match_percent,
-                    match_tiers=None
-                    if account.match_tiers is None
-                    else [s.MatchTier(match_pct=rate, up_to_pay_pct=width) for rate, width in account.match_tiers],
-                    bonus_is_plan_pay=account.bonus_is_plan_pay,
-                    match_vesting_years=account.match_vesting_years,
-                    after_tax_balance=account.after_tax_balance or None,
-                    after_tax_basis=None
-                    if abs(account.after_tax_basis - account.after_tax_balance) < 0.005
-                    else account.after_tax_basis,
-                    after_tax_contrib_pct=account.after_tax_contrib_percent,
-                    in_plan_roth_conversion=account.in_plan_roth_conversion,
-                    roth_basis=account.roth_basis,
-                    **_invest(account),
-                    **self.situs(account),
-                )
-            )
         for account in person.brokerage_accounts:
             lots = account.lots
             if not lots:
@@ -822,66 +802,7 @@ class _Extractor:
                     **self.situs(account),
                 )
             )
-        for account in person.traditional_iras:
-            out.append(
-                s.TraditionalIRA(
-                    kind="traditional_ira",
-                    id=self.item_id(account),
-                    balance=account.balance,
-                    growth_pct=_growth(account._growth_rate_override),
-                    contribution_limit_annual=account._contribution_limit_override,
-                    nondeductible_basis=account.nondeductible_basis or None,
-                    **_invest(account),
-                    **self.situs(account),
-                )
-            )
-        for account in person.roth_iras:
-            out.append(
-                s.RothIRA(
-                    kind="roth_ira",
-                    id=self.item_id(account),
-                    balance=account.balance,
-                    growth_pct=_growth(account._growth_rate_override),
-                    contribution_limit_annual=account._contribution_limit_override,
-                    contribution_basis=None
-                    if abs(account.contribution_basis + account.conversion_basis - account.balance) < 0.005
-                    else account.contribution_basis,
-                    conversion_basis=account.conversion_basis or None,
-                    **_invest(account),
-                    **self.situs(account),
-                )
-            )
-        for account in person.hsas:
-            out.append(
-                s.HealthSavingsAccount(
-                    kind="hsa",
-                    id=self.item_id(account),
-                    coverage="family" if account.hsa_type.name == "FAMILY" else "individual",
-                    balance=account.balance,
-                    growth_pct=_growth(account._growth_rate_override),
-                    employer_contribution_annual=_none_if(
-                        account.employer_contribution, cfg.accounts.hsa.default_employer_contribution
-                    ),
-                    contribution_limit_annual=account._contribution_limit_override,
-                    basis=None
-                    if abs(account.contribution_basis - account.balance) < 0.005
-                    else account.contribution_basis,
-                    **_invest(account),
-                    **self.situs(account),
-                )
-            )
-        for agent in self.model.agents:
-            if isinstance(agent, InheritedPretaxAccount) and agent.person is person:
-                out.append(
-                    s.InheritedPretaxAccount(
-                        kind="inherited_pretax",
-                        id=self.item_id(agent),
-                        balance=agent.balance,
-                        decedent_name=agent.decedent_name,
-                        years=agent.years_remaining,
-                        **self.situs(agent),
-                    )
-                )
+        out += self.fragment_items("accounts", person, job_ids=job_ids)
         out += self.registered_accounts(person)
         for pension in person.pensions:
             formula = pension.benefit_multiplier is not None
@@ -985,30 +906,6 @@ class _Extractor:
                     growth_pct=_growth(trust._growth_rate_override),
                     asset_class=trust.asset_class,
                     **self.situs(trust),
-                )
-            )
-        for index, plan in enumerate(person.plan_529s):
-            plan_cfg = cfg.accounts.plan_529
-            beneficiary = None
-            if plan.beneficiary is not None:
-                beneficiary = getattr(plan.beneficiary, "spec_id", None) or self.item_ids.get(id(plan.beneficiary))
-            out.append(
-                s.Plan529(
-                    kind="529",
-                    id=self.item_id(plan),
-                    beneficiary=beneficiary,
-                    balance=plan.balance,
-                    plan_state=plan.state,
-                    growth_pct=_growth(plan._growth_rate_override),
-                    contribution_limit_annual=_none_if(
-                        plan.annual_contribution_limit, plan_cfg.annual_contribution_limit
-                    ),
-                    lifetime_contribution_limit=_none_if(
-                        plan.lifetime_contribution_limit, plan_cfg.lifetime_contribution_limit
-                    ),
-                    basis=None if abs(plan.total_contributions - plan.balance) < 0.005 else plan.total_contributions,
-                    **_invest(plan),
-                    **self.situs(plan),
                 )
             )
         return out
@@ -1290,54 +1187,20 @@ class _Extractor:
                     benefit_growth_pct=policy.benefit_growth_pct,
                     lifetime_benefit_max=policy.lifetime_benefit_max,
                     waive_premium_in_claim=policy.waive_premium_in_claim,
-                    marketplace=s.Marketplace(
-                        slcsp_monthly=policy.marketplace.slcsp_monthly,
-                        advance_monthly=policy.marketplace.advance_monthly,
-                    )
-                    if getattr(policy, "marketplace", None) is not None
-                    else None,
                     **self.situs(policy),
+                    **self.fragment_fields("insurance", person, item=policy),
                 )
             )
         return out
 
-    # --- SS, healthcare, giving ---
-
-    def social_security(self, person, pid: str) -> s.SocialSecurity | None:
-        ss = person.social_security
-        if ss is None:
-            return None
-        claim = ss.withdrawal_start_age
-        for record in self.build_time:
-            event = record["event"]
-            if is_claim(event) and event.claimed_program == "social_security" and event.person == pid:
-                claim = record["previous"]["claim_age"]
-        flags = {
-            "spousal_benefit": ss.spousal_benefit,
-            "fra_from_birth_year": ss.fra_from_birth_year,
-            "earnings_test": ss.earnings_test,
-        }
-        if ss.pia_override is not None:
-            history = (
-                {income.year: income.amount for income in ss.income_history}
-                if getattr(ss, "_statement_history", None)
-                else None
-            )
-            return s.SocialSecurity(
-                claim_age=claim, pia_override_monthly=ss.pia_override, earnings_history=history, **flags
-            )
-        synthesized = getattr(ss, "spec_synthesized_history", None)
-        if synthesized is not None and len(ss.income_history) == synthesized[1]:
-            return s.SocialSecurity(claim_age=claim, assumed_career_start_age=synthesized[0], **flags)
-        history = {income.year: income.amount for income in ss.income_history}
-        return s.SocialSecurity(claim_age=claim, earnings_history=history or None, **flags)
+    # --- healthcare, giving ---
 
     def healthcare(self, person) -> s.Healthcare | None:
         override = next((agent.annual_cost_override for agent in person.medical_costs), None)
+        extra = self.fragment_fields("healthcare", person)
         flags = s.Healthcare(
             medical_costs=bool(person.medical_costs) and override is None,
             medical_costs_annual=override,
-            medicare=bool(person.medicare),
             long_term_care=bool(person.long_term_care),
             medicaid=any(care.medicaid for care in person.long_term_care),
             facility_spending_offset_pct=next(
@@ -1348,8 +1211,9 @@ class _Extractor:
                 ),
                 None,
             ),
+            **extra,
         )
-        active = flags.medical_costs or flags.medicare or flags.long_term_care or override is not None
+        active = flags.medical_costs or flags.long_term_care or override is not None or any(extra.values())
         return flags if active else None
 
     def giving(self, person) -> list:
@@ -1382,11 +1246,10 @@ class _Extractor:
             ):
                 continue
             seen.update({person.unique_id, spouse.unique_id})
-            record = _legacy_record(person, "relationships.marriages[].filing_status")
-            separate = getattr(getattr(record, "filing_status", None), "name", None) == "MARRIED_FILING_SEPARATELY"
             marriages.append(
                 s.Marriage(
-                    spouses=(self.pid(person), self.pid(spouse)), filing_status="separate" if separate else "joint"
+                    spouses=(self.pid(person), self.pid(spouse)),
+                    **self.fragment_fields("marriage", person, item=spouse),
                 )
             )
         for source in self.pending_sources():
@@ -1509,43 +1372,6 @@ def _invest(account) -> dict:
 def spec_from_model(model) -> s.HouseholdSpec:
     """Read a :class:`~life_model.spec.schema.HouseholdSpec` off ``model`` (see the module docstring)."""
     return _Extractor(model).run()
-
-
-def _legacy_record(person, path: str):
-    """``person``'s record for the country whose fragment keeps the spec field ``path`` in its legacy placement (the
-    record that holds the field's value: the U.S. record for ``people[].estimated_payments``), or None (no record is
-    made)."""
-    from .residence import legacy_owner
-
-    owner = legacy_owner(path)
-    return None if owner is None else person.country_record(owner, make=False)
-
-
-def _withholding_spec(policy):
-    """The spec form of a core withholding policy."""
-    from ..countries.us.tax.payments import W4
-
-    if policy is None:
-        return None
-    if isinstance(policy, W4):
-        if policy == W4():
-            return "w4_default"
-        return s.Withholding(w4=s.W4Spec(**asdict(policy)))
-    return s.Withholding(wages_pct=policy.pct, amount_monthly=policy.amount_monthly)
-
-
-def _estimated_payments_spec(policy):
-    if policy is None:
-        return None
-    quarterly = list(policy.quarterly) if policy.quarterly is not None else None
-    if quarterly is not None and len(set(quarterly)) == 1:
-        quarterly = quarterly[0]
-    return s.EstimatedPayments(
-        quarterly=quarterly,
-        policy=policy.policy,
-        prior_year_tax=policy.prior_year_tax,
-        prior_year_agi=policy.prior_year_agi,
-    )
 
 
 def _residence_entry(when: str, place) -> s.SpecModel:

@@ -3,12 +3,14 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""A country's builders and checks among the neutral ones: ``SpecFragment.account_builders``, ``person_builders``
-and ``check_points``, used by the stub country ZZ, and the U.S. pack's own.
+"""A country's builders, extractors and checks among the neutral ones: ``SpecFragment.account_builders``,
+``person_builders``, ``extractors`` and ``check_points``, used by the stub country ZZ, and the U.S. pack's own.
 
 * **Account builders.** A ZZ account kind is built by the builder its fragment registers.
 * **Person builders.** Each build stage calls a fragment's builder for every person, in the builder's order; the
   ``person`` and ``job`` stages pass keyword arguments to the ``Person`` and ``Job`` being made.
+* **Extractors.** Each extraction stage calls a fragment's extractor, in the extractor's order, with the person, the
+  job or the spouse it writes for.
 * **Check points.** A fragment's check runs where its point is, among the neutral findings of the same person, and a
   model point runs in ``validate_model``.
 * **The U.S.** Its Medicare-gap warning is for a U.S.-connected person only; its findings name a field given in the
@@ -19,13 +21,14 @@ and ``check_points``, used by the stub country ZZ, and the U.S. pack's own.
 import unittest
 import warnings
 from typing import ClassVar, Literal
+from unittest import mock
 
 from ..countries import default_country_as
 from ..countries.us import policies as us_policies
 from ..spec import fragments
 from ..spec import schema as s
 from ..spec.builder import build_model
-from ..spec.extract import spec_from_model
+from ..spec.extract import _Extractor, spec_from_model
 from ..spec.validate import Finding, validate_model, validate_spec
 from .stub_countries import register_stub_countries, stub_fx_config
 from .test_spec_country_hooks import register_fragments, spec_with
@@ -60,6 +63,22 @@ def recorder(stage: str):
     return build
 
 
+#: ``(stage, person id, item)`` of each ZZ extractor call, in call order.
+EXTRACTS: list = []
+
+
+def extract_recorder(stage: str):
+    def extract(context):
+        item = context.item
+        name = getattr(item, "company", None) or getattr(item, "name", None)
+        EXTRACTS.append((stage, context.pid, name))
+        if stage == "accounts":
+            return []
+        return None
+
+    return extract
+
+
 def zz_retirement_check(checker, index, person, path):
     checker.warn(f"{path}.zedland", f"{person.name}: a Zedland note", code="zz_note")
 
@@ -79,6 +98,7 @@ def zz_parts() -> dict:
         "accounts": (ZedlandBox,),
         "account_builders": {"zz_box": build_box},
         "person_builders": {stage: recorder(stage) for stage in fragments.BUILD_STAGES},
+        "extractors": {stage: extract_recorder(stage) for stage in fragments.EXTRACT_STAGES},
         "check_points": {
             "person:retirement_age": zz_retirement_check,
             "event": zz_event_check,
@@ -104,6 +124,10 @@ class TestSlotsAreChecked(unittest.TestCase):
             fragments.SpecFragment(country="ZZ", check_points={"nowhere": print})
         with self.assertRaisesRegex(TypeError, "is not callable"):
             fragments.SpecFragment(country="ZZ", check_points={"event": 1})
+        with self.assertRaisesRegex(ValueError, "extractors names 'nowhere'"):
+            fragments.SpecFragment(country="ZZ", extractors={"nowhere": print})
+        with self.assertRaisesRegex(TypeError, r"extractors\['person'\] is not callable"):
+            fragments.SpecFragment(country="ZZ", extractors={"person": 1})
 
     def test_an_account_builder_is_for_one_of_the_fragments_kinds(self):
         with self.assertRaisesRegex(ValueError, "a builder for account kind 'zz_box', which is not one of its"):
@@ -115,6 +139,46 @@ class TestAStubUsesTheSlots(unittest.TestCase):
         register_fragments(self, zz=zz_parts())
         CALLS.clear()
         self.addCleanup(CALLS.clear)
+        EXTRACTS.clear()
+        self.addCleanup(EXTRACTS.clear)
+
+    def test_each_extraction_stage_calls_the_extractors_in_the_extractors_order(self):
+        job = {"id": "work", "company": "ZZ Works", "salary_annual": 40000}
+        data = spec_with({"jobs": [job], "retirement_age": 70}).model_dump(
+            mode="json", by_alias=True, exclude_none=True
+        )
+        sam = {
+            **data["people"][0],
+            "id": "sam",
+            "name": "Sam",
+            "jobs": [],
+            "accounts": [{**data["people"][0]["accounts"][0], "id": "sb"}],
+        }
+        data["people"].append(sam)
+        data["relationships"] = {"marriages": [{"spouses": ["rae", "sam"]}]}
+        spec = s.HouseholdSpec.model_validate(data)
+        # The stub exchange rates are a config without a scenario file, so the economy is not compared here.
+        with mock.patch.object(_Extractor, "economy", return_value=None):
+            extracted = spec_from_model(build(spec))
+        self.assertEqual(
+            EXTRACTS,
+            [
+                ("policy_accounts", "rae", None),
+                ("job", "rae", "ZZ Works"),
+                ("accounts", "rae", None),
+                ("healthcare", "rae", None),
+                ("person", "rae", None),
+                ("policy_accounts", "sam", None),
+                ("accounts", "sam", None),
+                ("healthcare", "sam", None),
+                ("person", "sam", None),
+                ("meta", None, None),
+                ("marriage", "rae", "Sam"),
+            ],
+        )
+        # Fields no fragment writes keep the spec's values.
+        self.assertEqual(extracted.people[0].jobs[0].company, "ZZ Works")
+        self.assertEqual(extracted.relationships.marriages[0].spouses, ("rae", "sam"))
 
     def test_a_country_account_kind_is_built_by_its_builder(self):
         spec = spec_with(

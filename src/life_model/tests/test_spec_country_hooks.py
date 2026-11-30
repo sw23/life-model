@@ -24,13 +24,14 @@ from dataclasses import replace
 from typing import Literal
 
 from ..countries import item_block, register_country, unregister_country
+from ..countries.us import spec_extract as us_extract
 from ..insurance.public_pension import PublicPensionClaim
 from ..ledger import FlowKind
 from ..public_pension import PublicPensionDefaults
 from ..spec import fragments, loads
 from ..spec import schema as s
 from ..spec.builder import build_model, canonical
-from ..spec.extract import _Extractor
+from ..spec.extract import PersonExtract, _Extractor
 from ..spec.validate import Finding, validate_spec
 from .stub_countries import ZY_PENSION, ZZ_PENSION, register_zy, stub_fx_config, zz_country
 
@@ -355,7 +356,8 @@ class TestPensionClaims(unittest.TestCase):
         spec = spec_with({"zedland": {"flat_monthly": 100}}, [self.claim("zz_flat", {"age": 65})])
         extractor = _Extractor(build(spec))
         self.assertEqual(extractor.events(), canonical(spec).events)
-        self.assertIsNone(extractor.social_security(extractor.model.household.people["rae"], "rae"))
+        rae = extractor.model.household.people["rae"]
+        self.assertIsNone(us_extract.social_security(PersonExtract(extractor, rae, "rae")))
 
 
 if __name__ == "__main__":
