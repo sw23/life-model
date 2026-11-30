@@ -270,8 +270,14 @@ class TaxCoordinator:
         year = self.year
         total = None
         for system, units in self._systems_and_units():
-            for unit in units:
-                amount = self._in_payment_currency(system.expected_unpaid(unit, year), system.currency)
+            if len(units) > 1:
+                owed = [
+                    system.expected_unpaid(u, year, i) for u, i in self._system_inputs(system, units, (), _Passed())
+                ]
+            else:
+                owed = [system.expected_unpaid(unit, year) for unit in units]
+            for amount in owed:
+                amount = self._in_payment_currency(amount, system.currency)
                 total = amount if total is None else total + amount
         return 0.0 if total is None else total
 
@@ -391,7 +397,17 @@ class TaxCoordinator:
         household_pass = getattr(system, "household_pass", None)
         if household_pass is None:
             return pairs
-        passed = household_pass(tuple(units), self._year, tuple(inputs for _, inputs in pairs))
+        asked = tuple(inputs for _, inputs in pairs)
+        cache = self.__dict__.setdefault("_household_passes", {})
+        key = (system.country, self._state_token()) if not entries else None
+        cached = cache.get(key) if key is not None else None
+        if cached is not None and cached[0] == asked:
+            passed = cached[1]
+        else:
+            passed = household_pass(tuple(units), self._year, asked)
+            if key is not None:
+                cache.clear()
+                cache[key] = (asked, passed)
         if passed is None:
             return pairs
         return [

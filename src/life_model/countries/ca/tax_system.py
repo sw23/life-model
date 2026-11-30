@@ -265,9 +265,20 @@ class CATaxSystem(TaxSystemDefaults):
         line = BillLine(owed, FlowKind.TAX, member, f"{year} Canadian income tax", sink="CA: Canada Revenue Agency")
         return YearEndSettlement(self.currency, result.total, [line], result=result)
 
-    def expected_unpaid(self, unit: FilingUnit, year: int) -> float:
+    def household_pass(
+        self, units: "tuple[FilingUnit, ...]", year: int, inputs: "tuple[TaxInputs, ...]"
+    ) -> "list[Any] | None":
+        """A couple's interactions between their two returns (each unit is one spouse's): the transfer of unused
+        credits (age, pension, disability, tuition) to a spouse, pension income splitting by the members'
+        ``pension_split`` election (``auto``: the split giving the lowest combined tax), and the spouse amount.
+
+        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``federal_tax`` feature is
+        filled in."""
+        raise missing("federal_tax")
+
+    def expected_unpaid(self, unit: FilingUnit, year: int, inputs: TaxInputs | None = None) -> float:
         """The year's tax on the income so far, less what was withheld and paid in instalments (never negative)."""
-        result = self.compute(unit, year, TaxInputs())
+        result = self.compute(unit, year, inputs if inputs is not None else TaxInputs())
         return max(0.0, result.balance_due)
 
     def pays_during_year(self, unit: FilingUnit, year: int) -> bool:

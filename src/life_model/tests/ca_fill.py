@@ -45,6 +45,11 @@ def stub_federal_tax(self, member, year, income, inputs) -> TaxPart:
     return TaxPart(tax=tax, marginal_rate=STUB_FEDERAL_PCT, lines={"T1:26000": taxable, "T1:42000": tax})
 
 
+def stub_household_pass(self, units, year, inputs):
+    """A stub household pass: no interactions between a couple's returns."""
+    return
+
+
 def stub_ontario_tax(self, member, year, income, federal, inputs) -> TaxPart:
     """A stub Ontario part: :data:`STUB_ONTARIO_PCT` of all income."""
     tax = income.total() * STUB_ONTARIO_PCT / 100
@@ -63,7 +68,7 @@ def stub_payment_withholding(self, payer, person, amount, category) -> list:
 
 #: The stub parts by feature: the :class:`CATaxSystem` method of the same name, or ``{method name: part}``.
 STUB_PARTS = {
-    "federal_tax": stub_federal_tax,
+    "federal_tax": {"federal_tax": stub_federal_tax, "household_pass": stub_household_pass},
     "ontario_tax": stub_ontario_tax,
     "gst_credit": stub_gst_credit,
     "payroll": {"payment_withholding": stub_payment_withholding},

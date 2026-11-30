@@ -633,6 +633,14 @@ What is real today:
   pools (`ACBPools`, value-based, one per security across a person's accounts that name the same `security`, an
   account without one its own pool), which the tax system keeps through `keeps_basis` and `record_basis`.
 
+**Couples.** Canada files everyone individually; a couple's interactions (credit transfers, pension splitting, the
+spouse amount) are the `federal_tax` feature's household pass (`CATaxSystem.household_pass`), which runs whenever a
+married couple shares a payment unit. The engine knows only marriages (`relationships.marriages`, the `marry`
+event): a common-law partner (ITA s.248(1), a "spouse or common-law partner" throughout the Act) is entered as a
+marriage, which also makes the pair one payment unit and one family for the benefits. There is no separate partner
+relationship, so a household where the distinction matters outside the tax (a U.S. return, survivor benefits of
+another country) cannot be told apart.
+
 The features and their status (generated from `features.py` by `scripts/generate_country_status.py`):
 
 <!-- BEGIN: Canada feature status (scripts/generate_country_status.py writes this table) -->

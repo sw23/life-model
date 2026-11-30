@@ -46,7 +46,7 @@ from ..people.person import GenderAtBirth, Person, Spending
 from ..spec import loads
 from ..spec.validate import validate_spec
 from ..tax_system import RESIDENT, Segment
-from .ca_fill import MINIMAL_FEATURES, MINIMAL_SPEC, fill
+from .ca_fill import MINIMAL_FEATURES, MINIMAL_SPEC, fill, stub_federal_tax
 from .spec_helpers import minimal
 
 PACK = Path(__file__).resolve().parents[1] / "countries" / "ca"
@@ -287,6 +287,7 @@ class TestTheCodeRaisesUntilFilled(unittest.TestCase):
             (lambda: person.profile("CA").acb_pools.record(None), "non_registered_acb"),
             (lambda: CA_TAX_SYSTEM.on_emigrate(person, (2026, 1)), "cross_border"),
             (lambda: CA_TAX_SYSTEM.payment_withholding(None, person, 100.0, "pension"), "payroll"),
+            (lambda: CA_TAX_SYSTEM.household_pass((), 2026, ()), "federal_tax"),
             (lambda: get_country("CA").account_kinds()[4].rules.transfers[0].allowed(None, None, 2026), "fhsa"),
             (lambda: CA_TAX_SYSTEM.payment_withholding(CA_OAS, person, 100.0, "public_pension"), "oas"),
             (lambda: CAConfigModel(tax_years={2026: CATaxYear()}).for_year(2027), "indexation"),
@@ -578,6 +579,34 @@ class TestEngineGaps(unittest.TestCase):
         model.run()
         self.assertEqual(seen, [])
         self.assertFalse(any("CA" in getattr(a, "profiles", {}) for a in model.agents))
+
+    def test_the_household_pass_reaches_every_question_about_a_couples_returns(self):
+        """A couple files two Canadian returns, so the household pass runs first and its answer for each return is
+        that return's ``TaxInputs.household``: for the year-end tax and for the tax still unpaid that holds back
+        optional payments alike."""
+        seen = []
+
+        def federal(system, member, year, income, inputs):
+            seen.append(dict(inputs.household))
+            return stub_federal_tax(system, member, year, income, inputs)
+
+        def household_pass(system, units, year, inputs):
+            return [{"return": member.name} for unit in units for member in unit.members]
+
+        fill(self, *MINIMAL_FEATURES, federal_tax={"federal_tax": federal, "household_pass": household_pass})
+        data = yaml.safe_load(_minimal())
+        bank = {"kind": "bank", "id": "sam_bank", "company": "Lakeshore Bank", "balance": 1000, "interest_pct": 0}
+        sam = dict(data["people"][0], id="sam", name="Sam", accounts=[bank])
+        data["people"].append(sam)
+        data["relationships"] = {"marriages": [{"spouses": ["rae", "sam"]}]}
+        model = build(yaml.safe_dump(data), seed=1, checks="strict")
+        model.step()
+        from ..people.tax_unit import TaxUnit
+
+        seen.clear()
+        TaxUnit.for_member(model.household.people["rae"]).expected_unpaid_tax()
+        self.assertEqual(sorted(entry["return"] for entry in seen), ["Rae", "Sam"])
+        model.run()
 
     def test_a_canadian_household_needs_no_us_series(self):
         """Every model builds the U.S. year config each year; with no U.S. connection it is projected past the U.S.

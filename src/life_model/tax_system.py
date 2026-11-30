@@ -797,8 +797,12 @@ class TaxSystem(Protocol):
         """The household's interactions between this system's returns for one payment unit (a credit transferred
         between spouses who file individually, pension splitting), before any of them is computed: one mapping per
         unit, in order, passed to it as :attr:`TaxInputs.household`; None for none. Asked only when the system files
-        the payment unit's members on more than one return, with each unit's inputs (its hypothetical entries and
-        foreign tax)."""
+        the payment unit's members on more than one return (spouses who share a payment unit: married in the spec's
+        relationships), with each unit's inputs (its hypothetical entries and foreign tax), before every question
+        about those returns: the year-end settlement, the waterfall's sizing (``tax_with``, once per prospective
+        draw) and the tax still unpaid (:meth:`expected_unpaid`). Without hypothetical entries the coordinator asks
+        once per change to the members' income; a pass that searches (an optimal pension split) keeps its own cache
+        in ``model.country_state(cc)`` for the sizing questions."""
         ...
 
     def compute(self, unit: FilingUnit, year: int, inputs: TaxInputs) -> TaxResult:
@@ -823,8 +827,10 @@ class TaxSystem(Protocol):
         pays. ``paid_as_you_go`` says the unit paid during the year (withholding or instalments)."""
         ...
 
-    def expected_unpaid(self, unit: FilingUnit, year: int) -> float:
-        """The tax ``unit``'s income so far this year owes beyond what has been withheld or paid toward it."""
+    def expected_unpaid(self, unit: FilingUnit, year: int, inputs: "TaxInputs | None" = None) -> float:
+        """The tax ``unit``'s income so far this year owes beyond what has been withheld or paid toward it.
+        ``inputs`` is the unit's :class:`TaxInputs` when the system files the payment unit on more than one return
+        (with the household pass's answer, :attr:`TaxInputs.household`); None otherwise."""
         ...
 
     def treatment(self, kind: Any, person: Any, year: int) -> "AccountTreatment | None":
@@ -1072,7 +1078,7 @@ class TaxSystemDefaults:
             f"{type(self).__name__} cannot settle a year: the tax system does not implement settle()"
         )
 
-    def expected_unpaid(self, unit: FilingUnit, year: int) -> float:
+    def expected_unpaid(self, unit: FilingUnit, year: int, inputs: "TaxInputs | None" = None) -> float:
         return 0.0
 
     def on_emigrate(self, person: Any, month: YearMonth) -> None:

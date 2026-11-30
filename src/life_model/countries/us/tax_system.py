@@ -294,7 +294,7 @@ class USTaxSystem(TaxSystemDefaults):
             tax_unit.abroad.record(year)
         return settlement
 
-    def expected_unpaid(self, unit: FilingUnit, year: int) -> float:
+    def expected_unpaid(self, unit: FilingUnit, year: int, inputs: "TaxInputs | None" = None) -> float:
         """The projected year's tax accrued so far, less withholding and estimates paid
         (``USFilingUnit.expected_unpaid_tax``)."""
         return self._tax_unit(unit, year).expected_unpaid_tax()

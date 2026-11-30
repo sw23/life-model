@@ -96,7 +96,7 @@ FEATURES: tuple[Feature, ...] = (
         "(credit transfers, pension splitting, spousal RRSP attribution) and the federal AMT trigger test.",
         "Every Canadian resident.",
         ("tax_years.<year>.federal",),
-        ("CATaxSystem.federal_tax",),
+        ("CATaxSystem.federal_tax", "CATaxSystem.household_pass"),
     ),
     Feature(
         "ontario_tax",
