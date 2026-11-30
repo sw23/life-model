@@ -25,8 +25,9 @@ importable from here. The ledger properties that apply those groupings delegate 
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import Enum
+from typing import Any
 
 
 class IncomeType(Enum):
@@ -34,8 +35,9 @@ class IncomeType(Enum):
 
     WAGES = "wages"  # Earned income: subject to both income tax and FICA.
     PRETAX_DISTRIBUTION = "pretax_distribution"  # 401k/IRA withdrawals & RMDs: ordinary income, no FICA.
-    # Social Security benefits. An entry's ``gross`` is the benefit received and its ``amount`` the
-    # taxable portion, which the tax unit sets at settlement from the unit's provisional income.
+    # Public pension benefits (Social Security and every other country's programs). An entry's ``gross`` is
+    # the benefit received, what every tax system reads (``IncomeEntry.received``); its ``amount`` is the U.S.
+    # return's taxable portion (IRC §86), which the U.S. filing unit sets from the unit's provisional income.
     SS_BENEFIT = "ss_benefit"
     PENSION = "pension"  # Defined-benefit pension income: ordinary, no FICA (retirees pay no payroll tax).
     INTEREST = "interest"  # Interest income (bank accounts, corporate bonds): ordinary, no FICA.
@@ -94,9 +96,19 @@ class IncomeEntry:
     #: The producer's own description of the income, for the tax systems that read it (None: none):
     #: ``{"payment": "periodic"}`` or ``{"payment": "lump_sum"}`` for a pension or plan payment.
     attributes: "Mapping[str, str] | None" = None
+    #: The agent that produced the entry (a job, an account, a public pension claim), when it was booked with one:
+    #: a system tells income apart by it (a claim's ``program``). Not compared and not serialized.
+    origin: Any = field(default=None, compare=False, repr=False)
+
+    @property
+    def received(self) -> float:
+        """The amount received: the ``gross`` of an entry booked at its gross (a public pension benefit, whose
+        ``amount`` is the U.S. return's taxable share), else ``amount``. The neutral measure a tax system other
+        than the U.S. reads (``amount_in(currency, fx, field="received")``)."""
+        return self.gross if self.gross else self.amount
 
     def amount_in(self, currency: str, fx=None, *, field: str = "amount") -> float:
-        """``field`` (``"amount"``, ``"fica_wages"`` or ``"gross"``) in ``currency``, converted by ``fx`` (an
+        """``field`` (``"amount"``, ``"fica_wages"``, ``"gross"`` or ``"received"``) in ``currency``, converted by ``fx`` (an
         :class:`~life_model.fx.FxService`) at the rate of the entry's month. The identity for an entry in
         ``currency`` (or recorded without one). The U.S. tax path converts entries with it (:func:`entry_in_usd`).
         """
@@ -154,6 +166,10 @@ class IncomeLedger:
         #: (:class:`~life_model.countries.us.cross_border.USIncomeView`): called on the entries (in dollars) by
         #: :meth:`usd_entries`, with a ``keeps(entry)`` test. None: every entry, unchanged.
         self.view = None
+        # The U.S. return's taxable share of each public pension entry (``id(entry) -> (entry, share)``), in dollars,
+        # while :attr:`view` is set: in a model with more than one country the shared entries keep only their gross,
+        # and :meth:`usd_entries` gives the U.S. return copies carrying its share.
+        self._us_taxable_shares: dict[int, tuple[IncomeEntry, float]] = {}
         #: Bumped by every change to the ledger's contents (an entry, a penalty, an AMT adjustment, a clear; not
         #: the taxable share of Social Security a tax computation records), so a cached tax answer can tell
         #: the ledger moved (``TaxCoordinator.marginal_cost``). Code that edits ``entries`` directly calls
@@ -218,6 +234,7 @@ class IncomeLedger:
             currency=currency,
             source_country=source_country,
             year=year,
+            origin=origin,
         )
 
     def _month(self) -> int | None:
@@ -244,18 +261,31 @@ class IncomeLedger:
         else:
             fx = self.fx
             entries = [entry_in_usd(entry, fx) for entry in self.entries]
-        return entries if self.view is None else self.view(entries)
+        if self.view is None:
+            return entries
+        shares = self._us_taxable_shares
+        if shares:
+            entries = [
+                replace(copy, amount=shares[id(raw)][1]) if shares.get(id(raw), (None,))[0] is raw else copy
+                for raw, copy in zip(self.entries, entries, strict=True)
+            ]
+        return self.view(entries)
 
     def add_social_security(
-        self, gross: float, *, origin=None, currency: str | None = None, source_country: str | None = None
+        self,
+        gross: float,
+        *,
+        origin=None,
+        currency: str | None = None,
+        source_country: str | None = None,
+        source: str = "social_security",
     ) -> None:
-        """Record Social Security benefits received (gross). The taxable portion depends on the
-        whole return's provisional income, so it starts at 0 and the tax unit sets it at settlement
-        (:meth:`set_taxable_social_security`)."""
+        """Record a public pension benefit received (``gross``), from ``origin`` (the claim) under ``source`` (the
+        program's name: ``"social_security"``, ``"ca_oas"``). Its ``amount``, the U.S. return's taxable portion,
+        depends on the whole return's provisional income, so it starts at 0 and the U.S. filing unit sets it
+        (:meth:`set_taxable_social_security`); every other system reads the gross (:attr:`IncomeEntry.received`)."""
         if gross > 0:
-            self.append(
-                self._entry(IncomeType.SS_BENEFIT, 0.0, 0.0, gross, "social_security", origin, currency, source_country)
-            )
+            self.append(self._entry(IncomeType.SS_BENEFIT, 0.0, 0.0, gross, source, origin, currency, source_country))
 
     @property
     def social_security_benefits(self) -> float:
@@ -268,9 +298,11 @@ class IncomeLedger:
         return sum(e.amount for e in self.usd_entries() if e.income_type == IncomeType.SS_BENEFIT)
 
     def set_taxable_social_security(self, taxable: float) -> None:
-        """Set the taxable portion of this year's benefits, spread over the benefit entries in
+        """Set the U.S. return's taxable portion of this year's benefits, spread over the benefit entries in
         proportion to their gross (entries without a gross, e.g. ones added directly with an
-        amount, are left alone)."""
+        amount, are left alone). With a :attr:`view` (a model with more than one country, whose other systems read
+        the same entries) the portion is kept for the U.S. return's copies and the shared entries are untouched;
+        otherwise it is each entry's ``amount``."""
         benefit_entries = [
             e
             for e in self.entries
@@ -278,7 +310,11 @@ class IncomeLedger:
         ]
         gross = sum(e.gross for e in benefit_entries)
         for entry in benefit_entries:
-            entry.amount = taxable * entry.gross / gross if gross > 0 else 0.0
+            share = taxable * entry.gross / gross if gross > 0 else 0.0
+            if self.view is None:
+                entry.amount = share
+            else:
+                self._us_taxable_shares[id(entry)] = (entry, share)
 
     def add_wages(self, ordinary_amount: float, fica_wages: float, *, source: str = "wages", origin=None) -> None:
         """Append earned income.
@@ -309,6 +345,7 @@ class IncomeLedger:
     def absorb(self, other: "IncomeLedger") -> None:
         """Move every entry and penalty of ``other`` onto this ledger (``other`` is left empty)."""
         self.entries.extend(other.entries)
+        self._us_taxable_shares.update(other._us_taxable_shares)
         self._foreign = self._foreign or other._foreign
         for source, amount in other.penalties_by_source.items():
             self.penalties_by_source[source] = self.penalties_by_source.get(source, 0.0) + amount
@@ -318,6 +355,7 @@ class IncomeLedger:
     def clear(self) -> None:
         """Empty the ledger for the next year: entries, penalties, AMT adjustments and excluded dependent care."""
         self.entries.clear()
+        self._us_taxable_shares = {}
         self._foreign = False
         self.penalties_by_source = {}
         self.amt_adjustments = {}

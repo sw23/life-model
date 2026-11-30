@@ -657,6 +657,40 @@ class TestSocialSecurityAbroad(unittest.TestCase):
         self.assertEqual(paid[0], paid[1])
 
 
+class TestASharedBenefitEntry(unittest.TestCase):
+    def test_the_us_taxable_share_stays_on_the_us_return(self):
+        """Sam (Texas) receives 2,000 a month of Social Security and a 60,000 pension. The U.S. return's taxable share
+        of the benefit is the same with or without a ZZ bank (which makes the model multi-country), but in the
+        multi-country model the shared entries keep only the gross, which every other system reads."""
+        from ..insurance.social_security import SocialSecurity
+
+        found = []
+        for foreign in (False, True):
+            register_stub_countries(self)
+            model = _model()
+            sam = _person(model, "Sam", 67, 67, state="TX", birth="1959-01")
+            BankAccount(sam, company="US Bank", balance=10_000, interest_pct=0.0)
+            if foreign:
+                BankAccount(sam, company="ZZ Bank", balance=1_000, interest_pct=0.0, jurisdiction="ZZ")
+            SocialSecurity(sam, claim_age=67, pia_override_monthly=2_000.0)
+            Pension(sam, company="Co", vesting_years=0, benefit_annual=60_000)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                for _ in range(6):
+                    model.step()
+            (unit,) = us_filing_units([sam], 2026)
+            unit.state.get_income_taxes_due()
+            raw = [e for e in sam.income.entries if e.income_type == IncomeType.SS_BENEFIT]
+            self.assertEqual([e.received for e in raw], [2_000.0] * 6)
+            found.append((sam.income.taxable_social_security, [e.amount for e in raw]))
+            self.doCleanups()
+        (us_only, us_amounts), (shared, shared_amounts) = found
+        self.assertGreater(us_only, 0.0)
+        self.assertEqual(shared, us_only)
+        self.assertAlmostEqual(sum(us_amounts), us_only, places=6)  # one country: the entry carries it
+        self.assertEqual(shared_amounts, [0.0] * 6)
+
+
 class TestExpatriation(unittest.TestCase):
     def test_an_expatriation_is_refused(self):
         from ..api import build

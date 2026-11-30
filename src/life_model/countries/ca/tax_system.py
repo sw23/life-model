@@ -127,7 +127,9 @@ class CATaxSystem(TaxSystemDefaults):
 
     def income(self, member: Any, year: int, inputs: TaxInputs) -> CAIncome:
         """``member``'s income entries for ``year`` so far, then their hypothetical additions in ``inputs``, each in
-        CAD at the rate of its own month (a hypothetical entry without a month, at the current month's).
+        CAD at the rate of its own month (a hypothetical entry without a month, at the current month's), at the
+        amount received (``IncomeEntry.received``: a public pension benefit's gross, never the U.S. return's
+        taxable share). A benefit's program is its entry's ``source`` (``"ca_cpp"``, ``"ca_oas"``).
 
         This conversion is the scaffold's; the CRA's rule for foreign-currency income (the rate on the day, or the
         year's average) is the ``cross_border`` feature's to set."""
@@ -137,7 +139,10 @@ class CATaxSystem(TaxSystemDefaults):
         def item(entry) -> CAIncomeItem:
             month = entry.month if entry.month is not None else model.month
             return CAIncomeItem(
-                entry, month, entry.amount_in(self.currency, fx), entry.amount_in(self.currency, fx, field="gross")
+                entry,
+                month,
+                entry.amount_in(self.currency, fx, field="received"),
+                entry.amount_in(self.currency, fx, field="gross"),
             )
 
         items = [item(entry) for entry in member.income.entries]

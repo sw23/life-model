@@ -319,6 +319,24 @@ class TestATestOnlyFillRunsAHousehold(unittest.TestCase):
         self.assertIn("T1:42000", text)
 
 
+class TestPublicPensionIncome(unittest.TestCase):
+    def test_the_return_reads_a_benefit_at_its_gross(self):
+        """A public pension entry carries the benefit as its ``gross`` (``amount`` is the U.S. return's): the
+        Canadian return's income has the benefit received."""
+        from ..tax.income import IncomeType
+        from ..tax_system import TaxInputs
+
+        fill(self, "federal_tax", "ontario_tax", "gst_credit")
+        model = build(MINIMAL_SPEC, seed=1, checks="strict")
+        model.step()
+        rae = model.household.people["rae"]
+        rae.income.add_social_security(500.0, currency="CAD", source_country="CA", source="ca_oas")
+        income = CA_TAX_SYSTEM.income(rae, 2026, TaxInputs())
+        (item,) = [i for i in income.items if i.income_type == IncomeType.SS_BENEFIT]
+        self.assertEqual((item.entry.source, item.amount, item.gross), ("ca_oas", 500.0, 500.0))
+        self.assertEqual(income.total(IncomeType.SS_BENEFIT), 500.0)
+
+
 class TestTheData(unittest.TestCase):
     def test_the_packaged_defaults_are_empty_and_name_their_sources(self):
         text = (PACK / "data" / "financial_defaults.yaml").read_text(encoding="utf-8")

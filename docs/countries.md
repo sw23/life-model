@@ -378,8 +378,13 @@ other registered program gives the person a `PublicPensionClaim` (the program re
 profile, such as the country block in `spec_block`). At a death, each program both spouses claim floors the
 survivor's benefit at `survivor(deceased)`.
 
-**Taxing a benefit** is each tax system's job: the U.S. includes the taxable part of `SS_BENEFIT` by IRC §86
-(`countries/us/social_security.py`, applied by the U.S. filing unit).
+**Taxing a benefit** is each tax system's job. Each payment is one `SS_BENEFIT` entry whose `source` is the program
+(`"social_security"`, `"ca_oas"`), whose `origin` is the claim and whose `gross` is the benefit received: the neutral
+meaning, which every system reads (`IncomeEntry.received`, or `amount_in(currency, fx, field="received")`), so a
+system can tell its programs apart (a recovery tax capped at one program's benefit). The entry's `amount` is the U.S.
+return's taxable part by IRC §86 (`countries/us/social_security.py`, set by the U.S. filing unit). In a model with
+more than one country that part is kept on the U.S. return's copies of the entries (`IncomeLedger.usd_entries`), so
+the shared entries carry only the gross; in a U.S.-only model it is written on the entries.
 
 **Totalization.** `Treaty.totalization` is a `Totalization` linking program pairs: a program short of its minimum
 counts the linked program's periods (`totalized_periods`); the benefit stays the program's own rule. No packaged

@@ -30,7 +30,8 @@ class PublicPensionClaim(LifeModelAgent):
     ``max(program.payable_benefit(claim), survivor_floor) + program.spousal(claim)`` a month into the owner's
     bank (nothing in a month the owner lives outside the program's country unless it pays abroad,
     ``payable_abroad``),
-    booked as a public pension benefit (``IncomeType.SS_BENEFIT``) in the program's currency, sourced in its
+    booked as a public pension benefit (``IncomeType.SS_BENEFIT``) at its gross, under the program's name
+    (``IncomeEntry.source``) with the claim as its ``origin``, in the program's currency, sourced in its
     country; the program's country's tax system withholds from it what it withholds from a payment abroad
     (``TaxSystem.payment_withholding``). ``statement_estimate`` is the program's own estimate of the monthly
     benefit, for programs that use it.
@@ -98,6 +99,8 @@ class PublicPensionClaim(LifeModelAgent):
         if benefit <= 0:
             return
         pension = self.pension
-        person.income.add_social_security(benefit, currency=pension.currency, source_country=pension.country)
+        person.income.add_social_security(
+            benefit, origin=self, currency=pension.currency, source_country=pension.country, source=pension.program
+        )
         person.receive_cash(benefit, source=pension.name, kind=FlowKind.BENEFIT, currency=pension.currency)
         withhold_from_payment(self, person, benefit, "public_pension", pension.country, pension.currency)

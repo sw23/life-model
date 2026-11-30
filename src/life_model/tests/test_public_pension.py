@@ -222,6 +222,25 @@ class TestZYResidence(unittest.TestCase):
         self.assertEqual(set(paid.amount.round(6)), {775.0})
         self.assertEqual(set(paid.currency), {"ZYD"})
 
+    def test_a_benefit_is_booked_by_its_program_at_its_gross(self):
+        """Each payment is an entry whose ``source`` is the program and ``origin`` the claim, with the benefit as
+        its ``gross``: what any tax system reads (``received``). ``amount`` is the U.S. return's taxable share."""
+        model, person = self._claimant(30.0)
+        while (model.year, model.month) < (2027, 3):
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                model.step()
+        claim = person.public_pension("zy_pension")
+        entries = [e for e in person.income.entries if e.income_type == IncomeType.SS_BENEFIT]
+        self.assertEqual(len(entries), 2)
+        for entry in entries:
+            self.assertEqual(
+                (entry.source, entry.origin, entry.currency, entry.source_country), ("zy_pension", claim, "ZYD", "ZY")
+            )
+            self.assertAlmostEqual(entry.gross, 775.0, places=6)
+            self.assertAlmostEqual(entry.received, 775.0, places=6)
+            self.assertEqual(entry.amount, 0.0)
+
     def test_too_few_years_pay_nothing(self):
         model, person = self._claimant(0.0)
         _run(model)

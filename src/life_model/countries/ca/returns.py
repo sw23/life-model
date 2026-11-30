@@ -27,7 +27,8 @@ __all__ = ["NO_PART", "CAIncome", "CAIncomeItem", "CAReturn", "TaxPart"]
 
 @dataclass(frozen=True)
 class CAIncomeItem:
-    """One income entry of the year: the entry, the month it belongs to, and its ``amount`` and ``gross`` in CAD."""
+    """One income entry of the year: the entry, the month it belongs to, and in CAD its ``amount`` (what was
+    received: a public pension benefit's gross) and ``gross``."""
 
     entry: IncomeEntry
     month: int
