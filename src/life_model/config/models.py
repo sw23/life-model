@@ -1055,20 +1055,34 @@ def _simplified_method_joint() -> list[list[int]]:
     return [[110, 410], [120, 360], [130, 310], [140, 260], [400, 210]]
 
 
-class PensionConfig(StrictModel):
-    """Defined-benefit pension parameters."""
+class BasePensionConfig(StrictModel):
+    """The country-neutral defined-benefit pension parameters (:class:`BaseInsuranceConfig`)."""
 
-    simplified_method_single: list[list[int]] = Field(default_factory=_simplified_method_single)
-    simplified_method_joint: list[list[int]] = Field(default_factory=_simplified_method_joint)
     # Interest rate (percent) for a lump sum's present value and the actuarial survivor reduction when a
     # plan does not state them (a modeling assumption, not the §417(e) segment rates).
     lump_sum_interest_rate: float = Field(default=5.0, ge=0)
 
 
-class InsuranceConfig(StrictModel):
+class PensionConfig(BasePensionConfig):
+    """The U.S. ``insurance.pension`` section: the neutral parameters plus the Simplified Method tables."""
+
+    simplified_method_single: list[list[int]] = Field(default_factory=_simplified_method_single)
+    simplified_method_joint: list[list[int]] = Field(default_factory=_simplified_method_joint)
+
+
+class BaseInsuranceConfig(StrictModel):
+    """The country-neutral insurance sections (:class:`BaseFinancialConfigModel`): life insurance, annuities,
+    general insurance and the pension's neutral parameters."""
+
     life: LifeInsuranceConfig
     annuity: AnnuityConfig
     general: GeneralInsuranceConfig
+    pension: BasePensionConfig = Field(default_factory=BasePensionConfig)
+
+
+class InsuranceConfig(BaseInsuranceConfig):
+    """The U.S. ``insurance`` section: the neutral sections, with the U.S. pension section."""
+
     pension: PensionConfig = Field(default_factory=PensionConfig)
 
 
@@ -1111,9 +1125,10 @@ class StudentLoanConfig(StrictModel):
     repayment_assistance_plan: RepaymentAssistancePlanConfig = Field(default_factory=RepaymentAssistancePlanConfig)
 
 
-class DebtConfig(StrictModel):
+class BaseDebtConfig(StrictModel):
+    """The country-neutral debt section (:class:`BaseFinancialConfigModel`): credit cards and unpaid bills."""
+
     credit_card: CreditCardConfig
-    student_loan: StudentLoanConfig = Field(default_factory=StudentLoanConfig)
     # Annual interest (percent) on bills a household could not pay, carried into the next year as
     # ``Person.debt``. None means the credit-card rate: an unpaid shortfall is effectively financed
     # on a card.
@@ -1125,6 +1140,12 @@ class DebtConfig(StrictModel):
         if self.unpaid_balance_interest_rate is not None:
             return self.unpaid_balance_interest_rate
         return self.credit_card.default_interest_rate
+
+
+class DebtConfig(BaseDebtConfig):
+    """The U.S. ``debt`` section: the neutral one plus the student loan (§221 and the Repayment Assistance Plan)."""
+
+    student_loan: StudentLoanConfig = Field(default_factory=StudentLoanConfig)
 
 
 class Section121ExclusionConfig(StrictModel):
@@ -1613,7 +1634,8 @@ class MedicaidLTCConfig(StrictModel):
 
 def _default_care_settings() -> "list[CareSettingConfig]":
     # Costs: vintage: 2025, source: CareScout 2025 Cost of Care Survey national medians. Entry shares and the
-    # nursing-home hazard ratio are derived from ASPE 2022 and Kelly et al. 2010 (see financial_defaults.yaml).
+    # nursing-home hazard ratio are derived from ASPE 2022 and Kelly et al. 2010 (see the U.S. pack's
+    # financial_defaults.yaml).
     return [
         CareSettingConfig(name="home_care", annual_cost=80080, entry_share=0.29, mortality_multiplier=1.0),
         CareSettingConfig(name="assisted_living", annual_cost=74400, entry_share=0.28, mortality_multiplier=1.0),
@@ -1654,8 +1676,17 @@ class LongTermCareConfig(StrictModel):
         return self
 
 
-class HealthcareConfig(StrictModel):
-    """Healthcare, Medicare, and long-term-care parameters.
+class BaseHealthcareConfig(StrictModel):
+    """The country-neutral healthcare key (:class:`BaseFinancialConfigModel`): medical inflation."""
+
+    # Percentage points that medical inflation runs above CPI.
+    # vintage: 2025, source: CMS NHE Projections 2025-2034 (per-capita out-of-pocket growth less CPI-U).
+    medical_inflation_premium: float = Field(default=2.0, ge=0)
+
+
+class HealthcareConfig(BaseHealthcareConfig):
+    """Healthcare, Medicare, and long-term-care parameters (the U.S. ``healthcare`` section, with the base's
+    medical inflation).
 
     Every field has a default so existing YAML without a ``healthcare`` section still loads.
     """
@@ -1671,9 +1702,6 @@ class HealthcareConfig(StrictModel):
             MedicalCostBandConfig(max_age=200, annual_cost=2600),
         ]
     )
-    # Percentage points that medical inflation runs above CPI.
-    # vintage: 2025, source: CMS NHE Projections 2025-2034 (per-capita out-of-pocket growth less CPI-U).
-    medical_inflation_premium: float = Field(default=2.0, ge=0)
     medicare: MedicareConfig = Field(default_factory=MedicareConfig)
     long_term_care: LongTermCareConfig = Field(default_factory=LongTermCareConfig)
     # vintage: 2023, source: NFDA median cost of a funeral with viewing and burial ($8,300).
@@ -1718,22 +1746,37 @@ def deep_merge(base: dict[str, Any], overrides: dict[str, Any]) -> dict[str, Any
     return result
 
 
+#: The package whose ``data/base_defaults.yaml`` holds the neutral base's packaged defaults.
+BASE_DATA_PACKAGE = "life_model.config"
+
+
+def base_defaults_data() -> dict[str, Any]:
+    """The neutral base's packaged defaults (``config/data/base_defaults.yaml``), not yet validated."""
+    data_file = files(BASE_DATA_PACKAGE) / "data" / "base_defaults.yaml"
+    return yaml.safe_load(data_file.read_text(encoding="utf-8")) or {}
+
+
 class BaseFinancialConfigModel(StrictModel):
     """The country-neutral config sections: what neutral code may read.
 
-    The economy (home appreciation defaults included), the bank and brokerage account sections, debt,
-    the neutral housing keys and payroll timing. There is no money-rounding section: amounts round
-    by their currency's decimals. Every model has one base, carried by the U.S. tree
-    (:class:`USConfigModel` extends this class and the packaged ``financial_defaults.yaml`` holds both),
-    so ``model.config.economy`` and the other neutral paths are unchanged. Other countries' configs
-    (:class:`CountryConfigModel`) hold only their own sections.
+    The economy (home appreciation defaults included), the bank and brokerage account sections, the
+    insurance products (life, annuity, general, the pension's lump-sum rate), credit cards and unpaid
+    bills, the neutral housing keys, stock compensation, payroll timing and medical inflation. There is
+    no money-rounding section: amounts round by their currency's decimals. The packaged values are
+    ``config/data/base_defaults.yaml`` (:func:`base_defaults_data`). Every model has one base, carried by
+    the U.S. tree (:class:`USConfigModel` extends this class and its packaged data is the base merged
+    with the U.S. pack's), so ``model.config.economy`` and the other neutral paths are unchanged. Other
+    countries' configs (:class:`CountryConfigModel`) hold only their own sections.
     """
 
     accounts: BaseAccountsConfig
-    debt: DebtConfig
+    insurance: BaseInsuranceConfig
+    debt: BaseDebtConfig
     housing: BaseHousingConfig = Field(default_factory=BaseHousingConfig)
-    economy: EconomyConfig = Field(default_factory=EconomyConfig)
+    equity_comp: EquityCompConfig = Field(default_factory=EquityCompConfig)
     payroll: PayrollConfig = Field(default_factory=PayrollConfig)
+    economy: EconomyConfig = Field(default_factory=EconomyConfig)
+    healthcare: BaseHealthcareConfig = Field(default_factory=BaseHealthcareConfig)
 
 
 class CountryConfigModel(StrictModel):
@@ -1751,15 +1794,20 @@ class CountryConfigModel(StrictModel):
     data_package: ClassVar[str | None] = None
 
     @classmethod
-    def load_defaults(cls) -> Self:
-        """The pack's packaged defaults, validated."""
+    def packaged_data(cls) -> dict[str, Any]:
+        """The pack's packaged defaults, merged and not yet validated."""
         data: dict[str, Any] = {}
         if cls.data_package is not None:
             directory = files(cls.data_package) / "data"
             for entry in sorted(directory.iterdir(), key=lambda e: e.name):
                 if entry.name.endswith(".yaml"):
                     data = deep_merge(data, yaml.safe_load(entry.read_text(encoding="utf-8")) or {})
-        return cls(**data)
+        return data
+
+    @classmethod
+    def load_defaults(cls) -> Self:
+        """The pack's packaged defaults, validated."""
+        return cls(**cls.packaged_data())
 
     def published_years(self) -> tuple[int, ...]:
         """The years the config's table publishes, ascending (none by default)."""
@@ -1904,12 +1952,16 @@ def _project_credit_params(data: dict, factor: float, round_to) -> None:
 class USConfigModel(BaseFinancialConfigModel, CountryConfigModel):
     """The U.S. config tree: the neutral base plus every U.S. section and the ``tax_years`` table.
 
-    This is the packaged ``financial_defaults.yaml``; :data:`FinancialConfigModel` is the same class
+    Its packaged data is the base's (``config/data/base_defaults.yaml``) merged with the U.S. pack's
+    (``countries/us/data/financial_defaults.yaml``); :data:`FinancialConfigModel` is the same class
     under its earlier name. The year projection (the IRC rounding of :meth:`project_tax_params`) and
     the year view (:meth:`year_model`) live here.
     """
 
-    # The tree in its YAML order; ``accounts`` and ``housing`` narrow the base's sections to the U.S. ones.
+    data_package: ClassVar[str | None] = "life_model.countries.us"
+
+    # The tree in its YAML order; ``accounts``, ``insurance``, ``debt``, ``housing`` and ``healthcare`` narrow
+    # the base's sections to the U.S. ones.
     tax: TaxConfig
     retirement: RetirementConfig
     social_security: SocialSecurityConfig
@@ -1929,10 +1981,14 @@ class USConfigModel(BaseFinancialConfigModel, CountryConfigModel):
     tax_years_projection: Literal["inflation_indexed", "frozen"] = "inflation_indexed"
 
     @classmethod
+    def packaged_data(cls) -> dict[str, Any]:
+        """The packaged U.S. tree, not yet validated: the base's defaults with the U.S. pack's merged in."""
+        return deep_merge(base_defaults_data(), super().packaged_data())
+
+    @classmethod
     def load_defaults(cls) -> Self:
-        """The packaged U.S. defaults (``config/data/financial_defaults.yaml``), validated."""
-        data_file = files("life_model.config") / "data" / "financial_defaults.yaml"
-        return cls(**yaml.safe_load(data_file.read_text(encoding="utf-8")))
+        """The packaged U.S. defaults, validated."""
+        return cls(**cls.packaged_data())
 
     def published_years(self) -> tuple[int, ...]:
         return tuple(sorted(self.tax_years))

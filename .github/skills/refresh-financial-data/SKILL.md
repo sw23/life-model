@@ -1,12 +1,15 @@
 ---
 name: refresh-financial-data
-description: Annual refresh of tax/retirement/Social Security constants (brackets, standard deduction, contribution limits, wage base, credits, AMT/QBI, withholding tables, ACA, Medicare, state packs, bend points, COLA, RMD rules), and the Canadian pack's data (CRA, ESDC, Ontario). Use when asked to update tax data, add a new tax year, or when values in config/financial_defaults.yaml are stale.
+description: Annual refresh of tax/retirement/Social Security constants (brackets, standard deduction, contribution limits, wage base, credits, AMT/QBI, withholding tables, ACA, Medicare, state packs, bend points, COLA, RMD rules), and the Canadian pack's data (CRA, ESDC, Ontario). Use when asked to update tax data, add a new tax year, or when values in countries/us/data/financial_defaults.yaml are stale.
 ---
 
 # Refreshing financial data
 
-All simulation constants live in `src/life_model/config/data/financial_defaults.yaml`, validated
-by `config/models.py` (`extra='forbid'` everywhere, so a misspelled key fails at load). The point of
+The U.S. constants live in `src/life_model/countries/us/data/financial_defaults.yaml` and the neutral sections
+(economy, insurance products, credit cards, medical inflation) in `src/life_model/config/data/base_defaults.yaml`,
+validated by `config/models.py` (`extra='forbid'` everywhere, so a misspelled key fails at load). A test compares
+every leaf of the merged U.S. tree with `src/life_model/tests/fixtures/us_config_leaves.txt`: regenerate it after a
+refresh (`test_config_data.write_snapshot()`) and review its diff. The point of
 this skill is that refreshes are complete, sourced, and don't silently break.
 `docs/configuration.md` describes every key, its source and its projection rule — read its
 "Year-indexed tax parameters" and "Withholding, estimated tax and the premium tax credit" sections

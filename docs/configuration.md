@@ -8,7 +8,9 @@ author scenarios, and the year-table projection rule.
 ## Where the values live
 
 The packaged defaults are in
-`src/life_model/config/data/financial_defaults.yaml`. Every value is validated
+`src/life_model/config/data/base_defaults.yaml` (the neutral sections) and
+`src/life_model/countries/us/data/financial_defaults.yaml` (the U.S. sections),
+merged into one tree. Every value is validated
 against the Pydantic models in `src/life_model/config/models.py`
 (`FinancialConfigModel` and its nested models). Validation is strict:
 `extra='forbid'` is set on **every** nested model, so a misspelled or unknown key

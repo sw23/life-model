@@ -78,13 +78,14 @@ class TestConfigModels(unittest.TestCase):
 
     def test_base_holds_only_the_neutral_sections(self):
         self.assertEqual(
-            set(BaseFinancialConfigModel.model_fields), {"accounts", "debt", "housing", "economy", "payroll"}
+            set(BaseFinancialConfigModel.model_fields),
+            {"accounts", "insurance", "debt", "housing", "equity_comp", "payroll", "economy", "healthcare"},
         )
         self.assertEqual(set(BaseAccountsConfig.model_fields), {"bank", "brokerage"})
         self.assertEqual(set(BaseHousingConfig.model_fields), {"closing_cost_percent", "selling_cost_percent"})
         self.assertTrue(issubclass(AccountsConfig, BaseAccountsConfig))
         self.assertTrue(issubclass(HousingConfig, BaseHousingConfig))
-        for country_only in ("tax", "retirement", "social_security", "healthcare", "tax_years"):
+        for country_only in ("tax", "retirement", "social_security", "dependents", "estate", "tax_years"):
             self.assertNotIn(country_only, BaseFinancialConfigModel.model_fields)
 
     def test_us_tree_has_every_section(self):

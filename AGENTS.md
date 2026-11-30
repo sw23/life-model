@@ -203,13 +203,15 @@ fixtures use only synthetic names (a test enforces an allowlist).
   person `unique_id`, exposed as `Person` properties. Stats are `stat_*` attributes each agent class
   declares in `STATS_OWNED`; model reporters sum only over owners (a suite-wide fixture rejects
   undeclared writes).
-- **Config.** Financial constants live in `src/life_model/config/data/financial_defaults.yaml`
+- **Config.** Financial constants live in `src/life_model/config/data/base_defaults.yaml` (the neutral
+  sections) and `src/life_model/countries/us/data/financial_defaults.yaml` (the U.S. ones), merged into the U.S. tree
   (loaded with `importlib.resources`, so it works from an installed wheel and any working
   directory), validated by Pydantic models in `config/models.py`. Each `LifeModel` owns a
   `FinancialConfig` (`model.config`); simulated years read brackets, deductions, wage base and
   contribution limits from `model.year_config` (the `tax_years` table, inflation-projected past the
   last published year). The tree is `USConfigModel` (alias `FinancialConfigModel`), which extends the
-  neutral `BaseFinancialConfigModel` (economy, bank, brokerage, debt, neutral housing, payroll); other
+  neutral `BaseFinancialConfigModel` (economy, bank, brokerage, insurance products, credit cards and unpaid bills,
+  neutral housing, equity compensation, payroll, medical inflation); other
   countries' configs are read through `model.country_config(cc)` and `model.year_config_for(cc, year)`
   (`config/config_set.py`), and a scenario's `countries:` block patches them. Module helpers take an optional `config=` that falls back to
   `default_financial_config()` (there is no process-global config). Scenarios are YAML overlays in `config/data/scenarios/`

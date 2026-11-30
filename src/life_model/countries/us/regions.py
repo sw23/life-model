@@ -6,7 +6,7 @@
 """The U.S. region packs: state income tax behind the U.S. tax system.
 
 A U.S. state is a region pack of the U.S. tax system. The packs keep their format
-(:class:`~life_model.config.models.StateTaxPack`, year-keyed in ``config/data/financial_defaults.yaml``) and
+(:class:`~life_model.config.models.StateTaxPack`, year-keyed in ``countries/us/data/financial_defaults.yaml``) and
 their computation (:mod:`life_model.tax.state`); this module is the U.S. pack's side of them:
 
 * :data:`STATE_STATUS_KEYS` / :func:`status_keys`: which of a pack's filing-status tables a U.S. federal

@@ -10,8 +10,9 @@ Its region field is ``state``. The regions are the two-letter state codes of the
 so there is one list of states. A code being a known region does not mean it has a state tax pack:
 the config still raises :class:`~life_model.config.models.UnknownStateError` for a state it cannot tax.
 
-Its config model is :class:`~life_model.config.models.USConfigModel`, the packaged
-``config/data/financial_defaults.yaml`` that also carries the neutral base (``model.config``).
+Its config model is :class:`~life_model.config.models.USConfigModel` (``model.config``): its packaged data is the
+neutral base's (``config/data/base_defaults.yaml``) merged with the pack's ``data/financial_defaults.yaml``, so the
+tree also carries the base.
 
 Its spec fragment (:mod:`life_model.countries.us.spec`) holds the U.S. fields, in their legacy placement.
 

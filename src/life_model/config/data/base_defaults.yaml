@@ -1,0 +1,109 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+# Default values of the neutral config sections, the base every country's config shares: the bank and
+# brokerage accounts, the insurance products, credit cards and unpaid bills, the housing transaction costs,
+# stock compensation, payroll timing, the economy and medical inflation. A country pack's own sections are in
+# its data files (countries/<cc>/data/); the U.S. tree is this file merged with
+# countries/us/data/financial_defaults.yaml. See docs/configuration.md.
+
+accounts:
+  bank:
+    compound_rate: 12  # monthly compounding
+  brokerage:
+    # Slice of the total return paid out as qualified dividends instead of accruing as untaxed
+    # price appreciation. 0 keeps accounts pure-appreciation; total return is unaffected either way.
+    dividend_yield: 0.0  # percentage
+
+insurance:
+  life:
+    default_loan_interest_rate: 6.0  # percentage
+    default_cash_value_growth_rate: 0.0
+    default_max_missed_payments: 3
+    surrender_percentages:
+      early: 0.5  # less than 3 years
+      standard: 0.8  # 3+ years
+    cash_value_premium_fraction_first_year: 0.3  # fraction of premium to cash value in year 1
+    cash_value_premium_fraction_later: 0.6  # fraction of premium to cash value after year 1
+    loan_to_value_ratio: 0.9  # max fraction of available cash value borrowable
+    # Term-life premium multiplier by attained age (interpolated). Modeling assumption shaped like
+    # level-term rate curves; not a published table, so no vintage stamp.
+    term_age_multipliers: {20: 1.0, 25: 1.1, 30: 1.3, 35: 1.6, 40: 2.1, 45: 2.8, 50: 3.8, 55: 5.2, 60: 7.1, 65: 10.0, 70: 15.0, 75: 23.0, 80: 35.0, 85: 55.0}
+  annuity:
+    default_interest_rate: 3.0  # percentage
+    default_payout_start_age: 65
+    default_surrender_charge_years: 7
+    default_surrender_charge_rate: 7.0  # percentage
+    default_period_certain_years: 10
+    max_projection_age: 120  # actuarial horizon for annuity-factor integration
+    survival_probability_cutoff: 0.001  # stop integrating once survival falls below this
+  general:
+    default_premium_increase_rate: 3.0  # percentage
+    default_max_claims_per_year: 3
+  pension:
+    # Interest rate for a lump sum's present value and the actuarial survivor reduction when the plan does
+    # not state them: a modeling assumption (not the IRC §417(e) segment rates), so no vintage.
+    lump_sum_interest_rate: 5.0
+
+debt:
+  credit_card:
+    default_interest_rate: 18.0  # percentage
+    default_minimum_payment_percent: 2.0  # percentage
+    default_minimum_payment_floor: 25.0  # dollars, typical card minimum-payment floor
+  # Interest on unpaid bills carried into the next year (Person.debt). Modeling assumption, not a
+  # published figure: null charges the credit-card rate above.
+  unpaid_balance_interest_rate: null
+
+housing:
+  closing_cost_percent: 2.0  # percent of purchase price paid at purchase
+  selling_cost_percent: 6.0  # percent of sale price paid at sale (agent commission, etc.)
+
+# Stock compensation defaults. These are modeling conventions rather than published figures, so
+# they carry no vintage stamp. A stock plan that names no schedule uses default_schedule; the
+# "even" preset spreads a grant evenly over default_vesting_years.
+equity_comp:
+  default_schedule: four_year   # four_year | three_year | front_loaded | back_loaded | even
+  default_vesting_years: 4
+
+# Payroll timing (jobs pay monthly; a yearly bonus is paid in bonus_month). A modeling convention, not a
+# published figure.
+payroll:
+  bonus_month: 3  # month (1-12) a yearly bonus is paid in
+
+# Economy-wide rates driving account returns, wage growth, and inflation. A single
+# EconomyModel per simulation reads this section and answers per-year rate queries.
+# The defaults are long-run assumptions; in `mode: fixed` every account without its own rate grows
+# at them every year. See docs/configuration.md for path/stochastic modes.
+economy:
+  mode: fixed  # fixed | path | stochastic
+  inflation: 3.0          # percent CPI (drives spending/rent increases when opted in)
+  wage_growth: 3.0        # percent nominal wage growth (salary increases when opted in)
+  equity_return: 7.0      # percent (brokerage / IRA / 529 default return)
+  bond_return: 3.0        # percent
+  cash_yield: 0.0         # percent (bank account default interest)
+  home_appreciation: 4.0  # percent home value appreciation
+  paths: {}               # PATH mode: {rate_name: {year: percent, ...}, ...}
+  stochastic:             # STOCHASTIC mode distribution parameters (percent)
+    equity_mean: 7.0
+    equity_vol: 15.0
+    bond_mean: 3.0
+    bond_vol: 5.0
+    inflation_mean: 3.0
+    inflation_vol: 1.5
+    cash_yield_mean: 0.0
+    cash_yield_vol: 0.5
+    home_appreciation_mean: 4.0
+    home_appreciation_vol: 6.0
+    wage_growth_mean: 3.0
+    wage_growth_vol: 1.0
+    equity_bond_correlation: 0.1
+    equity_inflation_correlation: -0.1
+    bond_inflation_correlation: -0.2
+
+healthcare:
+  # Percentage points medical inflation runs above CPI.
+  # vintage: 2025, source: CMS National Health Expenditure Projections 2025-2034, Tables 1 and 5:
+  # per-capita out-of-pocket spending grows 4.4% a year 2024-2034 against 2.45% CPI-U (+2.0 points).
+  medical_inflation_premium: 2.0

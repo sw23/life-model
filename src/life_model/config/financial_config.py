@@ -3,7 +3,6 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-from importlib.resources import files
 from typing import TYPE_CHECKING, Any
 
 import yaml
@@ -75,8 +74,7 @@ class FinancialConfig:
     def _load(self) -> None:
         """Load and validate the configuration file (packaged defaults when no file is given)."""
         if self.config_file is None:
-            data_file = files("life_model.config") / "data" / "financial_defaults.yaml"
-            raw_config = yaml.safe_load(data_file.read_text(encoding="utf-8"))
+            raw_config = FinancialConfigModel.packaged_data()
         else:
             with open(self.config_file, "r") as f:
                 raw_config = yaml.safe_load(f)
