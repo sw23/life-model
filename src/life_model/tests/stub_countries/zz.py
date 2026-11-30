@@ -431,6 +431,8 @@ class ZZTaxSystem(TaxSystemDefaults):
         if change.kind == "disposed" and delta:
             year, month = change.month
             key = (change.account.person.unique_id, year)
+            if change.currency != self.currency:
+                delta = change.account.model.fx.convert(delta, change.currency, self.currency, when=change.month)
             self.gain_adjustments.setdefault(key, []).append((month, delta))
 
     # -- moves (the departure and arrival rules record the call; an arriving resident's lots may be stepped up) ---

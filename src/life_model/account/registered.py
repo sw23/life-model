@@ -266,8 +266,8 @@ class RegisteredAccount(KindedAccount, Investment):
         return withdrawn
 
     def withholding_on(self, amount: float, *, required: bool = False) -> list:
-        """The tax the kind's country's system withholds from a withdrawal of ``amount`` (``PayrollItem``s in the
-        account's currency; none without a system)."""
+        """The tax the kind's country's system withholds from a withdrawal of ``amount``: its ``PayrollItem`` records,
+        in the account's currency (none without a system)."""
         from ..countries import get_country
 
         system = get_country(self.kind.country).tax_system
@@ -278,12 +278,17 @@ class RegisteredAccount(KindedAccount, Investment):
     def gross_for(self, net: float, *, required: bool = False) -> float:
         """The withdrawal (at most the balance) that leaves ``net`` after the withholding on it."""
         gross = min(net, self.balance)
+        withheld = 0.0
         for _ in range(50):
             withheld = sum(item.employee for item in self.withholding_on(gross, required=required))
             wanted = min(self.balance, net + withheld)
             if abs(wanted - gross) < 1e-9:
                 break
             gross = wanted
+        if withheld > 0 and gross < self.balance:
+            # The fixed point is approached from below: a hair more makes sure ``net`` arrives in full, so the
+            # waterfall does not draw float residue from the next account.
+            gross = min(self.balance, gross + 1e-9)
         return gross
 
     def pay_out(self, net: float, *, required: bool = False) -> float:

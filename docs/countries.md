@@ -540,6 +540,14 @@ anything else, including a U.S. household with one foreign item.
   inherited ten-year account keeps the currency of the account it came from.
 - **A spending budget that never moved** grows with the reporting currency's inflation, even in a foreign currency;
   only a moved budget follows its currency's CPI.
+- **Two residence systems in one year, with no treaty**, run in the order the person became resident in each: the
+  first gives no credit for the tax the second levies (a person who leaves one country for another mid-year is taxed
+  by the first without a credit for the second's withholding that year).
+- **Sizing a tax-deferred draw across returns** reads hypothetical pre-tax entries without their account kind, so a
+  system's penalty or withholding on a kind is not in the sizing (it is on the return the draw books). Withdrawal
+  withholding is figured on each account's draw; a waterfall step that pays as it goes (the monthly bills) is exact.
+- **Basis records of a system** (`keeps_basis`) see the engine's purchases, sales, gifts and step-ups of brokerage
+  accounts; the waterfall's sizing of a sale still reads the engine's lots.
 
 ## Canada
 
@@ -626,3 +634,30 @@ coordinator, with a hand-computed worksheet: the ordering, the 15% ZZ tax and it
 `marginal_cost` for a draw from the ZZ pension, and each system settling in its own month and currency.
 `tests/test_public_pension.py` runs the two pensions (coverage written with and without a withholding policy, the
 benefits, a totalization agreement) and checks that U.S. Social Security is unchanged.
+
+**The full packs.** `full_zz_system()` and `full_zy_system()` turn on the stubs' optional rules, each the shape of a
+mechanism a real country needs, so a pack like Canada's needs no engine change for it:
+
+| A country needs | The stub feature | Test |
+|---|---|---|
+| Individual returns with a household pass | ZY files individually; its `household_pass` moves the unused part of a spouse's 1,000 ZYD credit | `test_stub_country_mechanisms.TestTheHouseholdPass` |
+| A regional tax on the national base | ZY region `N` adds a 10% surtax on the national tax | `TestTheRegionalSurtax` |
+| Earned-income room with carry-forward | ZY's `zy_rrsp` (18% of last year's ZY wages, deducted) | `TestEarnedIncomeRoom` |
+| Cumulative room restored next January, none accrued abroad | ZZ's `zz_tfsa`, drawn tax-free by the waterfall | `TestCumulativeRoom` |
+| A deferred plan with a limit and an early-withdrawal penalty | ZZ's `zz_rsp` (10,000 ZZD a year, 10% before 60) | `TestEarlyWithdrawalPenalty` |
+| A forced conversion at an age, with minimum withdrawals | `zz_rsp` becomes `zz_rif` at 71, its minimum the balance over `90 - age` | `TestConversionAndMinimum` |
+| A benefit paid through the return on a July-to-June year | ZY's child benefit from last year's family income | `TestTheChildBenefit` |
+| Average cost as a tax system's own record | ZY's average-cost pools; ZZ on the engine's lots | `TestAverageCostAndLots` |
+| Payroll contributions with a yearly maximum, refunded across employers | ZZ's 5% contribution on each employer's first 40,000 ZZD | `TestPayrollMaximum` |
+| Withholding on lump-sum withdrawals, credited on the return | ZY withholds 20% from `zy_rrsp` withdrawals | `TestWithdrawalWithholding` |
+| A benefit clawed back through the tax | ZY recovers its pension at 15% of income above 40,000 ZYD | `TestThePensionRecovery` |
+| Property rules at closing and probate | ZY's 2% transfer tax and 1.5% probate | `test_country_hooks`, `test_two_country_exit` |
+| A mortgage insurance premium added to the principal | ZY's 4% premium below 20% down | `TestFinancedPremium` |
+| A departure tax and an arrival step-up | ZY's deemed disposition at 30% and its step-up of its own cost; ZZ steps an arriving resident's lots up | `test_two_country_exit` |
+| A source country's final tax withheld at payment | ZZ's 15% on a non-resident's plan withdrawals | `test_two_country_exit` |
+
+`tests/test_two_country_exit.py` runs a couple through both full packs from a spec under strict checks: working and
+saving in ZZ, a move to ZY in July 2032, a drawdown of the ZZ plan from ZY (ZZ's 15% withheld, ZY's tax with its
+credit), a death in ZY and the survivor's move back to ZZ, with a hand-worked worksheet of the move year, the
+drawdown year and the death year, the typed events of both moves, the neutral columns, the returns by system and the
+`explain()` paragraphs of both systems.

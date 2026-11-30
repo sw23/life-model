@@ -38,6 +38,11 @@ while she lives in ZY.
 (``account_converted``). 2032's minimum is 100,000 / (90 - 72) = **5,555.56**, paid in twelfths (462.96 a month),
 ordinary income: ZZ's 2032 tax **555.56**; the fund ends 2032 at **94,444.44**.
 
+**A deferred plan's annual limit and early-withdrawal penalty** (:class:`TestEarlyWithdrawalPenalty`). Max (ZZ, 50)
+has a 50,000 ZZD ``zz_rsp``, an empty bank and 12,000 ZZD of spending: the waterfall draws 12,000 from the plan
+(a resident: nothing withheld), ordinary income taxed 10% (1,200) plus the 10% penalty before 60 (1,200): ZZ
+**2,400**.
+
 **A benefit paid through the tax system on a July-to-June year** (:class:`TestTheChildBenefit`). A ZY couple with
 one child; Ann's 40,000 ZYD of ZY wages are the family income. The 2030 benefit is 2,400 - 10% x (40,000 - 30,000) =
 **1,400 ZYD**, paid in twelfths of **116.67** from July 2031 to June 2032; 2031's (the same) from July 2032. So 2031
@@ -365,3 +370,19 @@ class TestIncomeOfARegisteredWithdrawal(_FullPacks):
             (entry.income_type, entry.amount, entry.currency, entry.source_country),
             (IncomeType.PRETAX_DISTRIBUTION, 400.0, "ZZD", "ZZ"),
         )
+
+
+class TestEarlyWithdrawalPenalty(_FullPacks):
+    def test_a_draw_before_60_pays_ten_percent_more(self):
+        model = _model()
+        person = _person(Family(model), "Max", 50, country="ZZ", spending=12_000)
+        BankAccount(person, company="ZZ Bank", balance=0.0, interest_pct=0.0)
+        plan = RegisteredAccount(person, ZZ_RSP, balance=50_000, opening_room=0.0, growth_pct=0.0)
+        self.assertEqual(plan.classes(2030), ("tax_deferred",))
+        _run(model)
+        # 12,000 drawn (no withholding for a resident): ZZ 10% = 1,200, plus the 10% penalty, 1,200.
+        result = self.result(self.zz, 2030, person)
+        self.assertAlmostEqual(plan.balance, 38_000.0, places=4)
+        self.assertAlmostEqual(result.detail.penalty, 1_200.0, places=4)
+        self.assertAlmostEqual(result.other_taxes, 1_200.0, places=4)
+        self.assertAlmostEqual(result.total, 2_400.0, places=4)

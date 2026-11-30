@@ -358,6 +358,10 @@ class TestNeutralModuleAudit(unittest.TestCase):
         "tools.py",
     )
 
+    #: Modules that still read the U.S. view of the config (``model.config``, which stays the U.S. view) but import no
+    #: country pack: the model and the person (moves, deaths, the waterfall's draws).
+    NO_PACK_IMPORTS = ("model.py", "people/person.py")
+
     #: ``config.tax``, ``year_config.retirement``, ``config_for_year(y).social_security``, the year table.
     COUNTRY_ONLY = re.compile(
         r"config\w*(?:\([^)]*\))?\.(?:tax|social_security|retirement|healthcare)\b"
@@ -386,7 +390,7 @@ class TestNeutralModuleAudit(unittest.TestCase):
     def test_neutral_modules_import_no_country_pack(self):
         """A neutral module reaches a country only through the registry (``countries``), never its pack."""
         importers = {}
-        for entry in self.NEUTRAL:
+        for entry in self.NEUTRAL + self.NO_PACK_IMPORTS:
             path = entry.partition("::")[0]
             for node in ast.walk(ast.parse((PACKAGE / path).read_text(encoding="utf-8"))):
                 if isinstance(node, ast.ImportFrom):

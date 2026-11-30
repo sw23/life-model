@@ -492,7 +492,14 @@ class ZYTaxSystem(TaxSystemDefaults):
             if change.kind == "disposed":
                 year, month = change.month
                 key = (change.account.person.unique_id, year)
-                self.pool_gains.setdefault(key, []).append((month, change.amount - used))
+                gain = self._in_zyd(change.account, change.amount - used, change.month)
+                self.pool_gains.setdefault(key, []).append((month, gain))
+
+    def _in_zyd(self, account, amount: float, month) -> float:
+        """``amount`` of ``account``'s currency in ZYD at ``month``'s rate."""
+        if account.currency == self.currency:
+            return amount
+        return account.model.fx.convert(amount, account.currency, self.currency, when=tuple(month))
 
     # -- moves ----------------------------------------------------------------------------------------
 
@@ -503,7 +510,7 @@ class ZYTaxSystem(TaxSystemDefaults):
             return
         for account in person.brokerage_accounts:
             pool = self._pool(account, account.cost_basis)
-            gain = account.balance - pool[1]
+            gain = self._in_zyd(account, account.balance - pool[1], month)
             self.deemed.setdefault((person.unique_id, month[0]), []).append((month[1], gain))
             pool[1] = account.balance
 
