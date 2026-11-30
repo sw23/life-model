@@ -33,7 +33,9 @@ EXPATRIATION_NOT_MODELED = (
     "the §2801 tax on gifts and bequests from one are out of scope"
 )
 
-#: The U.S. fields placed outside a country block, by spec path (documentation and the docs section).
+#: The U.S. fields placed outside a country block, by spec path (documentation and the docs section): at the top
+#: level of the spec or the person, or on a neutral model (the healthcare block's Medicare and Medicaid switches, a
+#: job's payroll).
 LEGACY_FIELDS = (
     "meta.default_state",
     "people[].state",
@@ -41,7 +43,8 @@ LEGACY_FIELDS = (
     "people[].widowed_year",
     "people[].estimated_payments",
     "people[].social_security",
-    "people[].healthcare",
+    "people[].healthcare.medicare",
+    "people[].healthcare.medicaid",
     "people[].self_employment",
     "people[].roth_conversion",
     "people[].jobs[].payroll",
@@ -49,9 +52,10 @@ LEGACY_FIELDS = (
     "actuals",
 )
 
-#: The U.S. person fields the ``people[].us`` block also takes (``people[].us.social_security``), in ``Person`` order.
-#: The state and the residency are not among them: every country's region field and residence entries are written
-#: at the top level of the person.
+#: The U.S. person fields the ``people[].us`` block also takes (``people[].us.social_security``), in ``Person`` order,
+#: and the neutral ``healthcare`` block, which holds the U.S. ``medicare`` and ``medicaid``
+#: (``people[].us.healthcare`` is ``people[].healthcare``). The state and the residency are not among them: every
+#: country's region field and residence entries are written at the top level of the person.
 BLOCK_ALIASES = (
     "widowed_year",
     "estimated_payments",

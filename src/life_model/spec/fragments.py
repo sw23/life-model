@@ -36,8 +36,10 @@ every country shares. A pack describes its own part of the spec as a :class:`Spe
   country's section and show the money units of the fields and of the models under them in the country's currency.
   One fragment keeps a path: a fragment repeating another's is refused;
 * ``block_aliases``: person fields in the legacy placement that its person block also takes under the same name
-  (``people[].us.social_security`` for ``people[].social_security``). The block's spelling is the canonical one
-  in the docs; either spelling gives the same person, and giving both is the schema error
+  (``people[].us.social_security`` for ``people[].social_security``), or neutral person fields holding one of its
+  legacy fields (``people[].us.healthcare`` for ``people[].healthcare``, which holds the U.S. ``medicare``). The
+  block's spelling of a legacy field is the canonical one in the docs, and a neutral field's is the top-level one;
+  either spelling gives the same person, and giving both is the schema error
   ``duplicate_country_field``. The person holds the value at the top level, so the builder, the validator and
   the extractor read one place, and a dump writes each field the way the spec spelled it;
 * ``account_builders``: the builder of each of its account kinds, by kind: called with a
@@ -90,6 +92,7 @@ __all__ = [
     "extractor_functions",
     "fragment_for",
     "fragments",
+    "holds_legacy_field",
     "load_pack_fragments",
     "on_change",
     "person_builder_functions",
@@ -224,8 +227,8 @@ class SpecFragment:
     after: Mapping[str, str] = field(default_factory=dict, hash=False)
     #: Spec paths of the country's fields placed outside its block (``"people[].state"``).
     legacy_fields: tuple[str, ...] = ()
-    #: Person fields in the legacy placement that ``person_block`` also declares, under the same name and type: either
-    #: spelling sets the person's field (see the module docstring).
+    #: Person fields in the legacy placement, or holding one of ``legacy_fields``, that ``person_block`` also declares
+    #: under the same name and type: either spelling sets the person's field (see the module docstring).
     block_aliases: tuple[str, ...] = ()
     #: The builder of each of ``accounts``' kinds, by kind: ``(AccountBuild) -> account agent`` (see the module
     #: docstring). An account of a kind without one is refused when the household is built.
@@ -281,8 +284,10 @@ class SpecFragment:
         for name in self.block_aliases:
             if self.person_block is None or name not in self.person_block.model_fields:
                 raise ValueError(f"fragment {self.country}: block alias {name!r} is not a field of its person block")
-            if f"people[].{name}" not in self.legacy_fields:
-                raise ValueError(f"fragment {self.country}: block alias {name!r} is not one of its legacy fields")
+            if not holds_legacy_field(self, name):
+                raise ValueError(
+                    f"fragment {self.country}: block alias {name!r} is not one of its legacy fields and holds none"
+                )
         placeable = {value for model in self.accounts for value in discriminator_values(model, "kind")}
         placeable |= {value for model in self.events for value in discriminator_values(model, "action")}
         for value, anchor in self.after.items():
@@ -310,6 +315,13 @@ class SpecFragment:
                 raise ValueError(f"fragment {self.country}: account kind codes must be non-empty strings, got {code!r}")
             if code in literal or self.account_kinds.count(code) > 1:
                 raise ValueError(f"fragment {self.country}: account kind {code!r} is given twice")
+
+
+def holds_legacy_field(fragment: SpecFragment, name: str) -> bool:
+    """Whether the person field ``name`` is one of ``fragment``'s legacy fields or holds one
+    (``people[].healthcare.medicare``)."""
+    path = f"people[].{name}"
+    return any(held == path or held.startswith(f"{path}.") for held in fragment.legacy_fields)
 
 
 def discriminator_values(model: type[BaseModel], key: str) -> tuple[Any, ...]:

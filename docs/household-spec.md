@@ -53,8 +53,9 @@ Region field: `state`. Currency: USD.
 
 - Residence entry: [USResidence](#usresidence).
 - Person block: `people[].us` ([USPerson](#usperson)).
-- Person fields: `people[].us.widowed_year`, `people[].us.estimated_payments`, `people[].us.social_security`, `people[].us.healthcare`, `people[].us.self_employment`, `people[].us.roth_conversion`. Each may also be written at the top level of the person (`people[].widowed_year`), its legacy placement: the same field, given one way.
-- Legacy placement: `meta.default_state`, `people[].state`, `people[].residency`, `people[].widowed_year`, `people[].estimated_payments`, `people[].social_security`, `people[].healthcare`, `people[].self_employment`, `people[].roth_conversion`, `people[].jobs[].payroll`, `relationships.marriages[].filing_status`, `actuals`.
+- Person fields: `people[].us.widowed_year`, `people[].us.estimated_payments`, `people[].us.social_security`, `people[].us.self_employment`, `people[].us.roth_conversion`. Each may also be written at the top level of the person (`people[].widowed_year`), its legacy placement: the same field, given one way.
+- Also accepted: `people[].us.healthcare` for `people[].healthcare`, a neutral field holding some of this country's legacy-placement fields: the same field, given one way.
+- Legacy placement: `meta.default_state`, `people[].state`, `people[].residency`, `people[].widowed_year`, `people[].estimated_payments`, `people[].social_security`, `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].self_employment`, `people[].roth_conversion`, `people[].jobs[].payroll`, `relationships.marriages[].filing_status`, `actuals`.
 - Account kinds: `401k`, `traditional_ira`, `roth_ira`, `hsa`, `529`, `inherited_pretax`.
 - Events: `convert_to_roth`, `claim_social_security`, `expatriate`.
 
@@ -221,7 +222,7 @@ Builds: `Person`.
 | `housing` | list[one of: [Home](#home), [Rental](#rental)] |  | [] |  | Homes and rentals. |
 | `insurance` | list[one of: [LifeInsurance](#lifeinsurance), [GeneralInsurance](#generalinsurance)] |  | [] |  | Insurance policies. |
 | `social_security` | [SocialSecurity](#socialsecurity) (optional) |  | — |  | Legacy placement of `us.social_security` ([USPerson](#usperson)), the canonical spelling: the same field, given one way. Social Security benefits. |
-| `healthcare` | [Healthcare](#healthcare) (optional) |  | — |  | Legacy placement of `us.healthcare` ([USPerson](#usperson)), the canonical spelling: the same field, given one way. Opt-in healthcare cost agents. |
+| `healthcare` | [Healthcare](#healthcare) (optional) |  | — |  | Opt-in healthcare cost agents. |
 | `giving` | list[[Donation](#donation)] |  | [] |  | Charitable giving. |
 | `children` | list[[Child](#child)] |  | [] |  | Child dependents. |
 | `dependents` | list[[Dependent](#dependent)] |  | [] |  | Dependents other than children (e.g. a supported parent). |
@@ -1125,7 +1126,7 @@ Opt-in healthcare cost agents.
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `medical_costs` | boolean |  | `False` | `MedicalCosts` | Age-banded out-of-pocket medical costs. |
-| `medical_costs_annual` | number (optional) | USD/year | — | `MedicalCosts.annual_cost` | The person's own yearly medical cost (start-year dollars, medical inflation) instead of the configured age bands; implies medical_costs. |
+| `medical_costs_annual` | number (optional) | money/year | — | `MedicalCosts.annual_cost` | The person's own yearly medical cost (start-year dollars, medical inflation) instead of the configured age bands; implies medical_costs. |
 | `medicare` | boolean |  | `False` | `Medicare` | Medicare premiums and IRMAA from the eligibility age. |
 | `long_term_care` | boolean |  | `False` | `LongTermCare` | Long-term-care need: a monthly onset hazard from the configured start age, an episode in home care, assisted living or a nursing home (each with its cost and a higher death hazard), claimed against any ltc insurance. |
 | `medicaid` | boolean |  | `False` | `LongTermCare.medicaid` | Medicaid pays long-term care once countable assets are spent down to the limit (a spouse at home keeps the resource allowance); the person pays their income above the personal needs allowance. Without it an unpaid care cost becomes debt. Needs long_term_care. |

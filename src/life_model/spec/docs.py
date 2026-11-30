@@ -346,11 +346,19 @@ def _countries_section() -> list[str]:
             items.append(f"Residence entry: {_model_link(fragment.residence)}.")
         if fragment.person_block is not None:
             items.append(f"Person block: `people[].{fragment.block_field}` ({_model_link(fragment.person_block)}).")
-        if fragment.block_aliases:
-            spelled = ", ".join(f"`people[].{fragment.block_field}.{name}`" for name in fragment.block_aliases)
+        own = _own_block_aliases(fragment)
+        if own:
+            spelled = ", ".join(f"`people[].{fragment.block_field}.{name}`" for name in own)
             items.append(
                 f"Person fields: {spelled}. Each may also be written at the top level of the person "
-                f"(`people[].{fragment.block_aliases[0]}`), its legacy placement: the same field, given one way."
+                f"(`people[].{own[0]}`), its legacy placement: the same field, given one way."
+            )
+        held = [name for name in fragment.block_aliases if name not in own]
+        if held:
+            spelled = ", ".join(f"`people[].{fragment.block_field}.{name}` for `people[].{name}`" for name in held)
+            items.append(
+                f"Also accepted: {spelled}, a neutral field holding some of this country's legacy-placement fields: "
+                "the same field, given one way."
             )
         if fragment.legacy_fields:
             items.append("Legacy placement: " + ", ".join(f"`{path}`" for path in fragment.legacy_fields) + ".")
@@ -372,11 +380,17 @@ def _countries_section() -> list[str]:
 _EXTRA_SECTIONS = {"Child": _child_bands_section}
 
 
+def _own_block_aliases(fragment: Any) -> list[str]:
+    """``fragment``'s block aliases that are its own legacy fields (not a neutral field holding some of them)."""
+    return [name for name in fragment.block_aliases if f"people[].{name}" in fragment.legacy_fields]
+
+
 def _block_alias_notes() -> dict[str, str]:
-    """The note on each ``Person`` field a country's person block also takes: the block's spelling is canonical."""
+    """The note on each ``Person`` field a country's person block also takes as its own: the block's spelling is
+    canonical."""
     notes = {}
     for fragment in fragments.fragments():
-        for name in fragment.block_aliases:
+        for name in _own_block_aliases(fragment):
             notes[name] = (
                 f"Legacy placement of `{fragment.block_field}.{name}` ({_model_link(fragment.person_block)}), the "
                 "canonical spelling: the same field, given one way."

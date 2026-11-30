@@ -50,7 +50,7 @@ class TestTheUSBlockSpelling(unittest.TestCase):
         self.assertEqual(us.block_aliases, US_ALIASES)
         for name in US_ALIASES:
             with self.subTest(name=name):
-                self.assertIn(f"people[].{name}", us.legacy_fields)
+                self.assertTrue(fr.holds_legacy_field(us, name))
                 self.assertEqual(us.person_block.model_fields[name].annotation, s.Person.model_fields[name].annotation)
                 self.assertEqual(
                     us.person_block.model_fields[name].description, s.Person.model_fields[name].description
@@ -133,6 +133,19 @@ class TestTheUSBlockSpelling(unittest.TestCase):
         text = render_markdown()
         self.assertIn("`people[].us.social_security`", text)
         self.assertIn("Legacy placement of `us.social_security`", text)
+
+    def test_the_healthcare_block_is_neutral_with_us_switches(self):
+        us = fr.fragment_for("US")
+        self.assertNotIn("people[].healthcare", us.legacy_fields)
+        self.assertIn("people[].healthcare.medicare", us.legacy_fields)
+        self.assertIn("people[].healthcare.medicaid", us.legacy_fields)
+        text = render_markdown()
+        healthcare = text.split("\n## Healthcare\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("| `medical_costs_annual` | number (optional) | money/year |", healthcare)
+        self.assertNotIn("Legacy placement of `us.healthcare`", text)
+        self.assertIn("Also accepted: `people[].us.healthcare` for `people[].healthcare`", text)
+        (fields,) = [line for line in text.splitlines() if line.startswith("- Person fields: `people[].us.")]
+        self.assertNotIn("healthcare", fields)
 
 
 STUB = Country(code="ZZ", name="Stubland", currency=Currency("ZZD", "Z$", 2))
