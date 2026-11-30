@@ -188,7 +188,8 @@ account step stops contributions the owner may no longer make.
 
 Each `HealthSystem` declares `waiting_period_months` (how long a new resident waits for coverage) and
 `covers_abroad` (whether it keeps covering a resident who moves away). A move into a waiting period, from a system that
-does not cover abroad, leaves the person uncovered for those months: no public premium is charged
+does not cover abroad, leaves the person uncovered for those months, counted from the first month of the new
+residence on the timeline whichever way the move is made: no public premium is charged
 (`health_system.coverage_now`), and the validator warns `health_coverage_gap`. A move can carry a bridge plan
 (`Person.move(place, bridge_coverage={"months": n, "monthly_premium": amount})`, in the new currency), a
 `BridgeCoverage` charged to the spending for its months. When the old system covers abroad, it charges its own

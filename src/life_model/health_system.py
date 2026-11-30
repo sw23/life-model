@@ -28,8 +28,9 @@ on a return. :func:`switch_health_system` is the switch a move runs: the old sys
 
 **Gaps.** A system declares ``waiting_period_months`` (how long a new resident waits for its coverage) and
 ``covers_abroad`` (whether it keeps covering a resident who moves away, through the next system's wait). A move into
-a waiting period leaves the person uncovered for those months (:func:`coverage_now`: no premium is charged) unless
-the old system covers abroad, which then charges its premium. The validator warns ``health_coverage_gap`` for such a
+a waiting period leaves the person uncovered for those months, counted from the first month of the new residence on
+the residence timeline (:func:`coverage_now`: no premium is charged), unless the old system covers abroad, which then
+charges its premium. The validator warns ``health_coverage_gap`` for such a
 move; a move can carry a bridge plan instead (``Person.move(bridge_coverage=)``, a
 :class:`~life_model.healthcare.public_coverage.BridgeCoverage` charged monthly for its months).
 
@@ -188,22 +189,12 @@ def active_health_system(person: Any) -> HealthSystem:
 def switch_health_system(person: Any, old: str, new: str, month: YearMonth) -> None:
     """Switch ``person`` from country ``old``'s health system to ``new``'s in ``month`` (a move): the old
     system's :meth:`~HealthSystem.on_leave`, then the new one's :meth:`~HealthSystem.on_enter`. Each system's state
-    stays in the person's profile for its country, so a return finds it again. A new system with a waiting period
-    records it in the person's profile for its country (``health["waiting"]``: the first covered month and the old
-    country, whose system covers the wait when it covers abroad)."""
+    stays in the person's profile for its country, so a return finds it again. A waiting period is read from the
+    residence timeline (:func:`coverage_now`)."""
     if old == new:
         return
     health_system_for(old).on_leave(person, month)
-    system = health_system_for(new)
-    system.on_enter(person, month)
-    waiting = getattr(system, "waiting_period_months", 0)
-    health = person.connect_country(new).health
-    if waiting > 0:
-        year, m = month
-        index = year * 12 + m - 1 + waiting
-        health["waiting"] = ((index // 12, index % 12 + 1), old)
-    else:
-        health.pop("waiting", None)
+    health_system_for(new).on_enter(person, month)
 
 
 def coverage_gap_months(old: str, new: str) -> int:
@@ -219,15 +210,29 @@ COVERAGE_ABROAD = "coverage_abroad"
 
 
 def coverage_now(person: Any, year: int, month: int) -> "tuple[HealthSystem, Coverage | None]":
-    """The health system that covers ``person`` this month and its coverage (None: not covered): the residence
-    country's, except during its waiting period after a move, when nobody covers them unless the old system covers
-    abroad."""
-    system = active_health_system(person)
-    profile = person.profiles.get(system.country)
-    waiting = profile.health.get("waiting") if profile is not None else None
-    if waiting is not None and (year, month) < waiting[0]:
-        old = health_system_for(waiting[1])
-        if getattr(old, "covers_abroad", False):
-            return old, Coverage(old.country, COVERAGE_ABROAD)
-        return system, None
+    """The health system that covers ``person`` in ``year``-``month`` and its coverage (None: not covered): the
+    residence country's, except during its waiting period after a move (the first ``waiting_period_months`` of the
+    residence on the timeline), when nobody covers them unless the old system covers abroad."""
+    system = health_system_for(person.residence_at(year, month).country)
+    waiting = getattr(system, "waiting_period_months", 0)
+    if waiting > 0:
+        before = _arrived_from(person, system.country, year, month, waiting)
+        if before is not None:
+            old = health_system_for(before)
+            if getattr(old, "covers_abroad", False):
+                return old, Coverage(old.country, COVERAGE_ABROAD)
+            return system, None
     return system, system.coverage(person, year, month)
+
+
+def _arrived_from(person: Any, country: str, year: int, month: int, months: int) -> "str | None":
+    """The country ``person`` lived in before their residence in ``country`` began, when it began in the last ``months``
+    months up to ``year``-``month`` (this month included); None when they have lived there longer (months before the
+    run count as the timeline's first residence)."""
+    index = year * 12 + month - 1
+    for back in range(1, months + 1):
+        earlier = index - back
+        place = person.residence_at(earlier // 12, earlier % 12 + 1).country
+        if place != country:
+            return place
+    return None

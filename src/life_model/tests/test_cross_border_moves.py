@@ -249,36 +249,55 @@ class TestARetireeAbroad(unittest.TestCase):
 
 
 class TestAHealthWaitingPeriod(unittest.TestCase):
-    def _run(self, bridge=None):
+    #: The three ways a move happens: ``Person.move`` between steps, ``Person.move_residence`` (a spec's move event:
+    #: the residence changes from the start of the month and the move's steps run in its events stage) and a dated
+    #: residency entry.
+    FORMS = ("move", "move_residence", "timeline")
+
+    def _run(self, bridge=None, form="move"):
         health = ZZHealthSystem()
         health.waiting_period_months = 3
         register_zz(self, health_system=health)
         register_zy(self)
         model = _model()
-        hal = Person(Family(model), "Hal", 50, 65, Spending(model, base_annual=1_200.0), country="ZY")
+        timeline = {"residency": [("2030-07", Jurisdiction("ZZ"))]} if form == "timeline" else {}
+        hal = Person(Family(model), "Hal", 50, 65, Spending(model, base_annual=1_200.0), country="ZY", **timeline)
         BankAccount(hal, company="ZY Bank", balance=20_000, interest_pct=0.0)
         BankAccount(hal, company="ZZ Bank", balance=5_000, interest_pct=0.0, jurisdiction="ZZ")
         coverage = PublicHealthCoverage(hal)
         _step_to(model, 2030, 7)
-        hal.move(Jurisdiction("ZZ"), bridge_coverage=bridge)
+        if form == "move":
+            hal.move(Jurisdiction("ZZ"), bridge_coverage=bridge)
+        elif form == "move_residence":
+            hal.move_residence(Jurisdiction("ZZ"), bridge_coverage=bridge)
         _quiet(model.run)
         _checked(self, model)
         (switched,) = [e for e in model.event_log.list if e.kind == EventKind.HEALTH_SYSTEM_SWITCHED]
         return model, coverage, switched
 
     def test_no_coverage_during_the_wait(self):
-        _, coverage, switched = self._run()
-        self.assertEqual(switched.details["coverage_gap_months"], 3)
-        self.assertNotIn("bridge_months", switched.details)
-        self.assertAlmostEqual(coverage.stat_medical_costs, 300.0, places=6)
+        """However the move happens, July to September are uncovered and October to December cost 100 ZZD each:
+        **300 ZZD**."""
+        for form in self.FORMS:
+            self.doCleanups()
+            with self.subTest(form):
+                _, coverage, switched = self._run(form=form)
+                self.assertEqual(switched.details["coverage_gap_months"], 3)
+                self.assertNotIn("bridge_months", switched.details)
+                self.assertAlmostEqual(coverage.stat_medical_costs, 300.0, places=6)
 
     def test_a_bridge_plan_covers_the_gap(self):
-        model, coverage, switched = self._run({"months": 3, "monthly_premium": 150.0})
-        self.assertEqual(switched.details["bridge_months"], 3)
-        (bridge,) = [a for a in model.agents if isinstance(a, BridgeCoverage)]
-        self.assertEqual(bridge.charged, 3)
-        self.assertAlmostEqual(bridge.stat_medical_costs, 450.0, places=6)
-        self.assertAlmostEqual(coverage.stat_medical_costs, 300.0, places=6)
+        """The bridge plan charges July to September, 3 x 150 = **450 ZZD**, and the public premium starts in October:
+        **300 ZZD**."""
+        for form in self.FORMS[:2]:
+            self.doCleanups()
+            with self.subTest(form):
+                model, coverage, switched = self._run({"months": 3, "monthly_premium": 150.0}, form=form)
+                self.assertEqual(switched.details["bridge_months"], 3)
+                (bridge,) = [a for a in model.agents if isinstance(a, BridgeCoverage)]
+                self.assertEqual(bridge.charged, 3)
+                self.assertAlmostEqual(bridge.stat_medical_costs, 450.0, places=6)
+                self.assertAlmostEqual(coverage.stat_medical_costs, 300.0, places=6)
 
     def test_a_system_that_covers_abroad_leaves_no_gap(self):
         health = ZZHealthSystem()
