@@ -172,7 +172,8 @@ fixtures use only synthetic names (a test enforces an allowlist).
   `remote_from` the new one). See [docs/countries.md](docs/countries.md#moving-between-countries).
 - **Country profiles.** Per-person state that belongs to one country lives in `person.profile(cc)`, a
   `CountryProfile` made by the pack's `Country.profile_factory` when the country first connects to the person
-  (residence, citizenship, an account or job), and kept after they leave. The U.S. one, `USProfile`
+  (residence, citizenship, an account or job, or a country block in the spec, `people[].canada`, which the builder
+  delivers as `profile.spec_block`), and kept after they leave. The U.S. one, `USProfile`
   (`countries/us/profile.py`), holds the filing status, returns, AGI history, carryforwards, estimated-payment
   policy, payment records and the April balance; `Person` keeps those old attribute names as properties over it.
 - **Public pensions.** `Country.public_pensions` lists a country's programs (`PublicPension`,

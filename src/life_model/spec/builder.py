@@ -14,7 +14,8 @@ the builder then constructs, for all people at each step:
 1. model (:func:`create_model`: seed, scenario, economy overrides) and the one ``Family`` (with the
    spec's household ``withdrawal_order`` and ``withdrawal_floors``);
 2. people (``Spending`` then ``Person``), in :func:`people_order` (marriage heads first, in
-   ``relationships`` order, each followed by their spouse; then everyone else by id);
+   ``relationships`` order, each followed by their spouse; then everyone else by id), each country block a
+   person sets going to their profile for that country (``CountryProfile.spec_block``);
 3. bank accounts (the ``primary`` one first), then jobs (``Salary``, ``Job``), then 401ks, then
    stock plans;
 4. other accounts in kind order: brokerage, traditional_ira, roth_ira, hsa, inherited_pretax,
@@ -535,7 +536,17 @@ class _Builder:
         )
         person.spec_id = p.id
         self.built.people[p.id] = person
+        self.deliver_country_blocks(person, p)
         return person
+
+    @staticmethod
+    def deliver_country_blocks(person, p: s.Person) -> None:
+        """Give each country block the spec person sets (``people[].<block_field>``) to the person's profile for that
+        country (``CountryProfile.spec_block``), connecting the country to them."""
+        for fragment in fragments.fragments():
+            block = getattr(p, fragment.block_field, None) if fragment.block_field is not None else None
+            if block is not None:
+                person.connect_country(fragment.country).spec_block = block
 
     # --- residence ---
 

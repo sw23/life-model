@@ -26,7 +26,8 @@ U.S. pack (`countries/us/__init__.py`) is the worked example; the test packs ZZ 
    year)`, never `model.config` (which stays the U.S. view). A scenario patches it under `countries: {CC: ...}`.
 3. **Spec fragment** (`spec_fragment=`, a zero-argument callable returning a `SpecFragment`): the residence entry
    model (`{from, country: CC, <region field>}`), a person block, account kinds, events and elections. The schema
-   picks the fragments up at import; `scripts/generate_household_spec_docs.py` documents them.
+   picks the fragments up at import; `scripts/generate_household_spec_docs.py` documents them. The builder delivers
+   a person's block to their profile for the country (`person.profile(cc).spec_block`), connecting the country.
 4. **Tax system** (`tax_system=`): a `TaxSystem` (below), usually inheriting `TaxSystemDefaults`. Start with
    `connections`, `filing_units`, `compute` and `settle`; add `payroll` / `withholding` / `covered_earnings` for its
    jobs, `instalments` and `balance_labels` for paying as it goes, `treatment` for account kinds, `on_death` /

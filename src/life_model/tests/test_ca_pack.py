@@ -373,16 +373,16 @@ def _minimal(**changes) -> str:
 
 
 class TestEngineGaps(unittest.TestCase):
-    """Mechanisms the Canadian features need from the engine that it does not provide yet. Each test is what a
-    filled-in feature would rely on; it is expected to fail until the engine closes the gap (then remove the mark)."""
+    """Mechanisms the Canadian features need from the engine. Each test is what a filled-in feature would rely on; one
+    the engine does not provide yet is an expected failure (remove the mark when the engine closes the gap)."""
 
-    @unittest.expectedFailure
     def test_the_person_block_reaches_the_pack(self):
-        """The builder has no hook that hands a fragment's person block (people[].canada) to its pack."""
+        """The builder hands a person's people[].canada block to their Canadian profile."""
         fill(self, "federal_tax", "ontario_tax", "gst_credit")
         model = build(_minimal(person={"canada": {"pension_split": "none"}}), seed=1, checks="strict")
         person = next(a for a in model.agents if isinstance(a, Person) and a.name == "Rae")
-        self.assertIsNotNone(getattr(person.profile("CA"), "spec_block", None))
+        self.assertIsInstance(person.profile("CA"), CAProfile)
+        self.assertEqual(person.profile("CA").spec_block.pension_split, "none")
 
     @unittest.expectedFailure
     def test_a_canadian_event_compiles(self):

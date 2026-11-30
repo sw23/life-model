@@ -11,7 +11,8 @@ A pack describes its part of the spec as a :class:`SpecFragment`:
   state: NY}``), the object form of ``people[].residency``; it subclasses ``schema.ResidenceEntry`` (the
   ``from`` month) and adds ``country`` and the country's region field. The schema also adds the region
   field (``Country.region_field``) to ``people[]`` and the ``move`` event when it is not already there;
-* ``person_block``: its person-level block model, the field ``people[].<block_field>``;
+* ``person_block``: its person-level block model, the field ``people[].<block_field>``. The builder delivers a
+  person's block to their profile for the country (``CountryProfile.spec_block``), where the pack reads it;
 * ``accounts``: its account kinds (models discriminated on ``kind``);
 * ``account_kinds``: the codes of its registered account kinds (``Country.account_kinds``) written with the
   generic ``{kind: <code>, country: <cc>}`` entry (``schema.RegisteredAccount``);
@@ -70,7 +71,8 @@ class SpecFragment:
     country: str
     #: The residence entry model; its ``country`` field is ``Literal[<country>]``.
     residence: type[BaseModel] | None = None
-    #: The person-level block model, placed at ``people[].<block_field>``.
+    #: The person-level block model, placed at ``people[].<block_field>``; a person's block is delivered to their
+    #: profile for the country (``CountryProfile.spec_block``) when the household is built.
     person_block: type[BaseModel] | None = None
     #: The person field name of the block (``"canada"``); given exactly when ``person_block`` is.
     block_field: str | None = None

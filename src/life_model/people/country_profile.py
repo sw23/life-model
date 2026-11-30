@@ -15,6 +15,9 @@ A country pack supplies its profile class as ``Country.profile_factory`` (``(per
 without one a profile is this empty container. The U.S. pack's is
 :class:`~life_model.countries.us.profile.USProfile`, which holds the U.S. tax state that
 ``Person`` also exposes under its legacy attribute names.
+
+A person's block of a country's fields in the household spec (``people[].canada``) is delivered to their profile
+for that country as :attr:`CountryProfile.spec_block` when the household is built, where the pack reads it.
 """
 
 from typing import TYPE_CHECKING, Any
@@ -42,6 +45,9 @@ class CountryProfile:
         #: What the country's health system remembers about the person, kept across a move away and
         #: back: the U.S. ``"medicare_enrolled"`` month, for example.
         self.health: dict[str, Any] = {}
+        #: The person's block of this country's fields in the household spec (``people[].<block_field>``, the
+        #: country fragment's ``person_block`` model), which the spec builder delivers here; None without one.
+        self.spec_block: Any = None
 
     def __repr__(self) -> str:
         return f"CountryProfile({self.country!r}, person={self.person.name!r})"

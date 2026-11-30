@@ -21,7 +21,7 @@ read from ``agent.spec_id``.
 Lossy cases (documented, not errors): a value equal to the core/config default extracts as
 "unset"; an age-banded term policy with custom multipliers extracts as ``age_banded``; a home
 bought with ``purchase: true`` extracts as already owned; a fired event is gone (its effect is in
-the state); retired jobs are omitted.
+the state); retired jobs are omitted; a country block (``people[].canada``) is the one the spec gave.
 """
 
 import re
@@ -413,7 +413,18 @@ class _Extractor:
             ),
             self_employment=self.self_employment(person, job_ids),
             **self.policies(person),
+            **self.country_blocks(person),
         )
+
+    @staticmethod
+    def country_blocks(person) -> dict[str, Any]:
+        """Each country block the person's profiles hold (``CountryProfile.spec_block``), by its spec field."""
+        blocks = {}
+        for fragment in fragments.fragments():
+            profile = person.profiles.get(fragment.country) if fragment.block_field is not None else None
+            if profile is not None and profile.spec_block is not None:
+                blocks[fragment.block_field] = profile.spec_block
+        return blocks
 
     def spending(self, spending) -> s.Spending | None:
         if getattr(spending, "spec_omitted", False) and spending.base == 0 and not spending.categories:
