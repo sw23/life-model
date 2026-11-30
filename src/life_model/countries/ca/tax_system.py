@@ -1,0 +1,429 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""The Canadian tax system, :class:`CATaxSystem` (``Country.tax_system`` of the CA pack).
+
+It implements every :class:`~life_model.tax_system.TaxSystem` method. What does not depend on Canadian law is real:
+
+* **Connections.** Canada taxes a person it is connected to (``person.profile("CA")`` exists: a residence there, an
+  account or a job there) as ``RESIDENT`` in the months they live in Canada and ``NONRESIDENT`` in the others. A
+  person never connected to Canada has no connection, so a household without a Canadian link never reaches this
+  code past that check.
+* **Filing.** Everyone files their own return: one ``FilingUnit`` per person, kind ``"individual"``. The household
+  interactions (credit transfers, pension splitting) are the ``federal_tax`` feature's.
+* **The calendar.** The calendar year, settled on April 30 of the next year
+  (:data:`~life_model.countries.ca.calendar.CA_TAX_CALENDAR`); benefits over the July-to-June benefit year that a
+  return determines (:meth:`benefits`).
+* **The return's structure** (:meth:`compute`): the year's income in CAD (:meth:`income`), the federal part
+  (:meth:`federal_tax`), the province's part (:meth:`provincial_tax`, Ontario's :meth:`ontario_tax`) and, for a
+  person with Canadian pay, the payroll contributions settled on the return (:meth:`payroll_settlement`), less what
+  was withheld and paid in instalments during the year (recorded in ``person.profile("CA").payments``). The result
+  is a neutral ``TaxResult`` in CAD whose ``detail`` is a :class:`~life_model.countries.ca.returns.CAReturn`.
+* **Settlement** (:meth:`settle`): a year paid as it went (withholding or instalments) accrues its balance to
+  ``TaxDue:<id>:CA`` / ``TaxRefund:<id>:CA``, settled on April 30; otherwise the year's tax is paid as a December
+  lump, the same rule the engine applies to every system.
+
+Each method that needs Canadian law raises :class:`~life_model.countries.ca.features.CountryFeatureMissing`, naming
+its feature, until that feature is filled in; its docstring says which. The validator refuses a household that
+needs a missing feature before it is built (``country_data_incomplete``), so these errors are a backstop. Filling a
+feature in means replacing the ``raise missing(...)`` of its methods with the rule, reading the year's values from
+``member.model.year_config_for("CA", year).this_year`` (:class:`~life_model.countries.ca.config.CATaxYear`).
+"""
+
+from collections.abc import Iterable
+from typing import Any
+
+from ...ledger import FlowKind
+from ...tax.income import IncomeType
+from ...tax_system import (
+    NONRESIDENT,
+    RESIDENT,
+    AccountTreatment,
+    FilingUnit,
+    PayrollItem,
+    RegionPack,
+    ScheduledPayment,
+    Segment,
+    TaxInputs,
+    TaxResult,
+    TaxSystemDefaults,
+    WithheldTax,
+    YearEndSettlement,
+)
+from .accounts import KIND_FEATURES
+from .calendar import CA_TAX_CALENDAR, benefit_year_months
+from .features import missing
+from .profile import ca_profile
+from .provinces import PROVINCES, require_pack
+from .returns import NO_PART, CAIncome, CAIncomeItem, CAReturn, TaxPart
+
+__all__ = ["CA_TAX_SYSTEM", "PAY_TYPES", "CATaxSystem", "spread_over_benefit_year"]
+
+#: The income types that are pay from work (a person with Canadian pay has a payroll part on the return).
+PAY_TYPES = (IncomeType.WAGES, IncomeType.SELF_EMPLOYMENT)
+
+
+class CATaxSystem(TaxSystemDefaults):
+    """Canada's tax system (see the module docstring)."""
+
+    country = "CA"
+    currency = "CAD"
+    calendar = CA_TAX_CALENDAR
+
+    def __repr__(self) -> str:
+        return "CATaxSystem()"
+
+    # ----------------------------------------------------------------------------------------------
+    # Who Canada taxes, and how they file
+    # ----------------------------------------------------------------------------------------------
+
+    def connections(self, person: Any, year: int) -> list[Segment]:
+        """``RESIDENT`` in the months ``person`` lives in Canada, ``NONRESIDENT`` in the others, for a person Canada is
+        connected to; nothing for anyone else. (Taxing a non-resident's Canadian income is the ``cross_border``
+        feature's: :meth:`compute` raises for a return with non-resident months.)"""
+        profiles = getattr(person, "profiles", None)
+        if not isinstance(profiles, dict) or self.country not in profiles:
+            return []
+        kinds = [
+            RESIDENT if person.residence_at(year, month).country == self.country else NONRESIDENT
+            for month in range(1, 13)
+        ]
+        segments = []
+        start = 1
+        for month in range(2, 14):
+            if month == 13 or kinds[month - 1] is not kinds[start - 1]:
+                segments.append(Segment(kinds[start - 1], start, month - 1))
+                start = month
+        return segments
+
+    def filing_units(self, people: Any, year: int, household: Any) -> list[FilingUnit]:
+        """One individual return per person."""
+        return [FilingUnit(self.country, year, (person,), "individual") for person in people]
+
+    def pays_separately(self, person: Any, year: int) -> bool:
+        """False: filing individually is not an election that keeps a couple's money apart."""
+        return False
+
+    def region_packs(self, unit: FilingUnit, year: int) -> list[RegionPack]:
+        """The provinces the member lived in during ``year``, each with its months (``pack`` is the
+        :class:`~life_model.countries.ca.provinces.Province`)."""
+        (member,) = unit.members
+        months: dict[str, list[int]] = {}
+        for month in range(1, 13):
+            place = member.residence_at(year, month)
+            if place.country == self.country:
+                months.setdefault(place.region, []).append(month)
+        return [
+            RegionPack(self.country, code, tuple(found), PROVINCES.get(code))
+            for code, found in months.items()
+            if code is not None
+        ]
+
+    # ----------------------------------------------------------------------------------------------
+    # The return
+    # ----------------------------------------------------------------------------------------------
+
+    def income(self, member: Any, year: int, inputs: TaxInputs) -> CAIncome:
+        """``member``'s income entries for ``year`` so far, then their hypothetical additions in ``inputs``, each in
+        CAD at the rate of its own month (a hypothetical entry without a month, at the current month's).
+
+        This conversion is the scaffold's; the CRA's rule for foreign-currency income (the rate on the day, or the
+        year's average) is the ``cross_border`` feature's to set."""
+        model = member.model
+        fx = model.fx
+
+        def item(entry) -> CAIncomeItem:
+            month = entry.month if entry.month is not None else model.month
+            return CAIncomeItem(
+                entry, month, entry.amount_in(self.currency, fx), entry.amount_in(self.currency, fx, field="gross")
+            )
+
+        items = [item(entry) for entry in member.income.entries]
+        items += [item(entry) for who, entry in inputs.hypothetical if who is member]
+        return CAIncome(year, tuple(items))
+
+    def province_of(self, member: Any, year: int) -> str:
+        """The province whose tax applies to ``member``'s return for ``year``.
+
+        Raises:
+            UnknownRegionError: the member lived in a province without a tax pack, or in Canada without a province.
+        """
+        codes = [pack.region for pack in self.region_packs(FilingUnit(self.country, year, (member,), ""), year)]
+        if not codes:
+            require_pack(None)
+        for code in codes:
+            require_pack(code)
+        return codes[-1]
+
+    def compute(self, unit: FilingUnit, year: int, inputs: TaxInputs) -> TaxResult:
+        """``unit``'s return for ``year`` (see the module docstring). It records nothing.
+
+        Raises:
+            CountryFeatureMissing: a part the return needs is not filled in (``federal_tax``, the province's,
+                ``payroll``), or the return has non-resident months or a foreign tax input (``cross_border``).
+            UnknownRegionError: the member lived in a province without a tax pack.
+        """
+        (member,) = unit.members
+        if any(segment.kind is not RESIDENT for segment in self.connections(member, year)) or inputs.foreign_tax:
+            raise missing("cross_border")
+        province = self.province_of(member, year)
+        income = self.income(member, year, inputs)
+        federal = self.federal_tax(member, year, income, inputs)
+        provincial = self.provincial_tax(province, member, year, income, federal, inputs)
+        payroll = self.payroll_settlement(member, year, income) if income.total(*PAY_TYPES) else NO_PART
+        payments = ca_profile(member).payments.get(year)
+        withheld = payments.withheld if payments is not None else 0.0
+        instalments = payments.instalments if payments is not None else 0.0
+        parts = (federal, provincial)
+        total = federal.total + provincial.total + payroll.total
+        return TaxResult(
+            self.country,
+            year,
+            self.currency,
+            income_tax_national=federal.tax,
+            income_tax_regional=provincial.tax,
+            payroll_employee=payroll.total,
+            credits_nonrefundable_used=sum(part.credits_nonrefundable for part in parts),
+            credits_refundable=sum(part.credits_refundable for part in parts),
+            other_taxes=sum(part.other_taxes for part in parts),
+            total=total,
+            withheld=withheld,
+            instalments_paid=instalments,
+            balance_due=total - withheld - instalments,
+            marginal_rate=federal.marginal_rate + provincial.marginal_rate,
+            by_member={member.unique_id: total},
+            detail=CAReturn(
+                member.unique_id, year, province, income, federal, provincial, payroll, withheld, instalments
+            ),
+        )
+
+    def federal_tax(self, member: Any, year: int, income: CAIncome, inputs: TaxInputs) -> TaxPart:
+        """The federal part of ``member``'s T1 for ``year``: tax on taxable income less the non-refundable credits,
+        the OAS recovery tax, and the T1 lines it fills.
+
+        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``federal_tax`` feature is
+        filled in."""
+        raise missing("federal_tax")
+
+    def provincial_tax(
+        self, province: str, member: Any, year: int, income: CAIncome, federal: TaxPart, inputs: TaxInputs
+    ) -> TaxPart:
+        """The part of ``member``'s return for ``province`` (only Ontario has a pack: :meth:`ontario_tax`)."""
+        if province == "ON":
+            return self.ontario_tax(member, year, income, federal, inputs)
+        require_pack(province)  # raises for a province without a pack
+        raise AssertionError(f"province {province} has a pack but no part in provincial_tax")
+
+    def ontario_tax(self, member: Any, year: int, income: CAIncome, federal: TaxPart, inputs: TaxInputs) -> TaxPart:
+        """The ON428 part of ``member``'s return for ``year``, figured on federal taxable income (``federal.lines``):
+        Ontario tax less its credits, the surtax, the Ontario Health Premium and the Ontario tax reduction.
+
+        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``ontario_tax`` feature is
+        filled in."""
+        raise missing("ontario_tax")
+
+    def payroll_settlement(self, member: Any, year: int, income: CAIncome) -> TaxPart:
+        """The payroll contributions settled on ``member``'s return for ``year``: the refund of CPP and EI
+        over-contributed across employers (negative), and self-employed CPP.
+
+        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``payroll`` feature is
+        filled in."""
+        raise missing("payroll")
+
+    def settle(self, unit: FilingUnit, year: int, inputs: TaxInputs, *, paid_as_you_go: bool) -> YearEndSettlement:
+        """Figure ``unit``'s return for ``year``, record it in the member's profile and return the line its payment
+        unit pays: the balance after withholding and instalments when the year was paid as it went, else the year's
+        tax."""
+        from ...people.payment_unit import BillLine
+
+        (member,) = unit.members
+        result = self.compute(unit, year, inputs)
+        ca_profile(member).returns[year] = result
+        owed = result.balance_due if paid_as_you_go else result.total
+        line = BillLine(owed, FlowKind.TAX, member, f"{year} Canadian income tax", sink="CA: Canada Revenue Agency")
+        return YearEndSettlement(self.currency, result.total, [line], result=result)
+
+    def expected_unpaid(self, unit: FilingUnit, year: int) -> float:
+        """The year's tax on the income so far, less what was withheld and paid in instalments (never negative)."""
+        result = self.compute(unit, year, TaxInputs())
+        return max(0.0, result.balance_due)
+
+    def pays_during_year(self, unit: FilingUnit, year: int) -> bool:
+        """Whether any member had income tax withheld or paid an instalment toward ``year``."""
+        for member in unit.members:
+            payments = ca_profile(member).payments.get(year)
+            if payments is not None and (payments.withheld or payments.instalments):
+                return True
+        return False
+
+    # ----------------------------------------------------------------------------------------------
+    # Pay
+    # ----------------------------------------------------------------------------------------------
+
+    def withholds_from(self, job: Any) -> bool:
+        """Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``payroll`` feature is
+        filled in."""
+        raise missing("payroll")
+
+    def payroll(self, job: Any, pay: Any) -> list[PayrollItem]:
+        """CPP, CPP2 and EI on one payment by a job in Canada.
+
+        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``payroll`` feature is
+        filled in."""
+        raise missing("payroll")
+
+    def withholding(self, job: Any, pay: Any) -> WithheldTax:
+        """The federal and provincial income tax withheld from one payment to a Canadian resident.
+
+        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``payroll`` feature is
+        filled in."""
+        raise missing("payroll")
+
+    def covered_earnings(self, job: Any, wages: float, items: "tuple[PayrollItem, ...]" = (), *, kind: str = "wages"):
+        """The CPP coverage one payment by a job in Canada earns.
+
+        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``payroll`` feature is
+        filled in."""
+        raise missing("payroll")
+
+    def record_withholding(self, job: Any, items: "tuple[PayrollItem, ...]") -> None:
+        """Record what was withheld for Canada from one payment toward the owner's return: income tax (an item
+        without a program) and each contribution with its wages."""
+        payments = ca_profile(job.owner).payments_for(job.model.year)
+        for item in items:
+            if item.program is None:
+                payments.withheld += item.employee
+            else:
+                payments.contributions[item.name] = payments.contributions.get(item.name, 0.0) + item.employee
+                payments.contribution_wages[item.name] = payments.contribution_wages.get(item.name, 0.0) + item.wages
+
+    def payroll_checks(self, model: Any, year: int) -> list:
+        """Nothing when no contribution was withheld for Canada this year; otherwise raises
+        :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``payroll`` feature is filled in
+        (the checks need the year's rates and maximums)."""
+        if "CA" not in getattr(model, "countries", ()):
+            return []
+        for person in _connected(model):
+            payments = ca_profile(person).payments.get(year)
+            if payments is not None and payments.contributions:
+                raise missing("payroll")
+        return []
+
+    def pays_instalments(self, person: Any) -> bool:
+        """Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``payroll`` feature is
+        filled in (the calendar has no instalment dates until then, so this is not asked)."""
+        raise missing("payroll")
+
+    def instalments(self, unit: FilingUnit, year: int, month: int) -> list:
+        """Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``payroll`` feature is
+        filled in."""
+        raise missing("payroll")
+
+    # ----------------------------------------------------------------------------------------------
+    # Accounts and gains
+    # ----------------------------------------------------------------------------------------------
+
+    def treatment(self, kind: Any, person: Any, year: int) -> AccountTreatment | None:
+        """How Canada taxes an account of ``kind``.
+
+        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the kind's feature is filled in
+        (:data:`~life_model.countries.ca.accounts.KIND_FEATURES`; ``cross_border`` for another country's kind)."""
+        if kind.country == self.country:
+            raise missing(KIND_FEATURES[kind.code])
+        raise missing("cross_border")
+
+    def capital_gain(self, disposition: Any, person: Any):
+        """The gain on ``disposition`` from the person's ACB pool (``person.profile("CA").acb_pools``).
+
+        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``non_registered_acb``
+        feature is filled in."""
+        raise missing("non_registered_acb")
+
+    # ----------------------------------------------------------------------------------------------
+    # Benefits paid through the return
+    # ----------------------------------------------------------------------------------------------
+
+    def benefits(self, unit: FilingUnit, year: int) -> list[ScheduledPayment]:
+        """The benefits ``unit``'s return for ``year`` determines, paid over the benefit year that follows
+        (:func:`~life_model.countries.ca.calendar.benefit_year_months`): the Canada Child Benefit for a household with
+        children, and the GST/HST credit."""
+        (member,) = unit.members
+        payments = []
+        if list(getattr(member, "children", ()) or ()):
+            payments += self.ccb(unit, year)
+        payments += self.gst_credit(unit, year)
+        return payments
+
+    def ccb(self, unit: FilingUnit, year: int) -> list[ScheduledPayment]:
+        """The Canada Child Benefit ``unit``'s return for ``year`` determines, monthly over the benefit year
+        (:func:`spread_over_benefit_year`).
+
+        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``ccb`` feature is filled
+        in."""
+        raise missing("ccb")
+
+    def gst_credit(self, unit: FilingUnit, year: int) -> list[ScheduledPayment]:
+        """The GST/HST credit ``unit``'s return for ``year`` determines, quarterly over the benefit year.
+
+        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``gst_credit`` feature is
+        filled in."""
+        raise missing("gst_credit")
+
+    # ----------------------------------------------------------------------------------------------
+    # Homes, deaths and moves
+    # ----------------------------------------------------------------------------------------------
+
+    def housing_items(self, home: Any, person: Any, year: int):
+        """No mortgage-interest deduction, and the principal residence exemption on a sale.
+
+        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``housing`` feature is
+        filled in."""
+        raise missing("housing")
+
+    def on_death(self, person: Any, month: tuple[int, int]) -> None:
+        """The deemed disposition at death and the final return.
+
+        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``death`` feature is filled
+        in."""
+        raise missing("death")
+
+    def basis_at_death(self, asset: Any, *, share: float = 1.0) -> float | None:
+        """Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``death`` feature is
+        filled in."""
+        raise missing("death")
+
+    def estate_tax(self, estate: Any) -> None:
+        """None: Canada levies no estate or inheritance tax (a death's tax is on the final return,
+        :meth:`on_death`)."""
+
+    def on_emigrate(self, person: Any, month: tuple[int, int]) -> None:
+        """Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``cross_border`` feature
+        is filled in."""
+        raise missing("cross_border")
+
+    def on_immigrate(self, person: Any, month: tuple[int, int]) -> None:
+        """Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``cross_border`` feature
+        is filled in."""
+        raise missing("cross_border")
+
+
+def spread_over_benefit_year(kind: str, amount: float, tax_year: int, recipient: int | None) -> list[ScheduledPayment]:
+    """``amount`` (a year's benefit) paid in equal monthly parts over the benefit year ``tax_year``'s return
+    determines, as :class:`~life_model.tax_system.ScheduledPayment`\\ s."""
+    months = benefit_year_months(tax_year)
+    return [ScheduledPayment(kind, when, amount / len(months), recipient) for when in months]
+
+
+def _connected(model: Any) -> Iterable[Any]:
+    """The people in ``model`` that Canada is connected to."""
+    from ...people.person import Person
+
+    for agent in model.agents:
+        if isinstance(agent, Person) and "CA" in agent.profiles:
+            yield agent
+
+
+#: Canada's tax system.
+CA_TAX_SYSTEM = CATaxSystem()

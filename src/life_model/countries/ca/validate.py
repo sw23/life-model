@@ -1,0 +1,325 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""The Canadian validator checks (the CA fragment's ``SpecFragment.checks``).
+
+:func:`check_spec` works out which features (:mod:`life_model.countries.ca.features`) a household spec uses and
+reports each one that is not filled in:
+
+* ``country_data_incomplete`` (an error) for a :data:`~life_model.countries.ca.features.MISSING` feature, naming
+  the feature and what in the spec needs it;
+* ``country_data_partial`` (a warning) for a :data:`~life_model.countries.ca.features.PARTIAL` one, with its note;
+* ``country_feature_not_modeled`` (a warning) for the GST/HST credit, which any resident household may receive but
+  none has to (so it does not block a run);
+* ``missing_region`` and ``unknown_region`` (errors) for a Canadian residence without a province, or in a province
+  without a tax pack.
+
+What needs which feature is :func:`needed_features`; each feature's ``needed_by`` text in ``features.py`` says the
+same in words, and the two should change together. A spec with no Canadian residence, item or block gets no
+finding and costs one pass over its people.
+"""
+
+from collections.abc import Iterator
+from functools import lru_cache
+from typing import Any
+
+from .accounts import KIND_FEATURES
+from .features import DONE, GUIDE, MISSING, PARTIAL, feature
+from .provinces import PROVINCES
+
+__all__ = ["check_spec", "needed_features"]
+
+CA = "CA"
+US = "US"
+
+#: Spec account models of U.S. kinds (a Canadian resident holding one needs ``cross_border``).
+_US_ACCOUNT_MODELS = (
+    "Job401k",
+    "TraditionalIRA",
+    "RothIRA",
+    "HealthSavingsAccount",
+    "Plan529",
+    "InheritedPretaxAccount",
+)
+#: Features that warn rather than block: a benefit a household may receive, but need not.
+_WARN_ONLY = frozenset({"gst_credit"})
+
+
+@lru_cache(maxsize=1)
+def _packaged_config():
+    from .config import CAConfigModel
+
+    return CAConfigModel.load_defaults()
+
+
+def _country_config(config: Any):
+    """The Canadian config the spec runs with: a scenario's patched one, else the packaged defaults."""
+    patched = getattr(config, "country_models", {}).get(CA) if config is not None else None
+    return patched if patched is not None else _packaged_config()
+
+
+def _place(item: Any) -> tuple[str, str | None]:
+    """``(country, province)`` of a person or a residence entry (a U.S. pair form is ``("US", state)``)."""
+    if isinstance(item, (list, tuple)):
+        return US, item[1]
+    country = getattr(item, "country", None) or US
+    return country, getattr(item, "province", None) if country == CA else None
+
+
+def _run_months(spec) -> tuple[int, int]:
+    meta = spec.meta
+    start_month = int(meta.start.split("-")[1]) if meta.start is not None else 1
+    end = meta.end_year if meta.end_year is not None else meta.start_year + 50
+    return meta.start_year * 12 + start_month - 1, end * 12 + 11
+
+
+def _month(ym: str) -> int:
+    year, month = (int(part) for part in ym.split("-"))
+    return year * 12 + month - 1
+
+
+def _residences(spec, person) -> list[tuple[str, tuple[str, str | None]]]:
+    """``(path, (country, province))`` of each residence ``person`` has during the run (the first one, then each
+    ``residency`` entry that starts in or before the run's last month and is not superseded before its first)."""
+    first, last = _run_months(spec)
+    index = next(i for i, p in enumerate(spec.people) if p is person)
+    timeline = [(first, f"people[{index}]", _place(person))]
+    for k, entry in enumerate(person.residency or ()):
+        when = _month(entry[0] if isinstance(entry, (list, tuple)) else entry.from_)
+        timeline.append((when, f"people[{index}].residency[{k}]", _place(entry)))
+    timeline.sort(key=lambda row: row[0])
+    found = []
+    for position, (when, path, place) in enumerate(timeline):
+        following = timeline[position + 1][0] if position + 1 < len(timeline) else last + 1
+        if when <= last and following > first:
+            found.append((path, place))
+    return found
+
+
+def _involves_canada(spec) -> bool:
+    for person in spec.people:
+        if person.country == CA or getattr(person, "canada", None) is not None:
+            return True
+        if any(_place(entry)[0] == CA for entry in person.residency or ()):
+            return True
+        for collection in ("jobs", "accounts", "debts", "housing", "insurance"):
+            if any(getattr(item, "country", None) == CA for item in getattr(person, collection)):
+                return True
+    for event in spec.events:
+        if getattr(event, "country", None) == CA or getattr(getattr(event, "account", None), "country", None) == CA:
+            return True
+    return False
+
+
+def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]]:
+    """Each feature ``spec`` needs, with ``(path, why)`` for every use, in the order found (``config``: the
+    ``FinancialConfig`` it runs with, for the Canadian year table; the packaged one when None)."""
+    from ...spec import schema as s
+
+    needs: dict[str, list[tuple[str, str]]] = {}
+
+    def need(code: str, path: str, why: str) -> None:
+        needs.setdefault(code, []).append((path, why))
+
+    _, last = _run_months(spec)
+    residents = set()
+    movers = {event.person for event in spec.events if isinstance(event, s.MoveEvent)}
+    spouses = {}
+    for marriage in spec.relationships.marriages:
+        a, b = marriage.spouses
+        spouses[a], spouses[b] = b, a
+    for event in spec.events:
+        if isinstance(event, s.MarryEvent):
+            spouses[event.person], spouses[event.spouse] = event.spouse, event.person
+
+    for i, person in enumerate(spec.people):
+        path = f"people[{i}]"
+        places = _residences(spec, person)
+        countries = {country for _, (country, _) in places}
+        in_canada = CA in countries
+        moves = person.id in movers or spouses.get(person.id) in movers
+        if in_canada:
+            residents.add(person.id)
+        if in_canada and (countries != {CA} or moves):
+            need("cross_border", path, "a Canadian residence for part of the run")
+        if not in_canada:
+            for collection in ("jobs", "accounts", "debts", "housing", "insurance"):
+                for k, item in enumerate(getattr(person, collection)):
+                    if getattr(item, "country", None) == CA:
+                        need("cross_border", f"{path}.{collection}[{k}]", "a Canadian item of a non-resident")
+            if getattr(person, "canada", None) is not None:
+                need("cross_border", f"{path}.canada", "Canadian fields of a non-resident")
+            continue
+
+        need("federal_tax", path, "a Canadian resident")
+        for place_path, (country, province) in places:
+            if country == CA and province is not None and PROVINCES.get(province) is not None:
+                tax_feature = PROVINCES[province].tax_feature
+                if tax_feature is not None:
+                    need(tax_feature, place_path, f"a resident of {PROVINCES[province].name}")
+        if person.jobs or person.self_employment is not None:
+            need("payroll", f"{path}.jobs" if person.jobs else f"{path}.self_employment", "work in Canada")
+        if person.social_security is not None:
+            need("cross_border", f"{path}.social_security", "U.S. Social Security")
+        block = getattr(person, "canada", None)
+        if block is not None:
+            for name, code in (("cpp", "cpp"), ("oas", "oas"), ("tfsa_room", "tfsa"), ("rrsp_room", "rrsp")):
+                if getattr(block, name) is not None:
+                    need(code, f"{path}.canada.{name}", f"people[].canada.{name}")
+        for k, account in enumerate(person.accounts):
+            for code, why in _account_features(account):
+                need(code, f"{path}.accounts[{k}]", why)
+        for k, item in enumerate(person.housing):
+            if isinstance(item, s.Home):
+                need("housing", f"{path}.housing[{k}]", "a home")
+        for collection in ("jobs", "debts", "housing", "insurance"):
+            for k, item in enumerate(getattr(person, collection)):
+                if getattr(item, "country", None) not in (None, CA):
+                    need("cross_border", f"{path}.{collection}[{k}]", f"an item in {item.country}")
+        healthcare = person.healthcare
+        if healthcare is not None and (
+            healthcare.medical_costs
+            or healthcare.medical_costs_annual is not None
+            or healthcare.medicare
+            or healthcare.long_term_care
+        ):
+            need("health", f"{path}.healthcare", "health costs")
+        if person.mortality == "stochastic":
+            need("life_table", f"{path}.mortality", "stochastic mortality")
+            need("death", f"{path}.mortality", "a death in the run (stochastic mortality)")
+        elif person.mortality == "fixed_age" and person.death_age is not None:
+            birth = int(person.birth.split("-")[0]) if person.birth is not None else spec.meta.start_year - person.age
+            if (birth + person.death_age) * 12 <= last:
+                need("death", f"{path}.death_age", "a death in the run")
+        if person.children:
+            need("ccb", f"{path}.children", "a child")
+
+    for i, event in enumerate(spec.events):
+        path = f"events[{i}]"
+        if event.person not in residents:
+            if isinstance(event, s.MoveEvent) and event.country == CA:
+                need("cross_border", path, "a move to Canada")
+            continue
+        action = event.action
+        if action == "convert_rrsp_to_rrif":
+            need("rrif", path, "a convert_rrsp_to_rrif event")
+        elif action == "hbp_withdrawal":
+            need("hbp", path, "an hbp_withdrawal event")
+        elif action == "die":
+            need("death", path, "a die event")
+        elif action == "buy_home":
+            need("housing", path, "a home purchase")
+        elif action == "claim_public_pension" and event.program in ("ca_cpp", "ca_oas"):
+            need("cpp" if event.program == "ca_cpp" else "oas", path, f"a claim on {event.program}")
+        account = getattr(event, "account", None)
+        if account is not None and not isinstance(account, str):
+            for code, why in _account_features(account):
+                need(code, f"{path}.account", why)
+    if residents:
+        need("gst_credit", f"people[{next(i for i, p in enumerate(spec.people) if p.id in residents)}]", "a resident")
+        published = _country_config(config).published_years()
+        if published and last // 12 > published[-1]:
+            need("indexation", "meta.end_year", f"years after {published[-1]}, the last in tax_years")
+    return needs
+
+
+def _account_features(account: Any) -> Iterator[tuple[str, str]]:
+    """The features an account a Canadian resident holds needs."""
+    from ...spec import schema as s
+
+    name = type(account).__name__
+    if isinstance(account, s.RegisteredAccount):
+        if account.country != CA:
+            yield "cross_border", f"a {account.kind} account of {account.country}"
+            return
+        code = KIND_FEATURES.get(account.kind)
+        if code is not None:
+            yield code, f"the {account.kind} account"
+        if account.kind in ("rrsp", "spousal_rrsp"):
+            yield "rrif", f"the {account.kind} account (an RRSP converts to a RRIF)"
+    elif isinstance(account, s.BrokerageAccount):
+        yield "non_registered_acb", "a brokerage account"
+    elif name in _US_ACCOUNT_MODELS:
+        yield "cross_border", f"a U.S. {account.kind} account"
+    if getattr(account, "country", None) not in (None, CA) and not isinstance(account, s.RegisteredAccount):
+        yield "cross_border", f"an account in {account.country}"
+
+
+def check_spec(spec, config) -> list:
+    """The Canadian findings for ``spec`` (see the module docstring); none for a spec without a Canadian link."""
+    if not _involves_canada(spec):
+        return []
+    from ...spec.validate import ERROR, WARNING, Finding
+
+    findings = list(_region_findings(spec))
+    for code, uses in needed_features(spec, config).items():
+        found = feature(code)
+        if found.status == DONE:
+            continue
+        path = uses[0][0]
+        reasons = "; ".join(dict.fromkeys(f"{why} ({where})" for where, why in uses))
+        if found.status == PARTIAL:
+            findings.append(
+                Finding(
+                    WARNING,
+                    path,
+                    f"Canada's {code!r} feature ({found.title}) is only partly filled in: {found.note} Used by: "
+                    f"{reasons}.",
+                    f"Check that the household does not reach what is left; see {GUIDE}.",
+                    "country_data_partial",
+                )
+            )
+        elif code in _WARN_ONLY:
+            findings.append(
+                Finding(
+                    WARNING,
+                    path,
+                    f"Canada's {code!r} feature ({found.title}) is not filled in yet: a {found.title} this household "
+                    "may receive is left out.",
+                    f"Accept the warning, or fill the feature in (see {GUIDE}).",
+                    "country_feature_not_modeled",
+                )
+            )
+        elif found.status == MISSING:
+            findings.append(
+                Finding(
+                    ERROR,
+                    path,
+                    f"Canada's {code!r} feature ({found.title}) is not filled in yet, and this household needs it: "
+                    f"{reasons}.",
+                    f"Remove what needs it, or fill the feature in: see {GUIDE} (docs/countries.md lists each "
+                    "feature's status).",
+                    "country_data_incomplete",
+                )
+            )
+    return findings
+
+
+def _region_findings(spec) -> Iterator:
+    """A Canadian residence must name a province, and one the pack can tax."""
+    from ...spec.validate import ERROR, Finding
+
+    for person in spec.people:
+        for path, (country, province) in _residences(spec, person):
+            if country != CA:
+                continue
+            packed = ", ".join(f"{p.name} ({p.code})" for p in PROVINCES.values() if p.tax_feature)
+            if province is None:
+                yield Finding(
+                    ERROR,
+                    path,
+                    "a Canadian residence needs a province: the province's tax applies to the return.",
+                    f"give province: one of {packed}.",
+                    "missing_region",
+                )
+            elif province in PROVINCES and PROVINCES[province].tax_feature is None:
+                yield Finding(
+                    ERROR,
+                    f"{path}.province",
+                    f"Canada has no tax pack for {PROVINCES[province].name} ({province}) yet, only for {packed}: a "
+                    "resident there cannot be simulated.",
+                    f"model the household in a province with a pack, or add the province's pack (see {GUIDE}).",
+                    "unknown_region",
+                )

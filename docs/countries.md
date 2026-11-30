@@ -1,7 +1,8 @@
 # Countries and tax systems
 
 life-model taxes a household through the tax systems of the countries it is connected to. The United
-States is the one built-in country; the code paths are country-neutral so that another country plugs in as a
+States is the one complete built-in country, and Canada's pack has its structure in place with its law being filled
+in (see [Canada](#canada)); the code paths are country-neutral so that another country plugs in as a
 pack of parts (a tax system, a config model, a spec fragment, a person profile) without changes to the
 engine. This page describes how to add a country, the protocols and who owns which rule, the tax-system protocol,
 its result record, how the tax coordinator orders and combines systems, the calendar rule, the public-pension
@@ -520,6 +521,69 @@ anything else, including a U.S. household with one foreign item.
   their own currencies.
 - **A spending budget that never moved** grows with the reporting currency's inflation, even in a foreign currency;
   only a moved budget follows its currency's CPI.
+
+## Canada
+
+The Canadian pack (`life_model/countries/ca/`) is for a household that lives in Ontario. Its structure is complete,
+and its Canadian law and data are filled in one *feature* at a time (`countries/ca/features.py`). Until a feature is
+filled in, the validator refuses a household that needs it with `country_data_incomplete`, naming the feature and
+what in the spec needs it, and the code that needs it raises `CountryFeatureMissing`. There are no placeholder
+numbers: a part that is not filled in is an error, never a guess.
+
+What is real today:
+
+- **The country.** `Country("CA")`, currency CAD, region field `province` with the 13 province and territory codes.
+  Only Ontario has a tax pack: a residence in another province or territory is an error (`unknown_region`), and a
+  Canadian residence needs a province (`missing_region`). Quebec, with its own return and pension plan, is not
+  modeled.
+- **The tax system** (`CATaxSystem`). Canada taxes a person connected to it (a residence, an account or a job there)
+  as a resident in the months they live in Canada and a non-resident otherwise; everyone files their own return; the
+  year settles on April 30 of the next year, or as a December lump when nothing was withheld or paid in instalments;
+  benefits run over the July-to-June benefit year that a return determines. A return is its income in CAD, the
+  federal part, the province's part and the payroll contributions settled on it (`TaxPart`s), recorded as a
+  `TaxResult` whose detail is a `CAReturn` with the form lines the parts report.
+- **The spec.** The residence entry `{from: YYYY-MM, country: CA, province: ON}`, the person block `people[].canada`
+  (the CPP statement, OAS residence before the run, TFSA and RRSP room, the pension-split election), the registered
+  account kinds `rrsp`, `spousal_rrsp`, `rrif`, `tfsa`, `fhsa`, `lira` and `rpp_dc` (`{kind: <code>, country: CA}`)
+  and the events `convert_rrsp_to_rrif` and `hbp_withdrawal`. See "Canada (CA)" under Countries in
+  [the spec reference](household-spec.md#countries) and [CanadaPerson](household-spec.md#canadaperson).
+- **The config** (`CAConfigModel`, `countries/ca/data/financial_defaults.yaml`): the year-keyed `tax_years` table
+  with one typed section per area, every value optional and none filled in. Each section names its primary source.
+- **The other parts.** The Canada Pension Plan (`ca_cpp`, a coverage record) and Old Age Security (`ca_oas`, a
+  residence record), the account kinds, the health system, the property rules, the mortality table, and the person
+  profile (`person.profile("CA")`), which keeps the year's payments, the settled returns and the adjusted cost base
+  pools (`ACBPool`, one per security across a person's accounts).
+
+The features and their status (generated from `features.py` by `scripts/generate_country_status.py`):
+
+<!-- BEGIN: Canada feature status (scripts/generate_country_status.py writes this table) -->
+
+| Feature | Status | What it covers | Needed by |
+|---|---|---|---|
+| `federal_tax` (Federal income tax (T1)) | missing | Net and taxable income, the federal brackets, the non-refundable credits at the lowest rate (basic personal amount and its phase-down, age, spouse, pension income, Canada employment, CPP and EI, medical expenses, charitable gifts), the dividend gross-up and credit, the capital-gain inclusion rate, the household pass (credit transfers, pension splitting, spousal RRSP attribution) and the federal AMT trigger test. | Every Canadian resident. |
+| `ontario_tax` (Ontario income tax (ON428)) | missing | The Ontario brackets and credits on federal taxable income, the surtax, the Ontario dividend credit, the Ontario Health Premium and the Ontario tax reduction. | Every Ontario resident. |
+| `payroll` (Payroll contributions and withholding) | missing | CPP (base and first additional), CPP2 and EI on each paycheque with the employer's share, the refund of over-contributions across employers on the return, self-employed CPP, income tax withholding (a flat rate, then the T4127 formulas) and instalments. | A Canadian resident with a job or self-employment. |
+| `rrsp` (Registered Retirement Savings Plan) | missing | RRSP and spousal RRSP room (earned income, the pension adjustment, carry-forward, the over-contribution allowance and its monthly tax), the deduction, withholding on withdrawals, spousal attribution, and defined-contribution registered pension plans. | An rrsp, spousal_rrsp or rpp_dc account; people[].canada.rrsp_room. |
+| `rrif` (Registered Retirement Income Fund) | missing | The conversion of an RRSP by the end of the year the owner reaches the conversion age, the minimum withdrawal by age (with the younger-spouse election), withholding above the minimum, and the locked-in LIRA and its conversion to a LIF. | An rrif or lira account; an RRSP (which must convert); a convert_rrsp_to_rrif event. |
+| `tfsa` (Tax-Free Savings Account) | missing | TFSA room accrual from the age of majority or arrival, a withdrawal restored on the next January 1, the over-contribution tax, and the successor holder at death. | A tfsa account; people[].canada.tfsa_room. |
+| `fhsa` (First Home Savings Account) | missing | The annual and lifetime limits with carry-forward, deductible contributions, the tax-free qualifying withdrawal for a first home, the transfer to an RRSP, and closure at the plan's time limit. | An fhsa account. |
+| `hbp` (Home Buyers' Plan) | missing | RRSP withdrawals for a first home up to the limit, repayment over the repayment period, and a shortfall added to income. | An hbp_withdrawal event. |
+| `non_registered_acb` (Non-registered accounts (adjusted cost base)) | missing | Gains on the average cost of identical properties across all of a taxpayer's accounts (the ACB pool), the superficial-loss rule, and foreign-currency holdings at each transaction's rate. | A brokerage account of a Canadian resident. |
+| `cpp` (Canada Pension Plan) | missing | The retirement pension from a statement estimate or the contributory record, the early and late adjustments, the post-retirement benefit, survivor rules, the death benefit and indexation. | people[].canada.cpp; a claim on ca_cpp. |
+| `oas` (Old Age Security) | missing | The OAS pension by years of residence, deferral, the increase at the later age, the recovery tax on the return, and the residence rule for payment abroad. | people[].canada.oas; a claim on ca_oas. |
+| `ccb` (Canada Child Benefit) | missing | The benefit per child by age band, phased out on adjusted family net income, paid monthly over the July-to-June benefit year. | A Canadian resident household with a child. |
+| `gst_credit` (GST/HST credit) | missing | The credit on adjusted family net income, paid quarterly over the July-to-June benefit year. | Every Canadian resident household (a warning: a credit the household may receive is left out). |
+| `housing` (Housing) | missing | CMHC mortgage-default insurance added to the principal, Ontario land transfer tax with Toronto's municipal tax and the first-time-buyer refunds, no mortgage-interest deduction, and the principal residence exemption on a sale. | A home a Canadian resident owns or buys. |
+| `death` (Death and estates) | missing | The deemed disposition of capital property at death with the spousal rollover, registered accounts on the final return unless they roll over, the TFSA successor holder, and the Ontario Estate Administration Tax. | A death in the run: a death_age it reaches, a die event, or stochastic mortality. |
+| `health` (Health) | missing | OHIP, the Ontario Drug Benefit, out-of-pocket cost bands, long-term care co-payments and the medical expense credit's inputs. | Health costs for a Canadian resident (people[].healthcare). |
+| `life_table` (Life table) | missing | The Statistics Canada period life table, for stochastic mortality while living in Canada. | Stochastic mortality for a Canadian resident. |
+| `indexation` (Indexation) | missing | Projecting the year table past its last published year by the CAD CPI, each amount rounded as its statute says. | A run past the last year in tax_years (once the table has a year). |
+| `cross_border` (Cross-border) | missing | Part-year and non-resident returns, the departure and arrival rules, Canada's view of foreign registered plans, and the foreign tax credit. | A Canadian connection in a month the person does not live in Canada (an account there, or a move); a Canadian resident's U.S. account, U.S. job or Social Security. |
+
+<!-- END: Canada feature status -->
+
+How to fill a feature in, run the Canadian tests and add a Canadian golden is in "Filling in a country pack" in
+`CONTRIBUTING.md`.
 
 ## The stub countries
 

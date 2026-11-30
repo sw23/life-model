@@ -74,6 +74,7 @@ Each spec entry, the core class the builder constructs, the fields you must give
 | Annuity (`kind: annuity`) | `Annuity` | `annuity_type` | `balance=0.0`, `payout_type='life_only'`, `survivor_pct=100.0`, `qualified=False`, `in_payout=False`, `cola_pct=0.0` |
 | DonorAdvisedFund (`kind: daf`) | `DonorAdvisedFund` | — | `name='DAF'`, `balance=0.0`, `growth_pct=7.0`, `management_fee_pct=0.6`, `distribution_pct=5.0` |
 | Trust (`kind: trust`) | `Trust` | `trust_type` | `name='Trust'`, `balance=0.0`, `growth_pct='economy'`, `asset_class='equity'` |
+| RegisteredAccount (`kind: rrsp`) | `RegisteredAccount` | `country` | `balance=0.0`, `growth_pct='economy'` |
 | CarLoan (`kind: car`) | `CarLoan` | `rate_pct` | `extra_principal_monthly=0.0`, `schedule='contract'`, `name='Car'` |
 | StudentLoan (`kind: student`) | `StudentLoan` | `rate_pct` | `extra_principal_monthly=0.0`, `schedule='contract'`, `loan_type='unknown'`, `school='School'`, `in_deferment=False`, `repayment_plan='standard'`, `qualifying_payments=0` |
 | CreditCard (`kind: credit_card`) | `CreditCard` | `credit_limit` | `name='Card'`, `balance=0.0`, `payment_strategy='minimum'`, `payment_monthly=0.0`, `spending_charged_pct=0.0` |
@@ -95,7 +96,6 @@ Each spec entry, the core class the builder constructs, the fields you must give
 | ContributionPlan | `ContributionPlan` | `account` | `max_out=False`, `source='bank'`, `months=12` |
 | SavingsPolicy | `SavingsPolicy` | `cash_floor`, `sweep_to` | — |
 | RothConversion | `RothConversionPolicy` | — | — |
-| RegisteredAccount | `RegisteredAccount` | `country` | `balance=0.0`, `growth_pct='economy'` |
 
 ## Core constructors
 

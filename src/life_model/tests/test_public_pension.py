@@ -103,14 +103,15 @@ class TestTheRegistry(unittest.TestCase):
         self.assertEqual(get_country("US").public_pensions, (US_SOCIAL_SECURITY,))
         self.assertIsInstance(US_SOCIAL_SECURITY, PublicPension)
         self.assertIs(get_public_pension("social_security"), US_SOCIAL_SECURITY)
-        self.assertEqual([p.program for p in public_pension_programs()], ["social_security"])
+        self.assertEqual([p.program for p in public_pension_programs()], ["social_security", "ca_cpp", "ca_oas"])
         with self.assertRaises(UnknownPublicPensionError):
             get_public_pension("zz_pension")
 
     def test_the_stub_programs_register_with_their_countries(self):
         register_stub_countries(self)
         self.assertEqual(
-            [p.program for p in public_pension_programs()], ["social_security", "zz_pension", "zy_pension"]
+            [p.program for p in public_pension_programs()],
+            ["social_security", "ca_cpp", "ca_oas", "zz_pension", "zy_pension"],
         )
         self.assertIs(get_public_pension("zz_pension"), ZZ_PENSION)
 

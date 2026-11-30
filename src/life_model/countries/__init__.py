@@ -65,7 +65,8 @@ class RegionFieldError(ValueError):
 class UnsupportedCountryError(ValueError):
     """A residence in a registered country the engine cannot simulate.
 
-    A person can live only in the U.S. or in a stub country that a test registered with ``test_only=True``.
+    A person can live only in a country listed in ``_SIMULATED`` or in a stub country that a test registered
+    with ``test_only=True``.
     """
 
 
@@ -210,7 +211,7 @@ class Country:
 
 _COUNTRIES: dict[str, Country] = {}
 #: The real countries a person can live in.
-_SIMULATED = frozenset({"US"})
+_SIMULATED = frozenset({"US", "CA"})
 _TEST_ONLY: set[str] = set()
 _TEST_CURRENCIES: dict[str, str] = {}  # test country code -> the currency it registered
 
@@ -278,14 +279,14 @@ def require_supported(code: str) -> Country:
 
     Raises:
         UnknownCountryError: ``code`` is not registered.
-        UnsupportedCountryError: a real country other than the U.S.;
+        UnsupportedCountryError: a real country the engine does not simulate;
             a test-only country is allowed.
     """
     pack = get_country(code)
     if pack.code not in _SIMULATED and not is_test_only(pack.code):
         raise UnsupportedCountryError(
-            f"{pack.name} ({pack.code}) is registered but cannot be simulated: a person can live only in the "
-            "United States"
+            f"{pack.name} ({pack.code}) is registered but cannot be simulated: a person can live only in "
+            f"{', '.join(sorted(_SIMULATED))}"
         )
     return pack
 
@@ -324,4 +325,5 @@ def _field_name(pack: Country) -> str:
 
 # The built-in packs register on import, in a fixed order (registration order is the order every
 # registry-derived listing uses).
-from . import us as _us  # noqa: F401
+from . import us as _us  # noqa: F401, I001  (the United States first)
+from . import ca as _ca  # noqa: F401

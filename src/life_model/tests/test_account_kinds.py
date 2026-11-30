@@ -21,6 +21,7 @@ The account grows at 0%, so its balance ends at 5,000 + 5,000 - 2,000 + 6,000 = 
 
 import unittest
 import warnings
+from typing import get_args
 
 from .. import limits
 from ..account import traditional_IRA
@@ -356,7 +357,11 @@ people:
         finally:
             case.doCleanups()
         self.assertEqual((schema.json_schema(), render_markdown()), before)
-        self.assertEqual(schema.RegisteredAccount.model_fields["kind"].annotation, str)
+        # Only the built-in packs' registered kinds are left (Canada's).
+        self.assertEqual(
+            get_args(schema.RegisteredAccount.model_fields["kind"].annotation),
+            tuple(kind.code for kind in account_kinds("CA")),
+        )
 
     def test_validate_build_run_and_extract(self):
         register_stub_countries(self, fragments=True)

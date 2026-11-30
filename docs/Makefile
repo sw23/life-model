@@ -22,7 +22,7 @@ I18NSPHINXOPTS  = $(PAPEROPT_$(PAPER)) $(SPHINXOPTS) .
 .PHONY: help
 help:
 	@echo "Please use \`make <target>' where <target> is one of"
-	@echo "  generated  to regenerate household-spec.md, outputs.md and constructor-cheatsheet.md"
+	@echo "  generated  to regenerate household-spec.md, outputs.md, constructor-cheatsheet.md and the country status table"
 	@echo "  html       to make standalone HTML files"
 	@echo "  dirhtml    to make HTML files named index.html in directories"
 	@echo "  singlehtml to make a single large HTML file"
@@ -54,6 +54,7 @@ generated:
 	cd .. && python scripts/generate_household_spec_docs.py
 	cd .. && python scripts/generate_outputs_doc.py
 	cd .. && python scripts/generate_cheatsheet.py
+	cd .. && python scripts/generate_country_status.py
 
 .PHONY: clean
 clean:

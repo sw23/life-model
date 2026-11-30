@@ -119,8 +119,10 @@ class TestUSFragment(unittest.TestCase):
             [m.__name__ for m in us.accounts][:4],
             ["BankAccount", "CashReserveAccount", "FixedIncomeAccount", "BrokerageAccount"],
         )
-        self.assertEqual(s.EVENT_ACTIONS[0], "marry")
-        self.assertEqual(s.EVENT_ACTIONS[-1], "disability")
+        us_actions = tuple(action for model in us.events for action in fr.discriminator_values(model, "action"))
+        self.assertEqual(s.EVENT_ACTIONS[: len(us_actions)], us_actions)  # the U.S. events first, in schema order
+        self.assertEqual(us_actions[0], "marry")
+        self.assertEqual(us_actions[-1], "disability")
         self.assertEqual(len(s.EVENT_ACTIONS), len(set(s.EVENT_ACTIONS)))
         self.assertIsNone(us.person_block)
         self.assertIs(us.residence, s.USResidence)  # the U.S. residence entry
@@ -173,7 +175,7 @@ class TestStubFragment(unittest.TestCase):
 
     def test_fragment_adds_fields_without_editing_the_schema(self):
         self.register()
-        self.assertEqual([f.country for f in fr.fragments()], ["US", "ZZ"])
+        self.assertEqual([f.country for f in fr.fragments()], ["US", "CA", "ZZ"])
         spec = spec_of(stub_spec())
         person = spec.people[0]
         self.assertEqual(person.stubland, StubBlock(stub_room=1500.0))
@@ -214,7 +216,7 @@ class TestStubFragment(unittest.TestCase):
         fr.unregister_fragment("ZZ")
         self.assertEqual(json_schema(), self.schema_before)
         self.assertEqual(render_markdown(), self.docs_before)
-        self.assertEqual(s.EVENT_ACTIONS[-1], "disability")
+        self.assertNotIn("stub_grant", s.EVENT_ACTIONS)
         with self.assertRaises(ValidationError):
             spec_of(stub_spec())
 

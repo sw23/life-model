@@ -1,0 +1,35 @@
+# Packaged defaults of the Canadian pack (CAConfigModel, countries/ca/config.py).
+#
+# Nothing is filled in yet. Each feature adds its values here as it lands (the feature list and each feature's
+# status are in countries/ca/features.py and docs/countries.md), following these rules:
+#
+#   * Every value comes from a primary source: the CRA, Finance Canada, ESDC / Service Canada, the Ontario
+#     Ministry of Finance, Statistics Canada, the Bank of Canada or CMHC. Never from memory or a secondary site.
+#   * Every section carries a `# vintage: <year>, source: <document>` comment naming the exact document.
+#   * tax_years is appended to, never overwritten: a new tax year is a new key.
+#   * A value not yet published is left out (the feature stays partial), never guessed.
+#
+# The sections of one year, with the source of each (see the refresh-financial-data skill, "Canada"):
+#
+# tax_years:
+#   <year>:
+#     federal:   # source: CRA, T1 General and Schedule 1; the indexation release (each November);
+#                #   Finance Canada, the budget and notices of ways and means motions for enacted rate changes
+#     ontario:   # source: CRA, ON428 and its worksheet; Ontario Ministry of Finance
+#     payroll:   # source: CRA, T4127 Payroll Deductions Formulas; CPP contribution rates, maximums and
+#                #   exemptions; EI premium rates and maximums (ESDC)
+#     accounts:
+#       rrsp:    # source: CRA, "MP, DB, RRSP, DPSP, ALDA, TFSA limits, YMPE and the YAMPE"
+#       rrif:    # source: CRA, RRIF minimum amount factors
+#       tfsa:    # source: CRA, "MP, DB, RRSP, DPSP, ALDA, TFSA limits, YMPE and the YAMPE"
+#       fhsa:    # source: CRA, First Home Savings Account guide
+#       hbp:     # source: CRA, Guide RC4135 (Home Buyers' Plan)
+#     pensions:  # source: ESDC / Service Canada, CPP and OAS payment amounts (OAS each quarter)
+#     benefits:  # source: CRA, Canada Child Benefit and GST/HST credit calculation sheets (each July)
+#     housing:   # source: CMHC, mortgage loan insurance premiums; Ontario Ministry of Finance, land transfer
+#                #   tax; City of Toronto, municipal land transfer tax
+#     death:     # source: Ontario Ministry of Finance, Estate Administration Tax
+#     health:    # source: Ontario Ministry of Health, Ontario Drug Benefit; Ontario Ministry of Long-Term Care,
+#                #   co-payment rates
+
+tax_years: {}

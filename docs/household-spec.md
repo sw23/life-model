@@ -35,7 +35,7 @@ error: put what already happened into the starting state (for example a marriage
 
 ## Event actions
 
-`marry`, `divorce`, `retire`, `change_job`, `move`, `buy_home`, `sell_home`, `one_time_expense`, `recurring_expense`, `change_spending`, `add_account`, `reserve_cash`, `contribute`, `stop_contribution`, `change_contribution`, `convert_to_roth`, `claim_social_security`, `claim_public_pension`, `die`, `refinance`, `renew_mortgage`, `pay_mortgage_at_maturity`, `prepay_mortgage`, `heloc_draw`, `draw_bridge`, `repay_bridge`, `disability`.
+`marry`, `divorce`, `retire`, `change_job`, `move`, `buy_home`, `sell_home`, `one_time_expense`, `recurring_expense`, `change_spending`, `add_account`, `reserve_cash`, `contribute`, `stop_contribution`, `change_contribution`, `convert_to_roth`, `claim_social_security`, `claim_public_pension`, `die`, `refinance`, `renew_mortgage`, `pay_mortgage_at_maturity`, `prepay_mortgage`, `heloc_draw`, `draw_bridge`, `repay_bridge`, `disability`, `convert_rrsp_to_rrif`, `hbp_withdrawal`.
 
 ## Countries
 
@@ -52,6 +52,15 @@ Region field: `state`. Currency: USD.
 - Account kinds: `bank`, `cash_reserve`, `fixed_income`, `brokerage`, `401k`, `traditional_ira`, `roth_ira`, `hsa`, `529`, `inherited_pretax`, `pension`, `annuity`, `daf`, `trust`.
 - Events: `marry`, `divorce`, `retire`, `change_job`, `move`, `buy_home`, `sell_home`, `one_time_expense`, `recurring_expense`, `change_spending`, `add_account`, `reserve_cash`, `contribute`, `stop_contribution`, `change_contribution`, `convert_to_roth`, `claim_social_security`, `claim_public_pension`, `die`, `refinance`, `renew_mortgage`, `pay_mortgage_at_maturity`, `prepay_mortgage`, `heloc_draw`, `draw_bridge`, `repay_bridge`, `disability`.
 
+### Canada (CA)
+
+Region field: `province`. Currency: CAD.
+
+- Residence entry: [CAResidence](#caresidence).
+- Person block: `people[].canada` ([CanadaPerson](#canadaperson)).
+- Events: `convert_rrsp_to_rrif`, `hbp_withdrawal`.
+- Registered account kinds ([RegisteredAccount](#registeredaccount)): `rrsp`, `spousal_rrsp`, `rrif`, `tfsa`, `fhsa`, `lira`, `rpp_dc`.
+
 ## HouseholdSpec
 
 A complete household: metadata, optional economy overrides, people, relationships, events.
@@ -65,7 +74,7 @@ A complete household: metadata, optional economy overrides, people, relationship
 | `relationships` | [Relationships](#relationships) |  | {} |  | Marriages. |
 | `withdrawal_order` | list[`"cash"` \\| `"fixed_income"` \\| `"taxable"` \\| `"tax_free_basis"` \\| `"tax_deferred"` \\| `"tax_free_earnings"` \\| `"reserve"` \\| `"bank"` \\| `"brokerage"` \\| `"roth_basis"` \\| `"pretax"` \\| `"roth_earnings"`] (optional) |  | — | `Family.withdrawal_order` | Household payment waterfall: the order the treatment classes are drawn to pay bills and taxes, across every member. Each source exactly once, starting with 'cash'. Defaults to cash, fixed_income, taxable, tax_free_basis, tax_deferred, tax_free_earnings, reserve (fixed_income and reserve may be left out: they then take those places). The legacy names bank, brokerage, roth_basis, pretax and roth_earnings are aliases of cash, taxable, tax_free_basis, tax_deferred and tax_free_earnings. |
 | `withdrawal_floors` | map[`"fixed_income"` \\| `"taxable"` \\| `"tax_deferred"` \\| `"tax_free"` \\| `"reserve"` \\| `"brokerage"` \\| `"pretax"` \\| `"roth"` → number] (optional) | USD | — | `Family.withdrawal_floors` | Household-wide minimum combined balance to keep in each named non-bank waterfall source ('tax_free', or 'roth', covers both tax-free classes against the combined Roth balance; 'brokerage' and 'pretax' are aliases of 'taxable' and 'tax_deferred'). Waterfall draws for bills and taxes stop at each floor and spill to the next source; statutory RMDs, HSA medical reimbursements, Roth conversions, contribution plans and explicit events still run. For cash floors, use a reserve bank account or SavingsPolicy.cash_floor. |
-| `events` | list[one of: [MarryEvent](#marryevent), [DivorceEvent](#divorceevent), [RetireEvent](#retireevent), [ChangeJobEvent](#changejobevent), [MoveEvent](#moveevent), [BuyHomeEvent](#buyhomeevent), [SellHomeEvent](#sellhomeevent), [OneTimeExpenseEvent](#onetimeexpenseevent), [RecurringExpenseEvent](#recurringexpenseevent), [ChangeSpendingEvent](#changespendingevent), [AddAccountEvent](#addaccountevent), [ReserveCashEvent](#reservecashevent), [ContributeEvent](#contributeevent), [StopContributionEvent](#stopcontributionevent), [ChangeContributionEvent](#changecontributionevent), [ConvertToRothEvent](#converttorothevent), [ClaimSocialSecurityEvent](#claimsocialsecurityevent), [ClaimPublicPensionEvent](#claimpublicpensionevent), [DieEvent](#dieevent), [RefinanceEvent](#refinanceevent), [MortgageRenewalEvent](#mortgagerenewalevent), [MortgageMaturityEvent](#mortgagematurityevent), [MortgagePrepaymentEvent](#mortgageprepaymentevent), [HelocDrawEvent](#helocdrawevent), [DrawBridgeEvent](#drawbridgeevent), [RepayBridgeEvent](#repaybridgeevent), [DisabilityEvent](#disabilityevent)] |  | [] |  | Dated life events. |
+| `events` | list[one of: [MarryEvent](#marryevent), [DivorceEvent](#divorceevent), [RetireEvent](#retireevent), [ChangeJobEvent](#changejobevent), [MoveEvent](#moveevent), [BuyHomeEvent](#buyhomeevent), [SellHomeEvent](#sellhomeevent), [OneTimeExpenseEvent](#onetimeexpenseevent), [RecurringExpenseEvent](#recurringexpenseevent), [ChangeSpendingEvent](#changespendingevent), [AddAccountEvent](#addaccountevent), [ReserveCashEvent](#reservecashevent), [ContributeEvent](#contributeevent), [StopContributionEvent](#stopcontributionevent), [ChangeContributionEvent](#changecontributionevent), [ConvertToRothEvent](#converttorothevent), [ClaimSocialSecurityEvent](#claimsocialsecurityevent), [ClaimPublicPensionEvent](#claimpublicpensionevent), [DieEvent](#dieevent), [RefinanceEvent](#refinanceevent), [MortgageRenewalEvent](#mortgagerenewalevent), [MortgageMaturityEvent](#mortgagematurityevent), [MortgagePrepaymentEvent](#mortgageprepaymentevent), [HelocDrawEvent](#helocdrawevent), [DrawBridgeEvent](#drawbridgeevent), [RepayBridgeEvent](#repaybridgeevent), [DisabilityEvent](#disabilityevent), [ConvertRrspToRrifEvent](#convertrrsptorrifevent), [HbpWithdrawalEvent](#hbpwithdrawalevent)] |  | [] |  | Dated life events. |
 | `actuals` | map[integer → [ActualRecords](#actualrecords)] (optional) |  | — |  | What the household's real documents say, by tax year (filed 1040 lines, W-2s, 1099s, statement balances): read by 'life-model reconcile' and the backtest, ignored by the builder. Keep real documents in my-models/ (git-ignored). |
 
 ## Meta
@@ -192,7 +201,7 @@ Builds: `Person`.
 | `retirement_age` | number | age | **required** | `Person.retirement_age` | Age at which every job stops. |
 | `state` | string (optional) |  | — | `Person.state` | Two-letter state of residence with a state tax pack, or 'DEFAULT' (the flat default rate, chosen deliberately); defaults to meta.default_state. A state without a pack is an error. |
 | `country` | string (optional) |  | — | `Person.country` | Country of residence in the first month (ISO 3166-1 alpha-2); unset or 'US' is the United States, whose region field is 'state'. Another country's region is given in its own field (see Countries), and a U.S. state with another country is an error. |
-| `residency` | list[list[string, string] \\| [USResidence](#usresidence)] (optional) |  | — | `Person.residency` | Moves: [[YYYY-MM, state], ...] (a U.S. state) or {from: YYYY-MM, country: XX, <region field>: ...} entries (any country's residence entry; see Countries), the residence from each month on (before the first, 'country' and 'state'). A year with a move files part-year state returns: wages by the months worked in each state, other income by residence when received. |
+| `residency` | list[list[string, string] \\| one of: [USResidence](#usresidence), [CAResidence](#caresidence)] (optional) |  | — | `Person.residency` | Moves: [[YYYY-MM, state], ...] (a U.S. state) or {from: YYYY-MM, country: XX, <region field>: ...} entries (any country's residence entry; see Countries), the residence from each month on (before the first, 'country' and 'state'). A year with a move files part-year state returns: wages by the months worked in each state, other income by residence when received. |
 | `citizenship` | list[string \\| [Citizenship](#citizenship)] (optional) |  | — | `Person.citizenships` | Citizenships: country codes, or {country, kind, from} entries. Unset: a citizen of the first residence country only (the validator warns when the household involves more than one country). |
 | `widowed_year` | integer (optional) | year | — | `Person.widowed_year` | The year a spouse died before the run: qualifying surviving spouse for the two following years while a dependent child lives with the person. |
 | `estimated_payments` | [EstimatedPayments](#estimatedpayments) (optional) |  | — | `Person.estimated_payments` | Federal estimated tax payments. |
@@ -200,7 +209,7 @@ Builds: `Person`.
 | `death_age` | integer (optional) | age | — | `Person.death_age` | Age of death for mortality 'fixed_age'. |
 | `spending` | [Spending](#spending) (optional) |  | — |  | This person's living spending. Spending is per person and adds across the household: the household's budget is the sum of every person's amount_annual, so give the whole household budget on one spouse (and leave the other spouse's spending out, or 0) or split it between them, never the full budget on each. Required for a person without a spouse (relationships.marriages) whose spending holds the budget; a spouse who leaves it out spends nothing of their own. |
 | `jobs` | list[[Job](#job)] |  | [] |  | Jobs (W-2). |
-| `accounts` | list[one of: [BankAccount](#bankaccount), [CashReserveAccount](#cashreserveaccount), [FixedIncomeAccount](#fixedincomeaccount), [BrokerageAccount](#brokerageaccount), [Job401k](#job401k), [TraditionalIRA](#traditionalira), [RothIRA](#rothira), [HealthSavingsAccount](#healthsavingsaccount), [Plan529](#plan529), [InheritedPretaxAccount](#inheritedpretaxaccount), [Pension](#pension), [Annuity](#annuity), [DonorAdvisedFund](#donoradvisedfund), [Trust](#trust)] |  | [] |  | Accounts, discriminated by 'kind'. |
+| `accounts` | list[one of: [BankAccount](#bankaccount), [CashReserveAccount](#cashreserveaccount), [FixedIncomeAccount](#fixedincomeaccount), [BrokerageAccount](#brokerageaccount), [Job401k](#job401k), [TraditionalIRA](#traditionalira), [RothIRA](#rothira), [HealthSavingsAccount](#healthsavingsaccount), [Plan529](#plan529), [InheritedPretaxAccount](#inheritedpretaxaccount), [Pension](#pension), [Annuity](#annuity), [DonorAdvisedFund](#donoradvisedfund), [Trust](#trust), [RegisteredAccount](#registeredaccount)] |  | [] |  | Accounts, discriminated by 'kind'. |
 | `unpaid_bills_debt` | number | USD | `0.0` | `Person.unpaid_bills_debt` | Opening balance of unpaid bills carried into the first month's settlement. |
 | `debts` | list[one of: [CarLoan](#carloan), [StudentLoan](#studentloan), [CreditCard](#creditcard), [HomeEquityLine](#homeequityline), [BridgeLine](#bridgeline)] |  | [] |  | Debts (car, student, credit_card, heloc, bridge_line). |
 | `housing` | list[one of: [Home](#home), [Rental](#rental)] |  | [] |  | Homes and rentals. |
@@ -214,6 +223,8 @@ Builds: `Person`.
 | `contribution_plans` | list[[ContributionPlan](#contributionplan)] (optional) |  | — | `ContributionPlan` | Recurring contributions (person.add_contribution_plan). |
 | `savings_policy` | [SavingsPolicy](#savingspolicy) (optional) |  | — | `SavingsPolicy` | Surplus sweep above a cash floor (person.savings_policy). |
 | `roth_conversion` | [RothConversion](#rothconversion) (optional) |  | — | `RothConversionPolicy` | A standing yearly Roth conversion (person.roth_conversion_policy). |
+| `province` | string (optional) |  | — |  | Region of residence in the first month with country CA: the province code (see Countries). |
+| `canada` | [CanadaPerson](#canadaperson) (optional) |  | — |  | Canada (CA) fields of this person. |
 
 ## USResidence
 
@@ -224,6 +235,16 @@ A residence in the United States: {from: YYYY-MM, country: US, state: XX}.
 | `from` | string | YYYY-MM | **required** |  | The month the residence starts (YYYY-MM). |
 | `country` | `"US"` |  | **required** |  | The United States. |
 | `state` | string (optional) |  | — |  | Two-letter state with a state tax pack, or 'DEFAULT'; defaults to meta.default_state. A state without a pack is an error. |
+
+## CAResidence
+
+A residence in Canada: {from: YYYY-MM, country: CA, province: XX}.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `from` | string | YYYY-MM | **required** |  | The month the residence starts (YYYY-MM). |
+| `country` | `"CA"` |  | **required** |  | Canada. |
+| `province` | string (optional) |  | — |  | Two-letter province or territory code. Any of the 13 validates, but a Canadian residence needs a province with a tax pack: Ontario (ON). |
 
 ## Citizenship
 
@@ -728,6 +749,25 @@ Builds: `Trust`.
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this trust; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the trust's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
+## RegisteredAccount
+
+An account of a country's registered kind, such as a Canadian RRSP or TFSA, written `{kind: <code>, country: <country>}`. Its contribution room, eligibility, required withdrawals and successor rules are the kind's, and how it is taxed is each tax system's. A country lists its registered kinds in its fragment (see Countries); this entry is one of the account kinds only while some registered country has one. Amounts are in the account's currency.
+
+Builds: `RegisteredAccount`.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `kind` | `"rrsp"` \\| `"spousal_rrsp"` \\| `"rrif"` \\| `"tfsa"` \\| `"fhsa"` \\| `"lira"` \\| `"rpp_dc"` |  | **required** |  | The kind's code: one of `country`'s registered account kinds. |
+| `country` | string |  | **required** |  | Country (ISO 3166-1 alpha-2) of the kind: the account's situs, wherever the owner lives. |
+| `id` | string (optional) |  | — |  | Optional identifier for this account, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
+| `balance` | number | USD | `0.0` | `RegisteredAccount.balance` | Balance, in the account's currency. |
+| `basis` | number (optional) | USD | — | `RegisteredAccount.contribution_basis` | Contributions in the balance. Unset: the whole balance. |
+| `opening_room` | number (optional) | USD | — | `RegisteredAccount.opening_room` | The owner's contribution room under the kind in the first simulated year, as the country reports it (negative for an over-contribution). Unset: figured from the kind's rules. Shared by the owner's accounts of the kind; give it on one of them. |
+| `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `RegisteredAccount.growth_rate` | Annual return; 'economy' follows the asset class's return in the account currency's market. |
+| `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
+| `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts: one the kind may hold. Default: the country's currency. |
+
 ## CarLoan
 
 An auto loan. Enter a loan the way its statement shows it: the original amount and term with an origination month (or payments_made) give today's balance and payment with no other input; or give the current balance with the months remaining (or the payment). Any three of balance / months remaining / payment determine the fourth; inputs that contradict each other are a validation error naming the field. The first payment is in the month after origination; a balance below the original schedule is a prepaid loan (it pays off early at the contract payment). A balance above it (a loan behind on its payments) needs schedule: statement.
@@ -1192,6 +1232,34 @@ Builds: `RothConversionPolicy`.
 | `target` | string (optional) |  | — |  | Roth IRA id (default the first, opened if needed). |
 | `until_age` | integer (optional) |  | — |  | Stop converting once the person reaches this age. |
 
+## CanadaPerson
+
+Canadian fields of a person (people[].canada). Each is read by the feature it names; a spec that sets one is refused (country_data_incomplete) until that feature is filled in.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `cpp` | [CanadaCPP](#canadacpp) (optional) |  | — |  | The CPP statement. Read by the cpp feature. |
+| `oas` | [CanadaOAS](#canadaoas) (optional) |  | — |  | OAS residence before the run. Read by the oas feature. |
+| `tfsa_room` | number (optional) | CAD | — |  | Unused TFSA contribution room at January 1 of the first simulated year, from CRA My Account (negative for an over-contribution). Unset: figured from the person's history. Read by the tfsa feature. |
+| `rrsp_room` | number (optional) | CAD | — |  | The RRSP deduction limit for the first simulated year, from the latest Notice of Assessment (negative for an over-contribution). Unset: figured from the person's history. Read by the rrsp feature. |
+| `pension_split` | `"auto"` \\| `"none"` \\| number (optional) |  | — |  | The pension income splitting election with a spouse: auto (the split, in whole percent, that gives the couple the lowest tax), none, or the percent of eligible pension income to split (0 to 50). Unset: auto. Read by the federal_tax feature. |
+
+## CanadaCPP
+
+The person's Canada Pension Plan statement (feature cpp).
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `statement_at_65_monthly` | number | CAD/month | **required** |  | The CPP retirement pension at 65 on the person's Statement of Contributions (My Service Canada Account). Read by the cpp feature. |
+
+## CanadaOAS
+
+The person's Old Age Security residence before the run (feature oas).
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `residence_years_before_run` | number | years | **required** |  | Years lived in Canada after age 18 before the first simulated month (OAS counts residence years). Read by the oas feature. |
+
 ## Relationships
 
 Relationships between people.
@@ -1308,6 +1376,7 @@ Move: change state (or country) of residence, end a rental, and/or buy or sell a
 | `sell_home` | string (optional) |  | — |  | Id of a home that is sold. |
 | `buy_home` | [Home](#home) (optional) |  | — |  | A home bought now (always paid from accounts). |
 | `new_rental` | [Rental](#rental) (optional) |  | — |  | A rental that starts now. |
+| `province` | string (optional) |  | — |  | New region of residence with country CA: the province code (see Countries). |
 
 ## BuyHomeEvent
 
@@ -1405,7 +1474,7 @@ Open an account.
 | `person` | string |  | **required** |  | Person the event applies to. |
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"add_account"` |  | **required** |  |  |
-| `account` | [BankAccount](#bankaccount) \\| [CashReserveAccount](#cashreserveaccount) \\| [FixedIncomeAccount](#fixedincomeaccount) \\| [BrokerageAccount](#brokerageaccount) \\| [Job401k](#job401k) \\| [TraditionalIRA](#traditionalira) \\| [RothIRA](#rothira) \\| [HealthSavingsAccount](#healthsavingsaccount) \\| [Plan529](#plan529) \\| [InheritedPretaxAccount](#inheritedpretaxaccount) \\| [Pension](#pension) \\| [Annuity](#annuity) \\| [DonorAdvisedFund](#donoradvisedfund) \\| [Trust](#trust) |  | **required** |  | The account opened. |
+| `account` | [BankAccount](#bankaccount) \\| [CashReserveAccount](#cashreserveaccount) \\| [FixedIncomeAccount](#fixedincomeaccount) \\| [BrokerageAccount](#brokerageaccount) \\| [Job401k](#job401k) \\| [TraditionalIRA](#traditionalira) \\| [RothIRA](#rothira) \\| [HealthSavingsAccount](#healthsavingsaccount) \\| [Plan529](#plan529) \\| [InheritedPretaxAccount](#inheritedpretaxaccount) \\| [Pension](#pension) \\| [Annuity](#annuity) \\| [DonorAdvisedFund](#donoradvisedfund) \\| [Trust](#trust) \\| [RegisteredAccount](#registeredaccount) |  | **required** |  | The account opened. |
 
 ## ReserveCashEvent
 
@@ -1645,6 +1714,34 @@ The person becomes disabled: every job stops and each disability policy with a b
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"disability"` |  | **required** |  |  |
 
+## ConvertRrspToRrifEvent
+
+Convert an RRSP to a RRIF in the event's month (feature rrif).
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `id` | string (optional) |  | — |  | Event id (needed to anchor relative events). |
+| `at` | [At](#at) |  | **required** |  | When the event happens: {year}, {age} or {relative: {after, years}}. |
+| `person` | string |  | **required** |  | Person the event applies to. |
+| `name` | string (optional) |  | — |  | Description shown in the event list. |
+| `action` | `"convert_rrsp_to_rrif"` |  | **required** |  |  |
+| `account` | string (optional) |  | — |  | The rrsp or spousal_rrsp account to convert. Unset: every RRSP of the person. |
+
+## HbpWithdrawalEvent
+
+Withdraw from an RRSP under the Home Buyers' Plan (feature hbp).
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `id` | string (optional) |  | — |  | Event id (needed to anchor relative events). |
+| `at` | [At](#at) |  | **required** |  | When the event happens: {year}, {age} or {relative: {after, years}}. |
+| `person` | string |  | **required** |  | Person the event applies to. |
+| `name` | string (optional) |  | — |  | Description shown in the event list. |
+| `action` | `"hbp_withdrawal"` |  | **required** |  |  |
+| `account` | string |  | **required** |  | The rrsp or spousal_rrsp account withdrawn from. |
+| `amount` | number | CAD | **required** |  | The amount withdrawn. |
+| `home` | string (optional) |  | — |  | The qualifying home (the id of the home a buy_home event buys). |
+
 ## ActualRecords
 
 What the household's documents say about one tax year (``actuals[year]``).
@@ -1734,22 +1831,3 @@ Year totals from bank/card statements, for calibration against the model's assum
 | `medicare_premiums_annual` | number (optional) | USD/year | — |  | Medicare premiums. |
 | `dependent_costs_annual` | number (optional) | USD/year | — |  | Child and dependent costs. |
 | `housing_annual` | number (optional) | USD/year | — |  | Rent / mortgage / property costs. |
-
-## RegisteredAccount
-
-An account of a country's registered kind, such as a Canadian RRSP or TFSA, written `{kind: <code>, country: <country>}`. Its contribution room, eligibility, required withdrawals and successor rules are the kind's, and how it is taxed is each tax system's. A country lists its registered kinds in its fragment (see Countries); this entry is one of the account kinds only while some registered country has one. Amounts are in the account's currency.
-
-Builds: `RegisteredAccount`.
-
-| Field | Type | Unit | Default | Maps to | Description |
-|---|---|---|---|---|---|
-| `kind` | string |  | **required** |  | The kind's code: one of `country`'s registered account kinds. |
-| `country` | string |  | **required** |  | Country (ISO 3166-1 alpha-2) of the kind: the account's situs, wherever the owner lives. |
-| `id` | string (optional) |  | — |  | Optional identifier for this account, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
-| `balance` | number | USD | `0.0` | `RegisteredAccount.balance` | Balance, in the account's currency. |
-| `basis` | number (optional) | USD | — | `RegisteredAccount.contribution_basis` | Contributions in the balance. Unset: the whole balance. |
-| `opening_room` | number (optional) | USD | — | `RegisteredAccount.opening_room` | The owner's contribution room under the kind in the first simulated year, as the country reports it (negative for an over-contribution). Unset: figured from the kind's rules. Shared by the owner's accounts of the kind; give it on one of them. |
-| `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `RegisteredAccount.growth_rate` | Annual return; 'economy' follows the asset class's return in the account currency's market. |
-| `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
-| `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
-| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts: one the kind may hold. Default: the country's currency. |
