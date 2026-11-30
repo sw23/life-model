@@ -29,7 +29,10 @@ callable returning one) of :class:`FrameColumn` objects. A column with a ``stat`
 (:class:`StatList`, ``LifeModel.STATS`` and ``EXTRA_STATS``). A column with a ``capture`` function is collected at
 each year end of a model that involves the country and appended after the neutral columns. A model's frames
 (``RunResult.model_frame``, ``agent_frame``, ``monthly_frame``) carry a country's columns only when the model involves
-the country (:func:`frame_countries`). An entry may also be the title of a core column the country owns.
+the country (:func:`frame_countries`). An entry may also be the title of a core column the country owns. A stat column
+names the neutral agent classes that report it (``owners``: ``Person`` reports the U.S. ``Federal Taxes``), so the
+neutral classes declare only neutral stats and each country's stats join their ``STATS_OWNED`` when it registers
+(:func:`reports_country_stats`).
 """
 
 from collections.abc import Callable
@@ -50,6 +53,7 @@ __all__ = [
     "country_columns",
     "frame_countries",
     "neutral_frame",
+    "reports_country_stats",
     "uninvolved_titles",
     "writes_neutral_columns",
 ]
@@ -77,11 +81,17 @@ class FrameColumn:
     #: Whether a stat column is one of ``get_yearly_stat_df``'s default columns (``LifeModel.STATS``) rather than in
     #: ``EXTRA_STATS``.
     default_column: bool = False
+    #: The names of the neutral agent classes that report a stat column (``"Person"``): each one that takes country
+    #: stats (:func:`reports_country_stats`) owns the stat (``STATS_OWNED``) while the country is registered. A pack's
+    #: own agent classes declare the stats they report themselves.
+    owners: tuple[str, ...] = ()
 
     @classmethod
-    def of_stat(cls, stat: Any, *, after: str | None = None, default_column: bool = False) -> "FrameColumn":
+    def of_stat(
+        cls, stat: Any, *, after: str | None = None, default_column: bool = False, owners: tuple[str, ...] = ()
+    ) -> "FrameColumn":
         """The column of agent stat ``stat`` (its title, description, flow, country and whether it is money), placed
-        after the column ``after`` names."""
+        after the column ``after`` names and reported by the neutral agent classes ``owners`` names."""
         from .model import MoneyStat
 
         return cls(
@@ -93,6 +103,7 @@ class FrameColumn:
             stat=stat,
             after=after,
             default_column=default_column,
+            owners=tuple(owners),
         )
 
 
@@ -247,6 +258,29 @@ class StatList:
             carried = set(frame_countries(model))
             countries = tuple(c for c in countries if c.code in carried)
         return list(_placed(owner, countries)[1 if self.extra else 0])
+
+
+def _add_owned_stats(cls: type, country: Any) -> None:
+    """Add the stats of ``country``'s stat columns that name ``cls`` (by its name) among their owners to the
+    ``STATS_OWNED`` of ``cls`` and of every subclass of it."""
+    names = frozenset(column.stat.name for column in _stat_columns((country,)) if cls.__name__ in column.owners)
+    if not names:
+        return
+    pending = [cls]
+    while pending:
+        klass = pending.pop()
+        klass.STATS_OWNED = klass.STATS_OWNED | names
+        pending.extend(klass.__subclasses__())
+
+
+def reports_country_stats(cls: type) -> type:
+    """Let every registered country, and each one registered later, make ``cls`` an owner of the stat columns that
+    name it (``FrameColumn.owners``): their stats join ``cls.STATS_OWNED`` (and its subclasses'). Called once a
+    neutral agent class is defined; returns ``cls``. The stats stay after a test-only country is removed."""
+    from .countries import on_register
+
+    on_register(lambda country: _add_owned_stats(cls, country))
+    return cls
 
 
 def uninvolved_titles(model: "LifeModel") -> list[str]:

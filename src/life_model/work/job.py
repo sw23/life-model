@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, ClassVar
 
+from ..frame_columns import reports_country_stats
 from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind, debt_label
 from ..model import Event, EventKind, LifeModel, LifeModelAgent, snap_money
@@ -206,7 +207,7 @@ class Job(LifeModelAgent):
     pre-tax items in the entry's attributes (:meth:`Payroll.breakdown`); the year's taxes are settled at the year end.
     """
 
-    STATS_OWNED = frozenset({"stat_gross_income", "stat_retirement_contrib", "stat_retirement_match"})
+    STATS_OWNED = frozenset({"stat_gross_income"})
 
     # Payroll true-up runs early in the step stage: after the events stage (so this month's job and
     # salary changes are seen), before account growth (-10) and the month's bills (0).
@@ -1055,3 +1056,7 @@ def _month(value: "int | str | None", *, first: bool) -> "tuple[int, int] | None
 
         return parse_year_month(value)
     return int(value), 1 if first else 12
+
+
+# A pack's frame columns that a job reports (the U.S. ``401k Contrib`` and ``401k Match``).
+reports_country_stats(Job)

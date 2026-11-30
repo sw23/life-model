@@ -318,6 +318,71 @@ class TestFrameByInvolvement(unittest.TestCase):
             Odd(LifeModel(start_year=2026, end_year=2026))
 
 
+class TestCountryStatOwners(unittest.TestCase):
+    """A country's stat column names the neutral agent classes that report it, which own its stat while the country
+    is registered."""
+
+    def test_the_neutral_agents_declare_only_core_stats(self):
+        import ast
+        import inspect
+
+        from ..account.bank import BankAccount
+        from ..people.person import Person
+        from ..work.job import Job
+
+        core = {stat.name for stat in (*LifeModel.CORE_STATS, *LifeModel.CORE_EXTRA_STATS)}
+        for cls in (Person, Job, BankAccount):
+            with self.subTest(cls.__name__):
+                tree = ast.parse(inspect.getsource(cls))
+                declared = set()
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.Assign) and [getattr(t, "id", None) for t in node.targets] == [
+                        "STATS_OWNED"
+                    ]:
+                        declared |= {c.value for c in ast.walk(node.value) if isinstance(c, ast.Constant)}
+                self.assertLessEqual(declared, core)
+                owned = {c.stat.name for c in country_columns("US") if cls.__name__ in c.owners}
+                self.assertTrue(owned)
+                self.assertEqual(cls.STATS_OWNED, frozenset(declared | owned))
+
+    def test_the_us_columns_name_their_owners(self):
+        owners = {c.stat.name: c.owners for c in country_columns("US") if c.owners}
+        self.assertEqual(owners["stat_agi"], ("Person",))
+        self.assertEqual(owners["stat_retirement_match"], ("Job",))
+        self.assertEqual(owners["stat_useable_balance"], ("BankAccount",))
+        self.assertNotIn("stat_401k_balance", owners)  # the U.S. 401(k) class declares it
+
+    def test_a_registered_country_adds_its_stats_to_the_classes_it_names(self):
+        import dataclasses
+
+        from ..countries import register_country, unregister_country
+        from ..frame_columns import FrameColumn, reports_country_stats
+        from ..model import LifeModelAgent, MoneyStat
+        from .stub_countries import zz_country
+
+        class Reporter(LifeModelAgent):
+            STATS_OWNED = frozenset({"stat_money_spent"})
+
+        class EarlyReporter(Reporter):
+            pass
+
+        reports_country_stats(Reporter)
+        columns = (
+            FrameColumn.of_stat(MoneyStat("stat_zz_levy", "ZZ Levy", country="ZZ"), owners=("Reporter",)),
+            FrameColumn.of_stat(MoneyStat("stat_zz_other", "ZZ Other", country="ZZ"), owners=("Elsewhere",)),
+        )
+        register_country(dataclasses.replace(zz_country(), frame_columns=columns), test_only=True)
+        self.addCleanup(unregister_country, "ZZ")
+
+        class LateReporter(Reporter):
+            pass
+
+        for cls in (Reporter, EarlyReporter, LateReporter):
+            self.assertEqual(cls.STATS_OWNED, frozenset({"stat_money_spent", "stat_zz_levy"}), cls.__name__)
+        agent = LateReporter(LifeModel(start_year=2026, end_year=2026))
+        self.assertEqual(agent.stat_zz_levy, 0)
+
+
 class TestExplainThroughThePacks(unittest.TestCase):
     """``explain()`` names the reporting currency's unit and asks each return's tax system for its section."""
 

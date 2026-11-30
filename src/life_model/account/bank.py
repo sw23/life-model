@@ -8,6 +8,7 @@ from typing import ClassVar
 
 from ..base_classes import FinancialAccount
 from ..economy import annual_to_monthly
+from ..frame_columns import reports_country_stats
 from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..model import compound_interest
@@ -32,8 +33,6 @@ class BankAccount(FinancialAccount):
     surtax), so it is taxed with the year's return. Year-end statistics are taken in
     ``collect_stats``.
     """
-
-    STATS_OWNED = frozenset({"stat_useable_balance"})
 
     # Accrue interest before tax-unit settlement (0) so the interest is on this year's return.
     STEP_PRIORITY: ClassVar[dict[str, int]] = {"step": -10}
@@ -135,3 +134,7 @@ class BankAccount(FinancialAccount):
     def collect_stats(self):
         # Year-end statistics, after the month's bills and the year's taxes were paid.
         self.stat_useable_balance = self.balance
+
+
+# A pack's frame columns that a bank account reports (the U.S. ``Useable Balance``).
+reports_country_stats(BankAccount)

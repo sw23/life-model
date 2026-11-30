@@ -106,7 +106,8 @@ test packs ZZ and ZY (`life_model/tests/stub_countries/`) are small ones, regist
    they hold no state of a run: a person's goes in their profile, and the rest (a tax system's own basis record, its
    deemed dispositions) in `model.country_state(cc)`, a dict the model keeps for the pack.
 9. **Frame columns** (`frame_columns=`): the country's own model-frame columns, as `FrameColumn`s: an agent stat
-   placed after a column it names, or a `capture` function (see [Outputs](#outputs)).
+   placed after a column it names and reported by the agent classes it names, or a `capture` function (see
+   [Outputs](#outputs)).
 10. **Economy.** The currency's series: pack defaults (`realized_economy=`), the config's `economy.currencies.<CODE>`
     and an exchange rate to the reporting currency (`economy.fx.pairs`; two other currencies convert through it). A
     spec can override both (`economy.currencies`, `economy.fx`).
@@ -738,7 +739,11 @@ any other country alone (a Canadian one) gets the neutral columns.
 **Country columns.** `Country.frame_columns` lists a country's own columns, as `FrameColumn`s. A stat column
 (`FrameColumn.of_stat(stat, after=, default_column=)`) is an agent stat collected like the core ones, placed after the
 column `after` names (in `LifeModel.STATS` when `default_column`, else in `EXTRA_STATS`): the U.S. columns
-(`countries/us/frame.py`: `401k Balance`, `Federal Taxes`, `AGI`, ...) keep their places this way. A captured column
+(`countries/us/frame.py`: `401k Balance`, `Federal Taxes`, `AGI`, ...) keep their places this way. A stat column's
+`owners` names the neutral agent classes that report it (`Person` reports `Federal Taxes`, `Job` `401k Match`,
+`BankAccount` `Useable Balance`): a neutral class that takes country stats (`frame_columns.reports_country_stats`)
+owns them (`STATS_OWNED`) while the country is registered, so the neutral classes declare only core stats; a pack's
+own agent classes declare the stats they report. A captured column
 (`FrameColumn(title, description, flow=, capture=)`) is read at each year end of a model that involves the country and
 appended after the neutral columns. A model's frames (`RunResult.model_frame`, `agent_frame`, `monthly_frame`) carry a
 country's columns only when the model involves the country: a household in ZZ or Canada alone has no U.S. column. The

@@ -166,7 +166,7 @@ class TestStubDefaultCountry(unittest.TestCase):
 
 
 _WITHOUT_US = """
-import json, sys, types, unittest
+import json, re, sys, types, unittest
 sys.modules["life_model.countries.us"] = types.ModuleType("life_model.countries.us")
 import life_model
 from life_model.countries import default_country_as, known_countries
@@ -175,17 +175,13 @@ case = unittest.TestCase()
 register_stub_countries(case, fragments=True)
 with default_country_as("ZZ"):
     result = life_model.run(json.loads(sys.argv[1]), seed=1, checks="strict")
-print(json.dumps([[c.code for c in known_countries()], result.model.reporting_currency, result.years[-1]]))
+unit = re.search("All amounts in nominal ([A-Za-z]+)[.]", result.explain(result.years[0])).group(1)
+print(json.dumps([[c.code for c in known_countries()], unit, result.years[-1]]))
 case.doCleanups()
 """
 
 
 class TestWithoutTheUSPack(unittest.TestCase):
-    @pytest.mark.xfail(
-        strict=True,
-        reason="waits for a spec schema that imports nothing from the U.S. pack (its filed-records field imports the "
-        "U.S. records models) and for the U.S. frame stats that Person, Job and BankAccount declare they own",
-    )
     def test_an_interpreter_without_the_us_pack_runs_the_household(self):
         done = subprocess.run(
             [sys.executable, "-c", _WITHOUT_US, json.dumps(household())],

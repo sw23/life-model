@@ -730,7 +730,8 @@ class PaymentUnit:
             account = accounts[0] if len(accounts) == 1 else None
             if source == "taxable":
                 member.stat_forced_sales += drawn
-            elif source == "tax_deferred":
+            elif source == "tax_deferred" and "stat_pretax_withdrawals" in member.STATS_OWNED:
+                # A country's column (the U.S. ``Pre-tax Withdrawals``): reported while its pack is registered.
                 member.stat_pretax_withdrawals += drawn
             # The event names the source by its legacy name (``brokerage``, ``pretax``, ...), as the outputs do.
             model.event_log.add(

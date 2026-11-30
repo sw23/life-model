@@ -209,7 +209,8 @@ fixtures use only synthetic names (a test enforces an allowlist).
 - **Registries and stats.** Ownership links live in per-type registries (`registry.py`) keyed by
   person `unique_id`, exposed as `Person` properties. Stats are `stat_*` attributes each agent class
   declares in `STATS_OWNED`; model reporters sum only over owners (a suite-wide fixture rejects
-  undeclared writes).
+  undeclared writes). A country's stat columns name the neutral classes that report them
+  (`FrameColumn.owners`), which own those stats while the pack is registered.
 - **Config.** Financial constants live in `src/life_model/config/data/base_defaults.yaml` (the neutral
   sections) and `src/life_model/countries/us/data/financial_defaults.yaml` (the U.S. ones), merged into the U.S. tree
   (loaded with `importlib.resources`, so it works from an installed wheel and any working

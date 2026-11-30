@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Optional
 
 from ..countries import get_country, on_register, region_field_country
+from ..frame_columns import reports_country_stats
 from ..jurisdiction import Citizenship, Jurisdiction
 from ..ledger import FlowKind, cash_label, debt_label
 from ..model import Event, EventKind, LifeModel, LifeModelAgent, snap_money
@@ -101,26 +102,11 @@ class Person(LifeModelAgent):
             "stat_bank_balance",
             "stat_brokerage_balance",
             "stat_money_spent",
-            "stat_taxes_paid",
-            "stat_taxes_paid_federal",
-            "stat_taxes_paid_state",
-            "stat_taxes_paid_ss",
-            "stat_taxes_paid_medicare",
-            "stat_taxes_paid_niit",
             "stat_housing_costs",
             "stat_interest_paid",
-            "stat_ss_income",
             "stat_capital_gains",
-            "stat_itemized_deductions",
-            "stat_tax_credits",
-            "stat_tax_penalties",
             "stat_net_worth",
-            "stat_agi",
-            "stat_taxable_income",
-            "stat_marginal_rate",
-            "stat_standard_deduction_taken",
             "stat_forced_sales",
-            "stat_pretax_withdrawals",
         }
     )
 
@@ -2452,6 +2438,8 @@ def _install_region_property(country: Any) -> None:
 on_register(_install_region_property)
 # A pack's legacy spellings on Person (the U.S. ``filing_status``, ``agi_history``, ...): its alias table.
 accepts_aliases(Person)
+# A pack's frame columns that a person reports (the U.S. ``Federal Taxes``, ``AGI``, ...).
+reports_country_stats(Person)
 
 
 @dataclass
