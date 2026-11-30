@@ -2567,7 +2567,10 @@ class Person(LifeModelAgent):
         gross_estate = self._gross_estate_value()
         # End-of-life costs still owed, and unpaid bills carried as debt, are debts of the estate
         # (deductible, IRC §2053).
-        taxable_base = max(0.0, gross_estate - self._marital_share(is_spouse) - self._unpaid_final_expenses - self.debt)
+        final_expenses = self._estate_value(self._unpaid_final_expenses, self)
+        taxable_base = max(
+            0.0, gross_estate - self._marital_share(is_spouse) - final_expenses - self._estate_value(self.debt, self)
+        )
         estate = self._estate(inheritor, is_spouse, gross_estate, taxable_base)
 
         self._step_up_taxable_basis()
@@ -2591,9 +2594,14 @@ class Person(LifeModelAgent):
             )
         )
 
+    def _estate_value(self, value: float, holder) -> float:
+        """``value``, held in ``holder``'s currency (an account, a home, a trust, or the person for their own debts),
+        in the currency the estate is valued in: the reporting currency, at this month's rate."""
+        return self.in_reporting(value, getattr(holder, "currency", None))
+
     def _marital_share(self, is_spouse: bool) -> float:
         """Value of the estate passing to the surviving spouse (sheltered by the unlimited
-        marital deduction).
+        marital deduction), in the reporting currency.
 
         Counts spousal-designated account balances, the spouse's share of revocable-trust payouts,
         and — when the spouse is the residual inheritor — the residual estate (everything not
@@ -2612,7 +2620,7 @@ class Person(LifeModelAgent):
             beneficiary = self._designated_beneficiary(acct)
             if beneficiary is None or beneficiary.is_deceased or beneficiary is self:
                 continue
-            balance = getattr(acct, "balance", 0.0)
+            balance = self._estate_value(getattr(acct, "balance", 0.0), acct)
             passing_outside_residual += balance
             if beneficiary is spouse:
                 share += balance
@@ -2621,9 +2629,10 @@ class Person(LifeModelAgent):
                 continue
             survivors = [b for b in trust.beneficiaries if not b.is_deceased]
             if survivors:
-                passing_outside_residual += trust.balance
+                balance = self._estate_value(trust.balance, trust)
+                passing_outside_residual += balance
                 if spouse in survivors:
-                    share += trust.balance / len(survivors)
+                    share += balance / len(survivors)
             # else: the corpus escheats to the residual estate (counted in the residual below).
         if is_spouse:
             residual = self._gross_estate_value() - passing_outside_residual
@@ -2684,7 +2693,7 @@ class Person(LifeModelAgent):
             )
 
     def _gross_estate_value(self) -> float:
-        """Approximate transferable estate value (account balances plus home equity).
+        """Approximate transferable estate value (account balances plus home equity), in the reporting currency.
 
         Revocable-trust balances are included (the grantor keeps control, so they remain in the
         gross estate); irrevocable-trust balances are excluded — that exclusion is the modelable
@@ -2692,11 +2701,11 @@ class Person(LifeModelAgent):
         """
         from ..estate.trust import TrustType
 
-        total = sum(getattr(a, "balance", 0.0) for a in self._owned_financial_agents())
+        total = sum(self._estate_value(getattr(a, "balance", 0.0), a) for a in self._owned_financial_agents())
         for home in self.homes:
             equity = home.home_value - (home.mortgage.principal if home.mortgage is not None else 0.0)
-            total += max(0.0, equity)
-        total += sum(t.balance for t in self.trusts if t.trust_type == TrustType.REVOCABLE)
+            total += self._estate_value(max(0.0, equity), home)
+        total += sum(self._estate_value(t.balance, t) for t in self.trusts if t.trust_type == TrustType.REVOCABLE)
         return total
 
     def _liquidate_pretax_to(self, inheritor: "Person"):
@@ -2891,8 +2900,8 @@ class Person(LifeModelAgent):
 
     def _estate(self, inheritor: "Person", is_spouse: bool, gross_value: float, taxable_base: float):
         """The estate record (:class:`~life_model.death.Estate`), valued now: ``gross_value`` and ``taxable_base``
-        as :meth:`_transfer_estate` figured them, and the gross estate by the country of each asset's situs, in that
-        country's currency."""
+        as :meth:`_transfer_estate` figured them (in the reporting currency), and the gross estate by the country of
+        each asset's situs, in that country's currency."""
         from ..death import Estate
         from ..estate.trust import TrustType
 
@@ -2916,7 +2925,9 @@ class Person(LifeModelAgent):
             if trust.trust_type == TrustType.REVOCABLE:
                 add(trust, trust.balance)
         month = (self.model.year, self.model.month)
-        return Estate(self, inheritor, is_spouse, month, gross_value, taxable_base, by_country)
+        return Estate(
+            self, inheritor, is_spouse, month, gross_value, taxable_base, by_country, self.model.reporting_currency
+        )
 
     def _apply_estate_tax(self, inheritor: "Person", taxable_base: float, estate=None):
         """Each death tax system's estate tax on the estate (``taxable_base``: the gross estate net of the marital

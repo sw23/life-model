@@ -427,8 +427,10 @@ and keeps its functions on it.
 
 ### Death and estate
 
-At a death with an inheritor the estate is valued first (`Estate` in `life_model/death.py`: the gross value, the
-taxable base and the value by the country of each asset's situs), and the hooks run in a fixed order:
+At a death with an inheritor the estate is valued first (`Estate` in `life_model/death.py`: the gross value and the
+taxable base in the reporting currency, each asset, the marital share and the debts converted at the death month's
+rate, and the value by the country of each asset's situs in that country's currency), and the hooks run in a fixed
+order:
 
 1. **each tax system's death rules**: every system that taxes the decedent as a resident or citizen in the death month
    (`death_tax_systems`: residence systems first) gets `on_death(person, month)`, then each asset's basis moves toward
@@ -436,7 +438,8 @@ taxable base and the value by the country of each asset's situs), and the hooks 
    way on a spouse's joint account);
 2. the transfers;
 3. **estate taxes**: each system's `estate_tax(estate)`, a `Charge(amount, currency, sink, label)` or None (the U.S.
-   federal estate tax, `countries/us/estate.py`);
+   federal estate tax, `countries/us/estate.py`, on `estate.taxable_base_in("USD")`: a system reads the base in its
+   own currency);
 4. **probate per property country**: each country the estate holds assets in charges its
    `PropertyRules.probate(estate_in_country)`.
 

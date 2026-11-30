@@ -48,12 +48,15 @@ class Charge:
 class Estate:
     """A decedent's estate, valued before anything is transferred.
 
-    * ``gross_value``: the transferable estate (account balances, home equity, revocable trusts), summed as the
-      balances stand (each in its own currency, as the engine has always summed it);
+    * ``gross_value``: the transferable estate (account balances, home equity, revocable trusts), each converted
+      into ``currency`` at the death month's rate before it is summed;
     * ``taxable_base``: the gross estate less the share passing to a surviving spouse, the unpaid final expenses and
-      the decedent's debts: what an estate tax applies to;
+      the decedent's debts, in ``currency``: what an estate tax applies to (:meth:`taxable_base_in` gives it in a
+      tax system's currency);
     * ``by_country``: the gross estate by the country of each asset's situs, in that country's currency, in the
-      order first found.
+      order first found;
+    * ``currency``: the currency ``gross_value`` and ``taxable_base`` are in (the reporting currency; None: the
+      currency of whoever reads them).
     """
 
     decedent: Any
@@ -63,9 +66,17 @@ class Estate:
     gross_value: float
     taxable_base: float
     by_country: Mapping[str, float] = field(default_factory=dict)
+    currency: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "by_country", MappingProxyType(dict(self.by_country)))
+
+    def taxable_base_in(self, currency: str) -> float:
+        """``taxable_base`` in ``currency``, at the death month's rate (the base itself when it is already in
+        ``currency``, or has no currency)."""
+        if self.currency is None or self.currency == currency:
+            return self.taxable_base
+        return self.decedent.model.fx.convert(self.taxable_base, self.currency, currency, when=self.month)
 
     def in_country(self, country: str) -> "EstateInCountry":
         """The part of the estate in ``country``."""

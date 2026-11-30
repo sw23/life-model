@@ -383,10 +383,9 @@ class TestTwoCountryMovers(unittest.TestCase):
         self.assertAlmostEqual(zy.foreign_tax_credit, 5_824.57, places=2)
         self.assertAlmostEqual(zy.total, 2_824.57, places=2)
 
-    @unittest.expectedFailure
     def test_the_gross_estate_is_valued_in_one_currency(self):
-        """Known bug: the estate base adds balances in different currencies without converting them, so the ZYD
-        fund's 20,000 ZYD counts as 20,000 ZZD (198,647.06 instead of 188,647.06)."""
+        """The estate is valued in the reporting currency: the ZYD fund's 20,000 ZYD counts as 10,000 ZZD, not
+        20,000 (188,647.06, not 198,647.06)."""
         (estate,) = [e for e in self.model.event_log.list if e.kind == EventKind.INHERITANCE and e.year == 2035]
         self.assertAlmostEqual(estate.amount, 172_647.06 + 6_000 + 10_000, places=2)
 

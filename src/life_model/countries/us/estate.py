@@ -30,8 +30,8 @@ def us_basis_at_death(asset: Any, *, share: float = 1.0) -> float | None:
 
 
 def us_estate_tax(estate: Estate) -> Charge | None:
-    """The federal estate tax on ``estate``'s taxable base (the gross estate net of the marital share, final
-    expenses and debts) above the exemption left after lifetime taxable gifts, at the configured rate; None when
+    """The federal estate tax on ``estate``'s taxable base in dollars (the gross estate net of the marital share,
+    final expenses and debts) above the exemption left after lifetime taxable gifts, at the configured rate; None when
     nothing is due. Documented simplifications: no state estate taxes, and the tax is charged to the residual
     inheritor (no per-beneficiary apportionment of who pays)."""
     decedent = estate.decedent
@@ -41,7 +41,7 @@ def us_estate_tax(estate: Estate) -> Charge | None:
     # exemption.
     exemption = max(0.0, exemption - decedent.estate_exemption_used)
     rate = getattr(federal, "estate_tax_rate", 40.0)
-    taxable = max(0.0, estate.taxable_base - exemption)
+    taxable = max(0.0, estate.taxable_base_in("USD") - exemption)
     tax = taxable * (rate / 100)
     if tax > 0:
         return Charge(tax, "USD", ESTATE_TAX_SINK, "estate tax")
