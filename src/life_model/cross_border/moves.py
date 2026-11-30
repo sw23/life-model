@@ -5,7 +5,8 @@
 
 """Departure and arrival rules, and the basis records they write.
 
-**Basis records.** A tax system that keeps its own basis of taxable accounts (``keeps_basis``) holds one of:
+**Basis records.** A tax system that keeps its own basis of taxable accounts (``keeps_basis``) holds one of these per
+model (in ``model.country_state(cc)`` or a person's profile, never on the shared system object):
 
 * :class:`LotBasis`: the engine's lots, with the system's own basis for the lots it has reset (the rest keep the
   engine's basis);

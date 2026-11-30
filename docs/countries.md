@@ -44,7 +44,10 @@ U.S. pack (`countries/us/__init__.py`) is the worked example; the test packs ZZ 
 7. **Hooks**: `health_system=`, `mortality_table=`, `property_rules=`, each optional (a warning names the missing
    one).
 8. **Person profile** (`profile_factory=`): the country's per-person state (`person.profile(cc)`), kept across a
-   move away and back.
+   move away and back. **Per-run state.** A pack's registered parts (its tax system, programs and hooks) are
+   process-wide singletons that every model shares (Monte Carlo trials, `compare`, a second run in one process), so
+   they hold no state of a run: a person's goes in their profile, and the rest (a tax system's own basis record, its
+   deemed dispositions) in `model.country_state(cc)`, a dict the model keeps for the pack.
 9. **Frame columns** (`frame_columns=`): the country's own model-frame columns, as `FrameColumn`s with a `capture`
    function (see [Outputs](#outputs)).
 10. **Economy.** The currency's series: pack defaults (`realized_economy=`), the config's `economy.currencies.<CODE>`

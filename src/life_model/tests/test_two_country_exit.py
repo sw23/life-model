@@ -402,7 +402,9 @@ class TestTwoCountryMovers(unittest.TestCase):
         self.assertAlmostEqual(zy.detail.deemed_gain, 23_558.81, places=2)
         self.assertAlmostEqual(zy.detail.departure_tax, 7_067.64, places=2)
         (fund,) = [a for a in self.blair.brokerage_accounts if a.company == "ZZ Fund"]
-        stepped = [basis for lot, basis in self.zz.lot_basis.values() if any(lot is mine for mine in fund.lots)]
+        stepped = [
+            basis for lot, basis in self.zz.lot_basis(self.model).values() if any(lot is mine for mine in fund.lots)
+        ]
         self.assertEqual(len(stepped), 2)
         for basis in stepped:
             self.assertAlmostEqual(basis, FUND_AT_RETURN / 2, places=4)
@@ -423,3 +425,31 @@ class TestTwoCountryMovers(unittest.TestCase):
         state = self.blair.profile("ZZ").rooms["zz_tfsa"]
         self.assertEqual(state.year, 2036)
         self.assertAlmostEqual(state.available - state.contributed, 14_000.0, places=6)
+
+
+class TestASecondRunInOneProcess(unittest.TestCase):
+    def test_running_the_spec_again_gives_the_same_results(self):
+        """The packs' registered systems are shared by every model in the process, so a run's own state (the basis
+        records, the deemed dispositions) must not carry into the next: the same spec run twice with the same
+        systems gives the same frame, ledger and 2036 departure tax (7,067.64 ZYD)."""
+        _zz, zy = register_stub_countries(self, zz=full_zz_system(), zy=full_zy_system(), fragments=True)
+        spec = loads(SPEC)
+        runs = []
+        for _ in range(2):
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                model = build_model(spec, seed=1)
+                model.checks = "strict"
+                result = model.run()
+            blair = model.household.people["blair"]
+            zy_2036 = zy.settled[(2036, blair.unique_id)][0]
+            runs.append((result.model_frame, model.ledger.to_frame(), zy_2036.detail.departure_tax, zy_2036.total))
+        (frame, ledger, tax, total), (frame2, ledger2, tax2, total2) = runs
+        self.assertAlmostEqual(tax, 7_067.64, places=2)
+        self.assertEqual((tax2, total2), (tax, total))
+        self.assertTrue(frame.equals(frame2))
+        self.assertTrue(
+            ledger.drop(columns=[c for c in ("agent_id", "account_id") if c in ledger]).equals(
+                ledger2.drop(columns=[c for c in ("agent_id", "account_id") if c in ledger2])
+            )
+        )

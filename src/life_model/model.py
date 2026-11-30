@@ -1243,6 +1243,19 @@ class LifeModel(mesa.Model):
             rng = self._child_rngs[name] = random.Random(int.from_bytes(digest[:8], "big"))
         return rng
 
+    def country_state(self, code: str) -> dict:
+        """The state country ``code``'s pack keeps for this model's run (created empty on first use).
+
+        A pack's registered parts (its tax system, programs, hooks) are process-wide singletons shared by every model,
+        so state that belongs to one run (a tax system's own basis record, its deemed dispositions) lives here, or in
+        the person's ``CountryProfile`` when it is a person's; never on the singleton, where it would carry into the
+        next run (Monte Carlo trials, ``compare``, a second ``run`` in one process)."""
+        states = self.__dict__.setdefault("_country_states", {})
+        found = states.get(code)
+        if found is None:
+            found = states[code] = {}
+        return found
+
     @property
     def fx(self) -> "FxService":
         """The exchange-rate service (:class:`~life_model.fx.FxService`), owned by the economy."""

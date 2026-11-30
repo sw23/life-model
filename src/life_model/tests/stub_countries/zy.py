@@ -352,14 +352,19 @@ class ZYTaxSystem(TaxSystemDefaults):
     steps_up_on_arrival: bool = False
     #: Prorate the personal credit by the months of the year ZY taxes the person (a part-year return).
     prorate_part_year: bool = False
-    #: ZY's average-cost pool per account (``cross_border.PoolBasis``, in ZYD).
-    basis: PoolBasis = field(default_factory=lambda: PoolBasis("ZYD"))
-    #: ``(person id, year) -> [(month, gain), ...]``: the deemed dispositions on emigration.
-    deemed: dict = field(default_factory=dict)
 
     country = "ZY"
     currency = "ZYD"
     calendar = ZY_CALENDAR
+
+    def basis(self, model) -> PoolBasis:
+        """ZY's average-cost pool per account in ``model`` (``cross_border.PoolBasis``, in ZYD), kept in
+        ``model.country_state("ZY")``: the system is shared by every model."""
+        return model.country_state(self.country).setdefault("basis", PoolBasis(self.currency))
+
+    def deemed(self, model) -> dict:
+        """``(person id, year) -> [(month, gain), ...]``: the deemed dispositions on emigration in ``model``."""
+        return model.country_state(self.country).setdefault("deemed", {})
 
     @property
     def keeps_basis(self) -> bool:
@@ -435,7 +440,7 @@ class ZYTaxSystem(TaxSystemDefaults):
                 by_source[("other", country)] = by_source.get(("other", country), 0.0) + amount
         gains = 0.0
         if self.average_cost:
-            for country, amount in self.basis.gains_by_source(member, year, months).items():
+            for country, amount in self.basis(member.model).gains_by_source(member, year, months).items():
                 gains += amount
                 income += amount
                 if country not in (None, self.country):
@@ -476,7 +481,7 @@ class ZYTaxSystem(TaxSystemDefaults):
         if self.pension_recovery is not None and pension > 0:
             threshold, pct = self.pension_recovery
             recovery = min(pension, max(0.0, income - threshold) * pct / 100)
-        deemed = sum(gain for _, gain in self.deemed.get((member.unique_id, year), ()))
+        deemed = sum(gain for _, gain in self.deemed(member.model).get((member.unique_id, year), ()))
         departure = max(0.0, deemed) * self.departure_tax_pct / 100 if self.departure_tax_pct is not None else 0.0
         profile = member.profiles.get(self.country)
         withheld = profile.withheld.get(year, 0.0) if isinstance(profile, ZYProfile) else 0.0
@@ -735,19 +740,18 @@ class ZYTaxSystem(TaxSystemDefaults):
         else)."""
         if disposition.holding is None:
             return None
-        return self.basis.gain(disposition, person)
+        return self.basis(person.model).gain(disposition, person)
 
-    @property
-    def pools(self) -> dict:
-        """ZY's average-cost pools, ``id(account) -> [account, cost]`` in ZYD (the basis record's)."""
-        return self.basis.pools
+    def pools(self, model) -> dict:
+        """ZY's average-cost pools in ``model``, ``id(account) -> [account, cost]`` in ZYD (the basis record's)."""
+        return self.basis(model).pools
 
     # -- basis ----------------------------------------------------------------------------------------
 
     def record_basis(self, change):
         """Keep ZY's average-cost pool of the account (created at the engine's basis when first seen;
         :class:`~life_model.cross_border.PoolBasis`)."""
-        self.basis.record(change)
+        self.basis(change.account.model).record(change)
 
     # -- moves ----------------------------------------------------------------------------------------
 
@@ -757,8 +761,9 @@ class ZYTaxSystem(TaxSystemDefaults):
         self._record_move("emigrate", person, month)
         if self.departure_tax_pct is None:
             return
-        for _account, gain in DeemedDisposition().apply(self, person, month, self.basis):
-            self.deemed.setdefault((person.unique_id, month[0]), []).append((month[1], gain.amount))
+        deemed = self.deemed(person.model)
+        for _account, gain in DeemedDisposition().apply(self, person, month, self.basis(person.model)):
+            deemed.setdefault((person.unique_id, month[0]), []).append((month[1], gain.amount))
 
     def on_immigrate(self, person, month):
         """Record the call; with a departure tax or ``steps_up_on_arrival``, reset ZY's cost of every brokerage account
@@ -766,7 +771,7 @@ class ZYTaxSystem(TaxSystemDefaults):
         self._record_move("immigrate", person, month)
         if self.departure_tax_pct is None and not self.steps_up_on_arrival:
             return
-        BasisReset().apply(person, month, self.basis)
+        BasisReset().apply(person, month, self.basis(person.model))
 
     def _record_move(self, hook, person, month):
         self.moves.append((hook, tuple(month), person.unique_id))

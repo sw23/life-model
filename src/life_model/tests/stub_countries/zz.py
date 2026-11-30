@@ -287,11 +287,6 @@ class ZZTaxSystem(TaxSystemDefaults):
     steps_up_on_arrival: bool = False
     #: The departure rule (None: none).
     departure: "DeemedDisposition | None" = None
-    #: ZZ's own basis record on the engine's lots (the lots it reset, and each sale's gain adjustment).
-    basis: LotBasis = field(default_factory=lambda: LotBasis("ZZD"))
-    #: ``(person id, year) -> [(month, gain, source country), ...]``: the departure rule's deemed gains, each with the
-    #: country the account is situated in.
-    deemed: dict = field(default_factory=dict)
     #: ZZ's tax on non-residents (:func:`zz_nonresident`).
     nonresident: NonresidentWithholding = field(default_factory=zz_nonresident)
     #: A foreign tax credit against the resident tax (None: none).
@@ -301,6 +296,18 @@ class ZZTaxSystem(TaxSystemDefaults):
     currency = "ZZD"
     calendar = ZZ_CALENDAR
     keeps_basis = True
+
+    # -- the run's own records (kept per model: the system is shared by every model) ----------------------
+
+    def basis(self, model) -> LotBasis:
+        """ZZ's own basis record on the engine's lots in ``model`` (the lots it reset, and each sale's gain
+        adjustment), kept in ``model.country_state("ZZ")``."""
+        return model.country_state(self.country).setdefault("basis", LotBasis(self.currency))
+
+    def deemed(self, model) -> dict:
+        """``(person id, year) -> [(month, gain, source country), ...]``: the departure rule's deemed gains in
+        ``model``, each with the country the account is situated in."""
+        return model.country_state(self.country).setdefault("deemed", {})
 
     # -- who and how --------------------------------------------------------------------------------
 
@@ -336,14 +343,14 @@ class ZZTaxSystem(TaxSystemDefaults):
                 sourced.append((SeenEntry(entry, item.month, NONRESIDENT, category), amount))
             if entry.income_type == IncomeType.PRETAX_DISTRIBUTION and entry.source is not None:
                 penalty += self._penalty(entry.source, item.amount, member, year)
-        adjustments = self.basis.gains_by_source(member, year, months)
+        adjustments = self.basis(member.model).gains_by_source(member, year, months)
         adjustment = sum(adjustments.values())
         resident += adjustment
-        deemed = sum(gain for _, gain, _ in self.deemed.get((member.unique_id, year), ()))
+        deemed = sum(gain for _, gain, _ in self.deemed(member.model).get((member.unique_id, year), ()))
         resident += deemed
         if self.foreign_tax_credit is not None and months:
             gains = list(adjustments.items())
-            gains += [(source, gain) for _, gain, source in self.deemed.get((member.unique_id, year), ())]
+            gains += [(source, gain) for _, gain, source in self.deemed(member.model).get((member.unique_id, year), ())]
             for source, amount in gains:
                 key = ("capital_gains", source or self.country)
                 by_source[key] = by_source.get(key, 0.0) + amount
@@ -458,12 +465,11 @@ class ZZTaxSystem(TaxSystemDefaults):
         else)."""
         if disposition.holding is None:
             return None
-        return self.basis.gain(disposition, person)
+        return self.basis(person.model).gain(disposition, person)
 
-    @property
-    def lot_basis(self) -> dict:
-        """ZZ's own basis of the lots it reset: ``id(lot) -> [lot, basis]`` (the basis record's)."""
-        return self.basis.held
+    def lot_basis(self, model) -> dict:
+        """ZZ's own basis of the lots it reset in ``model``: ``id(lot) -> [lot, basis]`` (the basis record's)."""
+        return self.basis(model).held
 
     # -- the year end ---------------------------------------------------------------------------------
 
@@ -546,7 +552,7 @@ class ZZTaxSystem(TaxSystemDefaults):
     def record_basis(self, change):
         """Move ZZ's basis of the lots it reset along with a sale, a gift or a step-up of the engine's, and keep each
         sale's ZZ gain less the engine's for the seller's return (:class:`~life_model.cross_border.LotBasis`)."""
-        self.basis.record(change)
+        self.basis(change.account.model).record(change)
 
     # -- moves (the departure and arrival rules record the call; an arriving resident's lots may be stepped up) ---
 
@@ -554,16 +560,17 @@ class ZZTaxSystem(TaxSystemDefaults):
         """Record the call; with ``departure``, deem the person's brokerage accounts sold at their value."""
         self._record_move("emigrate", person, month)
         if self.departure is not None:
-            for account, gain in self.departure.apply(self, person, month, self.basis):
+            for account, gain in self.departure.apply(self, person, month, self.basis(person.model)):
                 place = getattr(account, "jurisdiction", None)
                 source = None if place is None else place.country
-                self.deemed.setdefault((person.unique_id, month[0]), []).append((month[1], gain.amount, source))
+                deemed = self.deemed(person.model)
+                deemed.setdefault((person.unique_id, month[0]), []).append((month[1], gain.amount, source))
 
     def on_immigrate(self, person, month):
         """Record the call; with ``steps_up_on_arrival``, reset ZZ's basis of each lot to its value."""
         self._record_move("immigrate", person, month)
         if self.steps_up_on_arrival:
-            BasisReset().apply(person, month, self.basis)
+            BasisReset().apply(person, month, self.basis(person.model))
 
     def _record_move(self, hook, person, month):
         self.moves.append((hook, tuple(month), person.unique_id))

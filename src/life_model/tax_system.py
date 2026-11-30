@@ -22,6 +22,9 @@ Besides the return itself, a system answers the payment unit's settlement questi
 :meth:`TaxSystem.settle`, which records the year's return and hands the payment unit a
 :class:`YearEndSettlement` to pay.
 
+A system is one object shared by every model in the process, so it keeps no state of a run on itself: a person's
+state goes in their ``CountryProfile`` (``person.profile(cc)``) and the rest in ``model.country_state(cc)``.
+
 Payroll and payments during the year go through the systems too. A job asks its work
 country's system for the payroll contributions on each payment (:meth:`TaxSystem.payroll`, a :class:`Pay` in,
 :class:`PayrollItem` records out) and its owner's residence system for the income tax withheld
@@ -927,7 +930,9 @@ class TaxSystem(Protocol):
 
     def record_basis(self, change: BasisChange) -> None:
         """Record ``change`` to a taxable account in the system's own basis record, before the engine's lots change.
-        Called only on a system whose ``keeps_basis`` is True, for every taxable account whoever owns it."""
+        Called only on a system whose ``keeps_basis`` is True, for every taxable account whoever owns it. The record
+        is the run's: a system keeps it in the owner's profile or in ``model.country_state(cc)``
+        (``change.account.model``), never on the system, which every model in the process shares."""
         ...
 
     def withdrawal_withholding(self, account: Any, amount: float, *, required: bool = False) -> "list[PayrollItem]":
