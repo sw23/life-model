@@ -472,10 +472,17 @@ typed event (`explain()` lists them under Events):
 6. every job in the old country ends after the month's pay (`job_ended_by_move`), unless the new country is in its
    `remote_from` list (`job_kept_remote`).
 
-**Residency entries move too.** A dated `residency` entry that changes the country runs the same six steps in its
-month (`Person.events`, in the events stage, as a move event does), for that person only; the steps run once when a
-move event names the same month. An entry within a country, or at or before the model's first month (residence
-history), only changes the timeline. Use a `move` event to take the spouse along or to give `new_spending`.
+**Residency entries move too.** A dated `residency` entry runs the same six steps in its month when the country it
+names differs from last month's (`Person.events`, in the events stage), for that person only; whether it does is
+decided in its month, so an entry that a move event made into a return (an entry back to the country a person had
+moved away from) runs them too. The steps run once when a move event names the same month. An entry at or before the
+model's first month (residence history), or one that keeps the country, only changes the timeline. Use a `move` event
+to take the spouse along or to give `new_spending`.
+
+**The same month either way.** A residence applies from the start of its month. A spec's `move` event to another
+country therefore changes the mover's and the spouse's residence at the start of the month (before the month's pay,
+withholding and mortality), and the six steps run in the events stage, as for an entry: an entry and an event give
+the same ledger. (`Person.move` called directly changes the residence when it is called.)
 
 **Requirements.** The validator warns `spending_converted_on_move` for each converted budget and errors on a missing
 exchange rate (`missing_fx_pair`), on economy-following spending with no series for the new currency

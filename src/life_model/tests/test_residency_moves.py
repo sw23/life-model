@@ -94,7 +94,8 @@ class TestResidencyEntryRunsTheMove(unittest.TestCase):
             state="CA",
             residency=[("2026-01", "TX"), ("2026-07", "NY")],
         )
-        self.assertEqual(person._timeline_moves, frozenset())
+        # The July entry is checked in its month (the country does not change, so nothing runs); January's is the start.
+        self.assertEqual(person._entry_months, {2026 * 12 + 6})
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             model.run()

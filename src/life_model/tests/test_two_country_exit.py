@@ -326,6 +326,11 @@ class TestTwoCountryMovers(unittest.TestCase):
         self.assertAlmostEqual(zy.foreign_tax_credit, 12_705.88, places=2)
         self.assertAlmostEqual(zy.total, 8_705.88, places=2)
         self.assertAlmostEqual(self.zy_return(2034, self.blair).total, 0.0, places=6)
+        # Each ZY return is credited only its own filer's ZZ tax: Alex's, none of it Blair's.
+        alex_inputs = self.zy.settled[(2034, self.alex.unique_id)][1]
+        blair_inputs = self.zy.settled[(2034, self.blair.unique_id)][1]
+        self.assertAlmostEqual(alex_inputs.foreign_tax[("ZZ", "general")], 2 * zz.total, places=6)
+        self.assertAlmostEqual(sum(blair_inputs.foreign_tax.values()), 0.0, places=6)
         self.assertEqual(self.alex.registered_accounts, [])  # he died: Blair holds them
 
     def test_the_drawdown_years_neutral_columns(self):

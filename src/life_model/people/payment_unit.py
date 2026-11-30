@@ -537,7 +537,17 @@ class PaymentUnit:
                         self.members[0].receive_cash(-total, source="refundable tax credits", post=False)
                         continue
                     payers[code] = target
-                    target.balance += -_source_for(model, target, total, code)
+                    # What the currency's lines post from the bank: a refund line arriving in another currency is
+                    # converted net of the spread (an inflow), a charge grossed up for it.
+                    target.balance -= sum(
+                        _received_for(model, target, line.amount, code)
+                        if line.amount < 0
+                        else _source_for(model, target, line.amount, code)
+                        for line in lines
+                        if line.from_account is None
+                        and line.source is None
+                        and (line.currency or self.currency) == code
+                    )
                     continue
                 paid_from: dict = {}
                 remaining = self.pay_from_banks(total, currency=code, paid_from=paid_from)
@@ -1438,10 +1448,12 @@ class PaymentUnit:
         # own entry, so each system (filing members individually, say) sees exactly its members' part, and the
         # sizing reads the sum over every system taxing them.
         one_return = coordinator.single_return()
+        # In a model with more than one currency the draw is in the payment currency (what the banks receive).
+        currency = self.currency if head.model.multi_currency else None
         gross = 0.0
         for _ in range(100):
             if one_return:
-                draw = IncomeEntry(IncomeType.PRETAX_DISTRIBUTION, self._prospective_taxable(gross))
+                draw = IncomeEntry(IncomeType.PRETAX_DISTRIBUTION, self._prospective_taxable(gross), currency=currency)
                 taxes = coordinator.tax_with(((head, draw),))
             else:
                 taxes = coordinator.tax_with(self._prospective_entries(gross))
@@ -1683,6 +1695,10 @@ class BillLine:
         if self.from_account is not None:
             self._post_cash(ledger, self.from_account, self.amount)
             return
+        if self.amount < 0:
+            # A refund line: what arrives in the payer's currency, net of the spread.
+            self._post_cash(ledger, payer, _received_for(model, payer, self.amount, currency))
+            return
         if funding is None or self.amount <= 0:
             self._post_cash(ledger, payer, _source_for(model, payer, self.amount, currency))
             return
@@ -1763,6 +1779,15 @@ def _source_for(model, account, amount: float, currency: str) -> float:
         return amount
     fx = model.fx
     return fx.convert(amount, currency, own) / (1 - fx.cost_pct / 100)
+
+
+def _received_for(model, account, amount: float, currency: str) -> float:
+    """``amount`` of ``currency`` arriving in ``account``, in its currency, net of the FX spread."""
+    own = _currency_of(account, currency)
+    if own == currency:
+        return amount
+    fx = model.fx
+    return fx.convert(amount, currency, own) * (1 - fx.cost_pct / 100)
 
 
 def _roth_ira_kind():

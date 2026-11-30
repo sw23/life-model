@@ -240,19 +240,15 @@ def _compile_one(builder: "_Builder", timing: EventTiming, event, year: int) -> 
 
     if action == "move":
         place = builder.move_destination(event)
-        return [
-            _life_event(
-                year,
-                _name(event, f"{person.name} moves"),
-                event,
-                _move,
-                builder,
-                person,
-                event,
-                timing.day_of(event),
-                place,
+        name = _name(event, f"{person.name} moves")
+        life_events = [_life_event(year, name, event, _move, builder, person, event, timing.day_of(event), place)]
+        if place is not None and _spec_involves_countries(builder.spec) > 1:
+            # A move to another country takes effect from the start of its month, as a residency entry does: the
+            # residence changes before the month's pay and mortality, and the move's steps run in the events stage.
+            life_events.insert(
+                0, _life_event(year, name, event, _move_residence, builder, person, event, place, stage="pre_step")
             )
-        ]
+        return life_events
 
     if action == "buy_home":
         name = _name(event, f"{person.name} buys {event.home.name}")
@@ -381,6 +377,36 @@ def _change_job(builder: "_Builder", person, event: s.ChangeJobEvent) -> None:
             agent.spec_id = event.new_job.id
         if event.new_job.stock_plan is not None:
             builder.build_stock_plan(agent, event.new_job.stock_plan)
+
+
+def _spec_involves_countries(spec) -> int:
+    """How many countries the spec's people live in, at the start or by a residency entry or a move event."""
+    default = spec.meta.default_country
+    countries = set()
+    for person in spec.people:
+        countries.add(getattr(person, "country", None) or default)
+        for entry in getattr(person, "residency", None) or ():
+            countries.add(getattr(entry, "country", None) or default)
+    for event in spec.events:
+        if getattr(event, "action", None) == "move":
+            countries.add(getattr(event, "country", None) or default)
+    return len(countries)
+
+
+def _move_residence(builder: "_Builder", person, event: s.MoveEvent, place) -> None:
+    """The start-of-month part of a move to another country: the mover's and the spouse's residence change now (the
+    mover's ``new_spending`` waits for the move's steps, which run in the events stage). A move within the country
+    the mover lives in is left to :func:`_move`."""
+    from ..people.person import _as_jurisdiction
+
+    destination = _as_jurisdiction(place)
+    if destination.country == person.residence.country:
+        return
+    budget = builder.spending_budget(event.new_spending) if event.new_spending is not None else None
+    person.move_residence(destination, new_spending=budget)
+    spouse = person.spouse
+    if spouse is not None and not spouse.is_deceased:
+        spouse.move_residence(destination)
 
 
 def _move(builder: "_Builder", person, event: s.MoveEvent, day: int | None, place) -> None:
