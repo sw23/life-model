@@ -262,7 +262,7 @@ def check_actuals(checker: Any) -> None:
     spec = checker.spec
     if not spec.actuals:
         return
-    from .reconcile.actuals import LINE_TABLE_YEARS, unknown_lines
+    from ...spec.actuals import LINE_TABLE_YEARS, unknown_lines
 
     ids = checker.item_ids()
     for year, records in spec.actuals.items():

@@ -6,7 +6,7 @@
 """Reconcile a simulated year against the household's real documents.
 
 :func:`reconcile` runs a household spec through ``year`` and compares the year's results with the
-spec's :class:`~life_model.countries.us.reconcile.actuals.ActualRecords` (or records passed in):
+spec's :class:`~life_model.spec.actuals.ActualRecords` (or records passed in):
 every Form 1040 and schedule line, W-2 box, 1099 box, paystub amount, state-return line and statement
 balance the records carry. It is the U.S. pack's reconciler (``Country.reconciler``), which
 :func:`life_model.reconcile` calls. Each comparison is a :class:`ReconciliationLine` with the simulated and actual values,
@@ -31,7 +31,7 @@ green, the likely cause:
 * ``unexplained``: none of the above: investigate.
 
 Line mapping (``TaxReturn`` field -> line) follows each year's forms (the line tables of
-``life_model.countries.us.reconcile.actuals``). Notable conventions: line 16 is ordinary plus preferential tax (the engine computes
+``life_model.spec.actuals``). Notable conventions: line 16 is ordinary plus preferential tax (the engine computes
 the exact rate schedule; the IRS Tax Table below $100,000 taxes the midpoint of a $50 row, so line
 16 and the totals after it have a wider green tolerance); line 23 adds the NIIT, the Additional
 Medicare Tax, additional taxes on early distributions and self-employment tax (Schedule 2); each
@@ -54,8 +54,8 @@ from ..profile import us_record
 if TYPE_CHECKING:
     from ....model import LifeModel
     from ....spec import HouseholdSpec
+    from ....spec.actuals import ActualRecords, ReturnActuals
     from ..tax.return_record import TaxReturn
-    from .actuals import ActualRecords, ReturnActuals
 
 GREEN, YELLOW, RED, NOT_MODELED = "green", "yellow", "red", "not_modeled"
 STATUSES = (RED, YELLOW, GREEN, NOT_MODELED)
@@ -254,7 +254,7 @@ def _where(item: ReconciliationLine) -> str:
 
 def form_1040_lines(r: "TaxReturn") -> dict[str, float]:
     """The return's Form 1040 lines by the year's line numbers (only lines the engine computes)."""
-    from .actuals import line_table_year
+    from ....spec.actuals import line_table_year
 
     year = line_table_year(r.year)
     # Standard (with §63(f)) or itemized (after §68): line 12 / 12e.
@@ -364,7 +364,7 @@ def form_1040_lines(r: "TaxReturn") -> dict[str, float]:
 
 def schedule_lines(r: "TaxReturn") -> dict[str, dict[str, float]]:
     """The return's schedule lines the engine computes, by schedule name."""
-    from .actuals import line_table_year
+    from ....spec.actuals import line_table_year
 
     year = line_table_year(r.year)
     hsa_penalty = r.penalties.get("hsa_non_medical", 0.0)
@@ -873,7 +873,7 @@ def reconcile(
         tolerances: Overrides of :data:`TOLERANCES` (same keys).
         checks: Invariant-checker mode for the run (``"strict"``, ``"warn"``, ``"off"``).
     """
-    from .actuals import FORM_1040_LINES, SCHEDULE_LINES, W2_BOXES, line_table_year
+    from ....spec.actuals import FORM_1040_LINES, SCHEDULE_LINES, W2_BOXES, line_table_year
 
     if actuals is None:
         actuals = (spec.actuals or {}).get(year)
@@ -995,7 +995,7 @@ def reconcile(
                 source=source,
             )
 
-    from .actuals import FORM_1099_BOXES
+    from ....spec.actuals import FORM_1099_BOXES
 
     returns = sim.model.tax_returns.for_year(year)
     for item in actuals.form_1099:

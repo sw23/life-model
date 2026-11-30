@@ -365,9 +365,7 @@ class TestSchemaIndependence(unittest.TestCase):
                     outside_spec.append("." * node.level + module)
             elif isinstance(node, ast.Import):
                 outside_spec += [alias.name for alias in node.names if alias.name.split(".")[0] == "life_model"]
-        # The one import outside the spec package: the U.S. filed-records models of ``HouseholdSpec.actuals`` (a
-        # U.S. legacy-placement field), which live with the U.S. reconciler.
-        self.assertEqual(outside_spec, ["..countries.us.reconcile.actuals"])
+        self.assertEqual(outside_spec, [])
 
     def test_rate_compounding_matches_the_engine(self):
         self.assertEqual(typing.get_args(s.MortgageRateCompounding), typing.get_args(terms.MortgageRateCompounding))

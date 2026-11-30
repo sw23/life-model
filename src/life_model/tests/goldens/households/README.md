@@ -37,7 +37,7 @@ the library, for 2024, 2025 and 2026. They are the external ground truth for the
 Each `<household>_<year>/` holds:
 
 * `spec.yaml`: the household as of January 1 (`meta.start_year` = the year, one simulated year).
-* `expected.json`: the expected return as an `actuals` record (`life_model.countries.us.reconcile.actuals.ActualRecords`:
+* `expected.json`: the expected return as an `actuals` record (`life_model.spec.actuals.ActualRecords`:
   Form 1040 and schedule lines by that year's line numbers, W-2 boxes, 1099s), plus
   * `exact`: line 16 by the exact rate schedule (the engine's method), compared to the cent;
   * `tolerance`: `default` (one cent) and per-line overrides, keyed `[filer/]section:line`;
