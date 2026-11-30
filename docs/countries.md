@@ -198,7 +198,12 @@ wherever its owner lives. A pack declares its kinds as `Country.account_kinds`, 
 A person's room under a kind lives in their profile for the kind's country (`person.profile(cc).rooms`, a
 `RoomState` per room group), so it follows them across accounts and years. Every room model rolls its state one
 January 1 at a time and answers `remaining` (the room left) and `excess` (an over-contribution beyond the room and
-any allowance).
+any allowance). Each person's rooms are closed at every year end whether or not an account is still held
+(`close_person_rooms`), and a room model with `accrues_without_account` is opened for everyone who lived in the
+kind's country that year (the RRSP's earned income). `RoomState.highest_excess(month)` is the highest excess in each
+month (tracked on every contribution and withdrawal), for a monthly over-contribution tax; with
+`withdrawals_reduce_excess` a same-year withdrawal reduces the excess at once (the TFSA's rule), though it restores
+room only on a later January 1.
 
 How a kind is taxed is each system's: `TaxSystem.treatment(kind, person, year)` returns an `AccountTreatment` (in
 `tax_system.py`) with `contribution_deductible`, `growth_taxed_annually`, `withdrawal` (a `WithdrawalTax` for the

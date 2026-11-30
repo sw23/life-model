@@ -66,12 +66,14 @@ __all__ = [
     "account_kinds",
     "all_of",
     "always_eligible",
+    "close_person_rooms",
     "find_kind",
     "kind_for",
     "min_age",
     "resident_in_year",
     "resident_of",
     "room_state",
+    "track_excess",
 ]
 
 #: A number, or ``(person, year) -> number``.
@@ -174,6 +176,23 @@ class RoomState:
     lifetime: float = 0.0
     accrued: float = 0.0
     earned: dict[int, float] = field(default_factory=dict)
+    #: The highest excess (:meth:`RoomModel.excess`) in each month of ``year`` with a contribution or withdrawal,
+    #: and the excess each such month ended with (:func:`track_excess`); :meth:`highest_excess` fills in the others.
+    excess_by_month: dict[int, float] = field(default_factory=dict)
+    excess_after: dict[int, float] = field(default_factory=dict)
+    #: The excess at January 1 of ``year`` (an over-contribution carried in), then after the latest change.
+    excess_now: float = 0.0
+    excess_carried: float = 0.0
+
+    def highest_excess(self, month: int) -> float:
+        """The highest excess at any time in ``month`` of :attr:`year`: the month's own record, else what the latest
+        earlier month ended with, else the excess carried into the year."""
+        if month in self.excess_by_month:
+            return self.excess_by_month[month]
+        for earlier in range(month - 1, 0, -1):
+            if earlier in self.excess_after:
+                return self.excess_after[earlier]
+        return self.excess_carried
 
 
 @runtime_checkable
@@ -197,7 +216,9 @@ class RoomModel(Protocol):
         ...
 
     def excess(self, state: RoomState, person: Any, year: int) -> float:
-        """The over-contribution beyond the room (and any allowance): what a country's rule may penalize."""
+        """The over-contribution beyond the room (and any allowance): what a country's rule may penalize. With the
+        model's ``withdrawals_reduce_excess``, the year's withdrawals reduce it (they restore no room until the
+        next year)."""
         ...
 
     def record_contribution(self, state: RoomState, amount: float) -> None: ...
@@ -215,16 +236,24 @@ class RoomModel(Protocol):
 
 
 class _Room:
-    """The bookkeeping every room model shares: a year's contributions against its January 1 room."""
+    """The bookkeeping every room model shares: a year's contributions against its January 1 room.
+
+    Two rule flags every model takes: ``withdrawals_reduce_excess`` (a withdrawal in the year reduces the excess at
+    once, though it restores no room until a later January 1: the TFSA) and ``accrues_without_account`` (the person
+    accrues the room in every year they live in the kind's country whether or not they hold an account of it, so
+    the year-end ledger opens and closes their room, :func:`close_person_rooms`: the RRSP's earned income)."""
 
     limit_group: str | None
     #: The over-contribution tolerated before it is an excess.
     allowance: float = 0.0
+    withdrawals_reduce_excess: bool = False
+    accrues_without_account: bool = False
 
     def open(self, person: Any, year: int, opening: float | None = None) -> RoomState:
         state = RoomState(year)
         state.accrued = self.new_room(state, person, year)
         state.available = state.accrued if opening is None else float(opening)
+        state.excess_now = state.excess_carried = self.excess(state, person, year)
         return state
 
     def roll(self, state: RoomState, person: Any, year: int) -> None:
@@ -234,6 +263,9 @@ class _Room:
             state.available = self.carried(state) + state.accrued
             state.contributed = 0.0
             state.withdrawn = 0.0
+            state.excess_by_month = {}
+            state.excess_after = {}
+            state.excess_now = state.excess_carried = self.excess(state, person, state.year)
 
     def reaccrue(self, state: RoomState, person: Any, year: int) -> None:
         """Re-figure the year's new room (only a room whose accrual reads the residence changes): ``available`` moves
@@ -254,7 +286,8 @@ class _Room:
         return max(0.0, state.available - state.contributed)
 
     def excess(self, state: RoomState, person: Any, year: int) -> float:
-        return max(0.0, state.contributed - state.available - self.allowance)
+        withdrawn = state.withdrawn if self.withdrawals_reduce_excess else 0.0
+        return max(0.0, state.contributed - withdrawn - state.available - self.allowance)
 
     def record_contribution(self, state: RoomState, amount: float) -> None:
         state.contributed += amount
@@ -294,6 +327,8 @@ class AnnualLimit(_Room):
     base: float | Callable[[Any, int, Any], float]
     catch_ups: tuple[CatchUp, ...] = ()
     limit_group: str | None = None
+    withdrawals_reduce_excess: bool = False
+    accrues_without_account: bool = False
 
     def limit(self, person: Any, year: int, account: Any = None) -> float:
         """The year's limit for ``person`` (and ``account``): the base plus the largest catch-up that applies."""
@@ -328,6 +363,8 @@ class EarnedIncomeRoom(_Room):
     adjustment: Amount = 0.0
     allowance: float = 0.0
     limit_group: str | None = None
+    withdrawals_reduce_excess: bool = False
+    accrues_without_account: bool = False
 
     def carried(self, state: RoomState) -> float:
         return state.available - state.contributed
@@ -352,6 +389,8 @@ class CumulativeRoom(_Room):
     accrues: Callable[[Any, int], bool] | None = None
     allowance: float = 0.0
     limit_group: str | None = None
+    withdrawals_reduce_excess: bool = False
+    accrues_without_account: bool = False
 
     def carried(self, state: RoomState) -> float:
         return state.available - state.contributed + state.withdrawn
@@ -371,6 +410,8 @@ class AnnualAndLifetime(_Room):
     lifetime: Amount
     carry_forward_max: float = 0.0
     limit_group: str | None = None
+    withdrawals_reduce_excess: bool = False
+    accrues_without_account: bool = False
 
     def annual_limit(self, person: Any, year: int) -> float:
         return _value(self.annual, person, year)
@@ -593,6 +634,39 @@ def find_kind(code: str) -> AccountKind | None:
             if kind.code == code:
                 return kind
     return None
+
+
+def track_excess(room: Any, state: RoomState, person: Any, year: int, month: int) -> None:
+    """Record ``state``'s excess after a contribution or withdrawal in ``month``: the month's highest excess is the
+    larger of what it already held (the excess it started with) and the excess now
+    (:meth:`RoomState.highest_excess`)."""
+    now = room.excess(state, person, year)
+    before = state.excess_by_month.get(month, state.excess_now)
+    state.excess_by_month[month] = max(before, now)
+    state.excess_after[month] = now
+    state.excess_now = now
+
+
+def close_person_rooms(person: Any, year: int) -> None:
+    """Close ``year`` for each of ``person``'s rooms, whether or not they hold an account of its kind: every room
+    state in their country profiles, and a new one for each kind of a country they lived in during ``year`` whose
+    room ``accrues_without_account``. Run at the year end while the year's income is still on the books."""
+    lived = None
+    for country, profile in list(getattr(person, "profiles", {}).items()):
+        for kind in account_kinds(country):
+            room = kind.rules.room
+            if room is None:
+                continue
+            state = profile.rooms.get(kind.room_key())
+            if state is None:
+                if not getattr(room, "accrues_without_account", False):
+                    continue
+                if lived is None:
+                    lived = {place.country for place in person.jurisdictions_in_year(year)}
+                if country not in lived:
+                    continue
+            state = room_state(person, kind, year)
+            room.close_year(state, person, year)
 
 
 def room_state(person: Any, kind: AccountKind, year: int, opening: float | None = None) -> RoomState:

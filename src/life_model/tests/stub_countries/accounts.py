@@ -17,7 +17,8 @@
   :data:`ZZ_RIF_START_AGE` (72): the balance at the start of the year over ``90 - age`` (:func:`zz_rif_divisor`).
 * **ZY ``zy_rrsp``** ("Whyland retirement savings", ZYD): an :class:`~life_model.account.rules.EarnedIncomeRoom` of
   :data:`ZY_RRSP_RATE_PCT` of the prior year's ZY wages (:func:`zy_earned_income`) up to :data:`ZY_RRSP_MAXIMUM`,
-  carried forward, with a :data:`ZY_RRSP_ALLOWANCE` over-contribution allowance; anyone may contribute.
+  carried forward, with a :data:`ZY_RRSP_ALLOWANCE` over-contribution allowance; anyone may contribute. The room
+  accrues in every year the person lives in ZY, whether or not they hold one (``accrues_without_account``).
 
 How each system taxes the kinds is in :mod:`.treatments`. :func:`stub_fragment` is a stub country's spec fragment
 naming its registered kinds, for the generic ``{kind: <code>, country: <cc>}`` spec entry.
@@ -142,6 +143,7 @@ ZY_RRSP = AccountKind(
             maximum=ZY_RRSP_MAXIMUM,
             earned_income=zy_earned_income,
             allowance=ZY_RRSP_ALLOWANCE,
+            accrues_without_account=True,
         )
     ),
     name="Whyland retirement savings",

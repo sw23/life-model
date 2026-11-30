@@ -135,7 +135,13 @@ FEATURES: tuple[Feature, ...] = (
         "defined-contribution registered pension plans.",
         "An rrsp, spousal_rrsp or rpp_dc account; people[].canada.rrsp_room.",
         ("tax_years.<year>.accounts.rrsp",),
-        ("accounts: rrsp, spousal_rrsp, rpp_dc rules", "CATaxSystem.treatment", "CATaxSystem.withdrawal_withholding"),
+        (
+            "accounts: rrsp, spousal_rrsp, rpp_dc rules",
+            "the rrsp room: EarnedIncomeRoom with accrues_without_account, its adjustment the pension adjustment",
+            "the monthly over-contribution tax on RoomState.highest_excess",
+            "CATaxSystem.treatment",
+            "CATaxSystem.withdrawal_withholding",
+        ),
     ),
     Feature(
         "rrif",
@@ -159,7 +165,13 @@ FEATURES: tuple[Feature, ...] = (
         "over-contribution tax, and the successor holder at death.",
         "A tfsa account; people[].canada.tfsa_room.",
         ("tax_years.<year>.accounts.tfsa",),
-        ("accounts: tfsa rules", "CATaxSystem.treatment", "CATaxSystem.withdrawal_withholding"),
+        (
+            "accounts: tfsa rules",
+            "the tfsa room: CumulativeRoom with withdrawals_reduce_excess and accrues_without_account",
+            "the monthly excess tax on RoomState.highest_excess",
+            "CATaxSystem.treatment",
+            "CATaxSystem.withdrawal_withholding",
+        ),
     ),
     Feature(
         "fhsa",
@@ -168,7 +180,12 @@ FEATURES: tuple[Feature, ...] = (
         "withdrawal for a first home, the transfer to an RRSP, and closure at the plan's time limit.",
         "An fhsa account.",
         ("tax_years.<year>.accounts.fhsa",),
-        ("accounts: fhsa rules", "CATaxSystem.treatment", "CATaxSystem.withdrawal_withholding"),
+        (
+            "accounts: fhsa rules",
+            "the monthly excess tax on RoomState.highest_excess",
+            "CATaxSystem.treatment",
+            "CATaxSystem.withdrawal_withholding",
+        ),
     ),
     Feature(
         "hbp",

@@ -40,7 +40,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Optional
 from ..base_classes import Investment
 from ..ledger import FlowKind
 from ..model import snap_money
-from .rules import AccountKind, KindedAccount, RoomState, kind_for, room_state
+from .rules import AccountKind, KindedAccount, RoomState, kind_for, room_state, track_excess
 
 if TYPE_CHECKING:
     from ..jurisdiction import Jurisdiction
@@ -250,6 +250,7 @@ class RegisteredAccount(KindedAccount, Investment):
         state = self.room_state()
         if state is not None:
             self.rules.room.record_contribution(state, credited)  # type: ignore[union-attr]
+            track_excess(self.rules.room, state, self.person, year, self.model.month)
         rule = self.rules.ineligible_contribution
         if not eligible and rule is not None:
             rule(self, credited, year)
@@ -271,6 +272,7 @@ class RegisteredAccount(KindedAccount, Investment):
         state = self.room_state()
         if state is not None:
             self.rules.room.record_withdrawal(state, withdrawn)  # type: ignore[union-attr]
+            track_excess(self.rules.room, state, self.person, self.model.year, self.model.month)
         return withdrawn
 
     def distribute(self, amount: float, *, required: bool = False) -> float:

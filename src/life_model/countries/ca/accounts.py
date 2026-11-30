@@ -43,6 +43,10 @@ class MissingRoom:
     :class:`~life_model.countries.ca.features.CountryFeatureMissing` naming the feature."""
 
     limit_group: str | None = None
+    #: The room's rule flags (``account.rules``): set by the feature's real room model (the RRSP and TFSA rooms
+    #: accrue without an account; a TFSA withdrawal reduces the excess at once).
+    withdrawals_reduce_excess: bool = False
+    accrues_without_account: bool = False
 
     def __init__(self, feature: str):
         self.feature = feature

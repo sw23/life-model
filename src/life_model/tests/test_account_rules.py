@@ -114,8 +114,65 @@ class TestCumulativeRoom(unittest.TestCase):
         room.record_contribution(state, 5_250.0)
         self.assertEqual(room.excess(state, self.person, 2026), 150.0)
 
+    def test_a_withdrawal_reduces_the_excess_when_the_rule_says_so(self):
+        """7,000 of room, 10,000 contributed: 3,000 over. Withdrawing the 3,000 the same year ends the excess under a
+        rule that says so (the TFSA's), though the room comes back only next January; otherwise it stays 3,000."""
+        for reduces, after in ((True, 0.0), (False, 3_000.0)):
+            room = CumulativeRoom(annual=7_000.0, withdrawals_reduce_excess=reduces)
+            state = room.open(self.person, 2026)
+            room.record_contribution(state, 10_000.0)
+            self.assertEqual(room.excess(state, self.person, 2026), 3_000.0)
+            room.record_withdrawal(state, 3_000.0)
+            self.assertEqual(room.excess(state, self.person, 2026), after)
+            self.assertEqual(room.remaining(state, self.person, 2026), 0.0)
+
+    def test_the_highest_excess_in_each_month(self):
+        """5,000 of room. March: 7,000 contributed (2,000 over); May: 1,500 withdrawn, then 500 contributed (the
+        withdrawal reduces the excess: 500, then 1,000); nothing after. The month's highest excess is what it started
+        with or reached: January-February 0, March-April 2,000, May 2,000 (held until the withdrawal), June on 1,000."""
+        from ..account.rules import track_excess
+
+        room = CumulativeRoom(annual=5_000.0, withdrawals_reduce_excess=True)
+        state = room.open(self.person, 2026)
+        room.record_contribution(state, 7_000.0)
+        track_excess(room, state, self.person, 2026, 3)
+        room.record_withdrawal(state, 1_500.0)
+        track_excess(room, state, self.person, 2026, 5)
+        room.record_contribution(state, 500.0)
+        track_excess(room, state, self.person, 2026, 5)
+        months = [state.highest_excess(month) for month in range(1, 13)]
+        self.assertEqual(months, [0.0, 0.0, 2_000.0, 2_000.0, 2_000.0] + [1_000.0] * 7)
+
 
 class TestEarnedIncomeRoom(unittest.TestCase):
+    def test_the_year_closes_for_a_person_without_an_account(self):
+        """A room that accrues without an account (the RRSP's) is closed every year the person lives in the kind's
+        country, so an account opened later has the room the earlier years earned: Wes earns 50,000 ZYD in ZY in
+        2030 and opens a ``zy_rrsp`` in 2031 with 18% x 50,000 = **9,000** of room."""
+        import warnings
+
+        from ..account.bank import BankAccount
+        from ..account.registered import RegisteredAccount
+        from ..model import LifeModel
+        from ..people.family import Family
+        from ..people.person import Person, Spending
+        from ..work.job import Job, Salary
+        from .stub_countries import register_stub_countries, stub_fx_config
+        from .stub_countries.accounts import ZY_RRSP
+
+        register_stub_countries(self)
+        model = LifeModel(start_year=2030, end_year=2031, seed=1, config=stub_fx_config())
+        wes = Person(Family(model), "Wes", 40, 65, Spending(model, base_annual=0.0), country="ZY")
+        BankAccount(wes, company="ZY Bank", balance=10_000, interest_pct=0.0)
+        Job(wes, company="ZY Works", salary=Salary(model, base_annual=50_000), end_year=2030)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            for _ in range(12):
+                model.step()
+        self.assertEqual(wes.profile("ZY").rooms["zy_rrsp"].earned, {2030: 50_000.0})
+        rrsp = RegisteredAccount(wes, ZY_RRSP)
+        self.assertAlmostEqual(rrsp.remaining_contribution_room(), 9_000.0, places=6)
+
     EARNED: ClassVar[dict[int, float]] = {2026: 50_000.0, 2027: 80_000.0, 2028: 20_000.0}
 
     def setUp(self):

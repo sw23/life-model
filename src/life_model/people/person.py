@@ -3064,6 +3064,10 @@ class Person(LifeModelAgent):
             snapshot.setdefault("income_without_currency", []).extend(
                 (self.unique_id, e.source) for e in self.income.entries if e.currency is None
             )
+        if self.profiles:
+            from ..account.rules import close_person_rooms
+
+            close_person_rooms(self, self.model.year)
         self.income.clear()
         self.hsa_medical_reimbursed = 0.0
         self._elective_deferrals_ytd = 0.0
