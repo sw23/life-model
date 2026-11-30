@@ -235,21 +235,49 @@ class Home(LifeModelAgent):
         rules = self.property_rules
         return 0.0 if rules is None else rules.mortgage_insurance(self, self.model.year)
 
+    def sale_exclusions(self) -> dict[str, float]:
+        """The gain a sale now excludes under each system taxing the owner this year
+        (:func:`~life_model.account.classes.taxing_systems`, registry order), by country code: the ``sale_exclusion``
+        of each system's :meth:`~life_model.tax_system.TaxSystem.housing_items`, in the system's currency, returned in
+        the home's at this month's rate. For the U.S. it is the §121 exclusion: the filing status's maximum, or 0 when
+        the home was bought less than two years ago (the ownership test, IRC §121(a); the use test is assumed met, and
+        the reduced exclusion of §121(c) is not modeled); a home owned before the run with no purchase year passes."""
+        from ..account.classes import taxing_systems
+
+        exclusions = {}
+        for system in taxing_systems(self.person, self.model.year):
+            exclusion = system.housing_items(self, self.person, self.model.year).sale_exclusion
+            if exclusion and system.currency != self.currency:
+                exclusion = self.model.fx.convert(exclusion, system.currency, self.currency)
+            exclusions[system.country] = exclusion
+        return exclusions
+
     def section_121_exclusion(self) -> float:
-        """The gain a sale now excludes: the ``sale_exclusion`` of the owner's residence tax system's
-        :meth:`~life_model.tax_system.TaxSystem.housing_items`. For the U.S. it is the §121 exclusion:
-        the filing status's maximum, or 0 when the home was bought less than two years ago (the ownership test, IRC
-        §121(a); the use test is assumed met, and the reduced exclusion of §121(c) is not modeled); a home owned
-        before the run with no purchase year passes. A country without a tax system excludes nothing. (One gain is
-        booked for every system: gains are not figured per system.) The exclusion, in the system's currency, is
-        returned in the home's at this month's rate."""
-        system = get_country(self.person.residence.country).tax_system
-        if system is None:
+        """The gain a sale now excludes under the first system taxing the owner (registry order; the U.S. for a U.S.
+        taxpayer): the first of :meth:`sale_exclusions`, in the home's currency; 0 when no system taxes the owner."""
+        return next(iter(self.sale_exclusions().values()), 0.0)
+
+    def _book_gain(self, gain: float) -> float:
+        """Book a sale's ``gain`` (in the home's currency) as a long-term capital gain, less each taxing system's own
+        exclusion (:meth:`sale_exclusions`, each part at most the gain). When every system excludes the same part, the
+        entry is the gain less that part (none when nothing is left); otherwise it is booked at the gross gain with
+        each system's part (:meth:`~life_model.tax.income.IncomeLedger.add_excluding`), so each system taxes the gain
+        less its own part. A residence held long enough to qualify for an exclusion is held over a year, so the gain
+        is long-term. Returns the gain taxable under the first taxing system (registry order)."""
+        exclusions = self.sale_exclusions()
+        if gain <= 0:
             return 0.0
-        exclusion = system.housing_items(self, self.person, self.model.year).sale_exclusion
-        if not exclusion or system.currency == self.currency:
-            return exclusion
-        return self.model.fx.convert(exclusion, system.currency, self.currency)
+        parts = {country: min(exclusion, gain) for country, exclusion in exclusions.items()}
+        first = next(iter(parts.values()), 0.0)
+        if all(part == first for part in parts.values()):
+            if gain - first > 0:
+                self.person.income.add(IncomeType.LONG_TERM_CAPITAL_GAIN, gain - first, source="home_sale", origin=self)
+            return max(0.0, gain - first)
+        excluded = {country: part for country, part in parts.items() if part > 0}
+        self.person.income.add_excluding(
+            IncomeType.LONG_TERM_CAPITAL_GAIN, gain, excluded, source="home_sale", origin=self
+        )
+        return gain - first
 
     def buy(self):
         """Withdraw the down payment and closing costs from the owner's household.
@@ -353,8 +381,8 @@ class Home(LifeModelAgent):
     def sell(self, selling_cost_percent: float | None = None, *, when: date | None = None) -> float:
         """Sell the home: pay off the mortgage, realize equity to cash, and tax the gain.
 
-        The taxable gain above the §121 primary-residence exclusion (2-of-5-year residency assumed)
-        is added to the owner's income. Net proceeds (sale price − selling costs − mortgage payoff)
+        The gain is added to the owner's income less each taxing system's exclusion (:meth:`_book_gain`; the U.S.
+        §121 primary-residence exclusion, 2-of-5-year residency assumed). Net proceeds (sale price − selling costs − mortgage payoff)
         are credited to the owner's bank account. Returns the net proceeds. The sale date defaults
         to the first of the simulated month and is used for dated credit secured by the home.
         """
@@ -375,12 +403,7 @@ class Home(LifeModelAgent):
 
         cost_basis = self.cost_basis + self.total_improvements
         gain = sale_price - selling_costs - cost_basis
-        exclusion = self.section_121_exclusion()
-        taxable_gain = max(0.0, gain - exclusion)
-        if taxable_gain > 0:
-            # A residence held long enough to qualify for §121 is by definition held over a year,
-            # so the excess above the exclusion is always a long-term gain.
-            self.person.income.add(IncomeType.LONG_TERM_CAPITAL_GAIN, taxable_gain, source="home_sale", origin=self)
+        taxable_gain = self._book_gain(gain)
 
         net_proceeds = sale_price - selling_costs - mortgage_payoff - heloc_payoff
         ledger = self.model.ledger
