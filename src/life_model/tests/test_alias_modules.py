@@ -1,0 +1,258 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""Alias modules: every old import path of a moved module is the module at its new path.
+
+An alias module (:mod:`life_model._aliases`) holds its docstring, the import of ``alias_module`` and one call, nothing
+else. Importing the old path gives the new module object itself, so its private names, ``is`` identity and
+``unittest.mock.patch`` through the old path all hold, in whichever order the two paths are first imported.
+"""
+
+import ast
+import importlib
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+import warnings
+from pathlib import Path
+from unittest import mock
+
+from .. import _aliases
+from .._aliases import alias_module
+
+PACKAGE = Path(__file__).resolve().parents[1]
+
+#: Every moved module's old import path and its new one.
+MOVED = {
+    "life_model.limits": "life_model.countries.us.accounts",
+    "life_model.people.mortality": "life_model.countries.us.mortality",
+}
+
+
+def _module_name(rel: Path) -> str:
+    parts = ["life_model", *rel.with_suffix("").parts]
+    if parts[-1] == "__init__":
+        parts.pop()
+    return ".".join(parts)
+
+
+def _alias_call(node: ast.stmt) -> ast.Call | None:
+    if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
+        func = node.value.func
+        if isinstance(func, ast.Name) and func.id == "alias_module":
+            return node.value
+    return None
+
+
+def alias_files(root: Path = PACKAGE) -> dict[str, Path]:
+    """Every module under ``root`` (tests excepted) that calls ``alias_module``: ``{old path: file}``."""
+    found = {}
+    for path in sorted(root.rglob("*.py")):
+        rel = path.relative_to(root)
+        if rel.parts[0] == "tests" or "__pycache__" in rel.parts or rel.name == "_aliases.py":
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        if any(_alias_call(node) for node in ast.walk(tree) if isinstance(node, ast.stmt)):
+            found[_module_name(rel)] = path
+    return found
+
+
+def alias_target(path: Path) -> str:
+    """The new path an alias module names."""
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        call = _alias_call(node)
+        if call is not None:
+            return call.args[1].value  # type: ignore[attr-defined]
+    raise AssertionError(f"{path} calls no alias_module")
+
+
+def _own_function(module) -> str:
+    """A function the module defines itself (to patch through the old path)."""
+    for name, value in sorted(vars(module).items()):
+        if callable(value) and getattr(value, "__module__", None) == module.__name__ and hasattr(value, "__code__"):
+            return name
+    raise AssertionError(f"{module.__name__} defines no function")
+
+
+class TestAliasModuleFiles(unittest.TestCase):
+    """Each alias module is a file of the expected shape, naming the new path."""
+
+    def test_the_moved_paths_are_the_alias_modules(self):
+        self.assertEqual({old: alias_target(path) for old, path in alias_files().items()}, MOVED)
+
+    def test_an_alias_module_holds_only_its_docstring_the_import_and_the_call(self):
+        for old, path in alias_files().items():
+            with self.subTest(old=old):
+                body = ast.parse(path.read_text(encoding="utf-8")).body
+                self.assertEqual(len(body), 3, "a docstring, the import and the call, nothing else")
+                docstring, imported, call = body
+                self.assertEqual(
+                    ast.get_docstring(ast.Module(body=[docstring], type_ignores=[])),
+                    f"``{old}`` is :mod:`{MOVED[old]}` (the same module).",
+                )
+                self.assertIsInstance(imported, ast.ImportFrom)
+                assert isinstance(imported, ast.ImportFrom)
+                package_depth = len(old.split(".")) - 1
+                self.assertEqual((imported.module, imported.level), ("_aliases", package_depth))
+                self.assertEqual([alias.name for alias in imported.names], ["alias_module"])
+                found = _alias_call(call)
+                assert found is not None
+                self.assertEqual(len(found.args), 2)
+                self.assertIsInstance(found.args[0], ast.Name)
+                self.assertEqual(found.args[0].id, "__name__")  # type: ignore[attr-defined]
+                self.assertEqual({keyword.arg for keyword in found.keywords} - {"deprecated_in"}, set())
+
+    def test_a_new_path_is_a_module_of_its_own(self):
+        aliases = alias_files()
+        for old, new in MOVED.items():
+            with self.subTest(old=old):
+                self.assertNotIn(new, aliases)
+                self.assertTrue(importlib.util.find_spec(new).origin.endswith(".py"))  # type: ignore[union-attr]
+
+
+class TestAliasIdentity(unittest.TestCase):
+    """Through the old path, the new module itself: identity, private names and patching."""
+
+    def test_the_old_path_is_the_new_module(self):
+        for old, new in MOVED.items():
+            with self.subTest(old=old):
+                module = importlib.import_module(new)
+                self.assertIs(importlib.import_module(old), module)
+                self.assertIs(sys.modules[old], module)
+                parent, _, name = old.rpartition(".")
+                self.assertIs(getattr(sys.modules[parent], name), module)
+                self.assertEqual(module.__name__, new)
+
+    def test_every_name_imports_through_the_old_path(self):
+        for old, new in MOVED.items():
+            with self.subTest(old=old):
+                module = importlib.import_module(new)
+                for name in sorted(name for name in vars(module) if not name.startswith("__")):
+                    # What ``from <old> import <name>`` runs.
+                    found = getattr(__import__(old, fromlist=[name]), name)
+                    self.assertIs(found, getattr(module, name), name)
+
+    def test_patching_through_the_old_path_patches_the_new_module(self):
+        for old, new in MOVED.items():
+            with self.subTest(old=old):
+                module = importlib.import_module(new)
+                name = _own_function(module)
+                original = getattr(module, name)
+                with mock.patch(f"{old}.{name}") as patched:
+                    self.assertIs(getattr(module, name), patched)
+                with mock.patch.object(importlib.import_module(old), name) as patched:
+                    self.assertIs(getattr(module, name), patched)
+                self.assertIs(getattr(module, name), original)
+
+
+_FRESH = r"""
+import importlib, json, sys
+
+moved = json.loads(sys.argv[1])
+errors = []
+
+
+def forget():
+    for name in [m for m in sys.modules if m == "life_model" or m.startswith("life_model.")]:
+        del sys.modules[name]
+
+
+for old, new in moved.items():
+    for first, second in ((old, new), (new, old)):
+        forget()
+        a = importlib.import_module(first)
+        b = importlib.import_module(second)
+        parent, _, name = old.rpartition(".")
+        if not (a is b and sys.modules[old] is sys.modules[new] and getattr(sys.modules[parent], name) is a):
+            errors.append(f"{first} then {second}")
+print(json.dumps(errors))
+"""
+
+
+class TestAliasInAFreshInterpreter(unittest.TestCase):
+    """Importing the old path first, or the new path first, gives one module."""
+
+    def test_either_import_order(self):
+        env = dict(os.environ)
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(PACKAGE.parent), env.get("PYTHONPATH")]))
+        done = subprocess.run(
+            [sys.executable, "-c", _FRESH, json.dumps(MOVED)],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=300,
+            check=False,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr[-3000:])
+        self.assertEqual(json.loads(done.stdout.splitlines()[-1]), [])
+
+
+class TestAliasHelper(unittest.TestCase):
+    """``alias_module`` itself: silent by default, a ``DeprecationWarning`` once the switch is set."""
+
+    OLD = "life_model._alias_probe"
+
+    def tearDown(self):
+        sys.modules.pop(self.OLD, None)
+        _aliases.ALIASES.pop(self.OLD, None)
+        import life_model
+
+        if hasattr(life_model, "_alias_probe"):
+            delattr(life_model, "_alias_probe")
+
+    def test_silent_while_the_switch_is_off(self):
+        self.assertIsNone(_aliases.DEPRECATED_IN)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            module = alias_module(self.OLD, "life_model.currency")
+        self.assertEqual(caught, [])
+        self.assertIs(module, importlib.import_module("life_model.currency"))
+        self.assertIs(sys.modules[self.OLD], module)
+        self.assertEqual(_aliases.ALIASES[self.OLD], "life_model.currency")
+
+    def test_the_switch_makes_every_alias_warn(self):
+        with (
+            mock.patch.object(_aliases, "DEPRECATED_IN", "9.9"),
+            self.assertWarnsRegex(
+                DeprecationWarning, r"life_model\._alias_probe is deprecated since 9\.9; import life_model\.currency"
+            ),
+        ):
+            alias_module(self.OLD, "life_model.currency")
+
+    def test_an_alias_can_name_its_own_release(self):
+        with self.assertWarnsRegex(DeprecationWarning, "deprecated since 8.1"):
+            alias_module(self.OLD, "life_model.currency", deprecated_in="8.1")
+
+    def test_the_warning_points_at_the_importer(self):
+        with tempfile.TemporaryDirectory() as folder:
+            package = Path(folder, "aliasprobe")
+            package.mkdir()
+            (package / "__init__.py").write_text("")
+            (package / "new.py").write_text("VALUE = 1\n")
+            (package / "old.py").write_text(
+                "from life_model._aliases import alias_module\n\nalias_module(__name__, 'aliasprobe.new')\n"
+            )
+            sys.path.insert(0, folder)
+            try:
+                with (
+                    mock.patch.object(_aliases, "DEPRECATED_IN", "9.9"),
+                    warnings.catch_warnings(record=True) as caught,
+                ):
+                    warnings.simplefilter("always")
+                    import aliasprobe.old  # type: ignore[import-not-found]
+                self.assertEqual(aliasprobe.old.VALUE, 1)
+                self.assertEqual([Path(w.filename).name for w in caught], [Path(__file__).name])
+            finally:
+                sys.path.remove(folder)
+                for name in [m for m in sys.modules if m == "aliasprobe" or m.startswith("aliasprobe.")]:
+                    del sys.modules[name]
+                _aliases.ALIASES.pop("aliasprobe.old", None)
+
+
+if __name__ == "__main__":
+    unittest.main()

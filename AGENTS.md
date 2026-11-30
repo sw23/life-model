@@ -92,7 +92,7 @@ fixtures use only synthetic names (a test enforces an allowlist).
 - **Account kinds.** An account's product rules are its kind's (`account/rules.py`: `AccountKind(code, country,
   rules)`, `AccountRules` with a room model, eligibility, required withdrawals, conversions, successor and
   currencies); how it is taxed is each tax system's `treatment(kind, person, year)` (an `AccountTreatment`, with the
-  penalty). The U.S. kinds and limits are `countries/us/accounts.py` (`limits.py` re-exports them), their treatments
+  penalty). The U.S. kinds and limits are `countries/us/accounts.py` (`limits.py` is its alias module), their treatments
   `countries/us/treatment.py`; the U.S. classes carry `kind` and `rules` and read their limits, RMDs and penalties
   from them. A new country's kind is a `RegisteredAccount(owner, kind)` (`account/registered.py`; spec `{kind,
   country}`), with its room in `person.profile(cc).rooms`. `registries.accounts_by_kind` and
@@ -149,7 +149,9 @@ fixtures use only synthetic names (a test enforces an allowlist).
   owner, usable by both, income split 50/50, passed to the survivor at a death). Constructors take canonical keyword names (`owner=`,
   `*_pct`, `*_annual`) and are keyword-only past the owner. A future rename keeps the old name for one
   release with a `DeprecationWarning` (`life_model/deprecated_names.py`); library code uses the canonical
-  names.
+  names. A module that moves keeps its old import path as an *alias module* (`life_model/_aliases.py`: the file
+  holds only `alias_module(__name__, "<new path>")`, so the old path is the same module object;
+  `tests/test_alias_modules.py` lists every one). Aliases are silent until `_aliases.DEPRECATED_IN` is set.
 - **Construction.** The recommended path is the household spec (`life_model.spec`):
   `build_model(load(path))` validates, canonicalizes list order and constructs agents in a fixed
   order (`spec/builder.py` docstring). Direct constructors remain the low-level API; keep their

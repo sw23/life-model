@@ -48,7 +48,7 @@
 
 {% block modules %}
 {% set public_modules = [] %}
-{%- for item in modules if item.split('.')[-1] != 'tests' -%}
+{%- for item in modules if item.split('.')[-1] != 'tests' and (fullname ~ '.' ~ item.split('.')[-1]) not in alias_modules -%}
    {{ public_modules.append(item) or "" }}
 {%- endfor %}
 {% if public_modules %}

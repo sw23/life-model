@@ -9,7 +9,8 @@ Every module under ``life_model`` except the packs (``countries/<cc>/``) and the
 violation, each keyed by its module, the module-level function or class it sits in (``<module>`` for module-level
 code), its kind and its target:
 
-* ``import``: an import of a pack, or of U.S. code that lives outside the U.S. pack (:func:`is_us_located`);
+* ``import``: an import of a pack, or of U.S. code that lives outside the U.S. pack (:func:`is_us_located`),
+  including an alias module's target (``alias_module(__name__, "<new path>")``, :mod:`life_model._aliases`);
 * ``literal``: a code literal equal to a registered country or currency code (a docstring or other bare string
   statement is prose and allowed);
 * ``config``: a read of a country's config: ``model.config``, ``year_config``, ``config_for_year``,
@@ -110,6 +111,18 @@ def _imported(node: ast.Import | ast.ImportFrom, rel: str, root: Path) -> list[s
     return names
 
 
+def _alias_target(node: ast.AST) -> ast.Constant | None:
+    """The new path of an ``alias_module(__name__, "<new path>")`` call (the module it imports), else None."""
+    if not isinstance(node, ast.Call) or len(node.args) < 2:
+        return None
+    func = node.func
+    name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else ""
+    target = node.args[1]
+    if name == "alias_module" and isinstance(target, ast.Constant) and isinstance(target.value, str):
+        return target
+    return None
+
+
 def _config_name(node: ast.expr) -> str:
     """The name an expression ends in, through calls (``model.config_for_year(y)`` -> ``config_for_year``)."""
     while isinstance(node, ast.Call):
@@ -145,12 +158,19 @@ def scan_source(text: str, rel: str, codes: frozenset[str], root: Path = PACKAGE
         scope = top.name if named else "<module>"
         inner_reads = set()  # the config expression under a country-only section, counted once as the section
         nodes = list(ast.walk(top))
+        aliased = set()  # an alias module's target, counted as an import and not as a literal
+        for node in nodes:
+            target = _alias_target(node)
+            if target is not None:
+                aliased.add(id(node.args[1]))
+                if is_us_located(target.value):
+                    found[(rel, scope, "import", target.value)] += 1
         for node in nodes:
             if isinstance(node, (ast.Import, ast.ImportFrom)):
                 for module in sorted(set(_imported(node, rel, root))):
                     if is_us_located(module):
                         found[(rel, scope, "import", module)] += 1
-            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in aliased:
                 if node.value in codes and id(node) not in prose:
                     found[(rel, scope, "literal", node.value)] += 1
             elif (
@@ -259,6 +279,15 @@ class TestScanner(unittest.TestCase):
                 ("people/sample.py", "f", "import", "life_model.services.payment_service"): 1,
             },
         )
+
+    def test_an_alias_modules_target_is_an_import(self):
+        found = self._scan(
+            '"""``life_model.people.sample`` is the U.S. module."""\n'
+            "from .._aliases import alias_module\n"
+            "alias_module(__name__, 'life_model.countries.us.sample')\n"
+            "alias_module(__name__, 'life_model.people.other')\n"
+        )
+        self.assertEqual(found, {("people/sample.py", "<module>", "import", "life_model.countries.us.sample"): 1})
 
     def test_relative_imports_resolve_from_a_package(self):
         found = self._scan("from ..us import accounts\nfrom . import ca\n", rel="countries/sample/__init__.py")
