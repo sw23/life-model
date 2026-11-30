@@ -407,8 +407,14 @@ class ZYTaxSystem(TaxSystemDefaults):
                 by_source[("other", country)] = by_source.get(("other", country), 0.0) + amount
         gains = 0.0
         if self.average_cost:
-            gains = self.basis.gains_in(member, year, months)
-            income += gains
+            for country, amount in self.basis.gains_by_source(member, year, months).items():
+                gains += amount
+                income += amount
+                if country not in (None, self.country):
+                    foreign += amount
+                if by_source is not None:
+                    key = ("capital_gains", country or self.country)
+                    by_source[key] = by_source.get(key, 0.0) + amount
         return income, foreign, pension, gains
 
     def figures(self, unit: FilingUnit, year: int, inputs: TaxInputs) -> ZYReturn:

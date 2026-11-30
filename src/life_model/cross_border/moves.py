@@ -81,22 +81,32 @@ class _BasisRecord:
     def __init__(self, currency: str):
         #: The system's currency, which the record's basis is kept in.
         self.currency = currency
-        #: ``(person id, year) -> [(month, amount), ...]``: the record's gain adjustments (LotBasis) or gains
-        #: (PoolBasis), in the system's currency.
-        self.gains: dict[tuple[int, int], list[tuple[int, float]]] = {}
+        #: ``(person id, year) -> [(month, amount, source country), ...]``: the record's gain adjustments (LotBasis)
+        #: or gains (PoolBasis), in the system's currency, each with the country the account is situated in (None:
+        #: no situs).
+        self.gains: dict[tuple[int, int], list[tuple[int, float, str | None]]] = {}
 
     def gains_in(self, person: Any, year: int, months: "Iterable[int] | None" = None) -> float:
         """The year's recorded amounts for ``person`` (in ``months`` when given)."""
-        allowed = None if months is None else set(months)
-        return sum(
-            amount
-            for month, amount in self.gains.get((person.unique_id, year), ())
-            if allowed is None or month in allowed
-        )
+        return sum(self.gains_by_source(person, year, months).values())
 
-    def _book(self, person: Any, month: YearMonth, amount: float) -> None:
+    def gains_by_source(
+        self, person: Any, year: int, months: "Iterable[int] | None" = None
+    ) -> "dict[str | None, float]":
+        """The year's recorded amounts for ``person`` (in ``months`` when given) by the country each account is
+        situated in."""
+        allowed = None if months is None else set(months)
+        found: dict[str | None, float] = {}
+        for month, amount, source in self.gains.get((person.unique_id, year), ()):
+            if allowed is None or month in allowed:
+                found[source] = found.get(source, 0.0) + amount
+        return found
+
+    def _book(self, account: Any, month: YearMonth, amount: float) -> None:
         year, m = month
-        self.gains.setdefault((person.unique_id, year), []).append((m, amount))
+        place = getattr(account, "jurisdiction", None)
+        source = None if place is None else place.country
+        self.gains.setdefault((account.person.unique_id, year), []).append((m, amount, source))
 
     def gain(self, disposition: Disposition, person: Any) -> Gain:
         """The system's gain on ``disposition`` of an account it records: the proceeds at the disposal month's rate
@@ -168,7 +178,7 @@ class LotBasis(_BasisRecord):
                 if take >= value - 1e-9:
                     del self.held[id(lot)]
         if change.kind == "disposed" and delta:
-            self._book(account.person, change.month, delta)
+            self._book(account, change.month, delta)
 
 
 class PoolBasis(_BasisRecord):
@@ -222,9 +232,7 @@ class PoolBasis(_BasisRecord):
             used = pool[1] * change.amount / change.value_before
             pool[1] -= used
             if change.kind == "disposed":
-                self._book(
-                    account.person, change.month, _convert(account, change.amount, self.currency, change.month) - used
-                )
+                self._book(account, change.month, _convert(account, change.amount, self.currency, change.month) - used)
 
 
 def situated_in(country: str) -> Predicate:

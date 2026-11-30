@@ -119,7 +119,8 @@ basket of income categories; one basket takes everything not listed):
   `profile.foreign_tax_unused_limits`), written once the year is settled.
 
 A residence system with the credit reports its tax by source after the credit (`taxed_by_source`), which a
-citizenship system credits. It counts a citizenship country's tax on income sourced there at the treaty's cap
+citizenship system credits. The income it spreads its tax over is all the income the tax is on, including the gains
+it figures on its own basis record and a deemed disposition's gain, as capital gains sourced where each account is. It counts a citizenship country's tax on income sourced there at the treaty's cap
 (`TaxInputs.source_caps`), and a citizenship system counts re-sourced income (`TaxInputs.resourced`) as
 foreign-source.
 
@@ -136,9 +137,10 @@ A system that keeps its own basis (`keeps_basis`) holds a basis record, in its o
 - `PoolBasis`: one average-cost pool per account, starting at the engine's basis of its lots.
 
 A lot's cost in another currency is converted at the rate of the month it was acquired (the run's first month for a
-lot acquired before the run), and a purchase or a value at the month it is recorded. Both are told of every purchase, sale, gift and step-up (`TaxSystem.record_basis`), keep the year's gains that differ
-from the engine's, and answer the system's `capital_gain(disposition)` for an account. The engine's lots never
-change, so every other system keeps its own view.
+lot acquired before the run), and a purchase or a value at the month it is recorded. Both are told of every purchase,
+sale, gift and step-up (`TaxSystem.record_basis`), keep the year's gains that differ from the engine's by the country
+each account is situated in (`gains_by_source`), and answer the system's `capital_gain(disposition)` for an account.
+The engine's lots never change, so every other system keeps its own view.
 
 - **`DeemedDisposition(scope, at="market", exemptions, holdings)`**, run in `on_emigrate` (or `on_death`): each account
   in scope and not exempt is deemed sold at its value; the system's gain over its own basis (`capital_gain`) goes on

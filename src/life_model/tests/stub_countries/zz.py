@@ -27,7 +27,8 @@ and it can withhold from ZZ pensions and public pensions paid abroad too (``at_p
 **Options** (off by default and in :func:`full_zz_system`): ``foreign_tax_credit`` (a
 :class:`~life_model.cross_border.ForeignTaxCredit`) credits foreign tax against the resident tax, counting a citizenship
 country's tax on its own source income at the treaty's cap, and reports the resident tax by source
-(``TaxResult.taxed_by_source``); ``departure`` (a :class:`~life_model.cross_border.DeemedDisposition`) deems an
+(``TaxResult.taxed_by_source``; a deemed gain and ZZ's gain adjustments are capital gains sourced where each account
+is situated); ``departure`` (a :class:`~life_model.cross_border.DeemedDisposition`) deems an
 emigrant's brokerage accounts sold at their value, the gain over ZZ's basis taxed as resident income of the year.
 
 **The ZZ pension**, :data:`ZZ_PENSION` (``"zz_pension"``), is a coverage pension: every ZZ job's pay is covered. A
@@ -284,7 +285,8 @@ class ZZTaxSystem(TaxSystemDefaults):
     departure: "DeemedDisposition | None" = None
     #: ZZ's own basis record on the engine's lots (the lots it reset, and each sale's gain adjustment).
     basis: LotBasis = field(default_factory=lambda: LotBasis("ZZD"))
-    #: ``(person id, year) -> [(month, gain), ...]``: the departure rule's deemed gains.
+    #: ``(person id, year) -> [(month, gain, source country), ...]``: the departure rule's deemed gains, each with the
+    #: country the account is situated in.
     deemed: dict = field(default_factory=dict)
     #: ZZ's tax on non-residents (:func:`zz_nonresident`).
     nonresident: NonresidentWithholding = field(default_factory=zz_nonresident)
@@ -329,10 +331,17 @@ class ZZTaxSystem(TaxSystemDefaults):
                 sourced.append((SeenEntry(entry, item.month, NONRESIDENT, category), amount))
             if entry.income_type == IncomeType.PRETAX_DISTRIBUTION and entry.source is not None:
                 penalty += self._penalty(entry.source, item.amount, member, year)
-        adjustment = self.basis.gains_in(member, year, months)
+        adjustments = self.basis.gains_by_source(member, year, months)
+        adjustment = sum(adjustments.values())
         resident += adjustment
-        deemed = sum(gain for _, gain in self.deemed.get((member.unique_id, year), ()))
+        deemed = sum(gain for _, gain, _ in self.deemed.get((member.unique_id, year), ()))
         resident += deemed
+        if self.foreign_tax_credit is not None and months:
+            gains = list(adjustments.items())
+            gains += [(source, gain) for _, gain, source in self.deemed.get((member.unique_id, year), ())]
+            for source, amount in gains:
+                key = ("capital_gains", source or self.country)
+                by_source[key] = by_source.get(key, 0.0) + amount
         deduction = min(max(0.0, resident), deductible_contributions(member, self, year)) if months else 0.0
         profile = member.profiles.get(self.country)
         withheld = profile.withheld.get(year, 0.0) if isinstance(profile, ZZProfile) else 0.0
@@ -536,8 +545,10 @@ class ZZTaxSystem(TaxSystemDefaults):
         """Record the call; with ``departure``, deem the person's brokerage accounts sold at their value."""
         self._record_move("emigrate", person, month)
         if self.departure is not None:
-            for _account, gain in self.departure.apply(self, person, month, self.basis):
-                self.deemed.setdefault((person.unique_id, month[0]), []).append((month[1], gain.amount))
+            for account, gain in self.departure.apply(self, person, month, self.basis):
+                place = getattr(account, "jurisdiction", None)
+                source = None if place is None else place.country
+                self.deemed.setdefault((person.unique_id, month[0]), []).append((month[1], gain.amount, source))
 
     def on_immigrate(self, person, month):
         """Record the call; with ``steps_up_on_arrival``, reset ZZ's basis of each lot to its value."""

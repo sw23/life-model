@@ -66,6 +66,7 @@ from ..countries.treaties import Article, Recognition, Treaty, register_treaty, 
 from ..cross_border import (
     DeemedDisposition,
     ForeignAccountDefault,
+    ForeignTaxCredit,
     FxConversion,
     FxGainRule,
     asset_fx_gain,
@@ -134,7 +135,7 @@ class TestAnEmigrantInJuly(unittest.TestCase):
         )
         _step_to(model, 2030, 7)
         ema.move(Jurisdiction("ZY"))
-        self.assertEqual(zz.deemed[(ema.unique_id, 2030)], [(7, 20_000.0)])
+        self.assertEqual(zz.deemed[(ema.unique_id, 2030)], [(7, 20_000.0, "ZZ")])
         self.assertEqual([basis for _, basis in zz.lot_basis.values()], [30_000.0])
         self.assertEqual(zy.pools[id(fund)][1], 60_000.0)
         _step_to(model, 2030, 10)
@@ -408,6 +409,79 @@ class TestAnExchangeGainOnALoan(unittest.TestCase):
         self.assertAlmostEqual(result.detail.income, 2_200.0, places=6)
         self.assertAlmostEqual(result.total, 220.0, places=6)
         self.assertAlmostEqual(zy.settled[(2030, lou.unique_id)][0].total, 0.0, places=6)
+
+
+class TestGainsBySource(unittest.TestCase):
+    def test_a_deemed_gain_bears_its_own_share_of_the_tax(self):
+        """Cy, a ZY citizen, lives in ZZ, earns 5,000 ZZD a month from a ZZ job and holds a ZZ fund worth 30,000
+        (cost 10,000). He moves to ZY in July (the job ends); ZZ deems the fund sold. ZZ credits foreign tax; ZY taxes
+        its citizens abroad and credits foreign tax in two categories, capital gains apart from everything else.
+
+        * **ZZ.** Wages 30,000 + the deemed gain 20,000 = 50,000, tax **5,000 ZZD**; by source, the wages bear
+          **3,000** and the gain **2,000** (not 5,000 on the wages alone).
+        * **ZY.** The wages, 60,000 ZYD, all foreign; tax 1,000 + 30% x 50,000 = 16,000. ZZ's tax on the wages,
+          3,000 ZZD = 6,000 ZYD, is credited in full (limit 16,000); its tax on the gain, 4,000 ZYD, falls in the
+          capital-gains category, where ZY has no foreign income: no credit, all carried forward. ZY **10,000 ZYD**
+          (6,000 had the gain's tax been counted on the wages).
+        """
+        passive = ForeignTaxCredit({"capital_gains": {"capital_gains", "capital_gains_real_property"}, "general": None})
+        zz, zy = register_stub_countries(
+            self,
+            zz=ZZTaxSystem(foreign_tax_credit=ForeignTaxCredit(), departure=DeemedDisposition()),
+            zy=ZYTaxSystem(taxes_citizens_abroad=True, foreign_tax_credit=passive),
+        )
+        model = _model()
+        cy = _person(model, "Cy", 50, "ZZ", citizenships=["ZY"])
+        BankAccount(cy, company="ZZ Bank", balance=10_000, interest_pct=0.0)
+        Job(cy, company="ZZ Works", salary=Salary(model, base_annual=60_000))
+        BrokerageAccount(
+            cy, company="ZZ Fund", lots=[Lot(30_000, 10_000, "2020-01")], growth_pct=0.0, dividend_yield_pct=0.0
+        )
+        _step_to(model, 2030, 7)
+        cy.move(Jurisdiction("ZY"))
+        _quiet(model.run)
+        _checked(self, model)
+        zz_return = zz.settled[(2030, cy.unique_id)][0]
+        self.assertAlmostEqual(zz_return.total, 5_000.0, places=6)
+        self.assertEqual(set(zz_return.taxed_by_source), {("wages", "ZZ"), ("capital_gains", "ZZ")})
+        for key, (income, tax) in {("wages", "ZZ"): (30_000, 3_000), ("capital_gains", "ZZ"): (20_000, 2_000)}.items():
+            self.assertAlmostEqual(zz_return.taxed_by_source[key][0], income, places=6)
+            self.assertAlmostEqual(zz_return.taxed_by_source[key][1], tax, places=6)
+        zy_return, inputs = zy.settled[(2030, cy.unique_id)]
+        self.assertAlmostEqual(inputs.foreign_tax[("ZZ", "wages")], 6_000.0, places=6)
+        self.assertAlmostEqual(inputs.foreign_tax[("ZZ", "capital_gains")], 4_000.0, places=6)
+        self.assertAlmostEqual(zy_return.detail.tax, 16_000.0, places=6)
+        self.assertAlmostEqual(zy_return.foreign_tax_credit, 6_000.0, places=6)
+        self.assertAlmostEqual(zy_return.detail.credit_figures.category("capital_gains").carried_forward, 4_000.0)
+        self.assertAlmostEqual(zy_return.total, 10_000.0, places=6)
+
+    def test_an_average_cost_gain_is_sourced_where_the_fund_is(self):
+        """Pat lives in ZY (average cost) with a ZZ fund worth 10,000 ZZD (cost 5,000): ZY's pool is 10,000 ZYD. She
+        raises 5,000 ZYD by selling 2,500 ZZD: proceeds 5,000 ZYD less a quarter of the pool, 2,500: a gain of 2,500
+        ZYD, sourced in ZZ, so **2,500 ZYD** of foreign income (for the credit's limit), tax **250 ZYD**."""
+        _zz, zy = register_stub_countries(
+            self, zy=ZYTaxSystem(average_cost=True, foreign_tax_credit=ForeignTaxCredit())
+        )
+        model = _model()
+        pat = _person(model, "Pat", 50, "ZY")
+        BankAccount(pat, company="ZY Bank", balance=10_000, interest_pct=0.0)
+        BrokerageAccount(
+            pat,
+            company="ZZ Fund",
+            lots=[Lot(10_000, 5_000, "2025-06")],
+            growth_pct=0.0,
+            dividend_yield_pct=0.0,
+            jurisdiction="ZZ",
+        )
+        _step_to(model, 2030, 12)
+        pat.withdraw_from_brokerage_accounts(5_000)
+        _quiet(model.run)
+        _checked(self, model)
+        result = zy.settled[(2030, pat.unique_id)][0]
+        self.assertAlmostEqual(result.detail.pool_gains, 2_500.0, places=6)
+        self.assertAlmostEqual(result.detail.foreign_income, 2_500.0, places=6)
+        self.assertAlmostEqual(result.detail.credit_figures.category("general").foreign_income, 2_500.0, places=6)
+        self.assertAlmostEqual(result.total, 250.0, places=6)
 
 
 #: ZYD weakens against ZZD in July 2030: 2 ZYD per ZZD until June, 4 from July (USD/ZYD follows, USD/ZZD stays 4).
