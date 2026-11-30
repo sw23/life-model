@@ -12,7 +12,7 @@ tax non-residents. With ``taxes_citizens_abroad`` (off by default and in :func:`
 abroad is connected ``CITIZEN_ABROAD`` in those months and taxed on worldwide income, as a resident is; the
 coordinator then runs ZY after the residence system and passes it the residence tax as foreign tax.
 
-**The foreign tax credit (one category).** The foreign tax earlier systems levied on the person's income
+**The foreign tax credit (one category, by default).** The foreign tax earlier systems levied on the person's income
 (``TaxInputs.foreign_tax``, already in ZYD) is credited up to the ZY tax on the same income: the ZY tax on the
 whole income less the ZY tax without the foreign-source part (entries whose ``source_country`` is neither ZY nor
 unknown), so foreign income is taxed as the top slice. ::
@@ -22,6 +22,14 @@ unknown), so foreign income is taxed as the top slice. ::
     after  = tax - personal credit
     credit = min(foreign tax, limit, after)
     total  = after - credit + regional surtax + other taxes
+
+With ``foreign_tax_credit`` (a :class:`~life_model.cross_border.ForeignTaxCredit`) the credit is that component's
+instead: by category, the proportional limit on the tax after the personal credit, with carryback and carryforward
+in the person's ZY profile; the income a treaty re-sources (``TaxInputs.resourced``) counts as foreign-source, and an
+excess carried back is refunded on the return (``credits_refundable``). With ``foreign_income_exclusion`` (a
+:class:`~life_model.cross_border.ForeignIncomeExclusion`) a person who made its election in ZY has their foreign wages
+excluded up to its limit (prorated by the months abroad), the rest taxed with stacking. Both are off by default and
+in :func:`full_zy_system`.
 
 The optional rules (off by default, all on in :func:`full_zy_system`):
 
@@ -73,6 +81,7 @@ import unittest
 from dataclasses import dataclass, field
 
 from ...countries import Country, register_country, unregister_country
+from ...cross_border import ForeignIncomeExclusion, ForeignTaxCredit, income_category
 from ...currency import Currency
 from ...death import Charge
 from ...ledger import FlowKind
@@ -218,6 +227,11 @@ class ZYReturn:
     #: The year's gains on ZY's average-cost pools (in ``income``), and what was withheld from withdrawals.
     pool_gains: float = 0.0
     withheld: float = 0.0
+    #: The foreign income an elected exclusion left out, the foreign tax carried back (refunded) and the credit's
+    #: figures by category (with a foreign tax credit component).
+    excluded: float = 0.0
+    credit_carried_back: float = 0.0
+    credit_figures: object = None
 
     @property
     def other_taxes(self) -> float:
@@ -234,7 +248,9 @@ class ZYReturn:
                 ("bracket tax", self.tax),
                 ("personal credit used", self.personal_credit),
                 ("of which moved from a spouse", self.credit_transferred_in),
+                ("foreign income excluded", self.excluded),
                 ("foreign tax credit", self.credit),
+                ("foreign tax carried back", self.credit_carried_back),
                 (f"surtax in region {self.region}", self.surtax),
                 ("ZY pension recovered", self.pension_recovery),
                 ("deemed disposition gain", self.deemed_gain),
@@ -264,6 +280,10 @@ class ZYTaxSystem(TaxSystemDefaults):
     departure_tax_pct: float | None = None
     #: Tax a ZY citizen living abroad on worldwide income (``CITIZEN_ABROAD`` months), crediting the residence tax.
     taxes_citizens_abroad: bool = False
+    #: A foreign tax credit by category with carryovers, in place of the one-category credit (None: the latter).
+    foreign_tax_credit: "ForeignTaxCredit | None" = None
+    #: An elected exclusion of foreign earned income (None: none).
+    foreign_income_exclusion: "ForeignIncomeExclusion | None" = None
     #: ZY's average-cost pools: ``id(account) -> [account, cost]``, ZYD of the account's currency.
     pools: dict = field(default_factory=dict)
     #: ``(person id, year) -> [(month, gain), ...]``: sales on the pools, and deemed dispositions on emigration.
@@ -304,9 +324,10 @@ class ZYTaxSystem(TaxSystemDefaults):
 
     # -- the return -----------------------------------------------------------------------------------
 
-    def _income(self, member, unit, inputs, year) -> "tuple[float, float, float, float]":
+    def _income(self, member, unit, inputs, year, by_source=None) -> "tuple[float, float, float, float]":
         """``(income, foreign part, ZY pension gross, pool gains)`` booked in the months ZY taxes ``member``'s
-        worldwide income."""
+        worldwide income (with ``by_source``, a dict, the income is also summed into it by ``(income category,
+        source country)``)."""
         months = self._taxed_months(member, year)
         income = foreign = pension = 0.0
         fx = member.model.fx
@@ -325,6 +346,9 @@ class ZYTaxSystem(TaxSystemDefaults):
             income += amount
             if entry.source_country not in (None, self.country):
                 foreign += amount
+            if by_source is not None:
+                key = (income_category(entry), entry.source_country or self.country)
+                by_source[key] = by_source.get(key, 0.0) + amount
         gains = 0.0
         if self.average_cost:
             gains = sum(gain for month, gain in self.pool_gains.get((member.unique_id, year), ()) if month in months)
@@ -333,16 +357,26 @@ class ZYTaxSystem(TaxSystemDefaults):
 
     def figures(self, unit: FilingUnit, year: int, inputs: TaxInputs) -> ZYReturn:
         (member,) = unit.members
-        income, foreign, pension, gains = self._income(member, unit, inputs, year)
+        by_source = {} if self.foreign_tax_credit is not None or self.foreign_income_exclusion is not None else None
+        income, foreign, pension, gains = self._income(member, unit, inputs, year, by_source)
         deduction = min(max(0.0, income), deductible_contributions(member, self, year))
         taxable = income - deduction
-        tax = zy_tax(taxable)
+        excluded = self._excluded(member, year, by_source)
+        if excluded:
+            tax = self.foreign_income_exclusion.tax(zy_tax, taxable - excluded, excluded)
+        else:
+            tax = zy_tax(taxable)
         limit = tax - zy_tax(taxable - foreign)
         transferred = float(inputs.household.get("credit_transfer_in", 0.0)) if inputs.household else 0.0
         personal = min(tax, self.personal_credit + transferred) if self.personal_credit else 0.0
         after = tax - personal
         foreign_tax = sum(inputs.foreign_tax.values())
-        credit = min(foreign_tax, max(0.0, min(limit, after)))
+        figures = None
+        if self.foreign_tax_credit is not None:
+            figures = self._credit(member, year, inputs, after, taxable - excluded, by_source, excluded)
+            limit, credit = figures.limit, figures.credit
+        else:
+            credit = min(foreign_tax, max(0.0, min(limit, after)))
         region = self._region(member, year)
         surtax = max(0.0, after - credit) * ZY_SURTAX_PCT[region] / 100 if region in ZY_SURTAX_PCT else 0.0
         recovery = 0.0
@@ -370,6 +404,47 @@ class ZYTaxSystem(TaxSystemDefaults):
             departure_tax=departure,
             pool_gains=gains,
             withheld=withheld,
+            excluded=excluded,
+            credit_carried_back=0.0 if figures is None else figures.carried_back,
+            credit_figures=figures,
+        )
+
+    def _excluded(self, member, year: int, by_source) -> float:
+        """The foreign earned income the elected exclusion leaves out (0 without the election)."""
+        exclusion = self.foreign_income_exclusion
+        if exclusion is None or not exclusion.elected(member, self.country):
+            return 0.0
+        earned = sum(
+            amount
+            for (category, source), amount in by_source.items()
+            if category in exclusion.categories and source != self.country
+        )
+        abroad = sum(s.months for s in self.connections(member, year) if s.kind is CITIZEN_ABROAD)
+        return exclusion.excluded(earned, year, abroad)
+
+    def _credit(self, member, year, inputs, tax, income, by_source, excluded):
+        """The foreign tax credit against ``tax`` (after the personal credit) on ``income``: foreign-source income by
+        category (less the excluded wages), with the income a treaty re-sources, against the foreign tax passed in."""
+        ftc = self.foreign_tax_credit
+        foreign_income: dict = {}
+        for (category, source), amount in by_source.items():
+            if source != self.country:
+                basket = ftc.category_of(category)
+                foreign_income[basket] = foreign_income.get(basket, 0.0) + amount
+        if excluded:
+            basket = ftc.category_of("wages")
+            foreign_income[basket] = foreign_income.get(basket, 0.0) - excluded
+        for category, amount in inputs.resourced.items():
+            basket = ftc.category_of(category)
+            foreign_income[basket] = foreign_income.get(basket, 0.0) + amount
+        foreign_tax = ftc.by_category((category, amount) for (_country, category), amount in inputs.foreign_tax.items())
+        return ftc.figure(
+            tax=tax,
+            income=income,
+            foreign_income=foreign_income,
+            foreign_tax=foreign_tax,
+            profile=member.profiles.get(self.country),
+            year=year,
         )
 
     def _region(self, member, year: int) -> "str | None":
@@ -393,9 +468,10 @@ class ZYTaxSystem(TaxSystemDefaults):
             credits_nonrefundable_used=figures.personal_credit,
             foreign_tax_credit=figures.credit,
             other_taxes=figures.other_taxes,
+            credits_refundable=figures.credit_carried_back,
             total=total,
             withheld=figures.withheld,
-            balance_due=total - figures.withheld,
+            balance_due=total - figures.withheld - figures.credit_carried_back,
             marginal_rate=rate,
             by_member={member.unique_id: total},
             detail=figures,
@@ -425,6 +501,8 @@ class ZYTaxSystem(TaxSystemDefaults):
         self.settled[(year, member.unique_id)] = (result, inputs)
         if self.log is not None:
             self.log.append((self.country, "settle", year, member.unique_id))
+        if result.detail.credit_figures is not None:
+            self.foreign_tax_credit.record(member.connect_country(self.country), year, result.detail.credit_figures)
         line = BillLine(result.balance_due, FlowKind.TAX, member, f"{year} ZY income tax", sink="ZY: revenue")
         return YearEndSettlement(self.currency, result.balance_due, [line], result=result)
 

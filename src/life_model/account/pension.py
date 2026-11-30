@@ -3,6 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 import html
+from types import MappingProxyType
 from typing import TYPE_CHECKING, ClassVar
 
 from ..base_classes import Benefit
@@ -11,6 +12,10 @@ from ..ledger import FlowKind
 from ..model import snap_money
 from ..people.person import Person
 from ..tax.income import IncomeType
+
+#: How a pension's income entries describe the payment (``IncomeEntry.attributes``).
+_PERIODIC = MappingProxyType({"payment": "periodic"})
+_LUMP_SUM = MappingProxyType({"payment": "lump_sum"})
 
 if TYPE_CHECKING:
     from ..work.job import Job
@@ -326,15 +331,23 @@ class Pension(Benefit):
             )
         else:
             taxable = max(0.0, amount - self.remaining_basis)
-            self.person.income.add(IncomeType.PENSION, taxable, source="pension", origin=self)
+            self.person.income.add(IncomeType.PENSION, taxable, source="pension", origin=self, attributes=_LUMP_SUM)
             self.person.receive_cash(
                 amount, source=f"{self.company} pension", kind=FlowKind.BENEFIT, cause=cause, currency=self.currency
             )
+            self._withhold(amount, "pension_lump_sum")
             # The 10% additional tax applies before 59.5 unless separated from service in or after the year
             # the participant turns 55 (IRC §72(t)(2)(A)(v)); the engine assumes that exception applies.
         self.remaining_basis = 0.0
         self.paid_out = True
         self.stat_pension_income = snap_money(self.stat_pension_income + amount)
+
+    def _withhold(self, amount: float, category: str) -> None:
+        """The tax the plan's country withholds from a payment of ``amount`` to an owner abroad (a source country's
+        non-resident tax), paid from the owner's bank to the system."""
+        from ..cross_border.withholding import withhold_from_payment
+
+        withhold_from_payment(self, self.person, amount, category, self.jurisdiction.country, self.currency)
 
     def get_annual_benefit(self) -> float:
         """Calculate the annual benefit amount payable this year (0 if not yet eligible)."""
@@ -357,10 +370,13 @@ class Pension(Benefit):
             excluded = min(self.monthly_exclusion, self.remaining_basis, benefit)
             self.remaining_basis -= excluded
             self.stat_pension_income = snap_money(self.stat_pension_income + benefit)
-            self.person.income.add(IncomeType.PENSION, benefit - excluded, source="pension", origin=self)
+            self.person.income.add(
+                IncomeType.PENSION, benefit - excluded, source="pension", origin=self, attributes=_PERIODIC
+            )
             self.person.receive_cash(
                 benefit, source=f"{self.company} pension", kind=FlowKind.BENEFIT, currency=self.currency
             )
+            self._withhold(benefit, "pension")
 
     def on_year_end(self):
         # Service for a year worked at the sponsor (after the year's payroll, before the salary

@@ -14,6 +14,7 @@ from the month the person reaches the claim age. U.S. Social Security's claim is
 
 from typing import Any
 
+from ..cross_border.withholding import withhold_from_payment
 from ..ledger import FlowKind
 from ..model import LifeModelAgent
 from ..public_pension import get_public_pension
@@ -28,8 +29,9 @@ class PublicPensionClaim(LifeModelAgent):
     program finds them eligible (asked once, in the first month of benefits), it pays
     ``max(program.benefit(claim), survivor_floor) + program.spousal(claim)`` a month into the owner's bank,
     booked as a public pension benefit (``IncomeType.SS_BENEFIT``) in the program's currency, sourced in its
-    country. ``statement_estimate`` is the program's own estimate of the monthly benefit, for programs that use
-    it.
+    country; the program's country's tax system withholds from it what it withholds from a payment abroad
+    (``TaxSystem.payment_withholding``). ``statement_estimate`` is the program's own estimate of the monthly
+    benefit, for programs that use it.
     """
 
     def __init__(self, owner: Any, program: Any, *, claim_age: float, statement_estimate: float | None = None):
@@ -85,3 +87,4 @@ class PublicPensionClaim(LifeModelAgent):
         pension = self.pension
         person.income.add_social_security(benefit, currency=pension.currency, source_country=pension.country)
         person.receive_cash(benefit, source=pension.name, kind=FlowKind.BENEFIT, currency=pension.currency)
+        withhold_from_payment(self, person, benefit, "public_pension", pension.country, pension.currency)

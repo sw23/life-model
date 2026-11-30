@@ -328,6 +328,8 @@ class TestNeutralModuleAudit(unittest.TestCase):
         "countries/treaties/__init__.py",
         "cross_border/__init__.py",
         "cross_border/income.py",
+        "cross_border/relief.py",
+        "cross_border/withholding.py",
         "currency.py",
         "death.py",
         "debt/__init__.py",

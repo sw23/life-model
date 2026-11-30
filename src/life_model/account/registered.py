@@ -33,6 +33,7 @@ Growth is the :class:`~life_model.base_classes.Investment` growth in the account
 """
 
 import math
+from types import MappingProxyType
 from typing import TYPE_CHECKING, ClassVar, Optional
 
 from ..base_classes import Investment
@@ -44,6 +45,11 @@ if TYPE_CHECKING:
     from ..people.person import Person
 
 __all__ = ["RegisteredAccount"]
+
+#: How a withdrawal's income entries describe it: the year's required minimum is a periodic payment, any other a
+#: lump sum.
+_PERIODIC = MappingProxyType({"payment": "periodic"})
+_LUMP_SUM = MappingProxyType({"payment": "lump_sum"})
 
 
 class RegisteredAccount(KindedAccount, Investment):
@@ -235,12 +241,13 @@ class RegisteredAccount(KindedAccount, Investment):
             self.rules.room.record_withdrawal(state, withdrawn)  # type: ignore[union-attr]
         return withdrawn
 
-    def distribute(self, amount: float) -> float:
+    def distribute(self, amount: float, *, required: bool = False) -> float:
         """Withdraw up to ``amount`` and book its income on the owner's ledger by the kind's own country's treatment
         (``withdrawal``: the basis part, then the earnings, each ``ORDINARY`` as a pre-tax distribution,
         ``CAPITAL_GAIN`` as a long-term gain, ``EXEMPT`` not at all), sourced in the account's country with the kind's
-        code as the entry's source. A kind its country has no view of books nothing. Returns the amount withdrawn; the
-        caller moves and posts the cash."""
+        code as the entry's source and described as a periodic payment (``required``, the year's minimum) or a lump
+        sum (``IncomeEntry.attributes``). A kind its country has no view of books nothing. Returns the amount
+        withdrawn; the caller moves and posts the cash."""
         basis = self.contribution_basis
         withdrawn = self.withdraw(amount)
         if withdrawn <= 0:
@@ -261,8 +268,9 @@ class RegisteredAccount(KindedAccount, Investment):
             if part > 0 and tax in (ORDINARY, CAPITAL_GAIN):
                 booked[tax] = booked.get(tax, 0.0) + part
         types = {ORDINARY: IncomeType.PRETAX_DISTRIBUTION, CAPITAL_GAIN: IncomeType.LONG_TERM_CAPITAL_GAIN}
+        attributes = _PERIODIC if required else _LUMP_SUM
         for tax, part in booked.items():
-            self.person.income.add(types[tax], part, source=self.kind.code, origin=self)
+            self.person.income.add(types[tax], part, source=self.kind.code, origin=self, attributes=attributes)
         return withdrawn
 
     def withholding_on(self, amount: float, *, required: bool = False) -> list:
@@ -295,7 +303,7 @@ class RegisteredAccount(KindedAccount, Investment):
         """Distribute what leaves ``net`` (in the account's currency) after the withholding, pay the withholding to its
         sinks and record it with the withholding system. Returns what is left for the owner (at most ``net``); the
         caller moves and posts it into the owner's bank."""
-        gross = self.distribute(self.gross_for(net, required=required) if net > 0 else 0.0)
+        gross = self.distribute(self.gross_for(net, required=required) if net > 0 else 0.0, required=required)
         if gross <= 0:
             return 0.0
         items = self.withholding_on(gross, required=required)

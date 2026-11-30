@@ -49,6 +49,7 @@ from dataclasses import dataclass, field
 
 from ...account.rules import find_kind
 from ...countries import Country, register_country, unregister_country
+from ...cross_border import ForeignTaxCredit, NonresidentWithholding, SeenEntry, income_category, tax_by_source
 from ...currency import Currency
 from ...health_system import Coverage, HealthSystemDefaults
 from ...ledger import FlowKind
@@ -116,6 +117,16 @@ ZZ_PENSION_CONTRIBUTION_PCT = 5.0
 ZZ_PAYROLL_MAXIMUM = 40_000.0
 #: The ZZ kinds whose withdrawals by a non-resident have the non-resident tax withheld.
 _WITHHELD_KINDS = frozenset({"zz_rsp", "zz_rif"})
+
+
+def zz_nonresident(**kwargs) -> NonresidentWithholding:
+    """ZZ's tax on non-residents: :data:`ZZ_NONRESIDENT_PCT` on periodic and lump-sum pension income sourced in ZZ,
+    final, withheld at payment from ``zz_rsp`` and ``zz_rif`` withdrawals (``kwargs`` override, e.g. ``at_payment``
+    to withhold from pensions and public pensions too, or ``rates_pct``)."""
+    kwargs.setdefault("rates_pct", {"pension": ZZ_NONRESIDENT_PCT, "pension_lump_sum": ZZ_NONRESIDENT_PCT})
+    kwargs.setdefault("kinds", _WITHHELD_KINDS)
+    kwargs.setdefault("description", "ZZ non-resident tax withheld")
+    return NonresidentWithholding("ZZ", **kwargs)
 
 
 class ZZCoveragePension(PublicPensionDefaults):
@@ -197,6 +208,12 @@ class ZZReturn:
     payroll_refund: float = 0.0
     #: How far ZZ's own lot basis moved the year's resident gains from the engine's.
     gain_adjustment: float = 0.0
+    #: With a foreign tax credit: the credit against the resident tax, and the excess carried back (refunded).
+    foreign_tax_credit: float = 0.0
+    credit_carried_back: float = 0.0
+    #: The credit's figures by category (``cross_border.CreditFigures``), and the resident tax by source.
+    credit_figures: object = None
+    taxed_by_source: object = None
 
     def explain_lines(self) -> list[str]:
         return money_lines(
@@ -207,6 +224,8 @@ class ZZReturn:
                 ("ZZ's gain adjustment", self.gain_adjustment),
                 ("resident tax (10%)", self.resident_tax),
                 ("non-resident income", self.nonresident_income),
+                ("foreign tax credit", self.foreign_tax_credit),
+                ("foreign tax carried back", self.credit_carried_back),
                 ("non-resident tax (15%)", self.nonresident_tax),
                 ("early-withdrawal penalty", self.penalty),
                 ("withheld from withdrawals", self.withheld),
@@ -238,6 +257,10 @@ class ZZTaxSystem(TaxSystemDefaults):
     lot_basis: dict = field(default_factory=dict)
     #: ``(person id, year) -> [(month, ZZ gain - engine gain), ...]`` for sales of those lots.
     gain_adjustments: dict = field(default_factory=dict)
+    #: ZZ's tax on non-residents (:func:`zz_nonresident`).
+    nonresident: NonresidentWithholding = field(default_factory=zz_nonresident)
+    #: A foreign tax credit against the resident tax (None: none).
+    foreign_tax_credit: "ForeignTaxCredit | None" = None
 
     country = "ZZ"
     currency = "ZZD"
@@ -258,12 +281,23 @@ class ZZTaxSystem(TaxSystemDefaults):
         (member,) = unit.members
         months = resident_months(member, year, self.country)
         resident = nonresident = penalty = 0.0
+        sourced: list = []
+        by_source: dict = {}
         for item in booked(member, unit, inputs, self.currency):
             entry = item.entry
             if item.month in months:
                 resident += item.amount
-            elif entry.source_country == self.country and entry.income_type in ZZ_NONRESIDENT_TYPES:
-                nonresident += item.amount
+                if self.foreign_tax_credit is not None:
+                    key = (income_category(entry), entry.source_country or self.country)
+                    by_source[key] = by_source.get(key, 0.0) + item.amount
+            elif entry.source_country == self.country:
+                category = income_category(entry)
+                amount = item.amount
+                if entry.income_type == IncomeType.SS_BENEFIT:  # a public pension is taxed on its gross
+                    amount = entry.amount_in(self.currency, member.model.fx, field="gross")
+                if category in self.nonresident.rates_pct:
+                    nonresident += amount
+                sourced.append((SeenEntry(entry, item.month, NONRESIDENT, category), amount))
             if entry.income_type == IncomeType.PRETAX_DISTRIBUTION and entry.source is not None:
                 penalty += self._penalty(entry.source, item.amount, member, year)
         adjustment = sum(
@@ -277,17 +311,63 @@ class ZZTaxSystem(TaxSystemDefaults):
         if self.payroll_maximum is not None and isinstance(profile, ZZProfile):
             allowed = self.payroll_maximum * ZZ_PENSION_CONTRIBUTION_PCT / 100
             refund = max(0.0, profile.contributions.get(year, 0.0) - allowed)
+        resident_tax = (resident - deduction) * ZZ_RESIDENT_PCT / 100
+        credit = carried_back = 0.0
+        figures = taxed = None
+        if self.foreign_tax_credit is not None and months:
+            figures, taxed = self._credit(member, year, inputs, resident_tax, resident - deduction, by_source)
+            credit, carried_back = figures.credit, figures.carried_back
         return ZZReturn(
             resident_income=resident,
-            resident_tax=(resident - deduction) * ZZ_RESIDENT_PCT / 100,
+            resident_tax=resident_tax,
             nonresident_income=nonresident,
-            nonresident_tax=nonresident * ZZ_NONRESIDENT_PCT / 100,
+            nonresident_tax=self.nonresident.tax_on(sourced, member, year).total,
             deduction=deduction,
             penalty=penalty,
             withheld=withheld,
             payroll_refund=refund,
             gain_adjustment=adjustment,
+            foreign_tax_credit=credit,
+            credit_carried_back=carried_back,
+            credit_figures=figures,
+            taxed_by_source=taxed,
         )
+
+    def _credit(self, member, year, inputs, tax, income, by_source):
+        """The foreign tax credit against the resident ``tax`` on ``income`` (``by_source``: the resident income by
+        ``(income category, source country)``): the foreign tax passed in, and a citizenship country's tax on its own
+        source income at the treaty's cap; and the resident tax by source after the credit."""
+        ftc = self.foreign_tax_credit
+        foreign_income: dict = {}
+        foreign_tax: dict = {}
+        tax_by_key: dict = {}
+        for (category, source), amount in by_source.items():
+            if source != self.country:
+                basket = ftc.category_of(category)
+                foreign_income[basket] = foreign_income.get(basket, 0.0) + amount
+        for (country, category), amount in inputs.foreign_tax.items():
+            basket = ftc.category_of(category)
+            foreign_tax[basket] = foreign_tax.get(basket, 0.0) + amount
+            tax_by_key[(basket, country)] = tax_by_key.get((basket, country), 0.0) + amount
+        for (country, category), cap in inputs.source_caps.items():
+            amount = by_source.get((category, country), 0.0) * cap / 100
+            basket = ftc.category_of(category)
+            foreign_tax[basket] = foreign_tax.get(basket, 0.0) + amount
+            tax_by_key[(basket, country)] = tax_by_key.get((basket, country), 0.0) + amount
+        figures = ftc.figure(
+            tax=tax,
+            income=income,
+            foreign_income=foreign_income,
+            foreign_tax=foreign_tax,
+            profile=member.profiles.get(self.country),
+            year=year,
+        )
+        credits = {}
+        for (basket, country), paid in tax_by_key.items():
+            whole = foreign_tax.get(basket, 0.0)
+            if whole > 0:
+                credits[(basket, country)] = figures.category(basket).credit * paid / whole
+        return figures, tax_by_source(tax, by_source, credits, ftc.category_of)
 
     def _penalty(self, code: str, amount: float, member, year: int) -> float:
         kind = find_kind(code)
@@ -300,7 +380,7 @@ class ZZTaxSystem(TaxSystemDefaults):
         (member,) = unit.members
         figures = self.figures(unit, year, inputs)
         income_tax = figures.resident_tax + figures.nonresident_tax
-        total = income_tax + figures.penalty
+        total = income_tax + figures.penalty - figures.foreign_tax_credit
         paid_out = {(FOREIGN_TAX_CATEGORY, self.country): figures.nonresident_tax} if figures.nonresident_tax else {}
         months = resident_months(member, year, self.country)
         rate = ZZ_RESIDENT_PCT if member.model.month in months else ZZ_NONRESIDENT_PCT
@@ -309,15 +389,17 @@ class ZZTaxSystem(TaxSystemDefaults):
             year,
             self.currency,
             income_tax_national=income_tax,
-            credits_refundable=figures.payroll_refund,
+            credits_refundable=figures.payroll_refund + figures.credit_carried_back,
+            foreign_tax_credit=figures.foreign_tax_credit,
             other_taxes=figures.penalty,
             total=total,
             withheld=figures.withheld,
-            balance_due=total - figures.withheld - figures.payroll_refund,
+            balance_due=total - figures.withheld - figures.payroll_refund - figures.credit_carried_back,
             marginal_rate=rate,
             by_member={member.unique_id: total},
             foreign_tax_paid_out=paid_out,
             detail=figures,
+            taxed_by_source=figures.taxed_by_source or {},
         )
 
     def treatment(self, kind, person, year):
@@ -337,6 +419,8 @@ class ZZTaxSystem(TaxSystemDefaults):
         self.settled[(year, member.unique_id)] = (result, inputs)
         if self.log is not None:
             self.log.append((self.country, "settle", year, member.unique_id))
+        if result.detail.credit_figures is not None:
+            self.foreign_tax_credit.record(member.connect_country(self.country), year, result.detail.credit_figures)
         line = BillLine(result.balance_due, FlowKind.TAX, member, f"{year} ZZ income tax", sink="ZZ: revenue")
         return YearEndSettlement(self.currency, result.balance_due, [line], result=result)
 
@@ -376,21 +460,18 @@ class ZZTaxSystem(TaxSystemDefaults):
             book[year] = book.get(year, 0.0) + item.employee
 
     def withdrawal_withholding(self, account, amount, *, required=False):
-        """The 15% non-resident tax on a ``zz_rsp`` or ``zz_rif`` withdrawal by someone not living in ZZ this month."""
-        person = account.person
-        model = person.model
-        if account.kind.code not in _WITHHELD_KINDS or person.residence_at(model.year, model.month).country == "ZZ":
+        """The non-resident tax (:attr:`nonresident`, 15%) on a ``zz_rsp`` or ``zz_rif`` withdrawal by someone not
+        living in ZZ this month: a required minimum is a periodic payment, any other a lump sum."""
+        if not self.nonresident.withholds_kind(account.kind.code):
             return []
-        tax = amount * ZZ_NONRESIDENT_PCT / 100
-        return [
-            PayrollItem(
-                "nonresident_tax",
-                tax,
-                system=self.country,
-                sink="ZZ: revenue",
-                description="ZZ non-resident tax withheld",
-            )
-        ]
+        category = "pension" if required else "pension_lump_sum"
+        return self.nonresident.withhold(self, "account", account.person, amount, category)
+
+    def payment_withholding(self, payer, person, amount, category):
+        """The non-resident tax on a ZZ pension's or public pension's payment, when :attr:`nonresident` withholds from
+        that payer at payment."""
+        kind = "public_pension" if category == "public_pension" else "pension"
+        return self.nonresident.withhold(self, kind, person, amount, category)
 
     def covered_programs(self, job):
         """Every ZZ job is covered by the ZZ pension (the rule for pay that carries no contribution item)."""

@@ -85,6 +85,44 @@ the default for its pair. Then it computes them in that order, passing on:
 A system that does not credit foreign tax says so (`credits_foreign_tax = False`) and is passed neither a later
 system's source tax nor a residence system's tax.
 
+## Tax at source: `NonresidentWithholding`
+
+A system taxes non-residents with a `NonresidentWithholding(country, rates_pct, final, at_payment, kinds)`
+(`life_model.cross_border`):
+
+- **Rates** are by income category, capped by the treaty with the person's residence country that month: nothing
+  for a category only the residence country may tax, else at most the article's cap.
+- **At payment.** The payers in `at_payment` withhold when they pay: `"account"` (a withdrawal from a registered
+  account of the country's kinds, `TaxSystem.withdrawal_withholding`), `"pension"` (a `Pension`) and
+  `"public_pension"` (a `PublicPensionClaim`), the last two through `TaxSystem.payment_withholding`. The tax is
+  posted as a `TAX` ledger entry to the system's sink (an account pays it out of the withdrawal; a pension's is
+  paid from the person's bank right after the payment arrives) and recorded with the system for the return. Only a
+  model with more than one country asks a pension or a public pension claim.
+- **On the return.** `tax_on` figures the year's tax on the non-resident months' income sourced in the country. With
+  `final`, the withheld amount settles it; otherwise the withholding is credited on a return.
+
+## Relief from double tax
+
+**`ForeignTaxCredit(categories, limitation="proportional", carryback=1, carryforward=10)`.** Per credit category (a
+basket of income categories; one basket takes everything not listed):
+
+- the limit is the system's tax times the category's share of foreign-source income;
+- the credit is the foreign tax passed in for the category, at most the limit;
+- an excess is carried back into the unused limit of the earlier years (refunded on this year's return), then
+  forward, to be used oldest first in a later year's room;
+- the carryovers live in the person's profile for the system's country (`profile.foreign_tax_carryovers`,
+  `profile.foreign_tax_unused_limits`), written once the year is settled.
+
+A residence system with the credit reports its tax by source after the credit (`taxed_by_source`), which a
+citizenship system credits. It counts a citizenship country's tax on income sourced there at the treaty's cap
+(`TaxInputs.source_caps`), and a citizenship system counts re-sourced income (`TaxInputs.resourced`) as
+foreign-source.
+
+**`ForeignIncomeExclusion(limit, election, categories={"wages"}, stacking=True, prorate=True)`** is an election
+(`profile.elections[election]` in the system's country): foreign-source income of its categories up to the year's
+limit, prorated by the months abroad, is left out of the base, and with `stacking` the rest is taxed at the rates it
+would bear on top of the excluded amount.
+
 ## Simplifications
 
 | Rule | What the engine does | What it leaves out |
@@ -92,6 +130,11 @@ system's source tax nor a residence system's tax.
 | Tax residence | Each system's `connections` decides it from the residence and citizenship timelines; the spec can override it per year. | Day counts, substantial-presence tests and treaty tie-breakers applied automatically. |
 | Re-sourcing | The citizenship system treats the whole re-sourced income as foreign-source in its category. | Re-sourcing only the amount needed to credit the residence tax. |
 | The treaty-rate credit | The residence system credits the cap times the income, as the citizenship country's tax. | The citizenship country's actual tax when it is lower than the cap. |
+| Carryback | An excess carried back is refunded on the current year's return. | Amending the earlier year's return. |
+| The credit limit | Proportional: the tax times the category's foreign share of the income. | Per-country limits, and allocating deductions between foreign and domestic income. |
+| Withholding on a pension paid abroad | Paid from the person's bank right after the payment arrives (in a model with more than one country). | Withholding by a payer's certificate or a reduced-rate form; a pension in a one-country model is not asked. |
+| The tax by source a residence system reports | Its tax spread over its income in proportion to each category and source, less the credit for each. | The system's own ordering of income slices. |
+| The exclusion | Foreign earned income up to the limit, prorated by months abroad. | Day-count tests, the housing exclusion and the exclusion's effect on other credits. |
 
 ## Limitations
 
