@@ -461,6 +461,9 @@ def finish_federal(
         amt_credit_carryforward=carryforward,
         ptc=ptc,
     )
+    if abroad is not None:
+        facts.eitc_allowed = abroad.eitc_allowed()
+        facts.refundable_ctc_allowed = abroad.excluded <= 0
     for line in apply_credits(facts, config):
         taxes.credits += line.total
         taxes.nonrefundable_credits += line.nonrefundable

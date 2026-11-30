@@ -1042,5 +1042,49 @@ class TestASpousalIRA(unittest.TestCase):
         self.assertEqual(ira.balance, 0.0)
 
 
+class TestRefundableCreditsAbroad(unittest.TestCase):
+    """The earned income credit needs a main home in the U.S. for more than half the year (IRC §32(c)(1)(A)(ii)(I),
+    §32(c)(3)(C)) and is barred with Form 2555 (§32(c)(1)(C)); the refundable child tax credit is barred with Form 2555
+    (§24(d)(3)).
+
+    Sam, a U.S. citizen, head of household with two children (born 2018 and 2020), earns 160,000 ZYD ($20,000) from a
+    ZY job. 2026's EITC for two children is the maximum, **7,316**, at earned income and AGI of 20,000 (over the 18,290
+    earned income amount, under the 23,890 phase-out start). The refundable child tax credit is 15% x (20,000 - 2,500)
+    = **2,625** (under the 2 x 1,700 maximum); his tax is 0 (20,000 is under the 24,150 standard deduction).
+
+    * In ZY all year: no EITC; the refundable child tax credit **2,625** stays.
+    * In ZY all year with Form 2555 (all 20,000 excluded): neither.
+    * In ZY until May and in Texas from June (seven months), working remotely: the EITC **7,316**; until June (six
+      months): none.
+    """
+
+    def _credits(self, *, feie: bool = False, back: str | None = None):
+        register_stub_countries(self)
+        model = _model()
+        residency = [(back, Jurisdiction("US", "TX"))] if back else []
+        sam = _person(model, "Sam", 35, 67, country="ZY", citizenships=["US"], residency=residency)
+        sam.add_child("Kid1", birth_year=2018)
+        sam.add_child("Kid2", birth_year=2020)
+        BankAccount(sam, company="ZY Bank", balance=500_000, interest_pct=0.0)
+        Job(sam, company="ZY Works", salary=Salary(model, base_annual=160_000), remote_from=["US"])
+        if feie:
+            sam.connect_country("US").elections["feie"] = True
+        _run(self, model)
+        tax_return = model.tax_returns[(2026, sam.unique_id)]
+        self.assertEqual(tax_return.filing_status, "HEAD_OF_HOUSEHOLD")
+        refundable = tax_return.credits_refundable
+        return refundable.get("earned_income_credit", 0.0), refundable.get("child_tax_credit", 0.0)
+
+    def test_no_eitc_abroad_and_no_refundable_credit_with_the_exclusion(self):
+        self.assertEqual(self._credits(), (0.0, 2_625.0))
+        self.doCleanups()
+        self.assertEqual(self._credits(feie=True), (0.0, 0.0))
+
+    def test_the_eitc_needs_more_than_six_months_at_home(self):
+        self.assertEqual(self._credits(back="2026-06"), (7_316.0, 2_625.0))
+        self.doCleanups()
+        self.assertEqual(self._credits(back="2026-07"), (0.0, 2_625.0))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -273,7 +273,10 @@ months abroad up to the year's limit (`tax_years.<year>.foreign_earned_income_ex
 months, with §911(f) stacking; the foreign tax on the excluded part is not creditable, and an IRA contribution is
 limited to the U.S.-taxable compensation (on a joint return, a spouse with less may use the couple's, less the other
 spouse's own IRA contributions: IRC §219(c)); the excess is returned at the year end. Without an exclusion the
-compensation test is not applied, as in a U.S.-only model.
+compensation test is not applied, as in a U.S.-only model. The earned income credit needs the head's main home in
+the U.S. for more than half the year (seven months of residence), and neither it nor the refundable child tax credit
+is allowed with the exclusion; a return with a non-resident alien month gets no earned income credit (IRC §32(c),
+§24(d)(3)).
 
 **Estates.** A U.S. person or resident is taxed on the worldwide estate in dollars at the death month's rate. A
 non-resident alien is taxed on the estate situated in the U.S. (`taxes_nonresident_estates`): the §2001(c) tax less
@@ -321,6 +324,7 @@ FBAR and Form 8938 are not modeled) and `medicare_part_b_gap` (a U.S. person abr
 | U.S. FDAP tax | 30% or the treaty cap on the non-resident months' U.S.-source dividends, pensions and other income; Social Security at 25.5%; interest and gains exempt. | Withholding by other payers (dividends are taxed on the return), and the 183-day capital gains rule. |
 | Form 1116 limit | Gross foreign-source income over the return's total income, by passive and general categories; re-sourced income in a separate category for each treaty and category (§904(d)(6), Treas. Reg. §1.904-4(k)), with its own carryovers. | Allocating deductions, and the qualified dividend and capital gain adjustments. |
 | A state's part-year return after months abroad | The income of the months abroad is in the year's income but taxed by no state; the exclusion is left out; the year-end additions are spread evenly over the months. | A state that follows the federal exclusion (its year's income would be less), and when in the year a fund's value or a loan's exchange gain arose. |
+| The earned income credit abroad | A U.S. main home for more than half the year is more than six months of U.S. residence of the head. | Days, and the main home of U.S. military personnel stationed abroad (which counts as in the U.S.). |
 | Form 2555 | Foreign wages and self-employment income of the months abroad, prorated by those months; §911(f) stacking on the regular tax. | Day counts, the bona fide residence and physical presence tests, the housing exclusion, and the AMT's stacking. |
 | PFIC | Mark-to-market every year as ordinary income; the first year includes the whole unrealized gain. | The §1291 excess-distribution regime and the qualified electing fund election. |
 | A U.S. person's foreign pension | Treaty-deferred: the engine's basis-first withdrawals; contributions are basis except a later U.S. person's that the foreign country deducted. | Pro-rata recovery, and contributions made while a U.S. person counted apart. |

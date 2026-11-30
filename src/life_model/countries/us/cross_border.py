@@ -630,6 +630,17 @@ class USReturnAbroad:
         """The members' foreign earned income excluded (Form 2555)."""
         return sum(view.excluded for view in self.views())
 
+    def eitc_allowed(self) -> bool:
+        """Whether the return may claim the earned income credit: the head's main home is in the U.S. for more than
+        half the year (§32(c)(1)(A)(ii)(I); a qualifying child's too, §32(c)(3)(C), and the children live with the
+        head), no member excludes foreign earned income (§32(c)(1)(C)), and none is a non-resident alien in any month
+        (§32(c)(1)(D); the joint-filing election makes a spouse a U.S. person)."""
+        if self.excluded > 0 or self.dual_status:
+            return False
+        head = self.unit.members[0]
+        year = head.model.year
+        return sum(head.residence_at(year, month).country == US for month in range(1, 13)) > 6
+
     @staticmethod
     def taxable_compensation(member: Any) -> float:
         """``member``'s compensation the U.S. taxes this year: wages and self-employment income the return sees,

@@ -107,6 +107,11 @@ class ReturnFacts:
     eitc: float = 0.0
     #: Form 8962's figures when the return has marketplace coverage (:func:`~life_model.tax.ptc.premium_tax_credit`).
     ptc: "dict[str, float] | None" = None
+    #: Whether the earned income credit is allowed (a return abroad: a U.S. main home for more than half the year,
+    #: no exclusion of foreign earned income and no non-resident alien month, §32(c)).
+    eitc_allowed: bool = True
+    #: Whether the additional child tax credit is allowed (not with the foreign earned income exclusion, §24(d)(3)).
+    refundable_ctc_allowed: bool = True
 
     @property
     def joint(self) -> bool:
@@ -258,8 +263,8 @@ def _ctc_line(
 
 def child_tax_credit_line(facts: ReturnFacts, config: "FinancialConfig") -> CreditLine:
     """Schedule 8812: the child tax credit and credit for other dependents (line 19) and the
-    additional child tax credit (line 28), with MAGI = AGI (preferential income included)."""
-    return _ctc_line(
+    additional child tax credit (line 28, none when not allowed), with MAGI = AGI (preferential income included)."""
+    line = _ctc_line(
         facts.ctc_children,
         facts.agi,
         facts.tax_left,
@@ -270,6 +275,9 @@ def child_tax_credit_line(facts: ReturnFacts, config: "FinancialConfig") -> Cred
         payroll_taxes=facts.payroll_taxes_withheld + facts.se_tax_deduction,
         eitc=facts.eitc,
     )
+    if facts.refundable_ctc_allowed or not line.refundable:
+        return line
+    return CreditLine(line.name, line.nonrefundable, 0.0, line.detail)
 
 
 # --------------------------------------------------------------------------------------------------
@@ -333,6 +341,8 @@ def earned_income_credit(
 
 
 def earned_income_credit_line(facts: ReturnFacts, config: "FinancialConfig") -> CreditLine:
+    if not facts.eitc_allowed:
+        return CreditLine("earned_income_credit")
     statute = config.tax.federal.credits
     credit = earned_income_credit(
         sum(facts.earned_income),
