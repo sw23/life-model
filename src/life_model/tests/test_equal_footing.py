@@ -114,10 +114,11 @@ class TestStubDefaultCountry(unittest.TestCase):
 
     @pytest.mark.xfail(
         strict=True,
-        reason="waits for a person's retirement-age event and the validator's Medicare-gap check that do not read the "
-        "U.S. config, and neutral validator wording",
+        reason="waits for the validator's Medicare-gap check that does not read the U.S. config, and neutral validator "
+        "wording",
     )
     def test_a_stub_default_country_needs_nothing_from_the_us(self):
+        from ..config.financial_config import FinancialConfig
         from ..config.models import USConfigModel
         from ..countries import default_country_as
         from ..model import LifeModel
@@ -125,6 +126,9 @@ class TestStubDefaultCountry(unittest.TestCase):
         data = household()
         with (
             default_country_as("ZZ"),
+            # A config of its own for the validator, so a read of the U.S. tree loads it here whatever earlier tests
+            # loaded into the shared default.
+            mock.patch("life_model.spec.validate.default_financial_config", side_effect=FinancialConfig),
             mock.patch.object(USConfigModel, "load_defaults", wraps=USConfigModel.load_defaults) as loads,
             mock.patch.object(
                 LifeModel, "config_for_year", autospec=True, side_effect=LifeModel.config_for_year
@@ -184,8 +188,8 @@ case.doCleanups()
 class TestWithoutTheUSPack(unittest.TestCase):
     @pytest.mark.xfail(
         strict=True,
-        reason="waits for neutral modules that import nothing from the U.S. pack (the person's imports of the U.S. "
-        "account classes and return engine first)",
+        reason="waits for neutral modules that import nothing from the U.S. pack (the person's single-person U.S. "
+        "services first)",
     )
     def test_an_interpreter_without_the_us_pack_runs_the_household(self):
         done = subprocess.run(

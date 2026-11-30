@@ -59,6 +59,13 @@ def additional_standard_deduction(
     return per_person * sum(1 for member in members if member.age_in(member.model.year) >= age)
 
 
+def _charitable_deductions(member: "Person") -> float:
+    """The member's charitable gifts deductible this year (:func:`~life_model.countries.us.person_rules.charitable_deductions`)."""
+    from ..person_rules import charitable_deductions
+
+    return charitable_deductions(member)
+
+
 def deductible_insurance_premiums(person: "Person") -> float:
     """Long-term care insurance premiums the person paid this year, up to the year's §213(d)(10) limit
     for their age (a medical expense, IRS Pub. 502, and a qualified HSA expense, §223(d)(2)(C)(ii)).
@@ -113,7 +120,7 @@ def _usable(entry_year: int, year: int, config: "FinancialConfig") -> bool:
 def deductible_charity(members: "list[Person]", agi: float, config: "FinancialConfig") -> float:
     """This year's deductible charity: current gifts plus unexpired carryforwards, capped."""
     year = members[0].model.year
-    current = sum(member.charitable_deductions for member in members)
+    current = sum(_charitable_deductions(member) for member in members)
     carried = sum(
         amount
         for member in members
@@ -160,7 +167,7 @@ def _property_carryforwards(member: "Person") -> list:
 
 def _gifts(members: "list[Person]") -> tuple[float, float, float]:
     """``(cash, cash to public charities, long-term property at FMV)`` given this year."""
-    cash = sum(member.charitable_deductions for member in members)
+    cash = sum(_charitable_deductions(member) for member in members)
     public = 0.0
     prop = 0.0
     for member in members:
@@ -281,7 +288,7 @@ def settle_charitable_carryforwards(
     """
     cfg = config.tax.federal.charitable
     room = charitable_cap(agi, config)
-    current = sum(member.charitable_deductions for member in members)
+    current = sum(_charitable_deductions(member) for member in members)
     used_current = min(current, room)
     room -= used_current
 

@@ -28,6 +28,7 @@ from ..account.inherited import InheritedPretaxAccount
 from ..account.registered import RegisteredAccount
 from ..account.traditional_IRA import TraditionalIRA
 from ..checks import assert_conservation
+from ..countries.us.person_rules import distribute_inherited_pretax
 from ..jurisdiction import Jurisdiction
 from ..ledger import debt_label
 from ..model import LifeModel
@@ -70,7 +71,7 @@ class TestCrossCurrencyTransfers(unittest.TestCase):
         self.model.config.apply_scenario("lump", {"estate": {"inherited_pretax_mode": "lump_sum"}})
         ira = TraditionalIRA(self.dee, balance=1_000.0, jurisdiction="US")
         ira.balance = 0.0
-        self.dee._distribute_inherited_pretax(1_000.0, self.kai, [(ira, 1_000.0)])
+        distribute_inherited_pretax(self.dee, 1_000.0, self.kai, [(ira, 1_000.0)])
         self.assertAlmostEqual(self.bank.balance, 8_000.0, places=6)
         (entry,) = [e for e in self.kai.income.entries if e.source == "inherited"]
         self.assertEqual(
@@ -80,7 +81,7 @@ class TestCrossCurrencyTransfers(unittest.TestCase):
     def test_a_ten_year_account_keeps_the_source_currency(self):
         ira = TraditionalIRA(self.dee, balance=1_000.0, jurisdiction="US")
         ira.balance = 0.0
-        self.dee._distribute_inherited_pretax(1_000.0, self.kai, [(ira, 1_000.0)])
+        distribute_inherited_pretax(self.dee, 1_000.0, self.kai, [(ira, 1_000.0)])
         (account,) = [a for a in self.model.agents if isinstance(a, InheritedPretaxAccount)]
         self.assertEqual((account.balance, account.currency, account.person), (1_000.0, "USD", self.kai))
         self.assertEqual(self.bank.balance, 0.0)

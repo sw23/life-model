@@ -3,11 +3,13 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 from enum import Enum
+from functools import partial
 
 from ....jurisdiction import Jurisdiction
 from ....ledger import FlowKind
 from ....people.person import Person
 from ..accounts import US_HSA
+from ..person_rules import withdraw_from_hsas
 from .base import TaxAdvantagedAccount, TaxTreatment
 
 
@@ -187,7 +189,7 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
         return [
             ClassDraw(
                 (draw_rank(cls.kind), 0),
-                person.withdraw_from_hsas,
+                partial(withdraw_from_hsas, person),
                 lambda: accounts,
                 lambda: [source.balance for source in sources()],
                 sources,

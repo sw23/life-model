@@ -42,7 +42,7 @@ from ...tax.return_record import TaxReturn, build_tax_return
 from ...tax.state import StateHousehold, StateMember, StateTaxDetail
 from ...tax.tax import TaxesDue, compute_taxes
 from ...tax_system import FilingUnit, YearEndSettlement
-from . import regions
+from . import person_rules, regions
 from .income_rules import US_TAX_CURRENCY
 from .profile import us_profile
 
@@ -226,12 +226,12 @@ class USFilingUnit:
 
     @property
     def taxable_income(self) -> float:
-        return sum(m.taxable_income for m in self.members)
+        return sum(person_rules.taxable_income(m) for m in self.members)
 
     @property
     def preferential_income(self) -> float:
         """Combined long-term capital gains and qualified dividends for the unit."""
-        return sum(m.preferential_income for m in self.members)
+        return sum(person_rules.preferential_income(m) for m in self.members)
 
     @property
     def net_investment_income(self) -> float:
@@ -240,7 +240,7 @@ class USFilingUnit:
 
     @property
     def total_itemized_deductions(self) -> float:
-        return sum(m.total_itemized_deductions for m in self.members)
+        return sum(person_rules.total_itemized_deductions(m) for m in self.members)
 
     @property
     def federal_deductions(self) -> float:
@@ -260,7 +260,7 @@ class USFilingUnit:
         for member in self._members_for("pretax"):
             # ``amount`` is taxable income: walk each member's taxable capacity (the balance less any
             # basis), which is the balance itself unless a source holds basis.
-            available = member.pretax_taxable_capacity
+            available = person_rules.pretax_taxable_capacity(member)
             take = min(remaining, available)
             allocation[member.unique_id] = take
             remaining -= take
@@ -297,7 +297,7 @@ class USFilingUnit:
         each member 65+, and itemized includes charity after its AGI limits (and the 2026+ floor)."""
         standard_deduction = get_federal_standard_deduction(self.filing_status, self.config)
         if self.filing_status == FilingStatus.MARRIED_FILING_SEPARATELY:
-            standard_deduction = self.members[0].standard_deduction
+            standard_deduction = person_rules.standard_deduction(self.members[0])
         if self.abroad is not None and self.abroad.dual_status:
             # A non-resident alien in any month of the year takes no standard deduction (Pub. 519).
             standard_deduction = 0.0
@@ -307,7 +307,9 @@ class USFilingUnit:
         itemized = 0.0
         for index, member in enumerate(self.members):
             member_income = allocation[member.unique_id] if allocation else 0.0
-            itemized += member.itemized_deductions(0.0, member_income, include_charitable=False, include_salt=False)
+            itemized += person_rules.itemized_deductions(
+                member, 0.0, member_income, include_charitable=False, include_salt=False
+            )
         itemized += self.salt_deduction(state_income_tax_paid, additional_income)
         itemized += self.charitable(additional_income).itemized
         return standard_deduction, itemized
@@ -319,7 +321,9 @@ class USFilingUnit:
     def salt_deduction(self, state_income_tax_paid: float = 0.0, additional_income: float = 0.0) -> float:
         """The return's SALT deduction: the members' property taxes plus the unit's state income tax,
         capped once per return at the year's cap (phased down by the return's MAGI from 2025)."""
-        paid = sum(m.salt_paid(state_income_tax_paid if i == 0 else 0.0) for i, m in enumerate(self.members))
+        paid = sum(
+            person_rules.salt_paid(m, state_income_tax_paid if i == 0 else 0.0) for i, m in enumerate(self.members)
+        )
         return min(paid, salt_cap(self.filing_status, self.agi(additional_income), self.config))
 
     def itemized_components(self, state_income_tax_paid: float = 0.0) -> dict[str, float]:
@@ -327,7 +331,7 @@ class USFilingUnit:
         capped at the return's AGI limit). Reporting only: :meth:`_deduction_choice` is the value used."""
         components = {"mortgage_interest": 0.0, "salt": 0.0, "medical": 0.0}
         for member in self.members:
-            for name, amount in member.itemized_deduction_components(0.0).items():
+            for name, amount in person_rules.itemized_deduction_components(member, 0.0).items():
                 if name != "salt":
                     components[name] += amount
         components["salt"] = self.salt_deduction(state_income_tax_paid)
@@ -513,7 +517,7 @@ class USFilingUnit:
         # income. Both are net investment income for the §1411 surtax. Neither is FICA wages. This
         # lets the settlement solver size a brokerage draw against the tax the sale itself creates.
         ordinary_income = self.taxable_income + additional_income + additional_short_term
-        wage_incomes = [m.fica_wages for m in self.members]
+        wage_incomes = [person_rules.fica_wages(m) for m in self.members]
         state_detail = self._state_income_tax_detail(
             additional_income,
             additional_preferential=additional_preferential,
@@ -585,7 +589,9 @@ class USFilingUnit:
                 taxes.penalties_detail[source] = taxes.penalties_detail.get(source, 0.0) + amount
         if additional_income > 0:
             allocation = self._prospective_withdrawal_allocation(additional_income)
-            prospective = sum(m.prospective_penalty(allocation.get(m.unique_id, 0.0)) for m in self.members)
+            prospective = sum(
+                person_rules.prospective_penalty(m, allocation.get(m.unique_id, 0.0)) for m in self.members
+            )
             taxes.federal += prospective
             if prospective > 0:
                 taxes.penalties_detail["early_withdrawal (prospective)"] = prospective

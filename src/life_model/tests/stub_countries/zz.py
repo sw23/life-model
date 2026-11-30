@@ -114,7 +114,7 @@ from ._common import (
     resident_months,
     segments,
 )
-from .accounts import ZZ_ACCOUNT_KINDS, stub_fragment
+from .accounts import ZZ_ACCOUNT_KINDS, ZZ_RSP_PENALTY_AGE, stub_fragment
 from .treatments import zz_treatment
 
 __all__ = [
@@ -713,6 +713,11 @@ def zz_reconcile(spec, year: int, *, actuals, seed=None, checks: str = "off") ->
     return {"country": "ZZ", "household": spec.meta.name, "year": year, "actuals": actuals, "checks": checks}
 
 
+def zz_retirement_event_age(person) -> float:
+    """The age ZZ marks with the retirement-age event: its plan's penalty-free age (60)."""
+    return float(ZZ_RSP_PENALTY_AGE)
+
+
 def zz_country(system: "ZZTaxSystem | None" = None, *, pension=None, health_system=None) -> Country:
     """ZZ's registry entry, with ``system`` (or a fresh :class:`ZZTaxSystem`), and ``pension`` and ``health_system``
     in place of :data:`ZZ_PENSION` and :data:`ZZ_HEALTH_SYSTEM` when given."""
@@ -730,6 +735,7 @@ def zz_country(system: "ZZTaxSystem | None" = None, *, pension=None, health_syst
         invariants=(("zz_taxes_non_negative", zz_taxes_non_negative, "payroll_maximums"),),
         supported_tools=frozenset({"zz_statement"}),
         reconciler=zz_reconcile,
+        retirement_event_age=zz_retirement_event_age,
     )
 
 

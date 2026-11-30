@@ -530,6 +530,14 @@ class USTaxSystem(TaxSystemDefaults):
     # Death, estate and housing
     # ----------------------------------------------------------------------------------------------
 
+    def inherit_deferred(self, decedent: Any, beneficiary: Any, accounts: list) -> None:
+        """A 401(k)'s pre-tax money and a traditional IRA passing to someone other than the spouse are distributed
+        under ``estate.inherited_pretax_mode`` (the SECURE Act ten-year account, or a lump sum;
+        :func:`~life_model.countries.us.person_rules.inherit_deferred`)."""
+        from .person_rules import inherit_deferred
+
+        inherit_deferred(decedent, beneficiary, accounts)
+
     def basis_at_death(self, asset: Any, *, share: float = 1.0) -> float | None:
         """IRC §1014: a taxable brokerage account's basis steps up to its value at the death (the decedent's half of a
         spouse's joint account, §2040(b), steps up half way); other assets carry nothing to step up."""

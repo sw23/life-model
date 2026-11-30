@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ....tax.income import IncomeType
-from ..income_rules import US_TAX_CURRENCY
+from ..income_rules import US_TAX_CURRENCY, ledger_fica_wages
 from ..profile import us_profile
 from .amt import AMTInputs, alternative_minimum_tax, minimum_tax_credit_generated
 from .credits import ReturnFacts, Student, apply_credits, excluded_dependent_care_benefits
@@ -136,7 +136,7 @@ def _se_profit(member: "Person") -> float:
 def ss_wages(unit: "TaxUnit") -> list[float]:
     """Each member's W-2 Social Security wages (FICA wages capped at the wage base)."""
     base = unit.config.tax.fica.social_security_max_income
-    return [min(max(0.0, m.fica_wages), base) for m in unit.members]
+    return [min(max(0.0, ledger_fica_wages(m.income)), base) for m in unit.members]
 
 
 def earned_incomes(unit: "TaxUnit", taxes: "TaxesDue | None" = None) -> list[float]:
@@ -187,6 +187,8 @@ def retirement_distributions(member: "Person") -> float:
 def savers_contributions(unit: "TaxUnit") -> list[float]:
     """Form 8880 line 5 per member: elective deferrals and IRA contributions less the distributions of
     the testing period (this year and the two before; both spouses' on a joint return)."""
+    from .. import person_rules
+
     year = unit.members[0].model.year
     distributions = 0.0
     for member in unit.members:
@@ -194,7 +196,10 @@ def savers_contributions(unit: "TaxUnit") -> list[float]:
         distributions += retirement_distributions(member) + history.get(year - 1, 0.0) + history.get(year - 2, 0.0)
     # Joint filers count both spouses' distributions against each spouse's contributions (Form 8880).
     return [
-        max(0.0, member.elective_deferrals_ytd + member.ira_contributions_ytd - distributions)
+        max(
+            0.0,
+            person_rules.elective_deferrals_ytd(member) + person_rules.ira_contributions_ytd(member) - distributions,
+        )
         for member in unit.members
     ]
 
@@ -704,7 +709,7 @@ def post_year_end_adjustments(unit: "TaxUnit") -> None:
     base = config.tax.fica.social_security_max_income
     for member, profit in zip(unit.members, se_profits(unit), strict=True):
         if profit > 0:
-            se = self_employment_tax(profit, min(max(0.0, member.fica_wages), base), config)
+            se = self_employment_tax(profit, min(max(0.0, ledger_fica_wages(member.income)), base), config)
             if se.deduction > 0:
                 member.income.add(
                     IncomeType.ORDINARY, -se.deduction, source=SE_DEDUCTION_SOURCE, currency=US_TAX_CURRENCY

@@ -6,7 +6,7 @@
 from collections.abc import Mapping
 
 from ..model import LifeModel, LifeModelAgent
-from ..tax.federal import FilingStatus, get_federal_standard_deduction
+from .country_profile import accepts_aliases
 from .payment_unit import DEFAULT_WITHDRAWAL_ORDER, PaymentUnit, validate_withdrawal_floors, validate_withdrawal_order
 
 
@@ -80,34 +80,12 @@ class Family(LifeModelAgent):
         self._withdrawal_floors = validate_withdrawal_floors(value)
 
     @property
-    def federal_deductions(self) -> float:
-        """Get federal deductions - use greater of standard or itemized"""
-        standard_deduction = get_federal_standard_deduction(self.filing_status, self.model.year_config)
-        itemized_deductions = self.total_itemized_deductions
-        return max(standard_deduction, itemized_deductions)
-
-    @property
-    def total_itemized_deductions(self) -> float:
-        """Calculate total itemized deductions for the family
-
-        For married filing jointly, combine all family members' itemized deductions
-        """
-        return sum(member.total_itemized_deductions for member in self.members)
-
-    @property
     def bank_account_balance(self) -> float:
         return sum(x.bank_account_balance for x in self.members)
 
     @property
     def debt(self) -> float:
         return sum(x.debt for x in self.members)
-
-    @property
-    def filing_status(self) -> FilingStatus:
-        # TODO - Currently using the first member's filing status for the whole family
-        if not self.members:
-            return FilingStatus.SINGLE
-        return self.members[0].filing_status
 
     @property
     def combined_spending(self) -> float:
@@ -124,13 +102,6 @@ class Family(LifeModelAgent):
 
     def _repr_html_(self):
         return "<b>Family:</b><ul>" + "".join(f"<li>{x._repr_html_()}</li>" for x in self.members) + "</ul>"
-
-    def withdraw_from_pretax_401ks(self, amount: float) -> float:
-        for member in self.members:
-            if amount <= 0:
-                break
-            amount -= member.withdraw_from_pretax_401ks(amount)
-        return amount
 
     def pay_bills(self, spending_balance: float) -> float:
         """Pay ``spending_balance`` now, through each payment unit's household waterfall in turn.
@@ -173,3 +144,7 @@ class Family(LifeModelAgent):
         # Debt stat reflects the unpaid-bills carryover plus outstanding balances on registered
         # debts and mortgages, so serviced debt is visible in net-worth reporting.
         self.stat_debt = self.debt + sum(m.outstanding_debt_balance for m in self.members)
+
+
+# A pack's legacy spellings on Family (the U.S. ``filing_status``, ``federal_deductions``, ...): its alias table.
+accepts_aliases(Family)

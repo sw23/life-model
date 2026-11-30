@@ -45,6 +45,7 @@ from ..health_system import active_health_system
 from ..insurance.general_insurance import InsuranceType
 from ..model import Event, LifeModel, LifeModelAgent, snap_money
 from ..mortality_table import monthly_hazard
+from ..people.country_profile import accepts_aliases
 from ..people.person import Person
 from .inflation import medical_inflation_factor
 
@@ -224,18 +225,9 @@ class LongTermCare(LifeModelAgent):
         """The means-tested long-term-care program of the person's active health system, or None."""
         return active_health_system(self.person).long_term_care_program(self.person)
 
-    @property
-    def medicaid_paid_this_year(self) -> float:
-        """Care cost the means-tested program paid this year (:attr:`program_paid_this_year`; the legacy name)."""
-        return self.program_paid_this_year
-
-    @medicaid_paid_this_year.setter
-    def medicaid_paid_this_year(self, amount: float) -> None:
-        self.program_paid_this_year = amount
-
-    def medicaid_eligible(self) -> bool:
+    def program_eligible(self) -> bool:
         """Whether the residence country's means-tested program would pay this month (its
-        :meth:`~life_model.health_system.MeansTestedCare.eligible`; the legacy name); False without a program."""
+        :meth:`~life_model.health_system.MeansTestedCare.eligible`); False without a program."""
         program = self.means_tested_program()
         return program is not None and program.eligible(self)
 
@@ -355,3 +347,8 @@ class LongTermCare(LifeModelAgent):
             f"<li>This year's net cost: ${self.stat_medical_costs:,.0f}</li>"
             "</ul>"
         )
+
+
+# A pack's legacy spellings on LongTermCare (the U.S. ``medicaid_eligible()``, ``medicaid_paid_this_year``): its alias
+# table.
+accepts_aliases(LongTermCare)

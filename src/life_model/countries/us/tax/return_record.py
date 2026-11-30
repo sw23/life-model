@@ -36,6 +36,7 @@ from typing import TYPE_CHECKING, Any
 
 from ....tax.income import IncomeType
 from ....tax_returns import TaxReturns  # noqa: F401  (importable from here too)
+from ..income_rules import ledger_fica_wages
 
 if TYPE_CHECKING:
     from ....people.tax_unit import TaxUnit
@@ -606,7 +607,7 @@ def build_tax_return(unit: "TaxUnit", taxes: "TaxesDue", payments: "dict | None"
         FicaLine(
             person_id=member.unique_id,
             name=member.name,
-            wages=member.fica_wages,
+            wages=ledger_fica_wages(member.income),
             social_security=taxes.ss_by_worker[i] if i < len(taxes.ss_by_worker) else 0.0,
             medicare=taxes.medicare_by_worker[i] if i < len(taxes.medicare_by_worker) else 0.0,
             self_employment_income=member.income.self_employment_income,

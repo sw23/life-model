@@ -5,10 +5,15 @@
 
 """Alias tables: a pack's legacy spellings on the neutral classes, installed from its ``Country.aliases``.
 
-The U.S. pack's table gives ``Person`` the names of its record (``filing_status``, ``agi_history``, ...),
-``PaymentUnit`` its return's lines and methods (``agi()``, ``state``, ...) and ``IncomeLedger`` its groupings
-(``ordinary_taxable``, ``fica_wages``, ...). The stub ZY declares one alias, so the mechanism is not the U.S.'s own.
-A person nothing U.S. asks about holds no U.S. record.
+The U.S. pack's table gives ``Person`` the names of its record (``filing_status``, ``agi_history``, ...) and its
+return helpers and waterfall draws (``itemized_deductions()``, ``withdraw_from_pretax_401ks()``, ...), ``Family`` its
+filing status and deductions, ``PaymentUnit`` its return's lines and methods (``agi()``, ``state``, ...) and
+``IncomeLedger`` its groupings (``ordinary_taxable``, ``fica_wages``, ...). The stub ZY declares one alias, so the
+mechanism is not the U.S.'s own. A person nothing U.S. asks about holds no U.S. record.
+
+The U.S. rules moved off the person reach the person's country through slots any pack can fill: the retirement-age
+event's age (``Country.retirement_event_age``), the medical reimbursement before the waterfall
+(``HealthSystem.reimburse_medical``) and the successor rule for deferred accounts (``TaxSystem.inherit_deferred``).
 """
 
 import dataclasses
@@ -16,9 +21,17 @@ import unittest
 import warnings
 
 from ..countries import get_country, register_country, unregister_country
-from ..countries.us import income_rules
-from ..countries.us.aliases import FILING_UNIT_METHODS, FILING_UNIT_PROPERTIES, PROFILE_NAMES, US_ALIASES
+from ..countries.us import income_rules, person_rules
+from ..countries.us.aliases import (
+    FILING_UNIT_METHODS,
+    FILING_UNIT_PROPERTIES,
+    PERSON_METHODS,
+    PERSON_PROPERTIES,
+    PROFILE_NAMES,
+    US_ALIASES,
+)
 from ..countries.us.profile import USProfile, us_profile, us_record
+from ..healthcare.long_term_care import LongTermCare
 from ..jurisdiction import Jurisdiction
 from ..model import LifeModel
 from ..people.country_profile import Alias, AliasTable, CountryProfile, installed_alias
@@ -28,7 +41,7 @@ from ..people.person import Person, Spending
 from ..tax import income
 from ..tax.federal import FilingStatus
 from ..tax.income import IncomeLedger, IncomeType
-from .stub_countries import register_stub_countries, zy_country, zz_country
+from .stub_countries import register_stub_countries, stub_fx_config, zy_country, zz_country
 from .stub_currency_household import stub_config
 
 
@@ -39,18 +52,32 @@ def _person(model: LifeModel, name: str = "Alex", family: Family | None = None, 
 class TestTheUSTable(unittest.TestCase):
     def test_the_us_pack_declares_its_table(self):
         self.assertIs(get_country("US").aliases, US_ALIASES)
-        self.assertEqual(set(US_ALIASES.class_names), {"Person", "PaymentUnit", "IncomeLedger"})
+        self.assertEqual(
+            set(US_ALIASES.class_names), {"Person", "Family", "PaymentUnit", "IncomeLedger", "LongTermCare"}
+        )
 
     def test_every_us_name_is_installed_as_the_us_pack_s(self):
-        for cls in (Person, PaymentUnit, IncomeLedger):
+        for cls in (Person, Family, PaymentUnit, IncomeLedger, LongTermCare):
             for name in US_ALIASES.for_class(cls.__name__):
                 with self.subTest(cls=cls.__name__, name=name):
                     owner = installed_alias(cls, name)
                     self.assertIsNotNone(owner)
                     self.assertEqual(owner[0], "US")
-        self.assertEqual(set(PROFILE_NAMES), set(US_ALIASES.for_class("Person")))
+        functions = {function.__name__ for function in (*PERSON_PROPERTIES, *PERSON_METHODS)}
+        self.assertEqual(set(US_ALIASES.for_class("Person")), set(PROFILE_NAMES) | functions)
         self.assertEqual(
-            set(US_ALIASES.for_class("PaymentUnit")), {"state", *FILING_UNIT_PROPERTIES, *FILING_UNIT_METHODS}
+            set(US_ALIASES.for_class("PaymentUnit")),
+            {
+                "state",
+                *FILING_UNIT_PROPERTIES,
+                *FILING_UNIT_METHODS,
+                "withdraw_from_pretax_401ks",
+                "withdraw_from_pretax_accounts",
+            },
+        )
+        self.assertEqual(
+            set(US_ALIASES.for_class("Family")),
+            {"filing_status", "federal_deductions", "total_itemized_deductions", "withdraw_from_pretax_401ks"},
         )
 
     def test_a_function_alias_is_the_function_itself(self):
@@ -58,6 +85,9 @@ class TestTheUSTable(unittest.TestCase):
         self.assertIs(IncomeLedger.set_taxable_social_security, income_rules.set_taxable_social_security)
         self.assertIs(IncomeLedger.usd_entries, IncomeLedger.legacy_entries)
         self.assertIs(IncomeLedger.ordinary_taxable.fget, income_rules.ledger_ordinary_taxable)
+        self.assertIs(Person.itemized_deductions, person_rules.itemized_deductions)
+        self.assertIs(Person.withdraw_from_pretax_401ks, person_rules.withdraw_from_pretax_401ks)
+        self.assertIs(Person.pretax_account_balance.fget, person_rules.pretax_account_balance)
 
     def test_the_unit_methods_read_the_us_filing_unit(self):
         model = LifeModel(start_year=2026, end_year=2026)
@@ -226,6 +256,114 @@ class TestRecordsOnlyWhenAsked(unittest.TestCase):
         profile.on_marriage(None)
         profile.on_widowhood_over()
         self.assertEqual(profile.elections, {})
+
+
+class TestTheRulesOffThePerson(unittest.TestCase):
+    """The U.S. return helpers answer as before, under the person's and the family's legacy names."""
+
+    def test_the_person_s_return_helpers_are_the_pack_s(self):
+        model = LifeModel(start_year=2026, end_year=2026)
+        person = _person(model, state="TX")
+        person.income.add_wages(80_000.0, 80_000.0)
+        self.assertEqual(person.agi(), person_rules.agi(person))
+        self.assertEqual(person.agi(), 80_000.0)
+        self.assertEqual(person.taxable_income, 80_000.0)
+        self.assertEqual(person.fica_wages, 80_000.0)
+        self.assertEqual(person.standard_deduction, person_rules.standard_deduction(person))
+        self.assertGreater(person.standard_deduction, 0.0)
+        self.assertEqual(person.federal_deductions, person.standard_deduction)
+        self.assertEqual(person.remaining_401k_elective_room(), person_rules.remaining_401k_elective_room(person))
+        person.record_401k_elective_deferral(1_000.0)
+        self.assertEqual(person.elective_deferrals_ytd, 1_000.0)
+
+    def test_the_family_s_names_are_the_pack_s(self):
+        model = LifeModel(start_year=2026, end_year=2026)
+        alex = _person(model, state="TX")
+        sam = _person(model, "Sam", family=alex.family, state="TX")
+        alex.get_married(sam)
+        family = alex.family
+        self.assertEqual(family.filing_status, FilingStatus.MARRIED_FILING_JOINTLY)
+        self.assertEqual(family.total_itemized_deductions, 0.0)
+        self.assertGreater(family.federal_deductions, 0.0)
+        self.assertEqual(family.withdraw_from_pretax_401ks(100.0), 100.0)
+
+    def test_long_term_care_s_medicaid_names_read_the_program(self):
+        model = LifeModel(start_year=2026, end_year=2026)
+        care = LongTermCare(_person(model, state="TX"), medicaid=True)
+        care.medicaid_paid_this_year = 1_200.0
+        self.assertEqual(care.program_paid_this_year, 1_200.0)
+        self.assertEqual(care.medicaid_paid_this_year, 1_200.0)
+        self.assertEqual(care.medicaid_eligible(), care.program_eligible())
+
+    def test_the_legacy_import_of_the_mortgage_interest_rule(self):
+        from ..housing import home
+
+        self.assertIs(home.qualified_residence_interest, person_rules.qualified_residence_interest)
+        with self.assertRaises(AttributeError):
+            home.not_a_name  # noqa: B018
+
+
+class TestTheRetirementAgeEvent(unittest.TestCase):
+    """The retirement-age event marks the residence country's age (``Country.retirement_event_age``)."""
+
+    def _events(self, model: LifeModel) -> list[str]:
+        from ..model import EventKind
+
+        return [e.message for e in model.event_log.of_kind(EventKind.RETIREMENT_AGE)]
+
+    def _run(self, **residence) -> tuple[LifeModel, Person]:
+        model = LifeModel(start_year=2026, end_year=2027, config=stub_fx_config())
+        person = Person(
+            Family(model), "Alex", None, 70, Spending(model, base_annual=1000), birth="1966-07", **residence
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            for _ in range(24):
+                model.step()
+        return model, person
+
+    def test_a_us_resident_reaches_the_federal_retirement_age(self):
+        register_stub_countries(self)
+        model, _ = self._run(state="TX")
+        self.assertEqual(self._events(model), ["Alex reached retirement age (age 59.5)"])
+
+    def test_a_zz_resident_reaches_zz_s_own_age(self):
+        """ZZ marks 60, its plan's penalty-free age: in 2026 at 59.5 nothing, in July 2026 at 60 the event."""
+        register_stub_countries(self)
+        model, _ = self._run(country="ZZ")
+        self.assertEqual(self._events(model), ["Alex reached retirement age (age 60.0)"])
+
+    def test_a_country_that_marks_no_age_logs_no_event(self):
+        register_stub_countries(self)
+        self.assertIsNone(get_country("ZY").retirement_event_age)
+        model, _ = self._run(country="ZY")
+        self.assertEqual(self._events(model), [])
+
+    def test_the_slot_is_checked(self):
+        with self.assertRaises(TypeError):
+            dataclasses.replace(zz_country(), retirement_event_age=60)
+
+
+class TestTheHooks(unittest.TestCase):
+    def test_the_defaults_do_nothing(self):
+        from ..health_system import HealthSystemDefaults
+        from ..tax_system import TaxSystemDefaults
+
+        self.assertEqual(HealthSystemDefaults().reimburse_medical(None, 100.0), 0.0)
+        self.assertIsNone(TaxSystemDefaults().inherit_deferred(None, None, []))
+
+    def test_the_us_hooks_are_the_pack_s_rules(self):
+        from unittest import mock
+
+        from ..countries.us.health import US_HEALTH_SYSTEM
+        from ..countries.us.tax_system import US_TAX_SYSTEM
+
+        with mock.patch.object(person_rules, "reimburse_medical", return_value=7.0) as reimburse:
+            self.assertEqual(US_HEALTH_SYSTEM.reimburse_medical("unit", 10.0), 7.0)
+        reimburse.assert_called_once_with("unit", 10.0)
+        with mock.patch.object(person_rules, "inherit_deferred") as inherit:
+            US_TAX_SYSTEM.inherit_deferred("decedent", "heir", ["account"])
+        inherit.assert_called_once_with("decedent", "heir", ["account"])
 
 
 class TestALedgerWithoutALegacySystem(unittest.TestCase):

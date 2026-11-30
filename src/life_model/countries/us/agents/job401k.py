@@ -6,6 +6,7 @@
 import math
 import warnings
 from collections.abc import Sequence
+from functools import partial
 from typing import TYPE_CHECKING, ClassVar
 
 from ....jurisdiction import Jurisdiction
@@ -13,6 +14,7 @@ from ....ledger import FlowKind
 from ....model import Event, EventKind, snap_money
 from ....tax.income import IncomeType
 from ..accounts import US_401K
+from ..person_rules import withdraw_from_after_tax_401ks, withdraw_from_pretax_401ks, withdraw_from_roth_401ks
 from .base import RetirementAccount
 
 if TYPE_CHECKING:
@@ -560,7 +562,7 @@ class Job401kAccount(RetirementAccount):
             return [
                 ClassDraw(
                     (rank, 0),
-                    person.withdraw_from_pretax_401ks,
+                    partial(withdraw_from_pretax_401ks, person),
                     lambda: accounts,
                     lambda: [source.balance for source in pretax()],
                     pretax,
@@ -568,7 +570,7 @@ class Job401kAccount(RetirementAccount):
                 ),
                 ClassDraw(
                     (rank, 1),
-                    person.withdraw_from_after_tax_401ks,
+                    partial(withdraw_from_after_tax_401ks, person),
                     lambda: accounts,
                     lambda: [source.balance for source in after_tax()],
                     after_tax,
@@ -578,7 +580,7 @@ class Job401kAccount(RetirementAccount):
             return [
                 ClassDraw(
                     (rank, 0),
-                    person.withdraw_from_roth_401ks,
+                    partial(withdraw_from_roth_401ks, person),
                     lambda: accounts,
                     lambda: [sum(a.roth_balance for a in accounts)],
                     held=lambda: [(a.roth_balance, a.currency) for a in accounts],

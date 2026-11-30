@@ -28,6 +28,7 @@ from ...model import snap_money
 from ...tax.income import IncomeType
 from ...work.employer_plan import EmployerPlan
 from .accounts import job_401k_annual_additions_limit
+from .person_rules import record_401k_elective_deferral, remaining_401k_elective_room
 
 __all__ = ["AFTER_TAX_401K_CAUSE", "SELF_EMPLOYED_EMPLOYER_CAUSE", "US401kPlan", "USSelfEmployedPlan"]
 
@@ -44,7 +45,7 @@ class US401kPlan(EmployerPlan):
 
     def elective_room(self, person: Any, year: int) -> float:
         """The person's 402(g) room left this year, shared by all of their plans."""
-        return person.remaining_401k_elective_room()
+        return remaining_401k_elective_room(person)
 
     def plan_pay(self, job: Any, paycheck: Any) -> float:
         """Plan pay: the base salary, plus the bonus when the plan counts it (``bonus_is_plan_pay``)."""
@@ -98,7 +99,7 @@ class US401kPlan(EmployerPlan):
         account = self.account
         owner = job.owner
         ledger = job.model.ledger
-        owner.record_401k_elective_deferral(delta.pretax + delta.roth)
+        record_401k_elective_deferral(owner, delta.pretax + delta.roth)
         # Each deposit is what post_transfer delivers (the amount itself unless the currencies differ).
         pretax_in = ledger.post_transfer(
             delta.pretax, pay_to, account, FlowKind.CONTRIBUTION, cause="pre-tax 401k deferral", agent=owner
@@ -149,7 +150,7 @@ class USSelfEmployedPlan(EmployerPlan):
 
     def elective_room(self, person: Any, year: int) -> float:
         """A solo 401(k)'s room: the person's 402(g) room left this year (a SEP takes no elective deferrals)."""
-        return person.remaining_401k_elective_room() if self.solo else 0.0
+        return remaining_401k_elective_room(person) if self.solo else 0.0
 
     def plan_pay(self, job: Any, paycheck: Any) -> "float | None":
         if not self.solo:
@@ -213,7 +214,7 @@ class USSelfEmployedPlan(EmployerPlan):
         owner = job.owner
         ledger = job.model.ledger
         if self.solo:
-            owner.record_401k_elective_deferral(delta.pretax + delta.roth)
+            record_401k_elective_deferral(owner, delta.pretax + delta.roth)
             # Each deposit is what post_transfer delivers (the amount itself unless the currencies differ).
             pretax_in = ledger.post_transfer(
                 delta.pretax, pay_to, account, FlowKind.CONTRIBUTION, cause="solo 401k pre-tax deferral", agent=owner

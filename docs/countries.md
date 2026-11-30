@@ -84,7 +84,8 @@ test packs ZZ and ZY (`life_model/tests/stub_countries/`) are small ones, regist
    [Account kinds](#account-kinds), "Employer plans and payroll").
 6. **Public pensions** (`public_pensions=`): `PublicPension` objects with their coverage or residence records.
 7. **Hooks**: `health_system=`, `mortality_table=`, `property_rules=`, each optional (a warning names the missing
-   one).
+   one). `retirement_event_age=`, `(person) -> float | None`, is the age at which the country marks a resident with
+   the retirement-age event (the U.S.: the federal retirement age, 59.5); without it a resident gets no such event.
 8. **Person profile** (`profile_factory=`): the country's per-person state (`person.profile(cc)`), kept across a
    move away and back. The pack's own code may ask for a person's record before the country connects
    (`person.country_record(cc)`; `make=False` only reads): the record is kept aside and becomes the profile on
@@ -103,10 +104,10 @@ test packs ZZ and ZY (`life_model/tests/stub_countries/`) are small ones, regist
     household filed there (see **Reconcile** under [Outputs](#outputs)). `frame_replaces_neutral` and
     `legacy_return_keys` (legacy output shapes) are read: see [Outputs](#outputs).
 12. **Legacy spellings** (`aliases=`): an `AliasTable` (`people/country_profile.py`) of attribute names the pack
-    installs on `Person`, `Family`, `PaymentUnit` and `IncomeLedger`, by class name. An `Alias` reads an attribute of
-    the person's record for the country (`Alias.profile`), an attribute or method of the payment unit's filing unit
-    for it (`Alias.filing_unit`), or a pack function of the object (`Alias.function`, installed as the method itself
-    or a property). A name the class already has, or another country's alias, refuses the registration. The U.S.
+    installs on `Person`, `Family`, `PaymentUnit`, `IncomeLedger` and `LongTermCare`, by class name. An `Alias`
+    reads an attribute of the person's record for the country (`Alias.profile`), an attribute or method of the
+    payment unit's filing unit for it (`Alias.filing_unit`), or a pack function of the object (`Alias.function`,
+    installed as the method itself or a property). A name the class already has, or another country's alias, refuses the registration. The U.S.
     keeps its legacy names this way (`countries/us/aliases.py`: `person.filing_status`, `unit.agi()`,
     `ledger.ordinary_taxable`, ...); its own code reads the profile, the filing unit and the functions directly, and
     code outside the pack uses the neutral API. A new pack should not add legacy spellings; the stub ZY declares one
@@ -187,6 +188,7 @@ the optional methods.
 | `pays_during_year`, `instalments`, `balance_labels` | Paying as you go: instalments, and the labels of the year's balance due or refund. |
 | `region_packs(unit, year)` | The regional taxes that apply to the return (the U.S.: its states). |
 | `on_death`, `basis_at_death`, `estate_tax` | A death's rules, a decedent's asset basis and the estate tax (see [Health, mortality, death and property](#health-mortality-death-and-property)). |
+| `inherit_deferred(decedent, beneficiary, accounts)` | The successor rule for the decedent's accounts of the country's kinds passing to someone other than the spouse (the U.S.: a 401(k)'s pre-tax money and traditional IRAs under `estate.inherited_pretax_mode`). Default: nothing. |
 | `housing_items(home, person, year)` | A home's tax items, `HousingItems(deductible_interest, sale_exclusion)` (the U.S.: §163(h)(3) and §121). |
 | `on_payment_unit(unit)` | A check when a payment unit is built (the U.S. warns when spouses declare different states). |
 | `treatment(kind, person, year)` | How the system taxes an account kind, as an `AccountTreatment` (see [Account kinds](#account-kinds)). |
@@ -581,6 +583,7 @@ a country without one).
 | `long_term_care_program(person)` | The means-tested program that pays long-term care, or None: a `MeansTestedCare` with a `name`, `eligible(care)` (its means test), `patient_pay(care, cost)` (the person's share; the program pays the rest) and `after_month(care)` (what it records each month for the next test, kept in `care.program_state[name]`). |
 | `on_enter`, `on_leave` | A move here or away (`switch_health_system(person, old, new, month)`, which a move runs). |
 | `advance_premium_credit(policy, premium)` | The subsidy the system pays in advance toward a covered month's premium of a private health policy bought in its country with its subsidy (`Insurance(marketplace=...)`); the person pays the rest. Default 0. |
+| `reimburse_medical(unit, shortfall)` | When a payment unit's bills exceed its bank by `shortfall`, the year's medical costs the system pays tax-free first, before the waterfall (the U.S.: HSA qualified medical distributions); returns the amount raised. Asked of every country the model involves. Default 0. |
 
 The opt-in health agents ask the active system: `PublicHealthCoverage` (`healthcare/public_coverage.py`) charges a
 twelfth of the premium each covered month, a subsidized `Insurance` asks the system of the country it was bought in for
@@ -626,7 +629,8 @@ order:
    (`death_tax_systems`: residence systems first) gets `on_death(person, month)`, then each asset's basis moves toward
    its value by `basis_at_death(asset, share=)` (the fraction, or None to carry it over; the U.S. §1014 step-up, half
    way on a spouse's joint account);
-2. the transfers;
+2. the transfers: an account passing to someone other than the spouse goes first through its kind's country's
+   `inherit_deferred(decedent, beneficiary, accounts)` (each country's accounts together);
 3. **estate taxes**: each system's `estate_tax(estate)`, a `Charge(amount, currency, sink, label)` or None (the U.S.
    federal estate tax, `countries/us/estate.py`, on `estate.taxable_base_in("USD")`: a system reads the base in its
    own currency);

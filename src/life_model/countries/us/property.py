@@ -69,7 +69,7 @@ def us_housing_items(home: Any, person: Any, year: int) -> HousingItems:
     """The U.S. items for ``home`` (None: every home ``person`` owns): its qualified residence interest this year
     (IRC §163(h)(3), within the acquisition-debt limits figured over all the person's debts) and, for a home, the
     §121 exclusion on a sale now."""
-    from ...housing.home import qualified_residence_interest
+    from .person_rules import qualified_residence_interest
 
     interest = qualified_residence_interest(person, home=home)
     exclusion = 0.0 if home is None else section_121_exclusion(home, person)

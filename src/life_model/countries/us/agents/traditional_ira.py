@@ -3,6 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
+from functools import partial
 from typing import ClassVar
 
 from ....jurisdiction import Jurisdiction
@@ -11,6 +12,7 @@ from ....model import Event, EventKind, snap_money
 from ....people.person import Person
 from ....tax.income import IncomeType
 from ..accounts import IRA_CATCH_UP_AGE, US_TRADITIONAL_IRA, ira_contribution_limit
+from ..person_rules import withdraw_from_traditional_iras
 from .base import TaxAdvantagedAccount, TaxTreatment
 
 # The IRA limit is a U.S. account rule (``countries.us.accounts.US_IRA_LIMIT``); re-exported here under the legacy names.
@@ -227,7 +229,7 @@ class TraditionalIRA(TaxAdvantagedAccount):
         return [
             ClassDraw(
                 (draw_rank(cls.kind), 0),
-                person.withdraw_from_traditional_iras,
+                partial(withdraw_from_traditional_iras, person),
                 lambda: accounts,
                 lambda: [source.balance for source in sources()],
                 sources,

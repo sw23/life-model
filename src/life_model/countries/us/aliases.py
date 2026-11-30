@@ -12,13 +12,16 @@ Each name reads U.S. state, so the neutral classes hold none of it:
 * ``PaymentUnit``: the U.S. return's lines and methods (``agi()``, ``get_income_taxes_due()``, ``state``, ...), read
   from the unit's U.S. filing unit (:class:`~life_model.countries.us.filing_unit.USFilingUnit`);
 * ``IncomeLedger``: the U.S. groupings of a person's income (``ordinary_taxable``, ``fica_wages``, ...,
-  :mod:`life_model.countries.us.income_rules`).
+  :mod:`life_model.countries.us.income_rules`);
+* ``Person``, ``Family`` and ``PaymentUnit``: the U.S. return helpers and the waterfall's U.S. draws
+  (``itemized_deductions()``, ``agi()``, ``withdraw_from_pretax_401ks()``, ``family.filing_status``, ...,
+  :mod:`life_model.countries.us.person_rules`).
 
 They are permanent legacy spellings (documented in ``docs/countries.md``). Code in the U.S. pack reads the profile,
 the filing unit and the functions directly; code outside it uses the neutral API.
 """
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ...people.country_profile import Alias, AliasTable
 from ...tax.income import IncomeLedger
@@ -36,6 +39,55 @@ from .income_rules import (
     ledger_wages,
     set_taxable_social_security,
     totals_by_type_and_month,
+)
+from .person_rules import (
+    _charge_early_withdrawal_penalty,
+    _pretax_draw_sources,
+    _pretax_sources,
+    _spouse_itemizes_separately,
+    agi,
+    charitable_deductions,
+    deduct_from_pretax_401ks,
+    deduct_from_roth_401ks,
+    deduct_from_roth_iras,
+    early_withdrawal_penalty,
+    elective_deferrals_ytd,
+    family_federal_deductions,
+    family_filing_status,
+    family_total_itemized_deductions,
+    family_withdraw_from_pretax_401ks,
+    federal_deductions,
+    federal_deductions_with_state_tax,
+    fica_wages,
+    ira_contributions_ytd,
+    itemized_deduction_components,
+    itemized_deductions,
+    medical_expense_deduction,
+    medical_expense_deduction_with,
+    preferential_income,
+    pretax_account_balance,
+    pretax_taxable_capacity,
+    prospective_penalty,
+    prospective_taxable,
+    record_401k_elective_deferral,
+    reimburse_medical_from_hsas,
+    remaining_401k_elective_room,
+    salt_paid,
+    standard_deduction,
+    taxable_income,
+    total_itemized_deductions,
+    total_itemized_deductions_with,
+    unit_withdraw_from_pretax_401ks,
+    unit_withdraw_from_pretax_accounts,
+    unreimbursed_medical_expenses,
+    withdraw_from_after_tax_401ks,
+    withdraw_from_hsas,
+    withdraw_from_pretax_401ks,
+    withdraw_from_pretax_accounts,
+    withdraw_from_roth_401ks,
+    withdraw_from_roth_iras,
+    withdraw_from_traditional_iras,
+    withdraw_tax_free_from_roth_iras,
 )
 
 if TYPE_CHECKING:
@@ -86,20 +138,100 @@ FILING_UNIT_METHODS = (
 )
 
 
+def care_medicaid_paid_this_year(care: Any) -> float:
+    """Care cost Medicaid (the residence country's means-tested program) paid this year (``program_paid_this_year``)."""
+    return care.program_paid_this_year
+
+
+def set_care_medicaid_paid_this_year(care: Any, amount: float) -> None:
+    care.program_paid_this_year = amount
+
+
+def care_medicaid_eligible(care: Any) -> bool:
+    """Whether Medicaid (the residence country's means-tested program) would pay this month
+    (``LongTermCare.program_eligible``)."""
+    return care.program_eligible()
+
+
 def unit_state(unit: "PaymentUnit") -> "str | None":
     """The head's U.S. state, which the U.S. return files in (``USFilingUnit.state``; None while the head lives
     outside the U.S.)."""
     return unit.members[0].state
 
 
+#: The ``Person`` properties that are U.S. functions of the person (:mod:`~life_model.countries.us.person_rules`),
+#: each under its own name.
+PERSON_PROPERTIES = (
+    charitable_deductions,
+    unreimbursed_medical_expenses,
+    medical_expense_deduction,
+    total_itemized_deductions,
+    federal_deductions,
+    standard_deduction,
+    elective_deferrals_ytd,
+    ira_contributions_ytd,
+    taxable_income,
+    preferential_income,
+    fica_wages,
+    pretax_account_balance,
+    pretax_taxable_capacity,
+)
+
+#: The ``Person`` methods that are U.S. functions of the person, each under its own name.
+PERSON_METHODS = (
+    reimburse_medical_from_hsas,
+    medical_expense_deduction_with,
+    salt_paid,
+    itemized_deductions,
+    itemized_deduction_components,
+    total_itemized_deductions_with,
+    federal_deductions_with_state_tax,
+    agi,
+    _spouse_itemizes_separately,
+    remaining_401k_elective_room,
+    record_401k_elective_deferral,
+    deduct_from_pretax_401ks,
+    deduct_from_roth_401ks,
+    deduct_from_roth_iras,
+    withdraw_tax_free_from_roth_iras,
+    withdraw_from_pretax_401ks,
+    withdraw_from_after_tax_401ks,
+    withdraw_from_roth_401ks,
+    withdraw_from_traditional_iras,
+    withdraw_from_roth_iras,
+    withdraw_from_hsas,
+    withdraw_from_pretax_accounts,
+    prospective_taxable,
+    prospective_penalty,
+    early_withdrawal_penalty,
+    _charge_early_withdrawal_penalty,
+    _pretax_sources,
+    _pretax_draw_sources,
+)
+
+
 def _person() -> dict[str, Alias]:
-    return {name: Alias.profile(name) for name in PROFILE_NAMES}
+    aliases = {name: Alias.profile(name) for name in PROFILE_NAMES}
+    aliases.update({function.__name__: Alias.function(function) for function in PERSON_PROPERTIES})
+    aliases.update({function.__name__: Alias.function(function, method=True) for function in PERSON_METHODS})
+    return aliases
+
+
+def _family() -> dict[str, Alias]:
+    return {
+        "filing_status": Alias.function(family_filing_status),
+        "federal_deductions": Alias.function(family_federal_deductions),
+        "total_itemized_deductions": Alias.function(family_total_itemized_deductions),
+        "withdraw_from_pretax_401ks": Alias.function(family_withdraw_from_pretax_401ks, method=True),
+    }
 
 
 def _payment_unit() -> dict[str, Alias]:
     aliases = {"state": Alias.function(unit_state)}
     aliases.update({name: Alias.filing_unit(name) for name in FILING_UNIT_PROPERTIES})
     aliases.update({name: Alias.filing_unit(name, method=True) for name in FILING_UNIT_METHODS})
+    aliases["withdraw_from_pretax_401ks"] = Alias.function(unit_withdraw_from_pretax_401ks, method=True)
+    aliases["withdraw_from_pretax_accounts"] = Alias.function(unit_withdraw_from_pretax_accounts, method=True)
     return aliases
 
 
@@ -123,4 +255,21 @@ def _income_ledger() -> dict[str, Alias]:
 
 
 #: The U.S. pack's alias table.
-US_ALIASES = AliasTable({"Person": _person(), "PaymentUnit": _payment_unit(), "IncomeLedger": _income_ledger()})
+def _long_term_care() -> dict[str, Alias]:
+    return {
+        "medicaid_paid_this_year": Alias.function(
+            care_medicaid_paid_this_year, setter=set_care_medicaid_paid_this_year
+        ),
+        "medicaid_eligible": Alias.function(care_medicaid_eligible, method=True),
+    }
+
+
+US_ALIASES = AliasTable(
+    {
+        "Person": _person(),
+        "Family": _family(),
+        "PaymentUnit": _payment_unit(),
+        "IncomeLedger": _income_ledger(),
+        "LongTermCare": _long_term_care(),
+    }
+)

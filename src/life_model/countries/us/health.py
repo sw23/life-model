@@ -129,6 +129,13 @@ class USHealthSystem(HealthSystemDefaults):
                 return found
         return None
 
+    def reimburse_medical(self, unit: Any, shortfall: float) -> float:
+        """HSA qualified medical distributions: this year's unreimbursed medical costs, paid tax-free from the members'
+        HSAs (:func:`~life_model.countries.us.person_rules.reimburse_medical`)."""
+        from .person_rules import reimburse_medical
+
+        return reimburse_medical(unit, shortfall)
+
     def advance_premium_credit(self, policy: Any, premium: float) -> float:
         """A marketplace policy's advance premium tax credit for the month, recorded on the policy for Form 8962
         (:func:`~life_model.countries.us.agents.marketplace.advance_premium_credit`)."""

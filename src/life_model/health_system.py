@@ -21,6 +21,8 @@ month (:func:`active_health_system`). It answers:
 * :meth:`~HealthSystem.advance_premium_credit`: the subsidy the system pays in advance toward a month's premium of
   a private health policy bought with its subsidy (``Insurance(marketplace=...)``, bought in the system's country);
   the person pays the rest.
+* :meth:`~HealthSystem.reimburse_medical`: money the system lets a household spend first, tax-free, on the year's
+  medical costs when the month's bills exceed its bank (the U.S.: HSA qualified medical distributions).
 
 A country that defines no health system has none: :class:`NoHealthSystem` covers nobody and charges nothing, and
 the validator warns ``no_public_health_model`` once per such country.
@@ -137,6 +139,12 @@ class HealthSystem(Protocol):
         each covered month; the system records on the policy what its return needs."""
         ...
 
+    def reimburse_medical(self, unit: Any, shortfall: float) -> float:
+        """When the month's bills exceed the payment unit ``unit``'s bank by ``shortfall`` (the payment currency), pay
+        this year's medical costs tax-free from the accounts the system lets pay them, before the waterfall draws
+        anything; returns the amount raised. Asked of every country the model involves."""
+        ...
+
     def on_enter(self, person: Any, month: YearMonth) -> None:
         """Called when this becomes ``person``'s active system (a move here)."""
         ...
@@ -172,6 +180,9 @@ class HealthSystemDefaults:
         return None
 
     def advance_premium_credit(self, policy: Any, premium: float) -> float:
+        return 0.0
+
+    def reimburse_medical(self, unit: Any, shortfall: float) -> float:
         return 0.0
 
     def on_enter(self, person: Any, month: YearMonth) -> None:

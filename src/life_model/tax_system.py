@@ -1041,6 +1041,13 @@ class TaxSystem(Protocol):
         :meth:`record_withholding`, with the payer as the payer."""
         ...
 
+    def inherit_deferred(self, decedent: Any, beneficiary: Any, accounts: list) -> None:
+        """The system's successor rule for ``accounts``, the decedent's accounts of this country's kinds passing to
+        ``beneficiary``, who is not the surviving spouse: it takes out of them the money its rule passes another way
+        (the U.S.: a 401(k)'s pre-tax money and a traditional IRA, under ``estate.inherited_pretax_mode``) before
+        the accounts pass. Called by the death code, at a death and for a designated beneficiary."""
+        ...
+
     def basis_at_death(self, asset: Any, *, share: float = 1.0) -> float | None:
         """How far the decedent's ``share`` of ``asset`` moves its basis toward its value at the death: the fraction
         (1.0: to the full value, the U.S. §1014 step-up; 0.5 for a spouse's half of a joint account), or None to
@@ -1177,6 +1184,9 @@ class TaxSystemDefaults:
     # Death, estate and housing: no death rules, a carried-over basis, no estate tax, nothing allowed.
 
     def on_death(self, person: Any, month: YearMonth) -> None:
+        return None
+
+    def inherit_deferred(self, decedent: Any, beneficiary: Any, accounts: list) -> None:
         return None
 
     def basis_at_death(self, asset: Any, *, share: float = 1.0) -> float | None:

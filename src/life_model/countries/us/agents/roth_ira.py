@@ -9,6 +9,7 @@ from ....jurisdiction import Jurisdiction
 from ....people.person import Person
 from ....tax.income import IncomeType
 from ..accounts import US_ROTH_IRA
+from ..person_rules import withdraw_tax_free_from_roth_iras
 from .base import TaxAdvantagedAccount, TaxTreatment
 
 #: Years a converted amount must stay in a Roth IRA before it can come out penalty-free under 59.5
@@ -197,7 +198,7 @@ class RothIRA(TaxAdvantagedAccount):
         def draw(amount: float) -> float:
             if treatment_class == "tax_free" or not in_class(cls.kind, person, treatment_class):
                 return 0.0
-            return person.withdraw_tax_free_from_roth_iras(amount)
+            return withdraw_tax_free_from_roth_iras(person, amount)
 
         return [
             ClassDraw(

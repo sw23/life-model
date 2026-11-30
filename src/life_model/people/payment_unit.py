@@ -371,14 +371,6 @@ class PaymentUnit:
                 seen.setdefault(id(account), account)
         return list(seen.values())
 
-    def withdraw_from_pretax_401ks(self, amount: float) -> float:
-        """Withdraw ``amount`` from members' pre-tax 401ks. Returns the amount not withdrawn."""
-        for member in self._members_for("tax_deferred"):
-            if amount <= 0:
-                break
-            amount -= member.withdraw_from_pretax_401ks(amount)
-        return amount
-
     def withdraw_from_class(self, treatment_class: str, amount: float) -> float:
         """Withdraw ``amount`` from the members' money in ``treatment_class``, member by member (:meth:`_members_for`),
         each member's accounts by rank (:func:`~life_model.account.classes.withdraw_from_class`). Returns the amount
@@ -388,11 +380,6 @@ class PaymentUnit:
                 break
             amount -= withdraw_from_class(member, treatment_class, amount)
         return amount
-
-    def withdraw_from_pretax_accounts(self, amount: float) -> float:
-        """``withdraw_from_class("tax_deferred", amount)``: the members' pre-tax 401(k)s, then after-tax 401(k)
-        buckets, traditional IRAs, HSAs and any other tax-deferred money. Returns the amount not withdrawn."""
-        return self.withdraw_from_class("tax_deferred", amount)
 
     def pay_bills(
         self,
@@ -849,18 +836,22 @@ class PaymentUnit:
             remaining -= take
         return self.coordinator.tax_with(entries)
 
-    def _draw_hsa_for_medical(self, bills: float) -> None:
-        """When bills exceed the bank, first reimburse this year's medical costs from HSAs.
-
-        A qualified medical distribution is entirely tax-free, so it is the cheapest money to spend:
-        it comes before brokerage sales and pre-tax withdrawals. Bounded by the shortfall, each
-        member's medical costs, and their HSA balances. (With enough cash the HSA is left to grow.)
-        """
+    def _reimburse_medical(self, bills: float) -> None:
+        """When bills exceed the bank, first let each involved country's health system pay this year's medical costs
+        tax-free (:meth:`~life_model.health_system.HealthSystem.reimburse_medical`; the U.S.: from HSAs), in registry
+        order. That money is the cheapest to spend: it comes before brokerage sales and pre-tax withdrawals."""
         shortfall = bills - self.bank_account_balance
-        for member in self._members_for("hsa"):
+        if shortfall <= 0:
+            return
+        from ..countries import known_countries
+        from ..health_system import health_system_for
+
+        involved = self.members[0].model.countries
+        for country in known_countries():
             if shortfall <= 0:
                 break
-            shortfall -= member.reimburse_medical_from_hsas(shortfall)
+            if country.code in involved:
+                shortfall -= health_system_for(country.code).reimburse_medical(self, shortfall)
 
     def _draw_from_brokerage(self, bills: float) -> None:
         """Sell taxable brokerage to cover ``bills`` + the tax the sale triggers, before any
@@ -1057,12 +1048,12 @@ class PaymentUnit:
         bills = tax_payments + carried + spending + housing
         when = f"{model.year}-{model.month:02d}"
         if bills > 0 and model.multi_currency:
-            self._draw_hsa_for_medical(
+            self._reimburse_medical(
                 sum(self._to_unit(line.amount, line.currency) for line in bill_lines if line.from_account is None)
             )
             self._pay_lines_converting(bill_lines, f"pay {when} bills", f"unpaid {when} bills", raise_cash=True)
         elif bills > 0:
-            self._draw_hsa_for_medical(bills)
+            self._reimburse_medical(bills)
             paid_from = {}
             with model.ledger.caused_by(f"pay {when} bills"):
                 remaining = self.pay_from_banks(bills, paid_from=paid_from)

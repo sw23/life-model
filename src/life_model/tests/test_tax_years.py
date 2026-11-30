@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 
 from ..config.financial_config import FinancialConfig
+from ..countries.us import person_rules
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
@@ -118,7 +119,7 @@ class TestSaltCap(unittest.TestCase):
         spouse = Person(family=family, name="B", age=50, retirement_age=65, spending=Spending(model, base_annual=0))
         head.get_married(spouse)
         unit = TaxUnit.build_units(family)[0]
-        with mock.patch.object(Person, "salt_paid", lambda self, state=0.0: 30000.0 + state):
+        with mock.patch.object(person_rules, "salt_paid", lambda self, state=0.0: 30000.0 + state):
             # Each spouse pays $30,000 of property tax: the joint return deducts $40,000, not $60,000.
             self.assertEqual(unit.salt_deduction(), 40000)
             self.assertEqual(unit.itemized_components()["salt"], 40000)

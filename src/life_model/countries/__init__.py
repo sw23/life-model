@@ -175,6 +175,9 @@ class Country:
     frame_replaces_neutral: bool = False
     #: Whether the country's returns also answer to the two-part ``(year, unit_id)`` key of ``tax_returns``.
     legacy_return_keys: bool = False
+    #: ``(person) -> float | None``: the age at which the country marks a resident with the retirement-age event
+    #: (``EventKind.RETIREMENT_AGE``); None (or no slot): the country marks none.
+    retirement_event_age: Any | None = None
     #: The attribute names the pack installs on neutral classes for its legacy spellings
     #: (:class:`~life_model.people.country_profile.AliasTable`); None: none.
     aliases: Any | None = None
@@ -241,7 +244,7 @@ class Country:
         for name in ("simulated", "frame_replaces_neutral", "legacy_return_keys"):
             if not isinstance(getattr(self, name), bool):
                 raise TypeError(f"Country {self.code}: {name} must be a bool, got {getattr(self, name)!r}")
-        for name in ("check_region", "reconciler"):
+        for name in ("check_region", "reconciler", "retirement_event_age"):
             if getattr(self, name) is not None and not callable(getattr(self, name)):
                 raise TypeError(f"Country {self.code}: {name} must be callable, got {getattr(self, name)!r}")
         if self.invariants is not None:

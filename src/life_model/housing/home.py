@@ -19,7 +19,6 @@ from ..ledger import FlowKind
 from ..model import Event, EventKind, LifeModel, LifeModelAgent, round_money, snap_money
 from ..people.person import Person
 from ..situs import assign_situs
-from ..tax.federal import FilingStatus
 from ..tax.income import IncomeType
 from .prepayment import MortgagePrepaymentPrivilege
 
@@ -1162,46 +1161,11 @@ class Mortgage(Loan):
         return min(yearly_payment, self.principal + self.get_interest_amount("year"))
 
 
-def qualified_residence_interest(person: Person, home: "Home | None" = None) -> float:
-    """The person's deductible home mortgage interest this year (IRC §163(h)(3), IRS Pub. 936).
+def __getattr__(name: str):
+    """``qualified_residence_interest`` under its legacy import path (the U.S. rule,
+    :func:`life_model.countries.us.person_rules.qualified_residence_interest`)."""
+    if name == "qualified_residence_interest":
+        from ..countries.us.person_rules import qualified_residence_interest
 
-    Interest on acquisition debt (mortgages, refinanced up to the old balance, and the part of a home
-    equity line or cash-out used to improve the home) is deductible within the debt limit: $750,000
-    ($375,000 married filing separately), reduced by any debt incurred on or before 2017-12-15, which
-    has its own $1,000,000 ($500,000) limit. When the year's average acquisition balance is over the
-    limit, the interest is scaled by limit / balance (Pub. 936's worksheet with average balances).
-    Interest on home-equity debt not used for the home is not deductible.
-
-    With ``home``, the part of it on that home's mortgage and lines (the limit is still figured over every debt).
-    This is the U.S. rule behind ``USTaxSystem.housing_items``.
-    """
-    from ..debt.bridge import DatedBridgeLine
-
-    federal = person.model.year_config.tax.federal
-    share = 0.5 if person.filing_status == FilingStatus.MARRIED_FILING_SEPARATELY else 1.0
-    debts = [home.mortgage for home in person.homes if getattr(home, "mortgage", None) is not None]
-    debts += [line for line in person.home_equity_lines if not isinstance(line, DatedBridgeLine)]
-    interest = acquisition = grandfathered = 0.0
-    own = 0.0
-    for debt in debts:
-        debt_interest = debt.interest_paid_this_year
-        if not debt_interest:
-            continue
-        average = debt.average_balance_this_year
-        acq, old = debt.acquisition_split()
-        part = debt_interest * (acq / average if average > 0 else 1.0)
-        interest += part
-        if home is not None and getattr(debt, "home", None) is home:
-            own += part
-        acquisition += acq
-        grandfathered += old
-    if home is not None:
-        interest = own
-    if acquisition <= 0:
-        return interest
-    old_allowed = min(grandfathered, federal.mortgage_interest_grandfathered_debt_limit * share)
-    new_limit = max(0.0, federal.mortgage_interest_debt_limit * share - old_allowed)
-    allowed = old_allowed + min(acquisition - grandfathered, new_limit)
-    if allowed < acquisition:
-        interest *= allowed / acquisition
-    return interest
+        return qualified_residence_interest
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

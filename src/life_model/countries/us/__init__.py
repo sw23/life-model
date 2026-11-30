@@ -52,6 +52,8 @@ it because the U.S. fragment keeps ``actuals``.
 Its returns (``TaxReturn`` records) answer to the two-part ``tax_returns[(year, unit_id)]`` keys as well
 (``legacy_return_keys``; :mod:`life_model.tax_returns`).
 
+Its retirement-age event marks the federal retirement age (``retirement_event_age``).
+
 Its currency is the U.S. dollar (:data:`USD`). It is the first pack (``order`` 0), and a person may live in it; a
 state they live in needs a state tax pack (``check_region``).
 """
@@ -93,6 +95,13 @@ def _reconcile(spec: Any, year: int, **options: Any) -> Any:
     return reconcile(spec, year, **options)
 
 
+def _retirement_event_age(person: Any) -> float:
+    """The federal retirement age (59.5), which the retirement-age event marks (``Country.retirement_event_age``)."""
+    from .person_rules import retirement_event_age
+
+    return retirement_event_age(person)
+
+
 #: The U.S. dollar.
 USD = Currency("USD", "$", 2, unit_name="dollars")
 
@@ -122,6 +131,7 @@ COUNTRY = Country(
     frame_replaces_neutral=True,
     legacy_return_keys=True,
     aliases=US_ALIASES,
+    retirement_event_age=_retirement_event_age,
 )
 
 #: :data:`COUNTRY` under the pack's own name.
