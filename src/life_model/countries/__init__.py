@@ -175,8 +175,8 @@ class Country:
     frame_replaces_neutral: bool = False
     #: Whether the country's returns also answer to the two-part ``(year, unit_id)`` key of ``tax_returns``.
     legacy_return_keys: bool = False
-    #: The attribute names the pack installs on neutral classes for its legacy spellings (an alias table); None:
-    #: none.
+    #: The attribute names the pack installs on neutral classes for its legacy spellings
+    #: (:class:`~life_model.people.country_profile.AliasTable`); None: none.
     aliases: Any | None = None
 
     def __post_init__(self) -> None:
@@ -260,6 +260,11 @@ class Country:
             if isinstance(tools, str) or not all(isinstance(tool, str) for tool in tools):
                 raise TypeError(f"Country {self.code}: supported_tools must be tool names, got {tools!r}")
             object.__setattr__(self, "supported_tools", frozenset(tools))
+        if self.aliases is not None:
+            from ..people.country_profile import AliasTable
+
+            if not isinstance(self.aliases, AliasTable):
+                raise TypeError(f"Country {self.code}: aliases must be an AliasTable, got {self.aliases!r}")
 
     @property
     def has_regions(self) -> bool:

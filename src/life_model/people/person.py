@@ -22,7 +22,7 @@ from ..tax.deductions import deductible_charity, salt_cap, senior_deduction
 from ..tax.federal import FilingStatus, get_federal_standard_deduction
 from ..tax.income import IncomeLedger, IncomeType
 from ..tax.tax import TaxesDue
-from .country_profile import CountryProfile
+from .country_profile import CountryProfile, accepts_aliases
 from .family import Family
 from .types import GenderAtBirth, MortalityMode
 
@@ -34,8 +34,6 @@ if TYPE_CHECKING:
     from ..tax.payments import EstimatedPayments
 
 
-#: The country of the U.S. record behind the legacy tax properties (``filing_status``, ``agi_history``, ...).
-_US = "US"
 #: The region field of ``Person(state=)``, the bare residency entries and the ``state_at`` / ``states_in_year``
 #: spellings: they name the one registered country whose region field it is (the U.S.).
 _STATE_FIELD = "state"
@@ -295,9 +293,6 @@ class Person(LifeModelAgent):
         for citizenship in held:
             self.connect_country(citizenship.country)
             self.model.register_country(citizenship.country)
-        # The U.S. record behind the legacy tax properties (filing_status, agi_history, ...). Every
-        # person has one; for a person the U.S. never connected to it waits aside until it does.
-        self._us = self._profiles.get(_US) or self._unconnected_profile(_US)
         #: The currency of the person's own pseudo-accounts (cash outside a bank, unpaid-bills debt, a return's
         #: balance due or refund): the currency of the residence at construction, fixed after.
         self.currency: str = get_country(self.residence.country).currency.code
@@ -306,8 +301,9 @@ class Person(LifeModelAgent):
             assign_situs(spending, self, **spending._situs_request)
         #: The year this person's spouse died (qualifying surviving spouse for two years after, IRC §2(a)).
         self.spouse_death_year: int | None = widowed_year
-        # The U.S. tax state (filing status, returns, carryforwards, payments, balances) is in self._us.
-        self._us.estimated_payments = estimated_payments
+        if estimated_payments is not None:
+            # The U.S. legacy constructor argument, kept in the person's U.S. record.
+            self.estimated_payments = estimated_payments
         #: The balances due and refunds receivable on other tax systems' returns, by balance label
         #: (``TaxDue:<id>:<cc>``, ``TaxRefund:<id>:<cc>``), each in its system's currency.
         self.tax_balances: dict[str, float] = {}
@@ -885,8 +881,7 @@ class Person(LifeModelAgent):
         """The person's :class:`CountryProfile` for ``country``, created at the first connection.
 
         The country pack's ``profile_factory`` builds it (a plain :class:`CountryProfile` without one). A
-        profile made before the country connected (the U.S. record behind the legacy tax properties) is
-        adopted, with whatever it holds.
+        record made before the country connected (:meth:`country_record`) is adopted, with whatever it holds.
         """
         profile = self._profiles.get(country)
         if profile is None:
@@ -899,12 +894,21 @@ class Person(LifeModelAgent):
         factory = get_country(country).profile_factory or CountryProfile
         return factory(self, country)
 
-    def _unconnected_profile(self, country: str) -> CountryProfile:
-        """The profile ``country`` will have, made now without connecting it (see :meth:`connect_country`)."""
-        profile = self._unconnected_profiles.get(country)
+    def country_record(self, country: str, *, make: bool = True) -> "CountryProfile | None":
+        """The person's record for ``country``: their profile when the country is connected, else the record kept aside
+        for a later connection, made on the first call (:meth:`connect_country` adopts it). With ``make=False``, None
+        instead of a new record. How a country's own code reaches a person's state before, or without, a connection;
+        neutral code reads :meth:`profile`."""
+        profile = self._profiles.get(country)
         if profile is None:
-            profile = self._unconnected_profiles[country] = self._new_profile(country)
+            profile = self._unconnected_profiles.get(country)
+            if profile is None and make:
+                profile = self._unconnected_profiles[country] = self._new_profile(country)
         return profile
+
+    def _records(self) -> "list[CountryProfile]":
+        """Every record the person holds: the connected profiles, then the ones kept aside."""
+        return [*self._profiles.values(), *self._unconnected_profiles.values()]
 
     def profile(self, country: str) -> CountryProfile:
         """The person's :class:`CountryProfile` for ``country``; a KeyError when they never connected to it."""
@@ -919,117 +923,6 @@ class Person(LifeModelAgent):
     def profiles(self) -> "dict[str, CountryProfile]":
         """Every :class:`CountryProfile`, by country, in connection order."""
         return dict(self._profiles)
-
-    # The U.S. tax state under its legacy names: each property reads and writes the U.S. profile.
-
-    @property
-    def filing_status(self) -> "FilingStatus":
-        """The U.S. filing status (the joint/separate election when married); in ``profile("US")``."""
-        return self._us.filing_status
-
-    @filing_status.setter
-    def filing_status(self, value: "FilingStatus") -> None:
-        self._us.filing_status = value
-
-    @property
-    def estimated_payments(self) -> "EstimatedPayments | None":
-        """Federal estimated tax payments policy; in ``profile("US")``."""
-        return self._us.estimated_payments
-
-    @estimated_payments.setter
-    def estimated_payments(self, value: "EstimatedPayments | None") -> None:
-        self._us.estimated_payments = value
-
-    @property
-    def tax_payments(self) -> dict:
-        """U.S. tax payments by tax year (withholding, estimated payments); in ``profile("US")``."""
-        return self._us.tax_payments
-
-    @tax_payments.setter
-    def tax_payments(self, value: dict) -> None:
-        self._us.tax_payments = value
-
-    @property
-    def taxes_owed(self) -> float:
-        """The balance due on the last U.S. return, payable in April (``TaxDue:<id>``); in ``profile("US")``."""
-        return self._us.taxes_owed
-
-    @taxes_owed.setter
-    def taxes_owed(self, value: float) -> None:
-        self._us.taxes_owed = value
-
-    @property
-    def tax_refund_due(self) -> float:
-        """The last U.S. return's refund, receivable in April (``TaxRefund:<id>``); in ``profile("US")``."""
-        return self._us.tax_refund_due
-
-    @tax_refund_due.setter
-    def tax_refund_due(self, value: float) -> None:
-        self._us.tax_refund_due = value
-
-    @property
-    def agi_history(self) -> dict[int, float]:
-        """The person's share of the return's AGI by year (IRMAA's lookback); in ``profile("US")``."""
-        return self._us.agi_history
-
-    @agi_history.setter
-    def agi_history(self, value: dict[int, float]) -> None:
-        self._us.agi_history = value
-
-    @property
-    def tax_returns(self) -> dict:
-        """The U.S. return (a ``TaxReturn``) the person was on, by year; in ``profile("US")``."""
-        return self._us.tax_returns
-
-    @tax_returns.setter
-    def tax_returns(self, value: dict) -> None:
-        self._us.tax_returns = value
-
-    @property
-    def charitable_carryforwards(self) -> list[tuple[int, float]]:
-        """Cash charitable gifts carried forward; in ``profile("US")``."""
-        return self._us.charitable_carryforwards
-
-    @charitable_carryforwards.setter
-    def charitable_carryforwards(self, value: list[tuple[int, float]]) -> None:
-        self._us.charitable_carryforwards = value
-
-    @property
-    def charitable_property_carryforwards(self) -> list[tuple[int, float]]:
-        """Property gifts carried forward; in ``profile("US")``."""
-        return self._us.charitable_property_carryforwards
-
-    @charitable_property_carryforwards.setter
-    def charitable_property_carryforwards(self, value: list[tuple[int, float]]) -> None:
-        self._us.charitable_property_carryforwards = value
-
-    @property
-    def capital_loss_carryforward(self) -> float:
-        """U.S. capital losses carried to later years; in ``profile("US")``."""
-        return self._us.capital_loss_carryforward
-
-    @capital_loss_carryforward.setter
-    def capital_loss_carryforward(self, value: float) -> None:
-        self._us.capital_loss_carryforward = value
-
-    @property
-    def retirement_distribution_history(self) -> dict[int, float]:
-        """Taxable retirement distributions by year, for the saver's-credit lookback (Form 8880); in
-        ``profile("US")``."""
-        return self._us.retirement_distribution_history
-
-    @retirement_distribution_history.setter
-    def retirement_distribution_history(self, value: dict[int, float]) -> None:
-        self._us.retirement_distribution_history = value
-
-    @property
-    def amt_credit_carryforward(self) -> float:
-        """The minimum tax credit carried forward (Form 8801); in ``profile("US")``."""
-        return self._us.amt_credit_carryforward
-
-    @amt_credit_carryforward.setter
-    def amt_credit_carryforward(self, value: float) -> None:
-        self._us.amt_credit_carryforward = value
 
     def _income_month(self) -> int:
         """The month income booked now belongs to (stamped on income entries for part-year returns)."""
@@ -2167,7 +2060,8 @@ class Person(LifeModelAgent):
                 does not report it as something that happened in the run.
         """
         self.spouse = spouse
-        self.filing_status = FilingStatus.MARRIED_FILING_JOINTLY
+        for record in self._records():
+            record.on_marriage(spouse)
         # Remarrying ends qualifying-surviving-spouse status (IRC §2(a)(2)(A)).
         self.spouse_death_year = None
         if link_spouse:
@@ -2263,7 +2157,8 @@ class Person(LifeModelAgent):
         # tax unit files as a qualifying surviving spouse for two years while a dependent child lives with
         # them (PaymentUnit.build).
         if self._widowed_year is not None and self.model.year > self._widowed_year:
-            self.filing_status = FilingStatus.SINGLE
+            for record in self._records():
+                record.on_widowhood_over()
             self._widowed_year = None
         self.deceased_spouse_this_year = None
 
@@ -2940,8 +2835,11 @@ class Person(LifeModelAgent):
                     agent.balance = 0.0
         self.cash = 0.0
         self.debt = 0
-        self.taxes_owed = 0.0
-        self.tax_refund_due = 0.0
+        from .payment_unit import set_tax_balance, tax_balance, tax_due_label, tax_refund_label
+
+        for label in (tax_due_label(self), tax_refund_label(self)):
+            if tax_balance(self, label):
+                set_tax_balance(self, label, 0.0)
         self.tax_balances.clear()
 
     def _settle_trusts_on_death(self, inheritor: Optional["Person"]):
@@ -3178,6 +3076,8 @@ def _install_region_property(country: Any) -> None:
 
 
 on_register(_install_region_property)
+# A pack's legacy spellings on Person (the U.S. ``filing_status``, ``agi_history``, ...): its alias table.
+accepts_aliases(Person)
 
 
 @dataclass

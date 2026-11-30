@@ -316,7 +316,9 @@ notes go in the git-ignored `CLAUDE.local.md`.
   country owns health and mortality, the property's country its property rules). Neutral modules reach a country
   only through the registry: the neutral audit (`tests/test_neutral_audit.py`) scans every module outside the packs
   for pack imports, country and currency codes and country config reads, against an allowlist that only shrinks
-  (`tests/neutral_audit_allowlist.py`). A new output field follows the output-shape rule: written only when the model uses
+  (`tests/neutral_audit_allowlist.py`). The U.S. names on neutral classes (`person.filing_status`, `unit.agi()`,
+  `ledger.ordinary_taxable`) are the U.S. pack's alias table (`countries/us/aliases.py`): code in the pack reads
+  `us_profile(person)`, the filing unit and the pack functions instead. A new output field follows the output-shape rule: written only when the model uses
   it (another country or currency), so a U.S. household's `result.json`, CSV, Parquet and `explain` stay
   byte-identical (`plans/_baseline/COMPARE.md` locally). Test a pack with the stub countries ZZ and ZY and a
   hand-worked worksheet; API and CLI names are currency-neutral (`real_terms`, `--real-terms`; the `dollars` names

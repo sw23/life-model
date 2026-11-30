@@ -37,12 +37,13 @@ from ...tax.household import (
     se_profits,
     ss_wages,
 )
-from ...tax.income import US_TAX_CURRENCY, IncomeType
+from ...tax.income import IncomeType
 from ...tax.return_record import TaxReturn, build_tax_return
 from ...tax.state import StateHousehold, StateMember, StateTaxDetail
 from ...tax.tax import TaxesDue, compute_taxes
 from ...tax_system import FilingUnit, YearEndSettlement
 from . import regions
+from .income_rules import US_TAX_CURRENCY
 from .profile import us_profile
 
 if TYPE_CHECKING:
@@ -102,22 +103,34 @@ def us_filing_units(people: "list[Person]", year: int, household=None) -> "list[
 
         install_views(people)
     if household is None:
-        return [_with_abroad(USFilingUnit(people, people[0].filing_status), year, multi_country).filing_unit(year)]
+        return [
+            _with_abroad(USFilingUnit(people, us_profile(people[0]).filing_status), year, multi_country).filing_unit(
+                year
+            )
+        ]
     units: list[FilingUnit] = []
     seen = set()
     for member in people:
         if member.unique_id in seen:
             continue
         spouse = member.spouse
-        joint = member.filing_status == FilingStatus.MARRIED_FILING_JOINTLY and spouse is not None and spouse in people
+        joint = (
+            us_profile(member).filing_status == FilingStatus.MARRIED_FILING_JOINTLY
+            and spouse is not None
+            and spouse in people
+        )
         if joint and multi_country:
             from .cross_border import joint_filing_allowed
 
             joint = joint_filing_allowed(member, spouse, year)
         if joint:
             members = [member, spouse]
-            status = member.filing_status
-        elif member.filing_status == FilingStatus.MARRIED_FILING_JOINTLY and spouse is not None and spouse in people:
+            status = us_profile(member).filing_status
+        elif (
+            us_profile(member).filing_status == FilingStatus.MARRIED_FILING_JOINTLY
+            and spouse is not None
+            and spouse in people
+        ):
             # A married couple who may not file jointly (a non-resident alien spouse) files separately; a spouse who is
             # not a non-resident alien is unmarried for head of household status (§2(b)(2)(B)).
             from ...tax_system import NONRESIDENT
@@ -129,7 +142,7 @@ def us_filing_units(people: "list[Person]", year: int, household=None) -> "list[
                 status = FilingStatus.HEAD_OF_HOUSEHOLD
         else:
             members = [member]
-            status = member.filing_status
+            status = us_profile(member).filing_status
             if status == FilingStatus.SINGLE:
                 status = unmarried_status(member) or status
                 if status is not FilingStatus.SINGLE and multi_country:
@@ -143,7 +156,7 @@ def us_filing_units(people: "list[Person]", year: int, household=None) -> "list[
             if (
                 decedent is not None
                 and decedent.is_deceased
-                and member.filing_status == FilingStatus.MARRIED_FILING_JOINTLY
+                and us_profile(member).filing_status == FilingStatus.MARRIED_FILING_JOINTLY
                 and decedent not in members
             ):
                 members.append(decedent)
@@ -607,12 +620,12 @@ class USFilingUnit:
             else:
                 raise NotImplementedError(f"a sale preview holds capital gains only, not {entry.income_type.value!r}")
             previews[member.unique_id] = (member_long, member_short)
-        carryforward = sum(m.capital_loss_carryforward for m in self.members)
+        carryforward = sum(us_profile(m).capital_loss_carryforward for m in self.members)
         realized = sum(sum(self._capital_gain_totals(m).values()) for m in self.members)
         if carryforward == 0 and realized + long_term + short_term >= 0:
             # Netting will leave the ledger untouched: the plain preview is exact.
             return self.get_income_taxes_due(additional_preferential=long_term, additional_short_term=short_term).total
-        saved = [(m, len(m.income.entries), m.capital_loss_carryforward) for m in self.members]
+        saved = [(m, len(m.income.entries), us_profile(m).capital_loss_carryforward) for m in self.members]
         try:
             for member in self.members:
                 member_long, member_short = previews.get(member.unique_id, (None, None))
@@ -633,7 +646,7 @@ class USFilingUnit:
             for member, length, carried in saved:
                 del member.income.entries[length:]
                 member.income.touch()
-                member.capital_loss_carryforward = carried
+                us_profile(member).capital_loss_carryforward = carried
 
     def _capital_gain_totals(self, member: "Person") -> "dict[IncomeType, float]":
         """Short- and long-term realized capital gains for ``member`` this year.
@@ -665,7 +678,7 @@ class USFilingUnit:
         """
         gains_by_member = {m.unique_id: self._capital_gain_totals(m) for m in self.members}
         raw_net = sum(sum(g.values()) for g in gains_by_member.values())
-        carryforward = sum(m.capital_loss_carryforward for m in self.members)
+        carryforward = sum(us_profile(m).capital_loss_carryforward for m in self.members)
 
         # The overwhelmingly common case: no prior losses and no losses this year, so there is
         # nothing to net and the ledger is left untouched.
@@ -673,7 +686,7 @@ class USFilingUnit:
             return
 
         for member in self.members:
-            member.capital_loss_carryforward = 0.0
+            us_profile(member).capital_loss_carryforward = 0.0
 
         net = raw_net - carryforward
         if net >= 0:
@@ -703,7 +716,7 @@ class USFilingUnit:
                 # Only reachable when the whole remaining loss came from prior-year carryforwards
                 # that nobody realized this year; keep it with the head.
                 share = 1.0 if member is self.members[0] else 0.0
-            member.capital_loss_carryforward = remaining * share
+            us_profile(member).capital_loss_carryforward = remaining * share
 
     def _zero_out_capital_gains(self, gains_by_member: "dict[int, dict[IncomeType, float]]") -> None:
         """Remove every realized capital gain and loss from the members' tax bases."""
@@ -762,7 +775,7 @@ class USFilingUnit:
     def _prior_year(self, member: "Person") -> "tuple[float | None, float | None]":
         """Last year's Form 2210 tax and AGI: from last year's return, else the policy's inputs."""
         year = member.model.year
-        prior = member.tax_returns.get(year - 1)
+        prior = us_profile(member).tax_returns.get(year - 1)
         if prior is not None:
             return prior.tax_for_estimates, prior.agi
         for m in self.members:
@@ -850,7 +863,7 @@ class USFilingUnit:
         tax_return = build_tax_return(self, taxes, self._payments_summary(taxes, None))
         model.tax_returns[(tax_return.year, tax_return.unit_id)] = tax_return
         for member in self.members:
-            member.tax_returns[tax_return.year] = tax_return
+            us_profile(member).tax_returns[tax_return.year] = tax_return
         bill_lines = self._tax_lines(taxes)
 
         # Record this year's AGI on every member. Each member records the AGI of the
@@ -861,7 +874,7 @@ class USFilingUnit:
         # after AGI, so subtracting them would understate MAGI and the surcharges.
         agi = self.agi()
         for member in self.members:
-            member.agi_history[year] = agi
+            us_profile(member).agi_history[year] = agi
 
         # Charity above the AGI limits carries forward (consumed/recorded exactly once), as do the
         # minimum tax credit, AOTC years and the saver's-credit distribution history.
@@ -895,10 +908,10 @@ class USFilingUnit:
         tax_return = build_tax_return(self, taxes, self._payments_summary(taxes, form2210, estimated_q4))
         model.tax_returns[(tax_return.year, tax_return.unit_id)] = tax_return
         for member in self.members:
-            member.tax_returns[tax_return.year] = tax_return
+            us_profile(member).tax_returns[tax_return.year] = tax_return
         agi = self.agi()
         for member in self.members:
-            member.agi_history[year] = agi
+            us_profile(member).agi_history[year] = agi
         record_year_end(self, taxes, agi)
         itemized_claimed = taxes.itemized_deduction if taxes.itemize else 0.0
 

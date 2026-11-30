@@ -117,7 +117,7 @@ from ...cross_border import (
 from ...currency import Currency
 from ...death import Charge
 from ...ledger import FlowKind
-from ...people.country_profile import CountryProfile
+from ...people.country_profile import Alias, AliasTable, CountryProfile
 from ...people.payment_unit import BillLine
 from ...property_rules import PropertyRulesDefaults
 from ...public_pension import PublicPensionDefaults, ResidenceRecord
@@ -237,6 +237,11 @@ class ZYProfile(CountryProfile):
         super().__init__(person, country)
         #: Tax withheld from withdrawals, by year.
         self.withheld: dict[int, float] = {}
+
+
+#: ZY's alias table: ``person.zy_withheld`` is the person's ZY record's ``withheld`` (a stub's use of the mechanism
+#: the U.S. pack keeps its legacy spellings with).
+ZY_ALIASES = AliasTable({"Person": {"zy_withheld": Alias.profile("withheld")}})
 
 
 @dataclass(frozen=True)
@@ -883,6 +888,7 @@ def zy_country(
         property_rules=property_rules or ZYPropertyRules(),
         profile_factory=ZYProfile,
         config_model=StubConfigModel,
+        aliases=ZY_ALIASES,
     )
 
 

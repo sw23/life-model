@@ -96,7 +96,7 @@ def monthly_income(person: Any, month: int) -> float:
 
     counted = patient_income_types()
     total = 0.0
-    for entry in person.income.usd_entries():
+    for entry in person.income.legacy_entries():
         if entry.month != month:
             continue
         if entry.income_type == IncomeType.SS_BENEFIT:

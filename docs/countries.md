@@ -86,7 +86,11 @@ test packs ZZ and ZY (`life_model/tests/stub_countries/`) are small ones, regist
 7. **Hooks**: `health_system=`, `mortality_table=`, `property_rules=`, each optional (a warning names the missing
    one).
 8. **Person profile** (`profile_factory=`): the country's per-person state (`person.profile(cc)`), kept across a
-   move away and back. **Per-run state.** A pack's registered parts (its tax system, programs and hooks) are
+   move away and back. The pack's own code may ask for a person's record before the country connects
+   (`person.country_record(cc)`; `make=False` only reads): the record is kept aside and becomes the profile on
+   connection, and a person nothing asks about has none. A profile hears of a marriage (`on_marriage(spouse)`) and of
+   the end of the year a spouse died (`on_widowhood_over()`), for elections that follow them (the U.S. filing
+   status). **Per-run state.** A pack's registered parts (its tax system, programs and hooks) are
    process-wide singletons that every model shares (Monte Carlo trials, `compare`, a second run in one process), so
    they hold no state of a run: a person's goes in their profile, and the rest (a tax system's own basis record, its
    deemed dispositions) in `model.country_state(cc)`, a dict the model keeps for the pack.
@@ -96,10 +100,18 @@ test packs ZZ and ZY (`life_model/tests/stub_countries/`) are small ones, regist
     and an exchange rate to the reporting currency (`economy.fx.pairs`; two other currencies convert through it). A
     spec can override both (`economy.currencies`, `economy.fx`).
 11. **Reconciler and legacy slots.** `reconciler` is the pack's reconciliation of a simulated year with the forms a
-    household filed there (see **Reconcile** under [Outputs](#outputs)). The registry checks and keeps `aliases`
-    (legacy attribute names on neutral classes), which no engine code reads yet. `frame_replaces_neutral` and
+    household filed there (see **Reconcile** under [Outputs](#outputs)). `frame_replaces_neutral` and
     `legacy_return_keys` (legacy output shapes) are read: see [Outputs](#outputs).
-12. **Tests and docs.** A hand-worked worksheet test in the style of the household goldens, strict checks with
+12. **Legacy spellings** (`aliases=`): an `AliasTable` (`people/country_profile.py`) of attribute names the pack
+    installs on `Person`, `Family`, `PaymentUnit` and `IncomeLedger`, by class name. An `Alias` reads an attribute of
+    the person's record for the country (`Alias.profile`), an attribute or method of the payment unit's filing unit
+    for it (`Alias.filing_unit`), or a pack function of the object (`Alias.function`, installed as the method itself
+    or a property). A name the class already has, or another country's alias, refuses the registration. The U.S.
+    keeps its legacy names this way (`countries/us/aliases.py`: `person.filing_status`, `unit.agi()`,
+    `ledger.ordinary_taxable`, ...); its own code reads the profile, the filing unit and the functions directly, and
+    code outside the pack uses the neutral API. A new pack should not add legacy spellings; the stub ZY declares one
+    (`person.zy_withheld`) so the mechanism is exercised.
+13. **Tests and docs.** A hand-worked worksheet test in the style of the household goldens, strict checks with
     conservation per currency, and a section here. Run the neutral audit (`tests/test_neutral_audit.py`): no
     module outside the packs may import the pack, name its country or currency code, or read its config paths.
 

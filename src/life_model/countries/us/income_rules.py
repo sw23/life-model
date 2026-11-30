@@ -15,20 +15,22 @@ and lives here:
 * :data:`STATE_EXEMPT_TYPES` and :func:`state_exempt_interest`: interest no state may tax (U.S. Treasury
   interest, 31 U.S.C. §3124).
 
-The functions below total a list of entries (already in dollars) by those groupings. The
-:class:`~life_model.tax.income.IncomeLedger` properties with the same names (``ordinary_taxable``,
-``preferential_income``, ``net_investment_income``, ``fica_wages``, ``retirement_income``) delegate to them, for
-the U.S. return and its existing callers; ``IncomeLedger.totals_by_type()`` and the raw entries are the neutral
-API another tax system reads. ``life_model.tax.income`` re-exports the grouping names.
+The functions below total a list of entries (already in dollars) by those groupings. The ``ledger_*`` functions
+read a person's :class:`~life_model.tax.income.IncomeLedger` the way the U.S. return does (its
+:meth:`~life_model.tax.income.IncomeLedger.legacy_entries`, in dollars); the U.S. alias table installs them on the
+ledger under their legacy names (``ordinary_taxable``, ``preferential_income``, ``net_investment_income``,
+``fica_wages``, ``retirement_income``, ...). ``IncomeLedger.totals_by_type()`` and the raw entries are the neutral API
+another tax system reads. ``life_model.tax.income`` keeps the grouping names, :data:`US_TAX_CURRENCY` and
+:func:`entry_in_usd` importable.
 """
 
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING
 
-from ...tax.income import IncomeType
+from ...tax.income import IncomeType, entry_in
 
 if TYPE_CHECKING:
-    from ...tax.income import IncomeEntry
+    from ...tax.income import IncomeEntry, IncomeLedger
 
 __all__ = [
     "NET_INVESTMENT_TYPES",
@@ -36,13 +38,21 @@ __all__ = [
     "PREFERENTIAL_TYPES",
     "RETIREMENT_INCOME_TYPES",
     "STATE_EXEMPT_TYPES",
+    "US_TAX_CURRENCY",
+    "add_deduction",
+    "entry_in_usd",
     "fica_wages",
     "net_investment_income",
     "ordinary_taxable",
     "preferential_income",
     "retirement_income",
+    "set_taxable_social_security",
     "state_exempt_interest",
+    "totals_by_type_and_month",
 ]
+
+#: The currency the U.S. return is figured in: every U.S. total of a ledger is in it.
+US_TAX_CURRENCY = "USD"
 
 #: Income types taxed under the preferential capital-gains rate schedule rather than the ordinary
 #: brackets. These are excluded from :func:`ordinary_taxable` and surfaced separately as
@@ -107,3 +117,111 @@ def retirement_income(entries: "Iterable[IncomeEntry]") -> float:
 def state_exempt_interest(totals_by_type: "Mapping[IncomeType, float]") -> float:
     """The interest no state may tax in ``totals_by_type`` (:data:`STATE_EXEMPT_TYPES`: Treasury interest)."""
     return totals_by_type.get(IncomeType.TREASURY_INTEREST, 0.0)
+
+
+def entry_in_usd(entry: "IncomeEntry", fx) -> "IncomeEntry":
+    """``entry`` with its amounts in the U.S. return's currency, converted at the entry's month
+    (:func:`~life_model.tax.income.entry_in`): the entry itself when it already is."""
+    return entry_in(entry, US_TAX_CURRENCY, fx)
+
+
+def ledger_ordinary_taxable(ledger: "IncomeLedger") -> float:
+    """Total ordinary taxable income (the ordinary-rate tax base).
+
+    Preferential income (long-term gains, qualified dividends) is excluded — it is taxed on its
+    own rate schedule and is reported by ``preferential_income``. Callers that want the full
+    income tax base must add the two together (:func:`ordinary_taxable`).
+    """
+    return ordinary_taxable(ledger.legacy_entries())
+
+
+def ledger_preferential_income(ledger: "IncomeLedger") -> float:
+    """Net long-term capital gains plus qualified dividends (the preferential-rate base).
+
+    May be negative in a net capital-loss year; loss netting and the $3,000 ordinary offset are
+    applied at settlement, so this is a raw figure rather than a clamped one (:func:`preferential_income`).
+    """
+    return preferential_income(ledger.legacy_entries())
+
+
+def ledger_net_investment_income(ledger: "IncomeLedger") -> float:
+    """Net investment income for the §1411 surtax base (never negative; :func:`net_investment_income`)."""
+    return net_investment_income(ledger.legacy_entries())
+
+
+def ledger_tax_exempt_interest(ledger: "IncomeLedger") -> float:
+    """Tax-exempt (municipal) interest received this year (outside both tax bases)."""
+    return sum(e.amount for e in ledger.legacy_entries() if e.income_type == IncomeType.TAX_EXEMPT_INTEREST)
+
+
+def ledger_fica_wages(ledger: "IncomeLedger") -> float:
+    """Total FICA-subject wages (the U.S. payroll tax base, :func:`fica_wages`)."""
+    return fica_wages(ledger.legacy_entries())
+
+
+def ledger_self_employment_income(ledger: "IncomeLedger") -> float:
+    """Schedule C net profit recorded this year (the Schedule SE base)."""
+    return sum(e.amount for e in ledger.legacy_entries() if e.income_type == IncomeType.SELF_EMPLOYMENT)
+
+
+def ledger_retirement_income(ledger: "IncomeLedger") -> float:
+    """Pre-tax retirement distributions and pensions this year (a state's retirement exclusion base,
+    :func:`retirement_income`)."""
+    return retirement_income(ledger.legacy_entries())
+
+
+def ledger_wages(ledger: "IncomeLedger") -> float:
+    """W-2 box 1 wages (ordinary wage entries, net of pre-tax deferrals and excluded benefits)."""
+    return sum(e.amount for e in ledger.legacy_entries() if e.income_type == IncomeType.WAGES)
+
+
+def ledger_social_security_benefits(ledger: "IncomeLedger") -> float:
+    """Gross Social Security benefits received this year."""
+    return sum(e.gross for e in ledger.legacy_entries() if e.income_type == IncomeType.SS_BENEFIT)
+
+
+def ledger_taxable_social_security(ledger: "IncomeLedger") -> float:
+    """The currently recorded taxable portion of this year's Social Security benefits."""
+    return sum(e.amount for e in ledger.legacy_entries() if e.income_type == IncomeType.SS_BENEFIT)
+
+
+def set_taxable_social_security(ledger: "IncomeLedger", taxable: float) -> None:
+    """Set the U.S. return's taxable portion of this year's benefits, spread over the benefit entries in
+    proportion to their gross (entries without a gross, e.g. ones added directly with an
+    amount, are left alone). With a ``view`` (a model with more than one country, whose other systems read
+    the same entries) the portion is kept for the U.S. return's copies and the shared entries are untouched;
+    otherwise it is each entry's ``amount``."""
+    view = ledger.view
+    benefit_entries = [
+        e
+        for e in ledger.entries
+        if e.income_type == IncomeType.SS_BENEFIT and e.gross > 0 and (view is None or view.keeps(e))
+    ]
+    gross = sum(e.gross for e in benefit_entries)
+    for entry in benefit_entries:
+        share = taxable * entry.gross / gross if gross > 0 else 0.0
+        if view is None:
+            entry.amount = share
+        else:
+            ledger._us_taxable_shares[id(entry)] = (entry, share)
+
+
+def add_deduction(ledger: "IncomeLedger", amount: float, *, source: str = "adjustment") -> None:
+    """Record an above-the-line deduction (e.g. a deductible IRA or HSA contribution).
+
+    Modeled as negative ordinary income, the same way the student-loan interest deduction is,
+    so it reduces the income-tax base (and AGI) without touching FICA wages. ``source`` names
+    the adjustment on the tax return (``"ira_deduction"``, ``"hsa_deduction"``, ...).
+    """
+    if amount > 0:
+        ledger.add(IncomeType.ORDINARY, -amount, source=source, currency=US_TAX_CURRENCY)
+
+
+def totals_by_type_and_month(ledger: "IncomeLedger") -> "dict[int | None, dict[IncomeType, float]]":
+    """The ledger's U.S. totals by type (``totals_by_type()``) split by the month each entry was booked in (for
+    part-year state returns)."""
+    out: dict[int | None, dict[IncomeType, float]] = {}
+    for entry in ledger.legacy_entries():
+        totals = out.setdefault(entry.month, {income_type: 0.0 for income_type in IncomeType})
+        totals[entry.income_type] += entry.amount
+    return out

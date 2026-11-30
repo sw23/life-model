@@ -10,10 +10,11 @@ holds the filing election, the returns and the AGI by year, the carryforwards (c
 gifts, the minimum tax credit), the saver's-credit distribution lookback, the estimated-payment policy, the
 year's withholding and estimated payments, and the balance due or refund of the last return.
 
-``Person`` keeps properties with the legacy names (``person.filing_status``, ``person.agi_history``, ...) that
-read and write this record, so callers did not change. Every person has one, even a person the U.S. never
-connected to (``person.profile("US")`` then raises a KeyError): the record is kept aside and becomes the
-person's U.S. profile if they connect later.
+The U.S. alias table (:mod:`life_model.countries.us.aliases`) gives ``Person`` the legacy names
+(``person.filing_status``, ``person.agi_history``, ...) that read and write this record. U.S. code reaches it with
+:func:`us_profile`, which makes it on the first call for a person the U.S. never connected to
+(``person.profile("US")`` then raises a KeyError): the record is kept aside and becomes the person's U.S. profile if
+they connect later. A person nothing U.S. asks about has none.
 """
 
 from typing import TYPE_CHECKING
@@ -26,7 +27,7 @@ if TYPE_CHECKING:
     from ...tax.payments import EstimatedPayments
     from ...tax.return_record import TaxReturn
 
-__all__ = ["USProfile", "us_profile"]
+__all__ = ["USProfile", "us_profile", "us_record"]
 
 
 class USProfile(CountryProfile):
@@ -34,8 +35,11 @@ class USProfile(CountryProfile):
 
     def __init__(self, person: "Person", country: str = "US"):
         super().__init__(person, country)
-        #: The filing status the person files under (the joint/separate election for a married person).
-        self.filing_status: FilingStatus = FilingStatus.SINGLE
+        #: The filing status the person files under (the joint/separate election for a married person): single, or
+        #: married filing jointly for a record made after a marriage (:meth:`on_marriage`).
+        self.filing_status: FilingStatus = (
+            FilingStatus.MARRIED_FILING_JOINTLY if _married(person) else FilingStatus.SINGLE
+        )
         #: Federal estimated tax payments policy (:class:`~life_model.tax.payments.EstimatedPayments`).
         self.estimated_payments: EstimatedPayments | None = None
         #: Tax payments by tax year (withholding, estimated payments): ``TaxPayments`` records.
@@ -68,7 +72,28 @@ class USProfile(CountryProfile):
         #: The U.S. basis of each treaty-deferred foreign pension, by ``id(account)`` (the account's currency).
         self.foreign_pension_basis: dict[int, float] = {}
 
+    def on_marriage(self, spouse: "Person") -> None:
+        """A marriage starts married filing jointly (the couple may elect separate returns after)."""
+        self.filing_status = FilingStatus.MARRIED_FILING_JOINTLY
+
+    def on_widowhood_over(self) -> None:
+        """A surviving spouse files jointly for the year of the death, then single (or, through the unit's grouping,
+        as a qualifying surviving spouse or head of household)."""
+        self.filing_status = FilingStatus.SINGLE
+
+
+def _married(person: "Person | None") -> bool:
+    """Whether ``person`` is married now, or was widowed this year (a joint return for the year of the death)."""
+    return getattr(person, "spouse", None) is not None or getattr(person, "deceased_spouse_this_year", None) is not None
+
 
 def us_profile(person: "Person") -> USProfile:
-    """The person's U.S. record, whether or not the U.S. is connected to them (see the module docstring)."""
-    return person._us
+    """The person's U.S. record, whether or not the U.S. is connected to them (``Person.country_record``: made on
+    the first call for a person the U.S. never connected to; see the module docstring)."""
+    return person.country_record("US")  # type: ignore[return-value]
+
+
+def us_record(person: "Person") -> USProfile | None:
+    """The person's U.S. record when they hold one (connected, or kept aside for a later connection), else None: for
+    U.S. code that only reads, so asking about a person the U.S. never touched makes no record."""
+    return person.country_record("US", make=False)  # type: ignore[return-value]

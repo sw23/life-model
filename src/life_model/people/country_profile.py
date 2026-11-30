@@ -3,29 +3,42 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""``CountryProfile``: the per-person state one country keeps.
+"""``CountryProfile``: the per-person state one country keeps, and the alias tables packs install.
 
 Some state belongs to one country but follows a person across years: carryforwards, registered-plan
 room, a public-pension record, elections. It lives in ``person.profile(cc)``, not in attributes on
 ``Person``. A person gets a profile for every country they connect to (a residence, a citizenship,
 or an account or job that names the country), and keeps it after they leave, so the state is still there
-when they come back.
+when they come back. Code of a country's pack may also ask for a person's record before the country connects
+(``Person.country_record``); the record is kept aside and becomes the profile on connection.
 
 A country pack supplies its profile class as ``Country.profile_factory`` (``(person, code) -> profile``);
 without one a profile is this empty container. The U.S. pack's is
 :class:`~life_model.countries.us.profile.USProfile`, which holds the U.S. tax state that
-``Person`` also exposes under its legacy attribute names.
+``Person`` also exposes under its legacy attribute names (an alias table, below).
 
 A person's block of a country's fields in the household spec (``people[].canada``) is delivered to their profile
 for that country as :attr:`CountryProfile.spec_block` when the household is built, where the pack reads it.
+
+**Alias tables.** A pack may give neutral classes attribute names of its own (``Country.aliases``, an
+:class:`AliasTable`): legacy spellings such as ``person.filing_status`` or ``unit.agi()``, which read the pack's
+profile, its filing unit or a pack function. A neutral class that takes them calls :func:`accepts_aliases` once it is
+defined; the registry installs each pack's aliases on it then and whenever a pack registers. A name that is already
+an attribute of the class, or another country's alias, refuses the pack's registration. The aliases grant nothing a
+pack could not do through the neutral API; new packs are asked not to add legacy spellings.
 """
 
+import copy
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from enum import Enum
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from .person import Person
 
-__all__ = ["CountryProfile"]
+__all__ = ["Alias", "AliasTable", "CountryProfile", "accepts_aliases", "installed_alias"]
 
 
 class CountryProfile:
@@ -58,5 +71,204 @@ class CountryProfile:
         #: The credit limit a year left unused, ``{category: {year: amount}}``, for a later year's carryback.
         self.foreign_tax_unused_limits: dict[str, dict[int, float]] = {}
 
+    def on_marriage(self, spouse: "Person") -> None:
+        """The person married ``spouse``: a pack's profile updates the elections that follow a marriage (none here)."""
+
+    def on_widowhood_over(self) -> None:
+        """The year of a spouse's death has ended: a pack's profile updates the elections that followed the marriage
+        (none here)."""
+
     def __repr__(self) -> str:
-        return f"CountryProfile({self.country!r}, person={self.person.name!r})"
+        return f"CountryProfile({self.country!r}, person={getattr(self.person, 'name', None)!r})"
+
+
+#: The kinds of :class:`Alias`.
+PROFILE = "profile"
+FILING_UNIT = "filing_unit"
+FUNCTION = "function"
+
+
+@dataclass(frozen=True)
+class Alias:
+    """One attribute name a pack installs on a neutral class: what it reads.
+
+    Build one with :meth:`profile`, :meth:`filing_unit` or :meth:`function`.
+    """
+
+    #: :data:`PROFILE`, :data:`FILING_UNIT` or :data:`FUNCTION`.
+    kind: str
+    #: The profile or filing-unit attribute's name, or the function.
+    target: Any
+    #: Installed as a method (a filing-unit method, or the function itself) rather than a property.
+    method: bool = False
+    #: A function alias's setter, ``(obj, value) -> None`` (a property only); None: read-only.
+    setter: Callable[[Any, Any], None] | None = None
+
+    def __post_init__(self) -> None:
+        if self.kind not in (PROFILE, FILING_UNIT, FUNCTION):
+            raise ValueError(f"an alias's kind is profile, filing_unit or function, not {self.kind!r}")
+        if self.kind == FUNCTION:
+            if not callable(self.target):
+                raise TypeError(f"a function alias needs a function, got {self.target!r}")
+        elif not isinstance(self.target, str) or not self.target.isidentifier():
+            raise TypeError(f"a {self.kind} alias names an attribute, got {self.target!r}")
+        if self.setter is not None and (self.method or self.kind != FUNCTION):
+            raise ValueError("only a function alias installed as a property takes a setter")
+        if self.method and self.kind == PROFILE:
+            raise ValueError("a profile alias is an attribute, not a method")
+
+    @classmethod
+    def profile(cls, attribute: str) -> "Alias":
+        """The attribute ``attribute`` of the person's record for the pack's country (read and written)."""
+        return cls(PROFILE, attribute)
+
+    @classmethod
+    def filing_unit(cls, name: str, *, method: bool = False) -> "Alias":
+        """The attribute (or, with ``method``, the method) ``name`` of the payment unit's filing unit for the pack's
+        country (``unit.coordinator.filing_unit(code).state``)."""
+        return cls(FILING_UNIT, name, method=method)
+
+    @classmethod
+    def function(
+        cls, function: Callable[..., Any], *, method: bool = False, setter: Callable[[Any, Any], None] | None = None
+    ) -> "Alias":
+        """``function(obj, ...)``: installed as the method itself with ``method``, else as a property (with
+        ``setter``, a writable one)."""
+        return cls(FUNCTION, function, method=method, setter=setter)
+
+
+class AliasTable:
+    """A pack's attribute names for neutral classes: ``{class name: {attribute: Alias}}``.
+
+    Classes are named, not imported (``"Person"``, ``"Family"``, ``"PaymentUnit"``, ``"IncomeLedger"``), so a pack
+    builds its table without importing the neutral classes.
+    """
+
+    def __init__(self, entries: Mapping[str, Mapping[str, Alias]]):
+        table = {}
+        for class_name, aliases in entries.items():
+            for name, alias in aliases.items():
+                if not isinstance(alias, Alias):
+                    raise TypeError(f"{class_name}.{name}: an alias table holds Alias entries, got {alias!r}")
+                if not name.isidentifier():
+                    raise ValueError(f"{class_name}.{name!r} is not an attribute name")
+            table[class_name] = MappingProxyType(dict(aliases))
+        self._entries = MappingProxyType(table)
+
+    def for_class(self, class_name: str) -> Mapping[str, Alias]:
+        """The aliases for the class named ``class_name`` (empty when none)."""
+        return self._entries.get(class_name, MappingProxyType({}))
+
+    @property
+    def class_names(self) -> tuple[str, ...]:
+        """The classes the table gives names to."""
+        return tuple(self._entries)
+
+    def __repr__(self) -> str:
+        return f"AliasTable({ {name: list(aliases) for name, aliases in self._entries.items()} })"
+
+
+#: Values a read of a profile alias can give from a new record without making one: ones nobody changes in place.
+_IMMUTABLE = (type(None), bool, int, float, complex, str, bytes, tuple, frozenset, Enum)
+
+#: Each country's new record with no person, by ``(code, factory)``: the values a read without a record gives.
+_BLANK: dict[tuple[str, Any], CountryProfile] = {}
+
+
+def _blank_value(code: str, attribute: str) -> Any:
+    """``attribute`` of a new record for country ``code``."""
+    from ..countries import get_country
+
+    factory = get_country(code).profile_factory or CountryProfile
+    blank = _BLANK.get((code, factory))
+    if blank is None:
+        blank = _BLANK[(code, factory)] = factory(None, code)
+    return copy.copy(getattr(blank, attribute))
+
+
+def _profile_property(code: str, attribute: str) -> property:
+    """``person.<attribute>`` of the person's record for ``code``: their profile when connected, else the record kept
+    for a later connection. Without a record, a read of a value nobody changes in place gives a new record's value and
+    keeps nothing; a container read or a write makes the record (``Person.country_record``)."""
+
+    def get(self: Any) -> Any:
+        profile = self._profiles.get(code)
+        if profile is None:
+            profile = self.country_record(code, make=False)
+            if profile is None:
+                value = _blank_value(code, attribute)
+                if isinstance(value, _IMMUTABLE):
+                    return value
+                profile = self.country_record(code)
+        return getattr(profile, attribute)
+
+    def set_(self: Any, value: Any) -> None:
+        setattr(self.country_record(code), attribute, value)
+
+    return property(get, set_, doc=f"``{attribute}`` of the person's {code} record (``country_record({code!r})``).")
+
+
+def _filing_unit_alias(code: str, name: str, method: bool) -> Any:
+    """``unit.<name>`` of the payment unit's filing unit for ``code``: a method that calls it, or a property."""
+    doc = f"The {code} filing unit's ``{name}`` (``coordinator.filing_unit({code!r}).state``)."
+    if method:
+
+        def call(self: Any, *args: Any, **kwargs: Any) -> Any:
+            return getattr(self.coordinator.filing_unit(code).state, name)(*args, **kwargs)
+
+        call.__name__ = call.__qualname__ = name
+        call.__doc__ = doc
+        return call
+
+    def get(self: Any) -> Any:
+        return getattr(self.coordinator.filing_unit(code).state, name)
+
+    return property(get, doc=doc)
+
+
+def _attribute(code: str, alias: Alias) -> Any:
+    """What ``alias`` of country ``code`` installs on a class."""
+    if alias.kind == PROFILE:
+        return _profile_property(code, alias.target)
+    if alias.kind == FILING_UNIT:
+        return _filing_unit_alias(code, alias.target, alias.method)
+    if alias.method:
+        return alias.target
+    return property(alias.target, alias.setter, doc=alias.target.__doc__)
+
+
+#: Every installed alias, by ``(class, name)``: the country that installed it and the alias.
+_INSTALLED: dict[tuple[type, str], tuple[str, Alias]] = {}
+
+
+def install_aliases(cls: type, class_name: str, country: Any) -> None:
+    """Install ``country``'s aliases for ``class_name`` on ``cls``. A name that is already an attribute of ``cls`` or
+    another country's alias raises a ValueError (which refuses the registration) before anything is installed; the
+    same country installs its own again."""
+    table = country.aliases
+    if table is None:
+        return
+    aliases = table.for_class(class_name)
+    for name in aliases:
+        owner = _INSTALLED.get((cls, name))
+        if owner is not None and owner[0] != country.code:
+            raise ValueError(f"country {country.code}: {class_name}.{name} is already {owner[0]}'s alias")
+        if owner is None and hasattr(cls, name):
+            raise ValueError(f"country {country.code}: {class_name}.{name} is already a {class_name} attribute")
+    for name, alias in aliases.items():
+        setattr(cls, name, _attribute(country.code, alias))
+        _INSTALLED[(cls, name)] = (country.code, alias)
+
+
+def installed_alias(cls: type, name: str) -> "tuple[str, Alias] | None":
+    """The country and the :class:`Alias` behind ``cls.<name>``, or None when it is not an alias."""
+    return _INSTALLED.get((cls, name))
+
+
+def accepts_aliases(cls: type) -> type:
+    """Let every registered country, and each one registered later, install its aliases for ``cls`` (by its name).
+    Called once a neutral class is defined; returns ``cls``."""
+    from ..countries import on_register
+
+    on_register(lambda country: install_aliases(cls, cls.__name__, country))
+    return cls

@@ -50,6 +50,7 @@ from ....ledger import FlowKind
 from ....model import Event, LifeModelAgent, snap_money
 from ....people.person import Person
 from ....public_pension import CoveredYear
+from ..profile import us_profile
 from ..social_security import US_SOCIAL_SECURITY, taxable_social_security
 
 if TYPE_CHECKING:
@@ -891,7 +892,9 @@ class SocialSecurity(LifeModelAgent):
             + ledger.preferential_income
             + ledger.tax_exempt_interest
         )
-        return taxable_social_security(annual_benefit, other_income, self.person.filing_status, self.model.config)
+        return taxable_social_security(
+            annual_benefit, other_income, us_profile(self.person).filing_status, self.model.config
+        )
 
     @property
     def html_report(self) -> str:

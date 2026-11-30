@@ -25,7 +25,9 @@ before the year's waterfall draws (a draw sized later in the year does not move 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from ....tax.income import US_TAX_CURRENCY, IncomeType
+from ....tax.income import IncomeType
+from ..income_rules import US_TAX_CURRENCY
+from ..profile import us_profile
 from .amt import AMTInputs, alternative_minimum_tax, minimum_tax_credit_generated
 from .credits import ReturnFacts, Student, apply_credits, excluded_dependent_care_benefits
 from .deductions import itemized_limitation, settle_property_carryforwards
@@ -166,18 +168,18 @@ def investment_income(unit: "TaxUnit", additional_preferential: float = 0.0, add
 
 
 def amt_credit_carryforward(member: "Person") -> float:
-    return member.amt_credit_carryforward
+    return us_profile(member).amt_credit_carryforward
 
 
 def _distribution_history(member: "Person") -> dict:
-    return member.retirement_distribution_history
+    return us_profile(member).retirement_distribution_history
 
 
 def retirement_distributions(member: "Person") -> float:
     """Taxable retirement-plan and IRA distributions this year (Form 8880 line 4; HSA excluded)."""
     return sum(
         e.amount
-        for e in member.income.usd_entries()
+        for e in member.income.legacy_entries()
         if e.income_type == IncomeType.PRETAX_DISTRIBUTION and e.source != "hsa"
     )
 
@@ -237,7 +239,7 @@ def _qbi_amount(unit: "TaxUnit") -> float:
     adjustments = sum(
         -e.amount
         for m in unit.members
-        for e in m.income.usd_entries()
+        for e in m.income.legacy_entries()
         if e.income_type == IncomeType.ORDINARY and e.source in (SE_DEDUCTION_SOURCE, SELF_EMPLOYED_PLAN_SOURCE)
     )
     return profit - adjustments
@@ -540,7 +542,7 @@ def _apply_ira_phaseouts(unit: "TaxUnit") -> None:
     deducted = sum(
         -e.amount
         for m in unit.members
-        for e in m.income.usd_entries()
+        for e in m.income.legacy_entries()
         if e.income_type == IncomeType.ORDINARY and e.source == "ira_deduction"
     )
     magi = unit.agi() + deducted
@@ -740,10 +742,10 @@ def record_year_end(unit: "TaxUnit", taxes: "TaxesDue", agi: float) -> None:
     used = taxes.credits_nonrefundable.get("minimum_tax_credit", 0.0)
     carried = sum(amt_credit_carryforward(m) for m in unit.members)
     for member in unit.members:
-        member.amt_credit_carryforward = 0.0
+        us_profile(member).amt_credit_carryforward = 0.0
     remaining = max(0.0, carried - used) + taxes.amt_credit_generated
     if remaining > 0:
-        head.amt_credit_carryforward = remaining
+        us_profile(head).amt_credit_carryforward = remaining
 
     charity = taxes.charitable
     if charity is not None:

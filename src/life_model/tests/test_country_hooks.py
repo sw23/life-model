@@ -30,6 +30,7 @@ from ..countries.us import estate as us_estate
 from ..countries.us import mortality as us_mortality
 from ..countries.us.health import MEDICARE, US_HEALTH_SYSTEM, US_MEDICAID
 from ..countries.us.medicaid import USMedicaid, medicaid_rules
+from ..countries.us.profile import us_profile
 from ..countries.us.property import US_PROPERTY_RULES, section_121_exclusion
 from ..countries.us.tax_system import US_TAX_SYSTEM
 from ..death import Estate, death_tax_systems
@@ -202,7 +203,7 @@ class TestHealth(unittest.TestCase):
             (coverage.stat_medical_costs, medicare.stat_medical_costs, costs.stat_medical_costs), (0, 0, 0)
         )
         self.assertIsNone(care.means_tested_program())
-        self.assertNotIn("medicare_enrolled", person._us.health)
+        self.assertNotIn("medicare_enrolled", us_profile(person).health)
 
     def test_us_medicare_is_the_us_systems_coverage(self):
         model = _model()
@@ -219,12 +220,12 @@ class TestHealth(unittest.TestCase):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             model.step()
-        self.assertEqual(person._us.health["medicare_enrolled"], (2026, 1))
+        self.assertEqual(us_profile(person).health["medicare_enrolled"], (2026, 1))
         self.assertTrue(medicare._enrollment_logged)
         # The enrolment stays in the U.S. profile through a switch away and back (the switch a move runs).
         switch_health_system(person, "US", "ZZ", (2026, 2))
         switch_health_system(person, "ZZ", "US", (2027, 2))
-        self.assertEqual(person._us.health["medicare_enrolled"], (2026, 1))
+        self.assertEqual(us_profile(person).health["medicare_enrolled"], (2026, 1))
 
 
 class TestLongTermCareProgram(unittest.TestCase):

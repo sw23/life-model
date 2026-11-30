@@ -21,6 +21,7 @@ The tax side is the U.S. system's :meth:`~life_model.countries.us.tax_system.UST
 from typing import Any
 
 from ...property_rules import HousingItems, PropertyRulesDefaults
+from .profile import us_profile
 
 __all__ = ["US_PROPERTY_RULES", "USPropertyRules", "section_121_exclusion", "us_housing_items"]
 
@@ -52,7 +53,7 @@ def section_121_exclusion(home: Any, person: Any) -> float:
 
     model = home.model
     housing = model.config.housing
-    if person.filing_status == FilingStatus.MARRIED_FILING_JOINTLY:
+    if us_profile(person).filing_status == FilingStatus.MARRIED_FILING_JOINTLY:
         exclusion = housing.section_121_exclusion.married_filing_jointly
     else:
         exclusion = housing.section_121_exclusion.single

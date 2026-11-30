@@ -115,7 +115,7 @@ class TestStubDefaultCountry(unittest.TestCase):
     @pytest.mark.xfail(
         strict=True,
         reason="waits for a person's retirement-age event and the validator's Medicare-gap check that do not read the "
-        "U.S. config, country profiles made only on connection and neutral validator wording",
+        "U.S. config, and neutral validator wording",
     )
     def test_a_stub_default_country_needs_nothing_from_the_us(self):
         from ..config.models import USConfigModel
@@ -184,8 +184,8 @@ case.doCleanups()
 class TestWithoutTheUSPack(unittest.TestCase):
     @pytest.mark.xfail(
         strict=True,
-        reason="waits for neutral modules that import nothing from the U.S. pack (the income ledger's U.S. properties "
-        "first)",
+        reason="waits for neutral modules that import nothing from the U.S. pack (the person's imports of the U.S. "
+        "account classes and return engine first)",
     )
     def test_an_interpreter_without_the_us_pack_runs_the_household(self):
         done = subprocess.run(

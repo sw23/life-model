@@ -37,6 +37,7 @@ from ....healthcare.inflation import medical_inflation_factor
 from ....healthcare.public_coverage import PublicHealthCoverage
 from ....people.person import Person
 from ....tax.federal import FilingStatus
+from ..profile import us_profile
 
 __all__ = ["Medicare", "medicare_annual_premium", "medicare_lookback_magi", "medicare_tier"]
 
@@ -48,7 +49,7 @@ def medicare_lookback_magi(person: Person, year: int | None = None) -> float:
     history (e.g. the first two simulated years), and to 0 (base premium) when no history
     exists at all.
     """
-    history = person.agi_history
+    history = us_profile(person).agi_history
     if not history:
         return 0.0
     lookback_year = (person.model.year if year is None else year) - 2
@@ -61,10 +62,10 @@ def medicare_tier(person: Person, magi: float, year: int | None = None):
     """The IRMAA tier whose (CPI-indexed) MAGI lower bound this MAGI exceeds."""
     model = person.model
     config = model.config.healthcare.medicare
-    mfj = person.filing_status == FilingStatus.MARRIED_FILING_JOINTLY
+    mfj = us_profile(person).filing_status == FilingStatus.MARRIED_FILING_JOINTLY
     cpi = model.economy.cumulative_inflation(model.year if year is None else year)
     tiers = config.irmaa_tiers
-    if person.filing_status == FilingStatus.MARRIED_FILING_SEPARATELY and len(tiers) >= 3:
+    if us_profile(person).filing_status == FilingStatus.MARRIED_FILING_SEPARATELY and len(tiers) >= 3:
         # Separate filers skip the middle tiers (SSA POMS HI 01101.020).
         if magi <= tiers[1].magi_min_single * cpi:
             return tiers[0]
@@ -112,8 +113,6 @@ class Medicare(PublicHealthCoverage):
     @property
     def _enrollment_logged(self) -> bool:
         """Whether the person's Medicare enrolment was logged (kept in their U.S. profile)."""
-        from ..profile import us_profile
-
         return "medicare_enrolled" in us_profile(self.person).health
 
     def lookback_magi(self) -> float:

@@ -21,7 +21,8 @@ Its tax system is :class:`~life_model.countries.us.tax_system.USTaxSystem`, on t
 unit (:mod:`life_model.countries.us.filing_unit`), reached through each payment unit's tax coordinator.
 
 Its person profile is :class:`~life_model.countries.us.profile.USProfile` (``person.profile("US")``): the
-U.S. tax state that follows a person across years.
+U.S. tax state that follows a person across years. Its alias table (:mod:`life_model.countries.us.aliases`) keeps the
+legacy U.S. spellings on the neutral classes (``person.filing_status``, ``unit.agi()``, ``ledger.ordinary_taxable``).
 
 Its account kinds (:mod:`life_model.countries.us.accounts`) are the 401(k), the traditional and Roth IRAs, the
 HSA, the 529 plan and the inherited pre-tax account; their U.S. treatments are in
@@ -59,6 +60,7 @@ from typing import Any
 
 from ...currency import Currency
 from .. import Country
+from .aliases import US_ALIASES
 from .config import DEFAULT_STATE_KEY, US_STATE_CODES, USConfigModel
 from .frame import us_frame_columns
 from .health import US_HEALTH_SYSTEM
@@ -119,6 +121,7 @@ COUNTRY = Country(
     reconciler=_reconcile,
     frame_replaces_neutral=True,
     legacy_return_keys=True,
+    aliases=US_ALIASES,
 )
 
 #: :data:`COUNTRY` under the pack's own name.

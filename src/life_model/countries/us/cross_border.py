@@ -64,9 +64,10 @@ from ...cross_border import (
     residence_inclusion,
     tax_by_source,
 )
-from ...tax.income import US_TAX_CURRENCY, IncomeEntry, IncomeType
+from ...tax.income import IncomeEntry, IncomeType
 from ...tax_system import CITIZEN_ABROAD, NONRESIDENT, RESIDENT, ConnectionKind, TaxInputs
-from .profile import us_profile
+from .income_rules import US_TAX_CURRENCY
+from .profile import us_profile, us_record
 
 if TYPE_CHECKING:
     from ...cross_border import NonresidentTax
@@ -196,7 +197,9 @@ def feie(model: Any, year: int) -> "ForeignIncomeExclusion | None":
 def us_setting(person: Any, name: str, default: Any = None) -> Any:
     """The person's U.S. setting ``name``: their U.S. profile's election of that name, else the field of their
     ``people[].us`` spec block, else ``default``."""
-    profile = us_profile(person)
+    profile = us_record(person)
+    if profile is None:
+        return default
     if name in profile.elections:
         return profile.elections[name]
     block = profile.spec_block
@@ -392,7 +395,7 @@ class USIncomeView:
         person = self.person
         year = person.model.year
         total = 0.0
-        for entry in person.income.usd_entries():
+        for entry in person.income.legacy_entries():
             if entry.income_type is not IncomeType.SELF_EMPLOYMENT:
                 continue
             month = entry.month if entry.month is not None else person.model.month
@@ -493,8 +496,8 @@ class USIncomeView:
         earnings are income and its contributions come out free, a default-treated account's withdrawals are free).
         A pension's contributions the U.S. gives no basis for (:meth:`excluded_basis_share`) are income too."""
         from ...cross_border import withdrawal_entries
-        from ...tax.income import entry_in_usd
         from . import tax_system
+        from .income_rules import entry_in_usd
 
         model = self.person.model
         codes, entries = withdrawal_entries(tax_system.US_TAX_SYSTEM, self.person, model.year)
@@ -764,7 +767,7 @@ class USReturnAbroad:
         exclusion)."""
         income: dict[str, float] = {}
         for member in self.unit.members:
-            for entry in member.income.usd_entries():
+            for entry in member.income.legacy_entries():
                 if entry.source_country in (None, US):
                     continue
                 category = us_category(entry)
@@ -775,7 +778,7 @@ class USReturnAbroad:
         """The return's income by ``(income category, source country)``, in dollars (the exclusion out)."""
         income: dict[tuple[str, str], float] = {}
         for member in self.unit.members:
-            for entry in member.income.usd_entries():
+            for entry in member.income.legacy_entries():
                 if entry.source == EXCLUSION_SOURCE:
                     continue
                 key = (us_category(entry), entry.source_country or US)

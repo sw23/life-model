@@ -190,7 +190,7 @@ def _abroad_state_tax_detail(unit, year, states, legacy_agi, household, prospect
         bucket[income_type] += amount
 
     for member in unit.members:
-        for entry in member.income.usd_entries():
+        for entry in member.income.legacy_entries():
             if entry.source == EXCLUSION_SOURCE:
                 continue
             if entry.source in YEAR_END_SOURCES:

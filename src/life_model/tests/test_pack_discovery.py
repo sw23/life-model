@@ -33,6 +33,7 @@ from ..countries import (
     unregister_country,
 )
 from ..currency import Currency, get_currency, known_currencies
+from ..people.country_profile import AliasTable
 from .stub_countries import zz_country
 
 
@@ -143,7 +144,7 @@ class TestRegistrySlots(unittest.TestCase):
         self.assertFalse(plain.legacy_return_keys)
 
     def test_a_stub_pack_fills_every_slot_and_the_registry_keeps_them(self):
-        aliases = object()
+        aliases = AliasTable({})
         stub = dataclasses.replace(
             zz_country(),
             order=100,
@@ -182,6 +183,7 @@ class TestRegistrySlots(unittest.TestCase):
             ("invariants", [("zz_room", _check, 3)]),
             ("supported_tools", "slm"),
             ("supported_tools", {1}),
+            ("aliases", {"Person": {}}),
         ):
             with self.subTest(slot=slot, value=value), self.assertRaises(TypeError):
                 dataclasses.replace(zz_country(), **{slot: value})

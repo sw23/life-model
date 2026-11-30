@@ -45,7 +45,7 @@ from ...tax_system import (
 )
 from . import payroll, regions
 from .calendar import US_TAX_CALENDAR
-from .profile import us_profile
+from .profile import us_profile, us_record
 
 if TYPE_CHECKING:
     from ...tax_system import CoveredEarnings, RegionPack
@@ -487,8 +487,9 @@ class USTaxSystem(TaxSystemDefaults):
         """A married person whose U.S. filing election is not joint (married filing separately) keeps a separate
         waterfall from their spouse, when the U.S. taxes them as a resident or citizen this year (the election
         covers them only then; a non-resident files no joint or separate return)."""
-        if person.filing_status == FilingStatus.MARRIED_FILING_JOINTLY:
-            return False
+        profile = us_record(person)
+        if profile is None or profile.filing_status == FilingStatus.MARRIED_FILING_JOINTLY:
+            return False  # a person without a U.S. record has no U.S. tie, so no election
         return any(segment.kind is not NONRESIDENT for segment in self.connections(person, year))
 
     # ----------------------------------------------------------------------------------------------

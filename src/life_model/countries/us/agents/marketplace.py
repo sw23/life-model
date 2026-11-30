@@ -53,9 +53,10 @@ def _estimate_advance(policy: Any, premium: float, slcsp: float) -> float:
     from ....people.payment_unit import PaymentUnit
     from ....tax.household import dependent_counts
     from ....tax.ptc import estimated_advance_monthly
+    from ..profile import us_profile
 
     params = policy.model.year_config.tax.federal.premium_tax_credit
-    income = policy.person.agi_history.get(policy.model.year - 1)
+    income = us_profile(policy.person).agi_history.get(policy.model.year - 1)
     if params is None or income is None:
         return 0.0
     unit = PaymentUnit.for_member(policy.person)

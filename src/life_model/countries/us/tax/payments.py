@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from ..calendar import US_TAX_CALENDAR
+from ..profile import us_profile
 
 if TYPE_CHECKING:
     from ....config.financial_config import FinancialConfig
@@ -346,9 +347,9 @@ def payments_of(person, year: int) -> TaxPayments:
 
 def payments_for(person, year: int) -> TaxPayments:
     """``person``'s payments record for tax ``year`` (created on first use)."""
-    record = person.tax_payments.get(year)
+    record = us_profile(person).tax_payments.get(year)
     if record is None:
-        record = person.tax_payments[year] = TaxPayments()
+        record = us_profile(person).tax_payments[year] = TaxPayments()
     return record
 
 

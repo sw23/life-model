@@ -12,8 +12,9 @@ tax system (through the country registry) to group the members into filing units
 For a U.S. household the payment unit and its U.S. filing unit
 (:class:`~life_model.countries.us.filing_unit.USFilingUnit`) hold the same people.
 
-``TaxUnit`` (``people/tax_unit.py``) is an alias of this class: its U.S. return methods (``agi``,
-``get_income_taxes_due``, ``federal_deductions``, ...) forward to the unit's U.S. filing unit.
+``TaxUnit`` (``people/tax_unit.py``) is an alias of this class. The U.S. return methods it is known by (``agi``,
+``get_income_taxes_due``, ``federal_deductions``, ...) are the U.S. pack's aliases: each reads the unit's U.S. filing
+unit (:mod:`life_model.people.country_profile`'s alias tables).
 """
 
 import math
@@ -43,14 +44,11 @@ from ..model import Event, EventKind, round_money, snap_money
 from ..tax.income import IncomeEntry, IncomeType
 from ..tax_coordinator import TaxCoordinator, registered_tax_systems
 from ..tax_system import TREATMENT_CLASSES
+from .country_profile import accepts_aliases
 
 if TYPE_CHECKING:
-    from ..tax.tax import TaxesDue
     from .family import Family
     from .person import Person
-
-#: The country whose filing unit ``TaxUnit``'s legacy return methods forward to.
-_RETURN_COUNTRY = "US"
 
 #: The household payment waterfall, in draw order: the treatment classes
 #: (:data:`~life_model.tax_system.TREATMENT_CLASSES`). ``cash`` is money already in members' bank accounts
@@ -1505,99 +1503,6 @@ class PaymentUnit:
             remaining -= take
         return taxable + max(0.0, remaining)
 
-    # ------------------------------------------------------------------
-    # TaxUnit's U.S. return methods, forwarded to the U.S. filing unit
-    # ------------------------------------------------------------------
-
-    def _return_unit(self):
-        """The unit's U.S. filing unit (``countries/us/filing_unit.py``), found through the coordinator."""
-        return self.coordinator.filing_unit(_RETURN_COUNTRY).state
-
-    @property
-    def state(self):
-        """The head's U.S. state, which the U.S. return files in (``USFilingUnit.state``; None while the head
-        lives outside the U.S.)."""
-        return self.members[0].state
-
-    @property
-    def filing_status(self):
-        """The U.S. return's filing status (``USFilingUnit.filing_status``)."""
-        return self._return_unit().filing_status
-
-    @property
-    def taxable_income(self) -> float:
-        """``USFilingUnit.taxable_income``."""
-        return self._return_unit().taxable_income
-
-    @property
-    def preferential_income(self) -> float:
-        """``USFilingUnit.preferential_income``."""
-        return self._return_unit().preferential_income
-
-    @property
-    def net_investment_income(self) -> float:
-        """``USFilingUnit.net_investment_income``."""
-        return self._return_unit().net_investment_income
-
-    @property
-    def total_itemized_deductions(self) -> float:
-        """``USFilingUnit.total_itemized_deductions``."""
-        return self._return_unit().total_itemized_deductions
-
-    @property
-    def federal_deductions(self) -> float:
-        """``USFilingUnit.federal_deductions``."""
-        return self._return_unit().federal_deductions
-
-    @property
-    def num_qualifying_children(self) -> int:
-        """``USFilingUnit.num_qualifying_children``."""
-        return self._return_unit().num_qualifying_children
-
-    def federal_deductions_combined(self, *args, **kwargs) -> float:
-        """``USFilingUnit.federal_deductions_combined``."""
-        return self._return_unit().federal_deductions_combined(*args, **kwargs)
-
-    def charitable(self, *args, **kwargs):
-        """``USFilingUnit.charitable``."""
-        return self._return_unit().charitable(*args, **kwargs)
-
-    def salt_deduction(self, *args, **kwargs) -> float:
-        """``USFilingUnit.salt_deduction``."""
-        return self._return_unit().salt_deduction(*args, **kwargs)
-
-    def itemized_components(self, *args, **kwargs) -> dict[str, float]:
-        """``USFilingUnit.itemized_components``."""
-        return self._return_unit().itemized_components(*args, **kwargs)
-
-    def agi(self, *args, **kwargs) -> float:
-        """``USFilingUnit.agi``."""
-        return self._return_unit().agi(*args, **kwargs)
-
-    def state_income_tax_due(self, *args, **kwargs) -> float:
-        """``USFilingUnit.state_income_tax_due``."""
-        return self._return_unit().state_income_tax_due(*args, **kwargs)
-
-    def taxable_social_security(self, *args, **kwargs) -> float:
-        """``USFilingUnit.taxable_social_security``."""
-        return self._return_unit().taxable_social_security(*args, **kwargs)
-
-    def get_income_taxes_due(self, *args, **kwargs) -> "TaxesDue":
-        """``USFilingUnit.get_income_taxes_due``: the U.S. return's taxes."""
-        return self._return_unit().get_income_taxes_due(*args, **kwargs)
-
-    def projected_taxes(self) -> "TaxesDue":
-        """``USFilingUnit.projected_taxes``."""
-        return self._return_unit().projected_taxes()
-
-    def projected_tax_for_estimates(self) -> float:
-        """``USFilingUnit.projected_tax_for_estimates``."""
-        return self._return_unit().projected_tax_for_estimates()
-
-    def _apply_capital_loss_netting(self) -> None:
-        """``USFilingUnit._apply_capital_loss_netting``."""
-        self._return_unit()._apply_capital_loss_netting()
-
 
 class BillLine:
     """One bill line, posted from the accounts funding it or the fallback payer.
@@ -1867,3 +1772,7 @@ def _finish(settlements) -> None:
     for settlement in settlements:
         if settlement.finish is not None:
             settlement.finish()
+
+
+# A pack's legacy spellings on PaymentUnit (the U.S. ``agi()``, ``get_income_taxes_due()``, ...): its alias table.
+accepts_aliases(PaymentUnit)

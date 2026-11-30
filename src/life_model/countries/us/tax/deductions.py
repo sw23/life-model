@@ -12,6 +12,7 @@ the single-person tax path."""
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from ..profile import us_profile
 from .federal import FilingStatus
 
 if TYPE_CHECKING:
@@ -116,7 +117,7 @@ def deductible_charity(members: "list[Person]", agi: float, config: "FinancialCo
     carried = sum(
         amount
         for member in members
-        for entry_year, amount in member.charitable_carryforwards
+        for entry_year, amount in us_profile(member).charitable_carryforwards
         if _usable(entry_year, year, config)
     )
     return min(current + carried, charitable_cap(agi, config))
@@ -154,7 +155,7 @@ class CharitableDeduction:
 
 def _property_carryforwards(member: "Person") -> list:
     """The member's appreciated-property carryforwards ``[(year given, amount), ...]`` (30% bucket)."""
-    return member.charitable_property_carryforwards
+    return us_profile(member).charitable_property_carryforwards
 
 
 def _gifts(members: "list[Person]") -> tuple[float, float, float]:
@@ -187,7 +188,7 @@ def charitable_deduction(
     cash_carried = sum(
         amount
         for member in members
-        for entry_year, amount in member.charitable_carryforwards
+        for entry_year, amount in us_profile(member).charitable_carryforwards
         if _usable(entry_year, year, config)
     )
     property_carried = sum(
@@ -286,15 +287,15 @@ def settle_charitable_carryforwards(
 
     remaining = []
     for member in members:
-        for entry_year, amount in sorted(member.charitable_carryforwards):
+        for entry_year, amount in sorted(us_profile(member).charitable_carryforwards):
             if not _usable(entry_year, year, config):
                 continue  # expired before this year
             take = min(amount, room)
             room -= take
             if amount - take > 0 and year - entry_year < cfg.carryforward_years:
                 remaining.append((entry_year, amount - take))
-        member.charitable_carryforwards = []
+        us_profile(member).charitable_carryforwards = []
     excess = current - used_current
     if excess > 0 and cfg.carryforward_years > 0:
         remaining.append((year, excess + floor_disallowed))
-    members[0].charitable_carryforwards = remaining
+    us_profile(members[0]).charitable_carryforwards = remaining
