@@ -107,7 +107,9 @@ class IncomeEntry:
     year: int | None = None
     #: The producer's own description of the income, for the tax systems that read it (None: none):
     #: ``{"payment": "periodic"}`` or ``{"payment": "lump_sum"}`` for a pension or plan payment; for a paycheck, its
-    #: gross pay and pre-tax items in the entry's currency (``{"gross": 5000.0, "deferral:401k": 500.0}``).
+    #: gross pay and pre-tax items in the entry's currency (``{"gross": 5000.0, "deferral:401k": 500.0}``); for a
+    #: payment each tax system excludes a part of by its own rule (a pension recovering its basis), the parts by
+    #: country code in the entry's currency (``{"excluded": {"US": 285.71}}``, :meth:`taxable_for`).
     attributes: "Mapping[str, Any] | None" = None
     #: The agent that produced the entry (a job, an account, a public pension claim), when it was booked with one:
     #: a system tells income apart by it (a claim's ``program``). Not compared and not serialized.
@@ -119,6 +121,16 @@ class IncomeEntry:
         ``amount`` is the U.S. return's taxable share), else ``amount``. The neutral measure a tax system other
         than the U.S. reads (``amount_in(currency, fx, field="received")``)."""
         return self.gross if self.gross else self.amount
+
+    def taxable_for(self, country: str) -> float:
+        """What the tax system of ``country`` taxes of the entry, in the entry's currency, when it is not the system
+        with the two-part return keys (which reads :attr:`amount`): for an entry booked with each system's excluded
+        part (``attributes["excluded"]``, :meth:`IncomeLedger.add_excluding`), its :attr:`gross` less that system's
+        part; for any other entry, its :attr:`amount`."""
+        parts = self.attributes.get("excluded") if self.attributes else None
+        if parts is None:
+            return self.amount
+        return self.gross - parts.get(country, 0.0)
 
     def amount_in(self, currency: str, fx=None, *, field: str = "amount") -> float:
         """``field`` (``"amount"``, ``"fica_wages"``, ``"gross"`` or ``"received"``) in ``currency``, converted by ``fx`` (an
@@ -230,6 +242,32 @@ class IncomeLedger:
         entry = self._entry(income_type, amount, fica_wages, 0.0, source, origin, currency, source_country)
         if attributes is not None:
             entry.attributes = {**(entry.attributes or {}), **attributes}
+        self.append(entry)
+
+    def add_excluding(
+        self,
+        income_type: IncomeType,
+        gross: float,
+        excluded: "Mapping[str, float]",
+        *,
+        source: str | None = None,
+        origin=None,
+        attributes: "Mapping[str, Any] | None" = None,
+    ) -> None:
+        """Append an entry for ``gross`` received, of which each tax system excludes its own part (``excluded``: by
+        country code, in the entry's currency; a pension recovering its basis under each system's rule). The entry
+        keeps the gross (:attr:`IncomeEntry.gross`, which :attr:`~IncomeEntry.received` reads) and the parts
+        (``attributes["excluded"]``, which :meth:`IncomeEntry.taxable_for` subtracts); its ``amount``, which the system
+        with the two-part return keys reads, is the gross less that system's part. Without a part, :meth:`add` of the
+        gross."""
+        if not excluded:
+            self.add(income_type, gross, source=source, origin=origin, attributes=attributes)
+            return
+        from ..tax_returns import legacy_return_system
+
+        amount = gross - excluded.get(legacy_return_system(), 0.0)
+        entry = self._entry(income_type, amount, 0.0, gross, source, origin, None, None)
+        entry.attributes = {**(entry.attributes or {}), **(attributes or {}), "excluded": dict(excluded)}
         self.append(entry)
 
     def _entry(self, income_type, amount, fica_wages, gross, source, origin, currency, source_country) -> IncomeEntry:

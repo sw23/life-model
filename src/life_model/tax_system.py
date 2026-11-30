@@ -1075,9 +1075,12 @@ class TaxSystem(Protocol):
         ...
 
     def pension_exclusion(self, pension: Any) -> float:
-        """The tax-free part of each monthly payment of ``pension`` (an employer pension of this country whose owner
-        made after-tax contributions, ``Pension.employee_basis``), fixed when payments start: how the basis is
-        recovered (the U.S.: the Simplified Method, IRS Pub. 575). The default is 0 (every payment taxable)."""
+        """The tax-free part of each monthly payment of ``pension`` (an employer pension, of any country, whose owner
+        made after-tax contributions, ``Pension.employee_basis``) under this system's rule, in the pension's currency
+        (a part of its payment): how the basis is recovered (the U.S.: the Simplified Method, IRS Pub. 575). Asked of
+        each system taxing the owner, once, at the first payment it taxes; each recovers the basis on its own, and the
+        payment's income entry carries every system's part (``IncomeEntry.taxable_for``). The default is 0 (every
+        payment taxable)."""
         ...
 
     def load_return(self, data: dict) -> Any:

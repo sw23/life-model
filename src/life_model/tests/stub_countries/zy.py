@@ -444,7 +444,7 @@ class ZYTaxSystem(TaxSystemDefaults):
         replaced, withdrawals = withdrawal_entries(self, member, year) if months else (frozenset(), [])
         items = booked(member, unit, inputs, self.currency, self.fx_conversion)
         kept = (item for item in items if item.entry.source not in replaced)
-        for item in chain(kept, booked_entries(member, withdrawals, self.currency, self.fx_conversion)):
+        for item in chain(kept, booked_entries(member, withdrawals, self.currency, self.fx_conversion, self.country)):
             if item.month not in months:
                 continue
             entry = item.entry

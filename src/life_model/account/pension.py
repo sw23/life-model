@@ -167,9 +167,15 @@ class Pension(Benefit):
         self.rollover_account = rollover_account
         #: The factor fixed when payments start (early-retirement and survivor reductions; 1 before).
         self.commencement_factor: float | None = None
-        #: Basis still to recover and the tax-free part of each monthly payment (Simplified Method).
-        self.remaining_basis = self.employee_basis
-        self.monthly_exclusion = 0.0
+        #: The tax-free part of each monthly payment that recovers the employee's basis, by the country code of each
+        #: tax system taxing the owner (``TaxSystem.pension_exclusion``; the U.S.: the Simplified Method), in the
+        #: pension's currency: fixed at the first payment the system taxes (at commencement for the systems taxing
+        #: the owner then).
+        self.monthly_exclusions: dict[str, float] = {}
+        #: The basis each of those systems has still to recover, by country code.
+        self.remaining_bases: dict[str, float] = {}
+        # The basis a system not yet asked has to recover: all of it, until a lump sum pays it out.
+        self._unrecovered = self.employee_basis
         #: True once a lump sum has been paid (the plan owes nothing more).
         self.paid_out = False
         #: A surviving spouse's continued benefit (no reductions of its own at commencement).
@@ -279,25 +285,57 @@ class Pension(Benefit):
         )
         return single / joint if joint > 0 else 1.0
 
-    def _basis_exclusion(self) -> float:
-        """The tax-free part of each monthly payment, recovering the employee's basis: the rule of the tax system of
-        the pension's country (``TaxSystem.pension_exclusion``; the U.S.: the Simplified Method), 0 without one."""
-        from ..countries import get_country
+    @property
+    def monthly_exclusion(self) -> float:
+        """The tax-free part of each monthly payment under the first system taxing the owner (registry order; the
+        U.S. for a U.S. taxpayer): the first of :attr:`monthly_exclusions`, 0 before payments start."""
+        return next(iter(self.monthly_exclusions.values()), 0.0)
 
-        system = get_country(self.jurisdiction.country).tax_system
-        return 0.0 if system is None else system.pension_exclusion(self)
+    @property
+    def remaining_basis(self) -> float:
+        """The basis still to recover under the first system taxing the owner: the first of
+        :attr:`remaining_bases`; before payments start the whole basis, after a lump sum 0."""
+        return next(iter(self.remaining_bases.values()), self._unrecovered)
+
+    def _ask_exclusion(self, system) -> None:
+        """Fix ``system``'s tax-free part of each monthly payment and start its basis to recover."""
+        self.monthly_exclusions[system.country] = system.pension_exclusion(self)
+        self.remaining_bases[system.country] = self._unrecovered
+
+    def _taxing_systems(self) -> list:
+        from .classes import taxing_systems
+
+        return taxing_systems(self.person, self.model.year)
 
     def _commence(self) -> None:
         """Fix the benefit when payments start: early-retirement and survivor reductions, the tax-free
-        part of each payment, or the lump sum."""
+        part of each payment under each system taxing the owner, or the lump sum."""
         factor = 1.0
         if not self.is_survivor_stream:
             factor = self.early_retirement_factor(self.person.age_years_fractional) * self.survivor_factor()
         self.commencement_factor = factor
         if self.employee_basis > 0:
-            self.monthly_exclusion = self._basis_exclusion()
+            self.monthly_exclusions, self.remaining_bases = {}, {}
+            for system in self._taxing_systems():
+                self._ask_exclusion(system)
         if self.lump_sum:
             self._pay_lump_sum()
+
+    def _excluded_parts(self, benefit: float) -> dict[str, float]:
+        """Each taxing system's tax-free part of this month's ``benefit`` (each recovers its own remaining basis;
+        a system first taxing the owner now is asked for its rule), by country code; only the parts above 0."""
+        if self.employee_basis <= 0:
+            return {}
+        parts = {}
+        for system in self._taxing_systems():
+            code = system.country
+            if code not in self.monthly_exclusions:
+                self._ask_exclusion(system)
+            excluded = min(self.monthly_exclusions[code], self.remaining_bases[code], benefit)
+            self.remaining_bases[code] -= excluded
+            if excluded > 0:
+                parts[code] = excluded
+        return parts
 
     @staticmethod
     def _accepts_rollover(account) -> bool:
@@ -347,7 +385,8 @@ class Pension(Benefit):
             self._withhold(amount, "pension_lump_sum")
             # The 10% additional tax applies before 59.5 unless separated from service in or after the year
             # the participant turns 55 (IRC §72(t)(2)(A)(v)); the engine assumes that exception applies.
-        self.remaining_basis = 0.0
+        self._unrecovered = 0.0
+        self.remaining_bases = dict.fromkeys(self.remaining_bases, 0.0)
         self.paid_out = True
         self.stat_pension_income = snap_money(self.stat_pension_income + amount)
 
@@ -376,11 +415,10 @@ class Pension(Benefit):
                 return
         benefit = self.get_annual_benefit() / 12
         if benefit > 0:
-            excluded = min(self.monthly_exclusion, self.remaining_basis, benefit)
-            self.remaining_basis -= excluded
+            excluded = self._excluded_parts(benefit)
             self.stat_pension_income = snap_money(self.stat_pension_income + benefit)
-            self.person.income.add(
-                IncomeType.PENSION, benefit - excluded, source="pension", origin=self, attributes=_PERIODIC
+            self.person.income.add_excluding(
+                IncomeType.PENSION, benefit, excluded, source="pension", origin=self, attributes=_PERIODIC
             )
             self.person.receive_cash(
                 benefit, source=f"{self.company} pension", kind=FlowKind.BENEFIT, currency=self.currency

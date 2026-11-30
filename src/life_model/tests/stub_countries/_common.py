@@ -124,25 +124,36 @@ class Booked:
 def booked(member: Any, unit: FilingUnit, inputs: TaxInputs, currency: str, conversion: Any = None) -> Iterator[Booked]:
     """``member``'s entries for the year so far, then their hypothetical additions in ``inputs``, each converted into
     ``currency`` at the rate of its own month (a hypothetical one, without a month, at the current month's), or by
-    ``conversion`` (a :class:`~life_model.cross_border.FxConversion`) when given."""
-    yield from booked_entries(member, member.income.entries, currency, conversion)
+    ``conversion`` (a :class:`~life_model.cross_border.FxConversion`) when given; each is what ``unit``'s system
+    taxes of it (:meth:`~life_model.tax.income.IncomeEntry.taxable_for`)."""
+    yield from booked_entries(member, member.income.entries, currency, conversion, unit.system)
     yield from booked_entries(
-        member, (entry for who, entry in inputs.hypothetical if who is member), currency, conversion
+        member, (entry for who, entry in inputs.hypothetical if who is member), currency, conversion, unit.system
     )
 
 
 def booked_entries(
-    member: Any, entries: "Iterable[IncomeEntry]", currency: str, conversion: Any = None
+    member: Any,
+    entries: "Iterable[IncomeEntry]",
+    currency: str,
+    conversion: Any = None,
+    country: "str | None" = None,
 ) -> Iterator[Booked]:
     """``entries`` of ``member`` as :func:`booked` gives them: each converted into ``currency`` at the rate of its own
-    month (one without a month at the current month's), or by ``conversion`` when given."""
+    month (one without a month at the current month's), or by ``conversion`` when given. With ``country``, an entry
+    each system excludes its own part of (a pension recovering its basis) is what that country's system taxes of it:
+    its gross less that system's part."""
     model = member.model
     fx = model.fx
     year = model.year
     for entry in entries:
         month = entry.month if entry.month is not None else model.month
+        excluded = country is not None and entry.attributes is not None and "excluded" in entry.attributes
+        field = "gross" if excluded else "amount"
         if conversion is None:
-            amount = entry.amount_in(currency, fx)
+            amount = entry.amount_in(currency, fx, field=field)
         else:
-            amount = conversion.amount(entry, currency, fx, year)
+            amount = conversion.amount(entry, currency, fx, year, field=field)
+        if excluded and entry.gross:
+            amount *= entry.taxable_for(country) / entry.gross
         yield Booked(entry, month, amount)
