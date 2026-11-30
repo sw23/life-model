@@ -912,8 +912,8 @@ def load_actuals(source: Any, year: int | None = None) -> "dict[int, Any]":
     import yaml
     from pydantic import ValidationError
 
+    from .countries.us.reconcile.actuals import ActualRecords
     from .spec import SpecValidationError
-    from .spec.actuals import ActualRecords
     from .spec.validate import _schema_findings
 
     if isinstance(source, ActualRecords):

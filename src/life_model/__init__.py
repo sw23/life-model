@@ -25,9 +25,18 @@ from .model import LifeModel, LifeModelAgent
 from .montecarlo import MonteCarlo, MonteCarloResult
 from .people.family import Family
 from .people.person import GenderAtBirth, MortalityMode, Person, Spending
-from .tax.federal import FilingStatus
 from .tools import UnsupportedJurisdictionError, supported_tools
 from .work.job import Job, Salary
+
+
+def __getattr__(name: str):
+    """``FilingStatus``, the U.S. filing status, from the U.S. pack (imported on first use)."""
+    if name == "FilingStatus":
+        from .countries.us.tax.federal import FilingStatus
+
+        return FilingStatus
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 try:
     __version__ = version("life-model")

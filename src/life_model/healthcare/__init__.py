@@ -21,7 +21,7 @@ __all__ = ["LongTermCare", "MedicalCosts", "Medicare", "PublicHealthCoverage"]
 def __getattr__(name: str):
     """``Medicare``, the U.S. spelling of public coverage, from the U.S. pack (imported on first use)."""
     if name == "Medicare":
-        from .medicare import Medicare
+        from ..countries.us.agents.medicare import Medicare
 
         return Medicare
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -25,9 +25,9 @@ from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
+from .countries.us.tax.return_record import TaxReturn
 from .currency import format_money, unit_name
 from .ledger import LEDGER_COLUMNS
-from .tax.return_record import TaxReturn
 from .tax_returns import TaxReturns, legacy_return_system
 from .tax_system import TaxResult, neutral_explain_section, tax_result_from_dict, tax_result_to_dict
 

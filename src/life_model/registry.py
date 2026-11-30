@@ -4,21 +4,18 @@
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     # Registry item types, referenced only as string type arguments in the registry bases below
-    # (ruff does not count those as uses; mypy needs them resolved).
+    # (ruff does not count those as uses; mypy needs them resolved). A country pack's classes (the U.S. accounts,
+    # the 529, Medicare) are typed Any: this module imports nothing from a pack.
     from .account.bank import BankAccount  # noqa: F401
     from .account.brokerage import BrokerageAccount  # noqa: F401
     from .account.fixed_income import FixedIncomeHolding  # noqa: F401
-    from .account.hsa import HealthSavingsAccount  # noqa: F401
-    from .account.job401k import Job401kAccount  # noqa: F401
     from .account.pension import Pension  # noqa: F401
     from .account.registered import RegisteredAccount  # noqa: F401
-    from .account.roth_IRA import RothIRA  # noqa: F401
     from .account.rules import AccountKind
-    from .account.traditional_IRA import TraditionalIRA  # noqa: F401
     from .charity.daf import DonorAdvisedFund  # noqa: F401
     from .charity.donation import Donation  # noqa: F401
     from .debt.car_loan import CarLoan  # noqa: F401
@@ -27,11 +24,9 @@ if TYPE_CHECKING:
     from .debt.student_loan import StudentLoan  # noqa: F401
     from .dependents.child import Child  # noqa: F401
     from .dependents.dependent import Dependent  # noqa: F401
-    from .dependents.plan529 import Plan529  # noqa: F401
     from .estate.trust import Trust  # noqa: F401
     from .healthcare.long_term_care import LongTermCare  # noqa: F401
     from .healthcare.medical_costs import MedicalCosts  # noqa: F401
-    from .healthcare.medicare import Medicare  # noqa: F401
     from .housing.apartment import Apartment  # noqa: F401
     from .housing.home import Home, Mortgage  # noqa: F401
     from .insurance.annuity import Annuity  # noqa: F401
@@ -102,19 +97,19 @@ class BrokerageAccountRegistry(PersonRegistry["BrokerageAccount"]):
     """Registry for managing BrokerageAccount relationships"""
 
 
-class HSARegistry(PersonRegistry["HealthSavingsAccount"]):
+class HSARegistry(PersonRegistry[Any]):
     """Registry for managing Health Savings Account relationships"""
 
 
-class RothIRARegistry(PersonRegistry["RothIRA"]):
+class RothIRARegistry(PersonRegistry[Any]):
     """Registry for managing Roth IRA relationships"""
 
 
-class TraditionalIRARegistry(PersonRegistry["TraditionalIRA"]):
+class TraditionalIRARegistry(PersonRegistry[Any]):
     """Registry for managing Traditional IRA relationships"""
 
 
-class Job401kRegistry(PersonRegistry["Job401kAccount"]):
+class Job401kRegistry(PersonRegistry[Any]):
     """Registry for managing 401k account relationships"""
 
 
@@ -142,7 +137,7 @@ class AnnuityRegistry(PersonRegistry["Annuity"]):
     """Registry for managing Annuity relationships"""
 
 
-class Plan529Registry(PersonRegistry["Plan529"]):
+class Plan529Registry(PersonRegistry[Any]):
     """Registry for managing 529 Plan relationships"""
 
 
@@ -178,7 +173,7 @@ class MedicalCostsRegistry(PersonRegistry["MedicalCosts"]):
     """Registry for managing per-person MedicalCosts agents"""
 
 
-class MedicareRegistry(PersonRegistry["Medicare"]):
+class MedicareRegistry(PersonRegistry[Any]):
     """Registry for managing per-person Medicare agents"""
 
 
