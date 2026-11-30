@@ -142,7 +142,7 @@ FEATURES: tuple[Feature, ...] = (
         "LIRA and its conversion to a LIF.",
         "An rrif or lira account; an RRSP (which must convert); a convert_rrsp_to_rrif event.",
         ("tax_years.<year>.accounts.rrif",),
-        ("accounts: rrif, lira rules", "CATaxSystem.treatment"),
+        ("accounts: rrif, lira rules", "CATaxSystem.treatment", "events.convert_to_rrif (convert_rrsp_to_rrif)"),
     ),
     Feature(
         "tfsa",
@@ -169,7 +169,7 @@ FEATURES: tuple[Feature, ...] = (
         "added to income.",
         "An hbp_withdrawal event.",
         ("tax_years.<year>.accounts.hbp",),
-        ("the hbp_withdrawal event",),
+        ("events.hbp_withdraw (hbp_withdrawal)",),
     ),
     Feature(
         "non_registered_acb",

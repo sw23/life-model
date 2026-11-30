@@ -28,6 +28,10 @@ U.S. pack (`countries/us/__init__.py`) is the worked example; the test packs ZZ 
    model (`{from, country: CC, <region field>}`), a person block, account kinds, events and elections. The schema
    picks the fragments up at import; `scripts/generate_household_spec_docs.py` documents them. The builder delivers
    a person's block to their profile for the country (`person.profile(cc).spec_block`), connecting the country.
+   Each event needs a builder (`SpecFragment.event_builders`, by action): given a `FragmentEventContext` (the
+   event, its person's agent, its year, lookups of built agents by spec id), it returns the `LifeEvent`s that carry
+   the event out, dated by the event's `at` (`context.life_event(name, fn, *args)`), or none when it applies the
+   event at once. Fragment `checks` add the country's validator checks.
 4. **Tax system** (`tax_system=`): a `TaxSystem` (below), usually inheriting `TaxSystemDefaults`. Start with
    `connections`, `filing_units`, `compute` and `settle`; add `payroll` / `withholding` / `covered_earnings` for its
    jobs, `instalments` and `balance_labels` for paying as it goes, `treatment` for account kinds, `on_death` /

@@ -13,7 +13,8 @@ Canada contributes:
   and RRSP room, the pension-split election;
 * the registered account kinds ``rrsp``, ``spousal_rrsp``, ``rrif``, ``tfsa``, ``fhsa``, ``lira`` and ``rpp_dc``,
   written ``{kind: <code>, country: CA}``;
-* the events ``convert_rrsp_to_rrif`` and ``hbp_withdrawal``;
+* the events ``convert_rrsp_to_rrif`` and ``hbp_withdrawal``, with their builders
+  (:data:`~life_model.countries.ca.events.EVENT_BUILDERS`);
 * its validator checks (:func:`~life_model.countries.ca.validate.check_spec`).
 
 The schema calls :func:`fragment` while it is first imported, so the spec models are built then
@@ -28,6 +29,7 @@ from .accounts import CA_ACCOUNT_KINDS
 def fragment() -> Any:
     """The Canadian :class:`~life_model.spec.fragments.SpecFragment`."""
     from ...spec.fragments import SpecFragment
+    from .events import EVENT_BUILDERS
     from .spec_models import models
     from .validate import check_spec
 
@@ -39,5 +41,6 @@ def fragment() -> Any:
         block_field="canada",
         account_kinds=tuple(kind.code for kind in CA_ACCOUNT_KINDS),
         events=(m.ConvertRrspToRrifEvent, m.HbpWithdrawalEvent),
+        event_builders=EVENT_BUILDERS,
         checks=(check_spec,),
     )

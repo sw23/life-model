@@ -14,7 +14,9 @@ reports each one that is not filled in:
 * ``country_feature_not_modeled`` (a warning) for the GST/HST credit, which any resident household may receive but
   none has to (so it does not block a run);
 * ``missing_region`` and ``unknown_region`` (errors) for a Canadian residence without a province, or in a province
-  without a tax pack.
+  without a tax pack;
+* ``unknown_reference`` (an error) for a ``convert_rrsp_to_rrif`` or ``hbp_withdrawal`` event whose ``account`` is
+  not an RRSP (``rrsp`` or ``spousal_rrsp``) of the event's person.
 
 What needs which feature is :func:`needed_features`; each feature's ``needed_by`` text in ``features.py`` says the
 same in words, and the two should change together. A spec with no Canadian residence, item or block gets no
@@ -45,6 +47,9 @@ _US_ACCOUNT_MODELS = (
 )
 #: Features that warn rather than block: a benefit a household may receive, but need not.
 _WARN_ONLY = frozenset({"gst_credit"})
+#: The Canadian events that name an RRSP (``account``), and the kinds it may be.
+_RRSP_EVENTS = ("convert_rrsp_to_rrif", "hbp_withdrawal")
+_RRSP_KINDS = ("rrsp", "spousal_rrsp")
 
 
 @lru_cache(maxsize=1)
@@ -249,8 +254,9 @@ def _account_features(account: Any) -> Iterator[tuple[str, str]]:
 
 def check_spec(spec, config) -> list:
     """The Canadian findings for ``spec`` (see the module docstring); none for a spec without a Canadian link."""
+    references = list(_event_account_findings(spec))
     if not _involves_canada(spec):
-        return []
+        return references
     from ...spec.validate import ERROR, WARNING, Finding
 
     findings = list(_region_findings(spec))
@@ -294,7 +300,38 @@ def check_spec(spec, config) -> list:
                     "country_data_incomplete",
                 )
             )
-    return findings
+    return findings + references
+
+
+def _event_account_findings(spec) -> Iterator:
+    """A Canadian event's ``account`` must be an RRSP of the event's person (one of their accounts, or opened by an
+    ``add_account`` event of theirs)."""
+    if not any(event.action in _RRSP_EVENTS for event in spec.events):
+        return
+    from ...spec import schema as s
+    from ...spec.validate import ERROR, Finding
+
+    def is_rrsp(account: Any) -> bool:
+        return isinstance(account, s.RegisteredAccount) and account.country == CA and account.kind in _RRSP_KINDS
+
+    owners: dict[str, str] = {}
+    for person in spec.people:
+        for account in person.accounts:
+            if is_rrsp(account) and account.id is not None:
+                owners.setdefault(account.id, person.id)
+    for event in spec.events:
+        if isinstance(event, s.AddAccountEvent) and is_rrsp(event.account) and event.account.id is not None:
+            owners.setdefault(event.account.id, event.person)
+    for i, event in enumerate(spec.events):
+        account = getattr(event, "account", None) if event.action in _RRSP_EVENTS else None
+        if account is not None and owners.get(account) != event.person:
+            yield Finding(
+                ERROR,
+                f"events[{i}].account",
+                f"{account!r} is not an rrsp or spousal_rrsp account of {event.person}.",
+                "name one of the person's RRSPs by its id.",
+                "unknown_reference",
+            )
 
 
 def _region_findings(spec) -> Iterator:

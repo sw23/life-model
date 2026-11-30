@@ -17,6 +17,10 @@ A pack describes its part of the spec as a :class:`SpecFragment`:
 * ``account_kinds``: the codes of its registered account kinds (``Country.account_kinds``) written with the
   generic ``{kind: <code>, country: <cc>}`` entry (``schema.RegisteredAccount``);
 * ``events``: its events (models discriminated on ``action``, subclasses of ``EventBase``);
+* ``event_builders``: the builder of each of its events, by action: called with a
+  :class:`~life_model.spec.events.FragmentEventContext` when the household is built, it returns the engine's
+  ``LifeEvent`` objects that carry the event out (none when it applies the event at once), so the neutral builder
+  never names a country's events;
 * ``elections``: its elections (models discriminated on ``election``);
 * ``legacy_fields``: the spec paths of its fields that live outside its block, at the top level
   (documentation; the U.S. fields keep that placement, so every existing spec validates unchanged);
@@ -32,8 +36,9 @@ fragment registers the U.S. fields, account kinds and events. A test registers a
 :func:`unregister_fragment`. Production registration closes at the first :func:`life_model.spec.load`.
 """
 
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Any, Literal, get_args, get_origin
 
 from pydantic import BaseModel
@@ -46,6 +51,7 @@ __all__ = [
     "block_description",
     "close_registration",
     "discriminator_values",
+    "event_builder",
     "fragment_for",
     "fragments",
     "load_pack_fragments",
@@ -82,6 +88,9 @@ class SpecFragment:
     account_kinds: tuple[str, ...] = ()
     #: Event models, each with an ``action`` literal.
     events: tuple[type[BaseModel], ...] = ()
+    #: The builder of each of ``events``, by action: ``(FragmentEventContext) -> LifeEvents`` (see the module
+    #: docstring). An event without one is refused when the household is built.
+    event_builders: Mapping[str, Callable[[Any], Any]] = field(default_factory=dict, hash=False)
     #: Election models, each with an ``election`` literal.
     elections: tuple[type[BaseModel], ...] = ()
     #: Spec paths of the country's fields placed outside its block (``"people[].state"``).
@@ -96,6 +105,13 @@ class SpecFragment:
             raise ValueError(f"fragment {self.country}: person_block and block_field must be given together")
         for name in ("accounts", "account_kinds", "events", "elections", "legacy_fields", "checks"):
             object.__setattr__(self, name, tuple(getattr(self, name)))
+        object.__setattr__(self, "event_builders", MappingProxyType(dict(self.event_builders)))
+        actions = {value for model in self.events for value in discriminator_values(model, "action")}
+        for action, build in self.event_builders.items():
+            if action not in actions:
+                raise ValueError(f"fragment {self.country}: a builder for {action!r}, which is not one of its events")
+            if not callable(build):
+                raise TypeError(f"fragment {self.country}: the builder for {action!r} is not callable")
         if self.residence is not None and discriminator_values(self.residence, "country") != (self.country,):
             raise ValueError(
                 f"fragment {self.country}: the residence model's 'country' must be Literal[{self.country!r}]"
@@ -157,6 +173,15 @@ def fragments() -> tuple[SpecFragment, ...]:
 def fragment_for(country: str) -> SpecFragment | None:
     """The registered fragment of ``country``, or None."""
     return _FRAGMENTS.get(country)
+
+
+def event_builder(action: str) -> Callable[[Any], Any] | None:
+    """The builder a registered fragment gives its event ``action`` (``SpecFragment.event_builders``), or None."""
+    for fragment in _FRAGMENTS.values():
+        build = fragment.event_builders.get(action)
+        if build is not None:
+            return build
+    return None
 
 
 def registration_closed() -> bool:

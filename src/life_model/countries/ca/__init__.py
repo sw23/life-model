@@ -16,7 +16,7 @@ Its parts, one module each:
   tax pack);
 * :mod:`.config`: :class:`~.config.CAConfigModel`, the year-keyed Canadian data, from ``data/*.yaml``;
 * :mod:`.spec` and :mod:`.spec_models`: the spec fragment (the residence entry, ``people[].canada``, the account
-  kinds, the events), with :mod:`.validate`, its validator checks;
+  kinds, the events), with :mod:`.validate`, its validator checks, and :mod:`.events`, its events' builders;
 * :mod:`.tax_system`: :class:`~.tax_system.CATaxSystem`, with :mod:`.calendar` (April 30, the July-to-June
   benefit year) and :mod:`.returns` (the return's records);
 * :mod:`.accounts`: the registered account kinds;

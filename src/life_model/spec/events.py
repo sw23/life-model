@@ -35,6 +35,11 @@ mortality (``Person.death_age``). ``at: {age: A}`` is that threshold directly; a
 ``relative`` time becomes the person's age in that year (the inverse of ``get_year_at_age``). Either
 way the effect lands in the same year as an ordinary event with the same ``at``.
 
+**Country events.** An event a country fragment declares is compiled by the builder the fragment registers for its
+action (``SpecFragment.event_builders``), which gets a :class:`FragmentEventContext` and returns the event's
+``LifeEvent`` objects (made with :meth:`FragmentEventContext.life_event`, then dated like any other event's), or none
+when it applied the event at once; such an event is recorded with the build-time events for the extractor.
+
 Every compiled ``LifeEvent`` carries ``spec_source`` (the event or marriage it came from), which
 :func:`~life_model.spec.extract.spec_from_model` reads back.
 """
@@ -45,6 +50,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from ..lifeevents import LifeEvent
 from ..model import Event
+from . import fragments
 from . import schema as s
 
 if TYPE_CHECKING:
@@ -184,6 +190,37 @@ def _life_event(
     life_event = LifeEvent(year, name, fn, *args, month=month, stage=stage)
     setattr(life_event, "spec_source", source)  # read back by spec_from_model  # noqa: B010
     return life_event
+
+
+class FragmentEventContext:
+    """One spec event a country fragment declares, as the fragment's builder for it gets it
+    (``SpecFragment.event_builders``).
+
+    ``event`` is the spec event, ``person`` the agent of its person, ``year`` its resolved year and ``model`` the
+    model. :meth:`item` and :meth:`person_of` look agents up by spec id, when the household is built or later (an
+    account an ``add_account`` event opens exists once that event has fired); :meth:`life_event` makes an engine
+    event for the builder to return.
+    """
+
+    def __init__(self, builder: "_Builder", event: s.EventBase, year: int):
+        self._builder = builder
+        self.event = event
+        self.year = year
+        self.model = builder.model
+        self.person = builder.person(event.person)
+
+    def item(self, key: str) -> Any:
+        """The agent built for the spec item ``key`` (its id; ``KeyError`` when there is none yet)."""
+        return self._builder.built.item(key)
+
+    def person_of(self, person_id: str) -> Any:
+        """The agent of spec person ``person_id``."""
+        return self._builder.person(person_id)
+
+    def life_event(self, default_name: str, fn, *args, stage: str = "events") -> LifeEvent:
+        """A ``LifeEvent`` that calls ``fn(*args)`` in the event's year, named ``event.name`` or ``default_name``;
+        its month and day are the event's ``at`` (set when the events are compiled)."""
+        return _life_event(self.year, _name(self.event, default_name), self.event, fn, *args, stage=stage)
 
 
 def compile_events(builder: "_Builder", timing: EventTiming) -> list[LifeEvent]:
@@ -344,7 +381,17 @@ def _compile_one(builder: "_Builder", timing: EventTiming, event, year: int) -> 
             life_event.fixed_month = 12  # it needs the year's income: December, before the year's taxes
         return [life_event]
 
-    raise NotImplementedError(f"event action {action!r} is not supported by the builder")
+    build = fragments.event_builder(action)
+    if build is not None:
+        life_events = list(build(FragmentEventContext(builder, event, year)) or ())
+        if not life_events:  # applied at once: kept for the extractor with the build-time events
+            builder.model.household_build_time_events.append({"event": event, "previous": {}})
+        return life_events
+
+    raise NotImplementedError(
+        f"event action {action!r} is not supported by the builder (a country fragment's event needs a builder in "
+        "its SpecFragment.event_builders)"
+    )
 
 
 # --- Event effects (called when the LifeEvent fires) ---------------------------------------------

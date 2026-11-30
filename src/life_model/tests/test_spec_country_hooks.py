@@ -6,18 +6,23 @@
 """The spec builder's country hooks, proved with the stub countries ZZ and ZY.
 
 Each test registers ZZ and ZY and, through the public registration API, spec fragments of its own for them
-(:func:`register_fragments`): a person block each (``people[].zedland``, ``people[].whyland``).
+(:func:`register_fragments`): a person block each (``people[].zedland``, ``people[].whyland``) and events with their
+builders (ZZ's ``zz_grant``, paid in its month, and ZY's ``zy_register``, applied when the household is built).
 
 * **Country blocks.** A person's block reaches their profile for its country (``CountryProfile.spec_block``) when
   the household is built, connecting the country; the extractor reads it back; a fragment check sees it.
+* **Country events.** A fragment's event is compiled by the builder it registers, into an engine event dated by the
+  event's ``at`` or applied at once; the validator's event checks and the fragment's checks cover it.
 """
 
 import unittest
 import warnings
+from typing import Literal
 
+from ..ledger import FlowKind
 from ..spec import fragments, loads
 from ..spec import schema as s
-from ..spec.builder import build_model
+from ..spec.builder import build_model, canonical
 from ..spec.extract import _Extractor
 from ..spec.validate import Finding, validate_spec
 from .stub_countries import register_zy, register_zz, stub_fx_config
@@ -37,17 +42,61 @@ class WhylandBlock(s.SpecModel):
     )
 
 
-#: The most ``people[].zedland.flat_monthly`` may be before the ZZ check below reports it.
+class GrantEvent(s.EventBase):
+    """A Zedland grant, paid into the person's bank."""
+
+    action: Literal["zz_grant"]
+    amount: float = s.spec_field(description="The grant.", unit="money", ge=0)
+
+
+class RegisterEvent(s.EventBase):
+    """Registration with Whyland, applied when the household is built: it connects Whyland to the person."""
+
+    action: Literal["zy_register"]
+
+
+class UnbuiltEvent(s.EventBase):
+    """A Zedland event its fragment gives no builder."""
+
+    action: Literal["zz_unbuilt"]
+
+
+#: ``(year, month, person name, amount)`` of each grant paid.
+GRANTS: list = []
+
+
+def pay_grant(person, amount: float) -> None:
+    GRANTS.append((person.model.year, person.model.month, person.name, amount))
+    person.receive_cash(amount, source="ZZ grant", kind=FlowKind.BENEFIT, currency="ZZD")
+
+
+def build_grant(context) -> list:
+    """The ``zz_grant`` builder: :func:`pay_grant` in the event's month."""
+    return [context.life_event(f"{context.person.name} gets a grant", pay_grant, context.person, context.event.amount)]
+
+
+def build_register(context) -> None:
+    """The ``zy_register`` builder: connects Whyland to the person at once."""
+    context.person.connect_country("ZY")
+
+
+#: The most ``people[].zedland.flat_monthly`` and a ``zz_grant`` may be before the ZZ check below reports them.
 FLAT_LIMIT = 1_000.0
 
 
 def check_zedland(spec, config) -> list:
-    """The ZZ fragment's check: a flat amount above :data:`FLAT_LIMIT` is an error."""
-    return [
+    """The ZZ fragment's check: a flat amount or a grant above :data:`FLAT_LIMIT` is an error."""
+    findings = [
         Finding("error", f"people[{i}].zedland.flat_monthly", "too much", code="zz_flat_too_high")
         for i, person in enumerate(spec.people)
         if person.zedland is not None and person.zedland.flat_monthly > FLAT_LIMIT
     ]
+    findings += [
+        Finding("error", f"events[{i}].amount", "too much", code="zz_grant_too_high")
+        for i, event in enumerate(spec.events)
+        if isinstance(event, GrantEvent) and event.amount > FLAT_LIMIT
+    ]
+    return findings
 
 
 def register_fragments(case: unittest.TestCase, *, zz: dict | None = None, zy: dict | None = None) -> None:
@@ -59,9 +108,17 @@ def register_fragments(case: unittest.TestCase, *, zz: dict | None = None, zy: d
         "account_kinds": ("zz_tfsa",),
         "person_block": ZedlandBlock,
         "block_field": "zedland",
+        "events": (GrantEvent, UnbuiltEvent),
+        "event_builders": {"zz_grant": build_grant},
         "checks": (check_zedland,),
     }
-    zy_fields = {"account_kinds": ("zy_rrsp",), "person_block": WhylandBlock, "block_field": "whyland"}
+    zy_fields = {
+        "account_kinds": ("zy_rrsp",),
+        "person_block": WhylandBlock,
+        "block_field": "whyland",
+        "events": (RegisterEvent,),
+        "event_builders": {"zy_register": build_register},
+    }
     for country, extra in (("ZZ", {**zz_fields, **(zz or {})}), ("ZY", {**zy_fields, **(zy or {})})):
         fragments.register_fragment(fragments.SpecFragment(country=country, **extra), test_only=True)
         case.addCleanup(fragments.unregister_fragment, country)
@@ -135,6 +192,60 @@ class TestCountryBlocks(unittest.TestCase):
     def test_a_fragment_check_sees_the_block(self):
         self.assertIn("zz_flat_too_high", errors(spec_with({"zedland": {"flat_monthly": FLAT_LIMIT + 1}})))
         self.assertNotIn("zz_flat_too_high", errors(spec_with({"zedland": {"flat_monthly": FLAT_LIMIT}})))
+
+
+class TestCountryEvents(unittest.TestCase):
+    def setUp(self):
+        register_fragments(self)
+        GRANTS.clear()
+        self.addCleanup(GRANTS.clear)
+
+    def grant(self, **changes) -> dict:
+        return {"action": "zz_grant", "person": "rae", "at": {"year": 2026, "month": 4}, "amount": 500, **changes}
+
+    def test_an_event_runs_in_its_month(self):
+        spec = spec_with(events=[self.grant()])
+        self.assertEqual(errors(spec), [])
+        model = build(spec)
+        (life_event,) = model.household.life_events.life_events
+        self.assertEqual((life_event.year, life_event.month, life_event.name), (2026, 4, "Rae gets a grant"))
+        self.assertIs(life_event.spec_source, spec.events[0])
+        bank = model.household.item("bank")
+        model.run()
+        self.assertEqual(GRANTS, [(2026, 4, "Rae", 500.0)])
+        without = build(spec_with())
+        without.run()
+        self.assertAlmostEqual(bank.balance - without.household.item("bank").balance, 500.0, places=6)
+
+    def test_the_events_name_and_timing_are_the_specs(self):
+        event = self.grant(name="Seed money", at={"age": 65})
+        (life_event,) = build(spec_with(events=[event])).household.life_events.life_events
+        self.assertEqual((life_event.year, life_event.month, life_event.name), (2027, 1, "Seed money"))
+
+    def test_an_event_applied_at_once(self):
+        model = build(spec_with(events=[{"action": "zy_register", "person": "rae", "at": {"year": 2026}}]))
+        self.assertIn("ZY", model.household.people["rae"].profiles)
+        self.assertIsNone(model.household.life_events)
+        (record,) = model.household_build_time_events
+        self.assertEqual(record["event"].action, "zy_register")
+
+    def test_the_extractor_reads_the_events_back(self):
+        spec = spec_with(events=[self.grant(), {"action": "zy_register", "person": "rae", "at": {"year": 2027}}])
+        self.assertEqual(_Extractor(build(spec)).events(), canonical(spec).events)
+
+    def test_an_event_without_a_builder_is_refused_at_build(self):
+        spec = spec_with(events=[{"action": "zz_unbuilt", "person": "rae", "at": {"year": 2026}}])
+        with self.assertRaisesRegex(NotImplementedError, "'zz_unbuilt'.*event_builders"):
+            build(spec)
+
+    def test_a_builder_must_be_for_one_of_the_fragments_events(self):
+        with self.assertRaisesRegex(ValueError, "a builder for 'zz_grant', which is not one of its events"):
+            fragments.SpecFragment(country="ZY", events=(RegisterEvent,), event_builders={"zz_grant": build_grant})
+
+    def test_the_validator_checks_a_country_event(self):
+        found = errors(spec_with(events=[self.grant(person="nobody", at={"year": 2025}, amount=FLAT_LIMIT + 1)]))
+        for code in ("unknown_reference", "event_before_start", "zz_grant_too_high"):
+            self.assertIn(code, found)
 
 
 if __name__ == "__main__":

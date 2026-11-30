@@ -352,8 +352,8 @@ class TestTheFeatures(unittest.TestCase):
         raised |= set(KIND_FEATURES.values()) | {p.tax_feature for p in PROVINCES.values() if p.tax_feature}
         raised |= {CA_CPP.feature, CA_OAS.feature}
         self.assertLessEqual(raised, known)
-        # Every feature has an extension point in the code (hbp's is its event, which the validator gates).
-        self.assertEqual(known - raised, {"hbp"})
+        # Every feature has an extension point in the code that raises until it is filled in.
+        self.assertEqual(known - raised, set())
 
     def test_the_status_table_in_the_docs_is_current(self):
         from ..countries.ca.features import status_table
@@ -384,12 +384,27 @@ class TestEngineGaps(unittest.TestCase):
         self.assertIsInstance(person.profile("CA"), CAProfile)
         self.assertEqual(person.profile("CA").spec_block.pension_split, "none")
 
-    @unittest.expectedFailure
     def test_a_canadian_event_compiles(self):
-        """The builder compiles only the events it knows by name; a fragment's events have no builder hook."""
+        """The CA fragment's builder compiles convert_rrsp_to_rrif into an engine event in the event's month; the
+        conversion raises when it fires until the rrif feature is filled in."""
         fill(self, "federal_tax", "ontario_tax", "gst_credit", "rrif")
-        event = {"action": "convert_rrsp_to_rrif", "person": "rae", "at": {"year": 2026}}
-        build(_minimal(events=[event]), seed=1, checks="strict")
+        event = {"action": "convert_rrsp_to_rrif", "person": "rae", "at": {"year": 2026, "month": 3}}
+        model = build(_minimal(events=[event]), seed=1, checks="strict")
+        (life_event,) = model.household.life_events.life_events
+        self.assertEqual(life_event.spec_source.action, "convert_rrsp_to_rrif")
+        self.assertEqual(
+            (life_event.year, life_event.month, life_event.name), (2026, 3, "Rae converts an RRSP to a RRIF")
+        )
+        with self.assertRaises(CountryFeatureMissing) as raised:
+            model.run()
+        self.assertEqual(raised.exception.feature, "rrif")
+        self.assertEqual((model.year, model.month), (2026, 3))
+
+    def test_a_canadian_event_names_an_rrsp_of_its_person(self):
+        event = {"action": "hbp_withdrawal", "person": "rae", "at": {"year": 2026}, "account": "bank", "amount": 1000}
+        (finding,) = [f for f in validate_spec(loads(_minimal(events=[event]))) if f.code == "unknown_reference"]
+        self.assertEqual(finding.path, "events[0].account")
+        self.assertIn("'bank' is not an rrsp or spousal_rrsp account of rae", finding.message)
 
     def test_benefits_paid_through_the_return_reach_the_household(self):
         """A tax system's ``benefits()`` are scheduled once its year is settled and paid in their months (a CCB or
