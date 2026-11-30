@@ -18,8 +18,8 @@ credit times the U.S. share of the gross estate (§2102(b)(3)) when that is larg
 estate as the country of the property (``taxes_nonresident_estates``).
 
 **The marital deduction** is allowed only for a surviving spouse who is a U.S. citizen at the death (IRC §2056(d)(1),
-and through §2106(a)(3) for a non-resident's estate); in a model with more than one country the value passing to a
-spouse who is not is taxed. A qualified domestic trust (§2056(d)(2)) and a spouse naturalized before the return is
+and through §2106(a)(3) for a non-resident's estate): the value passing to a spouse who is not (a green-card holder,
+say) is taxed, in any model. A qualified domestic trust (§2056(d)(2)) and a spouse naturalized before the return is
 filed (§2056(d)(4)) are not modeled.
 """
 
@@ -92,9 +92,9 @@ def _us_estate(estate: Estate) -> bool:
 
 def _taxable_base(estate: Estate) -> float:
     """``estate``'s taxable base in dollars: with the marital deduction only for a spouse who is a U.S. citizen at the
-    death, in a model with more than one country (a U.S.-only model's people are its citizens)."""
+    death (a person given no citizenship is a citizen of the country of first residence)."""
     decedent = estate.decedent
-    if estate.marital_share > 0 and decedent.model.multi_country:
+    if estate.marital_share > 0:
         spouse = estate.inheritor if estate.is_spouse else getattr(decedent, "spouse", None)
         if spouse is None or not spouse.is_citizen("US", *estate.month):
             return estate.base_without_marital_share_in("USD")
