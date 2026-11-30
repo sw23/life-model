@@ -130,7 +130,7 @@ def state_tax_detail(
     """
     states = _states_in_year(unit, year)
     head = unit.members[0]
-    if head.model.multi_country and any(head.state_at(year, month) is None for month in range(1, 13)):
+    if head.model.multi_country and any(not _lives_in_the_us(head, year, month) for month in range(1, 13)):
         prospective = (additional_income, additional_preferential, additional_short_term)
         return _abroad_state_tax_detail(unit, year, states, legacy_agi, household, prospective)
     if len(set(states)) > 1:
@@ -148,6 +148,21 @@ def state_tax_detail(
     return _state_tax.state_income_tax_detail(
         totals, unit.filing_status, unit.state, legacy_agi, unit.config, household=household
     )
+
+
+#: The allocation key of the months lived outside the U.S. (a U.S. month without a state is keyed None, the default
+#: state's).
+_ABROAD = "abroad"
+
+
+def _lives_in_the_us(person, year: int, month: int) -> bool:
+    """Whether ``person``'s residence in ``year``-``month`` is in the U.S. (with a state or without one)."""
+    return person.residence_at(year, month).country == "US"
+
+
+def _region_key(person, year: int, month: int) -> "str | None":
+    """The allocation key of ``month``: the state lived in (None: the U.S. without a state), or :data:`_ABROAD`."""
+    return person.state_at(year, month) if _lives_in_the_us(person, year, month) else _ABROAD
 
 
 def _abroad_state_tax_detail(unit, year, states, legacy_agi, household, prospective) -> "StateTaxDetail":
@@ -168,10 +183,10 @@ def _abroad_state_tax_detail(unit, year, states, legacy_agi, household, prospect
         )  # fmt: skip
     head = unit.members[0]
     allocations: dict = {code: {income_type: 0.0 for income_type in IncomeType} for code in states}
-    allocations.setdefault(None, {income_type: 0.0 for income_type in IncomeType})
+    allocations.setdefault(_ABROAD, {income_type: 0.0 for income_type in IncomeType})
 
     def add(month: int, income_type: IncomeType, amount: float) -> None:
-        bucket = allocations.setdefault(head.state_at(year, month), {t: 0.0 for t in IncomeType})
+        bucket = allocations.setdefault(_region_key(head, year, month), {t: 0.0 for t in IncomeType})
         bucket[income_type] += amount
 
     for member in unit.members:
@@ -183,7 +198,7 @@ def _abroad_state_tax_detail(unit, year, states, legacy_agi, household, prospect
                     add(month, entry.income_type, entry.amount / 12)
                 continue
             add(entry.month if entry.month is not None else head.model.month, entry.income_type, entry.amount)
-    now = allocations.setdefault(head.state_at(year, head.model.month), {t: 0.0 for t in IncomeType})
+    now = allocations.setdefault(_region_key(head, year, head.model.month), {t: 0.0 for t in IncomeType})
     for income_type, amount in zip(
         (IncomeType.PRETAX_DISTRIBUTION, IncomeType.LONG_TERM_CAPITAL_GAIN, IncomeType.SHORT_TERM_CAPITAL_GAIN),
         prospective,
@@ -197,7 +212,7 @@ def _abroad_state_tax_detail(unit, year, states, legacy_agi, household, prospect
         unit.config,
         household=household,
         final_state=unit.config.tax.state.resolve_state_code(states[-1]),
-        untaxed=(None,),
+        untaxed=(_ABROAD,),
     )
 
 

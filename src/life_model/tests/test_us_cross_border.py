@@ -1099,6 +1099,59 @@ class TestTheExclusionAndTheStateOfAPartYear(unittest.TestCase):
         self.assertAlmostEqual(california.income, 50_500.0, places=6)
 
 
+class TestAUSResidentWithoutAState(unittest.TestCase):
+    """A U.S. resident who names no state is taxed by the default state (``DEFAULT``: 6% of the federal base) whatever
+    other country the model holds; only the months lived outside the U.S. escape state tax.
+
+    **A full year.** Dan lives in the U.S. without a state and earns $100,000 in 2026, with a 1,000 ZYD bank account
+    (so the model has two countries). Federal base 100,000 - 16,100 = 83,900; state tax 6% x 83,900 = **5,034**, as in
+    the same household without the ZYD account.
+
+    **A year begun abroad.** Al, a U.S. citizen, lives in ZY from January to June on a ZY job of 800,000 ZYD a year
+    (400,000 ZYD, $50,000) and in the U.S. without a state from July on a U.S. job of $100,000 a year ($50,000). The
+    default state's part-year return taxes its share of the full-year tax on the year's income: 6% x (100,000 - 16,100)
+    = 5,034, times 50,000 / 100,000: **2,517**. The ZY months are taxed by no state.
+    """
+
+    def _dan(self, *, zyd: bool):
+        register_stub_countries(self)
+        model = _model()
+        dan = _person(model, "Dan", 40, country="US")
+        BankAccount(dan, company="US Bank", balance=50_000, interest_pct=0.0)
+        if zyd:
+            BankAccount(dan, company="ZY Bank", balance=1_000, interest_pct=0.0, jurisdiction="ZY", currency="ZYD")
+        Job(dan, company="US Works", salary=Salary(model, base_annual=100_000))
+        _run(self, model)
+        self.assertEqual(model.multi_country, zyd)
+        return model.tax_returns[(2026, dan.unique_id)]
+
+    def test_a_full_year_is_taxed_by_the_default_state(self):
+        alone = self._dan(zyd=False)
+        self.doCleanups()
+        with_zyd = self._dan(zyd=True)
+        for tax_return in (alone, with_zyd):
+            self.assertEqual(tax_return.state_return.state, "DEFAULT")
+            self.assertAlmostEqual(tax_return.state_tax, 5_034.0, places=6)
+
+    def test_the_us_months_of_a_year_begun_abroad_are_taxed_by_the_default_state(self):
+        register_stub_countries(self)
+        model = _model()
+        al = _person(model, "Al", 40, country="ZY", citizenships=["US"], residency=[("2026-07", Jurisdiction("US"))])
+        BankAccount(al, company="ZY Bank", balance=100_000, interest_pct=0.0)
+        BankAccount(al, company="US Bank", balance=50_000, interest_pct=0.0, jurisdiction="US", currency="USD")
+        Job(al, company="ZY Works", salary=Salary(model, base_annual=800_000), end_year="2026-06")
+        Job(
+            al, company="US Works", salary=Salary(model, base_annual=100_000), start_year="2026-07",
+            jurisdiction="US", currency="USD",
+        )  # fmt: skip
+        _run(self, model)
+        tax_return = model.tax_returns[(2026, al.unique_id)]
+        (default,) = tax_return.state_return.parts
+        self.assertEqual(default.state, "DEFAULT")
+        self.assertAlmostEqual(default.income, 50_000.0, places=6)
+        self.assertAlmostEqual(tax_return.state_tax, 2_517.0, places=6)
+
+
 class TestASpousalIRA(unittest.TestCase):
     """The IRA limit of a spouse without pay on a joint return (IRC §219(c)): the couple's compensation counts.
 
