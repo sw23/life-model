@@ -46,7 +46,7 @@ from ..people.person import GenderAtBirth, Person, Spending
 from ..spec import loads
 from ..spec.validate import validate_spec
 from ..tax_system import RESIDENT, Segment
-from .ca_fill import MINIMAL_SPEC, fill
+from .ca_fill import MINIMAL_FEATURES, MINIMAL_SPEC, fill
 from .spec_helpers import minimal
 
 PACK = Path(__file__).resolve().parents[1] / "countries" / "ca"
@@ -191,6 +191,11 @@ class TestCountryDataIncomplete(unittest.TestCase):
     def test_what_each_input_needs(self):
         cases = {
             "payroll": {"jobs": [{"id": "job", "company": "Co", "salary_annual": 80000}]},
+            "payroll ": {
+                "accounts": [
+                    {"kind": "pension", "company": "Co", "vesting_years": 0, "benefit_annual": 12000, "start_age": 65}
+                ]
+            },
             "rrsp": {"accounts": [{"kind": "rrsp", "country": "CA"}]},
             "rrif": {"accounts": [{"kind": "rrif", "country": "CA"}]},
             "fhsa": {"accounts": [{"kind": "fhsa", "country": "CA"}]},
@@ -205,7 +210,7 @@ class TestCountryDataIncomplete(unittest.TestCase):
         }
         for feature, overrides in cases.items():
             with self.subTest(feature=feature):
-                self.assertIn(feature, incomplete(validate_spec(ca_spec(**overrides))))
+                self.assertIn(feature.strip(), incomplete(validate_spec(ca_spec(**overrides))))
 
     def test_a_non_resident_with_a_canadian_account_needs_cross_border(self):
         data = minimal()
@@ -259,12 +264,14 @@ class TestTheCodeRaisesUntilFilled(unittest.TestCase):
         return Person(Family(self.model), "Rae", age=40, retirement_age=65, spending=Spending(self.model, 0), **where)
 
     def test_an_unfilled_household_raises_naming_the_feature(self):
-        """The validator refuses it first; built without the checks, the run raises."""
+        """The validator refuses it first; built without the checks, the run raises at the first part it needs: the
+        pension's January payment, whose payer withholding is the payroll feature's."""
         from ..spec.builder import build_model
 
         model = build_model(loads(MINIMAL_SPEC), seed=1, check=False)
-        with self.assertRaisesRegex(CountryFeatureMissing, "'federal_tax' feature"):
+        with self.assertRaisesRegex(CountryFeatureMissing, "'payroll' feature"):
             model.run()
+        self.assertEqual((model.year, model.month), (2026, 1))
 
     def test_parts_raise(self):
         person = self._person()
@@ -279,12 +286,37 @@ class TestTheCodeRaisesUntilFilled(unittest.TestCase):
             (lambda: CA_MORTALITY_TABLE.annual_probability(40, GenderAtBirth.FEMALE), "life_table"),
             (lambda: ACBPool("fund").record_purchase(1, 1, (2026, 1)), "non_registered_acb"),
             (lambda: CA_TAX_SYSTEM.on_emigrate(person, (2026, 1)), "cross_border"),
+            (lambda: CA_TAX_SYSTEM.payment_withholding(None, person, 100.0, "pension"), "payroll"),
+            (lambda: CA_TAX_SYSTEM.payment_withholding(CA_OAS, person, 100.0, "public_pension"), "oas"),
             (lambda: CAConfigModel(tax_years={2026: CATaxYear()}).for_year(2027), "indexation"),
         ):
             with self.subTest(feature=feature):
                 with self.assertRaises(CountryFeatureMissing) as caught:
                     call()
                 self.assertEqual(caught.exception.feature, feature)
+
+    def test_what_canada_withholds_at_payment(self):
+        """Canada is asked about a pension's payment and Old Age Security, not the Canada Pension Plan; what it
+        withholds from a payment to a non-resident is the cross_border feature's."""
+        from types import SimpleNamespace
+
+        self.assertTrue(CA_TAX_SYSTEM.withholds_at_payment(None, None, "pension"))
+        self.assertTrue(CA_TAX_SYSTEM.withholds_at_payment(SimpleNamespace(program="ca_oas"), None, "public_pension"))
+        self.assertFalse(CA_TAX_SYSTEM.withholds_at_payment(SimpleNamespace(program="ca_cpp"), None, "public_pension"))
+        with self.assertRaises(CountryFeatureMissing) as caught:
+            CA_TAX_SYSTEM.payment_withholding(None, self._person(state="TX"), 100.0, "pension")
+        self.assertEqual(caught.exception.feature, "cross_border")
+
+    def test_withholding_is_recorded_for_the_payee_of_any_payer(self):
+        """A payer without an ``owner`` (a public pension claim, a pension) records toward its ``person``'s return."""
+        from types import SimpleNamespace
+
+        from ..tax_system import PayrollItem
+
+        person = self._person()
+        claim = SimpleNamespace(person=person, model=self.model, currency="CAD")
+        CA_TAX_SYSTEM.record_withholding(claim, (PayrollItem("income_tax", 120.0),))
+        self.assertEqual(person.profile("CA").payments[2026].withheld, 120.0)
 
     def test_connections_and_filing(self):
         person = self._person()
@@ -300,11 +332,11 @@ class TestATestOnlyFillRunsAHousehold(unittest.TestCase):
     """See the module docstring's worksheet."""
 
     def test_filling_only_the_federal_part_leaves_ontario_named(self):
-        fill(self, "federal_tax")
+        fill(self, "federal_tax", "payroll")
         self.assertEqual(set(incomplete(validate_spec(loads(MINIMAL_SPEC)))), {"ontario_tax"})
 
     def test_the_minimal_household_runs(self):
-        fill(self, "federal_tax", "ontario_tax", "gst_credit")
+        fill(self, *MINIMAL_FEATURES)
         model = build(MINIMAL_SPEC, seed=1, checks="strict")
         result = model.run()
         uid = next(key[2] for key in result.tax_returns.system_keys() if key[0] == "CA")
@@ -326,7 +358,7 @@ class TestPublicPensionIncome(unittest.TestCase):
         from ..tax.income import IncomeType
         from ..tax_system import TaxInputs
 
-        fill(self, "federal_tax", "ontario_tax", "gst_credit")
+        fill(self, *MINIMAL_FEATURES)
         model = build(MINIMAL_SPEC, seed=1, checks="strict")
         model.step()
         rae = model.household.people["rae"]
@@ -435,7 +467,7 @@ class TestEngineGaps(unittest.TestCase):
 
     def test_the_person_block_reaches_the_pack(self):
         """The builder hands a person's people[].canada block to their Canadian profile."""
-        fill(self, "federal_tax", "ontario_tax", "gst_credit")
+        fill(self, *MINIMAL_FEATURES)
         model = build(_minimal(person={"canada": {"pension_split": "none"}}), seed=1, checks="strict")
         person = next(a for a in model.agents if isinstance(a, Person) and a.name == "Rae")
         self.assertIsInstance(person.profile("CA"), CAProfile)
@@ -444,7 +476,7 @@ class TestEngineGaps(unittest.TestCase):
     def test_a_canadian_event_compiles(self):
         """The CA fragment's builder compiles convert_rrsp_to_rrif into an engine event in the event's month; the
         conversion raises when it fires until the rrif feature is filled in."""
-        fill(self, "federal_tax", "ontario_tax", "gst_credit", "rrif")
+        fill(self, *MINIMAL_FEATURES, "rrif")
         event = {"action": "convert_rrsp_to_rrif", "person": "rae", "at": {"year": 2026, "month": 3}}
         model = build(_minimal(events=[event]), seed=1, checks="strict")
         (life_event,) = model.household.life_events.life_events
@@ -473,7 +505,7 @@ class TestEngineGaps(unittest.TestCase):
 
         def bank_at_end(**parts) -> float:
             case = unittest.TestCase()
-            fill(case, "federal_tax", "ontario_tax", "gst_credit", **parts)
+            fill(case, *MINIMAL_FEATURES, **parts)
             try:
                 spec = _minimal(meta={"end_year": 2027})
                 model = build(spec, seed=1, checks="strict")
@@ -492,7 +524,7 @@ class TestEngineGaps(unittest.TestCase):
         def capital_gain(system, disposition, person):
             asked.append(disposition)
 
-        fill(self, "federal_tax", "ontario_tax", "gst_credit", "non_registered_acb")
+        fill(self, *MINIMAL_FEATURES, "non_registered_acb")
         patcher = mock.patch.object(CATaxSystem, "capital_gain", capital_gain)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -511,13 +543,13 @@ class TestEngineGaps(unittest.TestCase):
     def test_a_canadian_household_needs_no_us_series(self):
         """Every model builds the U.S. year config each year; with no U.S. connection it is projected past the U.S.
         table by the reporting currency's inflation, so a Canadian household reporting in CAD needs no USD series."""
-        fill(self, "federal_tax", "ontario_tax", "gst_credit")
+        fill(self, *MINIMAL_FEATURES)
         build(_minimal(meta={"end_year": 2027}), seed=1, checks="strict").run()
 
     def test_a_spec_can_claim_a_canadian_pension(self):
         """A claim_public_pension of ca_cpp gives the person a claim on it from the event's age; making the claim
         raises until the cpp feature is filled in (the program's claim ages are the feature's)."""
-        fill(self, "federal_tax", "ontario_tax", "gst_credit", "cpp")
+        fill(self, *MINIMAL_FEATURES, "cpp")
         event = {"action": "claim_public_pension", "person": "rae", "at": {"year": 2026}, "program": "ca_cpp"}
         spec = _minimal(person={"canada": {"cpp": {"statement_at_65_monthly": 900}}}, events=[event])
         self.assertNotIn("unknown_reference", codes(validate_spec(loads(spec))))

@@ -943,9 +943,17 @@ class TaxSystem(Protocol):
         recorded with :meth:`record_withholding`, with the account as the payer."""
         ...
 
+    def withholds_at_payment(self, payer: Any, person: Any, category: str) -> bool:
+        """Whether this system withholds anything when ``payer`` (a pension or a public pension claim of its country)
+        pays ``person`` a payment of ``category``: a cheap check, in any model, before :meth:`payment_withholding` is
+        asked (False skips it). Default False."""
+        ...
+
     def payment_withholding(self, payer: Any, person: Any, amount: float, category: str) -> "list[PayrollItem]":
         """The tax withheld from a payment of ``amount`` (gross, in the payer's currency) that ``payer``, a pension or
-        a public pension claim of this system's country, makes to ``person``. ``category`` is the payment's income
+        a public pension claim of this system's country, makes to ``person``: a resident's withholding (a payer's
+        income tax withholding, a benefit's recovery tax) or a non-resident's source tax. Asked only when
+        :meth:`withholds_at_payment` says so. ``category`` is the payment's income
         category (``"pension"``, ``"pension_lump_sum"``, ``"public_pension"``). Each item is in the payer's
         currency: the payer pays it to the item's sink out of the payment, and the items are recorded with
         :meth:`record_withholding`, with the payer as the payer."""
@@ -1093,6 +1101,9 @@ class TaxSystemDefaults:
 
     def withdrawal_withholding(self, account: Any, amount: float, *, required: bool = False) -> "list[PayrollItem]":
         return []
+
+    def withholds_at_payment(self, payer: Any, person: Any, category: str) -> bool:
+        return False
 
     def payment_withholding(self, payer: Any, person: Any, amount: float, category: str) -> "list[PayrollItem]":
         return []

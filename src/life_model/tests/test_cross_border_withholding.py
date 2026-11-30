@@ -21,6 +21,11 @@ withholding from, nothing is collected, nothing is credited, and the return bill
 150,000 USD, which pays its minimum, 150,000 / (90 - 74) = 9,375 USD in the year. ZZ withholds 15% of each payment:
 1,406.25 USD = **5,625 ZZD** credited; its tax is 15% of 37,500 ZZD = **5,625 ZZD**, nothing more due.
 
+**A resident's pension withheld at payment in a one-country model** (:class:`TestWithholdingInAOneCountryModel`).
+Pia lives in ZZ, the model's only country, and a ZZ pension pays her 1,000 ZZD a month. A ZZ that withholds 10% from
+a resident's pension when it is paid takes 100 ZZD a month, **1,200 ZZD** credited; ZZ's tax is 10% of 12,000 =
+1,200, so nothing more is due. Without that rule nothing is withheld and the whole **1,200** is due.
+
 **A ZZ job paying USD** (:class:`TestAJobInAnotherCurrency`). Pat lives in ZZ and earns 48,000 USD a year from a ZZ
 job with a withholding policy: the 5% ZZ pension contribution, 2,400 USD, is **9,600 ZZD** of contributions on the
 return.
@@ -113,6 +118,34 @@ class TestAnAccountInAnotherCurrency(unittest.TestCase):
         result = zz.settled[(2030, rae.unique_id)][0]
         self.assertAlmostEqual(result.detail.nonresident_tax, 5_625.0, places=6)
         self.assertAlmostEqual(result.balance_due, 0.0, places=6)
+
+
+class TestWithholdingInAOneCountryModel(unittest.TestCase):
+    def _run(self, pct):
+        zz, _zy = register_stub_countries(self, zz=ZZTaxSystem(resident_withholding_pct=pct))
+        model = _model()
+        pia = _person(model, "Pia", 70, "ZZ")
+        BankAccount(pia, company="ZZ Bank", balance=5_000, interest_pct=0.0)
+        Pension(pia, company="ZZ Fund", vesting_years=0, benefit_annual=12_000, jurisdiction="ZZ")
+        _run(self, model)
+        self.assertFalse(model.multi_country)
+        return zz.settled[(2030, pia.unique_id)][0], model
+
+    def test_a_system_withholds_from_a_residents_pension_when_it_is_paid(self):
+        result, model = self._run(10.0)
+        frame = model.ledger.to_frame()
+        withheld = frame[frame.cause == "ZZ tax withheld at payment"]
+        self.assertEqual(len(withheld), 12)
+        self.assertAlmostEqual(withheld.amount.sum(), 1_200.0, places=6)
+        self.assertEqual(
+            tuple(round(v, 6) for v in (result.total, result.withheld, result.balance_due)), (1_200.0, 1_200.0, 0.0)
+        )
+
+    def test_a_system_that_does_not_declare_it_is_not_asked(self):
+        result = self._run(None)[0]
+        self.assertEqual(
+            tuple(round(v, 6) for v in (result.total, result.withheld, result.balance_due)), (1_200.0, 0.0, 1_200.0)
+        )
 
 
 class TestAJobInAnotherCurrency(unittest.TestCase):

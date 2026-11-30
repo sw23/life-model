@@ -55,6 +55,7 @@ from ...tax_system import (
 from .accounts import KIND_FEATURES
 from .calendar import CA_TAX_CALENDAR, benefit_year_months
 from .features import missing
+from .pensions import CA_OAS
 from .profile import ca_profile
 from .provinces import PROVINCES, require_pack
 from .returns import NO_PART, CAIncome, CAIncomeItem, CAReturn, TaxPart
@@ -294,15 +295,52 @@ class CATaxSystem(TaxSystemDefaults):
         raise missing("payroll")
 
     def record_withholding(self, job: Any, items: "tuple[PayrollItem, ...]") -> None:
-        """Record what was withheld for Canada from one payment toward the owner's return: income tax (an item
-        without a program) and each contribution with its wages."""
-        payments = ca_profile(job.owner).payments_for(job.model.year)
+        """Record what was withheld for Canada from one payment toward the payee's return: income tax (an item
+        without a program) and each contribution with its wages, in CAD at this month's rate. ``job`` is the payer: a
+        job (its ``owner``), an account, a pension or a public pension claim (its ``person``)."""
+        payee = getattr(job, "owner", None) or job.person
+        model = payee.model
+        currency = getattr(job, "currency", None) or self.currency
+
+        def cad(amount: float) -> float:
+            return amount if currency == self.currency else model.fx.convert(amount, currency, self.currency)
+
+        payments = ca_profile(payee).payments_for(model.year)
         for item in items:
             if item.program is None:
-                payments.withheld += item.employee
+                payments.withheld += cad(item.employee)
             else:
-                payments.contributions[item.name] = payments.contributions.get(item.name, 0.0) + item.employee
-                payments.contribution_wages[item.name] = payments.contribution_wages.get(item.name, 0.0) + item.wages
+                payments.contributions[item.name] = payments.contributions.get(item.name, 0.0) + cad(item.employee)
+                payments.contribution_wages[item.name] = payments.contribution_wages.get(item.name, 0.0) + cad(
+                    item.wages
+                )
+
+    def withholds_at_payment(self, payer: Any, person: Any, category: str) -> bool:
+        """Canada withholds from a pension's payment (the payer's income tax withholding, or a non-resident's tax)
+        and from Old Age Security (the recovery tax); not from the Canada Pension Plan."""
+        return category != "public_pension" or getattr(payer, "program", None) == CA_OAS.program
+
+    def payment_withholding(self, payer: Any, person: Any, amount: float, category: str) -> list[PayrollItem]:
+        """What a Canadian payer withholds from a payment to ``person``.
+
+        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until its feature is filled in:
+        ``cross_border`` for a non-resident (the non-resident tax), ``oas`` for Old Age Security (the recovery tax,
+        withheld over the July-to-June year from the return two years before), ``payroll`` for a pension (the
+        payer's income tax withholding)."""
+        model = person.model
+        if person.residence_at(model.year, model.month).country != self.country:
+            raise missing("cross_border")
+        if category == "public_pension":
+            raise missing("oas")
+        raise missing("payroll")
+
+    def withdrawal_withholding(self, account: Any, amount: float, *, required: bool = False) -> list[PayrollItem]:
+        """What is withheld from a withdrawal from a Canadian registered account (a lump-sum withdrawal's withholding,
+        the amount above a RRIF's minimum).
+
+        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the kind's feature is filled
+        in (:data:`~life_model.countries.ca.accounts.KIND_FEATURES`)."""
+        raise missing(KIND_FEATURES[account.kind.code])
 
     def payroll_checks(self, model: Any, year: int) -> list:
         """Nothing when no contribution was withheld for Canada this year; otherwise raises

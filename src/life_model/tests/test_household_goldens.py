@@ -236,9 +236,9 @@ class TestCanadianHouseholdGoldens(unittest.TestCase):
         passes, and a wrong line is reported with both values."""
         import tempfile
 
-        from .ca_fill import MINIMAL_SPEC, fill
+        from .ca_fill import MINIMAL_FEATURES, MINIMAL_SPEC, fill
 
-        fill(self, "federal_tax", "ontario_tax", "gst_credit")
+        fill(self, *MINIMAL_FEATURES)
         with tempfile.TemporaryDirectory() as root:
             directory = Path(root) / "ca_stub_fill_2026"
             directory.mkdir()

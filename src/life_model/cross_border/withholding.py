@@ -14,7 +14,9 @@ category, else at most the article's cap).
 registered account of the source country's kind, :meth:`~life_model.tax_system.TaxSystem.withdrawal_withholding`),
 ``"pension"`` (a :class:`~life_model.account.pension.Pension`) and ``"public_pension"`` (a
 :class:`~life_model.insurance.public_pension.PublicPensionClaim`), both through
-:meth:`~life_model.tax_system.TaxSystem.payment_withholding`. The payer posts the tax as a ``TAX`` ledger entry to
+:meth:`~life_model.tax_system.TaxSystem.payment_withholding` (asked when the system's
+:meth:`~life_model.tax_system.TaxSystem.withholds_at_payment` says so, in any model: a system may withhold from a
+resident too). The payer posts the tax as a ``TAX`` ledger entry to
 the source system's sink and the system records it toward the return.
 
 **On the return.** :meth:`NonresidentWithholding.tax_on` figures the year's tax on the non-resident months'
@@ -167,16 +169,16 @@ def withhold_from_payment(payer: Any, person: Any, amount: float, category: str,
     """Withhold country ``country``'s tax from a payment of ``amount`` (in ``currency``) that ``payer`` (a pension or a
     public pension claim) has just paid ``person`` (:meth:`~life_model.tax_system.TaxSystem.payment_withholding`):
     each item is paid from the person's banks to its sink as ``TAX``, and what was collected of it is recorded with
-    the system, still in ``currency`` (the payer's; the system converts it). Returns what was withheld. Only a model
-    with more than one country asks; a one-country model withholds nothing here."""
-    model = person.model
-    if amount <= 0 or not model.multi_country:
+    the system, still in ``currency`` (the payer's; the system converts it). Returns what was withheld. The system is
+    asked in any model, when it says it withholds from such a payment
+    (:meth:`~life_model.tax_system.TaxSystem.withholds_at_payment`)."""
+    if amount <= 0:
         return 0.0
     from ..countries import get_country
     from ..ledger import FlowKind
 
     system = get_country(country).tax_system
-    if system is None:
+    if system is None or not system.withholds_at_payment(payer, person, category):
         return 0.0
     items = [item for item in system.payment_withholding(payer, person, amount, category) if item.employee > 0]
     if not items:

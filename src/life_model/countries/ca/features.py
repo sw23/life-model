@@ -112,8 +112,8 @@ FEATURES: tuple[Feature, ...] = (
         "Payroll contributions and withholding",
         "CPP (base and first additional), CPP2 and EI on each paycheque with the employer's share, the refund of "
         "over-contributions across employers on the return, self-employed CPP, income tax withholding (a flat "
-        "rate, then the T4127 formulas) and instalments.",
-        "A Canadian resident with a job or self-employment.",
+        "rate, then the T4127 formulas), the payer's withholding on a pension, and instalments.",
+        "A Canadian resident with a job, self-employment or a pension paid in Canada.",
         ("tax_years.<year>.payroll",),
         (
             "CATaxSystem.withholds_from",
@@ -124,6 +124,7 @@ FEATURES: tuple[Feature, ...] = (
             "CATaxSystem.payroll_checks",
             "CATaxSystem.pays_instalments",
             "CATaxSystem.instalments",
+            "CATaxSystem.payment_withholding (a pension's payment)",
         ),
     ),
     Feature(
@@ -134,7 +135,7 @@ FEATURES: tuple[Feature, ...] = (
         "defined-contribution registered pension plans.",
         "An rrsp, spousal_rrsp or rpp_dc account; people[].canada.rrsp_room.",
         ("tax_years.<year>.accounts.rrsp",),
-        ("accounts: rrsp, spousal_rrsp, rpp_dc rules", "CATaxSystem.treatment"),
+        ("accounts: rrsp, spousal_rrsp, rpp_dc rules", "CATaxSystem.treatment", "CATaxSystem.withdrawal_withholding"),
     ),
     Feature(
         "rrif",
@@ -144,7 +145,12 @@ FEATURES: tuple[Feature, ...] = (
         "LIRA and its conversion to a LIF.",
         "An rrif or lira account; an RRSP (which must convert); a convert_rrsp_to_rrif event.",
         ("tax_years.<year>.accounts.rrif",),
-        ("accounts: rrif, lira rules", "CATaxSystem.treatment", "events.convert_to_rrif (convert_rrsp_to_rrif)"),
+        (
+            "accounts: rrif, lira rules",
+            "CATaxSystem.treatment",
+            "CATaxSystem.withdrawal_withholding",
+            "events.convert_to_rrif (convert_rrsp_to_rrif)",
+        ),
     ),
     Feature(
         "tfsa",
@@ -153,7 +159,7 @@ FEATURES: tuple[Feature, ...] = (
         "over-contribution tax, and the successor holder at death.",
         "A tfsa account; people[].canada.tfsa_room.",
         ("tax_years.<year>.accounts.tfsa",),
-        ("accounts: tfsa rules", "CATaxSystem.treatment"),
+        ("accounts: tfsa rules", "CATaxSystem.treatment", "CATaxSystem.withdrawal_withholding"),
     ),
     Feature(
         "fhsa",
@@ -162,7 +168,7 @@ FEATURES: tuple[Feature, ...] = (
         "withdrawal for a first home, the transfer to an RRSP, and closure at the plan's time limit.",
         "An fhsa account.",
         ("tax_years.<year>.accounts.fhsa",),
-        ("accounts: fhsa rules", "CATaxSystem.treatment"),
+        ("accounts: fhsa rules", "CATaxSystem.treatment", "CATaxSystem.withdrawal_withholding"),
     ),
     Feature(
         "hbp",
@@ -203,6 +209,7 @@ FEATURES: tuple[Feature, ...] = (
             "OldAgeSecurity.claim_range",
             "OldAgeSecurity.claim_ages",
             "the OAS recovery tax in CATaxSystem.federal_tax",
+            "CATaxSystem.payment_withholding (the recovery tax withheld from OAS)",
         ),
     ),
     Feature(
@@ -281,6 +288,7 @@ FEATURES: tuple[Feature, ...] = (
             "CATaxSystem.on_emigrate",
             "CATaxSystem.on_immigrate",
             "CATaxSystem.treatment (foreign kinds)",
+            "CATaxSystem.payment_withholding (a non-resident's tax)",
         ),
     ),
 )

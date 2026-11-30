@@ -374,6 +374,11 @@ class USTaxSystem(TaxSystemDefaults):
             return
         payroll.record(job, items)
 
+    def withholds_at_payment(self, payer: Any, person: Any, category: str) -> bool:
+        """Only in a model with more than one country: the U.S. withholds at payment only from a non-resident alien,
+        who lives in another country."""
+        return person.model.multi_country
+
     def payment_withholding(self, payer: Any, person: Any, amount: float, category: str) -> "list[PayrollItem]":
         """The tax on a non-resident alien withheld when a U.S. pension pays them: 30% of the payment, or the treaty's
         cap (:data:`~life_model.countries.us.cross_border.US_NONRESIDENT`)."""

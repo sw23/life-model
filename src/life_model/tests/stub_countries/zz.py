@@ -291,6 +291,9 @@ class ZZTaxSystem(TaxSystemDefaults):
     nonresident: NonresidentWithholding = field(default_factory=zz_nonresident)
     #: A foreign tax credit against the resident tax (None: none).
     foreign_tax_credit: "ForeignTaxCredit | None" = None
+    #: The percent of a ZZ pension's payment withheld from a resident when it is paid, credited on the return (None:
+    #: none).
+    resident_withholding_pct: float | None = None
 
     country = "ZZ"
     currency = "ZZD"
@@ -531,9 +534,27 @@ class ZZTaxSystem(TaxSystemDefaults):
         category = "pension" if required else "pension_lump_sum"
         return self.nonresident.withhold(self, "account", account.person, amount, category)
 
+    def withholds_at_payment(self, payer, person, category):
+        """ZZ is asked about every payment by a ZZ payer: its non-resident tax, and with
+        :attr:`resident_withholding_pct` a resident's pension."""
+        return True
+
     def payment_withholding(self, payer, person, amount, category):
         """The non-resident tax on a ZZ pension's or public pension's payment, when :attr:`nonresident` withholds from
-        that payer at payment."""
+        that payer at payment; with :attr:`resident_withholding_pct`, that percent of a pension's payment to a
+        resident."""
+        model = person.model
+        resident = person.residence_at(model.year, model.month).country == self.country
+        if self.resident_withholding_pct is not None and category != "public_pension" and resident:
+            return [
+                PayrollItem(
+                    "income_tax",
+                    amount * self.resident_withholding_pct / 100,
+                    system=self.country,
+                    sink="ZZ: revenue",
+                    description="ZZ tax withheld at payment",
+                )
+            ]
         kind = "public_pension" if category == "public_pension" else "pension"
         return self.nonresident.withhold(self, kind, person, amount, category)
 
