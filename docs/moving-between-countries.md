@@ -295,7 +295,10 @@ non-resident's estate).
 **Health and Social Security.** Medicare does not cover care abroad; a person back at 65 or later after full
 12-month periods abroad pays the Part B late-enrollment penalty, 10% per period, for life. An ACA marketplace policy
 ends when the person leaves. A person short of 40 credits whom a totalization agreement insures gets the
-theoretical PIA on the U.S. record times the U.S. credits over 40. There is no Windfall Elimination Provision or
+pro rata PIA of 20 CFR 404.1918: the relative earnings position (each year with U.S. quarters of coverage, its earnings
+over the year's national average wage, averaged per quarter) attributed to every computation year from age 22 to
+the year before full retirement age, the theoretical PIA on that record, times the U.S. quarters over the quarters of
+the benefit computation years, at most the PIA of the U.S. record alone. There is no Windfall Elimination Provision or
 Government Pension Offset (repealed by the Social Security Fairness Act for benefits after December 2023).
 
 **Expatriation** (an `expatriate` event, `countries.us.spec.expatriate`) raises `NotImplementedError`: the §877A exit
@@ -342,7 +345,7 @@ FBAR and Form 8938 are not modeled) and `medicare_part_b_gap` (a U.S. person abr
 | The marital deduction for a spouse who is not a citizen | None, in a model with more than one country (in a U.S.-only model every spouse is taken to be a citizen). | A qualified domestic trust (§2056(d)(2)), a spouse naturalized before the return is filed (§2056(d)(4)), and a treaty's marital credit. |
 | U.S. estate of a non-resident alien | Every asset situated in the U.S. counts; deductions prorated by the U.S. share. | The §2105 exclusions (bank deposits, life insurance), the marital credit of a treaty, and the step-up of the U.S. property's basis. |
 | Medicare abroad | Part B is taken to be dropped while abroad; the penalty counts the full 12-month periods from leaving (or 65) to the return. | Keeping Part B abroad, the general enrollment period's wait, and Part A premiums. |
-| Totalized Social Security | The theoretical PIA on the U.S. record times the U.S. credits over 40. | The agreement's own minimum (six U.S. quarters) and the foreign periods in the computation years. |
+| Totalized Social Security | The pro rata PIA of 20 CFR 404.1918 (relative earnings position, theoretical record and PIA, U.S. quarters over the coverage lifetime), with the model's wage index for years not yet published. | The agreement's own minimum of U.S. quarters, the average wages before 1951, the death and disability computations, and the other agreement's benefit formulas. |
 | Exchange gains on a loan (the stub ZY's) | The year's principal repaid (`Loan.principal_repaid_by_origination`: payments, a payoff at a sale, and the old loan's balance at a refinance, by the month each loan was borrowed), valued at the rate when borrowed less the year's average. | Each payment at its own month's rate; a home equity line's repayments. |
 
 ## Limitations

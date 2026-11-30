@@ -106,10 +106,20 @@ unified credit the credit is the larger of 13,000 and the tax on the $15,000,000
 65 or older are two full 12-month periods, so her Part B premium carries a **20%** penalty from then on. Bo's ACA
 marketplace policy ends when he leaves for ZY.
 
-**Social Security** (:class:`TestSocialSecurityAbroad`). Ty has 5 years (20 credits) of U.S. earnings and 30 years
-of ZZ coverage. Without a totalization agreement he is not insured (40 credits needed): no benefit. With one linking
-Social Security and the ZZ pension he is, and his PIA is the theoretical PIA on his U.S. record times 20 / 40. A ZZ
-pension does not reduce Social Security (no Windfall Elimination Provision: the Social Security Fairness Act
+**Social Security** (:class:`TestSocialSecurityAbroad`). Ty (born 1966-01, claiming at 67 in 2033, his full
+retirement age) has 5 years (20 credits) of U.S. earnings, $60,000 a year in 2015-2019, and 30 years of ZZ coverage.
+Without a totalization agreement he is not insured (40 credits needed): no benefit. With one linking Social Security
+and the ZZ pension he is, and his PIA is the pro rata PIA of 20 CFR 404.1918:
+
+* his relative earnings position: the mean of 60,000 / AWI(year) over 2015-2019, times 4 quarters a year over 4;
+* a theoretical record of that position times each year's AWI, from 1988 (age 22) to 2032 (the year before full
+  retirement age), indexed to 2026 (age 60): every year before 2026 indexes to the position times AWI(2026), and
+  2026-2032 are taken as they are;
+* the theoretical PIA on the highest 35 of them (the benefit computation years: 1988-2027, 40, less 5), with 2028's
+  bend points, times his 20 U.S. quarters over the 140 quarters of those 35 years, truncated to the dime. (The
+  earlier model padded his own five years with zeros and prorated by 20 / 40.)
+
+A ZZ pension does not reduce Social Security (no Windfall Elimination Provision: the Social Security Fairness Act
 repealed it for benefits payable for months after December 2023).
 
 **FICA on a foreign employer's wages** (:class:`TestFicaCoverage`). Alex, a U.S. citizen in Texas, works for a ZZ
@@ -638,14 +648,26 @@ class TestSocialSecurityAbroad(unittest.TestCase):
         return ss
 
     def test_totalization_insures_a_short_record_and_prorates_its_benefit(self):
+        from ..insurance.social_security import get_avg_wage_index, get_bend_points
+
         self.assertEqual(self._ty(totalization=False).primary_insurance_amount(), 0.0)
         self.doCleanups()
         ss = self._ty(totalization=True)
-        indexed = sorted(ss.get_indexed_income_history(), reverse=True)
-        aime = round(sum(indexed[:35]) / (35 * 12))
-        theoretical = ss._formula_pia(aime, ss.person.get_year_at_age(62))
-        self.assertGreater(theoretical, 0)
-        self.assertAlmostEqual(ss.primary_insurance_amount(2026), int(theoretical * 20 / 40 * 10) / 10.0, places=6)
+        model = ss.model
+
+        def awi(year):
+            return get_avg_wage_index(year, model.config, economy=model.economy)
+
+        position = sum(60_000 / awi(year) for year in range(2015, 2020)) / 20 * 4
+        record = [position * awi(2026)] * (2026 - 1988) + [position * awi(year) for year in range(2026, 2033)]
+        aime = round(sum(sorted(record, reverse=True)[:35]) / (35 * 12))
+        first, second = get_bend_points(2028, model.config, economy=model.economy)
+        theoretical = 0.9 * min(aime, first) + 0.32 * min(max(0, aime - first), second - first)
+        theoretical += 0.15 * max(0, aime - second)
+        theoretical = int(theoretical * 10) / 10.0
+        expected = int(theoretical * 20 / 140 * 10) / 10.0
+        self.assertGreater(expected, 0)
+        self.assertAlmostEqual(ss.primary_insurance_amount(2026), expected, places=6)
 
     def test_a_foreign_pension_does_not_reduce_social_security(self):
         from ..insurance.social_security import SocialSecurity

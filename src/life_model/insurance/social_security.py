@@ -660,24 +660,62 @@ class SocialSecurity(LifeModelAgent):
         return 1.0
 
     def _totalized_pia(self, year_of_age_62: int) -> float:
-        """The PIA of a person short of the minimum credits who is insured through a totalization agreement
-        (``USSocialSecurity.eligible``): the theoretical PIA on the U.S. earnings record (as if fully insured) times
-        the U.S. credits over the minimum, truncated to the dime (the SSA's pro-rata totalization benefit). 0 when not
-        insured that way."""
+        """The pro rata PIA of a person short of the minimum credits whom a totalization agreement insures
+        (``USSocialSecurity.eligible``), by 20 CFR 404.1918; 0 when not insured that way:
+
+        1. the relative earnings position: each year with a U.S. quarter of coverage, its covered earnings over that
+           year's national average wage (for the year before the year of 62 and later, the latest one published by
+           then, the year two before it), summed, over the quarters of coverage, times 4;
+        2. a theoretical record: that position times each computation base year's average wage, at most the year's
+           wage base, from the year the person turns 22 to the year before full retirement age, and any other year
+           with U.S. earnings, before the year of entitlement (the claim's);
+        3. the theoretical PIA on it (indexed at 60, the highest benefit computation years, the bend points of the year
+           of 62);
+        4. times the U.S. quarters of coverage over the quarters of the benefit computation years (the coverage
+           lifetime), truncated to the dime, and at most the PIA the U.S. record alone gives.
+
+        The cap on a year with one to three quarters of coverage (404.1918(b)(3)) never binds since 1978: such a year's
+        earnings are under four quarters' amount, far below a quarter of the wage base."""
         from ..countries.us.social_security import US_SOCIAL_SECURITY
 
         config, economy = self.model.config, self.model.economy
-        history = self.income_history
-        credits = sum(x.get_credits(config, economy) for x in history)
-        needed = get_min_eligible_credits(config)
-        if credits <= 0 or not US_SOCIAL_SECURITY.eligible(self.person, self.model.year):
+        history = [x for x in self.income_history if x.year >= 1951]
+        credits = {x.year: x.get_credits(config, economy) for x in history}
+        quarters = sum(credits.values())
+        if quarters <= 0 or not US_SOCIAL_SECURITY.eligible(self.person, self.model.year):
             return 0.0
-        age_60_year = self.person.get_year_at_age(60)
-        indexed = sorted((x.get_indexed_amount(age_60_year, config, economy) for x in history), reverse=True)
-        max_years = get_max_years_of_income(config)
-        aime = round(sum(indexed[:max_years]) / (max_years * 12))
-        theoretical = self._formula_pia(aime, year_of_age_62)
-        return int(theoretical * min(credits, needed) / needed * 10) / 10.0
+        person = self.person
+        published = year_of_age_62 - 2
+
+        def average_wage(year: int) -> float:
+            return get_avg_wage_index(year, config, economy=economy)
+
+        position = (
+            sum(x.amount / average_wage(min(x.year, published)) for x in history if credits[x.year] > 0) / quarters * 4
+        )
+        first = max(1951, person.get_year_at_age(22))
+        entitlement = self.withdrawal_start_year
+        last = min(entitlement, person.get_period_at_age(self.normal_retirement_age)[0]) - 1
+        years = set(range(first, last + 1)) | {x.year for x in history if x.amount > 0 and x.year < entitlement}
+        theoretical = [
+            Income(
+                year,
+                min(
+                    position * average_wage(year), self.model.config_for_year(year).tax.fica.social_security_max_income
+                ),
+            )
+            for year in sorted(years)
+        ]
+        computation_years = max(2, year_of_age_62 - 1 - first + 1 - 5)
+        age_60_year = person.get_year_at_age(60)
+
+        def formula_pia(record: "list[Income]") -> float:
+            indexed = sorted((x.get_indexed_amount(age_60_year, config, economy) for x in record), reverse=True)
+            aime = round(sum(indexed[:computation_years]) / (computation_years * 12))
+            return self._formula_pia(aime, year_of_age_62)
+
+        pro_rata = int(formula_pia(theoretical) * quarters / (4 * computation_years) * 10) / 10.0
+        return min(pro_rata, formula_pia(history))
 
     def primary_insurance_amount(self, current_year: int | None = None) -> float:
         """The unreduced PIA (the benefit at full retirement age) in ``current_year``, with COLAs: from
