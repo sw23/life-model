@@ -33,9 +33,9 @@ class Dependent(LifeModelAgent):
       when ``lives_with`` the supporter (``qualifies_for_head_of_household``, a U.S. alias entry);
     * a state dependent exemption or credit where the state has one.
 
-    ``support_annual`` (start-year dollars, grown by inflation) is charged a twelfth a month to the
-    supporter's spending, like a child's cost. Support itself is not deductible; medical costs paid for a
-    dependent are not modeled separately.
+    ``support_annual`` (in the supporter's currency, start-year terms, grown by inflation) is charged a
+    twelfth a month to the supporter's spending, like a child's cost. Support itself is not deductible; medical
+    costs paid for a dependent are not modeled separately.
     """
 
     STATS_OWNED = frozenset({"stat_dependent_costs"})
@@ -59,9 +59,10 @@ class Dependent(LifeModelAgent):
             relationship: One of :data:`RELATIONSHIPS` (default ``"parent"``).
             birth_year: The dependent's birth year (informational).
             gross_income_annual: The dependent's own gross income a year (Social Security benefits do not
-                count), in start-year dollars; at or above the year's limit the dependent does not qualify.
-            support_annual: What the supporter spends on the dependent a year (start-year dollars, grown by
-                inflation), paid a twelfth a month.
+                count), in the supporter's currency (start-year terms); at or above the year's limit the
+                dependent does not qualify.
+            support_annual: What the supporter spends on the dependent a year (in the supporter's currency,
+                start-year terms, grown by inflation), paid a twelfth a month.
             lives_with: Whether the dependent lives with the supporter (needed for head of household unless
                 the dependent is a parent).
         """
@@ -81,7 +82,7 @@ class Dependent(LifeModelAgent):
         self.model.registries.qualifying_relatives.register(person, self)
 
     def gross_income(self, year: int) -> float:
-        """The dependent's gross income in ``year`` (nominal: start-year dollars grown by inflation)."""
+        """The dependent's gross income in ``year`` (nominal: the start-year amount grown by inflation)."""
         return self.gross_income_annual * self.model.economy.cumulative_inflation(year)
 
     def qualifies(self, year: int, country: str | None = None) -> bool:

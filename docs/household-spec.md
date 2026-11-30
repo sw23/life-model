@@ -292,7 +292,7 @@ Builds: `Spending`.
 
 ## SpendingCategory
 
-A categorized spending line: a yearly or monthly amount in start-year dollars, grown every year, paid in the years ``start_year`` through ``end_year`` (a multi-year expense).
+A categorized spending line: a yearly or monthly amount in the person's currency (start-year terms), grown every year, paid in the years ``start_year`` through ``end_year`` (a multi-year expense).
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
@@ -320,7 +320,7 @@ Builds: `Job + Salary`.
 | `stock_plan` | [StockPlan](#stockplan) (optional) |  | — |  | RSU plan attached to this job. |
 | `start_year` | integer \\| string (optional) | year | — | `Job.start_year` | First year (or YYYY-MM month) the job pays; unset: from the start. |
 | `end_year` | integer \\| string (optional) | year | — | `Job.end_year` | Last year (its December, or the YYYY-MM month) the job pays; then the job ends (no more pay, match or vests; unvested match is forfeited). |
-| `bonus_fixed_annual` | number (optional) | money/year | — | `Bonus.fixed_annual` | Fixed-dollar yearly bonus (added to any bonus_pct target). |
+| `bonus_fixed_annual` | number (optional) | money/year | — | `Bonus.fixed_annual` | Fixed yearly bonus in the job's currency (added to any bonus_pct target). |
 | `bonus_range_pct` | list[number, number] (optional) | percent | — | `Bonus.range_pct` | Payout range of the bonus as percents of target, e.g. [50, 150]: each year's multiplier is drawn between them (seeded). |
 | `signon_bonus` | number | money | `0.0` | `Bonus.signon` | One-time sign-on bonus with the first paycheck. |
 | `raises` | list[list[integer, number]] (optional) |  | — | `Salary.raises` | (year, raise percent) pairs: the raise taking effect in each listed year (raise_pct applies to the others). |
@@ -364,7 +364,7 @@ Builds: `StockGrant`.
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `grant_year` | integer | year | **required** | `StockGrant.grant_year` | Year granted. |
-| `value` | number | money | **required** | `StockGrant.value_at_grant` | Grant value at grant (the award's dollar value). |
+| `value` | number | money | **required** | `StockGrant.value_at_grant` | Grant value at grant (the award's value, in the job's currency). |
 | `vesting_schedule_pct` | list[number] | percent | **required** | `StockGrant.schedule` | Percent vesting 1, 2, ... years after the grant year (must sum to 100). |
 | `unvested_value` | number (optional) | money | — | `StockGrant.unvested_value` | Current market value of the still-unvested shares, from the equity statement (revalues the grant); unset keeps it at its grant value. |
 
@@ -985,7 +985,7 @@ Annual cap on lump-sum principal payments.
 
 ## HomeExpenses
 
-Recurring costs of owning a home. Property tax is a dollar bill (property_tax_annual), a percent of an assessed value, or a percent of the market value; insurance a dollar premium or a percent of the market value.
+Recurring costs of owning a home, in the home's currency. Property tax is a fixed bill (property_tax_annual), a percent of an assessed value, or a percent of the market value; insurance a fixed premium or a percent of the market value.
 
 Builds: `HomeExpenses`.
 
@@ -1126,7 +1126,7 @@ Opt-in healthcare cost agents.
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `medical_costs` | boolean |  | `False` | `MedicalCosts` | Age-banded out-of-pocket medical costs. |
-| `medical_costs_annual` | number (optional) | money/year | — | `MedicalCosts.annual_cost` | The person's own yearly medical cost (start-year dollars, medical inflation) instead of the configured age bands; implies medical_costs. |
+| `medical_costs_annual` | number (optional) | money/year | — | `MedicalCosts.annual_cost` | The person's own yearly medical cost (in the person's currency, start-year terms, medical inflation) instead of the configured age bands; implies medical_costs. |
 | `medicare` | boolean |  | `False` | `Medicare` | Medicare premiums and IRMAA from the eligibility age. |
 | `long_term_care` | boolean |  | `False` | `LongTermCare` | Long-term-care need: a monthly onset hazard from the configured start age, an episode in home care, assisted living or a nursing home (each with its cost and a higher death hazard), claimed against any ltc insurance. |
 | `medicaid` | boolean |  | `False` | `LongTermCare.medicaid` | Medicaid pays long-term care once countable assets are spent down to the limit (a spouse at home keeps the resource allowance); the person pays their income above the personal needs allowance. Without it an unpaid care cost becomes debt. Needs long_term_care. |
@@ -1162,9 +1162,9 @@ Builds: `Child`.
 | `name` | string |  | **required** | `Child.name` | Child's name. |
 | `birth_year` | integer | year | **required** | `Child.birth_year` | Birth year (future years are planned births). |
 | `birth_month` | integer (optional) | month | — | `Child.birth_month` | Birth month (1-12). The cost bands, the college months and the end of care_expenses_annual follow the child's exact age: they change in the birthday month (care stops at the 13th birthday). Unset: January is assumed, so they change in January of the birthday year. |
-| `cost_override_annual` | number (optional) | money/year | — | `Child.cost_annual` | This child's yearly cost while a dependent (birth to 18), in start-year dollars, instead of the configured childcare and school-age bands (see 'Child cost bands' below for their amounts). These costs are added on top of spending.amount_annual, which excludes modeled child costs: if the household budget already includes the child, set 0. Not counted as dependent care: use care_expenses_annual. |
-| `college_cost_annual` | number (optional) | money/year | — | `Child.college_cost_annual` | This child's yearly college cost (start-year dollars) instead of the configured college band (see 'Child cost bands' below), paid from the child's 529 plans first. 0: no college costs. |
-| `care_expenses_annual` | number | money/year | `0.0` | `Child.care_expenses_annual` | Dependent care (after-school care, day camp) paid until the child's 13th birthday (the month of it with birth_month; January of that year without), on top of the age-band cost, in start-year dollars. The childcare band's cost (under 6) already counts as care expenses for the dependent care credit. |
+| `cost_override_annual` | number (optional) | money/year | — | `Child.cost_annual` | This child's yearly cost while a dependent (birth to 18), in the parent's currency (start-year terms), instead of the configured childcare and school-age bands (see 'Child cost bands' below for their amounts). These costs are added on top of spending.amount_annual, which excludes modeled child costs: if the household budget already includes the child, set 0. Not counted as dependent care: use care_expenses_annual. |
+| `college_cost_annual` | number (optional) | money/year | — | `Child.college_cost_annual` | This child's yearly college cost (in the parent's currency, start-year terms) instead of the configured college band (see 'Child cost bands' below), paid from the child's 529 plans first. 0: no college costs. |
+| `care_expenses_annual` | number | money/year | `0.0` | `Child.care_expenses_annual` | Dependent care (after-school care, day camp) paid until the child's 13th birthday (the month of it with birth_month; January of that year without), on top of the age-band cost, in the parent's currency (start-year terms). The childcare band's cost (under 6) already counts as care expenses for the dependent care credit. |
 | `interest_annual` | number | money/year | `0.0` | `Child.interest_annual` | The child's own interest income (a custodial account, not part of the household's balances), reported by the parents on Form 8814 (kiddie tax). |
 | `dividends_annual` | number | money/year | `0.0` | `Child.dividends_annual` | The child's own qualified dividends (same as interest_annual). |
 
@@ -1196,8 +1196,8 @@ Builds: `Dependent`.
 | `name` | string |  | **required** | `Dependent.name` | The dependent's name. |
 | `relationship` | `"parent"` \\| `"grandparent"` \\| `"sibling"` \\| `"adult_child"` \\| `"other_relative"` \\| `"member_of_household"` |  | `"parent"` | `Dependent.relationship` | Relationship to the person. |
 | `birth_year` | integer (optional) | year | — | `Dependent.birth_year` | Birth year. |
-| `gross_income_annual` | number | money/year | `0.0` | `Dependent.gross_income_annual` | The dependent's own gross income (Social Security does not count), in start-year dollars. |
-| `support_annual` | number | money/year | `0.0` | `Dependent.support_annual` | What the person spends supporting the dependent, in start-year dollars (paid monthly). |
+| `gross_income_annual` | number | money/year | `0.0` | `Dependent.gross_income_annual` | The dependent's own gross income (Social Security does not count), in the person's currency (start-year terms). |
+| `support_annual` | number | money/year | `0.0` | `Dependent.support_annual` | What the person spends supporting the dependent, in the person's currency (start-year terms; paid monthly). |
 | `lives_with` | boolean |  | `False` | `Dependent.lives_with` | Lives with the person (needed for head of household unless a parent). |
 
 ## SelfEmployment
@@ -1582,7 +1582,7 @@ Change (or start) the person's recurring contribution into an account from this 
 | `action` | `"change_contribution"` |  | **required** |  |  |
 | `account` | string |  | **required** |  | Account id (one of the person's accounts). |
 | `bucket` | `"pretax"` \\| `"roth"` \\| `"after_tax"` (optional) |  | — |  | For a 401k: which bucket (default pretax). |
-| `amount_annual` | number (optional) | money/year | — |  | New dollars per year. |
+| `amount_annual` | number (optional) | money/year | — |  | New amount per year, in the account's currency. |
 | `pay_pct` | number (optional) | percent | — |  | New percent of gross pay. |
 | `max_out` | boolean |  | `False` |  | Contribute the account's annual limit. |
 

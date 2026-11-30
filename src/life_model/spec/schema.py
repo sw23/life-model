@@ -16,7 +16,7 @@ Conventions (enforced by the field types and :mod:`life_model.spec.validate`):
 * **Units.** Every rate field ends in ``_pct`` and is a percentage: ``4.5`` means 4.5%. A value in
   ``(0, 1)`` on a field whose typical magnitude is above 1 produces a "did you mean 4.5?" warning.
 * **Periods.** Every flow states its period: ``*_annual`` (per year) or ``*_monthly`` (per month).
-  Balances, prices and one-time amounts are plain dollars at the as-of date.
+  Balances, prices and one-time amounts are plain amounts in the holder's currency at the as-of date.
 * **Signs.** Money is never negative: debts are entered as positive balances.
 * **Growth.** Fields typed ``GrowthPct`` take a percentage or the string ``"economy"``, which
   follows the simulation economy (inflation, wage growth, the account's asset-class return or home
@@ -497,7 +497,7 @@ class At(SpecModel):
 
 
 class SpendingCategory(SpecModel):
-    """A categorized spending line: a yearly or monthly amount in start-year dollars, grown
+    """A categorized spending line: a yearly or monthly amount in the person's currency (start-year terms), grown
     every year, paid in the years ``start_year`` through ``end_year`` (a multi-year expense)."""
 
     amount_annual: NonNegativeMoney | None = spec_field(
@@ -701,7 +701,9 @@ class StockGrant(SpecModel):
 
     grant_year: Year = spec_field(description="Year granted.", unit="year", core="StockGrant.grant_year")
     value: NonNegativeMoney = spec_field(
-        description="Grant value at grant (the award's dollar value).", unit="money", core="StockGrant.value_at_grant"
+        description="Grant value at grant (the award's value, in the job's currency).",
+        unit="money",
+        core="StockGrant.value_at_grant",
     )
     vesting_schedule_pct: list[NonNegativePercent] = spec_field(
         description="Percent vesting 1, 2, ... years after the grant year (must sum to 100).",
@@ -882,7 +884,7 @@ class Job(SpecModel):
     )
     bonus_fixed_annual: NonNegativeMoney | None = spec_field(
         None,
-        description="Fixed-dollar yearly bonus (added to any bonus_pct target).",
+        description="Fixed yearly bonus in the job's currency (added to any bonus_pct target).",
         unit="money/year",
         core="Bonus.fixed_annual",
     )
@@ -2239,9 +2241,9 @@ class Mortgage(_LoanTerms):
 
 
 class HomeExpenses(SpecModel):
-    """Recurring costs of owning a home. Property tax is a dollar bill (property_tax_annual), a percent of an
-    assessed value, or a percent of the market value; insurance a dollar premium or a percent of the market
-    value."""
+    """Recurring costs of owning a home, in the home's currency. Property tax is a fixed bill (property_tax_annual),
+    a percent of an assessed value, or a percent of the market value; insurance a fixed premium or a percent of the
+    market value."""
 
     CORE_CLASS = "HomeExpenses"
 
@@ -2713,8 +2715,8 @@ class Healthcare(SpecModel):
     medical_costs: bool = spec_field(False, description="Age-banded out-of-pocket medical costs.", core="MedicalCosts")
     medical_costs_annual: NonNegativeMoney | None = spec_field(
         None,
-        description="The person's own yearly medical cost (start-year dollars, medical inflation) instead of the "
-        "configured age bands; implies medical_costs.",
+        description="The person's own yearly medical cost (in the person's currency, start-year terms, medical "
+        "inflation) instead of the configured age bands; implies medical_costs.",
         unit="money/year",
         core="MedicalCosts.annual_cost",
     )
@@ -2804,13 +2806,15 @@ class Dependent(SpecModel):
     birth_year: Year | None = spec_field(None, description="Birth year.", unit="year", core="Dependent.birth_year")
     gross_income_annual: NonNegativeMoney = spec_field(
         0.0,
-        description="The dependent's own gross income (Social Security does not count), in start-year dollars.",
+        description="The dependent's own gross income (Social Security does not count), in the person's currency "
+        "(start-year terms).",
         unit="money/year",
         core="Dependent.gross_income_annual",
     )
     support_annual: NonNegativeMoney = spec_field(
         0.0,
-        description="What the person spends supporting the dependent, in start-year dollars (paid monthly).",
+        description="What the person spends supporting the dependent, in the person's currency (start-year "
+        "terms; paid monthly).",
         unit="money/year",
         core="Dependent.support_annual",
     )
@@ -2882,26 +2886,28 @@ class Child(SpecModel):
     )
     cost_override_annual: NonNegativeMoney | None = spec_field(
         None,
-        description="This child's yearly cost while a dependent (birth to 18), in start-year dollars, instead of "
-        "the configured childcare and school-age bands (see 'Child cost bands' below for their amounts). These "
-        "costs are added on top of spending.amount_annual, which excludes modeled child costs: if the household "
-        "budget already includes the child, set 0. Not counted as dependent care: use care_expenses_annual.",
+        description="This child's yearly cost while a dependent (birth to 18), in the parent's currency "
+        "(start-year terms), instead of the configured childcare and school-age bands (see 'Child cost bands' "
+        "below for their amounts). These costs are added on top of spending.amount_annual, which excludes modeled "
+        "child costs: if the household budget already includes the child, set 0. Not counted as dependent care: "
+        "use care_expenses_annual.",
         unit="money/year",
         core="Child.cost_annual",
     )
     college_cost_annual: NonNegativeMoney | None = spec_field(
         None,
-        description="This child's yearly college cost (start-year dollars) instead of the configured college band "
-        "(see 'Child cost bands' below), paid from the child's 529 plans first. 0: no college costs.",
+        description="This child's yearly college cost (in the parent's currency, start-year terms) instead of the "
+        "configured college band (see 'Child cost bands' below), paid from the child's 529 plans first. 0: no "
+        "college costs.",
         unit="money/year",
         core="Child.college_cost_annual",
     )
     care_expenses_annual: NonNegativeMoney = spec_field(
         0.0,
         description="Dependent care (after-school care, day camp) paid until the child's 13th birthday (the month "
-        "of it with birth_month; January of that year without), on top of the age-band cost, in start-year "
-        "dollars. The childcare band's cost (under 6) already counts as care expenses for the dependent care "
-        "credit.",
+        "of it with birth_month; January of that year without), on top of the age-band cost, in the parent's "
+        "currency (start-year terms). The childcare band's cost (under 6) already counts as care expenses for the "
+        "dependent care credit.",
         unit="money/year",
         core="Child.care_expenses_annual",
     )
@@ -3595,7 +3601,9 @@ class ChangeContributionEvent(EventBase):
     bucket: Literal["pretax", "roth", "after_tax"] | None = spec_field(
         None, description="For a 401k: which bucket (default pretax)."
     )
-    amount_annual: NonNegativeMoney | None = spec_field(None, description="New dollars per year.", unit="money/year")
+    amount_annual: NonNegativeMoney | None = spec_field(
+        None, description="New amount per year, in the account's currency.", unit="money/year"
+    )
     pay_pct: NonNegativePercent | None = spec_field(
         None, description="New percent of gross pay.", unit="percent", le=100
     )

@@ -35,7 +35,7 @@ class MedicalCosts(LifeModelAgent):
 
         Args:
             person: The person who incurs these costs.
-            annual_cost: The person's own yearly medical cost in start-year dollars instead of the
+            annual_cost: The person's own yearly medical cost in the person's currency (start-year terms) instead of the
                 configured age bands (keyword-only), indexed by medical inflation.
 
         A HEALTH :class:`~life_model.insurance.general_insurance.Insurance` policy with an out-of-pocket

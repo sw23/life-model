@@ -37,18 +37,18 @@ class Child(LifeModelAgent):
             name: The name of the child
             birth_year: The year the child was born
             care_expenses_annual: Dependent care (after-school care, day camp, ...) paid for the child
-                while under 13, on top of the age-band cost, in start-year dollars (grown by inflation like
-                the bands). The childcare band's cost (under 6) already counts as care expenses for the
-                child and dependent care credit and a dependent-care FSA.
+                while under 13, on top of the age-band cost, in the parent's currency (start-year terms,
+                grown by inflation like the bands). The childcare band's cost (under 6) already counts as care
+                expenses for the child and dependent care credit and a dependent-care FSA.
             interest_annual: The child's own interest income (e.g. a custodial account outside the
                 household's balances) each year, for the kiddie tax (the parents report it on Form 8814).
             dividends_annual: The child's own qualified dividends each year (same).
             cost_annual: This child's yearly cost while a dependent (birth to ``adult_age``), in
-                start-year dollars, instead of the configured childcare and school-age bands.
+                the parent's currency (start-year terms), instead of the configured childcare and school-age bands.
                 Unlike the childcare band it is not counted as dependent care for the credit: enter care
                 in ``care_expenses_annual``.
-            college_cost_annual: This child's yearly college cost, in start-year dollars, instead of the
-                configured college band.
+            college_cost_annual: This child's yearly college cost, in the parent's currency (start-year
+                terms), instead of the configured college band.
             birth_month: The month (1-12) the child was born. The age bands, the college years and the end
                 of ``care_expenses_annual`` follow the child's exact age: they change in the month of the
                 birthday (care stops at the 13th birthday). None assumes January, so they change in January
