@@ -61,6 +61,10 @@ first month). ZZ has no property rules.
 **Cost levels**: :data:`~._common.STUB_COST_LEVELS` in ZZD, through ZZ's config model
 (:class:`~._common.StubConfigModel`, which holds nothing else).
 
+**Dependents and gifts**: a ZZ qualifying relative has under :data:`ZZ_DEPENDENT_INCOME_LIMIT` (5,000 ZZD) of gross
+income, and an irrevocable gift above :data:`ZZ_GIFT_EXCLUSION` (10,000 ZZD) a recipient a year uses the donor's
+lifetime exemption.
+
 **Invariant**: :func:`zz_taxes_non_negative` (no ZZ return has a negative resident or non-resident tax), run after
 ``payroll_maximums`` for a model that involves ZZ. **Tools**: ZZ declares a tool of its own, ``zz_statement``, which
 supports a household that involves ZZ alone.
@@ -124,6 +128,8 @@ __all__ = [
     "ZZ_CARE_AID_COPAY_PCT",
     "ZZ_CARE_AID_LIMIT",
     "ZZ_CURRENCY",
+    "ZZ_DEPENDENT_INCOME_LIMIT",
+    "ZZ_GIFT_EXCLUSION",
     "ZZ_HEALTH_PREMIUM",
     "ZZ_HEALTH_SYSTEM",
     "ZZ_MORTALITY_Q",
@@ -163,6 +169,10 @@ ZZ_PENSION_PCT = 1.0
 ZZ_PENSION_CONTRIBUTION_PCT = 5.0
 #: The full pack's yearly wage maximum for the pension contribution, ZZD (per employer; refunded across employers).
 ZZ_PAYROLL_MAXIMUM = 40_000.0
+#: ZZ's qualifying-relative income test: a dependent with this gross income or more (ZZD a year) does not qualify.
+ZZ_DEPENDENT_INCOME_LIMIT = 5_000.0
+#: ZZ's gift tax: the gifts to one recipient a year (ZZD) that use none of the donor's lifetime exemption.
+ZZ_GIFT_EXCLUSION = 10_000.0
 #: The ZZ kinds whose withdrawals by a non-resident have the non-resident tax withheld.
 _WITHHELD_KINDS = frozenset({"zz_rsp", "zz_rif"})
 
@@ -557,6 +567,16 @@ class ZZTaxSystem(TaxSystemDefaults):
     def lot_basis(self, model) -> dict:
         """ZZ's own basis of the lots it reset in ``model``: ``id(lot) -> [lot, basis]`` (the basis record's)."""
         return self.basis(model).held
+
+    # -- dependents and gifts -------------------------------------------------------------------------
+
+    def dependent_income_limit(self, dependent, year):
+        """A ZZ qualifying relative has under :data:`ZZ_DEPENDENT_INCOME_LIMIT` of gross income."""
+        return ZZ_DEPENDENT_INCOME_LIMIT
+
+    def gift_exclusion(self, donor, year):
+        """Gifts above :data:`ZZ_GIFT_EXCLUSION` a recipient a year use the donor's lifetime exemption."""
+        return ZZ_GIFT_EXCLUSION
 
     # -- the year end ---------------------------------------------------------------------------------
 

@@ -7,6 +7,7 @@ import html
 from enum import Enum
 from typing import ClassVar
 
+from ..countries import get_country
 from ..economy import annual_to_monthly
 from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
@@ -124,10 +125,11 @@ class Trust(LifeModelAgent):
     def fund(self, amount: float) -> float:
         """Move cash from the grantor into the trust.
 
-        For an irrevocable trust, the year's contributions above the annual gift exclusion
-        consume the grantor's remaining unified estate-tax exemption
-        (``grantor.estate_exemption_used``); a revocable trust is transparent, so funding it has
-        no gift consequence.
+        For an irrevocable trust, the year's contributions above the annual gift exclusion of the
+        grantor's residence country's tax system (:meth:`~life_model.tax_system.TaxSystem.gift_exclusion`)
+        consume the grantor's remaining lifetime exemption (``grantor.estate_exemption_used``; the U.S.
+        unified estate-tax exemption); a country without a gift tax counts none of it. A revocable trust is
+        transparent, so funding it has no gift consequence.
 
         Args:
             amount: Amount to move in (limited by the grantor's available bank balance).
@@ -150,8 +152,8 @@ class Trust(LifeModelAgent):
             return 0.0
         self.balance += transferred
 
-        if self.trust_type == TrustType.IRREVOCABLE:
-            exclusion = self.model.tax_params_for_year(self.model.year).gift_exclusion
+        exclusion = self._gift_exclusion() if self.trust_type == TrustType.IRREVOCABLE else None
+        if exclusion is not None:
             prior_excess = max(0.0, self.contributions_this_year - exclusion)
             self.contributions_this_year += transferred
             new_excess = max(0.0, self.contributions_this_year - exclusion)
@@ -160,6 +162,11 @@ class Trust(LifeModelAgent):
         else:
             self.contributions_this_year += transferred
         return transferred
+
+    def _gift_exclusion(self) -> float | None:
+        """This year's gift exclusion of the grantor's residence country's tax system (None: no gift tax there)."""
+        system = get_country(self.grantor.residence.country).tax_system
+        return None if system is None else system.gift_exclusion(self.grantor, self.model.year)
 
     def distribute(self, amount: float, beneficiary: Person) -> float:
         """Distribute cash from the trust to a beneficiary (tax-free basis, a simplification).

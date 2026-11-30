@@ -10,7 +10,8 @@ Property rules belong to the property's country. A country pack supplies :class:
 situs). They cover:
 
 * :meth:`~PropertyRules.mortgage_insurance`: the year's mortgage default insurance premium (U.S. PMI, paid a twelfth
-  a month);
+  a month), and :meth:`~PropertyRules.mortgage_insurance_ltv`: the loan-to-value percents at which it is cancelled
+  and terminated (``Home.pmi_active``);
 * :meth:`~PropertyRules.transfer_tax`: a transfer tax paid at closing, as a :class:`~life_model.death.Charge` (the
   closing cash includes it, :func:`~life_model.housing.closing.closing_transfer_tax`);
 * :meth:`~PropertyRules.financed_premium`: a mortgage default insurance premium charged once at a purchase and added to
@@ -57,6 +58,13 @@ class PropertyRules(Protocol):
         """The year's mortgage default insurance premium on ``home`` (a twelfth is paid each month)."""
         ...
 
+    def mortgage_insurance_ltv(self, home: Any) -> "tuple[float, float] | None":
+        """``(cancel, terminate)``: the loan-to-value percents of ``home``'s original value at which its mortgage
+        insurance ends, once the balance reaches ``cancel`` and once the original schedule reaches ``terminate``
+        (``Home.pmi_active``; the U.S.: the Homeowners Protection Act's 80% and 78%); None: it is not ended by the
+        loan-to-value."""
+        ...
+
     def transfer_tax(self, home: Any, price: float) -> "Charge | None":
         """The transfer tax on buying ``home`` for ``price``, paid at closing; None for none."""
         ...
@@ -72,11 +80,14 @@ class PropertyRules(Protocol):
 
 
 class PropertyRulesDefaults:
-    """The protocol's defaults, for a property-rules class to inherit: no insurance, transfer tax, financed premium
-    or probate."""
+    """The protocol's defaults, for a property-rules class to inherit: no insurance (nor a loan-to-value that ends
+    it), transfer tax, financed premium or probate."""
 
     def mortgage_insurance(self, home: Any, year: int) -> float:
         return 0.0
+
+    def mortgage_insurance_ltv(self, home: Any) -> "tuple[float, float] | None":
+        return None
 
     def transfer_tax(self, home: Any, price: float) -> "Charge | None":
         return None

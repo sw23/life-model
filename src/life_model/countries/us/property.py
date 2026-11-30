@@ -8,8 +8,8 @@
 :data:`US_PROPERTY_RULES` is the U.S. pack's ``Country.property_rules``:
 
 * **mortgage default insurance** is private mortgage insurance (PMI): a year's premium (a twelfth paid each month)
-  while ``Home.pmi_active()`` (the Homeowners Protection Act cancellation and termination rules), the statement's
-  ``pmi_monthly`` or the configured ``housing.pmi_rate`` of the balance;
+  while ``Home.pmi_active()`` (the Homeowners Protection Act cancellation and termination loan-to-value percents,
+  ``mortgage_insurance_ltv``), the statement's ``pmi_monthly`` or the configured ``housing.pmi_rate`` of the balance;
 * there is **no transfer tax** at closing (state and local transfer taxes are left in the closing costs) and **no
   probate fee** modeled.
 
@@ -39,6 +39,12 @@ class USPropertyRules(PropertyRulesDefaults):
         if home.pmi_monthly is not None:
             return home.pmi_monthly * 12
         return home.mortgage.principal * (home.model.config.housing.pmi_rate / 100)
+
+    def mortgage_insurance_ltv(self, home: Any) -> "tuple[float, float]":
+        """The Homeowners Protection Act's (12 U.S.C. 4901-4902) cancellation and automatic-termination
+        loan-to-value percents: ``housing.pmi_ltv_threshold`` (80) and ``housing.pmi_termination_ltv`` (78)."""
+        housing = home.model.config.housing
+        return housing.pmi_ltv_threshold, housing.pmi_termination_ltv
 
 
 #: The U.S. pack's property rules.

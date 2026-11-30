@@ -575,6 +575,27 @@ class USTaxSystem(TaxSystemDefaults):
 
         return us_housing_items(home, person, year)
 
+    def dependent_income_limit(self, dependent: Any, year: int) -> float | None:
+        """The §152(d)(1)(B) exemption amount: the year's ``qualifying_relative_income_limit``, projected past the
+        published table (None when the table carries none)."""
+        from .tree import tax_params_for_year
+
+        return tax_params_for_year(dependent.model, year).qualifying_relative_income_limit
+
+    def gift_exclusion(self, donor: Any, year: int) -> float | None:
+        """The annual gift exclusion (IRC §2503(b)): the year's ``gift_exclusion``, projected past the published
+        table."""
+        from .tree import tax_params_for_year
+
+        return tax_params_for_year(donor.model, year).gift_exclusion
+
+    def mortgage_grandfather_month(self, mortgage: Any) -> "tuple[int, int] | None":
+        """``tax.federal.mortgage_interest_grandfather_date`` (2017-12): acquisition debt incurred by 2017-12-15 keeps
+        the $1,000,000 limit (IRC §163(h)(3)(F)(i)(IV))."""
+        from ...debt.terms import parse_origination
+
+        return parse_origination(mortgage.model.config.tax.federal.mortgage_interest_grandfather_date)
+
 
 #: The U.S. pack's tax system.
 US_TAX_SYSTEM = USTaxSystem()

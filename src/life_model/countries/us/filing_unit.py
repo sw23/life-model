@@ -48,6 +48,7 @@ from .tax.household import (
     has_dependent_child,
     plan_deductions,
     post_year_end_adjustments,
+    qualifies_for_head_of_household,
     record_year_end,
     se_profits,
     ss_wages,
@@ -78,7 +79,7 @@ def unmarried_status(member: "Person") -> "FilingStatus | None":
     death_year = getattr(member, "spouse_death_year", None)
     if child and death_year is not None and death_year < year <= death_year + 2:
         return FilingStatus.QUALIFYING_SURVIVING_SPOUSE
-    relative = any(d.qualifies_for_head_of_household for d in getattr(member, "qualifying_relatives", ()))
+    relative = any(qualifies_for_head_of_household(d) for d in getattr(member, "qualifying_relatives", ()))
     if child or relative:
         return FilingStatus.HEAD_OF_HOUSEHOLD
     return None

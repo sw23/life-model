@@ -1082,6 +1082,26 @@ class TaxSystem(Protocol):
         None figures the items over every home the person owns (a deduction limited per return)."""
         ...
 
+    def dependent_income_limit(self, dependent: Any, year: int) -> float | None:
+        """The gross income (``Dependent.gross_income``) at or above which ``dependent`` is not a qualifying relative of
+        a person this system taxes in ``year`` (the U.S.: the §152(d)(1)(B) exemption amount); asked by
+        ``Dependent.qualifies``. The default is None: no income test."""
+        ...
+
+    def gift_exclusion(self, donor: Any, year: int) -> float | None:
+        """The gifts to one recipient in ``year`` that use none of ``donor``'s lifetime exemption
+        (``Person.estate_exemption_used``; the U.S.: the annual exclusion), compared with what the donor gave; asked by
+        ``Trust.fund`` of the donor's residence country's system. The default is None: no gift tax, so a gift uses
+        none of it."""
+        ...
+
+    def mortgage_grandfather_month(self, mortgage: Any) -> "tuple[int, int] | None":
+        """The ``(year, month)`` on or before which a home loan's origination keeps its balance under an earlier
+        interest-deduction limit (``Mortgage.grandfathered_cap``; the U.S.: debt incurred by 2017-12-15 keeps the
+        $1,000,000 limit); asked of the borrower's residence country's system when the mortgage is attached. The
+        default is None: no such rule."""
+        ...
+
 
 class TaxSystemDefaults:
     """The protocol's optional methods, for a tax system class to inherit: moving is a no-op, there are no
@@ -1227,6 +1247,15 @@ class TaxSystemDefaults:
         from .property_rules import HousingItems
 
         return HousingItems()
+
+    def dependent_income_limit(self, dependent: Any, year: int) -> float | None:
+        return None
+
+    def gift_exclusion(self, donor: Any, year: int) -> float | None:
+        return None
+
+    def mortgage_grandfather_month(self, mortgage: Any) -> "tuple[int, int] | None":
+        return None
 
     def record_basis(self, change: BasisChange) -> None:
         return None

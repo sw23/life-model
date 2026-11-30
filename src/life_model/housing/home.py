@@ -205,17 +205,24 @@ class Home(LifeModelAgent):
         return self.mortgage.principal / self.original_value * 100
 
     def pmi_active(self) -> bool:
-        """Whether PMI is still charged (Homeowners Protection Act, 12 U.S.C. 4901-4902): it ends once
-        the balance reaches the cancellation LTV (80% of the original value, by actual payments: the
-        borrower is assumed to request cancellation), once the original schedule reaches the
-        automatic-termination LTV (78%), or at the midpoint of the term (final termination)."""
+        """Whether mortgage insurance is still charged: while the mortgage has a balance, until the loan-to-value
+        percents of the home's property rules end it
+        (:meth:`~life_model.property_rules.PropertyRules.mortgage_insurance_ltv`): once the balance reaches the
+        cancellation LTV (by actual payments: the borrower is assumed to request cancellation), once the original
+        schedule reaches the termination LTV, or at the midpoint of the term (final termination). For the U.S. these
+        are the Homeowners Protection Act's (12 U.S.C. 4901-4902) 80% and 78%. Without property rules, or rules that
+        give none, it runs while the loan does."""
         mortgage = self.mortgage
         if not self.pmi or mortgage is None or mortgage.principal <= 0 or self.original_value <= 0:
             return False
-        housing = self.model.config.housing
-        if self.loan_to_value <= housing.pmi_ltv_threshold:
+        rules = self.property_rules
+        limits = None if rules is None else rules.mortgage_insurance_ltv(self)
+        if limits is None:
+            return True
+        cancel, terminate = limits
+        if self.loan_to_value <= cancel:
             return False
-        return not mortgage.pmi_termination_reached(self.original_value, housing.pmi_termination_ltv)
+        return not mortgage.pmi_termination_reached(self.original_value, terminate)
 
     def _pmi_for_year(self) -> float:
         """Mortgage default insurance charged this year (a year's premium; a twelfth is paid monthly): the home's
@@ -670,7 +677,9 @@ class Mortgage(Loan):
     interest; with ``escrow_monthly`` it is the statement's total payment and the escrow (property tax
     and insurance, which the home's expenses pay) is subtracted. Inputs that contradict each other
     raise :class:`~life_model.debt.terms.LoanTermsError` naming the field. A mortgage originated on or
-    before 2017-12-15 is grandfathered under the $1,000,000 acquisition-debt limit (IRC
+    before the borrower's residence country's grandfather month
+    (:meth:`~life_model.tax_system.TaxSystem.mortgage_grandfather_month`) keeps its balance under an earlier
+    interest-deduction limit (the U.S.: on or before 2017-12-15, the $1,000,000 acquisition-debt limit of IRC
     §163(h)(3)(F)(i)(IV)).
     """
 
@@ -760,8 +769,8 @@ class Mortgage(Loan):
         #: The most of the balance that is acquisition debt (None: all of it); a refinance's cash-out
         #: beyond the old balance is not, unless it paid for improvements (IRC §163(h)(3)(B)).
         self.acquisition_cap = None if renewal_state is None else renewal_state.acquisition_cap
-        #: The most of the balance that is grandfathered acquisition debt (incurred on or before
-        #: 2017-12-15: the $1M limit); a refinance keeps it up to the refinanced balance.
+        #: The most of the balance that is grandfathered acquisition debt (originated on or before the grandfather
+        #: month; the U.S.: 2017-12-15 and the $1M limit); a refinance keeps it up to the refinanced balance.
         self.grandfathered_cap = 0.0 if renewal_state is None else renewal_state.grandfathered_cap
         self._renewal_baseline = renewal_state
         self._renewal_opening_payments = self.payments_made if renewal_state is not None else 0
@@ -803,13 +812,17 @@ class Mortgage(Loan):
             self._set_terms(as_of=as_of, **{**self._term_inputs, "origination": origination})
             if self.model.current_stage is None and self.model.period == 0:
                 self.interest_paid_this_year = self.get_interest_for_year()
-        from ..debt.terms import parse_origination
-
-        cutoff = parse_origination(self.model.config.tax.federal.mortgage_interest_grandfather_date)
+        cutoff = self._grandfather_month()
         if self._renewal_baseline is not None:
             self._renewal_opening_payments = self.payments_made
         elif self.origination is not None and cutoff is not None and self.origination <= cutoff:
             self.grandfathered_cap = self.principal
+
+    def _grandfather_month(self) -> "tuple[int, int] | None":
+        """The month on or before which an origination keeps the balance grandfathered: the borrower's residence
+        country's :meth:`~life_model.tax_system.TaxSystem.mortgage_grandfather_month` (None without a tax system)."""
+        system = get_country(self.person.residence.country).tax_system
+        return None if system is None else system.mortgage_grandfather_month(self)
 
     def pay_at_maturity(
         self, when: date, *, interest_due: float, cash_floor: float = 0.0, bridge: "DatedBridgeLine | None" = None

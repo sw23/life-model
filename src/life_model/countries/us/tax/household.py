@@ -44,6 +44,7 @@ from .qbi import QBIDeduction, qbi_deduction
 from .self_employment import self_employment_tax
 
 if TYPE_CHECKING:
+    from ....dependents.dependent import Dependent
     from ....people.person import Person
     from ..filing_unit import USFilingUnit
     from .tax import TaxesDue
@@ -83,9 +84,19 @@ def has_dependent_child(member: "Person") -> bool:
 
 
 def qualifying_relatives(unit: "USFilingUnit") -> list:
-    """The unit's qualifying relatives this year (a supported parent)."""
+    """The unit's qualifying relatives this year (a supported parent): under the U.S. income limit
+    (``Dependent.qualifies`` with the U.S. system's ``dependent_income_limit``)."""
     year = unit.members[0].model.year
-    return [d for m in unit.members for d in getattr(m, "qualifying_relatives", ()) if d.qualifies(year)]
+    return [d for m in unit.members for d in getattr(m, "qualifying_relatives", ()) if d.qualifies(year, "US")]
+
+
+def qualifies_for_head_of_household(dependent: "Dependent") -> bool:
+    """A head-of-household qualifying person this year (IRC §2(b)(1)): a U.S. qualifying relative who is a parent
+    wherever they live, anyone else only when living with the supporter (``dependent.qualifies_for_head_of_household``
+    is this function)."""
+    return dependent.qualifies(dependent.model.year, "US") and (
+        dependent.relationship == "parent" or dependent.lives_with
+    )
 
 
 def dependent_counts(unit: "USFilingUnit") -> dict[str, int]:

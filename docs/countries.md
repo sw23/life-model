@@ -211,6 +211,9 @@ the optional methods.
 | `inherit_deferred(decedent, beneficiary, accounts)` | The successor rule for the decedent's accounts of the country's kinds passing to someone other than the spouse (the U.S.: a 401(k)'s pre-tax money and traditional IRAs under `estate.inherited_pretax_mode`). Default: nothing. |
 | `pension_exclusion(pension)` | The tax-free part of each monthly payment of an employer pension of the country whose owner made after-tax contributions (the U.S.: the Simplified Method). Default: 0, every payment taxable. |
 | `housing_items(home, person, year)` | A home's tax items, `HousingItems(deductible_interest, sale_exclusion)` (the U.S.: §163(h)(3) and §121). |
+| `dependent_income_limit(dependent, year)` | The gross income at or above which a dependent is not a qualifying relative (`Dependent.qualifies`, asked of the supporter's residence system unless a country is named; the U.S.: §152(d)(1)(B)). Default: None, no income test. |
+| `gift_exclusion(donor, year)` | The gifts to one recipient a year that use none of the donor's lifetime exemption (`Trust.fund`, asked of the grantor's residence system; the U.S.: the annual exclusion). Default: None, no gift tax. |
+| `mortgage_grandfather_month(mortgage)` | The `(year, month)` on or before which a mortgage's origination keeps its balance under an earlier interest-deduction limit (`Mortgage.grandfathered_cap`, asked of the borrower's residence system; the U.S.: 2017-12). Default: None. |
 | `on_payment_unit(unit)` | A check when a payment unit is built (the U.S. warns when spouses declare different states). |
 | `treatment(kind, person, year)` | How the system taxes an account kind, as an `AccountTreatment` (see [Account kinds](#account-kinds)). |
 | `household_pass(units, year, inputs)` | For a system that files a payment unit's members on more than one return: their interactions (a credit moved between spouses, pension splitting), one mapping per return, passed as its `TaxInputs.household`. |
@@ -674,6 +677,7 @@ Property rules belong to the property's country. `Country.property_rules` is a `
 | Member | What it answers |
 |---|---|
 | `mortgage_insurance(home, year)` | The year's mortgage default insurance premium (a twelfth paid monthly; the U.S.: PMI). |
+| `mortgage_insurance_ltv(home)` | The loan-to-value percents at which mortgage insurance is cancelled (by the balance) and terminated (on the original schedule), read by `Home.pmi_active()`; None, the default: it runs while the loan does (the U.S.: 80% and 78%). |
 | `transfer_tax(home, price)` | A transfer tax at closing, a `Charge` or None (in the closing cash checks too, `housing/closing.py`). |
 | `financed_premium(home, price, loan)` | A mortgage default insurance premium charged at a purchase and added to the mortgage's principal (re-amortized over its term), a `Charge` or None. |
 | `probate(estate_in_country)` | A probate fee or estate administration tax on the estate in the country. |

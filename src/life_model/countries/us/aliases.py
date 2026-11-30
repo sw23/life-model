@@ -18,7 +18,9 @@ Each name reads U.S. state, so the neutral classes hold none of it:
   :mod:`life_model.countries.us.person_rules`);
 * ``LifeModel``, ``YearContext`` and ``FinancialConfig``: the U.S. config tree (``model.config``,
   ``model.config_for_year(year)``, ``model.year_config``, ``model.tax_params_for_year(year)``, ``ctx.config``,
-  ``config.tax_year(year)``, :mod:`life_model.countries.us.tree`).
+  ``config.tax_year(year)``, :mod:`life_model.countries.us.tree`);
+* ``Dependent``: whether a qualifying relative makes the supporter a head of household
+  (``qualifies_for_head_of_household``, IRC §2(b)).
 
 They are permanent legacy spellings (documented in ``docs/countries.md``). Code in the U.S. pack reads the profile,
 the filing unit and the functions directly; code outside it uses the neutral API.
@@ -95,6 +97,7 @@ from .person_rules import (
     withdraw_tax_free_from_roth_iras,
 )
 from .services import pay_bills, person_payment_service, person_tax_service, set_payment_service, set_tax_service
+from .tax.household import qualifies_for_head_of_household
 from .tree import (
     config_for_year,
     config_tax_year,
@@ -303,5 +306,6 @@ US_ALIASES = AliasTable(
         "LifeModel": _life_model(),
         "YearContext": {"config": Alias.function(context_config)},
         "FinancialConfig": {"tax_year": Alias.function(config_tax_year, method=True)},
+        "Dependent": {"qualifies_for_head_of_household": Alias.function(qualifies_for_head_of_household)},
     }
 )

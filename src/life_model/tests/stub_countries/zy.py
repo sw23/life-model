@@ -81,7 +81,9 @@ the residence timeline (``prior_years`` holds residence before the run).
 :data:`ZY_TRANSFER_TAX_PCT` (2%) transfer tax on a purchase, paid at closing, a :data:`ZY_PROBATE_PCT` (1.5%)
 probate fee on the part of an estate in ZY, and a mortgage default insurance premium of
 :data:`ZY_MORTGAGE_INSURANCE_PCT` (4%) of a ZY mortgage whose down payment is under 20%, added to its principal at
-closing. ZY's death rules step every brokerage account's basis up to its value (a stand-in for a deemed
+closing; its mortgage insurance (if a test's rules charge one) ends at :data:`ZY_MORTGAGE_INSURANCE_LTV` (75% and
+70%). A ZY resident's mortgage originated by :data:`ZY_GRANDFATHER_MONTH` (2010-06) keeps its balance grandfathered.
+ZY's death rules step every brokerage account's basis up to its value (a stand-in for a deemed
 disposition), and ZY levies no estate tax. With a ``log``, the tax system records ``("ZY", "on_death" |
 "basis_at_death" | "estate_tax", ...)`` and the property rules ``("ZY", "probate", value)``, so a test can see the
 order the death hooks run in.
@@ -155,6 +157,8 @@ __all__ = [
     "ZY_CHILD_BENEFIT",
     "ZY_CURRENCY",
     "ZY_DEPARTURE_TAX_PCT",
+    "ZY_GRANDFATHER_MONTH",
+    "ZY_MORTGAGE_INSURANCE_LTV",
     "ZY_MORTGAGE_INSURANCE_PCT",
     "ZY_PENSION",
     "ZY_PENSION_FULL_ANNUAL",
@@ -820,6 +824,10 @@ class ZYTaxSystem(TaxSystemDefaults):
             self.log.append((self.country, "basis_at_death", asset.company, share))
         return share
 
+    def mortgage_grandfather_month(self, mortgage):
+        """:data:`ZY_GRANDFATHER_MONTH`."""
+        return ZY_GRANDFATHER_MONTH
+
     def estate_tax(self, estate):
         if self.log is not None:
             self.log.append((self.country, "estate_tax", estate.decedent.unique_id, estate.gross_value))
@@ -842,6 +850,10 @@ ZY_PROBATE_PCT = 1.5
 #: ZY's mortgage default insurance: this percent of the loan, added to its principal, when the down payment is under
 #: 20% of the price.
 ZY_MORTGAGE_INSURANCE_PCT = 4.0
+#: The loan-to-value percents (of the original value) at which ZY's mortgage insurance is cancelled and terminated.
+ZY_MORTGAGE_INSURANCE_LTV = (75.0, 70.0)
+#: A ZY mortgage originated in or before this month keeps its balance grandfathered (``Mortgage.grandfathered_cap``).
+ZY_GRANDFATHER_MONTH = (2010, 6)
 
 
 @dataclass(eq=False)
@@ -863,6 +875,10 @@ class ZYPropertyRules(PropertyRulesDefaults):
             return None
         premium = loan * ZY_MORTGAGE_INSURANCE_PCT / 100
         return Charge(premium, self.currency, "ZY: mortgage insurer", "ZY mortgage insurance premium")
+
+    def mortgage_insurance_ltv(self, home):
+        """:data:`ZY_MORTGAGE_INSURANCE_LTV`."""
+        return ZY_MORTGAGE_INSURANCE_LTV
 
     def probate(self, estate_in_country):
         if self.log is not None:

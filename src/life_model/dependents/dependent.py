@@ -8,7 +8,9 @@
 import html
 from typing import TYPE_CHECKING
 
+from ..countries import get_country
 from ..model import LifeModelAgent, snap_money
+from ..people.country_profile import accepts_aliases
 
 if TYPE_CHECKING:
     from ..people.person import Person
@@ -21,13 +23,14 @@ RELATIONSHIPS = ("parent", "grandparent", "sibling", "adult_child", "other_relat
 class Dependent(LifeModelAgent):
     """A qualifying relative the person supports (IRC §152(d)): e.g. a parent.
 
-    Tax effects (each year the dependent qualifies: gross income below the year's §152(d)(1)(B) exemption
-    amount, ``tax_years.<year>.qualifying_relative_income_limit``):
+    Tax effects for the U.S. (each year the dependent qualifies: gross income below the year's §152(d)(1)(B)
+    exemption amount, ``tax_years.<year>.qualifying_relative_income_limit``, the U.S. system's
+    ``dependent_income_limit``):
 
     * the credit for other dependents ($500, IRC §24(h)(4)) on the supporter's return;
     * head of household for an unmarried supporter (IRC §2(b)): a parent qualifies without living with the
       supporter (the supporter pays more than half the cost of the parent's home), any other relative only
-      when ``lives_with`` the supporter;
+      when ``lives_with`` the supporter (``qualifies_for_head_of_household``, a U.S. alias entry);
     * a state dependent exemption or credit where the state has one.
 
     ``support_annual`` (start-year dollars, grown by inflation) is charged a twelfth a month to the
@@ -81,17 +84,15 @@ class Dependent(LifeModelAgent):
         """The dependent's gross income in ``year`` (nominal: start-year dollars grown by inflation)."""
         return self.gross_income_annual * self.model.economy.cumulative_inflation(year)
 
-    def qualifies(self, year: int) -> bool:
-        """Whether the dependent is a qualifying relative in ``year``: gross income below the year's
-        §152(d)(1)(B) limit (no limit configured: always)."""
-        limit = self.model.tax_params_for_year(year).qualifying_relative_income_limit
+    def qualifies(self, year: int, country: str | None = None) -> bool:
+        """Whether the dependent is a qualifying relative in ``year`` for the tax system of ``country`` (default: the
+        supporter's residence country): gross income below the system's limit
+        (:meth:`~life_model.tax_system.TaxSystem.dependent_income_limit`; the U.S.: the §152(d)(1)(B) exemption
+        amount). A system without a limit, or a country without a tax system, has no income test."""
+        code = self.person.residence.country if country is None else country
+        system = get_country(code).tax_system
+        limit = None if system is None else system.dependent_income_limit(self, year)
         return limit is None or self.gross_income(year) < limit
-
-    @property
-    def qualifies_for_head_of_household(self) -> bool:
-        """A head-of-household qualifying person (IRC §2(b)(1)): a parent wherever they live, anyone else
-        only when living with the supporter."""
-        return self.qualifies(self.model.year) and (self.relationship == "parent" or self.lives_with)
 
     def pre_step(self):
         """Charge this month's support to the supporter's spending."""
@@ -103,3 +104,6 @@ class Dependent(LifeModelAgent):
 
     def _repr_html_(self):
         return f"<ul><li>Name: {html.escape(self.name)}</li><li>Relationship: {self.relationship}</li></ul>"
+
+
+accepts_aliases(Dependent)
