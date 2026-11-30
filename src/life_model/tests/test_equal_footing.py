@@ -24,7 +24,6 @@ from pathlib import Path
 from typing import get_args
 from unittest import mock
 
-import pytest
 from pydantic import BaseModel
 
 from ..api import build
@@ -307,11 +306,6 @@ def _owned(fragment) -> tuple[set, set]:
 class TestCapabilityParity(unittest.TestCase):
     """Every ``Country`` slot and ``TaxSystem`` hook the U.S. pack fills, a stub pack fills too."""
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="waits for the stub packs to fill every slot and tax-system hook the U.S. pack fills, or for a "
-        "legacy-spelling slot to be exercised by a stub",
-    )
     def test_every_capability_the_us_uses_a_stub_uses(self):
         from ..tax_system import TaxSystem, TaxSystemDefaults
 

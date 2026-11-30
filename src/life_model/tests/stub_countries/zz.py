@@ -69,10 +69,19 @@ lifetime exemption.
 ``payroll_maximums`` for a model that involves ZZ. **Tools**: ZZ declares a tool of its own, ``zz_statement``, which
 supports a household that involves ZZ alone.
 
+**Further options and records** (off or empty by default): ``instalment`` (ZZD paid by a resident each June 30,
+credited on the return), ``holds_back`` (``expected_unpaid``: the balance due on the income so far) and
+``separate_spouses`` (``pays_separately``: a married resident keeps their own waterfall); ``year_end``,
+``inherited`` and ``payment_units`` record the coordinator's year-end steps, the successor-rule calls and the payment
+units built. ZZ's ``preview`` is its figures' total, its ``explain_section`` the neutral paragraph with a line of its
+rates, ``load_return`` rebuilds a :class:`ZZReturn` from its fields, and ``payroll_checks`` checks the pension
+contribution against the wages it was taken from.
+
 ``register_zz(case)`` registers the country for one test; ``zz_country(system)`` is its registry entry;
 :func:`full_zz_system` is the system with every optional rule on (the two-country exit test's).
 """
 
+import datetime
 import unittest
 from dataclasses import dataclass, field
 
@@ -101,6 +110,8 @@ from ...tax_system import (
     NONRESIDENT,
     RESIDENT,
     FilingUnit,
+    Instalment,
+    PayrollCheck,
     PayrollItem,
     TaxCalendar,
     TaxInputs,
@@ -108,6 +119,7 @@ from ...tax_system import (
     TaxSystemDefaults,
     WithheldTax,
     YearEndSettlement,
+    neutral_explain_section,
 )
 from ._common import (
     StubConfigModel,
@@ -161,8 +173,8 @@ ZZ_NONRESIDENT_PCT = 15.0
 ZZ_NONRESIDENT_TYPES = frozenset({IncomeType.PENSION, IncomeType.PRETAX_DISTRIBUTION})
 #: The credit category of ZZ's own foreign tax credit when it has the one-category default.
 FOREIGN_TAX_CATEGORY = "general"
-#: December year-end, settlement on March 31.
-ZZ_CALENDAR = TaxCalendar(tax_year_end_month=12, settlement_month=3, settlement_day=31)
+#: December year-end, settlement on March 31; an instalment (``ZZTaxSystem.instalment``) is due on June 30.
+ZZ_CALENDAR = TaxCalendar(tax_year_end_month=12, settlement_month=3, settlement_day=31, instalment_dates=((0, 6, 30),))
 #: The ZZ pension: the yearly benefit per year of coverage (percent of the covered earnings), and the contribution
 #: taken from the pay of a job with a withholding policy (percent of payroll wages).
 ZZ_PENSION_PCT = 1.0
@@ -287,8 +299,12 @@ class ZZProfile(CountryProfile):
         super().__init__(person, country)
         #: Non-resident tax withheld from withdrawals, by year.
         self.withheld: dict[int, float] = {}
-        #: Pension contributions taken from pay, by year (every employer together).
+        #: Pension contributions taken from pay, by year (every employer together), and the wages they were taken
+        #: from.
         self.contributions: dict[int, float] = {}
+        self.payroll_wages: dict[int, float] = {}
+        #: Instalments paid toward each year's tax (``ZZTaxSystem.instalment``).
+        self.instalments: dict[int, float] = {}
 
 
 @dataclass(frozen=True)
@@ -375,6 +391,19 @@ class ZZTaxSystem(TaxSystemDefaults):
     #: The percent of a ZZ pension's payment withheld from a resident when it is paid, credited on the return (None:
     #: none).
     resident_withholding_pct: float | None = None
+    #: What a resident pays toward the year's tax each June 30 (ZZD), credited on the return (None: no instalments).
+    instalment: float | None = None
+    #: Hold back the year's tax owed so far from optional payments funded from the bank (``expected_unpaid``).
+    holds_back: bool = False
+    #: Keep a married resident's money apart from their spouse's (``pays_separately``).
+    separate_spouses: bool = False
+    #: The year-end steps the coordinator asked for, ``(step, year, person id)`` (``prepare_year_end``,
+    #: ``realize_gains``).
+    year_end: list = field(default_factory=list)
+    #: Each successor-rule call: ``(decedent id, beneficiary id, account kind codes)``.
+    inherited: list = field(default_factory=list)
+    #: The member ids of each payment unit built while ZZ is registered.
+    payment_units: list = field(default_factory=list)
 
     country = "ZZ"
     currency = "ZZD"
@@ -441,7 +470,11 @@ class ZZTaxSystem(TaxSystemDefaults):
                 by_source[key] = by_source.get(key, 0.0) + amount
         deduction = min(max(0.0, resident), deductible_contributions(member, self, year)) if months else 0.0
         profile = member.profiles.get(self.country)
-        withheld = profile.withheld.get(year, 0.0) if isinstance(profile, ZZProfile) else 0.0
+        withheld = 0.0
+        if isinstance(profile, ZZProfile):
+            withheld = profile.withheld.get(year, 0.0)
+            if year in profile.instalments:
+                withheld += profile.instalments[year]
         refund = 0.0
         if self.payroll_maximum is not None and isinstance(profile, ZZProfile):
             allowed = self.payroll_maximum * ZZ_PENSION_CONTRIBUTION_PCT / 100
@@ -554,6 +587,27 @@ class ZZTaxSystem(TaxSystemDefaults):
             taxed_by_source=figures.taxed_by_source or {},
         )
 
+    def preview(self, unit, year, inputs):
+        """The year's total from ZZ's figures (the resident and non-resident tax and the penalty, less the credit),
+        without building a :class:`TaxResult`."""
+        figures = self.figures(unit, year, inputs)
+        return figures.resident_tax + figures.nonresident_tax + figures.penalty - figures.foreign_tax_credit
+
+    def explain_section(self, result, names):
+        """The neutral paragraph, then ZZ's rates."""
+        lines = neutral_explain_section(
+            result, names, country_name="Zedland", settlement_month=self.calendar.settlement_month
+        )
+        lines.append(
+            f"- ZZ taxes residents at {ZZ_RESIDENT_PCT:.0f}% and non-residents' ZZ pensions at "
+            f"{ZZ_NONRESIDENT_PCT:.0f}%"
+        )
+        return lines
+
+    def load_return(self, data):
+        """A :class:`ZZReturn` from its fields."""
+        return ZZReturn(**data)
+
     def treatment(self, kind, person, year):
         return zz_treatment(kind, person, year)
 
@@ -582,6 +636,61 @@ class ZZTaxSystem(TaxSystemDefaults):
 
     def pays_during_year(self, unit, year):
         return self.settles_next_year
+
+    def prepare_year_end(self, unit, year):
+        """Record the step (ZZ posts nothing before the waterfall)."""
+        self.year_end.append(("prepare_year_end", year, unit.members[0].unique_id))
+
+    def realize_gains(self, unit, year):
+        """Record the step (ZZ nets no gains)."""
+        self.year_end.append(("realize_gains", year, unit.members[0].unique_id))
+
+    def expected_unpaid(self, unit, year, inputs=None):
+        """With :attr:`holds_back`, the year's balance due on the income so far (never below zero); else nothing."""
+        if not self.holds_back:
+            return 0.0
+        return max(0.0, self.compute(unit, year, inputs or TaxInputs()).balance_due)
+
+    def balance_labels(self, person):
+        """``TaxDue:<id>:ZZ`` and ``TaxRefund:<id>:ZZ``, in ZZD."""
+        return f"TaxDue:{person.unique_id}:ZZ", f"TaxRefund:{person.unique_id}:ZZ"
+
+    def pays_separately(self, person, year):
+        """With :attr:`separate_spouses`, a married person living in ZZ in ``year`` keeps their own waterfall."""
+        return self.separate_spouses and person.spouse is not None and bool(resident_months(person, year, self.country))
+
+    def on_payment_unit(self, unit):
+        """Record the unit's member ids."""
+        self.payment_units.append(tuple(member.unique_id for member in unit.members))
+
+    def inherit_deferred(self, decedent, beneficiary, accounts):
+        """Record the call: ZZ's accounts pass as they are."""
+        self.inherited.append(
+            (decedent.unique_id, beneficiary.unique_id, tuple(account.kind.code for account in accounts))
+        )
+
+    def payroll_checks(self, model, year):
+        """Each person's ZZ pension contribution: exactly :data:`ZZ_PENSION_CONTRIBUTION_PCT` of the wages it was
+        taken from (not checked with a payroll maximum, whose excess the return refunds)."""
+        if self.payroll_maximum is not None:
+            return []
+        checks = []
+        for agent in model.agents:
+            profile = getattr(agent, "profiles", {}).get(self.country)
+            if isinstance(profile, ZZProfile) and year in profile.contributions:
+                checks.append(
+                    PayrollCheck(
+                        self.country,
+                        "pension",
+                        "ZZ pension contribution",
+                        agent.unique_id,
+                        agent.name,
+                        profile.payroll_wages.get(year, 0.0),
+                        profile.contributions[year],
+                        ZZ_PENSION_CONTRIBUTION_PCT,
+                    )
+                )
+        return checks
 
     def settle(self, unit, year, inputs, *, paid_as_you_go):
         (member,) = unit.members
@@ -629,6 +738,9 @@ class ZZTaxSystem(TaxSystemDefaults):
         for item in items:
             book = profile.contributions if item.name == "pension" else profile.withheld
             book[year] = book.get(year, 0.0) + in_system_currency(self, job, item.employee)
+            if item.name == "pension":
+                wages = profile.payroll_wages
+                wages[year] = wages.get(year, 0.0) + in_system_currency(self, job, item.wages)
 
     def withdrawal_withholding(self, account, amount, *, required=False):
         """The non-resident tax (:attr:`nonresident`, 15%) on a ``zz_rsp`` or ``zz_rif`` withdrawal by someone not
@@ -669,8 +781,30 @@ class ZZTaxSystem(TaxSystemDefaults):
     def withholding(self, job, pay):
         return WithheldTax()
 
+    def pays_instalments(self, person):
+        """With :attr:`instalment`."""
+        return self.instalment is not None
+
     def instalments(self, unit, year, month):
-        return []
+        """With :attr:`instalment`, a June payment toward the year's tax by a member living in ZZ, recorded on their
+        ZZ record so the return credits it."""
+        if self.instalment is None or month != 6:
+            return []
+        (member,) = unit.members
+        if month not in resident_months(member, year, self.country):
+            return []
+        profile = member.connect_country(self.country)
+        profile.instalments[year] = profile.instalments.get(year, 0.0) + self.instalment
+        return [
+            Instalment(
+                year,
+                datetime.date(year, 6, 30),
+                self.instalment,
+                member=member,
+                sink="ZZ: revenue",
+                description=f"{year} ZZ instalment",
+            )
+        ]
 
     # -- basis ----------------------------------------------------------------------------------------
 
@@ -756,7 +890,13 @@ def zz_country(system: "ZZTaxSystem | None" = None, *, pension=None, health_syst
         supported_tools=frozenset({"zz_statement"}),
         reconciler=zz_reconcile,
         retirement_event_age=zz_retirement_event_age,
+        spec_fragment=_zz_fragment,
     )
+
+
+def _zz_fragment():
+    """ZZ's test spec fragment (``Country.spec_fragment``: :func:`~.accounts.stub_fragment`)."""
+    return stub_fragment("ZZ")
 
 
 def register_zz(
@@ -767,13 +907,13 @@ def register_zz(
     pension=None,
     health_system=None,
 ) -> Country:
-    """Register ZZ until ``case`` cleans up; with ``fragment``, its spec fragment too (its registered account kinds,
-    :func:`~.accounts.stub_fragment`)."""
+    """Register ZZ until ``case`` cleans up; with ``fragment``, the spec fragment its ``Country.spec_fragment`` gives
+    too (its registered account kinds, :func:`~.accounts.stub_fragment`)."""
     country = register_country(zz_country(system, pension=pension, health_system=health_system), test_only=True)
     case.addCleanup(unregister_country, "ZZ")
     if fragment:
         from ...spec import fragments
 
-        fragments.register_fragment(stub_fragment("ZZ"), test_only=True)
+        fragments.register_fragment(country.spec_fragment(), test_only=True)
         case.addCleanup(fragments.unregister_fragment, "ZZ")
     return country

@@ -72,7 +72,7 @@ from typing import Any, Literal, get_args, get_origin
 
 from pydantic import BaseModel
 
-from ..countries import get_country, known_countries
+from ..countries import get_country, is_test_only, known_countries
 
 __all__ = [
     "BUILD_STAGES",
@@ -484,9 +484,10 @@ def unregister_fragment(country: str) -> None:
 
 
 def load_pack_fragments() -> None:
-    """Register the fragment of every known country whose pack supplies one (``Country.spec_fragment``)."""
+    """Register the fragment of every known country whose pack supplies one (``Country.spec_fragment``). A test-only
+    country's fragment is registered by its test, which can unregister it."""
     for country in known_countries():
-        if country.spec_fragment is not None and country.code not in _FRAGMENTS:
+        if country.spec_fragment is not None and country.code not in _FRAGMENTS and not is_test_only(country.code):
             fragment = country.spec_fragment()
             if fragment.country != country.code:
                 raise ValueError(f"country {country.code}: its spec_fragment is for {fragment.country}")

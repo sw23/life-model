@@ -152,7 +152,9 @@ class TestTwoSystems(unittest.TestCase):
         self.assertAlmostEqual(frame.loc[2026, "Foreign Tax Credit"], 1800.0, places=6)
         self.assertEqual(frame.loc[2026, "Payroll Contributions"], 0.0)
         self.assertTrue(set(NEUTRAL) <= set(self.result.money_columns))
-        self.assertEqual(list(self.result.model_frame.columns)[-len(NEUTRAL) :], NEUTRAL)
+        # The neutral columns, then the involved countries' own captured columns (ZY's resident count).
+        self.assertEqual(list(self.result.model_frame.columns)[-len(NEUTRAL) - 1 :], [*NEUTRAL, "ZY Residents"])
+        self.assertEqual(frame.loc[2026, "ZY Residents"], 1)
 
     def test_returns_are_keyed_by_system(self):
         returns = self.result.tax_returns

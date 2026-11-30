@@ -91,6 +91,12 @@ order the death hooks run in.
 **Cost levels**: :data:`~._common.STUB_COST_LEVELS` in ZYD, through ZY's config model
 (:class:`~._common.StubConfigModel`).
 
+**Further rules**: ZY's pension counts residence, so no pay is covered (``covered_earnings``); its region packs are
+the head's provinces with their months and surtax; an employer pension recovers the employee's basis over
+:data:`ZY_PENSION_RECOVERY_PAYMENTS` (240) payments; with ``home_exemption`` (off by default) a home sale exempts up to
+:data:`ZY_HOME_EXEMPTION` (250,000 ZYD) of its gain. Province ``W`` is listed but not simulated (``check_region``
+refuses it), and the model frame of a model that involves ZY gains a ``ZY Residents`` count.
+
 ``register_zy(case)`` registers the country for one test; ``zy_country(system)`` is its registry entry.
 """
 
@@ -118,10 +124,11 @@ from ...cross_border import (
 )
 from ...currency import Currency
 from ...death import Charge
+from ...frame_columns import FrameColumn
 from ...ledger import FlowKind
 from ...people.country_profile import Alias, AliasTable, CountryProfile
 from ...people.payment_unit import BillLine
-from ...property_rules import PropertyRulesDefaults
+from ...property_rules import HousingItems, PropertyRulesDefaults
 from ...public_pension import PublicPensionDefaults, ResidenceRecord
 from ...tax.brackets import apply_brackets
 from ...tax.income import IncomeType
@@ -130,6 +137,7 @@ from ...tax_system import (
     RESIDENT,
     FilingUnit,
     PayrollItem,
+    RegionPack,
     ScheduledPayment,
     TaxCalendar,
     TaxInputs,
@@ -157,18 +165,22 @@ __all__ = [
     "ZY_CHILD_BENEFIT",
     "ZY_CURRENCY",
     "ZY_DEPARTURE_TAX_PCT",
+    "ZY_FRAME_COLUMNS",
     "ZY_GRANDFATHER_MONTH",
+    "ZY_HOME_EXEMPTION",
     "ZY_MORTGAGE_INSURANCE_LTV",
     "ZY_MORTGAGE_INSURANCE_PCT",
     "ZY_PENSION",
     "ZY_PENSION_FULL_ANNUAL",
     "ZY_PENSION_FULL_YEARS",
     "ZY_PENSION_RECOVERY",
+    "ZY_PENSION_RECOVERY_PAYMENTS",
     "ZY_PERSONAL_CREDIT",
     "ZY_PROBATE_PCT",
     "ZY_REGIONS",
     "ZY_SURTAX_PCT",
     "ZY_TRANSFER_TAX_PCT",
+    "ZY_UNSIMULATED_REGIONS",
     "ZY_WITHHOLDING_PCT",
     "ZYProfile",
     "ZYPropertyRules",
@@ -177,7 +189,9 @@ __all__ = [
     "ZYTaxSystem",
     "full_zy_system",
     "register_zy",
+    "zy_check_region",
     "zy_country",
+    "zy_residents",
 ]
 
 ZY_CURRENCY = Currency("ZYD", "Y$", 2)
@@ -188,9 +202,15 @@ ZY_CALENDAR = TaxCalendar(tax_year_end_month=12, settlement_month=5, settlement_
 #: The ZY pension's full yearly benefit (ZYD) and the years of residence after 18 that earn it in full.
 ZY_PENSION_FULL_ANNUAL = 12000.0
 ZY_PENSION_FULL_YEARS = 40
-#: ZY's regions (the spec's ``province``), and the surtax on the national tax in each that has one, percent.
-ZY_REGIONS = frozenset({"N", "S"})
+#: ZY's regions (the spec's ``province``), and the surtax on the national tax in each that has one, percent. ``W`` is
+#: listed but not simulated: ZY's region check refuses a residence there (:data:`ZY_UNSIMULATED_REGIONS`).
+ZY_REGIONS = frozenset({"N", "S", "W"})
 ZY_SURTAX_PCT = {"N": 10.0}
+ZY_UNSIMULATED_REGIONS = frozenset({"W"})
+#: The number of monthly payments over which a ZY employer pension recovers the employee's after-tax basis.
+ZY_PENSION_RECOVERY_PAYMENTS = 240
+#: The gain on a home sale ZY exempts with ``home_exemption`` (ZYD).
+ZY_HOME_EXEMPTION = 250_000.0
 #: The withholding on a ``zy_rrsp`` withdrawal that is not a required minimum, percent.
 ZY_WITHHOLDING_PCT = 20.0
 #: The full pack's optional rules: the personal credit (ZYD); the pension recovery ``(threshold ZYD, percent)``;
@@ -366,6 +386,8 @@ class ZYTaxSystem(TaxSystemDefaults):
     steps_up_on_arrival: bool = False
     #: Prorate the personal credit by the months of the year ZY taxes the person (a part-year return).
     prorate_part_year: bool = False
+    #: Exempt up to :data:`ZY_HOME_EXEMPTION` of the gain on a home sale (``housing_items``).
+    home_exemption: bool = False
 
     country = "ZY"
     currency = "ZYD"
@@ -824,6 +846,34 @@ class ZYTaxSystem(TaxSystemDefaults):
             self.log.append((self.country, "basis_at_death", asset.company, share))
         return share
 
+    def covered_earnings(self, job, wages, items=(), *, kind="wages"):
+        """None: the ZY pension counts years of residence, not earnings."""
+        return []
+
+    def region_packs(self, unit, year):
+        """The head's ZY provinces this year, each with its months and its surtax percent (0 for none) as the pack."""
+        head = unit.members[0]
+        months: dict[str, list[int]] = {}
+        for month in sorted(resident_months(head, year, self.country)):
+            region = head.residence_at(year, month).region
+            if region is not None:
+                months.setdefault(region, []).append(month)
+        return [
+            RegionPack(self.country, region, tuple(found), ZY_SURTAX_PCT.get(region, 0.0))
+            for region, found in months.items()
+        ]
+
+    def housing_items(self, home, person, year):
+        """With :attr:`home_exemption`, a sale of ``home`` exempts up to :data:`ZY_HOME_EXEMPTION` of its gain; ZY
+        allows no mortgage interest."""
+        if not self.home_exemption or home is None:
+            return HousingItems()
+        return HousingItems(sale_exclusion=ZY_HOME_EXEMPTION)
+
+    def pension_exclusion(self, pension):
+        """The employee's basis recovered evenly over :data:`ZY_PENSION_RECOVERY_PAYMENTS` payments."""
+        return pension.employee_basis / ZY_PENSION_RECOVERY_PAYMENTS
+
     def mortgage_grandfather_month(self, mortgage):
         """:data:`ZY_GRANDFATHER_MONTH`."""
         return ZY_GRANDFATHER_MONTH
@@ -905,7 +955,40 @@ def zy_country(
         profile_factory=ZYProfile,
         config_model=StubConfigModel,
         aliases=ZY_ALIASES,
+        check_region=zy_check_region,
+        frame_columns=ZY_FRAME_COLUMNS,
+        spec_fragment=_zy_fragment,
     )
+
+
+def zy_check_region(model, region: str) -> None:
+    """Refuse a residence in a province ZY lists but does not simulate (:data:`ZY_UNSIMULATED_REGIONS`)."""
+    if region in ZY_UNSIMULATED_REGIONS:
+        raise ValueError(f"ZY province {region!r} is not simulated")
+
+
+def zy_residents(model) -> int:
+    """The people living in ZY at the year end (the ``ZY Residents`` column)."""
+    from ...people.person import Person
+
+    return sum(
+        1
+        for agent in model.agents
+        if isinstance(agent, Person) and not agent.is_deceased and agent.residence.country == "ZY"
+    )
+
+
+#: ZY's own model-frame column: a count captured at each year end of a model that involves ZY.
+ZY_FRAME_COLUMNS = (
+    FrameColumn(
+        "ZY Residents", "People living in ZY at the year end.", country="ZY", capture=zy_residents, money=False
+    ),
+)
+
+
+def _zy_fragment():
+    """ZY's test spec fragment (``Country.spec_fragment``: :func:`~.accounts.stub_fragment`)."""
+    return stub_fragment("ZY")
 
 
 def register_zy(
@@ -916,13 +999,13 @@ def register_zy(
     property_rules: "ZYPropertyRules | None" = None,
     pensions=None,
 ) -> Country:
-    """Register ZY until ``case`` cleans up; with ``fragment``, its spec fragment too (its registered account kinds,
-    :func:`~.accounts.stub_fragment`)."""
+    """Register ZY until ``case`` cleans up; with ``fragment``, the spec fragment its ``Country.spec_fragment`` gives
+    too (its registered account kinds, :func:`~.accounts.stub_fragment`)."""
     country = register_country(zy_country(system, property_rules, pensions=pensions), test_only=True)
     case.addCleanup(unregister_country, "ZY")
     if fragment:
         from ...spec import fragments
 
-        fragments.register_fragment(stub_fragment("ZY"), test_only=True)
+        fragments.register_fragment(country.spec_fragment(), test_only=True)
         case.addCleanup(fragments.unregister_fragment, "ZY")
     return country
