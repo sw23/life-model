@@ -15,7 +15,7 @@ statement balances in ``actuals``, feeding the economy the *realized* path (``ec
   raise).
 
 The realized series live in ``config/data/realized_economy.yaml``, one block per currency (each series
-stamped with its source; the U.S. series are the ``USD`` block).
+stamped with its source); the file's ``default_currency`` names the block read when no currency is given.
 Then it scores every year-end balance in ``actuals[year].balances`` against the simulated balance of
 that account. Accounts the household spec gives other growth rates keep them; use ``"economy"`` for
 the ones that should follow the realized market.
@@ -44,20 +44,39 @@ def _is_currency_block(key: object) -> bool:
     return isinstance(key, str) and len(key) == 3 and key.isascii() and key.isalpha() and key.isupper()
 
 
-def realized_series_by_currency(data: dict) -> dict[str, dict]:
-    """``realized_economy.yaml``'s data by currency: ``{"USD": {series: {year: value}}}``. The file is one
-    block per currency; a file in the earlier flat shape (series names at the top level) is the USD
-    block."""
+#: The key of ``realized_economy.yaml`` that names the currency of the series read without one.
+DEFAULT_CURRENCY_KEY = "default_currency"
+
+
+def _packaged() -> dict:
+    """``config/data/realized_economy.yaml``, parsed."""
+    text = (files("life_model.config") / "data" / "realized_economy.yaml").read_text(encoding="utf-8")
+    return yaml.safe_load(text) or {}
+
+
+def default_realized_currency() -> str:
+    """The currency the packaged file names as its default (``default_currency``): the block read when no currency is
+    given, and the currency of a file in the earlier flat shape."""
+    return _packaged()[DEFAULT_CURRENCY_KEY]
+
+
+def realized_series_by_currency(data: dict, default: str | None = None) -> dict[str, dict]:
+    """``realized_economy.yaml``'s data by currency: ``{code: {series: {year: value}}}`` (its
+    ``default_currency`` key left out). The file is one block per currency; a file in the earlier flat shape
+    (series names at the top level) is the block of ``default`` (the packaged file's default currency when None)."""
+    data = {key: value for key, value in data.items() if key != DEFAULT_CURRENCY_KEY}
     if data and all(_is_currency_block(key) for key in data):
         return data
-    return {"USD": data}
+    return {default or default_realized_currency(): data}
 
 
-def realized_series(currency: str = "USD") -> dict[str, dict[int, float]]:
-    """The packaged realized series of ``currency`` (for USD: ``cpi_u_annual_average``,
-    ``sp500_total_return_pct``, ``avg_wage_index``)."""
-    text = (files("life_model.config") / "data" / "realized_economy.yaml").read_text(encoding="utf-8")
-    blocks = realized_series_by_currency(yaml.safe_load(text))
+def realized_series(currency: str | None = None) -> dict[str, dict[int, float]]:
+    """The packaged realized series of ``currency`` (the file's default currency when None; for USD:
+    ``cpi_u_annual_average``, ``sp500_total_return_pct``, ``avg_wage_index``)."""
+    data = _packaged()
+    blocks = realized_series_by_currency(data, data.get(DEFAULT_CURRENCY_KEY))
+    if currency is None:
+        currency = data[DEFAULT_CURRENCY_KEY]
     if currency not in blocks:
         raise ValueError(f"no realized economic series for {currency}; packaged: {', '.join(sorted(blocks))}")
     return {
@@ -65,10 +84,10 @@ def realized_series(currency: str = "USD") -> dict[str, dict[int, float]]:
     }
 
 
-def realized_paths(first_year: int, last_year: int, *, currency: str = "USD") -> dict[str, dict[int, float]]:
+def realized_paths(first_year: int, last_year: int, *, currency: str | None = None) -> dict[str, dict[int, float]]:
     """Spec ``economy.paths`` (percent) for ``[first_year, last_year]`` from ``currency``'s realized series
-    (only USD is packaged). A rate whose data is missing for a year is left out for that year (the
-    economy's constant applies)."""
+    (the file's default currency when None; only USD is packaged). A rate whose data is missing for a year is left
+    out for that year (the economy's constant applies)."""
     series = realized_series(currency)
     cpi, awi, equity = series["cpi_u_annual_average"], series["avg_wage_index"], series["sp500_total_return_pct"]
     paths: dict[str, dict[int, float]] = {"equity_return_pct": {}, "inflation_pct": {}, "wage_growth_pct": {}}

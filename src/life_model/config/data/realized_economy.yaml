@@ -6,6 +6,9 @@
 # Realized annual economic series for backtests (read by life_model.backtest), one block per currency
 # (ISO 4217 code). Append a year when it is published; never overwrite history. Fetched 2026-10-18.
 
+# The block read when no currency is given, and the currency of a file in the earlier flat shape.
+default_currency: USD
+
 USD:
   # CPI-U, U.S. city average, all items, not seasonally adjusted (series CUUR0000SA0), annual average
   # (1982-84 = 100). vintage: 2025, source: BLS Public Data API v2 (period M13), cross-checked against

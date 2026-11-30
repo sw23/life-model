@@ -13,7 +13,7 @@ from unittest import mock
 from pydantic import ValidationError
 
 from .. import fx as fx_module
-from ..backtest import realized_series, realized_series_by_currency
+from ..backtest import default_realized_currency, realized_series, realized_series_by_currency
 from ..config.financial_config import FinancialConfig
 from ..config.models import EconomyConfig, FxConfig, FxPairConfig
 from ..currency import Currency, UnknownCurrencyError, register_currency, unregister_currency
@@ -420,6 +420,13 @@ class TestRealizedSeriesShape(unittest.TestCase):
         flat = {"cpi_u_annual_average": {2020: 1.0}}
         self.assertEqual(realized_series_by_currency(flat), {"USD": flat})
         self.assertEqual(realized_series_by_currency({"USD": flat, "CAD": {}}), {"USD": flat, "CAD": {}})
+
+    def test_the_default_currency_is_the_file_s(self):
+        self.assertEqual(default_realized_currency(), "USD")
+        self.assertEqual(realized_series(), realized_series(default_realized_currency()))
+        flat = {"cpi_u_annual_average": {2020: 1.0}}
+        self.assertEqual(realized_series_by_currency({"default_currency": "CAD", "CAD": flat}), {"CAD": flat})
+        self.assertEqual(realized_series_by_currency(flat, "CAD"), {"CAD": flat})
 
 
 if __name__ == "__main__":
