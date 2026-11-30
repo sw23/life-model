@@ -11,7 +11,7 @@ Two code paths coexist:
   ``DEFAULT`` flat rate to the federal taxable-income base (income less the federal deductions). It is
   the path every ``DEFAULT`` resident uses.
 * The pack path — :func:`state_income_tax_for_unit` — resolves a per-state
-  :class:`~life_model.config.models.StateTaxPack` and computes a real state taxable-income base
+  :class:`~life_model.countries.us.config.StateTaxPack` and computes a real state taxable-income base
   (exempting retirement distributions and/or Social Security where the state does) before applying
   the pack's flat rate or brackets.
 
@@ -315,7 +315,7 @@ def state_income_tax_detail(
 
     ``household`` (federal AGI, dependents, members' ages and retirement income) feeds the pack's exemptions,
     credits and retirement exclusions. ``year`` picks a year-keyed pack's entry (a year view of the config has
-    already resolved it). An unknown state raises :class:`~life_model.config.models.UnknownStateError`.
+    already resolved it). An unknown state raises :class:`~life_model.countries.us.config.UnknownStateError`.
     """
     state_config = _fin(config).tax.state
     from ..config import DEFAULT_STATE_KEY

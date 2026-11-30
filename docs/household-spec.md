@@ -383,7 +383,7 @@ Builds: `StockOption`.
 
 ## Payroll
 
-Pre-tax payroll deductions from the pay stub (see :mod:`life_model.work.payroll`).
+Pre-tax payroll deductions from the pay stub (see :mod:`life_model.countries.us.payroll_deductions`).
 
 Builds: `PayrollDeductions`.
 

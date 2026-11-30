@@ -105,7 +105,7 @@ class ReturnFacts:
     nonrefundable_used: float = 0.0
     #: The earned income credit (set by :func:`apply_credits` before the child tax credit needs it).
     eitc: float = 0.0
-    #: Form 8962's figures when the return has marketplace coverage (:func:`~life_model.tax.ptc.premium_tax_credit`).
+    #: Form 8962's figures when the return has marketplace coverage (:func:`~life_model.countries.us.tax.ptc.premium_tax_credit`).
     ptc: "dict[str, float] | None" = None
     #: Whether the earned income credit is allowed (a return abroad: a U.S. main home for more than half the year,
     #: no exclusion of foreign earned income and no non-resident alien month, §32(c)).

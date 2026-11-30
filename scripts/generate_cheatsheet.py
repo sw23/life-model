@@ -37,17 +37,17 @@ CORE_CLASSES = (
     ("life_model.work.job", "Salary"),
     ("life_model.work.stock", "StockPlan"),
     ("life_model.work.job", "Bonus"),
-    ("life_model.work.payroll", "PayrollDeductions"),
+    ("life_model.countries.us.payroll_deductions", "PayrollDeductions"),
     ("life_model.work.stock", "ESPP"),
     ("life_model.account.bank", "BankAccount"),
     ("life_model.account.fixed_income", "FixedIncomeHolding"),
-    ("life_model.account.job401k", "Job401kAccount"),
+    ("life_model.countries.us.agents.job401k", "Job401kAccount"),
     ("life_model.account.brokerage", "BrokerageAccount"),
-    ("life_model.account.traditional_IRA", "TraditionalIRA"),
-    ("life_model.account.roth_IRA", "RothIRA"),
-    ("life_model.account.hsa", "HealthSavingsAccount"),
-    ("life_model.dependents.plan529", "Plan529"),
-    ("life_model.account.inherited", "InheritedPretaxAccount"),
+    ("life_model.countries.us.agents.traditional_ira", "TraditionalIRA"),
+    ("life_model.countries.us.agents.roth_ira", "RothIRA"),
+    ("life_model.countries.us.agents.hsa", "HealthSavingsAccount"),
+    ("life_model.countries.us.agents.plan529", "Plan529"),
+    ("life_model.countries.us.agents.inherited", "InheritedPretaxAccount"),
     ("life_model.account.registered", "RegisteredAccount"),
     ("life_model.account.pension", "Pension"),
     ("life_model.insurance.annuity", "Annuity"),
@@ -62,7 +62,7 @@ CORE_CLASSES = (
     ("life_model.housing.apartment", "Apartment"),
     ("life_model.insurance.life_insurance", "LifeInsurance"),
     ("life_model.insurance.general_insurance", "Insurance"),
-    ("life_model.insurance.social_security", "SocialSecurity"),
+    ("life_model.countries.us.agents.social_security", "SocialSecurity"),
     ("life_model.charity.donation", "Donation"),
     ("life_model.policies", "ContributionPlan"),
     ("life_model.policies", "SavingsPolicy"),
@@ -115,7 +115,7 @@ def _cell(text: str) -> str:
 def silent_defaults() -> list[tuple[str, str, str]]:
     """(setting, default, what it means) rows, values read from the code and packaged config."""
     from life_model.config.financial_config import FinancialConfig
-    from life_model.people.tax_unit import DEFAULT_WITHDRAWAL_ORDER
+    from life_model.countries.us.tax_unit import DEFAULT_WITHDRAWAL_ORDER
     from life_model.spec.docs import child_band_countries, child_cost_bands
 
     config = FinancialConfig()

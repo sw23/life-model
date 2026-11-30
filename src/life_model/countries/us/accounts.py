@@ -13,7 +13,7 @@ distributions and successors come from these rules; their penalties from the U.S
 ``account_class`` (``"pension"`` for the 401(k), the IRAs and the inherited pre-tax account, ``"education"`` for the
 529 plan; the HSA has none) is what another country's treaty can recognize as deferred.
 
-The functions here are the old ``life_model.limits`` and the IRA limit of ``account.traditional_IRA``, which keep
+The functions here are the old ``life_model.countries.us.accounts`` and the IRA limit of ``account.traditional_IRA``, which keep
 re-exporting them under their legacy names.
 """
 
@@ -63,7 +63,7 @@ __all__ = [
 
 
 # --------------------------------------------------------------------------------------------------
-# The limit functions (re-exported by ``life_model.limits``)
+# The limit functions (re-exported by ``life_model.countries.us.accounts``)
 # --------------------------------------------------------------------------------------------------
 
 

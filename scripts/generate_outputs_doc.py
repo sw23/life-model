@@ -7,7 +7,7 @@
 """Generate docs/outputs.md, the glossary of every output life-model produces.
 
 The glossary is rendered from the code: ``LifeModel.STATS`` / ``EXTRA_STATS`` (the core columns and every
-registered country's, with titles, owners, aggregation and descriptions), the agent-frame columns, the :class:`~life_model.tax.return_record.TaxReturn`
+registered country's, with titles, owners, aggregation and descriptions), the agent-frame columns, the :class:`~life_model.countries.us.tax.return_record.TaxReturn`
 fields, the ledger's entry fields and flow kinds, and the event kinds. Run it after changing any of
 them; ``test_outputs_doc`` fails while the committed file is stale.
 
@@ -76,11 +76,11 @@ def _type_text(annotation: object) -> str:
 
 def render() -> str:
     _import_all_modules()
+    from life_model.countries.us.tax.return_record import FIELD_DOCS, TaxReturn
     from life_model.frame_columns import NEUTRAL_COLUMNS, column_country
     from life_model.ledger import FLOW_KIND_DOCS, LEDGER_CURRENCY_COLUMNS, LedgerEntry
     from life_model.model import EVENT_COLUMNS, EVENT_KIND_DOCS, EventKind, LifeModel, MoneyStat
     from life_model.results import BALANCE_SHEET_COLUMNS, MONTHLY_BALANCE_SHEET_COLUMNS, MONTHLY_POSITION_COLUMNS
-    from life_model.tax.return_record import FIELD_DOCS, TaxReturn
 
     out = [
         "# Outputs glossary",
@@ -186,7 +186,7 @@ def render() -> str:
         "",
         "`model.tax_returns[(year, unit_id)]` (or `[year]` when the year has one return; `.for_year(year)`),",
         "`person.tax_returns[year]`, `RunResult.tax_returns`: the U.S. returns, one",
-        "`TaxReturn` (`life_model.tax.return_record`) per tax unit per year, built from the numbers the",
+        "`TaxReturn` (`life_model.countries.us.tax.return_record`) per tax unit per year, built from the numbers the",
         (
             "year was settled with. `total_income - total_adjustments = agi`; `agi - deduction ="
             " taxable_income` (both floored at 0); `ordinary_tax + preferential_tax + niit + amt -"

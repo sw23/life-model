@@ -17,7 +17,7 @@ In a model with more than one country, a move into a system's waiting period lea
 months unless the old system covers abroad (:func:`~life_model.health_system.coverage_now`). A move can buy a
 :class:`BridgeCoverage` plan for the gap.
 
-The U.S. spelling is :class:`~life_model.healthcare.medicare.Medicare`, whose U.S. system covers a U.S. resident
+The U.S. spelling is :class:`~life_model.countries.us.agents.medicare.Medicare`, whose U.S. system covers a U.S. resident
 from the Medicare eligibility age and charges Part B and Part D with IRMAA.
 """
 

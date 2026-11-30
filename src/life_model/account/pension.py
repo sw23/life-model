@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 class Pension(Benefit):
     """Models a defined-benefit pension plan that pays a person a flat annual benefit in retirement.
 
-    The benefit is wired into the simulation like the :class:`~life_model.insurance.social_security.SocialSecurity`
+    The benefit is wired into the simulation like the :class:`~life_model.countries.us.agents.social_security.SocialSecurity`
     agent: once the person is eligible, each month's ``pre_step`` deposits a twelfth of the annual
     benefit as cash and records it in the income ledger as
     :class:`~life_model.tax.income.IncomeType.PENSION` — ordinary taxable income with **no FICA**

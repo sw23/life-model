@@ -88,7 +88,7 @@ class TaxesDue:
         self.refundable_credits = 0.0
         #: Additional taxes (early-withdrawal penalties) by source; included in ``federal``.
         self.penalties_detail: dict[str, float] = {}
-        #: The state computation's breakdown (a :class:`~life_model.tax.state.StateTaxDetail`), when
+        #: The state computation's breakdown (a :class:`~life_model.countries.us.tax.state.StateTaxDetail`), when
         #: the caller resolved one.
         self.state_detail = None
         # --- Schedule SE, return-level deductions, AMT and credit worksheets ---
@@ -105,7 +105,7 @@ class TaxesDue:
         self.qbi_detail = None
         #: Non-itemizer charitable deduction (2026+, included in ``deductions``).
         self.charitable_non_itemizer = 0.0
-        #: The charitable worksheet (:class:`~life_model.tax.deductions.CharitableDeduction`).
+        #: The charitable worksheet (:class:`~life_model.countries.us.tax.deductions.CharitableDeduction`).
         self.charitable = None
         #: §68 reduction of itemized deductions (2026+); ``itemized_deduction`` is after it.
         self.itemized_limitation = 0.0

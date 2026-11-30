@@ -9,7 +9,7 @@
 (``Country.public_pensions``, a :class:`~life_model.public_pension.PublicPension`). The program decides the
 numbers; the claim holds the person's choices (the claim age, a statement estimate) and pays the benefit monthly
 from the month the person reaches the claim age. U.S. Social Security's claim is its own agent,
-:class:`~life_model.insurance.social_security.SocialSecurity`, with the same interface.
+:class:`~life_model.countries.us.agents.social_security.SocialSecurity`, with the same interface.
 """
 
 from typing import Any

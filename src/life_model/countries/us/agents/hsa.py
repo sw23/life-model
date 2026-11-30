@@ -48,7 +48,7 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
         The HSA grows like any other investment (monthly), uses the correct self-only/family
         contribution limit (including the age-55 catch-up), and counts employer contributions against
         that limit. Payroll contributions (employee and employer) come through the job's
-        :class:`~life_model.work.payroll.PayrollDeductions`.
+        :class:`~life_model.countries.us.payroll_deductions.PayrollDeductions`.
 
         Args:
             owner: The person who owns this HSA.

@@ -255,7 +255,7 @@ currency. The stub ZZ shows both readings: as packaged it taxes the `amount`, an
 
 A region is a pack of its country's tax system. The neutral layer only asks which apply
 (`TaxSystem.region_packs`, `TaxCoordinator.region_packs`), as `RegionPack(system, region, months, pack)`
-records. There is no general region format: the U.S. states keep their year-keyed packs (`tax/state.py`,
+records. There is no general region format: the U.S. states keep their year-keyed packs (`countries/us/tax/state.py`,
 wrapped by `countries/us/regions.py`, which also owns the federal filing-status keys the packs are read by),
 and another country's regional tax is its own code.
 
@@ -304,7 +304,7 @@ from `penalty_free_age_rule`): an account of any kind is `is_useable` once its o
 `TraditionalIRA`, ...) keep their constructors and carry `kind` and `rules`: their limits, RMDs and successors come
 from the rules and their penalties from the U.S. treatment. Their bases (`TaxTreatment`, `TaxAdvantagedAccount`,
 `RetirementAccount`) are in `countries/us/agents/base.py`, still importable from `life_model.base_classes`. The old
-`life_model.limits` functions are re-exports.
+`life_model.countries.us.accounts` functions are re-exports.
 
 **A new country's kinds** need no classes: `RegisteredAccount(owner, kind)` (`account/registered.py`) takes its
 room, eligibility and required minimum from the kind's rules and holds one of its currencies, at the kind's country.
@@ -365,7 +365,7 @@ attributes: `paycheck.pretax`) and the taxes withheld: its taxable wages are the
 `countries/us/employer_plans.py`, and `USPayrollBenefits` (`countries/us/payroll_deductions.py`): the
 `PayrollDeductions` items (§125 premiums and FSAs, HSA money, the commuter benefit) and planned HSA contributions
 through payroll. The `401k` kind is elective with the buckets `pretax`, `roth` and `after_tax`; the `hsa` kind's part
-is the payroll benefits. SIMPLE IRAs are not modeled. `life_model.work.payroll` is the old import path of
+is the payroll benefits. SIMPLE IRAs are not modeled. `life_model.countries.us.payroll_deductions` is the old import path of
 `PayrollDeductions`. **Canada**'s `CAGroupPlan` (`countries/ca/employer_plans.py`) is a group RRSP or a DC RPP on a
 job (an `rrsp` or `rpp_dc` account); its contributions are part of the `rrsp` feature. The stub country ZZ's
 `ZZGroupPlan` (in the tests) is a group plan on a `zz_rsp`, attached with `add_plan`.
@@ -572,7 +572,7 @@ with a detached-worker period; residence or work for self-employment); a payroll
 carries the data.
 
 **U.S. Social Security** is `USSocialSecurity` (`countries/us/social_security.py`). The person's claim is
-`SocialSecurity` (`insurance/social_security.py`): its constructor and the spec's `people[].social_security` are the
+`SocialSecurity` (`countries/us/agents/social_security.py`): its constructor and the spec's `people[].social_security` are the
 program's U.S. spelling, `pia_override_monthly` is the program's statement estimate, and the benefit math stays on it
 (the program reads it there). Its coverage record is in `profile("US")`; `SocialSecurity.income_history` and
 `earnings_history` are views of it.
@@ -625,7 +625,7 @@ the year's `q` (`OTHER` blends the sexes). A person's stochastic mortality reads
 that month; a country without one gives `q = 0`, and the month's draw is taken anyway, so the random stream does not
 depend on where anyone lives. `PeriodLifeTable(name, rows)` is a table of `[age, male, female]` rows. The U.S. table
 is the SSA period life table (`countries/us/mortality.py`, with the functions that read it by age and gender);
-`life_model.people.mortality` is their legacy import path.
+`life_model.countries.us.mortality` is their legacy import path.
 
 Annuity pricing reads the same tables: an annuity's payout, its expected payments for the exclusion ratio, and a
 pension's computed lump sum and actuarial survivor reduction are priced on the table of the country each life lives

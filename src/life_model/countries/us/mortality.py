@@ -6,7 +6,7 @@
 """The U.S. mortality table: the SSA period life table, :data:`US_MORTALITY_TABLE`.
 
 It is the U.S. pack's ``Country.mortality_table``, read for the months a person lives in the U.S. The functions
-here read this table by age and gender. ``life_model.people.mortality`` is their legacy import path (the same
+here read this table by age and gender. ``life_model.countries.us.mortality`` is their legacy import path (the same
 objects, with :func:`~life_model.mortality_table.monthly_hazard`).
 """
 

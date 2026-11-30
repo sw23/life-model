@@ -12,9 +12,9 @@
   coverage is private insurance with a tax credit: :meth:`USHealthSystem.marketplace` is the person's
   ``MarketplaceCoverage`` (Form 1095-A), :meth:`USHealthSystem.advance_premium_credit` is each covered month's
   advance credit (:mod:`life_model.countries.us.agents.marketplace`), and :meth:`USHealthSystem.premium_tax_credit`
-  is :func:`life_model.tax.ptc.premium_tax_credit` (Form 8962), which the U.S. return applies;
+  is :func:`life_model.countries.us.tax.ptc.premium_tax_credit` (Form 8962), which the U.S. return applies;
 * **premiums**: Part B and Part D with the IRMAA surcharge from the two-year MAGI lookback
-  (:func:`~life_model.healthcare.medicare.medicare_annual_premium`);
+  (:func:`~life_model.countries.us.agents.medicare.medicare_annual_premium`);
 * **out-of-pocket bands**: the configured age-banded cost curve (``healthcare.medical_cost_bands``);
 * **long-term care**: Medicaid (:data:`US_MEDICAID`, :mod:`life_model.countries.us.medicaid`): its asset test and
   patient pay.
@@ -145,7 +145,7 @@ class USHealthSystem(HealthSystemDefaults):
 
     @staticmethod
     def premium_tax_credit(*args: Any, **kwargs: Any) -> Any:
-        """The premium tax credit (Form 8962): :func:`life_model.tax.ptc.premium_tax_credit`."""
+        """The premium tax credit (Form 8962): :func:`life_model.countries.us.tax.ptc.premium_tax_credit`."""
         from .tax.ptc import premium_tax_credit
 
         return premium_tax_credit(*args, **kwargs)

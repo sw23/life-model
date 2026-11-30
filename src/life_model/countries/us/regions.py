@@ -7,7 +7,7 @@
 
 A U.S. state is a region pack of the U.S. tax system. The packs keep their format
 (:class:`~life_model.countries.us.config.StateTaxPack`, year-keyed in ``countries/us/data/financial_defaults.yaml``) and
-their computation (:mod:`life_model.tax.state`); this module is the U.S. pack's side of them:
+their computation (:mod:`life_model.countries.us.tax.state`); this module is the U.S. pack's side of them:
 
 * :data:`STATE_STATUS_KEYS` / :func:`status_keys`: which of a pack's filing-status tables a U.S. federal
   filing status reads (a pack's tables are keyed by federal status, with fallbacks);
@@ -121,7 +121,7 @@ def state_tax_detail(
 
     A year in which the head lived in more than one state files part-year returns: each income entry belongs to
     the head's state in the month it was booked, and each state taxes its share by the income-ratio method
-    (:func:`~life_model.tax.state.part_year_state_tax_detail`). Prospective amounts being sized (a December
+    (:func:`~life_model.countries.us.tax.state.part_year_state_tax_detail`). Prospective amounts being sized (a December
     draw) belong to the December state.
     """
     from .tax import state as _state_tax

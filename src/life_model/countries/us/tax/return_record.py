@@ -6,7 +6,7 @@
 """The per-year tax return record (one per tax unit per year).
 
 A :class:`TaxReturn` is built inside ``TaxUnit.settle_year`` from the final
-:class:`~life_model.tax.tax.TaxesDue` the settlement paid and the members' income ledgers at that
+:class:`~life_model.countries.us.tax.tax.TaxesDue` the settlement paid and the members' income ledgers at that
 moment, so it shows exactly the numbers the year was settled with; nothing on it is recomputed. Its
 lines follow Form 1040's structure:
 
@@ -78,7 +78,7 @@ class FicaLine:
 
 @dataclass(frozen=True)
 class StateReturn:
-    """The state lines of a return (see :class:`~life_model.tax.state.StateTaxDetail`)."""
+    """The state lines of a return (see :class:`~life_model.countries.us.tax.state.StateTaxDetail`)."""
 
     state: str
     method: str

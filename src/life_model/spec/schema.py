@@ -630,7 +630,7 @@ class Withholding(SpecModel):
 
 
 class Payroll(SpecModel):
-    """Pre-tax payroll deductions from the pay stub (see :mod:`life_model.work.payroll`)."""
+    """Pre-tax payroll deductions from the pay stub (see :mod:`life_model.countries.us.payroll_deductions`)."""
 
     CORE_CLASS = "PayrollDeductions"
 

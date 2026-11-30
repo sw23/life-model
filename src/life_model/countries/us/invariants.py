@@ -14,7 +14,7 @@
 * ``taxes_non_negative``: no tax line is negative, and federal tax is negative only by refundable credits;
 * ``deduction_choice``: an itemized return itemizes at least the standard deduction, and every return deducts the
   larger of the two (plus the senior deduction);
-* ``return_identities``: the Form 1040 identities of each :class:`~life_model.tax.return_record.TaxReturn`.
+* ``return_identities``: the Form 1040 identities of each :class:`~life_model.countries.us.tax.return_record.TaxReturn`.
 
 The last three run in that order after ``rmd_minimum``.
 """
@@ -275,7 +275,7 @@ def deduction_choice(ctx: YearContext) -> list[Violation]:
 
 
 def return_identities(ctx: YearContext) -> list[Violation]:
-    """The Form 1040 identities of each return (see :mod:`life_model.tax.return_record`)."""
+    """The Form 1040 identities of each return (see :mod:`life_model.countries.us.tax.return_record`)."""
     violations = []
     for r in ctx.returns:
         names = ", ".join(r.member_names)

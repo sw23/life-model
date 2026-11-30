@@ -79,14 +79,14 @@ fixtures use only synthetic names (a test enforces an allowlist).
   (`countries/us/tax_system.py`) files joint or separate, head of household and qualifying surviving
   spouse; a `FilingUnit`'s `state` is a `USFilingUnit` (`countries/us/filing_unit.py`), which owns the
   return. For a U.S. household the payment unit and its one U.S. filing unit hold the same people.
-  `TaxUnit` (`people/tax_unit.py`) is an alias of `PaymentUnit`; its U.S. return methods (`agi`,
+  `TaxUnit` (`countries/us/tax_unit.py`) is `PaymentUnit` under its U.S. name; its U.S. return methods (`agi`,
   `get_income_taxes_due`, ...) forward to the U.S. filing unit, but new code calls the filing unit
   or the coordinator. The waterfall asks the coordinator its tax questions (`tax_with`, the year's tax
   with a prospective draw or sale; `marginal_cost`), and December settlement runs each system's
   `prepare_year_end`, `realize_gains` and `settle`, which records the return and returns the tax lines
   the payment unit pays. `IncomeType` is the shared vocabulary; the U.S. groupings of it (preferential,
   net investment, the state Treasury-interest exemption) are `countries/us/income_rules.py`, and the
-  states are the U.S. system's region packs (`countries/us/regions.py`, wrapping `tax/state.py`).
+  states are the U.S. system's region packs (`countries/us/regions.py`, wrapping `countries/us/tax/state.py`).
   `docs/countries.md` describes the protocol, `TaxResult`, the ordering and the calendar rule; the stub
   countries ZZ and ZY (`tests/stub_countries/`) are its worked test packs.
 - **Account kinds.** An account's product rules are its kind's (`account/rules.py`: `AccountKind(code, country,
@@ -112,7 +112,7 @@ fixtures use only synthetic names (a test enforces an allowlist).
   `tests/test_construction_order.py` builds households in shuffled construction orders and requires
   identical frames.
 - **The federal return.** `USFilingUnit.get_income_taxes_due` computes the return the
-  waterfall sizes against; the return-level rules live in `tax/`: `household.py` (deduction choice
+  waterfall sizes against; the return-level rules live in `countries/us/tax/`: `household.py` (deduction choice
   with §63(f), the 2026 charitable floor / non-itemizer deduction / §68 limit, QBI; the Form 8814 tax;
   AMT; the year-end adjustments posted once before the waterfall: half of SE tax, taxable dependent
   care benefits, IRA and Roth phase-outs, student loan interest), `credits.py` (an ordered registry:

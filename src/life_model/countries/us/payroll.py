@@ -7,7 +7,7 @@
 
 A job asks its work country's system for the payroll contributions on each payment and its owner's residence
 system for the income tax withheld (:class:`~life_model.tax_system.Pay` in). For the U.S. both are the job's
-withholding policy (``PayrollDeductions(withholding=...)``, :mod:`life_model.tax.payments`):
+withholding policy (``PayrollDeductions(withholding=...)``, :mod:`life_model.countries.us.tax.payments`):
 
 * :func:`fica` is Social Security (6.2% of the employer's wages up to the year's wage base, paying into Social
   Security) and Medicare (1.45%, plus the Additional Medicare Tax on the employer's wages over the withholding
@@ -17,7 +17,7 @@ withholding policy (``PayrollDeductions(withholding=...)``, :mod:`life_model.tax
 
 A job without a withholding policy has nothing withheld (:func:`withholds_from`): its FICA and income tax are
 settled on the return. :func:`record` adds what was withheld to the owner's year of payments
-(:class:`~life_model.tax.payments.TaxPayments`), and :func:`payroll_checks` gives the ``payroll_maximums``
+(:class:`~life_model.countries.us.tax.payments.TaxPayments`), and :func:`payroll_checks` gives the ``payroll_maximums``
 invariant each worker's Social Security and Medicare tax on the year's returns.
 
 A job paid in another currency than the dollar has its pay converted to dollars at the month's rate, the tax figured

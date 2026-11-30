@@ -20,7 +20,7 @@ record. :class:`PublicPensionDefaults` supplies the optional parts.
 * a :class:`ResidenceRecord` is derived from the residence timeline (``Person.residence_years``).
 
 A person's claim on a program is an agent that pays the benefit: U.S. Social Security's is
-:class:`~life_model.insurance.social_security.SocialSecurity`, any other program's a generic
+:class:`~life_model.countries.us.agents.social_security.SocialSecurity`, any other program's a generic
 :class:`~life_model.insurance.public_pension.PublicPensionClaim`. Both register in
 ``person.public_pension_claims`` under the program, and ``person.claim_public_pension(program)`` claims now.
 

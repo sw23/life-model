@@ -53,7 +53,7 @@ def get_medicare_additional_rate_threshold(
 def social_security_tax(income: float, config: "FinancialConfig | None" = None) -> float:
     """Employee Social Security tax on W-2 wages ``income``, up to the wage base.
 
-    Self-employment tax (both halves, Schedule SE) is :mod:`life_model.tax.self_employment`."""
+    Self-employment tax (both halves, Schedule SE) is :mod:`life_model.countries.us.tax.self_employment`."""
 
     max_income = get_social_security_max_income(config)
     rate = get_social_security_rate(config)
@@ -71,7 +71,7 @@ def medicare_tax(income: float, filing_status: FilingStatus, config: "FinancialC
     """Employee Medicare tax on W-2 wages ``income``, plus the Additional Medicare Tax over the
     filing-status threshold.
 
-    Self-employment tax (both halves, Schedule SE) is :mod:`life_model.tax.self_employment`."""
+    Self-employment tax (both halves, Schedule SE) is :mod:`life_model.countries.us.tax.self_employment`."""
 
     # Calculate medicare tax
     tax_amount = income * get_medicare_rate(config) / 100

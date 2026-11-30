@@ -110,7 +110,7 @@ class Insurance(LifeModelAgent):
                 individually paid policy, whose benefits are tax-free.
             marketplace: HEALTH bought with a subsidy from the health system of the country the policy is in
                 (keyword-only), such as the U.S. ACA marketplace's
-                :class:`~life_model.tax.ptc.MarketplaceCoverage`: the premium is paid a twelfth a month while
+                :class:`~life_model.countries.us.tax.ptc.MarketplaceCoverage`: the premium is paid a twelfth a month while
                 coverage is active, net of the system's advance subsidy
                 (:meth:`~life_model.health_system.HealthSystem.advance_premium_credit`; the U.S. figures the
                 year's premium tax credit on the return, Form 8962).

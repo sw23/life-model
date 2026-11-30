@@ -405,7 +405,7 @@ class EducationCreditsConfig(StrictModel):
 
 
 class CreditStatuteConfig(StrictModel):
-    """Statutory switches of the credits computed in ``tax/credits.py``."""
+    """Statutory switches of the credits computed in ``countries/us/tax/credits.py``."""
 
     # vintage: statutory, source: SECURE 2.0 Act (P.L. 117-328) §103(e)-(f): from tax year 2027 the §25B
     # credit covers only ABLE contributions (the Saver's Match, §6433, replaces it; not modeled).
@@ -1130,7 +1130,7 @@ class EstateConfig(StrictModel):
     retirement balances:
 
     * ``"ten_year"`` (default) — the SECURE Act 10-year rule: the balance moves into an
-      :class:`~life_model.account.inherited.InheritedPretaxAccount` that keeps growing and pays out
+      :class:`~life_model.countries.us.agents.inherited.InheritedPretaxAccount` that keeps growing and pays out
       an even slice each year over ten years, spreading (and deferring) the beneficiary's tax.
     * ``"lump_sum"`` — the lump-sum simplification: the whole pre-tax balance is distributed to the
       beneficiary and taxed in the death year. An option for comparing against the simpler treatment.

@@ -9,7 +9,7 @@ The tax year is the calendar year. The return is due April 15 of the next year, 
 balance due and a refund arrives. Estimated tax is due on the Form 1040-ES dates: April 15, June 15 and
 September 15, and January 15 of the next year. There are no benefits paid through the tax system.
 
-``life_model.tax.payments`` re-exports these as ``SETTLEMENT_MONTH``, ``DUE_DATES`` and
+``life_model.countries.us.tax.payments`` re-exports these as ``SETTLEMENT_MONTH``, ``DUE_DATES`` and
 ``ESTIMATED_TAX_MONTHS``.
 """
 

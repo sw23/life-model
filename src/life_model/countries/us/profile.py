@@ -40,7 +40,7 @@ class USProfile(CountryProfile):
         self.filing_status: FilingStatus = (
             FilingStatus.MARRIED_FILING_JOINTLY if _married(person) else FilingStatus.SINGLE
         )
-        #: Federal estimated tax payments policy (:class:`~life_model.tax.payments.EstimatedPayments`).
+        #: Federal estimated tax payments policy (:class:`~life_model.countries.us.tax.payments.EstimatedPayments`).
         self.estimated_payments: EstimatedPayments | None = None
         #: Tax payments by tax year (withholding, estimated payments): ``TaxPayments`` records.
         self.tax_payments: dict = {}

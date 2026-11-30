@@ -149,7 +149,7 @@ def itemized_deductions(
       sized taxes equal settled taxes.
 
     ``include_charitable=False`` leaves charity out so a return can add it back capped at its AGI
-    limit (see :mod:`life_model.tax.deductions`); ``include_salt=False`` leaves SALT out so a joint
+    limit (see :mod:`life_model.countries.us.tax.deductions`); ``include_salt=False`` leaves SALT out so a joint
     return can cap the members' combined SALT once (the cap is per return, not per person).
     """
     itemized = charitable_deductions(person) if include_charitable else 0.0

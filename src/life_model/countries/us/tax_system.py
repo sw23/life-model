@@ -68,7 +68,7 @@ class USReturn:
 
     * ``taxes``: the unit's ``TaxesDue`` (with the Form 2210 penalty in ``estimated_tax_penalty``).
     * ``payments``: the year's payments toward the return (``USFilingUnit._payments_summary``).
-    * ``tax_return``: the year's :class:`~life_model.tax.return_record.TaxReturn`, or None for a computation
+    * ``tax_return``: the year's :class:`~life_model.countries.us.tax.return_record.TaxReturn`, or None for a computation
       with hypothetical additions (a return records the ledger, which does not hold them).
     """
 

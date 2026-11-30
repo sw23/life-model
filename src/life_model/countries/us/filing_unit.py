@@ -326,7 +326,7 @@ class USFilingUnit:
         return standard_deduction, itemized
 
     def charitable(self, additional_income: float = 0.0):
-        """The return's charitable deduction worksheet (:func:`~life_model.tax.deductions.charitable_deduction`)."""
+        """The return's charitable deduction worksheet (:func:`~life_model.countries.us.tax.deductions.charitable_deduction`)."""
         return charitable_deduction(self.members, self.agi(additional_income), self.filing_status, self.config)
 
     def salt_deduction(self, state_income_tax_paid: float = 0.0, additional_income: float = 0.0) -> float:
@@ -424,7 +424,7 @@ class USFilingUnit:
         than one state (the residency timeline) files part-year returns: each income entry belongs to the head's
         state in the month it was booked (wages by the months worked there, investment income by residence at
         receipt), and each state taxes its share by the income-ratio method
-        (:func:`~life_model.tax.state.part_year_state_tax_detail`). Prospective amounts being sized (a December
+        (:func:`~life_model.countries.us.tax.state.part_year_state_tax_detail`). Prospective amounts being sized (a December
         draw) belong to the December state.
         """
         ordinary_bump = additional_income + additional_short_term
@@ -578,7 +578,7 @@ class USFilingUnit:
         taxes.charitable = charity
         taxes.itemized_limitation = plan.itemized_limitation
         taxes.itemize = plan.itemize
-        # The Form 8814 tax, AMT and every credit (Form 1040 order; tax/credits.py). Computed here, the
+        # The Form 8814 tax, AMT and every credit (Form 1040 order; countries/us/tax/credits.py). Computed here, the
         # only place with the members, filing status and AGI in scope; because the withdrawal-sizing
         # fixed point consumes this method, credits shrink sized withdrawals automatically.
         finish_federal(
@@ -864,7 +864,7 @@ class USFilingUnit:
         """The year's settlement-time adjustments, once, before anything is sized against the tax: half
         of self-employment tax, taxable dependent care benefits, the Form 8814 inclusion, the IRA and
         Roth phase-outs and the student loan interest deduction (IRC §221: the interest paid this year,
-        capped per return and phased out by MAGI; tax/household.py)."""
+        capped per return and phased out by MAGI; countries/us/tax/household.py)."""
         post_year_end_adjustments(self)
 
     def settle(self, *, paid_as_you_go: bool) -> YearEndSettlement:

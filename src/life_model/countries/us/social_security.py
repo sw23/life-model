@@ -6,14 +6,14 @@
 """U.S. Social Security as a public pension program, and the taxation of its benefits (§86).
 
 :class:`USSocialSecurity` is the U.S. pack's one ``Country.public_pensions`` program, ``"social_security"``. A
-person's claim on it is :class:`~life_model.insurance.social_security.SocialSecurity`, whose constructor and spec
+person's claim on it is :class:`~life_model.countries.us.agents.social_security.SocialSecurity`, whose constructor and spec
 fields (``people[].social_security``) are the program's U.S. spelling: the claim age, the earnings history
 (the coverage record's statement years), and ``pia_override_monthly``, the program's statement estimate. The
 benefit math (the AIME and PIA, the early reduction and delayed credits, the spousal benefit, the survivor floor,
 the earnings test and the COLAs) stays on the claim; the program reads it from there.
 
 **The coverage record** is a :class:`~life_model.public_pension.CoverageRecord` of
-:class:`~life_model.insurance.social_security.Income` years in the person's U.S. profile, each year clamped to the
+:class:`~life_model.countries.us.agents.social_security.Income` years in the person's U.S. profile, each year clamped to the
 year's Social Security wage base. The U.S. tax system writes it (:func:`covered_earnings`): a U.S. job's FICA
 wages, an RSU vest or option spread, and the net earnings from self-employment, on every payment, whether or not
 the job withholds FICA (``SocialSecurity.earnings_history`` and ``income_history`` are views of it).
@@ -105,7 +105,7 @@ def covered_earnings(job: Any, wages: float, *, kind: str = "wages") -> list[Cov
 class USSocialSecurity(PublicPensionDefaults):
     """U.S. Social Security (Old-Age and Survivors Insurance), as a :class:`~life_model.public_pension.PublicPension`.
 
-    ``claim`` arguments are :class:`~life_model.insurance.social_security.SocialSecurity` agents.
+    ``claim`` arguments are :class:`~life_model.countries.us.agents.social_security.SocialSecurity` agents.
     """
 
     program = PROGRAM
