@@ -63,6 +63,7 @@ _ZZ_VIEWS = {
 }
 _ZY_VIEWS = {
     "zy_rrsp": _deferred("ZY", "zy_rrsp", deductible=True),
+    "zy_spousal_rrsp": _deferred("ZY", "zy_spousal_rrsp", deductible=True),
     "zz_rsp": _deferred("ZY", "zz_rsp", deductible=False),
     "zz_rif": _deferred("ZY", "zz_rif", deductible=False),
 }

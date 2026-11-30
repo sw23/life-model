@@ -138,6 +138,7 @@ FEATURES: tuple[Feature, ...] = (
         (
             "accounts: rrsp, spousal_rrsp, rpp_dc rules",
             "the rrsp room: EarnedIncomeRoom with accrues_without_account, its adjustment the pension adjustment",
+            "spousal_rrsp: its contributors (the spouse's room, s.146(5.1)) and attribution (s.146(8.3)) rules",
             "the monthly over-contribution tax on RoomState.highest_excess",
             "CATaxSystem.treatment",
             "CATaxSystem.withdrawal_withholding",

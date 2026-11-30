@@ -521,6 +521,12 @@ class AccountRules:
     ineligible_contribution: Callable[[Any, float, int], None] | None = None
     #: The direct transfers the kind allows to another kind (:class:`Transfer`; none by default).
     transfers: tuple["Transfer", ...] = ()
+    #: ``(account, contributor, year) -> Eligibility``: whether someone other than the owner may contribute (their
+    #: own room is charged: a spousal RRSP). None: the owner only.
+    contributors: Callable[[Any, Any, int], Eligibility] | None = None
+    #: ``(account, amount, year) -> {person: amount}``: the part of a withdrawal of ``amount`` whose income is
+    #: another person's (a spousal RRSP's recent contributions are the contributor's). None: all the owner's.
+    attribution: Callable[[Any, float, int], dict] | None = None
 
 
 @dataclass(frozen=True)

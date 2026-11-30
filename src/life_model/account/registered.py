@@ -153,6 +153,9 @@ class RegisteredAccount(KindedAccount, Investment):
         self.withdrawals_ytd = 0.0
         #: The year's direct transfers in less transfers out (:meth:`transfer_to`; reset at the year end).
         self.transferred_ytd = 0.0
+        #: Contributions by someone other than the owner, ``{person: {year: amount}}`` (kept for good: a kind's
+        #: attribution rule reads them).
+        self.contributions_by: dict = {}
         #: The balance the year's growth is measured from: the balance at the start of the year, or the opening
         #: balance for an account opened during it (in the account's currency).
         self.balance_at_year_start = float(balance)
@@ -213,6 +216,7 @@ class RegisteredAccount(KindedAccount, Investment):
         from_account=None,
         source: str = "contribution from outside the model",
         explicit: bool = False,
+        contributor: "Person | None" = None,
     ) -> float:
         """Contribute up to the room left (all of ``amount`` when ``explicit``). Returns the amount contributed.
 
@@ -220,21 +224,35 @@ class RegisteredAccount(KindedAccount, Investment):
         ``from_account`` (a household account, already debited by the caller) when given; otherwise it is posted as
         new money from ``source``. ``amount`` and the return are in ``from_account``'s currency: from an account in
         another currency, the room is converted and the account is credited with what ``post_transfer`` delivers.
+        ``contributor`` (default the owner) is whose room is charged, under the kind's room key; someone other than
+        the owner needs the kind's ``contributors`` rule to allow it. Each contribution is kept by contributor and
+        year (:attr:`contributions_by`).
+
+        Raises:
+            ValueError: the kind does not let ``contributor`` contribute.
         """
         if amount <= 0:
             return 0.0
         year = self.model.year
+        payer = self.person if contributor is None else contributor
+        if payer is not self.person:
+            rule = self.rules.contributors
+            allowed = rule(self, payer, year) if rule is not None else None
+            if not allowed:
+                reason = "only the owner may contribute" if allowed is None else allowed.reason
+                raise ValueError(f"{payer.name} cannot contribute to this {self.kind.code} account: {reason}")
         eligible = self.eligibility(year)
         if not eligible and not explicit:
             return 0.0
         ledger = self.model.ledger
         converts = from_account is not None and ledger.converts(from_account, self)
+        left = self.remaining_contribution_room() if payer is self.person else self._room_left(payer, year)
         if explicit:
             actual = amount
         elif converts:
-            actual = min(amount, ledger.source_amount_for(self.remaining_contribution_room(), from_account, self))
+            actual = min(amount, ledger.source_amount_for(left, from_account, self))
         else:
-            actual = min(amount, self.remaining_contribution_room())
+            actual = min(amount, left)
         if actual <= 0:
             return 0.0
         arrived = ledger.post_transfer(
@@ -249,14 +267,27 @@ class RegisteredAccount(KindedAccount, Investment):
         self.balance += credited
         self.contributions_ytd += credited
         self.contribution_basis += credited
-        state = self.room_state()
+        if payer is not self.person:
+            by_year = self.contributions_by.setdefault(payer, {})
+            by_year[year] = by_year.get(year, 0.0) + credited
+        state = self.room_state() if payer is self.person else self._payer_room(payer, year)
         if state is not None:
             self.rules.room.record_contribution(state, credited)  # type: ignore[union-attr]
-            track_excess(self.rules.room, state, self.person, year, self.model.month)
+            track_excess(self.rules.room, state, payer, year, self.model.month)
         rule = self.rules.ineligible_contribution
         if not eligible and rule is not None:
             rule(self, credited, year)
         return actual
+
+    def _payer_room(self, payer: "Person", year: int) -> RoomState | None:
+        """``payer``'s room under the kind's room key (None for a kind without a room model)."""
+        return None if self.rules.room is None else room_state(payer, self.kind, year)
+
+    def _room_left(self, payer: "Person", year: int) -> float:
+        state = self._payer_room(payer, year)
+        if state is None:
+            return math.inf
+        return self.rules.room.remaining(state, payer, year)  # type: ignore[union-attr]
 
     @property
     def earnings(self) -> float:
@@ -307,9 +338,29 @@ class RegisteredAccount(KindedAccount, Investment):
                 booked[tax] = booked.get(tax, 0.0) + part
         types = {ORDINARY: IncomeType.PRETAX_DISTRIBUTION, CAPITAL_GAIN: IncomeType.LONG_TERM_CAPITAL_GAIN}
         attributes = _PERIODIC if required else _LUMP_SUM
+        shares = self._attributed(withdrawn)
+        owner_share = 1.0 - sum(shares.values())
         for tax, part in booked.items():
-            self.person.income.add(types[tax], part, source=self.kind.code, origin=self, attributes=attributes)
+            if not shares:
+                self.person.income.add(types[tax], part, source=self.kind.code, origin=self, attributes=attributes)
+                continue
+            for who, share in ((self.person, owner_share), *shares.items()):
+                if part * share > 0:
+                    who.income.add(types[tax], part * share, source=self.kind.code, origin=self, attributes=attributes)
         return withdrawn
+
+    def _attributed(self, withdrawn: float) -> dict:
+        """``{person: share}`` of a withdrawal's income that the kind's ``attribution`` rule gives someone other than
+        the owner (empty without a rule)."""
+        rule = self.rules.attribution
+        if rule is None or withdrawn <= 0:
+            return {}
+        shares = {}
+        for who, amount in rule(self, withdrawn, self.model.year).items():
+            if who is not self.person and amount > 0:
+                shares[who] = min(1.0, amount / withdrawn)
+        total = sum(shares.values())
+        return {who: share / total for who, share in shares.items()} if total > 1.0 else shares
 
     def transfer_to(self, other: "RegisteredAccount", amount: float) -> float:
         """Move up to ``amount`` (in this account's currency) directly into ``other``, an account of the same owner,

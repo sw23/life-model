@@ -19,6 +19,7 @@ ones (``account.rules`` has the room models: ``EarnedIncomeRoom`` for the RRSP, 
 the kind's treatment in :meth:`CATaxSystem.treatment <life_model.countries.ca.tax_system.CATaxSystem.treatment>`.
 """
 
+from dataclasses import replace
 from typing import Any
 
 from ...account.rules import AccountKind, AccountRules, RequiredWithdrawals, RoomState, Transfer
@@ -113,7 +114,12 @@ _RRSP_TRANSFERS = (Transfer("fhsa", uses_room=True, allowed=missing_rule("fhsa")
 #: Every Canadian account kind, in the order the spec lists them.
 CA_ACCOUNT_KINDS = (
     AccountKind("rrsp", "CA", _rules("rrsp", transfers=_RRSP_TRANSFERS), name="Registered Retirement Savings Plan"),
-    AccountKind("spousal_rrsp", "CA", _rules("rrsp"), name="Spousal RRSP"),
+    AccountKind(
+        "spousal_rrsp",
+        "CA",
+        replace(_rules("rrsp"), contributors=missing_rule("rrsp"), attribution=missing_rule("rrsp")),
+        name="Spousal RRSP",
+    ),
     AccountKind("rrif", "CA", _rules("rrif", minimum_withdrawals=True), name="Registered Retirement Income Fund"),
     AccountKind("tfsa", "CA", _rules("tfsa"), name="Tax-Free Savings Account"),
     AccountKind("fhsa", "CA", _rules("fhsa", transfers=_FHSA_TRANSFERS), name="First Home Savings Account"),

@@ -365,6 +365,39 @@ class TestTransfers(_FullPacks):
         self.assertAlmostEqual(tfsa.remaining_contribution_room(), 2_000.0, places=6)
 
 
+class TestASpousalPlan(_FullPacks):
+    def test_the_contributor_s_room_is_charged_and_recent_contributions_are_their_income(self):
+        """Ann earns 50,000 ZYD in 2030, so she has 18% = 9,000 of ``zy_rrsp`` room in 2031. She puts 5,000 into her
+        husband Bo's ``zy_spousal_rrsp``: her room is charged (4,000 left) and Bo's is not. In 2032 Bo withdraws
+        3,000, within three years of her contribution: the 3,000 is Ann's income, none of it Bo's. Someone who is not
+        Bo's spouse may not contribute."""
+        from .stub_countries.accounts import ZY_SPOUSAL_RRSP
+
+        model = _model(2032)
+        family = Family(model)
+        ann, bo = _person(family, "Ann", 45), _person(family, "Bo", 45)
+        ann.get_married(bo)
+        BankAccount(ann, company="ZY Bank", balance=10_000, interest_pct=0.0)
+        Job(ann, company="ZY Works", salary=Salary(model, base_annual=50_000), end_year=2030)
+        _step_to(model, 2031, 1)
+        plan = RegisteredAccount(bo, ZY_SPOUSAL_RRSP, growth_pct=0.0)
+        self.assertEqual(plan.contribute(5_000, contributor=ann), 5_000)
+        rrsp_room = ann.profile("ZY").rooms["zy_rrsp"]
+        self.assertAlmostEqual(rrsp_room.available - rrsp_room.contributed, 4_000.0, places=6)
+        self.assertEqual(bo.profile("ZY").rooms["zy_rrsp"].contributed, 0.0)
+        self.assertEqual(plan.contributions_by, {ann: {2031: 5_000.0}})
+        stranger = _person(Family(model), "Cy", 45)
+        with self.assertRaisesRegex(ValueError, "Cy cannot contribute"):
+            plan.contribute(100, contributor=stranger)
+        _step_to(model, 2032, 3)
+        plan.distribute(3_000)
+
+        def booked(person):
+            return [e.amount for e in person.income.entries if e.source == "zy_spousal_rrsp"]
+
+        self.assertEqual((booked(ann), booked(bo)), ([3_000.0], []))
+
+
 class TestPayrollMaximum(_FullPacks):
     def test_two_employers_over_withhold_and_the_return_refunds_it(self):
         model = _model()

@@ -19,6 +19,10 @@
   :data:`ZY_RRSP_RATE_PCT` of the prior year's ZY wages (:func:`zy_earned_income`) up to :data:`ZY_RRSP_MAXIMUM`,
   carried forward, with a :data:`ZY_RRSP_ALLOWANCE` over-contribution allowance; anyone may contribute. The room
   accrues in every year the person lives in ZY, whether or not they hold one (``accrues_without_account``).
+* **ZY ``zy_spousal_rrsp``** ("Whyland spousal retirement savings", ZYD): the owner's spouse contributes from their
+  own ``zy_rrsp`` room, and a withdrawal is the spouse's income up to their contributions in the withdrawal's year
+  and the two before (:data:`ZY_SPOUSAL_ATTRIBUTION_YEARS`). It is not among ZY's registered kinds: a test passes
+  the kind itself.
 
 How each system taxes the kinds is in :mod:`.treatments`. :func:`stub_fragment` is a stub country's spec fragment
 naming its registered kinds, for the generic ``{kind: <code>, country: <cc>}`` spec entry.
@@ -48,6 +52,8 @@ __all__ = [
     "ZY_RRSP_ALLOWANCE",
     "ZY_RRSP_MAXIMUM",
     "ZY_RRSP_RATE_PCT",
+    "ZY_SPOUSAL_ATTRIBUTION_YEARS",
+    "ZY_SPOUSAL_RRSP",
     "ZZ_ACCOUNT_KINDS",
     "ZZ_RIF",
     "ZZ_RIF_CONVERSION_AGE",
@@ -136,19 +142,49 @@ def zy_earned_income(person, year: int) -> float:
     return sum(entry.amount_in("ZYD", fx) for entry in person.income.entries if entry.income_type == IncomeType.WAGES)
 
 
+_ZY_RRSP_ROOM = EarnedIncomeRoom(
+    rate_pct=ZY_RRSP_RATE_PCT,
+    maximum=ZY_RRSP_MAXIMUM,
+    earned_income=zy_earned_income,
+    allowance=ZY_RRSP_ALLOWANCE,
+    limit_group="zy_rrsp",
+    accrues_without_account=True,
+)
+
 ZY_RRSP = AccountKind(
     "zy_rrsp",
     "ZY",
-    AccountRules(
-        room=EarnedIncomeRoom(
-            rate_pct=ZY_RRSP_RATE_PCT,
-            maximum=ZY_RRSP_MAXIMUM,
-            earned_income=zy_earned_income,
-            allowance=ZY_RRSP_ALLOWANCE,
-            accrues_without_account=True,
-        )
-    ),
+    AccountRules(room=_ZY_RRSP_ROOM),
     name="Whyland retirement savings",
+    account_class="pension",
+)
+
+#: The years of a spouse's contributions to a ``zy_spousal_rrsp`` whose withdrawals are the spouse's income: the
+#: year of the withdrawal and the two before.
+ZY_SPOUSAL_ATTRIBUTION_YEARS = 3
+
+
+def _spouse_contributes(account, contributor, year: int) -> Eligibility:
+    if account.person.spouse is contributor:
+        return Eligibility()
+    return Eligibility(False, "only the owner's spouse")
+
+
+def _spousal_attribution(account, amount: float, year: int) -> dict:
+    """The contributor's contributions in the withdrawal's year and the two before, up to ``amount``."""
+    out = {}
+    for contributor, by_year in account.contributions_by.items():
+        recent = sum(by_year.get(y, 0.0) for y in range(year - ZY_SPOUSAL_ATTRIBUTION_YEARS + 1, year + 1))
+        if recent > 0:
+            out[contributor] = min(amount, recent)
+    return out
+
+
+ZY_SPOUSAL_RRSP = AccountKind(
+    "zy_spousal_rrsp",
+    "ZY",
+    AccountRules(room=_ZY_RRSP_ROOM, contributors=_spouse_contributes, attribution=_spousal_attribution),
+    name="Whyland spousal retirement savings",
     account_class="pension",
 )
 ZY_ACCOUNT_KINDS = (ZY_RRSP,)
