@@ -1143,11 +1143,8 @@ class _SpecChecker:
             config = ConfigSet(self.config).country(country)
         except MissingCountryConfigError:
             return None
-        if isinstance(config, FinancialConfig):
-            published = tuple(sorted(config.model.tax_years))
-            indexes = config.model.tax_years_projection != "frozen"
-        else:
-            published, indexes = config.published_years(), config.indexes_unpublished_years()
+        model = config.model if isinstance(config, FinancialConfig) else config
+        published, indexes = model.published_years(), model.indexes_unpublished_years()
         if not indexes or not published or self.end <= published[-1]:
             return None
         return published[-1]

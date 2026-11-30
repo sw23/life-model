@@ -55,7 +55,6 @@ ALLOWLIST = (
     ("spec/extract.py", "_Extractor", "import", "life_model.countries.us.agents.inherited", 1, "extracts a U.S. account class (the U.S. legacy-placement spec models)"),
     ("spec/extract.py", "_withholding_spec", "import", "life_model.countries.us.tax.payments", 1, "extracts the U.S. withholding policy (the U.S. legacy-placement spec models)"),
     ("spec/schema.py", "<module>", "import", "life_model.countries.us.reconcile.actuals", 1, "the U.S. legacy-placement spec models: the filed-records field"),
-    ("spec/validate.py", "_SpecChecker", "config", "tax_years", 1, "reads the U.S. year table"),
     ("tax/amt.py", "<module>", "import", "life_model.countries.us.tax.amt", 1, "an alias module: the legacy import path"),
     ("tax/credits.py", "<module>", "import", "life_model.countries.us.tax.credits", 1, "an alias module: the legacy import path"),
     ("tax/deductions.py", "<module>", "import", "life_model.countries.us.tax.deductions", 1, "an alias module: the legacy import path"),
