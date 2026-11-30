@@ -122,9 +122,20 @@ def medical_expense_deduction(person: "Person") -> float:
 
 
 def salt_paid(person: "Person", state_income_tax_paid: float = 0.0) -> float:
-    """State and local taxes paid this year before the cap: property tax on the person's homes plus
-    ``state_income_tax_paid``."""
-    return state_income_tax_paid + sum(home.property_tax_for_year for home in person.homes)
+    """State and local taxes paid this year before the cap: property tax on the person's homes
+    (:func:`_property_tax_in_dollars`) plus ``state_income_tax_paid``."""
+    return state_income_tax_paid + sum(_property_tax_in_dollars(home) for home in person.homes)
+
+
+def _property_tax_in_dollars(home: "Home") -> float:
+    """``home``'s property tax for the year in dollars: a home in another currency has it converted at the year's
+    average rate (the rate the qualified residence interest converts a debt's interest at)."""
+    tax = home.property_tax_for_year
+    currency = getattr(home, "currency", US_TAX_CURRENCY)
+    if currency == US_TAX_CURRENCY:
+        return tax
+    model = home.model
+    return tax * model.fx.annual_average(currency, US_TAX_CURRENCY, model.year)
 
 
 def itemized_deductions(
@@ -141,7 +152,7 @@ def itemized_deductions(
 
     - Charitable contributions
     - Mortgage interest (capped to the first $750k of acquisition debt, TCJA)
-    - State and local taxes: property tax plus ``state_income_tax_paid``, capped at the SALT
+    - State and local taxes: property tax (in dollars) plus ``state_income_tax_paid``, capped at the SALT
       limit. ``state_income_tax_paid`` defaults to 0 (property tax only) for callers that do
       not thread state income tax.
     - Unreimbursed medical expenses above the 7.5%-of-income floor;
@@ -160,7 +171,7 @@ def itemized_deductions(
     itemized += qualified_residence_interest(person)
     salt_paid = state_income_tax_paid
     for home in person.homes:
-        salt_paid += home.property_tax_for_year
+        salt_paid += _property_tax_in_dollars(home)
 
     if include_salt:
         # SALT deduction (property tax + state income tax) is capped (the year's cap and phase-down).
@@ -179,7 +190,7 @@ def itemized_deduction_components(
     mortgage_interest = qualified_residence_interest(person)
     salt_paid = state_income_tax_paid
     for home in person.homes:
-        salt_paid += home.property_tax_for_year
+        salt_paid += _property_tax_in_dollars(home)
     cap = salt_cap(us_profile(person).filing_status, agi(person, additional_income), person.model.year_config)
     return {
         "mortgage_interest": mortgage_interest,

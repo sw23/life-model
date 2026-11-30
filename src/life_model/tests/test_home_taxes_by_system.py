@@ -8,13 +8,15 @@
 A sale's gain is excluded by each system taxing the seller under its own rule (``TaxSystem.housing_items``'s
 ``sale_exclusion``, in the system's currency, converted into the home's at the month of the sale): the U.S. applies
 §121 in dollars, ZZ excludes nothing, ZY (with ``home_exemption``) its own fixed amount, and neither applies the
-other's. ZZD converts at 4 a dollar, ZYD at 8.
+other's. A home's property tax enters the U.S. state-and-local-tax deduction in dollars. ZZD converts at 4 a dollar,
+ZYD at 8.
 """
 
 import unittest
 
 from ..account.bank import BankAccount
 from ..countries.us.income_rules import ledger_preferential_income
+from ..countries.us.person_rules import itemized_deduction_components, salt_paid
 from ..housing.home import Home, HomeExpenses
 from ..model import LifeModel
 from ..people.family import Family
@@ -32,10 +34,10 @@ def _model() -> LifeModel:
     return LifeModel(start_year=2026, end_year=2027, seed=1, config=stub_fx_config())
 
 
-def _expenses(model: LifeModel) -> HomeExpenses:
+def _expenses(model: LifeModel, property_tax_pct: float = 0.0) -> HomeExpenses:
     return HomeExpenses(
         model=model,
-        property_tax_pct=0.0,
+        property_tax_pct=property_tax_pct,
         insurance_pct=0.0,
         maintenance_annual=0,
         maintenance_growth_pct=0.0,
@@ -139,6 +141,24 @@ class TestOneSystem(unittest.TestCase):
         self.assertEqual(home.sale_exclusions(), {"ZY": ZY_HOME_EXEMPTION})
         (entry,) = _gain_entries(pat)
         self.assertEqual((entry.amount, entry.gross), (1_000_000 - ZY_HOME_EXEMPTION, 0.0))
+
+
+class TestPropertyTaxInTheUSDeduction(unittest.TestCase):
+    def test_a_zzd_home_s_property_tax_is_deducted_in_dollars(self):
+        register_stub_countries(self)
+        model = _model()
+        abe = _owner(model, "ZZ", ["US", "ZZ"], "ZZD")
+        home = Home(abe, "House", 1_000_000, 0.0, 1_000_000, None, _expenses(model, property_tax_pct=1.0))
+        self.assertEqual((home.currency, home.property_tax_for_year), ("ZZD", 10_000))
+        self.assertAlmostEqual(salt_paid(abe), 2_500, places=6)
+        self.assertAlmostEqual(salt_paid(abe, 1_000), 3_500, places=6)
+        self.assertAlmostEqual(itemized_deduction_components(abe)["salt"], 2_500, places=6)
+
+    def test_a_dollar_home_s_property_tax_is_unchanged(self):
+        model = LifeModel(start_year=2026, end_year=2027)
+        lee = _owner(model, None, None, "USD")
+        home = Home(lee, "House", 400_000, 0.0, 400_000, None, _expenses(model, property_tax_pct=1.0))
+        self.assertEqual(salt_paid(lee), home.property_tax_for_year)
 
 
 if __name__ == "__main__":
