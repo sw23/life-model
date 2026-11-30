@@ -161,7 +161,9 @@ US_FOREIGN_ACCOUNT_DEFAULT = ForeignAccountDefault()
 PFIC_SOURCE = "pfic_mark_to_market"
 GROWTH_SOURCE = "foreign_account_growth"
 FX_GAIN_SOURCE = "section_988_gain"
-_PASSIVE_ADDITIONS = frozenset({PFIC_SOURCE, GROWTH_SOURCE, FX_GAIN_SOURCE})
+#: The sources of the entries the U.S. adds at the year's end (booked in December).
+YEAR_END_SOURCES = frozenset({PFIC_SOURCE, GROWTH_SOURCE, FX_GAIN_SOURCE})
+_PASSIVE_ADDITIONS = YEAR_END_SOURCES
 #: A foreign fund's income the engine books with preferential character, which the U.S. taxes as ordinary.
 _PFIC_TYPES = frozenset(
     {IncomeType.QUALIFIED_DIVIDEND, IncomeType.LONG_TERM_CAPITAL_GAIN, IncomeType.SHORT_TERM_CAPITAL_GAIN}

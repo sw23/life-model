@@ -153,7 +153,14 @@ def state_tax_detail(
 def _abroad_state_tax_detail(unit, year, states, legacy_agi, household, prospective) -> "StateTaxDetail":
     """The state tax of a year the head lived outside the U.S. in some months: no state taxes the income of those
     months; each state the head lived in taxes its share by the part-year method; none at all for a year lived
-    wholly abroad. Prospective amounts belong to the current month's state."""
+    wholly abroad. Prospective amounts belong to the current month's state.
+
+    The states do not take the foreign earned income exclusion (as California does not), so its adjustment is left
+    out. The income the U.S. return adds at the year's end for a U.S. person (a foreign fund's mark-to-market
+    inclusion, a foreign account's growth, an exchange gain) accrued over the year: a twelfth belongs to each month's
+    state."""
+    from .cross_border import EXCLUSION_SOURCE, YEAR_END_SOURCES
+
     if not states:
         return _state_tax.StateTaxDetail(
             state="", method="abroad", income=0.0, subtractions=0.0, deduction=0.0, taxable_income=0.0,
@@ -162,12 +169,20 @@ def _abroad_state_tax_detail(unit, year, states, legacy_agi, household, prospect
     head = unit.members[0]
     allocations: dict = {code: {income_type: 0.0 for income_type in IncomeType} for code in states}
     allocations.setdefault(None, {income_type: 0.0 for income_type in IncomeType})
+
+    def add(month: int, income_type: IncomeType, amount: float) -> None:
+        bucket = allocations.setdefault(head.state_at(year, month), {t: 0.0 for t in IncomeType})
+        bucket[income_type] += amount
+
     for member in unit.members:
-        for month, totals in member.income.totals_by_type_and_month().items():
-            code = head.state_at(year, month if month is not None else head.model.month)
-            bucket = allocations.setdefault(code, {income_type: 0.0 for income_type in IncomeType})
-            for income_type, amount in totals.items():
-                bucket[income_type] += amount
+        for entry in member.income.usd_entries():
+            if entry.source == EXCLUSION_SOURCE:
+                continue
+            if entry.source in YEAR_END_SOURCES:
+                for month in range(1, 13):
+                    add(month, entry.income_type, entry.amount / 12)
+                continue
+            add(entry.month if entry.month is not None else head.model.month, entry.income_type, entry.amount)
     now = allocations.setdefault(head.state_at(year, head.model.month), {t: 0.0 for t in IncomeType})
     for income_type, amount in zip(
         (IncomeType.PRETAX_DISTRIBUTION, IncomeType.LONG_TERM_CAPITAL_GAIN, IncomeType.SHORT_TERM_CAPITAL_GAIN),

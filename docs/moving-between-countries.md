@@ -262,7 +262,9 @@ U.S. person for the year.
 couple with a non-resident alien spouse files separately unless they elect. In a month the person lives in the U.S.,
 the U.S. includes the share of foreign-source income a treaty article has the residence country include
 (`residence_inclusion`). A head who lives abroad in some months pays no state tax on those months'
-income. The foreign tax credit is Form 1116 (`US_FOREIGN_TAX_CREDIT`: passive and general categories, the
+income; the states' part-year returns leave out the foreign earned income exclusion (a state follows its own rules,
+as California does), and a twelfth of each year-end addition (a fund's mark-to-market inclusion, a foreign account's
+growth, an exchange gain) belongs to each month's state. The foreign tax credit is Form 1116 (`US_FOREIGN_TAX_CREDIT`: passive and general categories, the
 proportional limit against the regular tax and the AMT, a 1-year carryback and a 10-year carryforward in the head's
 U.S. profile; the income a treaty re-sources is foreign-source in a separate category for each treaty and category,
 IRC §904(d)(6), so the excess tax on other foreign income does not shelter it); it is the first nonrefundable credit. The
@@ -316,6 +318,7 @@ FBAR and Form 8938 are not modeled) and `medicare_part_b_gap` (a U.S. person abr
 | FICA on a job abroad | A U.S. job is covered; a foreign job only under §3121(l) or a totalization assignment by residence. | Work physically in the U.S. for a foreign employer, the detached-worker period, and Social Security credits for §3121(l) wages. |
 | U.S. FDAP tax | 30% or the treaty cap on the non-resident months' U.S.-source dividends, pensions and other income; Social Security at 25.5%; interest and gains exempt. | Withholding by other payers (dividends are taxed on the return), and the 183-day capital gains rule. |
 | Form 1116 limit | Gross foreign-source income over the return's total income, by passive and general categories; re-sourced income in a separate category for each treaty and category (§904(d)(6), Treas. Reg. §1.904-4(k)), with its own carryovers. | Allocating deductions, and the qualified dividend and capital gain adjustments. |
+| A state's part-year return after months abroad | The income of the months abroad is in the year's income but taxed by no state; the exclusion is left out; the year-end additions are spread evenly over the months. | A state that follows the federal exclusion (its year's income would be less), and when in the year a fund's value or a loan's exchange gain arose. |
 | Form 2555 | Foreign wages and self-employment income of the months abroad, prorated by those months; §911(f) stacking on the regular tax. | Day counts, the bona fide residence and physical presence tests, the housing exclusion, and the AMT's stacking. |
 | PFIC | Mark-to-market every year as ordinary income; the first year includes the whole unrealized gain. | The §1291 excess-distribution regime and the qualified electing fund election. |
 | A U.S. person's foreign pension | Treaty-deferred: the engine's basis-first withdrawals; contributions are basis except a later U.S. person's that the foreign country deducted. | Pro-rata recovery, and contributions made while a U.S. person counted apart. |

@@ -919,5 +919,74 @@ class TestForeignTaxAtTheYearsAverageRate(unittest.TestCase):
         self.assertAlmostEqual(carried, paid - 3_570.0, places=6)
 
 
+#: California's 2026 single brackets: ``(upper bound, percent)``, its standard deduction and its personal credit.
+CA_SINGLE_2026 = ((11_456, 1), (27_157, 2), (42_861, 4), (59_498, 6), (75_197, 8), (384_109, 9.3))
+CA_DEDUCTION_2026, CA_CREDIT_2026 = 5_900, 158
+
+
+def ca_tax(income: float) -> float:
+    """California's 2026 tax on a full-year single resident's ``income`` (below the top brackets)."""
+    taxable, tax, lower = income - CA_DEDUCTION_2026, 0.0, 0.0
+    for upper, rate in CA_SINGLE_2026:
+        tax += max(0.0, min(taxable, upper) - lower) * rate / 100
+        lower = upper
+    return tax - CA_CREDIT_2026
+
+
+class TestTheExclusionAndTheStateOfAPartYear(unittest.TestCase):
+    """A state's part-year tax after a year begun abroad (the state follows its own rules, not Form 2555).
+
+    Al, a U.S. citizen, lives in ZY from January to June 2026 on a ZY job of 800,000 ZYD a year (400,000 ZYD, $50,000)
+    and in California from July on a U.S. job of $100,000 a year ($50,000). The state's part-year return (the
+    income-ratio method) taxes California's share of the tax a full-year resident would pay on the year's income:
+    1% x 11,456 + 2% x 15,701 + 4% x 15,704 + 6% x 16,637 + 8% x 15,699 + 9.3% x (94,100 - 75,197) = 5,068.86 on
+    100,000 - 5,900 = 94,100, less the 158 credit: 4,910.86, times 50,000 / 100,000: **2,455.43**, with or without the
+    exclusion. Form 2555 excludes the ZY wages (min(50,000, 132,900 x 6 / 12)) from the federal return; it was booked in
+    December, so it took California's July-December income to 0 and its tax with it.
+
+    The December additions spread over the year: a ZY fund of 80,000 ZYD growing 10% adds a $1,000 mark-to-market
+    inclusion, of which California's part-year income takes the six months lived there: 50,000 + **500**.
+    """
+
+    def _run(self, *, feie: bool, fund: bool = False):
+        register_stub_countries(self)
+        model = _model()
+        al = _person(
+            model, "Al", 40, country="ZY", citizenships=["US"], residency=[("2026-07", Jurisdiction("US", "CA"))]
+        )
+        BankAccount(al, company="ZY Bank", balance=100_000, interest_pct=0.0)
+        BankAccount(al, company="US Bank", balance=50_000, interest_pct=0.0, jurisdiction="US", currency="USD")
+        Job(al, company="ZY Works", salary=Salary(model, base_annual=800_000), end_year="2026-06")
+        Job(
+            al, company="US Works", salary=Salary(model, base_annual=100_000), start_year="2026-07",
+            jurisdiction="US", currency="USD",
+        )  # fmt: skip
+        if fund:
+            BrokerageAccount(
+                al, company="ZY Fund", lots=[Lot(80_000, 80_000, "2026-01")], growth_pct=10.0, dividend_yield_pct=0.0,
+                jurisdiction="ZY", currency="ZYD",
+            )  # fmt: skip
+        if feie:
+            al.connect_country("US").elections["feie"] = True
+        _run(self, model)
+        return model.tax_returns[(2026, al.unique_id)]
+
+    def test_the_states_tax_is_the_same_with_the_exclusion(self):
+        self.assertAlmostEqual(ca_tax(100_000), 4_910.86, places=2)
+        without = self._run(feie=False)
+        self.doCleanups()
+        with_feie = self._run(feie=True)
+        self.assertAlmostEqual(with_feie.total_income, 50_000.0, places=6)
+        for tax_return in (without, with_feie):
+            self.assertAlmostEqual(tax_return.state_tax, ca_tax(100_000) / 2, places=6)
+
+    def test_a_december_addition_belongs_to_the_months_it_accrued_in(self):
+        tax_return = self._run(feie=False, fund=True)
+        self.assertAlmostEqual(tax_return.total_income, 101_000.0, places=6)
+        (california,) = tax_return.state_return.parts
+        self.assertEqual(california.state, "CA")
+        self.assertAlmostEqual(california.income, 50_500.0, places=6)
+
+
 if __name__ == "__main__":
     unittest.main()
