@@ -35,10 +35,11 @@ from ..countries.ca.calendar import CA_TAX_CALENDAR, benefit_year_months
 from ..countries.ca.config import CAConfigModel, CATaxYear
 from ..countries.ca.features import CountryFeatureMissing
 from ..countries.ca.hooks import CA_HEALTH_SYSTEM, CA_MORTALITY_TABLE, CA_PROPERTY_RULES
-from ..countries.ca.pensions import CA_CPP, CA_OAS
+from ..countries.ca.pensions import CA_CPP, CA_OAS, CanadaPensionPlan
 from ..countries.ca.profile import ACBPool, CAProfile
 from ..countries.ca.provinces import PROVINCE_CODES
 from ..countries.ca.tax_system import CA_TAX_SYSTEM, CATaxSystem
+from ..insurance.public_pension import PublicPensionClaim
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import GenderAtBirth, Person, Spending
@@ -459,13 +460,22 @@ class TestEngineGaps(unittest.TestCase):
         fill(self, "federal_tax", "ontario_tax", "gst_credit")
         build(_minimal(meta={"end_year": 2027}), seed=1, checks="strict").run()
 
-    @unittest.expectedFailure
     def test_a_spec_can_claim_a_canadian_pension(self):
-        """A household spec can claim only social_security: no spec field gives a person a claim on ca_cpp."""
+        """A claim_public_pension of ca_cpp gives the person a claim on it from the event's age; making the claim
+        raises until the cpp feature is filled in (the program's claim ages are the feature's)."""
         fill(self, "federal_tax", "ontario_tax", "gst_credit", "cpp")
         event = {"action": "claim_public_pension", "person": "rae", "at": {"year": 2026}, "program": "ca_cpp"}
         spec = _minimal(person={"canada": {"cpp": {"statement_at_65_monthly": 900}}}, events=[event])
         self.assertNotIn("unknown_reference", codes(validate_spec(loads(spec))))
+        with self.assertRaises(CountryFeatureMissing) as raised:
+            build(spec, seed=1, checks="strict")
+        self.assertEqual(raised.exception.feature, "cpp")
+        with mock.patch.object(CanadaPensionPlan, "claim_range", lambda self, person: (60.0, 70.0)):
+            model = build(spec, seed=1, checks="strict")
+        claim = model.household.people["rae"].public_pension("ca_cpp")
+        self.assertIsInstance(claim, PublicPensionClaim)
+        self.assertIs(claim.pension, CA_CPP)
+        self.assertEqual(claim.claim_age, 70)
 
 
 if __name__ == "__main__":

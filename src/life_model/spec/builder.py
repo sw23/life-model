@@ -23,7 +23,8 @@ the builder then constructs, for all people at each step:
 5. debts (car, student, credit_card), housing (homes, then rentals), home equity lines (they need
    their home), insurance (life, then general policies);
 6. children, then 529 plans (which reference children);
-7. healthcare agents (medical costs, Medicare, long-term care), then Social Security;
+7. healthcare agents (medical costs, Medicare, long-term care), then Social Security, then the claims on other
+   public pension programs (``claim_public_pension`` events, in event order);
 8. giving; marriages already in effect at the start; events (a ``LifeEvents`` agent, last).
 
 Within one step, items are ordered by ``(id, canonical JSON)``, so two items without ids still have
@@ -1265,6 +1266,14 @@ class _Builder:
             agent.spec_synthesized_history = (ss.assumed_career_start_age, len(history))
         return agent
 
+    @staticmethod
+    def build_public_pension_claim(person, program: str, claim_age: float):
+        """The person's claim on a registered public pension ``program`` other than Social Security (a
+        ``claim_public_pension`` event), from ``claim_age``."""
+        from ..insurance.public_pension import PublicPensionClaim
+
+        return PublicPensionClaim(person, program, claim_age=claim_age)
+
     def build_donation(self, person, donation: s.Donation):
         from ..charity.donation import Donation, DonationType
 
@@ -1447,8 +1456,11 @@ class _Builder:
         for p in people:
             if p.social_security is not None:
                 person = self.person(p.id)
-                claim = claim_ages.get(p.id, p.social_security.claim_age)
+                claim = claim_ages.get((p.id, ev.SOCIAL_SECURITY), p.social_security.claim_age)
                 self._register(p, "social_security", 0, p.social_security, self.build_social_security(person, p, claim))
+        for (pid, program), age in claim_ages.items():
+            if program != ev.SOCIAL_SECURITY:
+                self.build_public_pension_claim(self.person(pid), program, age)
         for p, i, item in each("giving"):
             self._register(p, "giving", i, item, self.build_donation(self.person(p.id), item))
         for p in people:

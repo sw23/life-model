@@ -365,8 +365,11 @@ self-employment), whichever path the pay took.
 (`insurance/public_pension.py`) pays `max(benefit, survivor floor) + spousal` a month from the claim month, once the
 program finds the person eligible, booked as `IncomeType.SS_BENEFIT` ("public pension benefit") in the program's
 currency and sourced in its country. Claims register in `person.public_pension_claims`, and
-`person.claim_public_pension(program, age=None)` claims now (the spec event `claim_public_pension`, `program:` the
-program). At a death, each program both spouses claim floors the survivor's benefit at `survivor(deceased)`.
+`person.claim_public_pension(program, age=None)` claims now. In the spec, `claim_public_pension` with `program:` the
+program claims it from the event's age: Social Security sets the claim age of `people[].social_security`, and any
+other registered program gives the person a `PublicPensionClaim` (the program reads its inputs from the person's
+profile, such as the country block in `spec_block`). At a death, each program both spouses claim floors the
+survivor's benefit at `survivor(deceased)`.
 
 **Taxing a benefit** is each tax system's job: the U.S. includes the taxable part of `SS_BENEFIT` by IRC §86
 (`countries/us/social_security.py`, applied by the U.S. filing unit).

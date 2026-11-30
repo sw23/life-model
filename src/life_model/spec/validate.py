@@ -2289,24 +2289,15 @@ class _SpecChecker:
                     )
 
     def check_public_pension_claim(self, event, path: str) -> None:
-        """A ``claim_public_pension`` of a program other than Social Security: the program must be registered, and
-        no spec field gives a person a claim on another program."""
+        """A ``claim_public_pension`` of a program other than Social Security, which gives the person a claim on it:
+        the program must be registered (``Country.public_pensions``). Its country's own checks
+        (``SpecFragment.checks``) cover what else the claim needs."""
         from ..public_pension import UnknownPublicPensionError, get_public_pension
 
         try:
-            pension = get_public_pension(event.program)
+            get_public_pension(event.program)
         except UnknownPublicPensionError as exc:
-            self.error(f"{path}.program", str(exc), "claim social_security.", "unknown_public_pension")
-            return
-        person = self.people.get(event.person)
-        name = person.name if person is not None else event.person
-        self.error(
-            f"{path}.program",
-            f"{name} has no {pension.name} ({pension.program}) claim to make: a household spec can claim only "
-            "social_security so far.",
-            "claim social_security, or build the claim with PublicPensionClaim.",
-            "unknown_reference",
-        )
+            self.error(f"{path}.program", str(exc), "claim a registered program.", "unknown_public_pension")
 
     def _cycle(self, event, by_id: dict) -> bool:
         seen = set()

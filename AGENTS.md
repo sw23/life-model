@@ -183,7 +183,8 @@ fixtures use only synthetic names (a test enforces an allowlist).
   directly. U.S. Social Security is `USSocialSecurity` (`countries/us/social_security.py`, with §86); the person's
   claim is still `SocialSecurity` (its `income_history` is a view of the U.S. record), any other program's a
   `PublicPensionClaim`; both register in `person.public_pension_claims`, and `claim_public_pension(program)` is the
-  neutral claim (spec event and RL slot alias). See [docs/countries.md](docs/countries.md).
+  neutral claim (spec event and RL slot alias; the spec event claims any registered program). See
+  [docs/countries.md](docs/countries.md).
 - **Registries and stats.** Ownership links live in per-type registries (`registry.py`) keyed by
   person `unique_id`, exposed as `Person` properties. Stats are `stat_*` attributes each agent class
   declares in `STATS_OWNED`; model reporters sum only over owners (a suite-wide fixture rejects

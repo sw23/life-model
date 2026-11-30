@@ -340,13 +340,19 @@ class TestTheSpecEvent(unittest.TestCase):
             frames.append(_run(model).model_frame)
         self.assertTrue(frames[0].equals(frames[1]))
 
-    def test_another_program_or_an_unknown_one_is_an_error(self):
+    def test_an_unknown_program_is_an_error_and_another_registered_one_is_claimed(self):
         unknown = validate_spec(
             self._spec({"action": "claim_public_pension", "program": "nope", "person": "john", "at": {"age": 66}})
         )
         self.assertIn("unknown_public_pension", [f.code for f in unknown])
         register_stub_countries(self)
-        other = validate_spec(
-            self._spec({"action": "claim_public_pension", "program": "zz_pension", "person": "john", "at": {"age": 66}})
+        spec = self._spec(
+            {"action": "claim_public_pension", "program": "zz_pension", "person": "john", "at": {"age": 66}}
         )
-        self.assertIn("no ZZ pension (zz_pension) claim", " ".join(f.message for f in other))
+        found = [f.code for f in validate_spec(spec)]
+        self.assertNotIn("unknown_public_pension", found)
+        self.assertNotIn("unknown_reference", found)
+        john = build_model(spec, seed=1).household.people["john"]
+        self.assertEqual(
+            (john.public_pension("zz_pension").claim_age, john.social_security.withdrawal_start_age), (66, 67)
+        )

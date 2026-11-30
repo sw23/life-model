@@ -27,11 +27,12 @@ day 1), then anchors before their dependents, then in canonical order.
 The builder never creates a past-dated ``LifeEvent`` (see
 :mod:`life_model.spec.builder`).
 
-Two actions are compiled into constructor inputs instead of ``LifeEvent`` callables, because the
+The claims and ``die`` are compiled into constructor inputs instead of ``LifeEvent`` callables, because the
 engine decides them inside ``pre_step`` by comparing the person's age with a threshold:
 ``claim_social_security`` (and ``claim_public_pension`` with ``program: social_security``, its neutral
-spelling) sets ``SocialSecurity.withdrawal_start_age`` and ``die`` sets fixed-age
-mortality (``Person.death_age``). ``at: {age: A}`` is that threshold directly; a ``year`` or
+spelling) sets ``SocialSecurity.withdrawal_start_age``; ``claim_public_pension`` of any other registered program
+(``Country.public_pensions``) gives the person a ``PublicPensionClaim`` on it from that claim age; and ``die`` sets
+fixed-age mortality (``Person.death_age``). ``at: {age: A}`` is that threshold directly; a ``year`` or
 ``relative`` time becomes the person's age in that year (the inverse of ``get_year_at_age``). Either
 way the effect lands in the same year as an ordinary event with the same ``at``.
 
@@ -60,6 +61,8 @@ if TYPE_CHECKING:
 BUILD_TIME_ACTIONS = ("claim_social_security", "claim_public_pension", "die")
 #: The claim actions among them (``claim_public_pension`` names its program; the other is Social Security).
 CLAIM_ACTIONS = ("claim_social_security", "claim_public_pension")
+#: The program a person's ``social_security`` block is the claim on.
+SOCIAL_SECURITY = "social_security"
 #: Actions compiled to a stage other than ``events`` (a prepayment waits for the month's bills).
 ACTION_STAGES = {"prepay_mortgage": "post_step"}
 
@@ -153,18 +156,19 @@ class EventTiming:
         return person.age + (year - person.get_year_at_age(person.age))
 
 
-def apply_build_time_events(builder: "_Builder", timing: EventTiming) -> dict[str, float]:
-    """Apply ``die`` (fixed-age mortality) and collect the Social Security claiming ages (``claim_social_security``,
-    or ``claim_public_pension`` with ``program: social_security``).
+def apply_build_time_events(builder: "_Builder", timing: EventTiming) -> dict[tuple[str, str], float]:
+    """Apply ``die`` (fixed-age mortality) and collect the claiming ages of the public pension claims
+    (``claim_social_security``, and ``claim_public_pension`` of any program).
 
-    Returns the claiming age per person id (passed to ``SocialSecurity``). Each applied event is
-    recorded in ``model.household_build_time_events`` with the values it replaced, so the extractor
-    can reproduce the spec.
+    Returns the claiming age by ``(person id, program)``, in event order (a later claim of the same program replaces
+    an earlier one): Social Security's is passed to ``SocialSecurity``, any other program's to a
+    ``PublicPensionClaim``. Each applied event is recorded in ``model.household_build_time_events`` with the values
+    it replaced, so the extractor can reproduce the spec.
     """
     from ..people.types import MortalityMode
 
     records = []
-    claims: dict[str, float] = {}
+    claims: dict[tuple[str, str], float] = {}
     for event in builder.spec.events:
         if event.action not in BUILD_TIME_ACTIONS:
             continue
@@ -176,10 +180,13 @@ def apply_build_time_events(builder: "_Builder", timing: EventTiming) -> dict[st
             )
             person.mortality_mode = MortalityMode.FIXED_AGE
             person.death_age = age
-        else:
+        elif event.claimed_program == SOCIAL_SECURITY:
             ss = builder.spec.person(event.person).social_security
             records.append({"event": event, "previous": {"claim_age": ss.claim_age if ss is not None else None}})
-            claims[event.person] = age
+            claims[(event.person, SOCIAL_SECURITY)] = age
+        else:
+            records.append({"event": event, "previous": {}})
+            claims[(event.person, event.claimed_program)] = age
     builder.model.household_build_time_events = records
     return claims
 

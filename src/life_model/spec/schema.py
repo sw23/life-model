@@ -3743,12 +3743,14 @@ class ClaimSocialSecurityEvent(EventBase):
 
 
 class ClaimPublicPensionEvent(EventBase):
-    """Claim a public pension program (sets its claiming age; the person needs a claim on the program). The
-    neutral spelling of claim_social_security: program social_security is the same event."""
+    """Claim a public pension program from the event's age. The neutral spelling of claim_social_security: program
+    social_security is the same event (the person needs social_security); any other registered program gives the
+    person a claim on it."""
 
     action: Literal["claim_public_pension"]
     program: Identifier = spec_field(
-        description="The program claimed: social_security (U.S. Social Security; the person needs social_security)."
+        description="The program claimed: social_security (U.S. Social Security; the person needs social_security), "
+        "or another country's registered program (ca_cpp, ca_oas)."
     )
 
     @property

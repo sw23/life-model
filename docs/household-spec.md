@@ -1567,7 +1567,7 @@ Claim Social Security (sets the claiming age; the person needs social_security).
 
 ## ClaimPublicPensionEvent
 
-Claim a public pension program (sets its claiming age; the person needs a claim on the program). The neutral spelling of claim_social_security: program social_security is the same event.
+Claim a public pension program from the event's age. The neutral spelling of claim_social_security: program social_security is the same event (the person needs social_security); any other registered program gives the person a claim on it.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
@@ -1576,7 +1576,7 @@ Claim a public pension program (sets its claiming age; the person needs a claim 
 | `person` | string |  | **required** |  | Person the event applies to. |
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"claim_public_pension"` |  | **required** |  |  |
-| `program` | string |  | **required** |  | The program claimed: social_security (U.S. Social Security; the person needs social_security). |
+| `program` | string |  | **required** |  | The program claimed: social_security (U.S. Social Security; the person needs social_security), or another country's registered program (ca_cpp, ca_oas). |
 
 ## DieEvent
 

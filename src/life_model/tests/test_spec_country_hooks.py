@@ -13,19 +13,26 @@ builders (ZZ's ``zz_grant``, paid in its month, and ZY's ``zy_register``, applie
   the household is built, connecting the country; the extractor reads it back; a fragment check sees it.
 * **Country events.** A fragment's event is compiled by the builder it registers, into an engine event dated by the
   event's ``at`` or applied at once; the validator's event checks and the fragment's checks cover it.
+* **Pension claims.** ``claim_public_pension`` of any registered program gives the person a ``PublicPensionClaim``
+  from the event's age: ZY's ``zy_pension``, and a flat ZZ program registered here (``zz_flat``), which pays the
+  person's ``people[].zedland.flat_monthly`` a month.
 """
 
 import unittest
 import warnings
+from dataclasses import replace
 from typing import Literal
 
+from ..countries import register_country, unregister_country
+from ..insurance.public_pension import PublicPensionClaim
 from ..ledger import FlowKind
+from ..public_pension import PublicPensionDefaults
 from ..spec import fragments, loads
 from ..spec import schema as s
 from ..spec.builder import build_model, canonical
 from ..spec.extract import _Extractor
 from ..spec.validate import Finding, validate_spec
-from .stub_countries import register_zy, register_zz, stub_fx_config
+from .stub_countries import ZY_PENSION, ZZ_PENSION, register_zy, stub_fx_config, zz_country
 
 
 class ZedlandBlock(s.SpecModel):
@@ -80,6 +87,23 @@ def build_register(context) -> None:
     context.person.connect_country("ZY")
 
 
+class FlatPension(PublicPensionDefaults):
+    """A ZZ program paying the claimant's ``people[].zedland.flat_monthly`` a month, claimable from 60 to 70."""
+
+    program = "zz_flat"
+    country = "ZZ"
+    currency = "ZZD"
+    name = "ZZ flat pension"
+    earliest_claim_age = 60.0
+    latest_claim_age = 70.0
+
+    def benefit(self, claim) -> float:
+        return claim.person.profile("ZZ").spec_block.flat_monthly
+
+
+ZZ_FLAT = FlatPension()
+
+
 #: The most ``people[].zedland.flat_monthly`` and a ``zz_grant`` may be before the ZZ check below reports them.
 FLAT_LIMIT = 1_000.0
 
@@ -102,7 +126,8 @@ def check_zedland(spec, config) -> list:
 def register_fragments(case: unittest.TestCase, *, zz: dict | None = None, zy: dict | None = None) -> None:
     """Register ZZ and ZY, each with a test fragment (its account kinds, its block, and ``zz`` / ``zy``'s extra
     ``SpecFragment`` fields), until ``case`` cleans up."""
-    register_zz(case)
+    register_country(replace(zz_country(), public_pensions=(ZZ_PENSION, ZZ_FLAT)), test_only=True)
+    case.addCleanup(unregister_country, "ZZ")
     register_zy(case)
     zz_fields = {
         "account_kinds": ("zz_tfsa",),
@@ -246,6 +271,53 @@ class TestCountryEvents(unittest.TestCase):
         found = errors(spec_with(events=[self.grant(person="nobody", at={"year": 2025}, amount=FLAT_LIMIT + 1)]))
         for code in ("unknown_reference", "event_before_start", "zz_grant_too_high"):
             self.assertIn(code, found)
+
+
+class TestPensionClaims(unittest.TestCase):
+    def setUp(self):
+        register_fragments(self)
+
+    @staticmethod
+    def claim(program: str, at: dict) -> dict:
+        return {"action": "claim_public_pension", "person": "rae", "program": program, "at": at}
+
+    def test_a_claim_on_a_registered_program_pays_from_its_age(self):
+        spec = spec_with({"zedland": {"flat_monthly": 100}}, [self.claim("zz_flat", {"age": 65})])
+        self.assertEqual(errors(spec), [])
+        model = build(spec)
+        claim = model.household.people["rae"].public_pension("zz_flat")
+        self.assertIsInstance(claim, PublicPensionClaim)
+        self.assertEqual((claim.claim_age, claim.claim_period), (65, (2027, 1)))
+        model.run()
+        without = build(spec_with({"zedland": {"flat_monthly": 100}}))
+        without.run()
+        bank = model.household.item("bank").balance - without.household.item("bank").balance
+        self.assertAlmostEqual(bank, 12 * 100.0, places=6)  # January to December 2027
+
+    def test_each_country_s_program_resolves(self):
+        spec = spec_with(events=[self.claim("zy_pension", {"year": 2028}), self.claim("zz_pension", {"age": 64})])
+        self.assertEqual(errors(spec), [])
+        rae = build(spec).household.people["rae"]
+        self.assertEqual(
+            {p: c.pension for p, c in rae.public_pension_claims.items()},
+            {"zy_pension": ZY_PENSION, "zz_pension": ZZ_PENSION},
+        )
+        self.assertEqual(
+            (rae.public_pension("zy_pension").claim_age, rae.public_pension("zz_pension").claim_age), (66, 64)
+        )
+
+    def test_an_unknown_program_is_an_error(self):
+        self.assertIn("unknown_public_pension", errors(spec_with(events=[self.claim("zq_pension", {"age": 65})])))
+
+    def test_a_claim_age_the_program_refuses_fails_the_build(self):
+        with self.assertRaisesRegex(ValueError, "ZY pension can be claimed from age 65.0 to 70.0, not 64"):
+            build(spec_with(events=[self.claim("zy_pension", {"year": 2026})]))
+
+    def test_the_extractor_reads_the_claim_back(self):
+        spec = spec_with({"zedland": {"flat_monthly": 100}}, [self.claim("zz_flat", {"age": 65})])
+        extractor = _Extractor(build(spec))
+        self.assertEqual(extractor.events(), canonical(spec).events)
+        self.assertIsNone(extractor.social_security(extractor.model.household.people["rae"], "rae"))
 
 
 if __name__ == "__main__":

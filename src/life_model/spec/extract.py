@@ -15,13 +15,14 @@ to specs.
 What cannot be read from agents comes from small provenance records the builder leaves on the
 model: ``model.household.spec.meta`` (name, description, as-of date, seed, default state), the
 ``spec_source`` of each pending ``LifeEvent``, and ``model.household_build_time_events`` (the
-``die`` / ``claim_social_security`` events and the values they replaced). Explicit item ids are
+``die`` and claim events, a country event applied at once, and the values they replaced). Explicit item ids are
 read from ``agent.spec_id``.
 
 Lossy cases (documented, not errors): a value equal to the core/config default extracts as
 "unset"; an age-banded term policy with custom multipliers extracts as ``age_banded``; a home
 bought with ``purchase: true`` extracts as already owned; a fired event is gone (its effect is in
-the state); retired jobs are omitted; a country block (``people[].canada``) is the one the spec gave.
+the state); retired jobs are omitted; a country block (``people[].canada``) is the one the spec gave; after a step,
+a claim on a public pension other than Social Security is dropped (no spec field holds a claim already made).
 """
 
 import re
@@ -42,7 +43,7 @@ from .builder import (
     INSURANCE_KIND_ORDER,
     _sorted,
 )
-from .events import CLAIM_ACTIONS
+from .events import CLAIM_ACTIONS, SOCIAL_SECURITY
 
 
 def _growth(override: float | None) -> float | Literal["economy"]:
@@ -1271,7 +1272,7 @@ class _Extractor:
         claim = ss.withdrawal_start_age
         for record in self.build_time:
             event = record["event"]
-            if event.action in CLAIM_ACTIONS and event.person == pid:
+            if event.action in CLAIM_ACTIONS and event.claimed_program == SOCIAL_SECURITY and event.person == pid:
                 claim = record["previous"]["claim_age"]
         flags = {
             "spousal_benefit": ss.spousal_benefit,
