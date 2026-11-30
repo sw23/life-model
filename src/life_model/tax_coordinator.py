@@ -18,8 +18,8 @@ current year it:
 3. builds each system's filing units from the members it connects to (:meth:`filing_units`);
 4. computes the systems in that order, passing each filing unit the tax the other systems levied on its
    members' income sourced in their countries as :attr:`~life_model.tax_system.TaxInputs.foreign_tax`
-   (:meth:`results`), by month (the share on the income booked in the months the system taxes the member's
-   worldwide income): the earlier systems' non-resident tax, and the non-resident tax of a later system that
+   (:meth:`results`), at the year's average rate, by month (the share on the income booked in the months the system
+   taxes the member's worldwide income): the earlier systems' non-resident tax, and the non-resident tax of a later system that
    taxes a member as a non-resident in part of the year (two residence systems in one year: each credits the
    other's source tax). A system that files the members on more than one return first runs its household pass
    (:meth:`~life_model.tax_system.TaxSystem.household_pass`), whose answer for each return is its
@@ -554,8 +554,10 @@ class TaxCoordinator:
         resourced: dict[str, float] = {}
 
         def mine_of(amount, source, shares, country=None, category=None):
-            """The unit's members' part of ``amount`` (in ``source``) in ``system``'s currency; with ``country``,
-            only the part of its months (:meth:`_month_share`)."""
+            """The unit's members' part of ``amount`` (in ``source``) in ``system``'s currency, at the year's average
+            rate (a year's tax and the income it is on accrue over the year): divided by the mean of the year's
+            monthly rates of ``system``'s currency in ``source``, as yearly average rates are published; with
+            ``country``, only the part of its months (:meth:`_month_share`)."""
             total = None
             for uid, fraction in shares.items():
                 member = members.get(uid)
@@ -569,7 +571,7 @@ class TaxCoordinator:
             if total is None or total <= 0:
                 return None
             amount = amount if total == 1.0 else amount * total
-            return amount if source == currency else fx.convert(amount, source, currency)
+            return amount if source == currency else amount / fx.annual_average(currency, source, self._year)
 
         for passed in (foreign, later):
             if passed is None:

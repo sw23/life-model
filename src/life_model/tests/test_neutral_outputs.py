@@ -16,7 +16,8 @@ fixed rates 4 ZZD and 8 ZYD per USD):
 * 2026: ZZ levies 7,200 ZZD (= 1,800 USD); ZY 30,400 ZYD less a 14,400 ZYD credit = 16,000 ZYD (= 2,000 USD).
   ``Income Tax`` = 1,800 + 2,000 = **3,800**, ``Foreign Tax Credit`` = 14,400 / 8 = **1,800**, ``Payroll
   Contributions`` **0**.
-* 2027: ZY's tax is 16,600 ZYD (March's pension at 2.5): ``Income Tax`` = 1,800 + 16,600 / 8 = **3,875**.
+* 2027: ZY's tax is 16,355.93 ZYD (March's pension at 2.5, ZZ's tax at 2027's average rate):
+  ``Income Tax`` = 1,800 + 16,355.93 / 8 = **3,844.49**.
 
 **A Paystub resident** (``test_tax_payments_per_system``: 120,000 ZZD of wages, a 10% income tax and a 5% pension
 contribution up to 40,000 ZZD of wages; 4 ZZD per USD, 5 in June and July 2026):
@@ -43,7 +44,7 @@ from ..tools import TOOL_COUNTRIES, UnsupportedJurisdictionError, jurisdictions,
 from .stub_currency_household import stub_household
 from .test_tax_payments_per_system import PaystubSystem
 from .test_tax_payments_per_system import _run as paystub_run
-from .test_tax_stub_systems import _household
+from .test_tax_stub_systems import ZY_2027, _household
 
 NEUTRAL = [c.title for c in NEUTRAL_COLUMNS]
 
@@ -136,7 +137,8 @@ class TestTwoSystems(unittest.TestCase):
         self.assertTrue(self.model.multi_country)
         frame = self.result.model_frame.set_index("Year")
         self.assertAlmostEqual(frame.loc[2026, "Income Tax"], 3800.0, places=6)
-        self.assertAlmostEqual(frame.loc[2027, "Income Tax"], 3875.0, places=6)
+        self.assertAlmostEqual(frame.loc[2027, "Income Tax"], 1800.0 + ZY_2027 / 8, places=6)
+        self.assertAlmostEqual(frame.loc[2027, "Income Tax"], 3844.49, places=2)
         self.assertAlmostEqual(frame.loc[2026, "Foreign Tax Credit"], 1800.0, places=6)
         self.assertEqual(frame.loc[2026, "Payroll Contributions"], 0.0)
         self.assertTrue(set(NEUTRAL) <= set(self.result.money_columns))
@@ -158,11 +160,11 @@ class TestTwoSystems(unittest.TestCase):
         self.assertIn("### Rae (Zedland, ZZ)", text)
         self.assertIn("### Rae (Whyland, ZY)", text)
         self.assertLess(text.index("(Zedland, ZZ)"), text.index("(Whyland, ZY)"))
-        self.assertIn("foreign tax credit Y$14,400 = Y$16,600", text)
+        self.assertIn("foreign tax credit Y$14,644 = Y$16,356", text)
         self.assertIn("settled in March 2028", text)
         self.assertIn("settled in May 2028", text)
         self.assertIn("- last year's Zedland balance due, paid in March: Z$7,200", text)
-        self.assertIn("- this year's Whyland balance due, payable next May: Y$16,600", text)
+        self.assertIn("- this year's Whyland balance due, payable next May: Y$16,356", text)
         self.assertNotIn("April", text)
         for term in ("1040", "AGI", "federal"):
             self.assertNotIn(term, text)
@@ -184,8 +186,9 @@ class TestTwoSystems(unittest.TestCase):
         real = self.result.real_terms()
         key = ("ZY", 2027, self.person.unique_id)
         deflator = self.result.deflators[2027]
-        self.assertAlmostEqual(real.tax_returns.result(key).total, 16600.0 / deflator, places=6)
-        self.assertAlmostEqual(real.model_frame.set_index("Year").loc[2027, "Income Tax"], 3875.0 / deflator, places=6)
+        self.assertAlmostEqual(real.tax_returns.result(key).total, ZY_2027 / deflator, places=6)
+        income_tax = real.model_frame.set_index("Year").loc[2027, "Income Tax"]
+        self.assertAlmostEqual(income_tax, (1800.0 + ZY_2027 / 8) / deflator, places=6)
 
 
 class TestPayrollWithheld(unittest.TestCase):

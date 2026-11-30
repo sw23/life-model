@@ -23,7 +23,7 @@ Worksheet (2026)
 **A ZY resident** with the same ZZ pension (48,000 ZZD = 96,000 ZYD) and a 12,000 ZYD ZY pension:
 
 * ZZ, first (source-only): 15% x 48,000 = **7,200 ZZD**, reported as foreign tax ``("ZZ", "pension")``, which the
-  coordinator hands ZY in ZYD at December's rate: 7,200 x 2 = 14,400 ZYD.
+  coordinator hands ZY in ZYD at the year's average rate (2 all year): 7,200 x 2 = 14,400 ZYD.
 * ZY, second (residence): income 12,000 + 96,000 = 108,000 ZYD.
 
   * tax = 10% x 10,000 + 30% x 98,000 = 1,000 + 29,400 = 30,400;
@@ -38,8 +38,9 @@ Worksheet (2026)
   pension + the ZY pension converted (6,000 in 2026; 5,500 + 1,000 / 2.5 = 5,900 in 2027) - 7,200 = **150,700
   ZZD**.
 * 2027 has the same income, but ZY converts each pension payment at its own month's rate: March 2027's 4,000 ZZD
-  is 10,000 ZYD, so ZY's income is 110,000, its tax 1,000 + 30% x 100,000 = 31,000, the limit 31,000 - 1,600 =
-  29,400 and the credit still 14,400 (ZZ's 7,200 ZZD at December's 2): ZY 2027 = **16,600 ZYD**.
+  is 10,000 ZYD, so ZY's income is 110,000, its tax 1,000 + 30% x 100,000 = 31,000 and the limit 31,000 - 1,600 =
+  29,400. ZZ's 7,200 ZZD is converted at 2027's average rate: divided by the mean ZZD per ZYD, (11 x 1/2 + 1/2.5) /
+  12 = 5.9 / 12, it is 7,200 x 12 / 5.9 = 14,644.07 ZYD, all credited: ZY 2027 = **16,355.93 ZYD**.
 
 (The ZY pension is paid into the primary bank, the ZZD one, converted into ZZD; the deposit leaves the tax figures
 untouched.)
@@ -122,6 +123,10 @@ class TestAResidentOfZZ(unittest.TestCase):
         self.assertEqual(set(paid.currency), {"ZZD"})
 
 
+#: ZY's 2027 tax on the ZY resident (see the worksheet): 31,000 less ZZ's 7,200 ZZD at 2027's average rate.
+ZY_2027 = 31_000 - 7_200 * 12 / 5.9
+
+
 class TestAResidentOfZYWithAZZPension(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -188,9 +193,10 @@ class TestAResidentOfZYWithAZZPension(unittest.TestCase):
         # The ZYD bank: 100,000 less two years' 6,000 of spending and the 16,000; the ZZD bank: see the worksheet.
         self.assertAlmostEqual(self.banks["ZYD"].balance, 72000.0, places=2)
         self.assertAlmostEqual(self.banks["ZZD"].balance, 150700.0, places=2)
-        # 2027's balances are owed at the end of the run, each in its own currency (ZY's 16,600: see the worksheet).
+        # 2027's balances are owed at the end of the run, each in its own currency (ZY's: see the worksheet).
         self.assertAlmostEqual(self.person.tax_balances[zz_due], 7200.0, places=2)
-        self.assertAlmostEqual(self.person.tax_balances[zy_due], 16600.0, places=2)
+        self.assertAlmostEqual(self.person.tax_balances[zy_due], ZY_2027, places=2)
+        self.assertAlmostEqual(ZY_2027, 16_355.93, places=2)
         self.assertAlmostEqual(self.zy.settled[(2027, uid)][0].detail.income, 110000.0, places=6)
         self.assertEqual((self.person.taxes_owed, self.person.tax_refund_due), (0.0, 0.0))
 

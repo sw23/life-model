@@ -878,5 +878,38 @@ class TestAUSCitizensUSInterestInZY(unittest.TestCase):
         self.assertAlmostEqual(us.federal_tax, share, places=6)
 
 
+class TestForeignTaxAtTheYearsAverageRate(unittest.TestCase):
+    """The foreign tax a U.S. return credits is converted at the year's average rate (IRC §986(a)(1)(A)).
+
+    Sam, a U.S. citizen, lives in ZY all of 2026 and earns 400,000 ZYD (33,333.33 a month). The dollar buys 8 ZYD in
+    every month but December, when it buys 16. ZY: 1,000 + 30% x 390,000 = **118,000 ZYD**. The year's average rate is
+    (11 x 8 + 16) / 12 = 8.6667, so ZY's tax is **13,615.38 dollars** (at December's rate it would be 7,375).
+
+    U.S.: wages 11 x 33,333.33 / 8 + 33,333.33 / 16 = 47,916.67; taxable 31,816.67; tax 1,240 + 12% x 19,416.67 =
+    **3,570**, all of it credited (the wages are all foreign-source); 13,615.38 - 3,570 = **10,045.38** carries
+    forward.
+    """
+
+    def test_the_credit_and_the_carryforward(self):
+        fx = {"USD/ZZD": (4.0, {}), "USD/ZYD": (8.0, {"2026-12": 16.0}), "ZZD/ZYD": (2.0, {})}
+        _, zy = register_stub_countries(self, zy=ZYTaxSystem(foreign_tax_credit=ForeignTaxCredit()))
+        model = LifeModel(start_year=2026, end_year=2026, seed=1, checks="strict", config=stub_fx_config(fx))
+        sam = _person(model, "Sam", 50, 67, country="ZY", citizenships=["US"])
+        BankAccount(sam, company="ZY Bank", balance=500_000, interest_pct=0.0)
+        Job(sam, company="ZY Works", salary=Salary(model, base_annual=400_000))
+        _run(self, model)
+        self.assertAlmostEqual(zy.settled[(2026, sam.unique_id)][0].total, 118_000.0, places=6)
+        us = model.tax_returns[(2026, sam.unique_id)]
+        wages = 400_000 / 12 * (11 / 8 + 1 / 16)
+        self.assertAlmostEqual(us.total_income, wages, places=6)
+        self.assertAlmostEqual(us.ordinary_tax, single_tax(wages - 16_100), places=6)
+        self.assertAlmostEqual(us.ordinary_tax, 3_570.0, places=6)
+        self.assertAlmostEqual(us.credits["foreign_tax_credit"], 3_570.0, places=6)
+        paid = 118_000 / ((11 * 8 + 16) / 12)
+        self.assertAlmostEqual(paid, 13_615.38, places=2)
+        carried = sam.profile("US").foreign_tax_carryovers["general"][2026]
+        self.assertAlmostEqual(carried, paid - 3_570.0, places=6)
+
+
 if __name__ == "__main__":
     unittest.main()

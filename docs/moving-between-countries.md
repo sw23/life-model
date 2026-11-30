@@ -84,7 +84,9 @@ treaty's `ordering` overrides the default for its pair. Then it computes them in
 
 - **Source tax.** Each system's tax on a non-resident's income sourced there (`TaxResult.foreign_tax_paid_out`, by
   income category) is passed to the other systems' returns of the same people as `TaxInputs.foreign_tax`, in their
-  currency, by month: a system that taxes the person's worldwide income in only part of the year is passed the share
+  currency at the year's average rate (every tax and re-sourced income the coordinator passes on is converted so:
+  divided by the mean of the year's monthly rates of the receiving system's currency, as yearly average rates are
+  published), by month: a system that taxes the person's worldwide income in only part of the year is passed the share
   of the source tax on the income booked in its months (of the income the source system taxed as a non-resident's).
   When two systems both tax a person as a resident for part of a year (a move), the system that runs later is still
   a source system for the months before, so its non-resident tax reaches the earlier system's credit too.
@@ -293,6 +295,7 @@ FBAR and Form 8938 are not modeled) and `medicare_part_b_gap` (a U.S. person abr
 | Re-sourcing | The citizenship system treats the whole re-sourced income as foreign-source in its category. | Re-sourcing only the amount needed to credit the residence tax. |
 | The treaty-rate credit | The residence system credits the cap times the income, as the citizenship country's tax. | The citizenship country's actual tax when it is lower than the cap. |
 | Carryback | An excess carried back is refunded on the current year's return. | Amending the earlier year's return. |
+| Foreign tax in another currency | Converted at the year's average rate (the U.S. rule for a tax accrued, IRC §986(a)(1)(A)). | Each payment's own rate (a U.S. filer who credits foreign tax when paid, §986(a)(2)), and the rate of a tax paid more than two years after the year (§986(a)(1)(B)). |
 | The credit limit | Proportional: the tax times the category's foreign share of the income. | Per-country limits, and allocating deductions between foreign and domestic income. |
 | Treaty articles | Who may tax a category (`residence` or `both`), the source cap and the residence country's inclusion. | An article only the source country taxes (`taxed_by="source"`, refused): the residence country's exemption is an inclusion of 0, without exemption with progression. |
 | Non-resident tax | Final: withheld at payment or figured on the return, and nothing more is due. | A withholding credited on a return the person files or elects (`final=False`, refused), such as an election to be taxed on net income. |
