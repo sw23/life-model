@@ -195,7 +195,7 @@ class TestAnyCountryCanAliasAPersonField(unittest.TestCase):
                     "legacy_fields": ("people[].social_security",),
                     "block_aliases": ("social_security",),
                 },
-                "already people\\[\\].us's",
+                "'people\\[\\].social_security' is already US's",
             ),
             ({"person_block": _block("savings_policy", s.Spending)}, "another type"),
             (

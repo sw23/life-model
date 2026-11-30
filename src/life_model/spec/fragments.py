@@ -31,9 +31,10 @@ every country shares. A pack describes its own part of the spec as a :class:`Spe
 * ``after``: where some of its accounts and events go in the assembled unions: by kind or action, the kind or
   action each directly follows (another fragment's, or one of its own placed before it); the others follow
   everything assembled before them;
-* ``legacy_fields``: the spec paths of its fields that live outside its block, at the top level (the U.S.
-  fields keep that placement, so every existing spec validates unchanged). The docs list them in the country's
-  section and show the money units of the fields and of the models under them in the country's currency;
+* ``legacy_fields``: the spec paths of its fields that live outside its block, at the top level or on a neutral
+  model (the U.S. fields keep that placement, so every existing spec validates unchanged). The docs list them in the
+  country's section and show the money units of the fields and of the models under them in the country's currency.
+  One fragment keeps a path: a fragment repeating another's is refused;
 * ``block_aliases``: person fields in the legacy placement that its person block also takes under the same name
   (``people[].us.social_security`` for ``people[].social_security``). The block's spelling is the canonical one
   in the docs; either spelling gives the same person, and giving both is the schema error
@@ -448,7 +449,7 @@ def register_fragment(fragment: SpecFragment, *, test_only: bool = False) -> Spe
     Raises:
         UnknownCountryError: the fragment's country is not registered.
         FragmentRegistrationError: registration is closed, the country already has a fragment, or an
-            account kind, event action or election repeats one another fragment registered.
+            account kind, event action, election or legacy field repeats one another fragment registered.
     """
     if fragment.country is not None:
         get_country(fragment.country)
@@ -527,4 +528,5 @@ def _keys(fragment: SpecFragment) -> list[tuple[str, Any]]:
         for model in models:
             keys += [(key, value) for value in discriminator_values(model, key)]
     keys += [("kind", code) for code in fragment.account_kinds]
+    keys += [("legacy field", path) for path in fragment.legacy_fields]
     return keys

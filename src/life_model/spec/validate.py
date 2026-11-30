@@ -53,7 +53,7 @@ from ..currency import UnknownCurrencyError, format_money, get_currency, known_c
 from ..health_system import coverage_gap_months
 from . import fragments
 from . import schema as s
-from .residence import default_region_country, household_default, pair_country, residence_country
+from .residence import ambiguous_region, default_region_country, household_default, pair_country, residence_country
 
 Level = Literal["error", "warning"]
 ERROR: Level = "error"
@@ -755,8 +755,22 @@ class _SpecChecker:
         ``country`` it is the household's default country, or the country of a region field in its legacy placement
         (:func:`~life_model.spec.residence.residence_country`).
 
-        A U.S. state is checked against the state packs by the U.S. checks (``run:countries``), not here.
+        A U.S. state is checked against the state packs by the U.S. checks (``run:countries``), not here. A region
+        field that both the household default and another country's legacy placement claim, given without ``country``,
+        is ``ambiguous_region``.
         """
+        clash = ambiguous_region(country, regions, self.default_country)
+        if clash is not None:
+            field = fragments.region_field(clash[0])
+            named = " or ".join(f"{get_country(code).name} ({code})" for code in clash)
+            self.error(
+                f"{path}.{field}",
+                f"{field}: {regions[field]!r} without a country could be in {named}: {clash[0]} is the household's "
+                f"default country, and {clash[1]}'s spec keeps {field!r} for its residences",
+                f"add country: {clash[1]} or country: {clash[0]}.",
+                "ambiguous_region",
+            )
+            return None
         states = default_region_country()
         place = residence_country(country, regions, self.default_country)
         if country is None and place == states and set(regions) <= {fragments.region_field(place)}:

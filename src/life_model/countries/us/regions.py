@@ -62,7 +62,7 @@ def status_keys(filing_status: "FilingStatus") -> tuple[str, ...]:
 
 def _states_in_year(unit: "USFilingUnit", year: int) -> "list[str | None]":
     head = unit.members[0]
-    return head.states_in_year(year) if hasattr(head, "states_in_year") else [unit.state]
+    return head.regions_in_year("US", year) if hasattr(head, "regions_in_year") else [unit.state]
 
 
 def region_packs(unit: "USFilingUnit", year: int) -> "list[RegionPack]":
@@ -79,7 +79,7 @@ def region_packs(unit: "USFilingUnit", year: int) -> "list[RegionPack]":
     else:
         months: dict = {}
         for month in range(1, 13):
-            months.setdefault(head.state_at(year, month), []).append(month)
+            months.setdefault(head.region_at("US", year, month), []).append(month)
     return [
         RegionPack("US", states.resolve_state_code(code), tuple(lived), states.get_pack(code, year))
         for code, lived in months.items()
@@ -97,7 +97,7 @@ def state_allocations(
     allocations.setdefault(unit.state, {income_type: 0.0 for income_type in IncomeType})
     for member in unit.members:
         for month, totals in totals_by_type_and_month(member.income).items():
-            code = head.state_at(year, month) if month is not None else unit.state
+            code = head.region_at("US", year, month) if month is not None else unit.state
             bucket = allocations.setdefault(code, {income_type: 0.0 for income_type in IncomeType})
             for income_type, amount in totals.items():
                 bucket[income_type] += amount
@@ -160,7 +160,7 @@ def _lives_in_the_us(person, year: int, month: int) -> bool:
 
 def _region_key(person, year: int, month: int) -> "str | None":
     """The allocation key of ``month``: the state lived in (None: the U.S. without a state), or :data:`_ABROAD`."""
-    return person.state_at(year, month) if _lives_in_the_us(person, year, month) else _ABROAD
+    return person.region_at("US", year, month) if _lives_in_the_us(person, year, month) else _ABROAD
 
 
 def _abroad_state_tax_detail(unit, year, states, legacy_agi, household, prospective) -> "StateTaxDetail":

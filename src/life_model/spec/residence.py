@@ -8,10 +8,11 @@
 A person, a dated residency entry or a move given without ``country`` is in the household's default country
 (``meta.default_country``, else the registry's :func:`~life_model.countries.default_country`). A region field that a
 fragment keeps in its legacy placement (the U.S. ``people[].state``) names its own country instead, so ``state: CA``
-is California whatever the default; any other region field goes with its ``country`` or with a default country that
-uses it. A bare ``[YYYY-MM, region]`` residency pair is in the country of the fragment that keeps ``people[].residency``
+is California under any default whose region field is not ``state``; any other region field goes with its ``country``
+or with a default country that uses it. A bare ``[YYYY-MM, region]`` residency pair is in the country of the fragment that keeps ``people[].residency``
 in its legacy placement, and ``meta.default_state`` fills the region of a residence in the country whose fragment
-keeps that field.
+keeps that field. A residence without ``country`` whose region field both the household default and another country's
+legacy placement claim is ambiguous (:func:`ambiguous_region`): the validator asks for its ``country``.
 """
 
 from collections.abc import Mapping
@@ -20,7 +21,18 @@ from typing import Any
 from ..countries import default_country, get_country, known_countries
 from . import fragments
 
-__all__ = ["default_region_country", "household_default", "legacy_owner", "pair_country", "residence_country"]
+__all__ = [
+    "ambiguous_region",
+    "default_region_country",
+    "household_default",
+    "legacy_owner",
+    "pair_country",
+    "residence_country",
+]
+
+#: ``legacy_owner``'s answers, by path; emptied whenever a fragment registers or leaves.
+_OWNERS: dict[str, str | None] = {}
+fragments.on_change(_OWNERS.clear)
 
 
 def household_default(meta: Any) -> str:
@@ -33,11 +45,11 @@ def household_default(meta: Any) -> str:
 
 def legacy_owner(path: str) -> str | None:
     """The country whose fragment keeps the spec field ``path`` (``"people[].state"``) in its legacy placement, or
-    None."""
-    for fragment in fragments.fragments():
-        if fragment.country is not None and path in fragment.legacy_fields:
-            return fragment.country
-    return None
+    None. At most one does: a fragment repeating another's legacy field is refused at registration."""
+    if path not in _OWNERS:
+        found = (f.country for f in fragments.fragments() if f.country is not None and path in f.legacy_fields)
+        _OWNERS[path] = next(found, None)
+    return _OWNERS[path]
 
 
 def residence_country(country: str | None, regions: Mapping[str, Any], default: str) -> str:
@@ -52,6 +64,19 @@ def residence_country(country: str | None, regions: Mapping[str, Any], default: 
         return default
     owners = {owner for name in given if (owner := legacy_owner(f"people[].{name}")) is not None}
     return owners.pop() if len(owners) == 1 else default
+
+
+def ambiguous_region(country: str | None, regions: Mapping[str, Any], default: str) -> tuple[str, str] | None:
+    """``(default, owner)`` when a residence given without ``country`` names a region field that both ``default`` uses
+    and another country's fragment keeps in its legacy placement (``state: WA`` under a default whose region field is
+    also ``state``, while the U.S. keeps ``people[].state``), else None."""
+    if country is not None:
+        return None
+    field = get_country(default).region_field
+    if field is None or regions.get(field) is None:
+        return None
+    owner = legacy_owner(f"people[].{field}")
+    return (default, owner) if owner is not None and owner != default else None
 
 
 def pair_country(default: str) -> str:

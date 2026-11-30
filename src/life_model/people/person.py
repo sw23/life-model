@@ -27,21 +27,29 @@ if TYPE_CHECKING:
 
 
 #: The region field of ``Person(state=)``, the bare residency entries and the ``state_at`` / ``states_in_year``
-#: spellings: they name the one registered country whose region field it is (the U.S.).
+#: spellings: they name the country whose spec fragment keeps ``people[].state`` in its legacy placement (the U.S.).
 _STATE_FIELD = "state"
 
 
+def _legacy_region_country(field: str) -> str | None:
+    """The country whose spec fragment keeps ``people[].<field>`` in its legacy placement, or None (importing the spec
+    package loads the fragments)."""
+    from ..spec.residence import legacy_owner
+
+    return legacy_owner(f"people[].{field}")
+
+
 def _state_country() -> str:
-    """The country whose region field is ``state``."""
-    code = region_field_country(_STATE_FIELD)
+    """The country the bare ``state`` spellings name: the one whose spec fragment keeps ``people[].state``."""
+    code = _legacy_region_country(_STATE_FIELD)
     if code is None:
-        raise ValueError(f"no one registered country has the region field {_STATE_FIELD!r}")
+        raise ValueError(f"no country's spec fragment keeps the region field {_STATE_FIELD!r} in its legacy placement")
     return code
 
 
 def _as_jurisdiction(place: "str | Jurisdiction | None") -> Jurisdiction:
-    """A residence entry as a :class:`Jurisdiction`: a bare code (or None) is a region of the country whose region
-    field is ``state`` (a U.S. state)."""
+    """A residence entry as a :class:`Jurisdiction`: a bare code (or None) is a region of the country whose spec
+    fragment keeps ``people[].state`` (a U.S. state)."""
     if isinstance(place, Jurisdiction):
         return place
     if place is None or isinstance(place, str):
@@ -60,8 +68,16 @@ def _initial_residence(
         if state is not None or country is not None:
             raise ValueError("give jurisdiction= alone, not with state= or country=")
         return _as_jurisdiction(jurisdiction)
-    if country is None:
-        country = default if state is None else (region_field_country(_STATE_FIELD) or default)
+    if country is None and state is not None:
+        owner = _legacy_region_country(_STATE_FIELD)
+        if owner is not None and owner != default and get_country(default).region_field == _STATE_FIELD:
+            raise ValueError(
+                f"state={state!r} could be a region of {get_country(owner).name} ({owner}) or of "
+                f"{get_country(default).name} ({default}), the model's default country: give country= too"
+            )
+        country = owner or default
+    elif country is None:
+        country = default
     if state is not None and get_country(country).region_field == _STATE_FIELD:
         return Jurisdiction(country, state)  # checked by the country's check_region
     # A U.S. state given with another country: the error names the country's own region field.
@@ -162,7 +178,8 @@ class Person(LifeModelAgent):
             death_age (int, optional): Age of death when ``mortality_mode`` is ``FIXED_AGE``.
             state (str, optional): Two-letter U.S. state of residence for state income tax (a state with a
                 tax pack, or ``"DEFAULT"`` for the flat default rate); ``state`` is the U.S. region field, so
-                ``state="CA"`` is California whatever the model's default country. Defaults to ``None``: a U.S.
+                ``state="CA"`` is California under any default country whose region field is not ``state`` (under one
+                whose is, give ``country=`` too: the spelling is ambiguous). Defaults to ``None``: a U.S.
                 resident without a state files in ``config.tax.state.default_state``. A code without a pack
                 raises :class:`~life_model.countries.us.config.UnknownStateError`.
             country (str, optional): The country of residence (ISO 3166-1 alpha-2; keyword-only). None is
@@ -717,7 +734,7 @@ class Person(LifeModelAgent):
     def residency(self) -> "list[tuple[str, str | Jurisdiction | None]]":
         """The residency timeline as ``[("YYYY-MM", residence), ...]``: a U.S. residence as its state code
         (None for the default state), any other as its :class:`~life_model.jurisdiction.Jurisdiction`."""
-        bare = region_field_country(_STATE_FIELD)
+        bare = _legacy_region_country(_STATE_FIELD)
         return [
             (f"{index // 12}-{index % 12 + 1:02d}", place.region if place.country == bare else place)
             for index, place in self._residency
@@ -748,7 +765,7 @@ class Person(LifeModelAgent):
 
     def state_at(self, year: int, month: int = 12) -> str | None:
         """The U.S. state of residence in ``year``-``month`` (None while living outside the U.S.):
-        :meth:`region_at` for the country whose region field is ``state``."""
+        :meth:`region_at` for the country whose spec fragment keeps ``people[].state``."""
         return self.region_at(_state_country(), year, month)
 
     def jurisdictions_in_year(self, year: int) -> "list[Jurisdiction]":
@@ -771,8 +788,8 @@ class Person(LifeModelAgent):
         return regions
 
     def states_in_year(self, year: int) -> "list[str | None]":
-        """The U.S. states lived in during ``year``, in order: :meth:`regions_in_year` for the country whose region
-        field is ``state``."""
+        """The U.S. states lived in during ``year``, in order: :meth:`regions_in_year` for the country whose spec
+        fragment keeps ``people[].state``."""
         return self.regions_in_year(_state_country(), year)
 
     def residence_countries(self, year: int) -> "list[str]":
@@ -2374,7 +2391,7 @@ def _region_property(name: str) -> property:
     def set_(self: Person, value: str | None) -> None:
         country = self.residence.country
         if get_country(country).region_field != name:
-            found = region_field_country(name)
+            found = _legacy_region_country(name) or region_field_country(name)
             if found is None:
                 raise ValueError(
                     f"{self.name} lives in {country}, and {name!r} is not one country's region field: move with "
@@ -2388,7 +2405,8 @@ def _region_property(name: str) -> property:
         set_,
         doc=f"The ``{name}`` of residence this month: the region while living in a country whose region field is "
         f"``{name}``, else None (and None for a resident there without one). Setting it moves within that country "
-        f"(from elsewhere, to the one country whose region field it is) from the current month on.",
+        f"(from elsewhere, to the country whose spec fragment keeps ``people[].{name}``, else the one country whose "
+        "region field it is) from the current month on.",
     )
 
 

@@ -435,6 +435,81 @@ class TestResidenceFollowsTheDefaultCountry(unittest.TestCase):
         self.assertEqual(list(jurisdictions(minimal())), ["US"])
 
 
+class TestASecondCountryWithTheStateField(unittest.TestCase):
+    """A second country whose region field is also ``state``: the U.S. spellings keep naming the U.S. (the country whose
+    spec fragment keeps ``people[].state``), and a spelling both countries could claim is an error naming both."""
+
+    def register_xland(self) -> None:
+        xland = countries.Country(
+            code="ZX",
+            name="Xland",
+            currency=Currency("ZXD", "X$", 2),
+            region_field="state",
+            regions=frozenset({"NSW", "VIC", "WA"}),
+        )
+        countries.register_country(xland, test_only=True)
+        self.addCleanup(countries.unregister_country, "ZX")
+
+    def test_the_us_spellings_keep_naming_the_us(self):
+        self.register_xland()
+        model = LifeModel(start_year=2026, end_year=2028)
+        person = _person(model, state="NY", residency=[("2027-01", "TX")])
+        self.assertEqual(person.residence, Jurisdiction("US", "NY"))
+        self.assertEqual(person.residence_at(2027, 1), Jurisdiction("US", "TX"))
+        self.assertEqual((person.state_at(2027, 1), person.states_in_year(2027)), ("TX", ["TX"]))
+        self.assertEqual(person.residency, [("2026-01", "NY"), ("2027-01", "TX")])
+        abroad = _person(model, jurisdiction=Jurisdiction("ZX", "WA"))
+        self.assertEqual((abroad.state, abroad.state_at(2026)), ("WA", None))  # Xland's state, not a U.S. one
+        abroad.state = "VIC"  # within Xland
+        self.assertEqual(abroad.residence, Jurisdiction("ZX", "VIC"))
+
+    def test_us_specs_run_as_before(self):
+        from ..api import example_spec
+        from ..api import run as run_spec
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # the example's events after the shortened run
+            without = run_spec(example_spec("married_homeowners"), seed=1, years=3).model_frame
+            self.register_xland()
+            with_xland = run_spec(example_spec("married_homeowners"), seed=1, years=3).model_frame
+        self.assertTrue(with_xland.equals(without))
+        data = minimal(state=None, residency=[["2027-01", "TX"]])
+        data["meta"]["default_state"] = "CA"
+        self.assertEqual(_codes(validate_spec(data), "error"), [])
+        person = build_model(spec_of(data)).household.people["alex"]
+        self.assertEqual(
+            (person.residence_at(2026, 1), person.residence_at(2027, 1)), (US_CA, Jurisdiction("US", "TX"))
+        )
+
+    def test_a_state_both_countries_could_claim_is_an_error_naming_both(self):
+        self.register_xland()
+        data = minimal(state="WA")
+        data["meta"]["default_country"] = "ZX"
+        found = [f for f in validate_spec(data) if f.code == "ambiguous_region"]
+        self.assertEqual([(f.level, f.path) for f in found], [("error", "people[0].state")])
+        self.assertIn("United States (US)", found[0].message)
+        self.assertIn("Xland (ZX)", found[0].message)
+        self.assertEqual(found[0].fix, "add country: US or country: ZX.")
+        for country in ("US", "ZX"):
+            with self.subTest(country=country):
+                named = copy.deepcopy(data)
+                named["people"][0]["country"] = country
+                self.assertNotIn("ambiguous_region", _codes(validate_spec(named)))
+        self.assertNotIn("ambiguous_region", _codes(validate_spec(minimal(state="WA"))))  # a U.S. default: Washington
+        with self.assertRaisesRegex(ValueError, r"United States \(US\) or of Xland \(ZX\)"):
+            _person(LifeModel(start_year=2026, end_year=2027, default_country="ZX"), state="WA")
+
+    def test_a_second_fragment_keeping_the_same_legacy_field_is_refused(self):
+        from ..spec import fragments
+
+        self.register_xland()
+        before = s.json_schema()
+        with self.assertRaisesRegex(fragments.FragmentRegistrationError, r"'people\[\]\.state' is already US's"):
+            fragments.register_fragment(fragments.SpecFragment("ZX", legacy_fields=("people[].state",)), test_only=True)
+        self.assertIsNone(fragments.fragment_for("ZX"))
+        self.assertEqual(s.json_schema(), before)
+
+
 class TestSpousesInDifferentCountries(unittest.TestCase):
     def setUp(self):
         register_stubland(self)
