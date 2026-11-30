@@ -331,6 +331,25 @@ class TestCountryConfigs(StubCountryCase):
         self.assertEqual(len(calls), 1)  # asked only for the year it projected
         self.assertIs(configs.country_model("US"), config.model)
 
+    def test_a_year_config_follows_a_scenario_and_the_registry(self):
+        model = LifeModel(start_year=2026, end_year=2030)
+        before = model.year_config_for("ZZ", 2026)
+        self.assertIs(model.year_config_for("ZZ", 2026), before)
+        model.config.apply_scenario("patched", {"countries": {"ZZ": {"max_pension_by_year": {2026: 20000}}}})
+        self.assertEqual(model.year_config_for("ZZ", 2026).max_pension, 20000)
+        model.config.country_models = {}
+        self.assertEqual(model.year_config_for("ZZ", 2026).max_pension, 10400)
+        tree = model.config_for_year(2026)
+        model.config.apply_scenario("tree", {"dependents": {"ctc_per_child": 2500}})
+        self.assertIsNot(model.config_for_year(2026), tree)
+        unregister_country("ZZ")
+        try:
+            with self.assertRaises(UnknownCountryError):
+                model.year_config_for("ZZ", 2026)
+        finally:
+            register_country(STUB, test_only=True)
+        self.assertEqual(model.year_config_for("ZZ", 2026).max_pension, 10400)
+
 
 class TestCountriesScenarioBlock(StubCountryCase):
     def test_a_block_patches_that_country_only(self):

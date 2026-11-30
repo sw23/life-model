@@ -18,6 +18,7 @@ from pandas.io.formats.style import Styler
 
 from .config.config_set import ConfigSet
 from .config.financial_config import FinancialConfig
+from .config.models import CostLevels, MissingCostLevelsError
 from .countries import default_country as registry_default_country
 from .countries import get_country
 from .currency import format_money, get_currency
@@ -27,7 +28,7 @@ from .people.country_profile import accepts_aliases
 from .registry import ModelRegistries
 
 if TYPE_CHECKING:
-    from .config.models import BaseFinancialConfigModel, CostLevels
+    from .config.models import BaseFinancialConfigModel
     from .fx import FxService
     from .results import RunResult
 
@@ -1243,11 +1244,9 @@ class LifeModel(mesa.Model):
         """
         return self.config_set.country(code)
 
-    def cost_levels(self, person: Any) -> "CostLevels":
+    def cost_levels(self, person: Any) -> CostLevels:
         """The cost levels of ``person``'s residence country this month (:class:`~life_model.config.models.CostLevels`,
         in that country's currency); every part None for a country that publishes none."""
-        from .config.models import CostLevels
-
         levels = self.config_set.cost_levels(person.residence.country)
         return CostLevels() if levels is None else levels
 
@@ -1257,8 +1256,6 @@ class LifeModel(mesa.Model):
         does not publish it."""
         found = getattr(self.cost_levels(person), part)
         if found is None:
-            from .config.models import MissingCostLevelsError
-
             raise MissingCostLevelsError(person.residence.country, part)
         return found
 
@@ -1270,7 +1267,13 @@ class LifeModel(mesa.Model):
         freezes unpublished years, and rounded by its own rules. The tree's country gets a view of
         :attr:`financial_config` (``FinancialConfig.for_year``), any other country its config model's year.
         """
-        return self.config_set.for_year(code, year, lambda: self.inflation_factor_for(code, year))
+        configs = self._config_set
+        if configs is None or configs.us is not self.financial_config:
+            configs = self.config_set
+        found = configs.recent_year(code, year)
+        if found is None:
+            found = configs.for_year(code, year, lambda: self.inflation_factor_for(code, year))
+        return found
 
     def run(self, *, spec=None) -> "RunResult":
         """Run the simulation over every remaining month through ``end_year``'s December.

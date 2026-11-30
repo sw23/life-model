@@ -74,16 +74,16 @@ class FinancialConfig:
         """
         self.config_file = config_file
         self.scenario: str | None = None
-        #: Other countries' configs patched by a scenario's ``countries:`` block, by country code. A
-        #: country without an entry uses its pack's packaged defaults (see
-        #: :class:`~life_model.config.config_set.ConfigSet`).
-        self.country_models: dict[str, CountryConfigModel] = {}
+        self._country_models: dict[str, CountryConfigModel] = {}
         # The U.S. tree, validated on first use (a config file is read at once); the base that stands alone
         # until then (see ``base``).
         self._model: Any = None
         self._base: BaseFinancialConfigModel | None = None
         # Scenario patches of neutral keys applied to the base before the tree was loaded, replayed onto it at load.
         self._pending: list[tuple[str, dict[str, Any]]] = []
+        #: A counter that changes whenever the tree or the scenario's country configs are replaced (a key for caching
+        #: what is read from them, such as the config set's year configs).
+        self.revision = 0
         if config_file is not None:
             self._load()
         if scenario is not None:
@@ -105,6 +105,7 @@ class FinancialConfig:
             raise ValueError(f"Invalid configuration in {source}: {e}")
         self._model = model
         self._base = None
+        self.revision += 1
         pending, self._pending = self._pending, []
         for scenario, overrides in pending:
             self._apply_to_tree(scenario, overrides)
@@ -119,6 +120,7 @@ class FinancialConfig:
             self._load()
         self.scenario = None
         self.country_models = {}
+        self.revision += 1
 
     # ------------------------------------------------------------------
     # Typed access to the validated configuration model
@@ -130,6 +132,18 @@ class FinancialConfig:
         if model is None:
             model = self._load()
         return model
+
+    @property
+    def country_models(self) -> dict[str, CountryConfigModel]:
+        """Other countries' configs patched by a scenario's ``countries:`` block, by country code. A country without an
+        entry uses its pack's packaged defaults (see :class:`~life_model.config.config_set.ConfigSet`). Setting it
+        replaces them (and moves :attr:`revision`); change it by setting a new dict, not in place."""
+        return self._country_models
+
+    @country_models.setter
+    def country_models(self, models: dict[str, CountryConfigModel]) -> None:
+        self._country_models = models
+        self.revision += 1
 
     @property
     def loaded(self) -> bool:
@@ -153,55 +167,68 @@ class FinancialConfig:
 
     @property
     def tax(self) -> Any:
-        return self.model.tax
+        model = self._model
+        return (self._load() if model is None else model).tax
 
     @property
     def retirement(self) -> Any:
-        return self.model.retirement
+        model = self._model
+        return (self._load() if model is None else model).retirement
 
     @property
     def social_security(self) -> Any:
-        return self.model.social_security
+        model = self._model
+        return (self._load() if model is None else model).social_security
 
     @property
     def accounts(self) -> Any:
-        return self.model.accounts
+        model = self._model
+        return (self._load() if model is None else model).accounts
 
     @property
     def insurance(self) -> BaseInsuranceConfig:
-        return self.model.insurance
+        model = self._model
+        return (self._load() if model is None else model).insurance
 
     @property
     def debt(self) -> BaseDebtConfig:
-        return self.model.debt
+        model = self._model
+        return (self._load() if model is None else model).debt
 
     @property
     def housing(self) -> Any:
-        return self.model.housing
+        model = self._model
+        return (self._load() if model is None else model).housing
 
     @property
     def estate(self) -> Any:
-        return self.model.estate
+        model = self._model
+        return (self._load() if model is None else model).estate
 
     @property
     def economy(self) -> EconomyConfig:
-        return self.model.economy
+        model = self._model
+        return (self._load() if model is None else model).economy
 
     @property
     def healthcare(self) -> BaseHealthcareConfig:
-        return self.model.healthcare
+        model = self._model
+        return (self._load() if model is None else model).healthcare
 
     @property
     def dependents(self) -> Any:
-        return self.model.dependents
+        model = self._model
+        return (self._load() if model is None else model).dependents
 
     @property
     def equity_comp(self) -> EquityCompConfig:
-        return self.model.equity_comp
+        model = self._model
+        return (self._load() if model is None else model).equity_comp
 
     @property
     def payroll(self) -> PayrollConfig:
-        return self.model.payroll
+        model = self._model
+        return (self._load() if model is None else model).payroll
 
     def for_year(self, year: int, inflation_factor: float = 1.0) -> "FinancialConfig":
         """This config for one simulated year: a :meth:`year_view` of the tree's year (its config model's
@@ -228,10 +255,11 @@ class FinancialConfig:
         view = object.__new__(FinancialConfig)
         view.config_file = self.config_file
         view.scenario = self.scenario
-        view.country_models = self.country_models
+        view._country_models = self._country_models
         view._model = model
         view._base = None
         view._pending = []
+        view.revision = self.revision
         return view
 
     # ------------------------------------------------------------------
@@ -344,6 +372,7 @@ class FinancialConfig:
         if countries:
             self.country_models = {**self.country_models, **countries}
         self.scenario = scenario
+        self.revision += 1
 
     def _apply_to_tree(self, scenario: str, overrides: dict[str, Any]) -> None:
         """Merge ``overrides`` into the U.S. tree (loading it first) and re-validate it."""
@@ -354,6 +383,7 @@ class FinancialConfig:
         except ValidationError as e:
             raise ValueError(f"Invalid scenario '{scenario}': {e}")
         self._base = None
+        self.revision += 1
 
     def _country_overlays(self, scenario: str, blocks: Any) -> tuple[dict[str, CountryConfigModel], dict[str, Any]]:
         """Validate a scenario's ``countries:`` block: each country's patched config, by code, and the block of the

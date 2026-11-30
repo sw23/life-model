@@ -93,13 +93,15 @@ def _married(person: "Person | None") -> bool:
 def us_profile(person: "Person") -> USProfile:
     """The person's U.S. record, whether or not the U.S. is connected to them (``Person.country_record``: made on
     the first call for a person the U.S. never connected to; see the module docstring)."""
-    return person.country_record("US")  # type: ignore[return-value]
+    profile = person._profiles.get("US")
+    return person.country_record("US") if profile is None else profile  # type: ignore[return-value]
 
 
 def us_record(person: "Person") -> USProfile | None:
     """The person's U.S. record when they hold one (connected, or kept aside for a later connection), else None: for
     U.S. code that only reads, so asking about a person the U.S. never touched makes no record."""
-    return person.country_record("US", make=False)  # type: ignore[return-value]
+    profile = person._profiles.get("US")
+    return person.country_record("US", make=False) if profile is None else profile  # type: ignore[return-value]
 
 
 def us_filing_status(person: "Person") -> FilingStatus:

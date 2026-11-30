@@ -20,7 +20,7 @@ the country is asked for. Nothing is loaded for a model that only reads the U.S.
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from ..countries import Country, get_country, known_countries
+from ..countries import Country, get_country, known_countries, registry_generation
 from .models import BaseFinancialConfigModel, CostLevels, CountryConfigModel
 
 if TYPE_CHECKING:
@@ -53,6 +53,20 @@ class ConfigSet:
         self._defaults: dict[str, CountryConfigModel] = {}
         self._year_configs: dict[tuple[str, int, int], Any] = {}
         self._cost_levels: dict[tuple[str, int], CostLevels | None] = {}
+        # What was last answered by code (and year), valid while the registry and the config's revision are the ones
+        # in ``_stamp`` (see ``_current``): a hit costs a dict lookup, with no registry or config read.
+        self._recent_years: dict[tuple[str, int], Any] = {}
+        self._recent_levels: dict[str, CostLevels | None] = {}
+        self._stamp: tuple[int, int] = (-1, -1)
+
+    def _current(self) -> None:
+        """Forget the answers kept by code when a country was registered or removed, or the config's tree or country
+        configs were replaced, since they were kept."""
+        stamp = (registry_generation(), self.us.revision)
+        if stamp != self._stamp:
+            self._stamp = stamp
+            self._recent_years.clear()
+            self._recent_levels.clear()
 
     @property
     def base(self) -> BaseFinancialConfigModel:
@@ -106,6 +120,10 @@ class ConfigSet:
         """Country ``code``'s cost levels (``CountryConfigModel.cost_levels()`` of its config), None for a country
         that publishes none or has no config model; cached per config. A pack whose cost levels are not filled in
         may raise from its hook (Canada's ``CountryFeatureMissing``)."""
+        self._current()
+        recent = self._recent_levels
+        if code in recent:
+            return recent[code]
         try:
             model = self.country_model(code)
         except MissingCountryConfigError:
@@ -113,7 +131,8 @@ class ConfigSet:
         key = (code, id(model))
         if key not in self._cost_levels:
             self._cost_levels[key] = model.cost_levels()
-        return self._cost_levels[key]
+        found = recent[code] = self._cost_levels[key]
+        return found
 
     def country_model(self, code: str) -> CountryConfigModel:
         """Country ``code``'s validated config model: the tree's model (``FinancialConfig.model``, loaded on first use)
@@ -127,10 +146,23 @@ class ConfigSet:
         tree's country, a config model for any other), projected with ``inflation_factor()`` and cached by year and
         validated model (a scenario that replaces the model starts a new entry). ``inflation_factor`` is called only
         when the year is not cached."""
+        found = self.recent_year(code, year)
+        if found is not None:
+            return found
         config = self.country(code)
         model = config.model if config is self.us else config
         key = (code, year, id(model))
         cached = self._year_configs.get(key)
         if cached is None:
             cached = self._year_configs[key] = config.for_year(year, inflation_factor())
+        self._recent_years[(code, year)] = cached
         return cached
+
+    def recent_year(self, code: str, year: int) -> Any:
+        """Country ``code``'s config for ``year`` when :meth:`for_year` has made it for the registry and config of now,
+        else None."""
+        stamp = self._stamp
+        if stamp[0] != registry_generation() or stamp[1] != self.us.revision:
+            self._current()
+            return None
+        return self._recent_years.get((code, year))

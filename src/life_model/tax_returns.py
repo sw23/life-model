@@ -27,21 +27,31 @@ if TYPE_CHECKING:
 __all__ = ["ReturnUnit", "TaxReturns", "legacy_return_system"]
 
 
-_LEGACY: tuple[Any, str | None] = (None, None)
+# The registry (``life_model.countries``), bound on first use: the packs import this module while it discovers them.
+_REGISTRY: Any = None
+# The answer of ``legacy_return_system`` and what it was read from: the registry's generation and its listing function
+# (a test may stand in another).
+_LEGACY_GENERATION = -1
+_LEGACY_LISTING: Any = None
+_LEGACY_CODE: str | None = None
 
 
 def legacy_return_system() -> str | None:
     """The code of the registered country whose returns also answer to the two-part ``(year, unit_id)`` key (the
     first, in registry order, whose pack sets ``Country.legacy_return_keys``), or None. Kept until the registry
     changes."""
-    global _LEGACY
-    from .countries import known_countries, registry_generation
+    global _REGISTRY, _LEGACY_GENERATION, _LEGACY_LISTING, _LEGACY_CODE
+    registry = _REGISTRY
+    if registry is None:
+        from . import countries as registry
 
-    key = (registry_generation(), known_countries)
-    if _LEGACY[0] != key:
-        found = next((country.code for country in known_countries() if country.legacy_return_keys), None)
-        _LEGACY = (key, found)
-    return _LEGACY[1]
+        _REGISTRY = registry
+    listing = registry.known_countries
+    generation = registry.registry_generation()
+    if generation != _LEGACY_GENERATION or listing is not _LEGACY_LISTING:
+        _LEGACY_CODE = next((country.code for country in listing() if country.legacy_return_keys), None)
+        _LEGACY_GENERATION, _LEGACY_LISTING = generation, listing
+    return _LEGACY_CODE
 
 
 @dataclass(frozen=True)

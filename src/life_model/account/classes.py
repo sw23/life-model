@@ -265,10 +265,7 @@ def class_draws(person: Any, treatment_class: str) -> list[ClassDraw]:
     is read but not drawn), by rank: each account type's ``waterfall_draws`` over the person's accounts of that type,
     in the order they became the person's."""
     steps: list[ClassDraw] = []
-    for registry in person.model.registries.iter_registries():
-        accounts = registry.get_items(person)
-        if not accounts:
-            continue
+    for accounts in person.model.registries.held_by(person):
         provider = getattr(type(accounts[0]), "waterfall_draws", None)
         if provider is not None:
             steps.extend(provider(person, list(accounts), treatment_class))

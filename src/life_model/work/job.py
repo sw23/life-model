@@ -5,7 +5,7 @@
 
 import html
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from ..frame_columns import reports_country_stats
@@ -42,7 +42,16 @@ class Payroll:
     #: The pay parts that wrote the items (:class:`~life_model.work.employer_plan.PayPart`), in the order they ran.
     parts: tuple = ()
 
+    def __post_init__(self) -> None:
+        # Each item is also an instance attribute, so reading one is a plain attribute read; a name the class already
+        # uses (a field, a property, a method) or a private one is read through ``items`` only.
+        values = self.__dict__
+        for name, amount in self.items.items():
+            if name not in _PAYROLL_NAMES and not name.startswith("_"):
+                values[name] = amount
+
     def __getattr__(self, name: str) -> float:
+        # Reached only for a name that is not an attribute: an item the paycheck does not have.
         items = self.__dict__.get("items")
         if items is None or name.startswith("_"):
             raise AttributeError(name)
@@ -152,6 +161,10 @@ class Payroll:
 
     def __sub__(self, other: "Payroll") -> "Payroll":
         return self._combined(other, subtract=True)
+
+
+#: The names ``Payroll`` itself uses (its fields and class attributes), which an item never shadows.
+_PAYROLL_NAMES = frozenset(dir(Payroll)) | {item.name for item in fields(Payroll)}
 
 
 def _combine_items(first: tuple, second: tuple, *, subtract: bool) -> tuple:

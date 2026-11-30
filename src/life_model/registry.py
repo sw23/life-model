@@ -353,6 +353,19 @@ class ModelRegistries:
             self.registered_accounts,
         ]
 
+    def held_by(self, owner: "Person") -> list[list]:
+        """The item lists ``owner`` holds, one per registry that holds any, in :meth:`iter_registries` order."""
+        registries = self.__dict__.get("_registries")
+        if registries is None:
+            registries = self._registries = tuple(self.iter_registries())
+        key = str(owner.unique_id)  # every registry here is a PersonRegistry
+        found = []
+        for registry in registries:
+            items = registry._items.get(key)
+            if items:
+                found.append(items)
+        return found
+
     def by_treatment_class(self, treatment_class: str, owner: "Person | None" = None, year: int | None = None) -> list:
         """The kinded accounts (of ``owner`` when given) whose treatment puts them in ``treatment_class`` (one of
         ``tax_system.TREATMENT_CLASSES``) in ``year`` (the model's year when None), kind by kind.
