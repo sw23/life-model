@@ -14,7 +14,8 @@ code), its kind and its target:
 * ``literal``: a code literal equal to a registered country or currency code (a docstring or other bare string
   statement is prose and allowed);
 * ``config``: a read of a country's config: ``model.config``, ``year_config``, ``config_for_year``,
-  ``tax_params_for_year``, the ``tax_years`` table, ``tax_year(...)``, or a country-only section (``tax``,
+  ``tax_params_for_year``, the ``tax_years`` table or ``tax_year(...)`` of a config or a model (an instalment's
+  ``tax_year`` field is not one), or a country-only section (``tax``,
   ``social_security``, ``retirement``, ``healthcare``) of anything named like a config other than the neutral
   ``base_config`` (whose ``healthcare`` holds only medical inflation).
 
@@ -41,7 +42,10 @@ PACKAGE = Path(__file__).resolve().parents[1]
 PACK_DIR = re.compile(r"^countries/[a-z]{2}/")
 
 #: Attributes whose read is a read of a country's config.
-CONFIG_READS = frozenset({"year_config", "config_for_year", "tax_params_for_year", "tax_years", "tax_year"})
+CONFIG_READS = frozenset({"year_config", "config_for_year", "tax_params_for_year"})
+
+#: Attributes whose read off a config or a model is a read of a country's year table.
+TABLE_READS = frozenset({"tax_years", "tax_year"})
 
 #: Config sections that only a country's tree has.
 COUNTRY_SECTIONS = frozenset({"tax", "social_security", "retirement", "healthcare"})
@@ -191,7 +195,8 @@ def scan_source(text: str, rel: str, codes: frozenset[str], root: Path = PACKAGE
                 inner_reads.add(id(owner))
         for node in nodes:
             if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load) and id(node) not in inner_reads:
-                if node.attr in CONFIG_READS:
+                owner = _config_name(node.value)
+                if node.attr in CONFIG_READS or (node.attr in TABLE_READS and ("config" in owner or owner == "model")):
                     found[(rel, scope, "config", node.attr)] += 1
                 elif _reads_model_config(node, rel):
                     found[(rel, scope, "config", "model.config")] += 1
@@ -340,6 +345,7 @@ class TestScanner(unittest.TestCase):
             "    n = model.base_config.healthcare.medical_inflation_premium\n"
             "    k = model.country_config(unit.country).economy\n"
             "    m = self.config.retirement\n"
+            "    o = instalment.tax_year\n"
             "    model.config = None\n"
         )
         self.assertEqual(

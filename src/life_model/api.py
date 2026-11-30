@@ -905,6 +905,17 @@ def compare(
 # --------------------------------------------------------------------------------------------------
 
 
+def _actual_records_model() -> Any:
+    """One year's actual records: the value model of the spec's ``actuals`` field, the filed forms of the country whose
+    fragment keeps that field in its legacy placement (the U.S. ``ActualRecords``)."""
+    from typing import get_args
+
+    from .spec import schema as s
+
+    by_year = next(arg for arg in get_args(s.HouseholdSpec.model_fields["actuals"].annotation) if arg is not type(None))
+    return get_args(by_year)[1]
+
+
 def load_actuals(source: Any, year: int | None = None) -> "dict[int, Any]":
     """Actual records from a path (YAML/JSON), YAML/JSON text, a mapping or an ``ActualRecords``:
     ``{year: records}``, a spec-like mapping with an ``actuals`` key, or one year's records (then
@@ -912,10 +923,10 @@ def load_actuals(source: Any, year: int | None = None) -> "dict[int, Any]":
     import yaml
     from pydantic import ValidationError
 
-    from .countries.us.reconcile.actuals import ActualRecords
     from .spec import SpecValidationError
     from .spec.validate import _schema_findings
 
+    ActualRecords = _actual_records_model()
     if isinstance(source, ActualRecords):
         if year is None:
             raise InputError("one year's actual records need a year")

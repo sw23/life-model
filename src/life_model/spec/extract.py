@@ -403,7 +403,9 @@ class _Extractor:
             widowed_year=person.spouse_death_year
             if person.spouse_death_year is not None and person.spouse is None
             else None,
-            estimated_payments=_estimated_payments_spec(person.estimated_payments),
+            estimated_payments=_estimated_payments_spec(
+                getattr(_legacy_record(person, "people[].estimated_payments"), "estimated_payments", None)
+            ),
             mortality=mortality,
             death_age=death_age,
             spending=self.spending(person.spending),
@@ -688,7 +690,7 @@ class _Extractor:
 
     def accounts(self, person, job_ids: dict[int, str]) -> list:
         from ..account.cash_reserve import CashReserve
-        from ..account.inherited import InheritedPretaxAccount
+        from ..countries.us.agents.inherited import InheritedPretaxAccount
         from ..insurance.annuity import AnnuityType
 
         cfg = self.config
@@ -1369,8 +1371,6 @@ class _Extractor:
     # --- relationships and events ---
 
     def relationships(self, people) -> s.Relationships:
-        from ..tax.federal import FilingStatus
-
         marriages, seen = [], set()
         for person in people:
             spouse = person.spouse
@@ -1382,7 +1382,8 @@ class _Extractor:
             ):
                 continue
             seen.update({person.unique_id, spouse.unique_id})
-            separate = person.filing_status == FilingStatus.MARRIED_FILING_SEPARATELY
+            record = _legacy_record(person, "relationships.marriages[].filing_status")
+            separate = getattr(getattr(record, "filing_status", None), "name", None) == "MARRIED_FILING_SEPARATELY"
             marriages.append(
                 s.Marriage(
                     spouses=(self.pid(person), self.pid(spouse)), filing_status="separate" if separate else "joint"
@@ -1510,9 +1511,19 @@ def spec_from_model(model) -> s.HouseholdSpec:
     return _Extractor(model).run()
 
 
+def _legacy_record(person, path: str):
+    """``person``'s record for the country whose fragment keeps the spec field ``path`` in its legacy placement (the
+    record that holds the field's value: the U.S. record for ``people[].estimated_payments``), or None (no record is
+    made)."""
+    from .residence import legacy_owner
+
+    owner = legacy_owner(path)
+    return None if owner is None else person.country_record(owner, make=False)
+
+
 def _withholding_spec(policy):
     """The spec form of a core withholding policy."""
-    from ..tax.payments import W4
+    from ..countries.us.tax.payments import W4
 
     if policy is None:
         return None
