@@ -296,7 +296,8 @@ notes go in the git-ignored `CLAUDE.local.md`.
   and extractor, and regenerate `docs/household-spec.md`.
 - New CLI subcommands: one handler plus one `Command(...)` line in `cli.py` (`COMMANDS`), and a
   section in `docs/cli.md` (a test checks every subcommand and flag is documented).
-- **Country packs.** A country is a pack under `countries/<cc>/` registering one `Country`
+- **Country packs.** A country is a pack under `countries/<cc>/` defining one `Country` as `COUNTRY`, which the
+  registry discovers and registers by `(order, code)`
   ([docs/countries.md](docs/countries.md#adding-a-country-step-by-step) has the steps); every slot is optional. A
   rule belongs to its owner (the tax system taxes, the product's country sets its account rules, the residence
   country owns health and mortality, the property's country its property rules). Neutral modules reach a country

@@ -13,14 +13,19 @@ limitations. The protocol lives in
 
 ## Adding a country, step by step
 
-A country is a pack under `life_model/countries/<cc>/` that registers one `Country` (`countries/__init__.py`). Every
-slot after `region_aliases` is optional and defaults to "none"; the validator warns where a missing hook matters. The
-U.S. pack (`countries/us/__init__.py`) is the worked example; the test packs ZZ and ZY
-(`life_model/tests/stub_countries/`) are small ones.
+A country is a pack under `life_model/countries/<cc>/` (its code in lowercase) whose `__init__.py` defines one
+`Country` as `COUNTRY`. Importing `life_model.countries` discovers every pack and registers them by `(order, code)`, the
+order every registry-derived listing uses; nothing outside the pack names it, and its `data/*.yaml` files ship by the
+`countries/*/data/*.yaml` pattern. Every slot after `region_aliases` is optional and defaults to "none"; the
+validator warns where a missing hook matters. The U.S. pack (`countries/us/__init__.py`) is the worked example; the
+test packs ZZ and ZY (`life_model/tests/stub_countries/`) are small ones, registered by the tests with
+`register_country(country, test_only=True)`.
 
-1. **Code, currency and regions.** Register the `Currency` (ISO 4217, symbol, minor units) if it is new, then
-   `Country(code, name, currency, region_field=, regions=, region_aliases=)`. The region field is the country's own
-   spec key (`state` for the U.S., `province` for Canada); there is no generic `region`.
+1. **Code, currency and regions.** `Country(code, name, currency, region_field=, regions=, region_aliases=)` with
+   the pack's `Currency` (ISO 4217, symbol, minor units), which registering the country registers. The region field
+   is the country's own spec key (`state` for the U.S., `province` for Canada); there is no generic `region`.
+   `order=` places the pack among the others (the U.S. is 0, Canada 10, the default 100), and `simulated=True` lets
+   a person live there (`require_supported`); a pack whose law is not modeled leaves it False.
 2. **Config.** A `CountryConfigModel` subclass (`config_model=`) with the year-keyed constants and their
    `# vintage:` comments. Neutral code reads it through `model.country_config(cc)` and `model.year_config_for(cc,
    year)`, never `model.config` (which stays the U.S. view). A scenario patches it under `countries: {CC: ...}`.
@@ -56,7 +61,13 @@ U.S. pack (`countries/us/__init__.py`) is the worked example; the test packs ZZ 
 10. **Economy.** The currency's series: pack defaults (`realized_economy=`), the config's `economy.currencies.<CODE>`
     and an exchange rate to the reporting currency (`economy.fx.pairs`; two other currencies convert through it). A
     spec can override both (`economy.currencies`, `economy.fx`).
-11. **Tests and docs.** A hand-worked worksheet test in the style of the household goldens, strict checks with
+11. **Registry slots the engine does not read.** The registry checks and keeps these, and no engine code reads
+    them: `check_region` (`(model, region) -> None`, the pack's check of a region a person lives in),
+    `invariants` (`(name, check, after)` triples), `supported_tools` (the tool names that support the country),
+    `reconciler` (a reconciliation with the forms filed there), `frame_replaces_neutral` and `legacy_return_keys`
+    (legacy output shapes), `aliases` (legacy attribute names on neutral classes), and the config model's
+    `cost_levels()` (None by default).
+12. **Tests and docs.** A hand-worked worksheet test in the style of the household goldens, strict checks with
     conservation per currency, and a section here. Run the neutral audit (`tests/test_neutral_audit.py`): no
     module outside the packs may import the pack, name its country or currency code, or read its config paths.
 

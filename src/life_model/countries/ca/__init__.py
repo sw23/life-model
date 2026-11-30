@@ -23,10 +23,12 @@ Its parts, one module each:
 * :mod:`.pensions`: the Canada Pension Plan (``ca_cpp``) and Old Age Security (``ca_oas``);
 * :mod:`.hooks`: the health system, the property rules and the mortality table;
 * :mod:`.profile`: :class:`~.profile.CAProfile` (``person.profile("CA")``), with the ACB pools by security.
+
+Its currency is the Canadian dollar (:data:`CAD`). It is the second pack (``order`` 10), and a person may live in it.
 """
 
-from ...currency import get_currency
-from .. import Country, register_country
+from ...currency import Currency
+from .. import Country
 from .config import CAConfigModel
 from .hooks import CA_HEALTH_SYSTEM, CA_MORTALITY_TABLE, CA_PROPERTY_RULES
 from .pensions import CA_CPP, CA_OAS
@@ -42,22 +44,28 @@ def _account_kinds():
     return CA_ACCOUNT_KINDS
 
 
-#: Canada's registry entry.
-CA = register_country(
-    Country(
-        code="CA",
-        name="Canada",
-        currency=get_currency("CAD"),
-        region_field="province",
-        regions=PROVINCE_CODES,
-        config_model=CAConfigModel,
-        tax_system=CA_TAX_SYSTEM,
-        account_kinds=_account_kinds,
-        public_pensions=(CA_CPP, CA_OAS),
-        health_system=CA_HEALTH_SYSTEM,
-        property_rules=CA_PROPERTY_RULES,
-        mortality_table=CA_MORTALITY_TABLE,
-        spec_fragment=_spec_fragment,
-        profile_factory=CAProfile,
-    )
+#: The Canadian dollar. ``CA$`` is the unambiguous international symbol.
+CAD = Currency("CAD", "CA$", 2)
+
+#: Canada's registry entry (the registry discovers it).
+COUNTRY = Country(
+    code="CA",
+    name="Canada",
+    currency=CAD,
+    region_field="province",
+    regions=PROVINCE_CODES,
+    config_model=CAConfigModel,
+    tax_system=CA_TAX_SYSTEM,
+    account_kinds=_account_kinds,
+    public_pensions=(CA_CPP, CA_OAS),
+    health_system=CA_HEALTH_SYSTEM,
+    property_rules=CA_PROPERTY_RULES,
+    mortality_table=CA_MORTALITY_TABLE,
+    spec_fragment=_spec_fragment,
+    profile_factory=CAProfile,
+    order=10,
+    simulated=True,
 )
+
+#: :data:`COUNTRY` under the pack's own name.
+CA = COUNTRY

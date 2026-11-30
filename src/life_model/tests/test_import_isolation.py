@@ -44,6 +44,7 @@ LEGACY_PATHS = (
     "life_model.base_classes:RetirementAccount",
     "life_model.people.tax_unit:TaxUnit",
     "life_model.countries:DEFAULT_COUNTRY",
+    "life_model.countries:_SIMULATED",
     "life_model.countries.us:US",
     "life_model.countries.ca:CA",
 )
@@ -58,17 +59,20 @@ KNOWN_CYCLES = frozenset(
         ("life_model.countries.ca.spec_models", "life_model.spec.schema"),
         ("life_model.countries.us", "life_model.countries"),
         ("life_model.countries.us.income_rules", "life_model.tax.income"),
+        ("life_model.countries.us.regions", "life_model.tax.income"),
         ("life_model.countries.us.regions", "life_model.tax.state"),
         ("life_model.countries.us.spec", "life_model.spec"),
         ("life_model.countries.us.spec", "life_model.spec.schema"),
         ("life_model.countries.us.tax_system", "life_model.countries.us"),
+        ("life_model.countries.us.tax_system", "life_model.tax.income"),
         ("life_model.spec.actuals", "life_model.spec.schema"),
         ("life_model.spec.builder", "life_model.spec"),
         ("life_model.spec.events", "life_model.spec"),
         ("life_model.spec.extract", "life_model.spec"),
         ("life_model.spec.schema", "life_model.spec"),
         ("life_model.spec.validate", "life_model.spec"),
-        ("life_model.tax.income", "life_model.countries.us"),
+        ("life_model.tax.return_record", "life_model.tax.income"),
+        ("life_model.tax.state", "life_model.tax.income"),
     }
 )
 

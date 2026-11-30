@@ -19,6 +19,7 @@ Every run is under strict checks.
 """
 
 import ast
+import fnmatch
 import re
 import unittest
 from dataclasses import replace
@@ -459,15 +460,23 @@ class TestTheData(unittest.TestCase):
         import tomllib
 
         package_data = tomllib.loads((REPO / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
-        self.assertIn("data/*.yaml", package_data.get("life_model.countries.ca", []))
+        shipped = package_data.get("life_model.countries", [])
+        data = sorted((PACK / "data").glob("*.yaml"))
+        self.assertTrue(data)
+        for path in data:
+            with self.subTest(path.name):
+                name = path.relative_to(PACK.parent).as_posix()
+                self.assertTrue(any(fnmatch.fnmatch(name, pattern) for pattern in shipped))
 
     def test_no_number_in_the_pack_looks_like_law(self):
         """The pack's code holds no amounts or rates: every numeric literal is a structural one (months, the
-        benefit year, the settlement date)."""
+        benefit year, the settlement date) or the pack's registry order."""
         allowed = {0, 1, 2, 4, 7, 11, 12, 13, 14, 30, 50}
         for path in sorted(PACK.glob("*.py")):
-            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-                if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            order = {id(node.value) for node in ast.walk(tree) if isinstance(node, ast.keyword) and node.arg == "order"}
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Constant) and type(node.value) in (int, float) and id(node) not in order:
                     with self.subTest(file=path.name, line=node.lineno):
                         self.assertIn(node.value, allowed)
 

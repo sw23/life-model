@@ -37,11 +37,13 @@ estate tax, :mod:`life_model.countries.us.estate`) and the home's tax items (§1
 
 Its model-frame columns (:mod:`life_model.countries.us.frame`) are every core column that names a U.S.
 form, program or product, each under its name and in its place.
+
+Its currency is the U.S. dollar (:data:`USD`). It is the first pack (``order`` 0), and a person may live in it.
 """
 
 from ...config.models import DEFAULT_STATE_KEY, US_STATE_CODES, USConfigModel
-from ...currency import get_currency
-from .. import Country, register_country
+from ...currency import Currency
+from .. import Country
 from .frame import US_FRAME_COLUMNS
 from .health import US_HEALTH_SYSTEM
 from .mortality import US_MORTALITY_TABLE
@@ -58,23 +60,29 @@ def _account_kinds():
     return US_ACCOUNT_KINDS
 
 
-#: The United States pack's registry entry.
-US = register_country(
-    Country(
-        code="US",
-        name="United States",
-        currency=get_currency("USD"),
-        region_field="state",
-        regions=US_STATE_CODES | {DEFAULT_STATE_KEY},
-        config_model=USConfigModel,
-        tax_system=US_TAX_SYSTEM,
-        spec_fragment=_spec_fragment,
-        profile_factory=USProfile,
-        account_kinds=_account_kinds,
-        public_pensions=(US_SOCIAL_SECURITY,),
-        health_system=US_HEALTH_SYSTEM,
-        property_rules=US_PROPERTY_RULES,
-        mortality_table=US_MORTALITY_TABLE,
-        frame_columns=US_FRAME_COLUMNS,
-    )
+#: The U.S. dollar.
+USD = Currency("USD", "$", 2)
+
+#: The United States pack's registry entry (the registry discovers it).
+COUNTRY = Country(
+    code="US",
+    name="United States",
+    currency=USD,
+    region_field="state",
+    regions=US_STATE_CODES | {DEFAULT_STATE_KEY},
+    config_model=USConfigModel,
+    tax_system=US_TAX_SYSTEM,
+    spec_fragment=_spec_fragment,
+    profile_factory=USProfile,
+    account_kinds=_account_kinds,
+    public_pensions=(US_SOCIAL_SECURITY,),
+    health_system=US_HEALTH_SYSTEM,
+    property_rules=US_PROPERTY_RULES,
+    mortality_table=US_MORTALITY_TABLE,
+    frame_columns=US_FRAME_COLUMNS,
+    order=0,
+    simulated=True,
 )
+
+#: :data:`COUNTRY` under the pack's own name.
+US = COUNTRY

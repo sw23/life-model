@@ -7,15 +7,14 @@
 
 A :class:`Currency` is plain metadata. Amounts stay plain floats in their holder's currency; a
 currency code (``"USD"``) travels with the agent or entry that holds the amount. The table holds the
-currencies the model supports (USD, CAD). Tests register stub currencies (``ZZD``) with
-:func:`register_currency` and remove them with :func:`unregister_currency`.
+currencies of the registered country packs: registering a pack's ``Country`` registers its currency. Tests register
+stub currencies (``ZZD``) with :func:`register_currency` and remove them with :func:`unregister_currency`.
 
 :func:`format_money` is the one money formatter: every rendered amount (``explain()``, the CLI,
 reconciliation reports, event messages, the notebook tables) goes through it.
 """
 
 from dataclasses import dataclass
-from typing import Final
 
 __all__ = [
     "Currency",
@@ -57,13 +56,8 @@ class Currency:
         return self.code
 
 
-#: The currencies the model supports, by code. ``CA$`` is the unambiguous international symbol.
-_BUILT_IN: Final = (
-    Currency("USD", "$", 2),
-    Currency("CAD", "CA$", 2),
-)
-
-_CURRENCIES: dict[str, Currency] = {c.code: c for c in _BUILT_IN}
+#: The registered currencies, by code.
+_CURRENCIES: dict[str, Currency] = {}
 _TEST_ONLY: set[str] = set()
 
 
@@ -84,7 +78,7 @@ def get_currency(code: "str | Currency") -> Currency:
 
 
 def known_currencies() -> tuple[Currency, ...]:
-    """Every registered currency, in registration order (the built-in ones first)."""
+    """Every registered currency, in registration order (the country packs' first)."""
     return tuple(_CURRENCIES.values())
 
 
@@ -106,7 +100,7 @@ def register_currency(currency: Currency, *, test_only: bool = False) -> Currenc
 
 
 def unregister_currency(code: str) -> None:
-    """Remove a currency registered with ``test_only=True`` (built-in currencies cannot be removed)."""
+    """Remove a currency registered with ``test_only=True`` (a country pack's cannot be removed)."""
     if code not in _TEST_ONLY:
         raise ValueError(f"only a test-only currency can be unregistered, not {code!r}")
     _TEST_ONLY.discard(code)

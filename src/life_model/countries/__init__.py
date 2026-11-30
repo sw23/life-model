@@ -15,11 +15,16 @@ country with a message naming the right one.
 An unknown country or region code is an error (:class:`UnknownCountryError`,
 :class:`UnknownRegionError`), never a fallback. Codes are case-sensitive.
 
-The U.S. pack (:mod:`life_model.countries.us`) registers itself when this package is imported. Tests
-register stub countries with ``register_country(country, test_only=True)`` and remove them with
-:func:`unregister_country`.
+A pack is a subpackage named by its code in lowercase (``countries/us/``) whose module defines its
+:class:`Country` as ``COUNTRY``. Importing this package discovers every pack (:func:`discover_countries`) and
+registers them in ``(order, code)`` order, which is the order of every registry-derived listing; a subpackage without
+``COUNTRY`` is skipped. Tests register stub countries with ``register_country(country, test_only=True)`` and remove
+them with :func:`unregister_country`.
 """
 
+import importlib
+import pkgutil
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
@@ -38,6 +43,7 @@ __all__ = [
     "UnknownCountryError",
     "UnknownRegionError",
     "UnsupportedCountryError",
+    "discover_countries",
     "get_country",
     "is_test_only",
     "item_block",
@@ -82,8 +88,8 @@ class CountryRuleMissing(RuntimeError):
 class UnsupportedCountryError(ValueError):
     """A residence in a registered country the engine cannot simulate.
 
-    A person can live only in a country listed in ``_SIMULATED`` or in a stub country that a test registered
-    with ``test_only=True``.
+    A person can live only in a country whose pack sets ``Country.simulated``, or in a stub country that a test
+    registered with ``test_only=True``.
     """
 
 
@@ -91,7 +97,7 @@ class UnsupportedCountryError(ValueError):
 class Country:
     """A country pack's registry entry.
 
-    The fields after ``region_aliases`` are the pack's protocol slots; None where the pack has none.
+    The fields after ``region_aliases`` are the pack's protocol slots; None (or False) where the pack has none.
     """
 
     #: ISO 3166-1 alpha-2 code (``"US"``).
@@ -137,6 +143,31 @@ class Country:
     #: zero-argument callable returning one, of core column titles the country owns (the U.S. keeps every current
     #: column) and ``FrameColumn`` objects appended for a model that involves the country. None: none.
     frame_columns: Any | None = None
+    #: Where the pack sorts among the discovered packs, which register in ``(order, code)`` order (the U.S. is 0,
+    #: Canada 10).
+    order: int = 100
+    #: Whether a person may live in the country (:func:`require_supported`); a pack whose law is not modeled
+    #: leaves it False.
+    simulated: bool = False
+    #: ``(model, region) -> None``: the pack's check of a region a person lives in, raising when the model cannot
+    #: simulate it (a U.S. state needs a state tax pack); None: every region in the table is accepted.
+    check_region: Any | None = None
+    #: The pack's own invariants, ``(name, check, after)`` triples: ``check(ctx) -> list[Violation]`` like the
+    #: neutral ones in :mod:`life_model.invariants`, run after the invariant named ``after`` (None: last).
+    invariants: tuple[tuple[str, Any, str | None], ...] | None = None
+    #: The tools (:mod:`life_model.tools` names) that support a household in the country beyond those that support
+    #: every country; None: none.
+    supported_tools: frozenset[str] | None = None
+    #: The pack's reconciliation of a simulated year with the forms a household filed there; None: none.
+    reconciler: Any | None = None
+    #: Whether the country's own frame columns stand in for the neutral ones in a model that involves only this
+    #: country (a legacy frame).
+    frame_replaces_neutral: bool = False
+    #: Whether the country's returns also answer to the two-part ``(year, unit_id)`` key of ``tax_returns``.
+    legacy_return_keys: bool = False
+    #: The attribute names the pack installs on neutral classes for its legacy spellings (an alias table); None:
+    #: none.
+    aliases: Any | None = None
 
     def __post_init__(self) -> None:
         Jurisdiction(self.code)  # validates the code's shape
@@ -163,6 +194,7 @@ class Country:
                     )
             object.__setattr__(self, "public_pensions", pensions)
         self._check_hooks()
+        self._check_registry_slots()
         object.__setattr__(self, "regions", frozenset(self.regions))
         object.__setattr__(self, "region_aliases", MappingProxyType(dict(self.region_aliases)))
         if bool(self.region_field) != bool(self.regions):
@@ -191,6 +223,33 @@ class Country:
             raise TypeError(
                 f"Country {self.code}: mortality_table must be a MortalityTable, got {self.mortality_table!r}"
             )
+
+    def _check_registry_slots(self) -> None:
+        """The order, the flags, the callables, the invariants and the tool names have their types."""
+        if not isinstance(self.order, int) or isinstance(self.order, bool):
+            raise TypeError(f"Country {self.code}: order must be an int, got {self.order!r}")
+        for name in ("simulated", "frame_replaces_neutral", "legacy_return_keys"):
+            if not isinstance(getattr(self, name), bool):
+                raise TypeError(f"Country {self.code}: {name} must be a bool, got {getattr(self, name)!r}")
+        for name in ("check_region", "reconciler"):
+            if getattr(self, name) is not None and not callable(getattr(self, name)):
+                raise TypeError(f"Country {self.code}: {name} must be callable, got {getattr(self, name)!r}")
+        if self.invariants is not None:
+            invariants = tuple(tuple(entry) for entry in self.invariants)
+            for entry in invariants:
+                if not (
+                    len(entry) == 3
+                    and isinstance(entry[0], str)
+                    and callable(entry[1])
+                    and (entry[2] is None or isinstance(entry[2], str))
+                ):
+                    raise TypeError(f"Country {self.code}: an invariant is (name, check, after), got {entry!r}")
+            object.__setattr__(self, "invariants", invariants)
+        if self.supported_tools is not None:
+            tools = self.supported_tools
+            if isinstance(tools, str) or not all(isinstance(tool, str) for tool in tools):
+                raise TypeError(f"Country {self.code}: supported_tools must be tool names, got {tools!r}")
+            object.__setattr__(self, "supported_tools", frozenset(tools))
 
     @property
     def has_regions(self) -> bool:
@@ -227,8 +286,6 @@ class Country:
 
 
 _COUNTRIES: dict[str, Country] = {}
-#: The real countries a person can live in.
-_SIMULATED = frozenset({"US", "CA"})
 _TEST_ONLY: set[str] = set()
 _TEST_CURRENCIES: dict[str, str] = {}  # test country code -> the currency it registered
 
@@ -248,7 +305,8 @@ def get_country(code: str) -> Country:
 
 
 def known_countries() -> tuple[Country, ...]:
-    """Every registered country, in registration order (the built-in packs first)."""
+    """Every registered country, in registration order: the discovered packs by ``(order, code)``, then any
+    registered later (a test's stub countries)."""
     return tuple(_COUNTRIES.values())
 
 
@@ -261,8 +319,7 @@ def register_country(country: Country, *, test_only: bool = False) -> Country:
     """Register ``country`` (and its currency, when the currency table lacks it) and return it.
 
     A code can be registered once. ``test_only`` marks a stub country that tests register and remove
-    (:func:`unregister_country`); such a country can be lived in, where a real non-U.S. country is
-    refused.
+    (:func:`unregister_country`); such a country can be lived in whether or not it sets ``simulated``.
     """
     if country.code in _COUNTRIES:
         raise ValueError(f"country {country.code} is already registered")
@@ -296,16 +353,28 @@ def require_supported(code: str) -> Country:
 
     Raises:
         UnknownCountryError: ``code`` is not registered.
-        UnsupportedCountryError: a real country the engine does not simulate;
+        UnsupportedCountryError: a country whose pack does not set ``simulated``;
             a test-only country is allowed.
     """
     pack = get_country(code)
-    if pack.code not in _SIMULATED and not is_test_only(pack.code):
+    if not pack.simulated and not is_test_only(pack.code):
         raise UnsupportedCountryError(
             f"{pack.name} ({pack.code}) is registered but cannot be simulated: a person can live only in "
-            f"{', '.join(sorted(_SIMULATED))}"
+            f"{', '.join(sorted(_simulated_codes()))}"
         )
     return pack
+
+
+def _simulated_codes() -> frozenset[str]:
+    """The registered countries whose packs set ``simulated``."""
+    return frozenset(c.code for c in _COUNTRIES.values() if c.simulated)
+
+
+def __getattr__(name: str) -> Any:
+    """``_SIMULATED``: the codes of the registered countries a person may live in (:attr:`Country.simulated`)."""
+    if name == "_SIMULATED":
+        return _simulated_codes()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def parse_jurisdiction(country: str | None = None, **region_field: str | None) -> Jurisdiction:
@@ -340,7 +409,36 @@ def _field_name(pack: Country) -> str:
     return f"{pack.region_field!r}" if pack.region_field else "no region field"
 
 
-# The built-in packs register on import, in a fixed order (registration order is the order every
-# registry-derived listing uses).
-from . import us as _us  # noqa: F401, I001  (the United States first)
-from . import ca as _ca  # noqa: F401
+#: A pack's subpackage name: its country code in lowercase.
+_PACK_NAME = re.compile(r"[a-z]{2}")
+
+
+def discover_countries(package: str = __name__) -> tuple[Country, ...]:
+    """The country packs under ``package``, sorted by ``(order, code)``.
+
+    Each subpackage named by a two-letter lowercase code is imported; one whose module defines ``COUNTRY`` (a
+    :class:`Country` whose code is the subpackage's name in uppercase) is a pack, and one without it is skipped.
+    Discovering registers nothing.
+    """
+    found = []
+    for info in pkgutil.iter_modules(importlib.import_module(package).__path__):
+        if not info.ispkg or not _PACK_NAME.fullmatch(info.name):
+            continue
+        country = getattr(importlib.import_module(f"{package}.{info.name}"), "COUNTRY", None)
+        if country is None:
+            continue
+        if not isinstance(country, Country):
+            raise TypeError(f"{package}.{info.name}.COUNTRY must be a Country, got {country!r}")
+        if country.code != info.name.upper():
+            raise ValueError(f"{package}.{info.name}.COUNTRY is {country.code}'s, not {info.name.upper()}'s")
+        found.append(country)
+    return tuple(sorted(found, key=lambda country: (country.order, country.code)))
+
+
+def _register_discovered() -> None:
+    """Register every discovered pack, in ``(order, code)`` order."""
+    for country in discover_countries():
+        register_country(country)
+
+
+_register_discovered()

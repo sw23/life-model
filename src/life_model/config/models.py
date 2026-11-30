@@ -1774,6 +1774,11 @@ class CountryConfigModel(StrictModel):
         country's currency from the last published year to ``year`` (1.0 inside the table)."""
         return self
 
+    def cost_levels(self) -> Any:
+        """The country's cost levels in its currency (child cost bands, medical cost bands, long-term care, the
+        funeral cost and the final-year multiplier), or None when the pack publishes none (the default)."""
+        return None
+
 
 #: ``YearlyTaxParameters`` fields that live only in ``tax_years`` and are copied onto
 #: ``tax.federal`` by :meth:`USConfigModel.year_model`.

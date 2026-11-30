@@ -160,7 +160,7 @@ class TestStubDefaultCountry(unittest.TestCase):
             columns = list(result.model_frame.columns)
             self.assertTrue({c.title for c in NEUTRAL_COLUMNS} <= set(columns))
             self.assertEqual([c for c in columns if column_country(c) == "US"], [])
-            declared = getattr(get_country("ZZ"), "supported_tools", None) or frozenset()
+            declared = get_country("ZZ").supported_tools or frozenset()
             self.assertEqual(supported_tools(model), EVERY_COUNTRY_TOOLS | declared)
 
 
@@ -326,7 +326,7 @@ class TestCapabilityParity(unittest.TestCase):
         from ..tax_system import TaxSystem, TaxSystemDefaults
 
         us, stubs = get_country("US"), (zz_country(), zy_country())
-        identity = {"code", "name", "currency"}
+        identity = {"code", "name", "currency", "order", "simulated"}
         legacy = {"aliases", "legacy_return_keys", "frame_replaces_neutral"}
         missing = []
         for field in dataclasses.fields(Country):
@@ -352,21 +352,19 @@ class TestCapabilityParity(unittest.TestCase):
 class TestAddingACountry(unittest.TestCase):
     """A new pack is picked up with no edit outside its directory."""
 
-    @pytest.mark.xfail(strict=True, reason="waits for pack discovery and package data by pattern")
     def test_packs_are_discovered_and_shipped_by_pattern(self):
         from .. import countries
 
+        packs = tuple(c for c in known_countries() if not is_test_only(c.code))
+        self.assertEqual(countries.discover_countries(), packs)
         package_data = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["setuptools"][
             "package-data"
         ]
-        for pack in [c for c in known_countries() if not is_test_only(c.code)]:
-            self.assertNotIn(f"life_model.countries.{pack.code.lower()}", package_data)
-        self.assertIn("*/data/*.yaml", package_data.get("life_model.countries", []))
-        self.assertFalse(hasattr(countries, "_us") or hasattr(countries, "_ca"))
-        source = Path(countries.__file__).read_text(encoding="utf-8")
-        self.assertNotRegex(source, r"from \. import [a-z]{2}\b")
-        for path in ("docs/Makefile", "scripts/generate_country_status.py"):
-            self.assertNotRegex((REPO / path).read_text(encoding="utf-8"), r"countries[/.][a-z]{2}\b", path)
+        self.assertIn("*/data/*.yaml", package_data["life_model.countries"])
+        for path in ("pyproject.toml", "docs/Makefile", "scripts/generate_country_status.py"):
+            text = (REPO / path).read_text(encoding="utf-8")
+            for pack in packs:
+                self.assertIsNone(re.search(rf"countries[/.]{pack.code.lower()}\b", text), path)
 
 
 if __name__ == "__main__":
