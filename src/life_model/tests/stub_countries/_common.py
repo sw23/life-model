@@ -3,15 +3,39 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""What the stub tax systems share: months of residence, connection segments, and the year's entries of a member in
-a system's currency."""
+"""What the stub tax systems share: months of residence, connection segments, the year's entries of a member in
+a system's currency, the contributions a system deducts and the detail lines of a return."""
 
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
+from ...currency import format_money
 from ...tax.income import IncomeEntry
 from ...tax_system import FilingUnit, Segment, TaxInputs
+
+
+def deductible_contributions(member: Any, system: Any, year: int) -> float:
+    """The year's contributions to ``member``'s registered accounts of the kinds ``system`` deducts (its treatment's
+    ``contribution_deductible``), in the system's currency at this month's rate."""
+    total = 0.0
+    fx = member.model.fx
+    for account in member.registered_accounts:
+        if not account.contributions_ytd:
+            continue
+        treatment = system.treatment(account.kind, member, year)
+        if treatment is None or not treatment.contribution_deductible:
+            continue
+        amount = account.contributions_ytd
+        if account.currency != system.currency:
+            amount = fx.convert(amount, account.currency, system.currency)
+        total += amount
+    return total
+
+
+def money_lines(currency: str, items: "list[tuple[str, float]]") -> list[str]:
+    """``explain()`` detail lines, ``- <label>: <amount>``, for the items that are not zero."""
+    return [f"- {label}: {format_money(amount, currency)}" for label, amount in items if abs(amount) >= 0.005]
 
 
 def resident_months(person: Any, year: int, country: str) -> frozenset[int]:

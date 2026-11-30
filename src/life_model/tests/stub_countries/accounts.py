@@ -8,20 +8,32 @@
 * **ZZ ``zz_tfsa``** ("Zedland tax-free savings", ZZD): a :class:`~life_model.account.rules.CumulativeRoom` of
   :data:`ZZ_TFSA_ANNUAL` a year, accruing only for a year the owner lives in ZZ in at least one month, a withdrawal
   restored on the next January 1; contributions only while resident in ZZ; a surviving spouse is successor holder.
+* **ZZ ``zz_rsp``** ("Zedland retirement savings plan", ZZD): a deferred plan with an
+  :class:`~life_model.account.rules.AnnualLimit` of :data:`ZZ_RSP_LIMIT` a year, contributions only while resident in
+  ZZ, a :data:`ZZ_RSP_PENALTY_PCT` (10%) penalty on the taxable part of a withdrawal before
+  :data:`ZZ_RSP_PENALTY_AGE` (60), and a spousal rollover. It becomes a ``zz_rif`` at the end of the year its owner
+  turns :data:`ZZ_RIF_CONVERSION_AGE` (71).
+* **ZZ ``zz_rif``** ("Zedland retirement income fund", ZZD): takes no contributions and pays a yearly minimum from
+  :data:`ZZ_RIF_START_AGE` (72): the balance at the start of the year over ``90 - age`` (:func:`zz_rif_divisor`).
 * **ZY ``zy_rrsp``** ("Whyland retirement savings", ZYD): an :class:`~life_model.account.rules.EarnedIncomeRoom` of
   :data:`ZY_RRSP_RATE_PCT` of the prior year's ZY wages (:func:`zy_earned_income`) up to :data:`ZY_RRSP_MAXIMUM`,
   carried forward, with a :data:`ZY_RRSP_ALLOWANCE` over-contribution allowance; anyone may contribute.
 
-:func:`stub_fragment` is a stub country's spec fragment naming its registered kinds, for the generic
-``{kind: <code>, country: <cc>}`` spec entry.
+How each system taxes the kinds is in :mod:`.treatments`. :func:`stub_fragment` is a stub country's spec fragment
+naming its registered kinds, for the generic ``{kind: <code>, country: <cc>}`` spec entry.
 """
 
 from ...account.rules import (
+    ROLLOVER,
     SUCCESSOR_HOLDER,
     AccountKind,
     AccountRules,
+    AnnualLimit,
+    Conversion,
     CumulativeRoom,
     EarnedIncomeRoom,
+    Eligibility,
+    RequiredWithdrawals,
     Successor,
     resident_in_year,
     resident_of,
@@ -35,10 +47,18 @@ __all__ = [
     "ZY_RRSP_MAXIMUM",
     "ZY_RRSP_RATE_PCT",
     "ZZ_ACCOUNT_KINDS",
+    "ZZ_RIF",
+    "ZZ_RIF_CONVERSION_AGE",
+    "ZZ_RIF_START_AGE",
+    "ZZ_RSP",
+    "ZZ_RSP_LIMIT",
+    "ZZ_RSP_PENALTY_AGE",
+    "ZZ_RSP_PENALTY_PCT",
     "ZZ_TFSA",
     "ZZ_TFSA_ANNUAL",
     "stub_fragment",
     "zy_earned_income",
+    "zz_rif_divisor",
 ]
 
 #: The ZZ tax-free savings room a year, ZZD.
@@ -54,7 +74,48 @@ ZZ_TFSA = AccountKind(
     ),
     name="Zedland tax-free savings",
 )
-ZZ_ACCOUNT_KINDS = (ZZ_TFSA,)
+
+#: The ZZ retirement savings plan's yearly limit (ZZD), its early-withdrawal penalty (percent of the taxable part)
+#: and the age it stops at, and the age the plan becomes a retirement income fund (at that year's end).
+ZZ_RSP_LIMIT = 10_000.0
+ZZ_RSP_PENALTY_PCT = 10.0
+ZZ_RSP_PENALTY_AGE = 60
+ZZ_RIF_CONVERSION_AGE = 71
+#: The age a ZZ retirement income fund's yearly minimum starts at (the year after the conversion).
+ZZ_RIF_START_AGE = 72
+
+
+def zz_rif_divisor(person, year: int, age: int) -> float:
+    """The ZZ fund's minimum is the balance at the start of the year over ``90 - age`` (at least 1)."""
+    return max(1.0, 90.0 - age)
+
+
+def _no_contributions(person, year: int) -> Eligibility:
+    return Eligibility(False, "a Zedland retirement income fund takes no contributions")
+
+
+ZZ_RSP = AccountKind(
+    "zz_rsp",
+    "ZZ",
+    AccountRules(
+        room=AnnualLimit(ZZ_RSP_LIMIT),
+        eligibility=resident_of("ZZ"),
+        conversions=(Conversion("zz_rif", ZZ_RIF_CONVERSION_AGE),),
+        successor=Successor(spouse=ROLLOVER),
+    ),
+    name="Zedland retirement savings plan",
+)
+ZZ_RIF = AccountKind(
+    "zz_rif",
+    "ZZ",
+    AccountRules(
+        eligibility=_no_contributions,
+        required_withdrawals=RequiredWithdrawals(lambda person, year: ZZ_RIF_START_AGE, zz_rif_divisor),
+        successor=Successor(spouse=ROLLOVER),
+    ),
+    name="Zedland retirement income fund",
+)
+ZZ_ACCOUNT_KINDS = (ZZ_TFSA, ZZ_RSP, ZZ_RIF)
 
 #: The ZY retirement-savings room: this percent of the prior year's ZY wages, up to the year's maximum (ZYD), with an
 #: over-contribution allowance (ZYD).

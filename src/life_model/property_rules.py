@@ -13,6 +13,8 @@ situs). They cover:
   a month);
 * :meth:`~PropertyRules.transfer_tax`: a transfer tax paid at closing, as a :class:`~life_model.death.Charge` (the
   closing cash includes it, :func:`~life_model.housing.closing.closing_transfer_tax`);
+* :meth:`~PropertyRules.financed_premium`: a mortgage default insurance premium charged once at a purchase and added to
+  the mortgage's principal (a Canadian CMHC premium), as a :class:`~life_model.death.Charge`;
 * :meth:`~PropertyRules.probate`: a probate fee or estate administration tax on the part of an estate in the country
   (:class:`~life_model.death.EstateInCountry`), charged after every estate tax at a death.
 
@@ -59,18 +61,27 @@ class PropertyRules(Protocol):
         """The transfer tax on buying ``home`` for ``price``, paid at closing; None for none."""
         ...
 
+    def financed_premium(self, home: Any, price: float, loan: float) -> "Charge | None":
+        """The mortgage default insurance premium on buying ``home`` for ``price`` with a mortgage of ``loan``, added to
+        the mortgage's principal at closing (in the home's currency); None for none."""
+        ...
+
     def probate(self, estate_in_country: "EstateInCountry") -> "Charge | None":
         """The probate fee or estate administration tax on the part of an estate in this country; None for none."""
         ...
 
 
 class PropertyRulesDefaults:
-    """The protocol's defaults, for a property-rules class to inherit: no insurance, transfer tax or probate."""
+    """The protocol's defaults, for a property-rules class to inherit: no insurance, transfer tax, financed premium
+    or probate."""
 
     def mortgage_insurance(self, home: Any, year: int) -> float:
         return 0.0
 
     def transfer_tax(self, home: Any, price: float) -> "Charge | None":
+        return None
+
+    def financed_premium(self, home: Any, price: float, loan: float) -> "Charge | None":
         return None
 
     def probate(self, estate_in_country: "EstateInCountry") -> "Charge | None":

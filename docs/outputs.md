@@ -402,3 +402,4 @@ notebook table (`_repr_html_`) shows the life story; detail kinds are kept but n
 | `spending_replaced` |  | The move's new_spending replaced the spending budget (base, growth, lines and schedule), in the new country's currency (amount: the new base; details: from_currency, to_currency, rate, old_base). |
 | `job_ended_by_move` |  | A job in the old country ended because its owner moved to a country it is not remote_from (cause: the company; details: country). |
 | `job_kept_remote` |  | A job in the old country continues after the move because it is remote_from the new country; its pay is converted into the payee's bank currency (cause: the company; details: country). |
+| `account_converted` |  | An account became another kind of its country at the age its rules force it to (an RRSP becoming a RRIF; account; details: from_kind, to_kind). |

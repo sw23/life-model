@@ -123,11 +123,16 @@ the optional methods.
 | `housing_items(home, person, year)` | A home's tax items, `HousingItems(deductible_interest, sale_exclusion)` (the U.S.: §163(h)(3) and §121). |
 | `on_payment_unit(unit)` | A check when a payment unit is built (the U.S. warns when spouses declare different states). |
 | `treatment(kind, person, year)` | How the system taxes an account kind, as an `AccountTreatment` (see [Account kinds](#account-kinds)). |
-| `capital_gain`, `benefits`, `on_emigrate`, `on_immigrate` | Gains, benefits paid through the tax system and moves (the defaults: no benefits, moves do nothing; the U.S. figures gains on its return). |
+| `household_pass(units, year, inputs)` | For a system that files a payment unit's members on more than one return: their interactions (a credit moved between spouses, pension splitting), one mapping per return, passed as its `TaxInputs.household`. |
+| `benefits(unit, year)` | Benefits paid through the return (a child benefit), as `ScheduledPayment`s asked for once the year is settled and paid in their months to their recipients, in the system's currency, as non-taxable benefits. |
+| `withdrawal_withholding(account, amount, *, required=)` | The tax withheld from a withdrawal from one of the country's account kinds (a lump-sum withholding, a non-resident's final tax), paid to the item's sink and recorded with `record_withholding`. |
+| `keeps_basis`, `record_basis(change)` | A system's own basis record for taxable accounts (an average-cost pool, its own lot adjustments): told of every purchase, sale, gift and step-up as a `BasisChange`, before the engine's lots change. |
+| `capital_gain`, `on_emigrate`, `on_immigrate` | Gains by the system's own rule (the engine does not call it; a system keeps its own basis through `record_basis`), and the departure and arrival rules of a move (a deemed disposition, a step-up). |
 
 `TaxInputs` is what the coordinator passes besides the recorded income: `hypothetical` additions (a
-prospective draw or sale, as `(member, IncomeEntry)` pairs), the `foreign_tax` earlier systems levied
-(`{(country, category): amount}`, in this system's currency) and `elections`.
+prospective draw or sale, as `(member, IncomeEntry)` pairs), the `foreign_tax` earlier systems levied on the return's
+members (`{(country, category): amount}`, in this system's currency; an earlier joint return's tax by each member's
+share), `elections` and the household pass's `household`.
 
 ### `TaxResult`
 
@@ -201,9 +206,17 @@ from the rules and their penalties from the U.S. treatment. The old `life_model.
 room, eligibility and required minimum from the kind's rules and holds one of its currencies, at the kind's country.
 In the spec a pack lists its registered kinds' codes in its fragment (`SpecFragment.account_kinds`), and each
 account is written `{kind: <code>, country: <cc>}` (the `RegisteredAccount` entry); the validator checks that the kind
-is the country's (`unknown_account_kind`) and that its currency is allowed (`currency_not_allowed`). A registered
-account books no income itself. It has a treatment class (below), but the waterfall does not draw it. Not modeled:
-drawing it with income per treatment, and paying its required minimum.
+is the country's (`unknown_account_kind`) and that its currency is allowed (`currency_not_allowed`).
+
+A registered account is drawn by the household waterfall in the classes its treatments give it (below): a
+`tax_deferred` one in the tax-deferred step after the U.S. pre-tax sources, a tax-free one in the tax-free steps.
+Its required minimum is paid in monthly twelfths. Every withdrawal books its income by the kind's own country's
+treatment (`RegisteredAccount.distribute`: the basis part, then the earnings, as a pre-tax distribution, a long-term
+gain or nothing, sourced in the kind's country, with the kind's code as the entry's `source`), and the kind's
+country's system may withhold from it (`TaxSystem.withdrawal_withholding`) before the rest reaches the owner's bank.
+A contribution from a bank in another currency is converted (the room in the account's currency). At the end of the
+year the owner reaches a `Conversion`'s age the account becomes the conversion's kind (`account_converted`), whose
+rules (a minimum table, no contributions) apply from the next year.
 
 `registries.accounts_by_kind` lists every kinded account by `(country, code)`, and
 `registries.by_treatment_class(cls, owner, year)` those the classification rule below puts in a waterfall class.
@@ -286,8 +299,10 @@ For the model's current year, a payment unit's coordinator:
    A `Treaty` for a pair of countries may set `ordering` to override the default.
 3. **Builds filing units.** Each system groups the members it connects to.
 4. **Computes in order.** Each system's `foreign_tax_paid_out` is converted into the next systems' currencies
-   and passed as their `TaxInputs.foreign_tax`, so a residence country can credit the tax a source country
-   levied. With no treaty there is no tie-breaker: a resident of both countries is taxed as a resident by both.
+   and passed as their `TaxInputs.foreign_tax` to the returns of the same people (a joint return's by each member's
+   share of it), so a residence country can credit the tax a source country levied on that person. A system that
+   files the members on more than one return runs its `household_pass` first; after a system settles, its
+   `benefits` are scheduled. With no treaty there is no tie-breaker: a resident of both countries is taxed as a resident by both.
 
 The waterfall's questions are in the payment unit's currency: `tax_with(entries)` is the year's tax across every
 system with a prospective draw or sale on top, and `marginal_cost(member, entries)` is what the entries
@@ -429,6 +444,7 @@ Property rules belong to the property's country. `Country.property_rules` is a `
 |---|---|
 | `mortgage_insurance(home, year)` | The year's mortgage default insurance premium (a twelfth paid monthly; the U.S.: PMI). |
 | `transfer_tax(home, price)` | A transfer tax at closing, a `Charge` or None (in the closing cash checks too, `housing/closing.py`). |
+| `financed_premium(home, price, loan)` | A mortgage default insurance premium charged at a purchase and added to the mortgage's principal (re-amortized over its term), a `Charge` or None. |
 | `probate(estate_in_country)` | A probate fee or estate administration tax on the estate in the country. |
 
 How a home is taxed is each system's `housing_items`: a sale's exclusion is that of the owner's residence system.

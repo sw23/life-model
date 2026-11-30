@@ -216,7 +216,8 @@ class TestRegisteredAccount(unittest.TestCase):
         self.assertEqual((account.jurisdiction.country, account.currency), ("ZZ", "ZZD"))
         self.assertEqual(account.contribution_basis, 1_000.0)
         self.assertIs(account.rules, ZZ_TFSA.rules)
-        self.assertIsNone(account.treatment())  # the stub system has no view of its kinds
+        # The kind's own country's view: ZZ's tax-free treatment (the stub's treatments module).
+        self.assertEqual((account.treatment().system, account.treatment().kind), ("ZZ", "zz_tfsa"))
         self.assertEqual(self.model.registries.registered_accounts.get_items(self.person), [account])
         self.assertEqual(self.model.registries.accounts_by_kind.get_items(("ZZ", "zz_tfsa")), [account])
         self.assertEqual(self.model.registries.by_treatment_class("tax_free_basis"), [])
@@ -266,11 +267,18 @@ class TestRegisteredAccount(unittest.TestCase):
         self.assertEqual(account.remaining_contribution_room(), 0.0)  # no room accrues abroad
         self.assertEqual(account.excess_contributions(), 1_000.0)
 
-    def test_cross_currency_contributions_are_refused(self):
-        bank = BankAccount(self.person, company="Bank", balance=1_000.0, currency="ZZD")
-        account = RegisteredAccount(self.person, ZY_RRSP, opening_room=500.0)
-        with self.assertRaisesRegex(NotImplementedError, "is not supported"):
-            account.contribute(100.0, from_account=bank)
+    def test_a_contribution_from_a_bank_in_another_currency_is_converted(self):
+        model = LifeModel(start_year=2026, end_year=2027, seed=1, config=stub_fx_config())
+        person = Person(Family(model), "Rae", 40, 65, Spending(model, base_annual=6000), country="ZZ")
+        bank = BankAccount(person, company="Bank", balance=1_000.0, currency="ZZD")
+        account = RegisteredAccount(person, ZY_RRSP, opening_room=500.0)
+        # 100 ZZD at 2 ZYD per ZZD (no spread) is 200 ZYD of the 500 ZYD of room.
+        self.assertEqual(account.contribute(100.0, from_account=bank), 100.0)
+        self.assertEqual((account.balance, account.contributions_ytd), (200.0, 200.0))
+        # The 300 ZYD of room left caps the next one at 150 ZZD.
+        self.assertEqual(account.contribute(1_000.0, from_account=bank), 150.0)
+        self.assertEqual(account.balance, 500.0)
+        self.assertEqual(account.remaining_contribution_room(), 0.0)
 
     def test_a_kind_without_room_and_with_required_withdrawals(self):
         from ..account.rules import RequiredWithdrawals
@@ -351,7 +359,8 @@ people:
             spec_schema = schema.json_schema()
             self.assertNotEqual(spec_schema, before[0])
             self.assertIn(
-                "Registered account kinds ([RegisteredAccount](#registeredaccount)): `zz_tfsa`.", render_markdown()
+                "Registered account kinds ([RegisteredAccount](#registeredaccount)): `zz_tfsa`, `zz_rsp`, `zz_rif`.",
+                render_markdown(),
             )
             self.assertEqual(fragments.fragment_for("ZY").account_kinds, ("zy_rrsp",))
         finally:

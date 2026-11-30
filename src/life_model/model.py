@@ -213,6 +213,7 @@ class EventKind(str, Enum):
     SPENDING_REPLACED = "spending_replaced"
     JOB_ENDED_BY_MOVE = "job_ended_by_move"
     JOB_KEPT_REMOTE = "job_kept_remote"
+    ACCOUNT_CONVERTED = "account_converted"
 
     @property
     def is_detail(self) -> bool:
@@ -271,6 +272,8 @@ EVENT_KIND_DOCS: dict[str, str] = {
     "(cause: the company; details: country).",
     "job_kept_remote": "A job in the old country continues after the move because it is remote_from the new country; "
     "its pay is converted into the payee's bank currency (cause: the company; details: country).",
+    "account_converted": "An account became another kind of its country at the age its rules force it to (an RRSP "
+    "becoming a RRIF; account; details: from_kind, to_kind).",
 }
 
 _DETAIL_KINDS = frozenset(
@@ -806,6 +809,9 @@ class LifeModel(mesa.Model):
         # Payroll contributions withheld for systems that do not settle them on the return, by year, in the
         # reporting currency (the neutral "Payroll Contributions" column).
         self.payroll_withheld: dict[int, float] = {}
+        #: Benefits the tax systems pay through their returns, by the ``(year, month)`` they are paid in: ``(system,
+        #: ScheduledPayment, recipient)`` (:meth:`schedule_benefit`; paid with the recipient's month's bills).
+        self.scheduled_benefits: dict[tuple[int, int], list] = {}
         self.event_log = EventLog(self)
         #: Every settled return, keyed ``(year, unit_id)``; ``tax_returns[year]`` works when the year
         #: has one return (see :class:`~life_model.tax.return_record.TaxReturns`).
@@ -1173,6 +1179,11 @@ class LifeModel(mesa.Model):
             self.countries[code] = None
             if len(self.countries) > 1:
                 self.multi_country = True
+
+    def schedule_benefit(self, system: Any, payment: Any, recipient: Any) -> None:
+        """Pay ``payment`` (a :class:`~life_model.tax_system.ScheduledPayment` of ``system``, in its currency) to
+        ``recipient`` in the payment's month (:attr:`scheduled_benefits`)."""
+        self.scheduled_benefits.setdefault(tuple(payment.when), []).append((system, payment, recipient))
 
     def format_money(self, value: float, *, cents: bool = False, signed: bool = False) -> str:
         """``value`` formatted by :func:`~life_model.currency.format_money` in the model's reporting currency."""

@@ -282,6 +282,7 @@ class Home(LifeModelAgent):
         principal = self.mortgage.principal if self.mortgage is not None else 0.0
         if self.mortgage is not None:
             ledger.post_transfer(principal, self.mortgage, self, FlowKind.BORROW, cause=cause, agent=self.person)
+            self._finance_premium(principal, cause)
         # A price not covered by the down payment plus the mortgage is value from outside the model.
         gap = self.home_value - self.down_payment - principal
         if abs(gap) > 0.005:
@@ -304,6 +305,25 @@ class Home(LifeModelAgent):
                 f"{self.model.format_money(self.purchase_price)} (down + closing "
                 f"{self.model.format_money(cash_needed)})",
             )
+        )
+
+    def _finance_premium(self, loan: float, cause: str) -> None:
+        """Add the home's country's mortgage default insurance premium at closing to the mortgage's principal
+        (:meth:`~life_model.property_rules.PropertyRules.financed_premium`), re-amortized over its term: the premium is
+        borrowed from the mortgage and paid to the insurer."""
+        rules = self.property_rules
+        premium = None if rules is None else rules.financed_premium(self, self.purchase_price, loan)
+        if premium is None or premium.amount <= 0:
+            return
+        amount = premium.amount
+        if premium.currency != self.mortgage.currency:
+            amount = self.model.fx.convert(amount, premium.currency, self.mortgage.currency)
+        mortgage = self.mortgage
+        mortgage.principal += amount
+        mortgage.loan_amount += amount
+        mortgage.monthly_payment = mortgage.calculate_monthly_payment()
+        self.model.ledger.post_transfer(
+            amount, mortgage, None, FlowKind.HOUSING, sink=premium.sink, cause=premium.label, agent=self.person
         )
 
     def _transfer_tax_amount(self, transfer) -> float:

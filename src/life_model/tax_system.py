@@ -59,6 +59,7 @@ __all__ = [
     "RESIDENT",
     "TREATMENT_CLASSES",
     "AccountTreatment",
+    "BasisChange",
     "ConnectionKind",
     "CoveredEarnings",
     "Disposition",
@@ -210,16 +211,20 @@ class TaxInputs:
     * ``hypothetical``: ``(member, IncomeEntry)`` additions for a prospective draw or sale.
     * ``foreign_tax``: tax earlier systems levied, ``{(country, category): amount}`` in this system's currency.
     * ``elections``: the unit's elections by name (U.S. joint or separate, Canadian pension splitting).
+    * ``household``: the system's own answer for this unit from its household pass
+      (:meth:`TaxSystem.household_pass`: a credit moved from a spouse, a split pension), empty without one.
     """
 
     hypothetical: tuple[tuple[Any, "IncomeEntry"], ...] = ()
     foreign_tax: Mapping[tuple[str, str], float] = field(default_factory=dict)
     elections: Mapping[str, Any] = field(default_factory=dict)
+    household: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "hypothetical", tuple(self.hypothetical))
         object.__setattr__(self, "foreign_tax", _frozen_mapping(self.foreign_tax))
         object.__setattr__(self, "elections", _frozen_mapping(self.elections))
+        object.__setattr__(self, "household", _frozen_mapping(self.household))
 
 
 @dataclass(frozen=True)
@@ -266,16 +271,34 @@ def tax_result_to_dict(result: TaxResult) -> dict[str, Any]:
     data["foreign_tax_paid_out"] = {f"{c}|{cc}": v for (c, cc), v in result.foreign_tax_paid_out.items()}
     detail = result.detail
     data["detail"] = detail.to_dict() if hasattr(detail, "to_dict") else None
+    if hasattr(detail, "explain_lines"):
+        data["detail_lines"] = list(detail.explain_lines())
     return data
 
 
+@dataclass(frozen=True)
+class DetailLines:
+    """A round-tripped return's detail: the country record's ``data`` (its ``to_dict``, or None) and the
+    ``explain()`` lines it had (:meth:`explain_lines`)."""
+
+    lines: tuple[str, ...]
+    data: Any = None
+
+    def explain_lines(self) -> list[str]:
+        return list(self.lines)
+
+
 def tax_result_from_dict(data: dict[str, Any]) -> TaxResult:
-    """Rebuild a :class:`TaxResult` from :func:`tax_result_to_dict` output (``detail`` stays the plain dict)."""
+    """Rebuild a :class:`TaxResult` from :func:`tax_result_to_dict` output: ``detail`` stays the plain dict, or is a
+    :class:`DetailLines` when the record had ``explain()`` lines."""
     data = dict(data)
     data["by_member"] = {int(k): v for k, v in (data.get("by_member") or {}).items()}
     data["foreign_tax_paid_out"] = {
         tuple(key.split("|", 1)): v for key, v in (data.get("foreign_tax_paid_out") or {}).items()
     }
+    lines = data.pop("detail_lines", None)
+    if lines is not None:
+        data["detail"] = DetailLines(tuple(lines), data.get("detail"))
     return TaxResult(**data)
 
 
@@ -478,6 +501,46 @@ class Disposition:
         if self.acquired is None:
             return None
         return (self.disposed[0] - self.acquired[0]) * 12 + self.disposed[1] - self.acquired[1]
+
+
+#: A :class:`BasisChange` kind: value bought into the account (a purchase, a reinvested dividend).
+ACQUIRED = "acquired"
+#: A :class:`BasisChange` kind: value sold out of the account.
+DISPOSED = "disposed"
+#: A :class:`BasisChange` kind: value given away in kind, without a sale.
+GIVEN = "given"
+#: A :class:`BasisChange` kind: the engine's basis moved toward the value at a death (``fraction`` of the way).
+STEPPED_UP = "stepped_up"
+
+
+@dataclass(frozen=True)
+class BasisChange:
+    """A change to a taxable account's holdings, reported to every tax system that keeps its own basis record
+    (``keeps_basis``; :meth:`TaxSystem.record_basis`) before the engine's lots change.
+
+    * ``kind``: :data:`ACQUIRED`, :data:`DISPOSED`, :data:`GIVEN` or :data:`STEPPED_UP`;
+    * ``amount``: the value bought, sold or given (0.0 for a step-up), in the account's ``currency``;
+    * ``cost_basis``: the engine's basis of that value (what was paid, or the lots' basis used);
+    * ``value_before`` / ``basis_before``: the account's value and engine basis before the change;
+    * ``lots``: for a sale or a gift, ``(lot, value taken, lot value before, lot basis before)`` for each engine lot
+      it takes from, in order;
+    * ``fraction``: for a step-up, how far the engine's basis moves toward the value;
+    * ``month``: ``(year, month)``.
+
+    A system with its own record (an average-cost pool, its own lot adjustments) keeps it and figures its own gain on
+    a sale; the income entries the engine books keep the engine's gain.
+    """
+
+    kind: str
+    account: Any
+    amount: float
+    cost_basis: float
+    currency: str
+    value_before: float
+    basis_before: float
+    month: YearMonth
+    lots: tuple = ()
+    fraction: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -708,6 +771,16 @@ class TaxSystem(Protocol):
         """Group the ``people`` this system taxes in ``year`` into returns."""
         ...
 
+    def household_pass(
+        self, units: "tuple[FilingUnit, ...]", year: int, inputs: "tuple[TaxInputs, ...]"
+    ) -> "list[Mapping[str, Any]] | None":
+        """The household's interactions between this system's returns for one payment unit (a credit transferred
+        between spouses who file individually, pension splitting), before any of them is computed: one mapping per
+        unit, in order, passed to it as :attr:`TaxInputs.household`; None for none. Asked only when the system files
+        the payment unit's members on more than one return, with each unit's inputs (its hypothetical entries and
+        foreign tax)."""
+        ...
+
     def compute(self, unit: FilingUnit, year: int, inputs: TaxInputs) -> TaxResult:
         """Compute ``unit``'s return for ``year``."""
         ...
@@ -758,8 +831,9 @@ class TaxSystem(Protocol):
         ...
 
     def record_withholding(self, job: Any, items: "tuple[PayrollItem, ...]") -> None:
-        """Record ``items`` (this system's, from :meth:`payroll` and :meth:`withholding`), once posted, toward
-        the year's return. A paycheck's later true-up records its differences."""
+        """Record ``items`` (this system's, from :meth:`payroll` and :meth:`withholding`, or from
+        :meth:`withdrawal_withholding`), once posted, toward the year's return. ``job`` is the payer: a job, or an
+        account paying a withdrawal. A paycheck's later true-up records its differences."""
         ...
 
     def covered_earnings(
@@ -805,7 +879,10 @@ class TaxSystem(Protocol):
         ...
 
     def benefits(self, unit: FilingUnit, year: int) -> list[ScheduledPayment]:
-        """Benefits paid through this system to ``unit`` for ``year``."""
+        """Benefits paid through this system to ``unit`` on its return for ``year`` (a child benefit figured from
+        the year's income and paid over the next benefit year), asked once the year is settled. Each is paid in its
+        month to its recipient (the unit's first member when None), in the system's currency, as a non-taxable
+        benefit."""
         ...
 
     def region_packs(self, unit: FilingUnit, year: int) -> list[RegionPack]:
@@ -827,6 +904,19 @@ class TaxSystem(Protocol):
     def on_death(self, person: Any, month: YearMonth) -> None:
         """``person``'s death rules in ``month`` (a deemed disposition, the final return), run first at a death with an
         inheritor (:mod:`life_model.death`)."""
+        ...
+
+    def record_basis(self, change: BasisChange) -> None:
+        """Record ``change`` to a taxable account in the system's own basis record, before the engine's lots change.
+        Called only on a system whose ``keeps_basis`` is True, for every taxable account whoever owns it."""
+        ...
+
+    def withdrawal_withholding(self, account: Any, amount: float, *, required: bool = False) -> "list[PayrollItem]":
+        """The tax withheld from a withdrawal of ``amount`` (gross, in the account's currency) from ``account``, an
+        account of one of this system's country's kinds: a source country's final tax on a non-resident, a lump-sum
+        withholding on a resident. ``required`` says the withdrawal is the year's required minimum. Each item is in
+        the account's currency; the account pays it to the item's sink and the rest to the owner, and the items are
+        recorded with :meth:`record_withholding`, with the account as the payer."""
         ...
 
     def basis_at_death(self, asset: Any, *, share: float = 1.0) -> float | None:
@@ -859,6 +949,9 @@ class TaxSystemDefaults:
     #: pay (the U.S. return settles all FICA). When False the contributions withheld for it are added to the model
     #: frame's neutral ``Payroll Contributions`` column as they are posted.
     payroll_on_return: bool = False
+    #: Whether the system keeps its own basis record for taxable accounts (:meth:`record_basis` is then told of every
+    #: purchase, sale, gift and step-up). The default reads the engine's lots alone.
+    keeps_basis: bool = False
 
     def withholds_from(self, job: Any) -> bool:
         return True
@@ -936,6 +1029,11 @@ class TaxSystemDefaults:
     def pays_separately(self, person: Any, year: int) -> bool:
         return False
 
+    def household_pass(
+        self, units: "tuple[FilingUnit, ...]", year: int, inputs: "tuple[TaxInputs, ...]"
+    ) -> "list[Mapping[str, Any]] | None":
+        return None
+
     # Death, estate and housing: no death rules, a carried-over basis, no estate tax, nothing allowed.
 
     def on_death(self, person: Any, month: YearMonth) -> None:
@@ -951,3 +1049,9 @@ class TaxSystemDefaults:
         from .property_rules import HousingItems
 
         return HousingItems()
+
+    def record_basis(self, change: BasisChange) -> None:
+        return None
+
+    def withdrawal_withholding(self, account: Any, amount: float, *, required: bool = False) -> "list[PayrollItem]":
+        return []

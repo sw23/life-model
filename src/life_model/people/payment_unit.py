@@ -635,10 +635,14 @@ class PaymentUnit:
                 # The Roth IRA's basis is its own class only while its earnings are not qualified (its treatment).
                 if "tax_free_basis" in self._kind_classes(member, _roth_ira_kind()):
                     got = member.withdraw_tax_free_from_roth_iras(want)
+                if want - got > 0 and member.registered_accounts:
+                    got += member.withdraw_from_registered(source, want - got)
             elif source == "tax_free_earnings":
                 got = member.withdraw_from_roth_401ks(want)
                 if want - got > 0 and "tax_free_earnings" in self._kind_classes(member, _roth_ira_kind()):
                     got += member.withdraw_tax_free_from_roth_iras(want - got)
+                if want - got > 0 and member.registered_accounts:
+                    got += member.withdraw_from_registered(source, want - got)
             elif source == "fixed_income":
                 member_before = self._source_balance(member, source)
                 got = member.redeem_fixed_income(want, reserve=False, max_reduction=remaining_reduction)
@@ -684,10 +688,40 @@ class PaymentUnit:
         if source == "reserve":
             return member.reserve_bank_balance() + member.fixed_income_balance(reserve=True)
         roth_401k = sum(a.roth_balance for a in member.all_retirement_accounts)
-        return roth_401k + sum(a.balance for a in member.roth_iras)
+        tax_free = roth_401k + sum(a.balance for a in member.roth_iras)
+        if member.registered_accounts:
+            tax_free += sum(a.balance for a in member.registered_in("tax_free"))
+        return tax_free
+
+    @staticmethod
+    def _source_value(member: "Person", source: str) -> float:
+        """What ``member`` holds in a waterfall source, in the reporting currency at this month's rates (each account
+        converted from its own currency): the measure of what a step drew for the draw events and tallies. The raw
+        :meth:`_source_balance` in a one-currency model."""
+        if not member.model.multi_currency:
+            return PaymentUnit._source_balance(member, source)
+        value = member.in_reporting
+        if source == "taxable":
+            return sum(value(a.balance, a.currency) for a in member.brokerage_accounts)
+        if source == "tax_deferred":
+            retirement = member.all_retirement_accounts
+            held = [(a.pretax_balance + a.after_tax_balance, a.currency) for a in retirement]
+            held += [(a.balance, a.currency) for a in (*member.traditional_iras, *member.hsas)]
+            held += [(a.balance, a.currency) for a in member.registered_in("tax_deferred")]
+            return sum(value(balance, currency) for balance, currency in held)
+        if source in ("fixed_income", "reserve"):
+            reserve = source == "reserve"
+            held = [(h.redeemable, h.currency) for h in member.fixed_income_holdings if h.reserve == reserve]
+            if reserve:
+                held += [(a.balance, a.currency) for a in member.bank_accounts if getattr(a, "reserve", False)]
+            return sum(value(balance, currency) for balance, currency in held)
+        held = [(a.roth_balance, a.currency) for a in member.all_retirement_accounts]
+        held += [(a.balance, a.currency) for a in (*member.roth_iras, *member.registered_in("tax_free"))]
+        return sum(value(balance, currency) for balance, currency in held)
 
     def _source_balances(self, source: str) -> dict[int, float]:
-        return {m.unique_id: self._source_balance(m, source) for m in self.members}
+        """Each member's :meth:`_source_value` in ``source`` (the "before" a step's draw events compare against)."""
+        return {m.unique_id: self._source_value(m, source) for m in self.members}
 
     def _log_draws(self, source: str, before: dict[int, float], *, target: float | None = None) -> None:
         """Log a typed event per member for what a waterfall step drew (a forced brokerage sale, a
@@ -695,7 +729,7 @@ class PaymentUnit:
         model = self.members[0].model
         cause = model.ledger.current_cause or "pay bills"
         for member in self.members:
-            drawn = before[member.unique_id] - self._source_balance(member, source)
+            drawn = before[member.unique_id] - self._source_value(member, source)
             if drawn < 0.005:
                 continue
             details = {"target": target} if target is not None else {}
@@ -704,10 +738,12 @@ class PaymentUnit:
             elif source == "tax_deferred":
                 kind = EventKind.PRETAX_WITHDRAWAL
                 accounts = [*member.all_retirement_accounts, *member.traditional_iras, *member.hsas]
+                accounts += member.registered_in("tax_deferred")
             elif source in ("fixed_income", "reserve"):
                 kind, accounts = EventKind.WITHDRAWAL, list(member.fixed_income_holdings)
             else:
                 kind, accounts = EventKind.WITHDRAWAL, [*member.roth_iras, *member.all_retirement_accounts]
+                accounts += member.registered_in("tax_free")
             account = accounts[0] if len(accounts) == 1 else None
             if source == "taxable":
                 member.stat_forced_sales += drawn
@@ -1016,6 +1052,8 @@ class PaymentUnit:
         housing_by_member: dict[int, float] = {}
         interest_by_member: dict[int, float] = {}
         self._receive_refunds()
+        if model.scheduled_benefits:
+            self._receive_benefits()
         tax_lines, tax_payments = self._tax_payment_lines()
         debt_lines, carried = self._carried_debt_lines(interest_by_member)
         spending_lines, spending = self._spending_lines(spending_by_member)
@@ -1091,6 +1129,34 @@ class PaymentUnit:
                 else:
                     target.balance += arrived
                 set_tax_balance(member, label, 0.0)
+
+    def _receive_benefits(self) -> None:
+        """This month's benefits the tax systems pay the living members through their returns
+        (``model.scheduled_benefits``), each into its recipient's bank in the system's currency (converted when the
+        bank is in another), as a non-taxable benefit. A recipient who has died is not paid."""
+        model = self.members[0].model
+        due = model.scheduled_benefits.get((model.year, model.month))
+        if not due:
+            return
+        mine = {id(member) for member in self.members}
+        kept = []
+        for system, payment, recipient in due:
+            if id(recipient) not in mine:
+                kept.append((system, payment, recipient))
+                continue
+            if recipient.is_deceased or payment.amount <= 0:
+                continue
+            recipient.receive_cash(
+                payment.amount,
+                source=f"{system.country}: {payment.kind}",
+                kind=FlowKind.BENEFIT,
+                cause=f"{system.country} {payment.kind}",
+                currency=system.currency,
+            )
+        if kept:
+            model.scheduled_benefits[(model.year, model.month)] = kept
+        else:
+            del model.scheduled_benefits[(model.year, model.month)]
 
     def _tax_payment_lines(self) -> "tuple[list[BillLine], float]":
         """This month's tax payments, paid with the month's bills: in each tax system's settlement month the

@@ -17,10 +17,17 @@ kind=...)`` whose behavior comes from its :class:`~life_model.account.rules.Acco
   or be made while ineligible: the excess is what :meth:`excess_contributions` reports, and the kind's
   ``ineligible_contribution`` rule applies to an ineligible one.
 * **Eligibility.** A planned contribution while the rules say the owner is ineligible is refused (0.0).
-* **Required withdrawals.** The year's minimum (``rules.required_withdrawals``) is figured at the year start as
-  :attr:`rmd_for_year`. Not modeled: paying it out, and drawing the account in the waterfall with the income of
-  each draw.
-* **Taxation** is the tax systems' (``TaxSystem.treatment``): a registered account books no income itself.
+* **Withdrawals** (:meth:`pay_out`): the household waterfall draws the account in the classes its treatments give
+  it (:meth:`~life_model.account.rules.KindedAccount.classes`), and the year's required minimum
+  (``rules.required_withdrawals``, figured at the year start as :attr:`rmd_for_year`) is paid in monthly twelfths.
+  Each withdrawal books its income by the kind's own country's treatment (:meth:`distribute`: the basis and the
+  earnings, each exempt, ordinary income or a capital gain, sourced in the kind's country) and pays the tax that
+  country's system withholds from it (``TaxSystem.withdrawal_withholding``) before the rest reaches the owner's bank.
+* **Conversions.** At the end of the year the owner reaches a conversion's age (``rules.conversions``), the account
+  becomes the conversion's kind (an RRSP becoming a RRIF), with an ``account_converted`` event; the new kind's rules
+  apply from the next year.
+* **Taxation** is the tax systems' (``TaxSystem.treatment``): the income booked is what each system taxes by its
+  own rules.
 
 Growth is the :class:`~life_model.base_classes.Investment` growth in the account's currency.
 """
@@ -42,9 +49,10 @@ __all__ = ["RegisteredAccount"]
 class RegisteredAccount(KindedAccount, Investment):
     """An account of a country's registered kind, assembled from its rules (see the module docstring)."""
 
-    # The year-end close (room records, counter reset) runs after the tax settlement (0) and the year-end sweep
-    # (15) read the year's contributions, and before the owner's income ledger is cleared (20).
-    STEP_PRIORITY: ClassVar[dict[str, int]] = {"on_year_end": 16}
+    # The month's required minimum is paid before the month's bills, like a traditional IRA's (-10). The year-end
+    # close (room records, conversions, counter reset) runs after the tax settlement (0) and the year-end sweep (15)
+    # read the year's contributions, and before the owner's income ledger is cleared (20).
+    STEP_PRIORITY: ClassVar[dict[str, int]] = {"pre_step": -10, "on_year_end": 16}
 
     def __init__(
         self,
@@ -117,6 +125,8 @@ class RegisteredAccount(KindedAccount, Investment):
         self.contribution_basis = float(balance) if basis is None else float(basis)
         #: The year's required minimum withdrawal (figured at the year start; 0.0 without required withdrawals).
         self.rmd_for_year = 0.0
+        # The required minimum paid so far this year (for the year's ``rmd`` event).
+        self._rmd_paid = 0.0
         if kind.rules.room is not None:
             room_state(owner, kind, self.model.year, opening_room)
         self.model.registries.registered_accounts.register(owner, self)
@@ -167,34 +177,27 @@ class RegisteredAccount(KindedAccount, Investment):
         """Contribute up to the room left (all of ``amount`` when ``explicit``). Returns the amount contributed.
 
         A planned contribution (``explicit=False``) while the owner is ineligible is refused. The money comes from
-        ``from_account`` (a household account in the same currency, already debited by the caller) when given;
-        otherwise it is posted as new money from ``source``.
-
-        Raises:
-            NotImplementedError: ``from_account`` holds another currency (converted contributions are not
-                supported).
+        ``from_account`` (a household account, already debited by the caller) when given; otherwise it is posted as
+        new money from ``source``. ``amount`` and the return are in ``from_account``'s currency: from an account in
+        another currency, the room is converted and the account is credited with what ``post_transfer`` delivers.
         """
         if amount <= 0:
             return 0.0
-        source_currency = getattr(from_account, "currency", None)
-        if source_currency is not None and source_currency != self.currency:
-            raise NotImplementedError(
-                f"contributing {source_currency} to a {self.currency} {self.kind.code} account is not supported"
-            )
         year = self.model.year
         eligible = self.eligibility(year)
         if not eligible and not explicit:
             return 0.0
-        actual = amount if explicit else min(amount, self.remaining_contribution_room())
+        ledger = self.model.ledger
+        converts = from_account is not None and ledger.converts(from_account, self)
+        if explicit:
+            actual = amount
+        elif converts:
+            actual = min(amount, ledger.source_amount_for(self.remaining_contribution_room(), from_account, self))
+        else:
+            actual = min(amount, self.remaining_contribution_room())
         if actual <= 0:
             return 0.0
-        self.balance += actual
-        self.contributions_ytd += actual
-        self.contribution_basis += actual
-        state = self.room_state()
-        if state is not None:
-            self.rules.room.record_contribution(state, actual)  # type: ignore[union-attr]
-        self.model.ledger.post_transfer(
+        arrived = ledger.post_transfer(
             actual,
             from_account,
             self,
@@ -202,9 +205,16 @@ class RegisteredAccount(KindedAccount, Investment):
             source=None if from_account is not None else source,
             agent=self.person,
         )
+        credited = arrived if converts else actual
+        self.balance += credited
+        self.contributions_ytd += credited
+        self.contribution_basis += credited
+        state = self.room_state()
+        if state is not None:
+            self.rules.room.record_contribution(state, credited)  # type: ignore[union-attr]
         rule = self.rules.ineligible_contribution
         if not eligible and rule is not None:
-            rule(self, actual, year)
+            rule(self, credited, year)
         return actual
 
     @property
@@ -214,7 +224,7 @@ class RegisteredAccount(KindedAccount, Investment):
 
     def withdraw(self, amount: float) -> float:
         """Withdraw up to ``amount`` (basis first), reporting it to the room model. Returns the amount withdrawn;
-        the caller moves and posts the cash. No income is booked (see the module docstring)."""
+        the caller moves and posts the cash. No income is booked (:meth:`distribute` books it)."""
         withdrawn = super().withdraw(amount)
         if withdrawn <= 0:
             return withdrawn
@@ -225,21 +235,149 @@ class RegisteredAccount(KindedAccount, Investment):
             self.rules.room.record_withdrawal(state, withdrawn)  # type: ignore[union-attr]
         return withdrawn
 
+    def distribute(self, amount: float) -> float:
+        """Withdraw up to ``amount`` and book its income on the owner's ledger by the kind's own country's treatment
+        (``withdrawal``: the basis part, then the earnings, each ``ORDINARY`` as a pre-tax distribution,
+        ``CAPITAL_GAIN`` as a long-term gain, ``EXEMPT`` not at all), sourced in the account's country with the kind's
+        code as the entry's source. A kind its country has no view of books nothing. Returns the amount withdrawn; the
+        caller moves and posts the cash."""
+        basis = self.contribution_basis
+        withdrawn = self.withdraw(amount)
+        if withdrawn <= 0:
+            return withdrawn
+        treatment = self.treatment()
+        if treatment is None:
+            return withdrawn
+        from ..tax.income import IncomeType
+        from ..tax_system import CAPITAL_GAIN, ORDINARY
+
+        from_basis = min(basis, withdrawn)
+        parts = (
+            (treatment.withdrawal.basis, from_basis),
+            (treatment.withdrawal.earnings_tax(self.person, self.model.year), withdrawn - from_basis),
+        )
+        booked: dict[str, float] = {}
+        for tax, part in parts:
+            if part > 0 and tax in (ORDINARY, CAPITAL_GAIN):
+                booked[tax] = booked.get(tax, 0.0) + part
+        types = {ORDINARY: IncomeType.PRETAX_DISTRIBUTION, CAPITAL_GAIN: IncomeType.LONG_TERM_CAPITAL_GAIN}
+        for tax, part in booked.items():
+            self.person.income.add(types[tax], part, source=self.kind.code, origin=self)
+        return withdrawn
+
+    def withholding_on(self, amount: float, *, required: bool = False) -> list:
+        """The tax the kind's country's system withholds from a withdrawal of ``amount`` (``PayrollItem``s in the
+        account's currency; none without a system)."""
+        from ..countries import get_country
+
+        system = get_country(self.kind.country).tax_system
+        if system is None or amount <= 0:
+            return []
+        return list(system.withdrawal_withholding(self, amount, required=required))
+
+    def gross_for(self, net: float, *, required: bool = False) -> float:
+        """The withdrawal (at most the balance) that leaves ``net`` after the withholding on it."""
+        gross = min(net, self.balance)
+        for _ in range(50):
+            withheld = sum(item.employee for item in self.withholding_on(gross, required=required))
+            wanted = min(self.balance, net + withheld)
+            if abs(wanted - gross) < 1e-9:
+                break
+            gross = wanted
+        return gross
+
+    def pay_out(self, net: float, *, required: bool = False) -> float:
+        """Distribute what leaves ``net`` (in the account's currency) after the withholding, pay the withholding to its
+        sinks and record it with the withholding system. Returns what is left for the owner (at most ``net``); the
+        caller moves and posts it into the owner's bank."""
+        gross = self.distribute(self.gross_for(net, required=required) if net > 0 else 0.0)
+        if gross <= 0:
+            return 0.0
+        items = self.withholding_on(gross, required=required)
+        withheld = 0.0
+        if items:
+            from ..countries import get_country
+
+            ledger = self.model.ledger
+            for item in items:
+                if item.employee <= 0:
+                    continue
+                ledger.post_transfer(
+                    item.employee, self, None, FlowKind.TAX, sink=item.paid_to, cause=item.cause, agent=self.person
+                )
+                withheld += item.employee
+            get_country(self.kind.country).tax_system.record_withholding(self, tuple(items))
+        return gross - withheld
+
     # --- the year ------------------------------------------------------------------------------------
 
     def on_year_start(self):
         """Figure the year's required minimum withdrawal from the balance at the start of the year."""
         required = self.rules.required_withdrawals
         self.rmd_for_year = 0.0 if required is None else required.amount(self.person, self.balance, self.model.year)
+        self._rmd_paid = 0.0
+
+    def pre_step(self):
+        """Pay this month's twelfth of the year's required minimum into the owner's bank (after the withholding)."""
+        super().pre_step()
+        if self.rmd_for_year <= 0 or self.person.is_deceased:
+            return
+        gross = min(self.rmd_for_year / 12, self.balance)
+        if gross <= 0:
+            return
+        withheld = sum(item.employee for item in self.withholding_on(gross, required=True))
+        net = self.pay_out(gross - withheld, required=True)
+        if net > 0:
+            self.person.receive_cash(
+                net,
+                kind=FlowKind.RMD,
+                from_account=self,
+                cause=f"{self.model.year} required minimum withdrawal",
+            )
+        self._rmd_paid += gross
 
     def on_year_end(self):
-        """Track the balance, rebalance, close the year's room and reset the year's counters."""
+        """Track the balance, rebalance, close the year's room, convert the account when its owner reached a
+        conversion's age this year, and reset the year's counters."""
         super().on_year_end()
         state = self.room_state()
         if state is not None:
             self.rules.room.close_year(state, self.person, self.model.year)  # type: ignore[union-attr]
+        paid = self._rmd_paid
+        if paid > 0:
+            from ..model import Event, EventKind
+
+            self.model.event_log.add(Event(EventKind.RMD, person=self.person, amount=paid, account=self))
+            self._rmd_paid = 0.0
+        self._convert_if_due()
         self.contributions_ytd = 0.0
         self.withdrawals_ytd = 0.0
+
+    def _convert_if_due(self) -> None:
+        """Become the first conversion's kind whose age the owner reaches this year (``rules.conversions``)."""
+        year = self.model.year
+        for conversion in self.rules.conversions:
+            if self.person.age_in(year) < conversion.by_age:
+                continue
+            old = self.kind
+            new = kind_for(old.country, conversion.to_kind)
+            registry = self.model.registries.accounts_by_kind
+            registry.unregister(self)
+            self.kind = new
+            self._register_kind()
+            from ..model import Event, EventKind
+
+            self.model.event_log.add(
+                Event(
+                    EventKind.ACCOUNT_CONVERTED,
+                    person=self.person,
+                    amount=self.balance,
+                    account=self,
+                    from_kind=old.code,
+                    to_kind=new.code,
+                )
+            )
+            return
 
     def _repr_html_(self):
         desc = "<ul>"

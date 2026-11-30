@@ -78,6 +78,22 @@ def _check_residence(model: LifeModel, place: Jurisdiction) -> None:
         raise ValueError(f"{place}: use {pack.name}'s code {pack.parse_region(place.region)!r}, not an alias")
 
 
+def _registered_source(account, person: "Person", year: int) -> tuple[float, float, float]:
+    """A registered account as a tax-deferred draw source: ``(balance, taxable fraction, penalty rate)`` by its own
+    country's treatment (the whole balance taxable when the basis is; else the earnings share)."""
+    from ..tax_system import EXEMPT
+
+    balance = account.balance
+    treatment = account.treatment(year)
+    if treatment is None:
+        return balance, 1.0, 0.0
+    if treatment.withdrawal.basis == EXEMPT:
+        fraction = account.earnings / balance if balance > 0 else 0.0
+    else:
+        fraction = 1.0
+    return balance, fraction, treatment.penalty_rate_pct(person, year)
+
+
 def _citizenships(given: "Sequence[Citizenship | str] | None", first_country: str) -> "tuple[Citizenship, ...]":
     """The citizenship set: the entries given (codes become citizenships held from before the run), else one
     citizenship of the first residence country."""
@@ -1687,12 +1703,16 @@ class Person(LifeModelAgent):
         hsa_penalty = self._kind_penalty_rate(type(hsas[0]).kind) if hsas else 0.0
         after_tax = sum(a.after_tax_balance for a in accounts)
         after_tax_earnings = sum(a.after_tax_balance * a.after_tax_earnings_fraction for a in accounts)
-        return [
+        sources = [
             (sum(a.pretax_balance for a in accounts), 1.0, retirement_penalty),
             (after_tax, after_tax_earnings / after_tax if after_tax > 0 else 0.0, retirement_penalty),
             (sum(a.balance for a in iras), 1.0 - ira_basis_ratio(self), ira_penalty),
             (sum(a.balance for a in hsas), 1.0, hsa_penalty),
         ]
+        # Then each registered account the waterfall draws as tax-deferred, by its own country's treatment.
+        for account in self.registered_in("tax_deferred"):
+            sources.append(_registered_source(account, self, self.model.year))
+        return sources
 
     def _kind_treatment(self, kind):
         """How ``kind``'s own country taxes this person's money in it this year (an ``AccountTreatment`` or None)."""
@@ -1733,7 +1753,34 @@ class Person(LifeModelAgent):
             withdrawn += self.withdraw_from_traditional_iras(amount - withdrawn)
         if amount - withdrawn > 0:
             withdrawn += self.withdraw_from_hsas(amount - withdrawn)
+        if amount - withdrawn > 0 and self.registered_accounts:
+            withdrawn += self.withdraw_from_registered("tax_deferred", amount - withdrawn)
         return withdrawn
+
+    @property
+    def registered_accounts(self) -> list:
+        """This person's accounts of a country's registered kind (``RegisteredAccount``)."""
+        return self.model.registries.registered_accounts.get_items(self)
+
+    def registered_in(self, source: str) -> list:
+        """This person's registered accounts the waterfall draws in ``source`` (a treatment class; ``"tax_free"``: either
+        tax-free class) this year, by their classes (:meth:`~life_model.account.rules.KindedAccount.classes`)."""
+        accounts = self.registered_accounts
+        if not accounts:
+            return []
+        year = self.model.year
+        wanted = {"tax_free_basis", "tax_free_earnings"} if source == "tax_free" else {source}
+        return [account for account in accounts if wanted & set(account.classes(year))]
+
+    def withdraw_from_registered(self, source: str, amount: float) -> float:
+        """Withdraw up to ``amount`` (what should reach the bank) from the registered accounts drawn in ``source``, into
+        the bank: each booking its income and paying its withholding (``RegisteredAccount.pay_out``). Returns the
+        amount that reached the bank."""
+        accounts = [account for account in self.registered_in(source) if account.balance > 0]
+        if not accounts or amount <= 0:
+            return 0.0
+        draws = [(account, lambda request, a=account: a.pay_out(request)) for account in accounts]
+        return self._draw_to_bank(draws, amount, FlowKind.WITHDRAWAL, f"{source.replace('_', '-')} withdrawal")
 
     def early_withdrawal_penalty(self, amount: float) -> float:
         """Additional tax a pre-tax distribution of ``amount`` would incur at this person's age.

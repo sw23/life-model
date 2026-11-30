@@ -6,36 +6,62 @@
 """Test pack: the stub country **ZY** (currency ZYD) and its tax system.
 
 The tax, per person (individual returns), on the income booked in the months the person lives in ZY (worldwide
-income), converted into ZYD at each entry's own month's rate: the brackets :data:`ZY_BRACKETS`, 10% up to 10,000
-ZYD and 30% above. ZY does not tax non-residents.
+income), converted into ZYD at each entry's own month's rate, less the year's contributions to the kinds ZY deducts
+(``zy_rrsp``, :mod:`.treatments`): the brackets :data:`ZY_BRACKETS`, 10% up to 10,000 ZYD and 30% above. ZY does not
+tax non-residents.
 
-**The foreign tax credit (one category).** The foreign tax earlier systems levied on the income
+**The foreign tax credit (one category).** The foreign tax earlier systems levied on the person's income
 (``TaxInputs.foreign_tax``, already in ZYD) is credited up to the ZY tax on the same income: the ZY tax on the
 whole income less the ZY tax without the foreign-source part (entries whose ``source_country`` is neither ZY nor
 unknown), so foreign income is taxed as the top slice. ::
 
-    tax    = brackets(income)
-    limit  = tax - brackets(income - foreign income)
-    credit = min(foreign tax, limit)
-    total  = tax - credit
+    tax    = brackets(income - deduction)
+    limit  = tax - brackets(income - deduction - foreign income)
+    after  = tax - personal credit
+    credit = min(foreign tax, limit, after)
+    total  = after - credit + regional surtax + other taxes
+
+The optional rules (off by default, all on in :func:`full_zy_system`):
+
+* ``personal_credit``: a non-refundable credit (ZYD) against the national tax. ZY files spouses individually, and its
+  **household pass** (``household_pass``) moves the part of one spouse's credit their tax cannot use to the other.
+* **A regional surtax** (always on): a resident whose last ZY residence of the year is in a region of
+  :data:`ZY_SURTAX_PCT` (``N``, 10%) pays that percent of the national tax after the personal credit and the
+  foreign tax credit, as ``income_tax_regional``.
+* ``taxes_public_pensions``: public pension benefits are income (their gross).
+* ``pension_recovery`` ``(threshold, percent)``: the ZY pension is recovered through the tax at ``percent`` of the
+  income above ``threshold``, at most the year's ZY pension (``other_taxes``).
+* ``child_benefit`` ``(a year per child under 18, threshold, percent)``: a benefit paid through the return, figured
+  from the year's family income (both spouses' ZY income) and paid monthly over the benefit year that starts the
+  next July (:data:`ZY_CALENDAR`'s ``benefit_years``), to the spouse with the lower id.
+* ``average_cost``: gains on an **average-cost pool** per account, ZY's own basis record (``keeps_basis``) in place
+  of the engine's lots: a sale of ``x`` from an account worth ``V`` with ZY cost ``C`` uses ``C x / V``.
+* ``departure_tax_pct``: on **emigration** every brokerage account is deemed sold at its value, the gain over ZY's
+  cost taxed at this percent (``other_taxes``), and on **immigration** ZY's cost of every brokerage account steps up
+  to its value. (Both read ZY's own record, so they need nothing else on.)
+
+**Withholding** (always on): ZY withholds :data:`ZY_WITHHOLDING_PCT` (20%) from a ``zy_rrsp`` withdrawal that is
+not a required minimum, credited on the return (``withheld``, out of the balance due).
 
 The tax year is the calendar year and settles in May (:data:`ZY_CALENDAR`): by default the year's balance is
 accrued in December to ``TaxDue:<id>:ZY`` (in ZYD) and paid in May of the next year. ZY takes nothing from pay and
 has no instalments.
 
-**The ZY pension**, :data:`ZY_PENSION` (``"zy_pension"``), is a residence pension like OAS: from age
-65, with :attr:`ZYResidencePension.minimum_years` (10) of residence after age 18, it pays 1/40 of
+**The ZY pension**, :data:`ZY_PENSION` (``"zy_pension"``), is a residence pension like OAS: from age 65, with
+:attr:`ZYResidencePension.minimum_years` (10) of residence after age 18, it pays 1/40 of
 :data:`ZY_PENSION_FULL_ANNUAL` (12,000 ZYD a year) for each whole year of ZY residence after 18 counted through the
 claim month (at most 40), monthly, in ZYD. The record is a :class:`~life_model.public_pension.ResidenceRecord` from
 the residence timeline (``prior_years`` holds residence before the run).
 
-**Country hooks.** ZY has no public health model and no mortality table (the validator warns
+**Country hooks**: ZY has no public health model and no mortality table (the validator warns
 ``no_public_health_model`` and ``no_mortality_table``). Its property rules (:class:`ZYPropertyRules`) levy a
-:data:`ZY_TRANSFER_TAX_PCT` (2%) transfer tax on a purchase, paid at closing, and a :data:`ZY_PROBATE_PCT` (1.5%)
-probate fee on the part of an estate in ZY. ZY's death rules step every brokerage account's basis up to its value
-(a stand-in for a deemed disposition), and ZY levies no estate tax. With a ``log``, the tax system records
-``("ZY", "on_death" | "basis_at_death" | "estate_tax", ...)`` and the property rules ``("ZY", "probate", value)``,
-so a test can see the order the death hooks run in.
+:data:`ZY_TRANSFER_TAX_PCT` (2%) transfer tax on a purchase, paid at closing, a :data:`ZY_PROBATE_PCT` (1.5%)
+probate fee on the part of an estate in ZY, and a mortgage default insurance premium of
+:data:`ZY_MORTGAGE_INSURANCE_PCT` (4%) of a ZY mortgage whose down payment is under 20%, added to its principal at
+closing. ZY's death rules step every brokerage account's basis up to its value (a stand-in for a deemed
+disposition), and ZY levies no estate tax. With a ``log``, the tax system records ``("ZY", "on_death" |
+"basis_at_death" | "estate_tax", ...)`` and the property rules ``("ZY", "probate", value)``, so a test can see the
+order the death hooks run in.
 
 ``register_zy(case)`` registers the country for one test; ``zy_country(system)`` is its registry entry.
 """
@@ -48,13 +74,17 @@ from ...countries import Country, register_country, unregister_country
 from ...currency import Currency
 from ...death import Charge
 from ...ledger import FlowKind
+from ...people.country_profile import CountryProfile
 from ...people.payment_unit import BillLine
 from ...property_rules import PropertyRulesDefaults
 from ...public_pension import PublicPensionDefaults, ResidenceRecord
 from ...tax.brackets import apply_brackets
+from ...tax.income import IncomeType
 from ...tax_system import (
     RESIDENT,
     FilingUnit,
+    PayrollItem,
+    ScheduledPayment,
     TaxCalendar,
     TaxInputs,
     TaxResult,
@@ -62,22 +92,33 @@ from ...tax_system import (
     WithheldTax,
     YearEndSettlement,
 )
-from ._common import booked, resident_months, segments
+from ._common import booked, deductible_contributions, money_lines, resident_months, segments
 from .accounts import ZY_ACCOUNT_KINDS, stub_fragment
+from .treatments import zy_treatment
 
 __all__ = [
     "ZY_BRACKETS",
     "ZY_CALENDAR",
+    "ZY_CHILD_BENEFIT",
     "ZY_CURRENCY",
+    "ZY_DEPARTURE_TAX_PCT",
+    "ZY_MORTGAGE_INSURANCE_PCT",
     "ZY_PENSION",
     "ZY_PENSION_FULL_ANNUAL",
     "ZY_PENSION_FULL_YEARS",
+    "ZY_PENSION_RECOVERY",
+    "ZY_PERSONAL_CREDIT",
     "ZY_PROBATE_PCT",
+    "ZY_REGIONS",
+    "ZY_SURTAX_PCT",
     "ZY_TRANSFER_TAX_PCT",
+    "ZY_WITHHOLDING_PCT",
+    "ZYProfile",
     "ZYPropertyRules",
     "ZYResidencePension",
     "ZYReturn",
     "ZYTaxSystem",
+    "full_zy_system",
     "register_zy",
     "zy_country",
 ]
@@ -85,11 +126,27 @@ __all__ = [
 ZY_CURRENCY = Currency("ZYD", "Y$", 2)
 #: ``(lower, upper, rate percent)`` in ZYD: 10% up to 10,000 and 30% above.
 ZY_BRACKETS = ((0.0, 10000.0, 10.0), (10000.0, math.inf, 30.0))
-#: December year-end, settlement on May 31.
-ZY_CALENDAR = TaxCalendar(tax_year_end_month=12, settlement_month=5, settlement_day=31)
+#: December year-end, settlement on May 31; the child benefit's year runs July to June.
+ZY_CALENDAR = TaxCalendar(tax_year_end_month=12, settlement_month=5, settlement_day=31, benefit_years=((7, 12),))
 #: The ZY pension's full yearly benefit (ZYD) and the years of residence after 18 that earn it in full.
 ZY_PENSION_FULL_ANNUAL = 12000.0
 ZY_PENSION_FULL_YEARS = 40
+#: ZY's regions (the spec's ``province``), and the surtax on the national tax in each that has one, percent.
+ZY_REGIONS = frozenset({"N", "S"})
+ZY_SURTAX_PCT = {"N": 10.0}
+#: The withholding on a ``zy_rrsp`` withdrawal that is not a required minimum, percent.
+ZY_WITHHOLDING_PCT = 20.0
+#: The full pack's optional rules: the personal credit (ZYD); the pension recovery ``(threshold ZYD, percent)``;
+#: the child benefit ``(ZYD a year per child under 18, threshold ZYD, percent of family income above it)``; the
+#: departure tax on a deemed disposition, percent.
+ZY_PERSONAL_CREDIT = 1_000.0
+ZY_PENSION_RECOVERY = (40_000.0, 15.0)
+ZY_CHILD_BENEFIT = (2_400.0, 30_000.0, 10.0)
+ZY_DEPARTURE_TAX_PCT = 30.0
+#: The kinds ZY withholds from.
+_WITHHELD_KINDS = frozenset({"zy_rrsp"})
+#: The engine's capital gain types, which ZY's own pool replaces under ``average_cost``.
+_GAIN_TYPES = frozenset({IncomeType.LONG_TERM_CAPITAL_GAIN, IncomeType.SHORT_TERM_CAPITAL_GAIN})
 
 
 class ZYResidencePension(PublicPensionDefaults):
@@ -120,6 +177,15 @@ def zy_tax(income: float) -> float:
     return apply_brackets(max(0.0, income), [list(row) for row in ZY_BRACKETS])
 
 
+class ZYProfile(CountryProfile):
+    """A person's ZY state: the tax ZY withheld from their withdrawals, by year (ZYD)."""
+
+    def __init__(self, person, country):
+        super().__init__(person, country)
+        #: Tax withheld from withdrawals, by year.
+        self.withheld: dict[int, float] = {}
+
+
 @dataclass(frozen=True)
 class ZYReturn:
     """One person's ZY return (``TaxResult.detail``), in ZYD."""
@@ -127,29 +193,86 @@ class ZYReturn:
     income: float = 0.0
     #: The part of ``income`` sourced outside ZY.
     foreign_income: float = 0.0
-    #: The bracket tax on ``income``, before the credit.
+    #: The bracket tax on ``income`` less ``deduction``, before the credits.
     tax: float = 0.0
     #: The foreign tax available (every category together) and the credit's limit and amount.
     foreign_tax: float = 0.0
     credit_limit: float = 0.0
     credit: float = 0.0
+    #: The contributions ZY deducts.
+    deduction: float = 0.0
+    #: The personal credit used (with what the household pass moved in from a spouse).
+    personal_credit: float = 0.0
+    credit_transferred_in: float = 0.0
+    #: The region of the year's last ZY residence and its surtax.
+    region: str | None = None
+    surtax: float = 0.0
+    #: The ZY pension recovered through the tax.
+    pension_recovery: float = 0.0
+    #: The deemed disposition on emigration: its gain over ZY's cost and the departure tax.
+    deemed_gain: float = 0.0
+    departure_tax: float = 0.0
+    #: The year's gains on ZY's average-cost pools (in ``income``), and what was withheld from withdrawals.
+    pool_gains: float = 0.0
+    withheld: float = 0.0
+
+    @property
+    def other_taxes(self) -> float:
+        return self.pension_recovery + self.departure_tax
+
+    def explain_lines(self) -> list[str]:
+        return money_lines(
+            "ZYD",
+            [
+                ("income", self.income),
+                ("of which foreign", self.foreign_income),
+                ("gains on ZY's average-cost pools", self.pool_gains),
+                ("contributions deducted", self.deduction),
+                ("bracket tax", self.tax),
+                ("personal credit used", self.personal_credit),
+                ("of which moved from a spouse", self.credit_transferred_in),
+                ("foreign tax credit", self.credit),
+                (f"surtax in region {self.region}", self.surtax),
+                ("ZY pension recovered", self.pension_recovery),
+                ("deemed disposition gain", self.deemed_gain),
+                ("departure tax", self.departure_tax),
+                ("withheld from withdrawals", self.withheld),
+            ],
+        )
 
 
 @dataclass(eq=False)
 class ZYTaxSystem(TaxSystemDefaults):
     """ZY's tax system (see the module docstring).
 
-    ``settles_next_year``, ``log``, ``settled`` and ``moves`` are as for :class:`~.zz.ZZTaxSystem`.
+    ``settles_next_year``, ``log``, ``settled`` and ``moves`` are as for :class:`~.zz.ZZTaxSystem`; the optional rules
+    are fields.
     """
 
     settles_next_year: bool = True
     log: "list | None" = None
     settled: dict = field(default_factory=dict)
     moves: list = field(default_factory=list)
+    personal_credit: float = 0.0
+    taxes_public_pensions: bool = False
+    pension_recovery: "tuple[float, float] | None" = None
+    child_benefit: "tuple[float, float, float] | None" = None
+    average_cost: bool = False
+    departure_tax_pct: float | None = None
+    #: ZY's average-cost pools: ``id(account) -> [account, cost]``, ZYD of the account's currency.
+    pools: dict = field(default_factory=dict)
+    #: ``(person id, year) -> [(month, gain), ...]``: sales on the pools, and deemed dispositions on emigration.
+    pool_gains: dict = field(default_factory=dict)
+    deemed: dict = field(default_factory=dict)
 
     country = "ZY"
     currency = "ZYD"
     calendar = ZY_CALENDAR
+
+    @property
+    def keeps_basis(self) -> bool:
+        """ZY keeps its own basis record with ``average_cost`` or a departure tax."""
+        return self.average_cost or self.departure_tax_pct is not None
 
     def connections(self, person, year):
         """Resident in the months the person lives in ZY; not connected otherwise."""
@@ -159,45 +282,118 @@ class ZYTaxSystem(TaxSystemDefaults):
     def filing_units(self, people, year, household):
         return [FilingUnit(self.country, year, (person,), "individual") for person in people]
 
-    def figures(self, unit: FilingUnit, year: int, inputs: TaxInputs) -> ZYReturn:
-        (member,) = unit.members
+    # -- the return -----------------------------------------------------------------------------------
+
+    def _income(self, member, unit, inputs, year) -> "tuple[float, float, float, float]":
+        """``(income, foreign part, ZY pension gross, pool gains)`` booked in the months ``member`` lives in ZY."""
         months = resident_months(member, year, self.country)
-        income = foreign = 0.0
+        income = foreign = pension = 0.0
+        fx = member.model.fx
         for item in booked(member, unit, inputs, self.currency):
             if item.month not in months:
                 continue
-            income += item.amount
-            if item.entry.source_country not in (None, self.country):
-                foreign += item.amount
-        tax = zy_tax(income)
-        limit = tax - zy_tax(income - foreign)
+            entry = item.entry
+            if self.average_cost and entry.income_type in _GAIN_TYPES and entry.source == "brokerage_sale":
+                continue
+            amount = item.amount
+            if entry.income_type == IncomeType.SS_BENEFIT and self.taxes_public_pensions:
+                gross = entry.amount_in(self.currency, fx, field="gross")
+                amount = gross
+                if entry.source_country == self.country:
+                    pension += gross
+            income += amount
+            if entry.source_country not in (None, self.country):
+                foreign += amount
+        gains = 0.0
+        if self.average_cost:
+            gains = sum(gain for month, gain in self.pool_gains.get((member.unique_id, year), ()) if month in months)
+            income += gains
+        return income, foreign, pension, gains
+
+    def figures(self, unit: FilingUnit, year: int, inputs: TaxInputs) -> ZYReturn:
+        (member,) = unit.members
+        income, foreign, pension, gains = self._income(member, unit, inputs, year)
+        deduction = min(max(0.0, income), deductible_contributions(member, self, year))
+        taxable = income - deduction
+        tax = zy_tax(taxable)
+        limit = tax - zy_tax(taxable - foreign)
+        transferred = float(inputs.household.get("credit_transfer_in", 0.0)) if inputs.household else 0.0
+        personal = min(tax, self.personal_credit + transferred) if self.personal_credit else 0.0
+        after = tax - personal
         foreign_tax = sum(inputs.foreign_tax.values())
+        credit = min(foreign_tax, max(0.0, min(limit, after)))
+        region = self._region(member, year)
+        surtax = max(0.0, after - credit) * ZY_SURTAX_PCT[region] / 100 if region in ZY_SURTAX_PCT else 0.0
+        recovery = 0.0
+        if self.pension_recovery is not None and pension > 0:
+            threshold, pct = self.pension_recovery
+            recovery = min(pension, max(0.0, income - threshold) * pct / 100)
+        deemed = sum(gain for _, gain in self.deemed.get((member.unique_id, year), ()))
+        departure = max(0.0, deemed) * self.departure_tax_pct / 100 if self.departure_tax_pct is not None else 0.0
+        profile = member.profiles.get(self.country)
+        withheld = profile.withheld.get(year, 0.0) if isinstance(profile, ZYProfile) else 0.0
         return ZYReturn(
             income=income,
             foreign_income=foreign,
             tax=tax,
             foreign_tax=foreign_tax,
             credit_limit=limit,
-            credit=min(foreign_tax, max(0.0, limit)),
+            credit=credit,
+            deduction=deduction,
+            personal_credit=personal,
+            credit_transferred_in=min(transferred, max(0.0, personal - self.personal_credit)),
+            region=region,
+            surtax=surtax,
+            pension_recovery=recovery,
+            deemed_gain=deemed,
+            departure_tax=departure,
+            pool_gains=gains,
+            withheld=withheld,
         )
+
+    def _region(self, member, year: int) -> "str | None":
+        """The region of ``member``'s last month living in ZY this year (None: none, or not a region)."""
+        months = resident_months(member, year, self.country)
+        if not months:
+            return None
+        return member.residence_at(year, max(months)).region
 
     def compute(self, unit, year, inputs):
         (member,) = unit.members
         figures = self.figures(unit, year, inputs)
-        total = figures.tax - figures.credit
-        rate = next(rate for low, high, rate in ZY_BRACKETS if figures.income < high)
+        total = figures.tax - figures.personal_credit - figures.credit + figures.surtax + figures.other_taxes
+        rate = next(rate for low, high, rate in ZY_BRACKETS if figures.income - figures.deduction < high)
         return TaxResult(
             self.country,
             year,
             self.currency,
             income_tax_national=figures.tax,
+            income_tax_regional=figures.surtax,
+            credits_nonrefundable_used=figures.personal_credit,
             foreign_tax_credit=figures.credit,
+            other_taxes=figures.other_taxes,
             total=total,
-            balance_due=total,
+            withheld=figures.withheld,
+            balance_due=total - figures.withheld,
             marginal_rate=rate,
             by_member={member.unique_id: total},
             detail=figures,
         )
+
+    def household_pass(self, units, year, inputs):
+        """Move the part of one spouse's personal credit their own tax cannot use to the other spouse."""
+        if not self.personal_credit or len(units) != 2:
+            return None
+        (first,), (second,) = units[0].members, units[1].members
+        if first.spouse is not second:
+            return None
+        unused = []
+        for unit, unit_inputs in zip(units, inputs, strict=True):
+            (member,) = unit.members
+            income = self._income(member, unit, unit_inputs, year)[0]
+            taxable = income - min(max(0.0, income), deductible_contributions(member, self, year))
+            unused.append(max(0.0, self.personal_credit - zy_tax(taxable)))
+        return [{"credit_transfer_in": unused[1]}, {"credit_transfer_in": unused[0]}]
 
     def pays_during_year(self, unit, year):
         return self.settles_next_year
@@ -208,8 +404,38 @@ class ZYTaxSystem(TaxSystemDefaults):
         self.settled[(year, member.unique_id)] = (result, inputs)
         if self.log is not None:
             self.log.append((self.country, "settle", year, member.unique_id))
-        line = BillLine(result.total, FlowKind.TAX, member, f"{year} ZY income tax", sink="ZY: revenue")
-        return YearEndSettlement(self.currency, result.total, [line], result=result)
+        line = BillLine(result.balance_due, FlowKind.TAX, member, f"{year} ZY income tax", sink="ZY: revenue")
+        return YearEndSettlement(self.currency, result.balance_due, [line], result=result)
+
+    def benefits(self, unit, year):
+        """The child benefit for ``year`` (see the module docstring): twelve monthly payments from next July."""
+        if self.child_benefit is None:
+            return []
+        (member,) = unit.members
+        if 12 not in resident_months(member, year, self.country):
+            return []
+        spouse = member.spouse if member.spouse is not None and not member.spouse.is_deceased else None
+        if spouse is not None and spouse.unique_id < member.unique_id:
+            return []
+        parents = [member] if spouse is None else [member, spouse]
+        children = {id(child): child for parent in parents for child in parent.children}
+        under_18 = sum(1 for child in children.values() if year - child.birth_year < 18)
+        if not under_18:
+            return []
+        per_child, threshold, pct = self.child_benefit
+        family = sum(self._income(parent, unit, TaxInputs(), year)[0] for parent in parents)
+        annual = max(0.0, per_child * under_18 - max(0.0, family - threshold) * pct / 100)
+        if annual <= 0:
+            return []
+        start, length = self.calendar.benefit_years[0]
+        payments = []
+        for offset in range(length):
+            index = (start - 1) + offset
+            when = (year + 1 + index // 12, index % 12 + 1)
+            payments.append(ScheduledPayment("zy_child_benefit", when, annual / length, member.unique_id))
+        return payments
+
+    # -- pay and withdrawals ----------------------------------------------------------------------------
 
     def withholds_from(self, job):
         return False
@@ -223,24 +449,76 @@ class ZYTaxSystem(TaxSystemDefaults):
     def instalments(self, unit, year, month):
         return []
 
-    # -- moves (departure and arrival rules are not modeled, so these only record the call) ------------------------
+    def withdrawal_withholding(self, account, amount, *, required=False):
+        """20% of a ``zy_rrsp`` withdrawal that is not a required minimum."""
+        if required or account.kind.code not in _WITHHELD_KINDS:
+            return []
+        tax = amount * ZY_WITHHOLDING_PCT / 100
+        return [PayrollItem("withholding", tax, system=self.country, sink="ZY: revenue", description="ZY tax withheld")]
+
+    def record_withholding(self, job, items):
+        """Keep the tax withheld from withdrawals, by year, for the return."""
+        owner = getattr(job, "owner", None) or job.person
+        profile = owner.connect_country(self.country)
+        if not isinstance(profile, ZYProfile):
+            return
+        year = owner.model.year
+        profile.withheld[year] = profile.withheld.get(year, 0.0) + sum(item.employee for item in items)
+
+    def treatment(self, kind, person, year):
+        return zy_treatment(kind, person, year)
+
+    def capital_gain(self, disposition, person):
+        return None
+
+    # -- basis ----------------------------------------------------------------------------------------
+
+    def _pool(self, account, cost: float) -> list:
+        pool = self.pools.get(id(account))
+        if pool is None:
+            pool = self.pools[id(account)] = [account, cost]
+        return pool
+
+    def record_basis(self, change):
+        """Keep ZY's average-cost pool of the account (created at the engine's basis when first seen)."""
+        pool = self._pool(change.account, change.basis_before)
+        if change.kind == "acquired":
+            pool[1] += change.cost_basis
+        elif change.kind == "stepped_up":
+            pool[1] += (change.value_before - pool[1]) * change.fraction
+        elif change.value_before > 0:
+            used = pool[1] * change.amount / change.value_before
+            pool[1] -= used
+            if change.kind == "disposed":
+                year, month = change.month
+                key = (change.account.person.unique_id, year)
+                self.pool_gains.setdefault(key, []).append((month, change.amount - used))
+
+    # -- moves ----------------------------------------------------------------------------------------
 
     def on_emigrate(self, person, month):
+        """Record the call; with a departure tax, deem every brokerage account sold at its value."""
         self._record_move("emigrate", person, month)
+        if self.departure_tax_pct is None:
+            return
+        for account in person.brokerage_accounts:
+            pool = self._pool(account, account.cost_basis)
+            gain = account.balance - pool[1]
+            self.deemed.setdefault((person.unique_id, month[0]), []).append((month[1], gain))
+            pool[1] = account.balance
 
     def on_immigrate(self, person, month):
+        """Record the call; with a departure tax, step ZY's cost of every brokerage account up to its value."""
         self._record_move("immigrate", person, month)
+        if self.departure_tax_pct is None:
+            return
+        for account in person.brokerage_accounts:
+            self._pool(account, account.cost_basis)[1] = account.balance
 
     def _record_move(self, hook, person, month):
         self.moves.append((hook, tuple(month), person.unique_id))
         if self.log is not None:
             self.log.append((self.country, hook, tuple(month), person.unique_id))
-
-    def treatment(self, kind, person, year):
-        return None
-
-    def capital_gain(self, disposition, person):
-        return None
 
     # -- death ----------------------------------------------------------------------------------------
 
@@ -262,14 +540,29 @@ class ZYTaxSystem(TaxSystemDefaults):
             self.log.append((self.country, "estate_tax", estate.decedent.unique_id, estate.gross_value))
 
 
+def full_zy_system(**kwargs) -> ZYTaxSystem:
+    """ZY's system with every optional rule on (the module docstring's full-pack values)."""
+    kwargs.setdefault("personal_credit", ZY_PERSONAL_CREDIT)
+    kwargs.setdefault("taxes_public_pensions", True)
+    kwargs.setdefault("pension_recovery", ZY_PENSION_RECOVERY)
+    kwargs.setdefault("child_benefit", ZY_CHILD_BENEFIT)
+    kwargs.setdefault("average_cost", True)
+    kwargs.setdefault("departure_tax_pct", ZY_DEPARTURE_TAX_PCT)
+    return ZYTaxSystem(**kwargs)
+
+
 #: ZY's transfer tax at closing and its probate fee, percent (of the price, and of the estate in ZY).
 ZY_TRANSFER_TAX_PCT = 2.0
 ZY_PROBATE_PCT = 1.5
+#: ZY's mortgage default insurance: this percent of the loan, added to its principal, when the down payment is under
+#: 20% of the price.
+ZY_MORTGAGE_INSURANCE_PCT = 4.0
 
 
 @dataclass(eq=False)
 class ZYPropertyRules(PropertyRulesDefaults):
-    """ZY's property rules (see the module docstring): no mortgage insurance, a 2% transfer tax and 1.5% probate."""
+    """ZY's property rules (see the module docstring): a 2% transfer tax, 1.5% probate and a 4% mortgage insurance
+    premium added to the principal below 20% down."""
 
     log: "list | None" = None
 
@@ -278,6 +571,13 @@ class ZYPropertyRules(PropertyRulesDefaults):
 
     def transfer_tax(self, home, price):
         return Charge(price * ZY_TRANSFER_TAX_PCT / 100, self.currency, "ZY: land transfer tax", "ZY transfer tax")
+
+    def financed_premium(self, home, price, loan):
+        """4% of ``loan`` when the down payment (``price - loan``) is under 20% of ``price``."""
+        if loan <= 0 or price - loan >= price * 0.2:
+            return None
+        premium = loan * ZY_MORTGAGE_INSURANCE_PCT / 100
+        return Charge(premium, self.currency, "ZY: mortgage insurer", "ZY mortgage insurance premium")
 
     def probate(self, estate_in_country):
         if self.log is not None:
@@ -293,10 +593,13 @@ def zy_country(system: "ZYTaxSystem | None" = None, property_rules: "ZYPropertyR
         code="ZY",
         name="Whyland",
         currency=ZY_CURRENCY,
+        region_field="province",
+        regions=ZY_REGIONS,
         tax_system=system or ZYTaxSystem(),
         account_kinds=ZY_ACCOUNT_KINDS,
         public_pensions=(ZY_PENSION,),
         property_rules=property_rules or ZYPropertyRules(),
+        profile_factory=ZYProfile,
     )
 
 

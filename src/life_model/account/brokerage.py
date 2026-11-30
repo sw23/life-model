@@ -56,6 +56,17 @@ class Lot:
             raise ValueError("Lot value and cost_basis must be non-negative")
 
 
+def basis_keepers(model) -> tuple:
+    """The registered tax systems that keep their own basis record (``keeps_basis``), found once per model."""
+    keepers = model.__dict__.get("_basis_keepers")
+    if keepers is None:
+        from ..tax_coordinator import registered_tax_systems
+
+        keepers = tuple(system for system in registered_tax_systems() if getattr(system, "keeps_basis", False))
+        model.__dict__["_basis_keepers"] = keepers
+    return keepers
+
+
 def _acquired(acquired: "int | str | None") -> "tuple[int | None, int | None]":
     """``(year, month)`` of a lot's ``acquired`` (None for either part means "the default")."""
     if acquired is None:
@@ -172,6 +183,42 @@ class BrokerageAccount(Investment):
             acquired_month = self.model.month if acquired_year == self.model.year else 1
         return TaxLot(value=value, cost_basis=cost_basis, acquired_year=acquired_year, acquired_month=acquired_month)
 
+    def _report_basis(self, kind: str, amount: float, cost_basis: float, lots: tuple = (), fraction: float = 0.0):
+        """Tell every tax system that keeps its own basis record of a change about to be made (a
+        :class:`~life_model.tax_system.BasisChange`)."""
+        keepers = basis_keepers(self.model)
+        if not keepers:
+            return
+        from ..tax_system import BasisChange
+
+        change = BasisChange(
+            kind,
+            self,
+            amount,
+            cost_basis,
+            self.currency,
+            self.balance,
+            self.cost_basis,
+            (self.model.year, self.model.month),
+            lots=lots,
+            fraction=fraction,
+        )
+        for system in keepers:
+            system.record_basis(change)
+
+    def _lots_taken(self, amount: float, lots: "list[TaxLot]") -> tuple:
+        """``(lot, value taken, lot value, lot basis)`` for each of ``lots`` that taking ``amount`` in order would
+        draw on, without changing them."""
+        taken = []
+        remaining = amount
+        for lot in lots:
+            if remaining <= 0:
+                break
+            take = min(remaining, lot.value)
+            taken.append((lot, take, lot.value, lot.cost_basis))
+            remaining -= take
+        return tuple(taken)
+
     def _is_long_term(self, lot: TaxLot) -> bool:
         return lot.months_held(self.model.year, self.model.month) >= 12
 
@@ -257,6 +304,7 @@ class BrokerageAccount(Investment):
             raise ValueError("Deposit amount cannot be negative")
         if amount == 0:
             return True
+        self._report_basis("acquired", amount, amount)
         self.balance += amount
         self.lots.append(self._lot(amount, amount))
         return True
@@ -276,6 +324,7 @@ class BrokerageAccount(Investment):
         """
         if amount <= 0:
             return
+        self._report_basis("acquired", amount, cost_basis)
         self.balance += amount
         self.lots.append(self._lot(amount, cost_basis, acquired_year, acquired_month))
 
@@ -306,6 +355,10 @@ class BrokerageAccount(Investment):
         if amount < 0:
             return 0.0, 0.0, 0.0  # Cannot withdraw negative amounts
         actual_withdrawal = min(amount, self.balance)
+        if actual_withdrawal > 0 and basis_keepers(self.model):
+            lots = self._lots_taken(actual_withdrawal, self.lots)
+            used = sum(basis * (take / value) if value > 0 else basis for _, take, value, basis in lots)
+            self._report_basis("disposed", actual_withdrawal, used, lots)
         self.balance -= actual_withdrawal
 
         remaining = actual_withdrawal
@@ -341,6 +394,12 @@ class BrokerageAccount(Investment):
             (lot for lot in self.lots if self._is_long_term(lot) and lot.value > 0),
             key=lambda lot: -(lot.gain / lot.value),
         )
+        if basis_keepers(self.model):
+            lots = self._lots_taken(amount, candidates)
+            if lots:
+                given = sum(take for _, take, _, _ in lots)
+                used = sum(basis * (take / value) for _, take, value, basis in lots)
+                self._report_basis("given", given, used, lots)
         remaining = amount
         for lot in candidates:
             if remaining <= 0:
@@ -391,6 +450,7 @@ class BrokerageAccount(Investment):
         ``fraction`` < 1 steps up only the decedent's share of a joint account (half for spouses,
         §2040(b)): each lot's basis moves that fraction of the way to its value and keeps its date.
         """
+        self._report_basis("stepped_up", 0.0, 0.0, fraction=fraction)
         if fraction < 1.0:
             for lot in self.lots:
                 lot.cost_basis += (lot.value - lot.cost_basis) * fraction

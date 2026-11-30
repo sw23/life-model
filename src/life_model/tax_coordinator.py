@@ -15,8 +15,11 @@ current year it:
    order the members first became resident, then citizenship-only systems. A treaty's
    :attr:`~life_model.countries.treaties.Treaty.ordering` overrides the default for its pair;
 3. builds each system's filing units from the members it connects to (:meth:`filing_units`);
-4. computes the systems in that order, passing each one the tax the earlier ones levied on income sourced
-   in their countries as :attr:`~life_model.tax_system.TaxInputs.foreign_tax` (:meth:`results`).
+4. computes the systems in that order, passing each filing unit the tax the earlier systems levied on its
+   members' income sourced in their countries as :attr:`~life_model.tax_system.TaxInputs.foreign_tax`
+   (:meth:`results`). A system that files the members on more than one return first runs its household pass
+   (:meth:`~life_model.tax_system.TaxSystem.household_pass`), whose answer for each return is its
+   :attr:`~life_model.tax_system.TaxInputs.household`.
 
 It answers the payment unit's tax questions in the payment currency: :meth:`tax_with` (the year's tax with a
 prospective draw or sale, which the waterfall sizes its taxable steps against) and :meth:`marginal_cost` (what
@@ -29,6 +32,7 @@ units. The months a member is connected to a system do not change what a system 
 is not modeled.
 """
 
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from .tax_system import (
@@ -196,18 +200,20 @@ class TaxCoordinator:
             inputs = TaxInputs(hypothetical=tuple(entries)) if entries else _NO_INPUTS
             return self._in_payment_currency(system.preview(unit, year, inputs), system.currency)
         total = 0.0
-        foreign: dict[tuple[str, str], tuple[str, float]] = {}
+        foreign: list = []
         for index, (system, units) in enumerate(plan):
             last = index == len(plan) - 1
-            for unit in units:
-                inputs = self._inputs(unit, entries, foreign, system.currency)
+            computed = []
+            for unit, inputs in self._system_inputs(system, units, entries, foreign):
                 if last:
                     amount = system.preview(unit, year, inputs)
                 else:
                     result = system.compute(unit, year, inputs)
-                    _collect_foreign_tax(foreign, system.country, result)
+                    computed.append((unit, result))
                     amount = result.total
                 total += self._in_payment_currency(amount, system.currency)
+            for unit, result in computed:
+                _collect_foreign_tax(foreign, system.country, result, unit)
         return total
 
     def single_return(self) -> bool:
@@ -255,14 +261,14 @@ class TaxCoordinator:
         order, from the income recorded so far (each system computed in full: heavy)."""
         year = self.year
         results = []
-        foreign: dict[tuple[str, str], tuple[str, float]] = {}
+        foreign: list = []
         for system, units in self._systems_and_units():
             computed = []
-            for unit in units:
-                computed.append(system.compute(unit, year, self._inputs(unit, (), foreign, system.currency)))
-            for result in computed:
-                _collect_foreign_tax(foreign, system.country, result)
-            results.extend(computed)
+            for unit, inputs in self._system_inputs(system, units, (), foreign):
+                computed.append((unit, system.compute(unit, year, inputs)))
+            for unit, result in computed:
+                _collect_foreign_tax(foreign, system.country, result, unit)
+            results.extend(result for _, result in computed)
         return results
 
     # ----------------------------------------------------------------------------------------------
@@ -288,11 +294,10 @@ class TaxCoordinator:
         the payment unit pays the lines (:meth:`~life_model.people.payment_unit.PaymentUnit.settle_year`)."""
         year = self.year
         settlements = []
-        foreign: dict[tuple[str, str], tuple[str, float]] = {}
+        foreign: list = []
         for system, units in self._systems_and_units():
             settled = []
-            for unit in units:
-                inputs = self._inputs(unit, (), foreign, system.currency)
+            for unit, inputs in self._system_inputs(system, units, (), foreign):
                 settlement = system.settle(unit, year, inputs, paid_as_you_go=paid_as_you_go)
                 if settlement.system is None:
                     settlement.system = system.country
@@ -301,12 +306,28 @@ class TaxCoordinator:
                     unit.members[0].model.tax_returns.record(
                         system.country, unit.members[0].unique_id, settlement.result
                     )
-                settled.append(settlement)
-            for settlement in settled:
+                settled.append((unit, settlement))
+            for unit, settlement in settled:
                 if settlement.result is not None:
-                    _collect_foreign_tax(foreign, system.country, settlement.result)
-            settlements.extend(settled)
+                    _collect_foreign_tax(foreign, system.country, settlement.result, unit)
+            settlements.extend(settlement for _, settlement in settled)
+            self._schedule_benefits(system, units, year)
         return settlements
+
+    def _schedule_benefits(self, system, units, year: int) -> None:
+        """Schedule the benefits ``system`` pays the members through its returns for ``year``
+        (:meth:`~life_model.tax_system.TaxSystem.benefits`), each paid in its month to its recipient."""
+        benefits = getattr(system, "benefits", None)
+        if benefits is None:
+            return
+        payments = [payment for unit in units for payment in benefits(unit, year)]
+        if not payments:
+            return
+        model = self.unit.members[0].model
+        by_id = {member.unique_id: member for member in self.unit.members}
+        for payment in payments:
+            recipient = by_id.get(payment.recipient, self.unit.members[0]) if payment.recipient is not None else None
+            model.schedule_benefit(system, payment, recipient or self.unit.members[0])
 
     def pays_during_year(self) -> bool:
         """Whether any system taxing the members is paid as it goes this year (withholding or instalments): the
@@ -328,17 +349,41 @@ class TaxCoordinator:
             return amount
         return self.unit.members[0].model.fx.convert(amount, currency, target)
 
+    def _system_inputs(self, system, units, entries, foreign) -> "list[tuple[FilingUnit, TaxInputs]]":
+        """Each of ``system``'s filing units with its inputs; with more than one unit, after the system's household
+        pass, whose answer for each unit is that unit's ``TaxInputs.household``."""
+        pairs = [(unit, self._inputs(unit, entries, foreign, system.currency)) for unit in units]
+        if len(pairs) < 2:
+            return pairs
+        household_pass = getattr(system, "household_pass", None)
+        if household_pass is None:
+            return pairs
+        passed = household_pass(tuple(units), self._year, tuple(inputs for _, inputs in pairs))
+        if passed is None:
+            return pairs
+        return [
+            (unit, replace(inputs, household=answer) if answer else inputs)
+            for (unit, inputs), answer in zip(pairs, passed, strict=True)
+        ]
+
     def _inputs(self, unit: FilingUnit, entries, foreign, currency: str) -> TaxInputs:
-        """``unit``'s inputs: the hypothetical entries of its members and the earlier systems' foreign tax in
-        ``currency``."""
+        """``unit``'s inputs: the hypothetical entries of its members and the foreign tax earlier systems levied on
+        its members (each earlier return's tax, by the members' shares when it filed others too), in ``currency``."""
         hypothetical = tuple((member, entry) for member, entry in entries if any(member is m for m in unit.members))
         if not foreign:
             return TaxInputs(hypothetical=hypothetical) if hypothetical else _NO_INPUTS
         fx = self.unit.members[0].model.fx
-        converted = {
-            key: amount if source == currency else fx.convert(amount, source, currency)
-            for key, (source, amount) in foreign.items()
-        }
+        mine = {member.unique_id for member in unit.members}
+        converted: dict[tuple[str, str], float] = {}
+        for key, source, amount, shares in foreign:
+            share = sum(fraction for uid, fraction in shares.items() if uid in mine)
+            if share <= 0:
+                continue
+            amount = amount if share == 1.0 else amount * share
+            amount = amount if source == currency else fx.convert(amount, source, currency)
+            converted[key] = converted.get(key, 0.0) + amount
+        if not converted:
+            return TaxInputs(hypothetical=hypothetical) if hypothetical else _NO_INPUTS
         return TaxInputs(hypothetical=hypothetical, foreign_tax=converted)
 
 
@@ -350,13 +395,23 @@ def registered_tax_systems() -> "list[TaxSystem]":
     return [country.tax_system for country in known_countries() if country.tax_system is not None]
 
 
-def _collect_foreign_tax(foreign: dict, country: str, result: TaxResult) -> None:
-    """Add the tax ``result`` (``country``'s) levied on income sourced there, ``{(country, category): (currency,
-    amount)}``."""
+def _collect_foreign_tax(foreign: list, country: str, result: TaxResult, unit: FilingUnit) -> None:
+    """Add the tax ``result`` (``country``'s return for ``unit``) levied on income sourced there to ``foreign``, as
+    ``((country, category), currency, amount, {member id: share})``: each member's share of the return
+    (``result.by_member``, else equal shares)."""
+    if not result.foreign_tax_paid_out:
+        return
+    ids = [member.unique_id for member in unit.members]
+    by_member = {uid: result.by_member.get(uid, 0.0) for uid in ids}
+    whole = sum(by_member.values())
+    if len(ids) == 1:
+        shares = {ids[0]: 1.0}
+    elif whole > 0:
+        shares = {uid: part / whole for uid, part in by_member.items()}
+    else:
+        shares = dict.fromkeys(ids, 1.0 / len(ids))
     for (category, _source), amount in result.foreign_tax_paid_out.items():
-        key = (country, category)
-        currency, so_far = foreign.get(key, (result.currency, 0.0))
-        foreign[key] = (currency, so_far + amount)
+        foreign.append(((country, category), result.currency, amount, shares))
 
 
 def _treaty_order(systems: list) -> list:
