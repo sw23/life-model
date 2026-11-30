@@ -61,8 +61,8 @@ class Feature:
     * ``title``: a short human name (``"Tax-Free Savings Account"``);
     * ``covers``: what filling it in implements, in a sentence or two;
     * ``needed_by``: what in a household spec makes the validator require it;
-    * ``config_keys``: the :class:`~life_model.countries.ca.config.CAConfigModel` sections it fills (``<year>`` is
-      each ``tax_years`` year);
+    * ``config_keys``: the :class:`~life_model.countries.ca.config.CAConfigModel` sections or fields it fills
+      (``<year>`` is each ``tax_years`` year; a last part with ``*`` is the section's fields of that pattern);
     * ``methods``: the protocol methods and parts that raise :class:`CountryFeatureMissing` until it is filled in;
     * ``status``: :data:`MISSING`, :data:`PARTIAL` or :data:`DONE`, and ``note`` for a partial one.
     """
@@ -177,7 +177,7 @@ FEATURES: tuple[Feature, ...] = (
         "Gains on the average cost of identical properties across all of a taxpayer's accounts (the ACB pool), the "
         "superficial-loss rule, and foreign-currency holdings at each transaction's rate.",
         "A brokerage account of a Canadian resident.",
-        ("tax_years.<year>.federal (capital gains)",),
+        ("tax_years.<year>.federal.capital_gain_inclusion_pct",),
         ("CATaxSystem.capital_gain", "ACBPool.record_purchase", "ACBPool.record_disposition"),
     ),
     Feature(
@@ -186,7 +186,7 @@ FEATURES: tuple[Feature, ...] = (
         "The retirement pension from a statement estimate or the contributory record, the early and late "
         "adjustments, the post-retirement benefit, survivor rules, the death benefit and indexation.",
         "people[].canada.cpp; a claim on ca_cpp.",
-        ("tax_years.<year>.pensions.cpp",),
+        ("tax_years.<year>.pensions.cpp_*",),
         ("CanadaPensionPlan (ca_cpp)",),
     ),
     Feature(
@@ -195,7 +195,7 @@ FEATURES: tuple[Feature, ...] = (
         "The OAS pension by years of residence, deferral, the increase at the later age, the recovery tax on the "
         "return, and the residence rule for payment abroad.",
         "people[].canada.oas; a claim on ca_oas.",
-        ("tax_years.<year>.pensions.oas",),
+        ("tax_years.<year>.pensions.oas_*",),
         ("OldAgeSecurity (ca_oas)", "the OAS recovery tax in CATaxSystem.federal_tax"),
     ),
     Feature(
@@ -204,7 +204,7 @@ FEATURES: tuple[Feature, ...] = (
         "The benefit per child by age band, phased out on adjusted family net income, paid monthly over the "
         "July-to-June benefit year.",
         "A Canadian resident household with a child.",
-        ("tax_years.<year>.benefits.ccb",),
+        ("tax_years.<year>.benefits.ccb_*",),
         ("CATaxSystem.ccb",),
     ),
     Feature(
@@ -212,7 +212,7 @@ FEATURES: tuple[Feature, ...] = (
         "GST/HST credit",
         "The credit on adjusted family net income, paid quarterly over the July-to-June benefit year.",
         "Every Canadian resident household (a warning: a credit the household may receive is left out).",
-        ("tax_years.<year>.benefits.gst_credit",),
+        ("tax_years.<year>.benefits.gst_*",),
         ("CATaxSystem.gst_credit",),
     ),
     Feature(

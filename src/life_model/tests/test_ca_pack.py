@@ -356,6 +356,30 @@ class TestTheFeatures(unittest.TestCase):
         # Every feature has an extension point in the code that raises until it is filled in.
         self.assertEqual(known - raised, set())
 
+    def test_every_config_key_names_a_config_field(self):
+        """Each feature's ``config_keys`` is a path into :class:`CAConfigModel`: ``tax_years.<year>`` then sections and
+        a field, the last part optionally a glob over a section's field names (``cpp_*``)."""
+        import fnmatch
+        import typing
+
+        def model_of(annotation):
+            args = [a for a in typing.get_args(annotation) if isinstance(a, type)] or [annotation]
+            return next((a for a in args if hasattr(a, "model_fields")), None)
+
+        for f in features.FEATURES:
+            for key in f.config_keys:
+                with self.subTest(feature=f.code, key=key):
+                    parts = key.split(".")
+                    if parts[:2] == ["tax_years", "<year>"]:
+                        model, parts = CATaxYear, parts[2:]
+                    else:
+                        model = CAConfigModel
+                    for position, part in enumerate(parts):
+                        self.assertIsNotNone(model, f"{key}: {parts[position - 1]} is not a section")
+                        names = [name for name in model.model_fields if fnmatch.fnmatchcase(name, part)]
+                        self.assertTrue(names, f"{key}: no field {part} in {model.__name__}")
+                        model = model_of(model.model_fields[names[0]].annotation) if len(names) == 1 else None
+
     def test_the_status_table_in_the_docs_is_current(self):
         from ..countries.ca.features import status_table
 
