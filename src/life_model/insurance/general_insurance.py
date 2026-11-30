@@ -486,7 +486,7 @@ class Insurance(LifeModelAgent):
     def _estimate_advance(self, premium: float, slcsp: float) -> float:
         """The marketplace's estimate: the monthly credit last year's household income would earn (no
         estimate without a prior return)."""
-        from ..people.tax_unit import TaxUnit
+        from ..people.payment_unit import PaymentUnit
         from ..tax.household import dependent_counts
         from ..tax.ptc import estimated_advance_monthly
 
@@ -494,7 +494,7 @@ class Insurance(LifeModelAgent):
         income = self.person.agi_history.get(self.model.year - 1)
         if params is None or income is None:
             return 0.0
-        unit = TaxUnit.for_member(self.person)
+        unit = PaymentUnit.for_member(self.person)
         counts = dependent_counts(unit)
         size = (2 if unit.filing_status.name == "MARRIED_FILING_JOINTLY" else 1) + counts["ctc"] + counts["other"]
         return estimated_advance_monthly(income, size, premium, slcsp, unit.filing_status, params)

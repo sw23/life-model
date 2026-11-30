@@ -241,12 +241,12 @@ class Home(LifeModelAgent):
         """Withdraw the down payment and closing costs from the owner's household.
 
         Used when a home is purchased during the simulation (``purchase=True``). The cash comes
-        through the household waterfall (:meth:`TaxUnit.pay_bills`): both spouses' banks, then
+        through the household waterfall (:meth:`PaymentUnit.pay_bills`): both spouses' banks, then
         brokerage, Roth basis, pre-tax accounts and the remaining Roth money; the gains, ordinary
         income and penalties it creates are taxed when the year settles. Any amount the household
         can't cover becomes debt on the owner.
         """
-        from ..people.tax_unit import TaxUnit
+        from ..people.payment_unit import PaymentUnit
 
         closing_costs = _closing_costs(self.model, self.purchase_price, self.closing_cost_percent)
         if self._cash_only:
@@ -258,7 +258,7 @@ class Home(LifeModelAgent):
             cash_needed += self._transfer_tax_amount(transfer)
         ledger = self.model.ledger
         cause = f"purchase of {self.name}"
-        unit = TaxUnit.for_member(self.person)
+        unit = PaymentUnit.for_member(self.person)
         if self._cash_only:
 
             def pay(amount: float, **post) -> float:
@@ -328,10 +328,10 @@ class Home(LifeModelAgent):
 
     def _transfer_tax_amount(self, transfer) -> float:
         """A closing transfer tax (a :class:`~life_model.death.Charge`) in the payment unit's currency."""
-        from ..people.tax_unit import TaxUnit
+        from ..people.payment_unit import PaymentUnit
 
         amount = transfer.amount
-        currency = TaxUnit.for_member(self.person).currency
+        currency = PaymentUnit.for_member(self.person).currency
         if transfer.currency != currency:
             amount = self.model.fx.convert(amount, transfer.currency, currency)
         return round_money(amount) if self._cash_only else amount
@@ -396,10 +396,10 @@ class Home(LifeModelAgent):
             # Underwater: the sale price doesn't cover the payoff and selling costs. The owner brings
             # the difference to closing (through the household waterfall; whatever can't be raised
             # becomes debt) instead of the lender writing it off.
-            from ..people.tax_unit import TaxUnit
+            from ..people.payment_unit import PaymentUnit
 
             shortfall = -net_proceeds
-            unpaid = TaxUnit.for_member(self.person).pay_bills(
+            unpaid = PaymentUnit.for_member(self.person).pay_bills(
                 shortfall, kind=FlowKind.HOUSING, to_account=self, cause=f"{cause}: underwater payoff"
             )
             self.person.add_debt(unpaid, to_account=self, cause=f"{cause}: underwater payoff")

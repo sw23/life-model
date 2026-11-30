@@ -429,7 +429,7 @@ def _bank_labels(ctx: YearContext, member_ids: "set[int]", sheet: "BalanceSheet 
     return labels
 
 
-#: Ledger causes of the payment waterfall's draws (``TaxUnit``: monthly bills, December's taxes, a
+#: Ledger causes of the payment waterfall's draws (``PaymentUnit``: monthly bills, December's taxes, a
 #: purchase raised in cash).
 _WATERFALL_CAUSES = ("pay ", "fund ", "raise cash for ")
 

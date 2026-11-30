@@ -7,8 +7,8 @@ import warnings
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, ClassVar
 
-from ..base_classes import RetirementAccount
 from ..countries.us.accounts import US_401K
+from ..countries.us.agents.base import RetirementAccount
 from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..model import Event, EventKind, snap_money

@@ -441,7 +441,7 @@ class StockPlan(LifeModelAgent):
 
     def _exercise_options(self) -> None:
         """Exercise the options planned for this year (see :class:`StockOption`)."""
-        from ..people.tax_unit import TaxUnit
+        from ..people.payment_unit import PaymentUnit
 
         owner = self.owner
         company = self.job.company
@@ -472,7 +472,7 @@ class StockPlan(LifeModelAgent):
                     spread, source=company, kind=FlowKind.VEST, cause=f"{option.kind.upper()} exercise and sale"
                 )
                 continue
-            unit = TaxUnit.for_member(owner)
+            unit = PaymentUnit.for_member(owner)
             shortfall = unit.pay_bills(
                 option.exercise_cost,
                 kind=FlowKind.TRANSFER,

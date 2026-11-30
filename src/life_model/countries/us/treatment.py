@@ -37,8 +37,10 @@ __all__ = [
     "TRADITIONAL_IRA_TREATMENT",
     "US_TREATMENTS",
     "early_distribution_penalty",
+    "early_distribution_penalty_free_age",
     "early_distribution_penalty_rate",
     "hsa_non_medical_penalty",
+    "hsa_non_medical_penalty_free_age",
     "hsa_non_medical_penalty_rate",
     "plan_529_penalty",
     "roth_ira_penalty",
@@ -67,6 +69,12 @@ def early_distribution_penalty_rate(person: Any, year: int | None = None) -> flo
     if person.age_years_fractional < federal_retirement_age(config):
         return config.retirement.early_withdrawal_penalty_rate
     return 0.0
+
+
+def early_distribution_penalty_free_age(person: Any, year: int | None = None) -> float:
+    """The exact age from which a pre-tax or Roth distribution carries no §72(t) additional tax: the federal
+    retirement age (59.5)."""
+    return federal_retirement_age(person.model.config)
 
 
 def roth_qualified(person: Any, year: int | None = None) -> bool:
@@ -98,6 +106,11 @@ def hsa_non_medical_penalty_rate(person: Any, year: int | None = None) -> float:
     return 0.0
 
 
+def hsa_non_medical_penalty_free_age(person: Any, year: int | None = None) -> float:
+    """The exact age from which a non-medical HSA distribution carries no §223(f)(4) additional tax (65)."""
+    return person.model.config.accounts.hsa.non_medical_penalty_age
+
+
 def plan_529_penalty(amount: float, person: Any, year: int | None = None) -> float:
     """The 10% additional tax on the earnings of a non-qualified 529 withdrawal (IRC §529(c)(6))."""
     return amount * (person.model.config.accounts.plan_529.qualified_expense_penalty / 100)
@@ -115,6 +128,7 @@ TRADITIONAL_IRA_TREATMENT = AccountTreatment(
     withdrawal=_PRETAX_WITHDRAWAL,
     penalty_rule=early_distribution_penalty,
     penalty_rate_rule=early_distribution_penalty_rate,
+    penalty_free_age_rule=early_distribution_penalty_free_age,
 )
 #: A 401(k), as its pre-tax bucket: deferred, §72(t) before 59.5. The Roth and after-tax buckets have their own
 #: treatments (:data:`ROTH_401K_TREATMENT`, :data:`AFTER_TAX_401K_TREATMENT`; :func:`us_401k_bucket_treatment`).
@@ -127,6 +141,7 @@ PRETAX_401K_TREATMENT = AccountTreatment(
     withdrawal=_PRETAX_WITHDRAWAL,
     penalty_rule=early_distribution_penalty,
     penalty_rate_rule=early_distribution_penalty_rate,
+    penalty_free_age_rule=early_distribution_penalty_free_age,
 )
 #: A 401(k)'s designated Roth bucket: not deductible; a qualified distribution (59.5) is tax-free, before that the
 #: earnings share (when the basis is tracked) is ordinary income plus §72(t) (``Job401kAccount.distribute_roth``).
@@ -140,6 +155,7 @@ ROTH_401K_TREATMENT = AccountTreatment(
     withdrawal=WithdrawalTax(basis=EXEMPT, earnings=ORDINARY, qualified=roth_qualified, qualified_earnings=EXEMPT),
     penalty_rule=roth_ira_penalty,
     penalty_rate_rule=early_distribution_penalty_rate,
+    penalty_free_age_rule=early_distribution_penalty_free_age,
 )
 #: A 401(k)'s after-tax (non-Roth) bucket: the contributions come back tax-free and the earnings share is ordinary
 #: income plus §72(t) before 59.5, so the most-taxed part makes it ``tax_deferred`` (drawn with the pre-tax money,
@@ -153,6 +169,7 @@ AFTER_TAX_401K_TREATMENT = AccountTreatment(
     withdrawal=_PRETAX_WITHDRAWAL,
     penalty_rule=early_distribution_penalty,
     penalty_rate_rule=early_distribution_penalty_rate,
+    penalty_free_age_rule=early_distribution_penalty_free_age,
 )
 #: A Roth IRA: not deductible; contributions come out tax-free, earnings are ordinary income plus the additional tax
 #: before 59.5 and tax-free from 59.5.
@@ -165,6 +182,7 @@ ROTH_IRA_TREATMENT = AccountTreatment(
     withdrawal=WithdrawalTax(basis=EXEMPT, earnings=ORDINARY, qualified=roth_qualified, qualified_earnings=EXEMPT),
     penalty_rule=roth_ira_penalty,
     penalty_rate_rule=early_distribution_penalty_rate,
+    penalty_free_age_rule=early_distribution_penalty_free_age,
 )
 #: An HSA, as the waterfall draws it (non-medical): deductible, and every distribution ordinary income plus 20%
 #: before 65. A qualified medical distribution is tax-free (``withdraw_medical``).
@@ -177,6 +195,7 @@ HSA_TREATMENT = AccountTreatment(
     withdrawal=WithdrawalTax(basis=ORDINARY, earnings=ORDINARY),
     penalty_rule=hsa_non_medical_penalty,
     penalty_rate_rule=hsa_non_medical_penalty_rate,
+    penalty_free_age_rule=hsa_non_medical_penalty_free_age,
 )
 #: A 529 plan: not federally deductible; a non-qualified withdrawal's earnings are ordinary income plus 10%. Not a
 #: household waterfall source.

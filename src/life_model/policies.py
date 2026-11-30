@@ -37,8 +37,8 @@ from .model import Event, LifeModelAgent
 
 if TYPE_CHECKING:
     from .account.bank import BankAccount
+    from .people.payment_unit import PaymentUnit
     from .people.person import Person
-    from .people.tax_unit import TaxUnit
     from .work.job import Job
 
 #: ``ContributionPlan`` sources.
@@ -390,10 +390,10 @@ class RothConversionPolicy:
 def bracket_top(person: "Person", rate_pct: float) -> float:
     """The top of the ordinary bracket taxed at ``rate_pct`` for ``person``'s return this year (taxable
     income dollars)."""
-    from .people.tax_unit import TaxUnit
+    from .people.payment_unit import PaymentUnit
     from .tax.federal import get_federal_tax_brackets
 
-    unit = TaxUnit.for_member(person)
+    unit = PaymentUnit.for_member(person)
     for low, high, rate in get_federal_tax_brackets(unit.filing_status, unit.config):
         if abs(rate - rate_pct) < 1e-9:
             return float(high)
@@ -403,9 +403,9 @@ def bracket_top(person: "Person", rate_pct: float) -> float:
 def conversion_room(person: "Person", rate_pct: float) -> float:
     """Taxable conversion income that brings the return's ordinary taxable income to the top of the
     ``rate_pct`` bracket (0 when it is already there). Uses the year's income booked so far."""
-    from .people.tax_unit import TaxUnit
+    from .people.payment_unit import PaymentUnit
 
-    unit = TaxUnit.for_member(person)
+    unit = PaymentUnit.for_member(person)
     top = bracket_top(person, rate_pct)
 
     def ordinary(extra: float) -> float:
@@ -640,10 +640,10 @@ def available_cash_after_tax(person: "Person") -> float:
     accounts they hold with a spouse) less their share of the tax the unit still owes. That is the balance
     due on last year's return until April, plus the month's share of this year's tax not yet paid: the
     projected year's tax times the share of the year elapsed, less the withholding and estimated payments so
-    far (:meth:`TaxUnit.expected_unpaid_tax`)."""
-    from .people.tax_unit import TaxUnit
+    far (:meth:`PaymentUnit.expected_unpaid_tax`)."""
+    from .people.payment_unit import PaymentUnit
 
-    unit = TaxUnit.for_member(person)
+    unit = PaymentUnit.for_member(person)
     if person.model.multi_currency:
         # In the payment currency, like the unit's bank balance and its holdback.
         cash = sum(
@@ -661,11 +661,11 @@ def available_cash_after_tax(person: "Person") -> float:
     return max(0.0, cash)
 
 
-def unit_tax_holdback(unit: "TaxUnit") -> float:
+def unit_tax_holdback(unit: "PaymentUnit") -> float:
     """Tax the unit still owes from its bank cash: last year's balance due on every system's return until it is
     paid (the U.S. return's ``taxes_owed`` on ``TaxDue:<id>``, plus each other system's ``TaxDue:<id>:<cc>`` balance
     in ``Person.tax_balances``, each converted from its label's currency to the payment currency) plus this year's
-    tax accrued so far and not yet withheld or paid (:meth:`TaxUnit.expected_unpaid_tax`)."""
+    tax accrued so far and not yet withheld or paid (:meth:`PaymentUnit.expected_unpaid_tax`)."""
     members = unit.living_members
     model = unit.members[0].model
     if model.multi_currency:
@@ -706,13 +706,13 @@ def _contribute_converting(person: "Person", account, wanted: float) -> float:
     left after tax (:func:`available_cash_after_tax`, in the payment currency). Returns the amount credited, in
     ``account``'s currency."""
     from .account.cash_reserve import CashReserve
-    from .people.tax_unit import TaxUnit
+    from .people.payment_unit import PaymentUnit
 
     if isinstance(account, CashReserve):
         raise TypeError("Cash reserves are funded at creation")
     model = person.model
     ledger = model.ledger
-    unit = TaxUnit.for_member(person)
+    unit = PaymentUnit.for_member(person)
     cash = available_cash_after_tax(person)
     credited = 0.0
     for bank in person.usable_bank_accounts:

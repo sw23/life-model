@@ -5,8 +5,8 @@
 
 from typing import ClassVar
 
-from ..base_classes import TaxAdvantagedAccount, TaxTreatment
 from ..countries.us.accounts import IRA_CATCH_UP_AGE, US_TRADITIONAL_IRA, ira_contribution_limit
+from ..countries.us.agents.base import TaxAdvantagedAccount, TaxTreatment
 from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..model import Event, EventKind, snap_money

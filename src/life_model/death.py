@@ -144,11 +144,11 @@ def pay_charge(decedent: Any, payer: Any, charge: Charge) -> None:
     currency), carrying what cannot be paid as debt, and the event log records it."""
     from .ledger import FlowKind
     from .model import Event
-    from .people.tax_unit import TaxUnit
+    from .people.payment_unit import PaymentUnit
 
     model = decedent.model
     cause = f"{charge.label} on {decedent.name}'s estate"
-    unit = TaxUnit.for_member(payer)
+    unit = PaymentUnit.for_member(payer)
     amount = charge.amount
     if charge.currency != unit.currency:
         amount = model.fx.convert(amount, charge.currency, unit.currency)

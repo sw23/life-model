@@ -7,7 +7,7 @@
 
 * **ZZ's views** of its own kinds: ``zz_rsp`` and ``zz_rif`` are ``tax_deferred`` (contributions deducted,
   withdrawals ordinary income); a ``zz_rsp`` withdrawal before :data:`~.accounts.ZZ_RSP_PENALTY_AGE` carries the
-  :data:`~.accounts.ZZ_RSP_PENALTY_PCT` penalty on its taxable part. ``zz_tfsa`` is tax-free (no deduction, nothing
+  :data:`~.accounts.ZZ_RSP_PENALTY_PCT` penalty on its taxable part (so it is penalty-free from that age). ``zz_tfsa`` is tax-free (no deduction, nothing
   taxed on the way out). ZZ has no view of ZY's kinds.
 * **ZY's views**: its own ``zy_rrsp`` is ``tax_deferred`` (contributions deducted); a ZY resident's ``zz_rsp`` and
   ``zz_rif`` are ``tax_deferred`` too (withdrawals ordinary income, contributions not deducted in ZY). ZY has no view
@@ -36,6 +36,11 @@ def _rsp_penalty(amount: float, person, year: int) -> float:
     return amount * _rsp_penalty_rate(person, year) / 100
 
 
+def _rsp_penalty_free_age(person, year: int) -> float:
+    """The age from which a ZZ plan withdrawal carries no penalty (60)."""
+    return float(ZZ_RSP_PENALTY_AGE)
+
+
 def _deferred(system: str, code: str, *, deductible: bool, penalized: bool = False) -> AccountTreatment:
     return AccountTreatment(
         system,
@@ -46,6 +51,7 @@ def _deferred(system: str, code: str, *, deductible: bool, penalized: bool = Fal
         withdrawal=_DEFERRED,
         penalty_rule=_rsp_penalty if penalized else None,
         penalty_rate_rule=_rsp_penalty_rate if penalized else None,
+        penalty_free_age_rule=_rsp_penalty_free_age if penalized else None,
     )
 
 

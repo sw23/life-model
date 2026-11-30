@@ -41,6 +41,7 @@ writes to the owner's coverage records (:mod:`life_model.public_pension`), with 
 
 import calendar as _calendar
 import datetime
+import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, fields
 from enum import Enum
@@ -744,6 +745,9 @@ class AccountTreatment:
     #: The penalty's rate now, percent of the taxable amount (``(person, year)``; 0.0 when none applies), for the
     #: waterfall's side-effect-free previews. None: no penalty.
     penalty_rate_rule: Callable[[Any, int], float] | None = None
+    #: The exact age from which a withdrawal carries no penalty (``(person, year)``). None: the treatment's penalty, if
+    #: it has one, ends at no age.
+    penalty_free_age_rule: Callable[[Any, int], float] | None = None
 
     def penalty(self, amount: float, person: Any, year: int) -> float:
         """The additional tax on ``amount`` withdrawn by ``person`` in ``year`` (0.0 without a penalty rule)."""
@@ -756,6 +760,14 @@ class AccountTreatment:
         if self.penalty_rate_rule is None:
             return 0.0
         return self.penalty_rate_rule(person, year)
+
+    def penalty_free_age(self, person: Any, year: int) -> float:
+        """The exact age from which ``person``'s withdrawals carry no penalty: the rule's age; without a rule 0.0 when the
+        treatment has no penalty and infinity when it has one (a penalty no age ends, like a non-qualified withdrawal's
+        at any age)."""
+        if self.penalty_free_age_rule is not None:
+            return self.penalty_free_age_rule(person, year)
+        return 0.0 if self.penalty_rule is None else math.inf
 
     def classes_for(self, person: Any, year: int) -> tuple[str, ...]:
         """The waterfall classes ``person``'s money in the kind falls in now.

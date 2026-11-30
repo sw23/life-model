@@ -1182,7 +1182,7 @@ class Person(LifeModelAgent):
 
         Args:
             additional_income: Prospective ordinary income not yet in the ledger (e.g. a 401k
-                withdrawal being sized by ``TaxUnit``). Raising the floor by it keeps sized taxes
+                withdrawal being sized by ``PaymentUnit``). Raising the floor by it keeps sized taxes
                 equal to settled taxes — otherwise the floor would rise once the withdrawal lands
                 in the ledger, shrinking the deduction and leaving settlement short of taxes
                 (phantom year-end debt).
@@ -2125,7 +2125,7 @@ class Person(LifeModelAgent):
         """Pays bills from this person's own accounts using the payment service.
 
         Person-level only (bank, brokerage, Roth 401k, tax-free Roth IRA). The engine pays through
-        the household waterfall instead (:meth:`TaxUnit.pay_bills`, via ``TaxUnit.for_member``),
+        the household waterfall instead (:meth:`PaymentUnit.pay_bills`, via ``PaymentUnit.for_member``),
         which uses a spouse's bank before anyone's brokerage and can draw pre-tax money.
 
         Args:
@@ -2139,12 +2139,12 @@ class Person(LifeModelAgent):
     def get_income_taxes_due(self, additional_income: float = 0) -> TaxesDue:
         """Income taxes due this year on this person's own return, at their filing status.
 
-        A thin view over the one tax path: it is ``TaxUnit([self]).get_income_taxes_due`` (state
+        A thin view over the one tax path: it is ``PaymentUnit([self]).get_income_taxes_due`` (state
         pack, SALT, Child Tax Credit, Social Security provisional income, early-withdrawal
         penalties), so it can never disagree with settlement for a one-person unit. FICA is on the
         person's own wages; ``additional_income`` (e.g. a prospective pre-tax 401k withdrawal) is
         ordinary income but not FICA wages. A married person's joint liability comes from their
-        actual unit, ``TaxUnit.for_member(person)``.
+        actual unit, ``PaymentUnit.for_member(person)``.
 
         Args:
             additional_income (float, optional): Additional ordinary income not present in the ledger.
@@ -2152,9 +2152,9 @@ class Person(LifeModelAgent):
         Returns:
             TaxesDue: Taxes due, split by type.
         """
-        from .tax_unit import TaxUnit
+        from .payment_unit import PaymentUnit
 
-        return TaxUnit([self]).get_income_taxes_due(additional_income)
+        return PaymentUnit([self]).get_income_taxes_due(additional_income)
 
     def get_married(self, spouse: "Person", link_spouse: bool = True, *, log_event: bool = True):
         """Get married.
@@ -2261,7 +2261,7 @@ class Person(LifeModelAgent):
     def on_year_start(self):
         # A surviving spouse files jointly for the year of the death, then single the following year; the
         # tax unit files as a qualifying surviving spouse for two years while a dependent child lives with
-        # them (TaxUnit.build_units).
+        # them (PaymentUnit.build).
         if self._widowed_year is not None and self.model.year > self._widowed_year:
             self.filing_status = FilingStatus.SINGLE
             self._widowed_year = None

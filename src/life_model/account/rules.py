@@ -609,6 +609,17 @@ class KindedAccount:
             return None
         return system.treatment(kind, self.person, self.model.year if year is None else year)  # type: ignore[attr-defined]
 
+    @property
+    def is_useable(self) -> bool:
+        """Whether the account can be drawn now without a penalty: the owner has reached the penalty-free age of the
+        kind's treatment (:meth:`~life_model.tax_system.AccountTreatment.penalty_free_age`, at the exact age). An
+        account whose kind's country has no view of it is useable."""
+        treatment = self.treatment()
+        if treatment is None:
+            return True
+        person = self.person  # type: ignore[attr-defined]
+        return person.age_years_fractional >= treatment.penalty_free_age(person, self.model.year)  # type: ignore[attr-defined]
+
     def classes(self, year: int | None = None) -> tuple[str, ...]:
         """The waterfall classes this account falls in for its owner now: every system taxing the owner votes and
         the most-taxed treatment wins (:func:`~life_model.account.classes.account_classes`)."""

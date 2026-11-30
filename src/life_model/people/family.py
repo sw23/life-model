@@ -34,7 +34,7 @@ class Family(LifeModelAgent):
             model (LifeModel): LifeModel.
             args (Person): Family members.
             withdrawal_order (tuple[str, ...], optional): The household payment waterfall its tax
-                units use (see :data:`~life_model.people.tax_unit.DEFAULT_WITHDRAWAL_ORDER`, the
+                units use (see :data:`~life_model.people.payment_unit.DEFAULT_WITHDRAWAL_ORDER`, the
                 default: bank, fixed_income, brokerage, roth_basis, pretax, roth_earnings, reserve).
                 Keyword-only.
             withdrawal_floors (Mapping[str, float], optional): Household-wide minimum combined

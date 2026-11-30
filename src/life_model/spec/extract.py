@@ -241,7 +241,7 @@ class _Extractor:
 
     def withdrawal_order(self) -> list | None:
         from ..people.family import Family
-        from ..people.tax_unit import DEFAULT_WITHDRAWAL_ORDER, validate_withdrawal_order
+        from ..people.payment_unit import DEFAULT_WITHDRAWAL_ORDER, validate_withdrawal_order
 
         for family in (a for a in self.model.agents if isinstance(a, Family)):
             if family.members and validate_withdrawal_order(family.withdrawal_order) != DEFAULT_WITHDRAWAL_ORDER:
@@ -250,7 +250,7 @@ class _Extractor:
 
     def withdrawal_floors(self) -> dict | None:
         from ..people.family import Family
-        from ..people.tax_unit import validate_withdrawal_floors
+        from ..people.payment_unit import validate_withdrawal_floors
 
         for family in (a for a in self.model.agents if isinstance(a, Family)):
             floors = validate_withdrawal_floors(getattr(family, "withdrawal_floors", None))

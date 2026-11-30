@@ -248,12 +248,15 @@ How a kind is taxed is each system's: `TaxSystem.treatment(kind, person, year)` 
 `tax_system.py`) with `contribution_deductible`, `growth_taxed_annually`, `withdrawal` (a `WithdrawalTax` for the
 basis and the earnings, `exempt`, `ordinary` or `capital_gain`, with a `qualified` test), the waterfall
 `treatment_classes` the money falls in, and `penalty(amount, person, year)`. A product's penalty for an early or
-non-qualified withdrawal is its treatment's.
+non-qualified withdrawal is its treatment's, and so is the age from which it ends (`penalty_free_age(person, year)`,
+from `penalty_free_age_rule`): an account of any kind is `is_useable` once its owner reaches that age.
 
 **The U.S. kinds** (`countries/us/accounts.py`, treatments in `countries/us/treatment.py`) are `401k`,
 `traditional_ira`, `roth_ira`, `hsa`, `529` and `inherited_pretax`. Their classes (`Job401kAccount`,
 `TraditionalIRA`, ...) keep their constructors and carry `kind` and `rules`: their limits, RMDs and successors come
-from the rules and their penalties from the U.S. treatment. The old `life_model.limits` functions are re-exports.
+from the rules and their penalties from the U.S. treatment. Their bases (`TaxTreatment`, `TaxAdvantagedAccount`,
+`RetirementAccount`) are in `countries/us/agents/base.py`, still importable from `life_model.base_classes`. The old
+`life_model.limits` functions are re-exports.
 
 **A new country's kinds** need no classes: `RegisteredAccount(owner, kind)` (`account/registered.py`) takes its
 room, eligibility and required minimum from the kind's rules and holds one of its currencies, at the kind's country.

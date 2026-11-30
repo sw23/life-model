@@ -19,11 +19,12 @@ The account grows at 0%, so its balance ends at 5,000 + 5,000 - 2,000 + 6,000 = 
 2029 is 1,000 + 5,000 = 6,000.
 """
 
+import math
 import unittest
 import warnings
 from typing import get_args
 
-from .. import limits
+from .. import base_classes, limits
 from ..account import traditional_IRA
 from ..account.bank import BankAccount
 from ..account.hsa import HealthSavingsAccount, HSAType
@@ -44,6 +45,7 @@ from ..base_classes import TaxAdvantagedAccount, TaxTreatment
 from ..countries import get_country
 from ..countries.us import accounts as us_accounts
 from ..countries.us import treatment as us_treatment
+from ..countries.us.agents import base as us_bases
 from ..countries.us.tax_system import US_TAX_SYSTEM
 from ..dependents.plan529 import Plan529
 from ..ledger import FlowKind
@@ -59,7 +61,7 @@ from ..spec.validate import validate_spec
 from ..tax_system import AccountTreatment
 from ..work.job import Job, Salary
 from .stub_countries import register_stub_countries, stub_fx_config
-from .stub_countries.accounts import ZY_RRSP, ZZ_TFSA, ZZ_TFSA_ANNUAL
+from .stub_countries.accounts import ZY_RRSP, ZZ_RSP, ZZ_TFSA, ZZ_TFSA_ANNUAL
 
 
 def _us_household():
@@ -76,6 +78,14 @@ class TestLimitsReexports(unittest.TestCase):
                 self.assertIs(getattr(limits, name), getattr(us_accounts, name))
         self.assertIs(traditional_IRA.ira_contribution_limit, us_accounts.ira_contribution_limit)
         self.assertIs(traditional_IRA.IRA_CATCH_UP_AGE, us_accounts.IRA_CATCH_UP_AGE)
+
+    def test_the_account_bases_keep_their_legacy_import_path(self):
+        for name in ("TaxTreatment", "TaxAdvantagedAccount", "RetirementAccount"):
+            with self.subTest(name=name):
+                self.assertIs(getattr(base_classes, name), getattr(us_bases, name))
+        self.assertIs(TaxAdvantagedAccount, us_bases.TaxAdvantagedAccount)
+        with self.assertRaisesRegex(AttributeError, "has no attribute 'NoSuchBase'"):
+            base_classes.NoSuchBase  # noqa: B018
 
 
 class TestUSKinds(unittest.TestCase):
@@ -186,6 +196,34 @@ class TestUSKinds(unittest.TestCase):
         self.assertEqual(us_treatment.INHERITED_PRETAX_TREATMENT.penalty(1_000.0, person, year), 0.0)
         self.assertEqual(us_treatment.early_distribution_penalty(0.0, person), 0.0)
 
+    def test_useable_from_the_penalty_free_age_of_the_treatment(self):
+        model, person, job = _us_household()
+        accounts = {
+            "401k": Job401kAccount(job),
+            "traditional_ira": TraditionalIRA(person),
+            "roth_ira": RothIRA(person),
+            "hsa": HealthSavingsAccount(person),
+            "529": Plan529(person),
+            "inherited_pretax": InheritedPretaxAccount(person, 10_000.0, "Sam"),
+        }
+        retirement_age = model.config.retirement.federal_retirement_age
+        hsa_age = model.config.accounts.hsa.non_medical_penalty_age
+        self.assertEqual((retirement_age, hsa_age), (59.5, 65))
+        # 529: a penalty no age ends; inherited pre-tax money: no penalty at all.
+        ages = {"401k": 59.5, "traditional_ira": 59.5, "roth_ira": 59.5, "hsa": 65, "529": math.inf}
+        ages["inherited_pretax"] = 0.0
+        for code, account in accounts.items():
+            with self.subTest(code=code):
+                self.assertEqual(account.treatment().penalty_free_age(person, model.year), ages[code])
+        for age in (58, 62, 66):
+            person.birth_year = model.year - age
+            for code, account in accounts.items():
+                with self.subTest(age=age, code=code):
+                    self.assertEqual(account.is_useable, person.age_years_fractional >= ages[code])
+        person.birth_year = model.year - 62
+        self.assertEqual([code for code, account in accounts.items() if account.is_useable],
+                         ["401k", "traditional_ira", "roth_ira", "inherited_pretax"])  # fmt: skip
+
     def test_tax_treatment_maps_to_us_treatments(self):
         self.assertIs(us_treatment.BY_TAX_TREATMENT[TaxTreatment.PRETAX.value], us_treatment.TRADITIONAL_IRA_TREATMENT)
         self.assertIs(us_treatment.BY_TAX_TREATMENT[TaxTreatment.ROTH.value], us_treatment.ROTH_IRA_TREATMENT)
@@ -233,6 +271,15 @@ class TestRegisteredAccount(unittest.TestCase):
             RegisteredAccount(self.person, ZZ_TFSA, jurisdiction="ZY")
         with self.assertRaisesRegex(ValueError, "is ZZ's, not ZY's"):
             RegisteredAccount(self.person, ZZ_TFSA, country="ZY")
+
+    def test_useable_from_the_penalty_free_age_of_the_kind(self):
+        rsp = RegisteredAccount(self.person, ZZ_RSP)  # penalized before 60
+        tfsa = RegisteredAccount(self.person, ZZ_TFSA)  # no penalty
+        self.assertEqual(rsp.treatment().penalty_free_age(self.person, self.model.year), 60.0)
+        self.assertEqual(tfsa.treatment().penalty_free_age(self.person, self.model.year), 0.0)
+        self.assertEqual((rsp.is_useable, tfsa.is_useable), (False, True))
+        self.person.birth_year = self.model.year - 61
+        self.assertEqual((rsp.is_useable, tfsa.is_useable), (True, True))
 
     def test_room_is_shared_and_restored(self):
         first = RegisteredAccount(self.person, ZZ_TFSA, opening_room=7_000.0)

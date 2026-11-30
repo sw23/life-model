@@ -5,8 +5,8 @@
 
 from dataclasses import dataclass
 
-from ..base_classes import TaxAdvantagedAccount, TaxTreatment
 from ..countries.us.accounts import US_ROTH_IRA
+from ..countries.us.agents.base import TaxAdvantagedAccount, TaxTreatment
 from ..jurisdiction import Jurisdiction
 from ..people.person import Person
 from ..tax.income import IncomeType

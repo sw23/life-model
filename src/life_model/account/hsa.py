@@ -4,8 +4,8 @@
 # https://github.com/sw23/life-model/blob/main/LICENSE
 from enum import Enum
 
-from ..base_classes import TaxAdvantagedAccount, TaxTreatment
 from ..countries.us.accounts import US_HSA
+from ..countries.us.agents.base import TaxAdvantagedAccount, TaxTreatment
 from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..people.person import Person

@@ -9,7 +9,7 @@ from decimal import ROUND_DOWN, Decimal
 from typing import TYPE_CHECKING
 
 from ..model import snap_money
-from ..people.tax_unit import TaxUnit
+from ..people.payment_unit import PaymentUnit
 
 if TYPE_CHECKING:
     from ..people.person import Person
@@ -40,7 +40,7 @@ def _money(value: Decimal | float, name: str) -> Decimal:
 
 
 def _bank_cash(owner: "Person") -> Decimal:
-    balance = snap_money(TaxUnit.for_member(owner).bank_account_balance)
+    balance = snap_money(PaymentUnit.for_member(owner).bank_account_balance)
     return Decimal(str(balance)).quantize(_CENT, rounding=ROUND_DOWN)
 
 
@@ -48,7 +48,7 @@ def _bank_cash_after_tax(owner: "Person") -> Decimal:
     """The household's bank cash less the tax it still owes this year and from last year's return."""
     from ..policies import unit_tax_holdback
 
-    unit = TaxUnit.for_member(owner)
+    unit = PaymentUnit.for_member(owner)
     balance = snap_money(max(0.0, unit.bank_account_balance - unit_tax_holdback(unit)))
     return Decimal(str(balance)).quantize(_CENT, rounding=ROUND_DOWN)
 
@@ -134,7 +134,7 @@ def closing_transfer_tax(owner: "Person", price: float, *, jurisdiction=None) ->
     if charge is None or charge.amount <= 0:
         return 0.0
     amount = charge.amount
-    currency = TaxUnit.for_member(owner).currency
+    currency = PaymentUnit.for_member(owner).currency
     if charge.currency != currency:
         amount = owner.model.fx.convert(amount, charge.currency, currency)
     return round_money(amount)

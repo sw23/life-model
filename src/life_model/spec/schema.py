@@ -3827,7 +3827,7 @@ class DieEvent(EventBase):
 # the country fragments at the end of this module (``_assemble``).
 
 
-#: Payment sources of the household waterfall: the treatment classes (``people.tax_unit.DEFAULT_WITHDRAWAL_ORDER``)
+#: Payment sources of the household waterfall: the treatment classes (``people.payment_unit.DEFAULT_WITHDRAWAL_ORDER``)
 #: and their legacy names (``account.classes.SOURCE_ALIASES``).
 WithdrawalSource = Literal[
     "cash",
@@ -3844,7 +3844,7 @@ WithdrawalSource = Literal[
     "roth_earnings",
 ]
 
-#: Non-bank waterfall sources that accept a balance floor (``people.tax_unit.WITHDRAWAL_FLOOR_SOURCES``).
+#: Non-bank waterfall sources that accept a balance floor (``people.payment_unit.WITHDRAWAL_FLOOR_SOURCES``).
 WithdrawalFloorSource = Literal[
     "fixed_income", "taxable", "tax_deferred", "tax_free", "reserve", "brokerage", "pretax", "roth"
 ]
@@ -3895,7 +3895,7 @@ class HouseholdSpec(SpecModel):
     @classmethod
     def _valid_order(cls, value: list[str] | None) -> list[str] | None:
         if value is not None:
-            from ..people.tax_unit import validate_withdrawal_order
+            from ..people.payment_unit import validate_withdrawal_order
 
             validate_withdrawal_order(value)
         return value
@@ -3904,7 +3904,7 @@ class HouseholdSpec(SpecModel):
     @classmethod
     def _valid_floors(cls, value: Any) -> dict[str, float] | None:
         if value is not None:
-            from ..people.tax_unit import validate_withdrawal_floors
+            from ..people.payment_unit import validate_withdrawal_floors
 
             return validate_withdrawal_floors(value) or None
         return value

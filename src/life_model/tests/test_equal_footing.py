@@ -186,7 +186,7 @@ class TestWithoutTheUSPack(unittest.TestCase):
     @pytest.mark.xfail(
         strict=True,
         reason="waits for a neutral base config that names no pack, and neutral modules that import nothing from the "
-        "U.S. pack (the account base classes first)",
+        "U.S. pack (the income ledger's U.S. properties first)",
     )
     def test_an_interpreter_without_the_us_pack_runs_the_household(self):
         done = subprocess.run(
