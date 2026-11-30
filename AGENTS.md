@@ -124,8 +124,9 @@ fixtures use only synthetic names (a test enforces an allowlist).
   RSU vests as supplemental wages), `Person(estimated_payments=EstimatedPayments(...))` pays quarterly; such a
   unit's December settlement figures the return and accrues the balance due (`TaxDue:<id>`, a liability) or
   refund (`TaxRefund:<id>`, an asset), paid in April. Without either the year settles as a December lump.
-  These run through the tax systems: a job asks its work country's `TaxSystem.payroll` for the payroll items
-  (FICA) and its owner's residence system's `withholding` for the income tax (`countries/us/payroll.py`), and
+  These run through the tax systems: a job asks its own country's `TaxSystem.payroll` for the payroll items
+  (FICA; the system reads where the work is done, `Job.work_country`: the owner's residence for a remote job) and
+  its owner's residence system's `withholding` for the income tax (`countries/us/payroll.py`), and
   the payment unit asks each system for its `instalments` and settles each system's balance in its calendar's
   `settlement_month`, in its currency (another system's labels are `TaxDue:<id>:<cc>` / `TaxRefund:<id>:<cc>`,
   held in `Person.tax_balances`).
@@ -191,7 +192,7 @@ fixtures use only synthetic names (a test enforces an allowlist).
 - **Public pensions.** `Country.public_pensions` lists a country's programs (`PublicPension`,
   `public_pension.py`); each person's record in a program (`CoverageRecord` of covered earnings, or
   `ResidenceRecord` from the residence timeline) is in `profile(cc).pension_records`. A job writes coverage on every
-  payment from its work system's `covered_earnings` (with or without a withholding policy), never to a pension object
+  payment from its own country's system's `covered_earnings` (with or without a withholding policy), never to a pension object
   directly. U.S. Social Security is `USSocialSecurity` (`countries/us/social_security.py`, with §86); the person's
   claim is still `SocialSecurity` (its `income_history` is a view of the U.S. record), any other program's a
   `PublicPensionClaim`; both register in `person.public_pension_claims`, and `claim_public_pension(program)` is the

@@ -28,7 +28,15 @@ new residence), then runs these steps in the events stage, each posting its type
    (`spending_converted`, `spending_replaced`); a bridge plan's premium is charged from this month, in the new
    currency.
 6. **Jobs.** Jobs in the old country end, unless `remote_from` lists the new one (`job_ended_by_move`,
-   `job_kept_remote`).
+   `job_kept_remote`); a kept job is then worked from the new country.
+
+**Where the work is done.** A job's work is done in its own country (`jurisdiction`), or where its owner lives when
+that is a country in its `remote_from` (`Job.work_country`): a remote job is worked from home. Pay for work is
+sourced where the work is done, so a job's wage and self-employment entries carry that country as their
+`source_country`; when it is not the job's own country they also name the employer's (`attributes["employer_country"]`)
+and, for a detached worker (`Job(detached=True)`, spec `detached: true`: an employee the employer sent abroad for a
+while), the first month of the posting (`attributes["posted"]`). The job's payroll and its pension coverage are still
+asked of its own country's system, which reads where the work is done.
 
 From then on every tax system decides, each year, how it is connected to the person (below).
 
@@ -45,7 +53,7 @@ mechanism reads.
 | `articles` | income category -> `Article(taxed_by, source_cap_pct, residence_inclusion_pct)` | withholding at source, the treaty-rate credit, the residence systems' inclusion (`residence_inclusion`) |
 | `deferral_recognition` | country -> the foreign account classes it treats as deferred (`Recognition(account_class, requires_election)`) | the foreign-account rule |
 | `resourcing` | `Resourcing(categories)`: the citizenship country re-sources income its residence country taxed | the coordinator |
-| `totalization` | `Totalization`: linked public pension programs | the public pensions |
+| `totalization` | `Totalization`: linked public pension programs, and the coverage rules (`CoverageRules`) | the public pensions; the payroll systems |
 | `estate` | the estate article | the country packs |
 
 The income categories are `wages`, `pension` (periodic), `pension_lump_sum`, `public_pension`, `dividends`,
@@ -201,6 +209,12 @@ account step stops contributions the owner may no longer make.
   linked program's periods for eligibility, and the benefit of a person eligible only that way is the program's
   benefit on the combined periods times its own share of them (`PublicPensionDefaults.payable_benefit`). A program
   whose formula is not proportional to its periods says what it pays on a number of periods (`benefit_for_periods`).
+- **Coverage.** A `Totalization`'s `coverage` (`CoverageRules(detached_years=5, self_employment="residence")`) says
+  which country's social security alone covers work both countries' would: an employee's work is the country's where
+  it is done, except a detached worker's, which stays with the employer's country for the first `detached_years` of
+  the posting; self-employment is the country of residence's (or, with `self_employment="work"`, where it is done).
+  `covering_country` answers for a month; work it does not place in the pair (in a third country) is left to each
+  country's law.
 - **Payment abroad** is the program's rule (`payable_abroad`): with `abroad_minimum_years`, a person living outside
   the program's country is paid only on that many years of its own record.
 - **Tax** on a benefit paid abroad is each system's: the source country's `NonresidentWithholding` (capped, or
@@ -241,15 +255,20 @@ U.S. person for the year.
 
 **What the U.S. return sees.** Each person's income ledger carries a U.S. view (`IncomeLedger.view`):
 
-- a non-resident month keeps only effectively connected income (the wages and self-employment income of a U.S. job;
-  a job's work is sourced in its country) and the return's own adjustments. The other U.S.-source income of those
+- a non-resident month keeps only effectively connected income (wages and self-employment income for work done in the
+  U.S.: pay for services is sourced where they are performed, IRC §861(a)(3), §862(a)(3)) and the return's own
+  adjustments. The other U.S.-source income of those
   months is FDAP income, taxed apart at 30% (IRC §871(a)) or the treaty's cap, Social Security at 30% of 85%;
   interest and capital gains are exempt (§871(h), (i), (a)(2)). A U.S. pension withholds the tax as it pays
   (`NonresidentWithholding`, credited as federal withholding); the rest is due with the return
   (`penalties["nonresident_alien_tax"]` on the return);
-- FICA wages are kept only where FICA applies: a U.S. job (an American employer), or a foreign affiliate's job under
-  a §3121(l) agreement (`people[].us.section_3121l_affiliates`, by the affiliate's country). A totalization agreement
-  whose `Totalization.coverage` is `"residence"` moves the coverage to the country the person lives in;
+- FICA wages are kept only where FICA applies (`us_covers`): work done in the U.S., whoever the employer
+  (§3121(b)(A)); work abroad of a U.S. citizen or resident (a citizen or green-card holder, or a person living in the
+  U.S. that month) for an American employer (a U.S. job, §3121(b)(B), (h)) or a foreign affiliate under a §3121(l)
+  agreement (`people[].us.section_3121l_affiliates`, by the affiliate's country). Self-employment income bears the
+  SECA tax unless the person is a non-resident alien (§1402(b)). A totalization agreement's `CoverageRules` with the
+  other country concerned then exempts work it gives to that country (§3101(c), §1401(c)); U.S. Social Security
+  credits and FICA withheld from a U.S. job follow the same answer;
 - for a U.S. person, a foreign account is booked under the U.S. treatment (`withdrawal_entries`): a kind a treaty
   recognizes for the U.S. is deferred (withdrawals of earnings are income, of contributions free, except the
   contributions of a person who became a U.S. person later that the pension's country deducted: IRC §72(w)); any
@@ -331,8 +350,9 @@ FBAR and Form 8938 are not modeled) and `medicare_part_b_gap` (a U.S. person abr
 | Health gaps | No public premium in the waiting months; a bridge plan is a flat monthly premium. | Medical costs incurred while uncovered. |
 | U.S. tax residence | Months of residence (the substantial presence test approximated); a citizen or green-card holder abroad is a U.S. person. | Day counts, the first-year choice, the closer-connection exception, and treaty tie-breakers. |
 | U.S. dual-status year | No standard deduction and no head of household for the whole return; separate returns without the election. | The non-resident part's itemized-deduction limits and the year-end-resident spouse's own rules. |
-| U.S. source of a job's pay | The job's country (its jurisdiction). | Where each day's work is performed. |
-| FICA on a job abroad | A U.S. job is covered; a foreign job only under §3121(l) or a totalization assignment by residence. | Work physically in the U.S. for a foreign employer, the detached-worker period, and Social Security credits for §3121(l) wages. |
+| Where a job's work is done | Its own country, or the owner's residence when that is a country in `remote_from`, for the whole month. | Days worked in another country (a business trip, a commuter's split month), and the §861(a)(3) exception for a short stay. |
+| FICA and the SECA tax across the border | §3121(b) and (l), §1402(b) by the month's work country, employer and residence; a totalization agreement's rules by country. | Social Security credits for a foreign employer's wages FICA covers (work in the U.S., §3121(l)): the job's own country's system records its coverage; and an agreement's own exceptions (a nationality rule, crews, government workers). |
+| A detached worker | Covered by the employer's country for the agreement's period from the first month worked in the other country (the job's start, or the arrival on the residence timeline, the run's first month at the earliest). | Whether the posting was expected to last longer (which ends it at once), extensions, and a certificate of coverage. |
 | U.S. FDAP tax | 30% or the treaty cap on the non-resident months' U.S.-source dividends, pensions and other income; Social Security at 25.5%; interest and gains exempt. | Withholding by other payers (dividends are taxed on the return), and the 183-day capital gains rule. |
 | Form 1116 limit | Gross foreign-source income over the return's total income, by passive and general categories; re-sourced income in a separate category for each treaty and category (§904(d)(6), Treas. Reg. §1.904-4(k)), with its own carryovers. | Allocating deductions, and the qualified dividend and capital gain adjustments. |
 | A state's part-year return after months abroad | The income of the months abroad is in the year's income but taxed by no state; the exclusion is left out; the year-end additions are spread evenly over the months. | A state that follows the federal exclusion (its year's income would be less), and when in the year a fund's value or a loan's exchange gain arose. |

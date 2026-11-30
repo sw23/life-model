@@ -122,11 +122,23 @@ and the ZZ pension he is, and his PIA is the pro rata PIA of 20 CFR 404.1918:
 A ZZ pension does not reduce Social Security (no Windfall Elimination Provision: the Social Security Fairness Act
 repealed it for benefits payable for months after December 2023).
 
-**FICA on a foreign employer's wages** (:class:`TestFicaCoverage`). Alex, a U.S. citizen in Texas, works for a ZZ
-employer for 400,000 ZZD a year ($100,000): no FICA (it was $7,650 = 7.65% of $100,000 before; the job is a foreign
-employer's). A U.S. job paying $100,000 has FICA of $7,650; so does the ZZ job when the ZZ employer is a foreign
-affiliate under a §3121(l) agreement. A U.S. citizen living in ZY on a U.S. job pays FICA ($7,650), unless the
-totalization agreement assigns coverage to the country of residence: then none.
+**FICA and where the work is done** (:class:`TestFicaCoverage`). FICA is 7.65% (6.2% + 1.45%) of $100,000 =
+**$7,650**; the SECA tax on $100,000 of profit 15.3% x 92.35% x 100,000 = **$14,129.55**. A job's work is done in its
+own country, or where its owner lives when the job is worked remotely from there (``remote_from``).
+
+* Alex, a U.S. citizen in Texas, works in ZZ for a ZZ employer (400,000 ZZD, $100,000): no FICA (work abroad for a
+  foreign employer, §3121(b)); with the ZZ employer a §3121(l) affiliate: **7,650**. The same job worked from Texas:
+  **7,650** (work in the U.S., whoever the employer, §3121(b)(A)). A U.S. job in Texas: **7,650**.
+* A U.S. citizen living in ZY on a U.S. job worked from ZY: **7,650** without a totalization agreement (an American
+  employer, §3121(b)(B)); under one, none (the work is ZY's, §3101(c)), unless he is a detached worker:
+  **7,650** in his first five years, and with an agreement of six months **3,825** (January to June).
+* Ann, a ZY citizen living in ZY, works for a U.S. employer: commuting to the U.S., FICA **7,650** and the wages are
+  U.S.-source effectively connected income; worked from ZY, neither (a non-resident alien working abroad: foreign-
+  source pay, §862(a)(3)).
+* Self-employment: Ann's U.S. business ($100,000 of profit, done in the U.S.) bears no SECA tax (§1402(b)), so no
+  half of it is deducted: no standard deduction (a non-resident alien), the 20% business income deduction 20,000,
+  taxable 80,000, tax 1,240 + 4,560 + 22% x 29,600 = **12,312**. A U.S. citizen's business in ZY bears **14,129.55**, and none under a totalization agreement (self-employment is the
+  residence country's, §1401(c)).
 
 **A non-resident alien's FDAP income** (:class:`TestANonresidentAliensFDAP`). Ann, a ZY citizen living in ZY, holds a
 U.S. brokerage account of $100,000 paying a 2% dividend (about $2,000, paid quarterly and reinvested) and a U.S. bank
@@ -761,23 +773,38 @@ class TestTreatyResidenceInclusion(unittest.TestCase):
 
 
 class TestFicaCoverage(unittest.TestCase):
-    def _fica(self, *, job_country="ZZ", lives="TX", treaty=None, affiliates=()):
+    def _fica(
+        self, *, job_country="ZZ", lives="TX", treaty=None, affiliates=(), remote=False, detached=False,
+        citizen="US", kind="w2",
+    ):  # fmt: skip
         register_stub_countries(self)
         if treaty is not None:
             register_us_zy_treaty(self, totalization=treaty)
         model = _model()
-        kwargs = {"state": lives} if lives == "TX" else {"country": lives, "citizenships": ["US"]}
+        kwargs = {"state": lives} if lives == "TX" else {"country": lives, "citizenships": [citizen]}
         alex = _person(model, "Alex", 40, **kwargs)
         BankAccount(alex, company="USD Bank", balance=50_000, interest_pct=0.0)
         if affiliates:
             alex.connect_country("US").elections["section_3121l_affiliates"] = list(affiliates)
-        salary = 400_000 if job_country == "ZZ" else 100_000
-        Job(alex, company="Works", salary=Salary(model, base_annual=salary), jurisdiction=job_country)
+        salary = {"ZZ": 400_000, "ZY": 800_000}.get(job_country, 100_000)
+        remote_from = ["US" if lives == "TX" else lives] if remote else None
+        Job(
+            alex, company="Works", salary=Salary(model, base_annual=salary), jurisdiction=job_country,
+            remote_from=remote_from, detached=detached, kind=kind,
+        )  # fmt: skip
         _run(self, model)
-        tax_return = model.tax_returns[(2026, alex.unique_id)]
+        self.alex = alex
+        try:
+            tax_return = model.tax_returns[(2026, alex.unique_id)]
+        except KeyError:  # no U.S. return: nothing the U.S. taxes
+            self.tax_return = None
+            return 0.0
+        self.tax_return = tax_return
+        if kind == "self_employed":
+            return tax_return.self_employment_tax
         return tax_return.social_security_tax + tax_return.medicare_tax
 
-    def test_a_foreign_employers_wages_bear_no_fica(self):
+    def test_a_foreign_employers_wages_for_work_abroad_bear_no_fica(self):
         self.assertAlmostEqual(self._fica(), 0.0, places=6)
 
     def test_a_us_employers_wages_do(self):
@@ -786,11 +813,71 @@ class TestFicaCoverage(unittest.TestCase):
     def test_a_section_3121l_affiliate_brings_its_wages_under_fica(self):
         self.assertAlmostEqual(self._fica(affiliates=("ZZ",)), 7_650.0, places=6)
 
-    def test_a_us_job_abroad_is_covered_unless_the_totalization_agreement_says_residence(self):
-        self.assertAlmostEqual(self._fica(job_country="US", lives="ZY"), 7_650.0, places=6)
+    def test_work_in_the_us_is_covered_whoever_the_employer(self):
+        self.assertAlmostEqual(self._fica(remote=True), 7_650.0, places=6)
+
+    def test_a_us_job_worked_abroad_is_covered_unless_the_agreement_gives_it_to_the_work_country(self):
+        from ..countries.us.social_security import US_SOCIAL_SECURITY
+        from ..public_pension import CoverageRules
+
+        self.assertAlmostEqual(self._fica(job_country="US", lives="ZY", remote=True), 7_650.0, places=6)
+        self.assertAlmostEqual(US_SOCIAL_SECURITY.record_for(self.alex).earnings(2026), 100_000.0, places=6)
         self.doCleanups()
-        coverage = Totalization(coverage="residence")
-        self.assertAlmostEqual(self._fica(job_country="US", lives="ZY", treaty=coverage), 0.0, places=6)
+        rules = Totalization(coverage=CoverageRules())
+        self.assertAlmostEqual(self._fica(job_country="US", lives="ZY", remote=True, treaty=rules), 0.0, places=6)
+        self.assertEqual(US_SOCIAL_SECURITY.record_for(self.alex).earnings(2026), 0.0)
+        self.doCleanups()
+        detached = self._fica(job_country="US", lives="ZY", remote=True, treaty=rules, detached=True)
+        self.assertAlmostEqual(detached, 7_650.0, places=6)
+        self.doCleanups()
+        six_months = Totalization(coverage=CoverageRules(detached_years=0.5))
+        half = self._fica(job_country="US", lives="ZY", remote=True, treaty=six_months, detached=True)
+        self.assertAlmostEqual(half, 3_825.0, places=6)
+
+    def test_a_nonresident_aliens_pay_follows_where_the_work_is_done(self):
+        commuting = self._fica(job_country="US", lives="ZY", citizen="ZY")
+        self.assertAlmostEqual(commuting, 7_650.0, places=6)
+        self.assertAlmostEqual(self.tax_return.total_income, 100_000.0, places=6)
+        self.doCleanups()
+        self.assertEqual(self._fica(job_country="US", lives="ZY", citizen="ZY", remote=True), 0.0)
+        self.assertIsNone(self.tax_return)  # the U.S. taxes none of her income: no return
+
+    def test_a_detached_job_in_the_spec(self):
+        from ..spec import loads
+        from ..spec.builder import build_model
+        from ..spec.extract import spec_from_model
+
+        register_stub_countries(self, fragments=True)
+        spec = loads(ABROAD_SPEC.replace(
+            "    accounts:\n",
+            "    jobs:\n      - {id: posted, company: US Works, salary_annual: 100000, remote_from: [ZY], detached: true}\n"
+            "    accounts:\n",
+        ))  # fmt: skip
+        undetached = loads(
+            ABROAD_SPEC.replace("    accounts:\n", "    jobs:\n      - {company: W, salary_annual: 1}\n    accounts:\n")
+        )
+        self.assertNotIn("detached", undetached.model_dump()["people"][0]["jobs"][0])
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            model = build_model(spec, seed=1)
+
+        (job,) = [agent for agent in model.agents if isinstance(agent, Job)]
+        self.assertTrue(job.detached)
+        self.assertTrue(spec_from_model(model).people[0].jobs[0].detached)
+
+    def test_self_employment_tax(self):
+        from ..public_pension import CoverageRules
+
+        self.assertEqual(self._fica(job_country="US", lives="ZY", citizen="ZY", kind="self_employed"), 0.0)
+        self.assertAlmostEqual(self.tax_return.total_income, 100_000.0, places=6)
+        self.assertAlmostEqual(self.tax_return.federal_tax, single_tax(80_000), places=6)
+        self.doCleanups()
+        citizen = self._fica(job_country="ZY", lives="ZY", kind="self_employed")
+        self.assertAlmostEqual(citizen, 100_000 * 0.9235 * 0.153, places=6)
+        self.assertAlmostEqual(citizen, 14_129.55, places=2)
+        self.doCleanups()
+        rules = Totalization(coverage=CoverageRules())
+        self.assertEqual(self._fica(job_country="ZY", lives="ZY", kind="self_employed", treaty=rules), 0.0)
 
 
 class TestANonresidentAliensFDAP(unittest.TestCase):

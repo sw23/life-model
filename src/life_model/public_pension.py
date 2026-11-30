@@ -14,7 +14,7 @@ record. :class:`PublicPensionDefaults` supplies the optional parts.
 :class:`~life_model.people.country_profile.CountryProfile` (``profile.pension_records[program]``):
 
 * a :class:`CoverageRecord` holds covered earnings by year and, where the program counts them, contribution
-  months. Jobs write it: each payment's covered earnings go to the record of every program the job's work-country
+  months. Jobs write it: each payment's covered earnings go to the record of every program the job's own country's
   tax system says covers it (:meth:`TaxSystem.covered_earnings <life_model.tax_system.TaxSystem.covered_earnings>`),
   whether or not the job withholds;
 * a :class:`ResidenceRecord` is derived from the residence timeline (``Person.residence_years``).
@@ -40,7 +40,7 @@ Taxing a benefit is each tax system's job (the U.S. §86 is in the U.S. filing u
 """
 
 import math
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
@@ -49,6 +49,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "CoverageRecord",
+    "CoverageRules",
     "CoveredYear",
     "PublicPension",
     "PublicPensionDefaults",
@@ -393,6 +394,64 @@ def record_covered_earnings(person: Any, credits: Iterable[Any], year: int) -> N
         get_public_pension(credit.program).record_for(person).add(credit.amount, year, months=credit.months)
 
 
+#: Where :class:`CoverageRules` put a self-employed person: the country of residence, or where the work is performed.
+SELF_EMPLOYMENT_COVERAGE = ("residence", "work")
+
+
+@dataclass(frozen=True)
+class CoverageRules:
+    """A totalization agreement's rules for work both countries' social security would cover: which one country's
+    alone covers it, the other exempting it (each agreement has its own; the defaults are the usual pattern):
+
+    * an employee is covered where the work is performed (territoriality), except a detached worker, an employee
+      their employer sent to work in the other country (``Job(detached=True)``), who stays covered by the
+      employer's country for the first ``detached_years`` of the posting (None: the agreement has no such rule);
+    * a self-employed person is covered by the country of residence (``self_employment="residence"``) or where the
+      work is performed (``"work"``).
+
+    Work the rules do not place in either country (lived or performed in a third country) is left to each country's
+    own law. The payroll systems read it (:meth:`covering_country`).
+    """
+
+    detached_years: float | None = 5.0
+    self_employment: str = "residence"
+
+    def __post_init__(self) -> None:
+        if self.detached_years is not None and self.detached_years < 0:
+            raise ValueError(f"CoverageRules.detached_years must be non-negative, got {self.detached_years!r}")
+        if self.self_employment not in SELF_EMPLOYMENT_COVERAGE:
+            raise ValueError(
+                f"CoverageRules.self_employment must be one of {SELF_EMPLOYMENT_COVERAGE}, got {self.self_employment!r}"
+            )
+
+    def covering_country(
+        self,
+        pair: "frozenset[str]",
+        *,
+        self_employed: bool,
+        work: str,
+        employer: str,
+        residence: str,
+        posted_months: int | None = None,
+    ) -> str | None:
+        """The country of ``pair`` whose social security alone covers one month's work, or None when the rules do
+        not place it in the pair: ``work`` is the country the work is performed in, ``employer`` the employer's (the
+        business's, for self-employment), ``residence`` the worker's, and ``posted_months`` the months of a detached
+        worker's posting so far, this one included (None: not a detached worker)."""
+        if self_employed:
+            country = residence if self.self_employment == "residence" else work
+        elif (
+            posted_months is not None
+            and self.detached_years is not None
+            and employer != work
+            and posted_months <= self.detached_years * 12
+        ):
+            country = employer
+        else:
+            country = work
+        return country if country in pair else None
+
+
 @dataclass(frozen=True)
 class Totalization:
     """A totalization agreement's data on a :class:`~life_model.countries.treaties.Treaty` (no packaged treaty
@@ -401,18 +460,24 @@ class Totalization:
     ``programs`` lists the linked program pairs (each pair order-free). A program short of its own minimum then
     counts the linked program's periods for eligibility; the benefit is prorated by the program's own rule.
 
-    ``coverage`` is the agreement's rule for which country's payroll contributions cover a worker whose job is in one
-    country while they live in the other: ``"residence"`` (the country they live and work in) or ``"employer"`` (the
-    job's country, a detached worker); None leaves each country's own law (the payroll systems read it).
+    ``coverage`` is the agreement's :class:`CoverageRules` (a mapping of its fields is accepted): which country's
+    social security covers work both would cover. None: the agreement assigns none, and each country applies its own
+    law.
     """
 
     programs: frozenset[frozenset[str]] = frozenset()
-    coverage: str | None = None
+    coverage: "CoverageRules | None" = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "programs", frozenset(frozenset(pair) for pair in self.programs))
-        if self.coverage not in (None, "residence", "employer"):
-            raise ValueError(f"Totalization.coverage must be 'residence', 'employer' or None, got {self.coverage!r}")
+        coverage = self.coverage
+        if isinstance(coverage, Mapping):
+            coverage = CoverageRules(**dict(coverage))
+            object.__setattr__(self, "coverage", coverage)
+        if coverage is not None and not isinstance(coverage, CoverageRules):
+            raise TypeError(
+                f"Totalization.coverage must be a CoverageRules (or a mapping of its fields), got {coverage!r}"
+            )
 
     def links(self, program_a: str, program_b: str) -> bool:
         """Whether the agreement links the two programs."""

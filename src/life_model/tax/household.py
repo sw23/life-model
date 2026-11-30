@@ -117,7 +117,18 @@ def students(unit: "TaxUnit") -> list[Student]:
 
 
 def se_profits(unit: "TaxUnit") -> list[float]:
+    """Each member's Schedule SE profit: the self-employment income the SECA tax applies to (on a return abroad,
+    :meth:`~life_model.countries.us.cross_border.USIncomeView.self_employment_covered`)."""
+    if getattr(unit, "abroad", None) is not None:
+        return [_se_profit(m) for m in unit.members]
     return [m.income.self_employment_income for m in unit.members]
+
+
+def _se_profit(member: "Person") -> float:
+    from ..countries.us.cross_border import view_of
+
+    view = view_of(member)
+    return view.self_employment_covered() if view is not None else member.income.self_employment_income
 
 
 def ss_wages(unit: "TaxUnit") -> list[float]:
@@ -689,8 +700,7 @@ def post_year_end_adjustments(unit: "TaxUnit") -> None:
     """
     config = unit.config
     base = config.tax.fica.social_security_max_income
-    for member in unit.members:
-        profit = member.income.self_employment_income
+    for member, profit in zip(unit.members, se_profits(unit), strict=True):
         if profit > 0:
             se = self_employment_tax(profit, min(max(0.0, member.fica_wages), base), config)
             if se.deduction > 0:

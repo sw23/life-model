@@ -74,7 +74,8 @@ U.S. outputs byte-identical.
   and successor are the kind's country's wherever the owner lives (a TFSA is Canadian in France too);
 - the **residence country** owns public health coverage and the mortality table;
 - the **property's country** owns the property rules (mortgage insurance, transfer tax, probate);
-- the **work country's** system decides a job's payroll and the pension coverage it earns;
+- the **work country's** system (the job's own country's: its `jurisdiction`) decides a job's payroll and the pension
+  coverage it earns, reading where the work is done (`Job.work_country`: the owner's residence for a remote job);
 - the **household** owns how it pays: one payment unit, one waterfall, whatever systems tax its members.
 
 | Protocol | Module | Slot | What it is |
@@ -402,8 +403,10 @@ more than one country that part is kept on the U.S. return's copies of the entri
 the shared entries carry only the gross; in a U.S.-only model it is written on the entries.
 
 **Totalization.** `Treaty.totalization` is a `Totalization` linking program pairs: a program short of its minimum
-counts the linked program's periods (`totalized_periods`); the benefit stays the program's own rule. No packaged
-treaty carries the data.
+counts the linked program's periods (`totalized_periods`); the benefit stays the program's own rule. Its `coverage`
+(`CoverageRules`) says which country's social security alone covers work both would (territorial for an employee,
+with a detached-worker period; residence or work for self-employment); a payroll system reads it. No packaged treaty
+carries the data.
 
 **U.S. Social Security** is `USSocialSecurity` (`countries/us/social_security.py`). The person's claim is
 `SocialSecurity` (`insurance/social_security.py`): its constructor and the spec's `people[].social_security` are the

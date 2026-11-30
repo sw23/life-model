@@ -206,21 +206,27 @@ class IncomeLedger:
         """Append an income entry (``source`` labels it for the tax return; keyword-only).
 
         ``origin`` is the agent that produced it: the entry takes its ``currency`` and its jurisdiction's
-        country as ``source_country``. ``currency`` / ``source_country`` set them directly (an
+        country as ``source_country`` (or, for an origin with ``income_source()``, a job, the source country and
+        attributes that gives: where the work is performed). ``currency`` / ``source_country`` set them directly (an
         amount the U.S. return figures itself, such as a deduction, is in :data:`US_TAX_CURRENCY`).
         ``attributes`` is the producer's description of the income (:attr:`IncomeEntry.attributes`).
         """
         entry = self._entry(income_type, amount, fica_wages, 0.0, source, origin, currency, source_country)
         if attributes is not None:
-            entry.attributes = attributes
+            entry.attributes = {**(entry.attributes or {}), **attributes}
         self.append(entry)
 
     def _entry(self, income_type, amount, fica_wages, gross, source, origin, currency, source_country) -> IncomeEntry:
+        attributes = None
         if origin is not None:
             currency = origin.currency if currency is None else currency
             if source_country is None:
-                place = getattr(origin, "jurisdiction", None)
-                source_country = None if place is None else place.country
+                sourcing = getattr(origin, "income_source", None)
+                if sourcing is not None:
+                    source_country, attributes = sourcing()
+                else:
+                    place = getattr(origin, "jurisdiction", None)
+                    source_country = None if place is None else place.country
         year = None
         if currency is not None and currency != US_TAX_CURRENCY and self.year_clock is not None:
             year = self.year_clock()
@@ -235,6 +241,7 @@ class IncomeLedger:
             source_country=source_country,
             year=year,
             origin=origin,
+            attributes=attributes,
         )
 
     def _month(self) -> int | None:

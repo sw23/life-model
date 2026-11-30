@@ -84,7 +84,13 @@ def withholds_from(job: "Job") -> bool:
 
 def fica(job: "Job", pay: Pay) -> list[PayrollItem]:
     """Social Security and Medicare withheld from ``pay`` by ``job``'s employer (per employer: two employers can
-    over-withhold Social Security, credited on the return), in ``pay``'s currency."""
+    over-withhold Social Security, credited on the return), in ``pay``'s currency; none for pay they do not cover
+    (:func:`~life_model.countries.us.cross_border.job_covered`, in a model with more than one country)."""
+    if job.model.multi_country:
+        from .cross_border import job_covered
+
+        if not job_covered(job):
+            return []
     if _foreign(pay):
         return _in_pay_currency(job, pay, _fica_usd(job, _pay_in_usd(job, pay)))
     return _fica_usd(job, pay)

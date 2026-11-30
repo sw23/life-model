@@ -594,6 +594,7 @@ class _Extractor:
                     stock_plan=self.stock_plan(job.stock_plan) if job.stock_plan is not None else None,
                     payroll=payroll,
                     remote_from=list(job.remote_from) or None,
+                    detached=True if job.detached else None,
                     **self.situs(job),
                     **self.item_blocks(job, "Job"),
                 )

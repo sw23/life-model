@@ -19,16 +19,20 @@ non-resident alien married to a U.S. person as a U.S. person for the year, so th
 **What the return sees** (:class:`USIncomeView`, installed on each member's income ledger, ``IncomeLedger.view``):
 
 * in a ``RESIDENT`` or ``CITIZEN_ABROAD`` month, every entry;
-* in a ``NONRESIDENT`` month, only effectively connected income (wages and self-employment income of a U.S. job:
-  a job's work is sourced in its country) and the return's own adjustments (entries without a source country).
+* in a ``NONRESIDENT`` month, only effectively connected income (wages and self-employment income for work performed
+  in the U.S.: pay for services is sourced where they are performed, IRC §861(a)(3), :attr:`Job.work_country
+  <life_model.work.job.Job.work_country>`) and the return's own adjustments (entries without a source country).
   The other U.S.-source income of those months is FDAP income, taxed apart at 30% (IRC §871(a)) or the treaty's cap
   (:data:`US_NONRESIDENT`), and foreign-source income is not taxed;
 * in a ``RESIDENT`` month, the share of foreign-source income a treaty article has the residence country include
   (``Article.residence_inclusion_pct``, :func:`~life_model.cross_border.residence_inclusion`); not for a U.S. person
   abroad, whom the U.S. taxes as a citizen;
-* FICA wages only where FICA applies (:func:`fica_covered`): wages from an American employer (a U.S. job), or from
-  a foreign affiliate covered by a §3121(l) agreement (``section_3121l_affiliates``, by the affiliate's country),
-  unless a totalization agreement assigns the coverage to the other country (:attr:`Totalization.coverage`).
+* FICA wages only where FICA applies, and self-employment income for the SECA tax only where it applies
+  (:func:`us_covers`): work performed in the U.S. whoever the employer (§3121(b)); work abroad of a U.S. citizen or
+  resident for an American employer (a U.S. job) or for a foreign affiliate under a §3121(l) agreement
+  (``section_3121l_affiliates``, by the affiliate's country); self-employment of anyone but a non-resident alien
+  (§1402(b)); in each case unless a totalization agreement assigns the work to the other country
+  (:class:`~life_model.public_pension.CoverageRules`, §3101(c), §1401(c)).
 
 **The dual-status return.** A return with a member who is a non-resident alien in any month of the year has no
 standard deduction, no head of household status (IRS Pub. 519, "Restrictions for Dual-Status Taxpayers") and no joint
@@ -79,8 +83,10 @@ __all__ = [
     "fica_covered",
     "install_views",
     "is_us_person",
+    "job_covered",
     "joint_filing_allowed",
     "resourced_category",
+    "us_covers",
     "us_kinds",
     "us_setting",
     "view_of",
@@ -248,9 +254,8 @@ def joint_filing_allowed(first: Any, second: Any, year: int) -> bool:
     return all(NONRESIDENT not in us_kinds(person, year) for person in (first, second))
 
 
-def _totalization_coverage(country: str) -> "str | None":
-    """How the totalization agreement between the U.S. and ``country`` assigns coverage (``"residence"`` or
-    ``"employer"``), or None without one that says."""
+def _coverage_rules(country: str) -> Any:
+    """The coverage rules of the totalization agreement between the U.S. and ``country``, or None."""
     from ...countries.treaties import treaty_for
 
     treaty = treaty_for(US, country)
@@ -258,23 +263,87 @@ def _totalization_coverage(country: str) -> "str | None":
     return getattr(agreement, "coverage", None)
 
 
-def fica_covered(person: Any, entry: IncomeEntry, year: int, month: int) -> bool:
-    """Whether FICA applies to the wages ``entry`` books in ``year``-``month``.
+def us_covers(
+    person: Any,
+    *,
+    self_employed: bool,
+    work: str,
+    employer: str,
+    year: int,
+    month: int,
+    posted: "tuple[int, int] | None" = None,
+) -> bool:
+    """Whether U.S. Social Security and Medicare (FICA, or the SECA tax) cover ``person``'s work in ``year``-``month``:
+    performed in ``work``'s country for an employer (or a business) of ``employer``'s, by a detached worker posted
+    since ``posted`` (``(year, month)``; None: not one).
 
-    A U.S. job (an American employer) is covered; a foreign employer's job is covered only for a U.S. person whose
-    employer is a foreign affiliate of an American employer under a §3121(l) agreement
-    (``section_3121l_affiliates`` lists the affiliates' countries). A totalization agreement whose coverage follows
-    the residence (``Totalization.coverage == "residence"``) moves it to the country the person lives in that month:
-    a U.S. job worked from the treaty country is not covered, a treaty country's job worked from the U.S. is.
-    """
-    source = entry.source_country
+    By U.S. law, an employee's work performed in the U.S. is covered whoever the employer (§3121(b)(A)); work abroad
+    only for a U.S. citizen or resident working for an American employer (§3121(b)(B), §3121(h): a U.S. job) or for a
+    foreign affiliate of one under a §3121(l) agreement (``section_3121l_affiliates``, by the affiliate's country).
+    Self-employment is covered for anyone but a non-resident alien (§1402(b)). A citizen or resident is a U.S. citizen
+    or green-card holder, or a person living in the U.S. that month (the joint-filing election does not reach these
+    taxes: Treas. Reg. §1.6013-6(a)(1)). A totalization agreement with the other country concerned (where the work
+    is done, the employer's, or the residence) then assigns the work to one country (:class:`~life_model.
+    public_pension.CoverageRules`); work it assigns to the other is exempt (§3101(c), §1401(c))."""
     lives = person.residence_at(year, month).country
-    if source in (None, US):
-        return lives == US or _totalization_coverage(lives) != "residence"
-    if lives == US and _totalization_coverage(source) == "residence":
+    citizen_or_resident = lives == US or _holds_us_status(person, year, month)
+    if self_employed:
+        covered = citizen_or_resident
+    elif work == US:
+        covered = True
+    else:
+        affiliates = us_setting(person, "section_3121l_affiliates", ()) or ()
+        covered = citizen_or_resident and (employer == US or employer in affiliates)
+    if not covered:
+        return False
+    other = next((country for country in (work, employer, lives) if country != US), None)
+    rules = _coverage_rules(other) if other is not None else None
+    if rules is None:
         return True
-    affiliates = us_setting(person, "section_3121l_affiliates", ()) or ()
-    return source in affiliates and is_us_person(person, year, month)
+    posted_months = None if posted is None else (year - posted[0]) * 12 + month - posted[1] + 1
+    country = rules.covering_country(
+        frozenset({US, other}), self_employed=self_employed, work=work, employer=employer, residence=lives,
+        posted_months=posted_months,
+    )  # fmt: skip
+    return country in (None, US)
+
+
+def _entry_work(entry: IncomeEntry) -> "tuple[str, str, tuple[int, int] | None]":
+    """``(work country, employer country, posting start)`` of a pay entry (a job's: :meth:`Job.income_source
+    <life_model.work.job.Job.income_source>`)."""
+    work = entry.source_country or US
+    attributes = entry.attributes or {}
+    posted = attributes.get("posted")
+    start = None if posted is None else (int(posted[:4]), int(posted[5:7]))
+    return work, attributes.get("employer_country", work), start
+
+
+def fica_covered(person: Any, entry: IncomeEntry, year: int, month: int) -> bool:
+    """Whether FICA applies to the wages ``entry`` books in ``year``-``month`` (:func:`us_covers`)."""
+    work, employer, posted = _entry_work(entry)
+    return us_covers(person, self_employed=False, work=work, employer=employer, year=year, month=month, posted=posted)
+
+
+def seca_covered(person: Any, entry: IncomeEntry, year: int, month: int) -> bool:
+    """Whether the SECA tax applies to the self-employment income ``entry`` books in ``year``-``month``
+    (:func:`us_covers`)."""
+    work, employer, _posted = _entry_work(entry)
+    return us_covers(person, self_employed=True, work=work, employer=employer, year=year, month=month)
+
+
+def job_covered(job: Any) -> bool:
+    """Whether U.S. Social Security covers ``job``'s pay this month (:func:`us_covers`), in a model with more than one
+    country (always, in a U.S.-only one)."""
+    model = job.model
+    if not model.multi_country:
+        return True
+    work, attributes = job.income_source()
+    entry = IncomeEntry(IncomeType.WAGES, 0.0, source_country=work, attributes=attributes)
+    work, employer, posted = _entry_work(entry)
+    return us_covers(
+        job.owner, self_employed=job.kind == "self_employed", work=work, employer=employer, year=model.year,
+        month=model.month, posted=posted,
+    )  # fmt: skip
 
 
 class USIncomeView:
@@ -317,6 +386,19 @@ class USIncomeView:
     def crosses(self) -> bool:
         """Whether the year has a month the person is not a U.S. resident (abroad, or a non-resident alien)."""
         return any(kind is not RESIDENT for kind in self.kinds)
+
+    def self_employment_covered(self) -> float:
+        """The self-employment income of the year the SECA tax applies to (:func:`seca_covered`), in dollars."""
+        person = self.person
+        year = person.model.year
+        total = 0.0
+        for entry in person.income.usd_entries():
+            if entry.income_type is not IncomeType.SELF_EMPLOYMENT:
+                continue
+            month = entry.month if entry.month is not None else person.model.month
+            if seca_covered(person, entry, year, month):
+                total += entry.amount
+        return total
 
     def keeps(self, entry: IncomeEntry) -> bool:
         """Whether the return sees ``entry`` (in any currency)."""

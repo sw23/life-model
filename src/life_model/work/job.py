@@ -184,6 +184,7 @@ class Job(LifeModelAgent):
         jurisdiction: "Jurisdiction | str | None" = None,
         currency: str | None = None,
         remote_from: "Sequence[str] | None" = None,
+        detached: bool = False,
     ):
         """Job
 
@@ -219,7 +220,11 @@ class Job(LifeModelAgent):
             jurisdiction, currency: The job's country (default: the owner's residence) and its pay's currency.
             remote_from: Countries (ISO codes) the job can be worked from while it stays in its own country: a move
                 there keeps it, where a move to any other country ends it. Pay into a bank in another
-                currency is converted (``ledger.post_inflow`` / ``post_transfer``).
+                currency is converted (``ledger.post_inflow`` / ``post_transfer``). The work is done where the
+                owner lives when that is one of them, else in the job's country (:attr:`work_country`).
+            detached: The employer sent the owner to work in another country for a while (a detached worker): a
+                totalization agreement keeps the employer's country's social security for its period
+                (:class:`~life_model.public_pension.CoverageRules`).
 
         Every argument after ``owner`` is keyword-only.
         """
@@ -233,6 +238,8 @@ class Job(LifeModelAgent):
         assign_situs(self, owner, jurisdiction=jurisdiction, currency=currency)
         #: The countries a move to keeps the job (worked remotely from there).
         self.remote_from: tuple[str, ...] = tuple(remote_from or ())
+        #: Whether the employer sent the owner to work in another country (a detached worker).
+        self.detached = bool(detached)
         self.owner = owner
         self.company = company
         self.role = role
@@ -285,6 +292,46 @@ class Job(LifeModelAgent):
 
     def _repr_html_(self):
         return f"{html.escape(self.role)} at {html.escape(self.company)}"
+
+    @property
+    def work_country(self) -> str:
+        """The country the job's work is performed in this month: where the owner lives when the job is worked
+        remotely from there (a country in :attr:`remote_from`), else the job's own country."""
+        country = self.owner.residence.country
+        return country if country in self.remote_from else self.jurisdiction.country
+
+    def income_source(self) -> "tuple[str, dict[str, str] | None]":
+        """The source country of the pay booked this month and its income entry's attributes: pay for work is
+        sourced where the work is performed (:attr:`work_country`). When that is not the job's own country the
+        attributes name the employer's country (``"employer_country"``) and, for a detached job, the first month of
+        the posting there (``"posted"``, ``"YYYY-MM"``: from the owner's arrival in that country on the residence
+        timeline, or the job's start when later)."""
+        work = self.work_country
+        own = self.jurisdiction.country
+        if work == own:
+            return own, None
+        attributes = {"employer_country": own}
+        if self.detached:
+            year, month = self._posting_start(work)
+            attributes["posted"] = f"{year}-{month:02d}"
+        return work, attributes
+
+    def _posting_start(self, country: str) -> "tuple[int, int]":
+        from ..model import month_index
+
+        model = self.model
+        now = month_index(model.year, model.month)
+        since = None
+        for index, place in self.owner._residency:
+            if index > now:
+                break
+            if place.country != country:
+                since = None
+            elif since is None:
+                since = index
+        start = month_index(*self.start) if self.start is not None else since
+        since = max(since if since is not None else now, start if start is not None else now)
+        return since // 12, since % 12 + 1
 
     def is_active_in(self, year: int) -> bool:
         """Whether the job pays at some point in ``year`` (not retired, within its start and end)."""

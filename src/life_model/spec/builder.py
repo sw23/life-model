@@ -644,6 +644,7 @@ class _Builder:
             start_year=job.start_year,
             end_year=job.end_year,
             remote_from=job.remote_from,
+            **({"detached": True} if job.detached else {}),
             **_situs(job),
         )
 

@@ -88,7 +88,14 @@ def covered_earnings(job: Any, wages: float, *, kind: str = "wages") -> list[Cov
     """The Social Security earnings one payment by a U.S. job adds: its FICA wages (``wages``), or for
     self-employment the net earnings (``max(0, profit)`` times the configured net-earnings percent). The same on
     every path: with a withholding policy the FICA payroll items name this program too, but the record takes the
-    wages before the per-employer wage base (the record clamps the person's year to the base)."""
+    wages before the per-employer wage base (the record clamps the person's year to the base). In a model with more
+    than one country, nothing for pay U.S. Social Security does not cover
+    (:func:`~life_model.countries.us.cross_border.job_covered`)."""
+    if job.model.multi_country:
+        from .cross_border import job_covered
+
+        if not job_covered(job):
+            return []
     if kind == "self_employment":
         se = job.model.year_config.tax.self_employment
         wages = max(0.0, wages) * se.net_earnings_percent / 100

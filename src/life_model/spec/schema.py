@@ -840,7 +840,7 @@ class Job(SpecModel):
     """A W-2 job: base salary, raises and bonus. A 401k is a separate ``kind: 401k`` account."""
 
     CORE_CLASS = "Job + Salary"
-    _OMIT_WHEN_NONE = ("remote_from",)
+    _OMIT_WHEN_NONE = ("remote_from", "detached")
 
     id: Identifier | None = _id_field("job")
     company: str = spec_field(description="Employer name.", core="Job.company")
@@ -897,8 +897,15 @@ class Job(SpecModel):
     remote_from: list[str] | None = spec_field(
         None,
         description="Countries (ISO 3166-1 alpha-2) the job can be worked from remotely: a move to one keeps the job, "
-        "a move to any other country ends it. Its pay is converted into the bank's currency.",
+        "a move to any other country ends it. Its pay is converted into the bank's currency. The work is done where "
+        "the person lives when that is one of them, else in the job's country.",
         core="Job.remote_from",
+    )
+    detached: bool | None = spec_field(
+        None,
+        description="The employer sent the person to work in another country for a while (a detached worker): a "
+        "totalization agreement keeps the employer's country's social security for its period.",
+        core="Job.detached",
     )
 
 
