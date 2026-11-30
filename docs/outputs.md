@@ -39,7 +39,7 @@ the U.S. keeps every current column under its name.
 | Spending | `stat_money_spent` | STATS | Person | sum | yes | yes |  | Living expenses plus one-time expenses charged in the year. |
 | 401k Contrib | `stat_retirement_contrib` | STATS | Job | sum | yes | yes | US | Employee 401k deferrals (pre-tax and Roth) in the year. |
 | 401k Match | `stat_retirement_match` | STATS | Job | sum | yes | yes | US | Employer 401k match in the year. |
-| RMDs | `stat_required_min_distrib` | STATS | Job401kAccount, TraditionalIRA | sum | yes | yes | US | Required minimum distributions taken in the year. |
+| RMDs | `stat_required_min_distrib` | STATS | Job401kAccount, RegisteredAccount, TraditionalIRA | sum | yes | yes | US | Required minimum distributions taken in the year. |
 | Housing | `stat_housing_costs` | STATS | Person | sum | yes | yes |  | Mortgage payments, home expenses and rent paid in the year. |
 | Interest Paid | `stat_interest_paid` | STATS | Person | sum | yes | yes |  | Interest charged on mortgages, loans and carried debt. |
 | SS Income | `stat_ss_income` | STATS | Person | sum | yes | yes | US | Social Security benefits received in the year. |

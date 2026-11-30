@@ -39,6 +39,7 @@ from typing import TYPE_CHECKING, ClassVar, Optional
 
 from ..base_classes import Investment
 from ..ledger import FlowKind
+from ..model import snap_money
 from .rules import AccountKind, KindedAccount, RoomState, kind_for, room_state
 
 if TYPE_CHECKING:
@@ -78,6 +79,7 @@ class RegisteredAccount(KindedAccount, Investment):
     # close (room records, conversions, counter reset) runs after the tax settlement (0) and the year-end sweep (15)
     # read the year's contributions, and before the owner's income ledger is cleared (20).
     STEP_PRIORITY: ClassVar[dict[str, int]] = {"pre_step": -10, "on_year_end": 16}
+    STATS_OWNED = frozenset({"stat_required_min_distrib"})
 
     def __init__(
         self,
@@ -155,8 +157,11 @@ class RegisteredAccount(KindedAccount, Investment):
         self.contribution_basis = float(balance) if basis is None else float(basis)
         #: The year's required minimum withdrawal (figured at the year start; 0.0 without required withdrawals).
         self.rmd_for_year = 0.0
-        # The required minimum paid so far this year (for the year's ``rmd`` event).
+        # The required minimum paid so far this year, in the reporting currency at each month's rate (for the year's
+        # ``rmd`` event).
         self._rmd_paid = 0.0
+        #: The required minimum paid this year, in the account's currency (the model frame's RMDs column).
+        self.stat_required_min_distrib = 0.0
         if kind.rules.room is not None:
             room_state(owner, kind, self.model.year, opening_room)
         self.model.registries.registered_accounts.register(owner, self)
@@ -377,7 +382,8 @@ class RegisteredAccount(KindedAccount, Investment):
                 from_account=self,
                 cause=f"{self.model.year} required minimum withdrawal",
             )
-        self._rmd_paid += gross
+        self._rmd_paid += self.person.in_reporting(gross, self.currency)
+        self.stat_required_min_distrib = snap_money(self.stat_required_min_distrib + gross)
 
     def on_year_end(self):
         """Track the balance, rebalance, close the year's room, convert the account when its owner reached a

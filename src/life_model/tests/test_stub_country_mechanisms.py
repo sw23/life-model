@@ -36,7 +36,8 @@ while she lives in ZY.
 **Forced conversion at an age, with minimum withdrawals** (:class:`TestConversionAndMinimum`). Rex (ZZ, born
 1960-01) has a 100,000 ZZD ``zz_rsp``. He turns 71 in 2031, so at that year's end it becomes a ``zz_rif``
 (``account_converted``). 2032's minimum is 100,000 / (90 - 72) = **5,555.56**, paid in twelfths (462.96 a month),
-ordinary income: ZZ's 2032 tax **555.56**; the fund ends 2032 at **94,444.44**.
+ordinary income: ZZ's 2032 tax **555.56**; the fund ends 2032 at **94,444.44**. The year's ``rmd`` event and the
+model frame's RMDs column are in the reporting currency: 5,555.56 / 4 = **1,388.89** USD.
 
 **A deferred plan's annual limit and early-withdrawal penalty** (:class:`TestEarlyWithdrawalPenalty`). Max (ZZ, 50)
 has a 50,000 ZZD ``zz_rsp``, an empty bank and 12,000 ZZD of spending: the waterfall draws 12,000 from the plan
@@ -99,10 +100,10 @@ def _model(end_year: int = 2030) -> LifeModel:
     return LifeModel(start_year=2030, end_year=end_year, seed=1, checks="strict", config=stub_fx_config())
 
 
-def _run(model) -> None:
+def _run(model):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        model.run()
+        return model.run()
 
 
 def _step_to(model, year: int, month: int) -> None:
@@ -211,7 +212,7 @@ class TestConversionAndMinimum(_FullPacks):
         person = _person(Family(model), "Rex", 70, country="ZZ", spending=1_200, birth="1960-01")
         BankAccount(person, company="ZZ Bank", balance=50_000, interest_pct=0.0)
         plan = RegisteredAccount(person, ZZ_RSP, balance=100_000, opening_room=0.0, growth_pct=0.0)
-        _run(model)
+        result = _run(model)
         (event,) = [e for e in model.event_log.list if e.kind == EventKind.ACCOUNT_CONVERTED]
         self.assertEqual((event.year, event.details["from_kind"], event.details["to_kind"]), (2031, "zz_rsp", "zz_rif"))
         self.assertEqual(plan.kind.code, "zz_rif")
@@ -220,7 +221,8 @@ class TestConversionAndMinimum(_FullPacks):
         self.assertAlmostEqual(plan.balance, 100_000 - minimum, places=4)
         self.assertAlmostEqual(self.result(self.zz, 2032, person).total, minimum * 0.10, places=4)
         rmds = [e for e in model.event_log.list if e.kind == EventKind.RMD]
-        self.assertEqual([(e.year, round(e.amount, 2)) for e in rmds], [(2032, round(minimum, 2))])
+        self.assertEqual([(e.year, round(e.amount, 2)) for e in rmds], [(2032, round(minimum / 4, 2))])
+        self.assertAlmostEqual(result.model_frame.set_index("Year").loc[2032, "RMDs"], minimum / 4, places=4)
         self.assertEqual(self.result(self.zz, 2031, person).total, 0.0)
 
 
