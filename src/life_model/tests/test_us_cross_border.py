@@ -203,6 +203,17 @@ class TestConnections(unittest.TestCase):
         self.assertEqual([u.kind for u in units], ["married_filing_separately"] * 2)
         self.assertTrue(units[1].state.abroad.dual_status)
 
+    def test_a_dual_status_parent_files_single(self):
+        def kind(**kwargs):
+            parent = _person(self.model, "Bea", **kwargs)
+            parent.add_child("Kid", birth_year=2018)
+            (unit,) = us_filing_units([parent], 2026, parent.family)
+            return unit.kind
+
+        self.assertEqual(kind(state="TX"), "head_of_household")
+        mover = {"country": "ZY", "citizenships": ["ZY"], "residency": [("2026-07", Jurisdiction("US", "TX"))]}
+        self.assertEqual(kind(**mover), "single")
+
     def test_the_joint_election_makes_the_spouse_a_us_person_for_the_year(self):
         _al, bea, units = self._couple(elect=True)
         self.assertEqual(us_kinds(bea, 2026), [CITIZEN_ABROAD] * 6 + [RESIDENT] * 6)
@@ -666,6 +677,20 @@ events:
         )
         with self.assertRaisesRegex(NotImplementedError, "§877A"):
             build(spec)
+
+
+class TestTreatyResidenceInclusion(unittest.TestCase):
+    def test_a_us_resident_includes_the_articles_share(self):
+        """A ZY pension of 12,000 ZYD ($1,500) paid to a Texas resident, under an article that has the residence
+        country include 85% of it: $1,275 of U.S. income."""
+        register_stub_countries(self)
+        register_us_zy_treaty(self, articles={"pension": {"residence_inclusion_pct": 85}})
+        model = _model()
+        al = _person(model, "Al", 70, state="TX")
+        BankAccount(al, company="US Bank", balance=10_000, interest_pct=0.0)
+        Pension(al, company="ZY Plan", vesting_years=0, benefit_annual=12_000, start_age=65, jurisdiction="ZY")
+        _run(self, model)
+        self.assertAlmostEqual(model.tax_returns[(2026, al.unique_id)].total_income, 1_275.0, places=6)
 
 
 class TestFicaCoverage(unittest.TestCase):

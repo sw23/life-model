@@ -125,6 +125,13 @@ def us_filing_units(people: "list[Person]", year: int, household=None) -> "list[
             status = member.filing_status
             if status == FilingStatus.SINGLE:
                 status = unmarried_status(member) or status
+                if status is not FilingStatus.SINGLE and multi_country:
+                    from ...tax_system import NONRESIDENT
+                    from .cross_border import us_kinds
+
+                    if NONRESIDENT in us_kinds(member, year):
+                        # A dual-status return cannot use the head of household column (Pub. 519).
+                        status = FilingStatus.SINGLE
             decedent = getattr(member, "deceased_spouse_this_year", None)
             if (
                 decedent is not None

@@ -252,8 +252,10 @@ U.S. person for the year.
   inclusions) with their dividends and gains ordinary. The exchange gain on repaying a foreign-currency loan is
   §988 income (`US_FX_GAIN_RULE`: over $200 taxed in full, a loss not deductible).
 
-**The return.** A dual-status return has no standard deduction (Pub. 519) and a couple with a non-resident alien
-spouse files separately unless they elect. A head who lives abroad in some months pays no state tax on those months'
+**The return.** A dual-status return has no standard deduction and no head of household status (Pub. 519), and a
+couple with a non-resident alien spouse files separately unless they elect. In a month the person lives in the U.S.,
+the U.S. includes the share of foreign-source income a treaty article has the residence country include
+(`residence_inclusion`). A head who lives abroad in some months pays no state tax on those months'
 income. The foreign tax credit is Form 1116 (`US_FOREIGN_TAX_CREDIT`: passive and general categories, the
 proportional limit against the regular tax and the AMT, a 1-year carryback and a 10-year carryforward in the head's
 U.S. profile, the income a treaty re-sources counted as foreign-source); it is the first nonrefundable credit. The
@@ -301,7 +303,7 @@ FBAR and Form 8938 are not modeled) and `medicare_part_b_gap` (a U.S. person abr
 | Totalization | The program's benefit on the combined periods times its own share. | Minimum periods for counting a program's coverage, and each agreement's own formula. |
 | Health gaps | No public premium in the waiting months; a bridge plan is a flat monthly premium. | Medical costs incurred while uncovered. |
 | U.S. tax residence | Months of residence (the substantial presence test approximated); a citizen or green-card holder abroad is a U.S. person. | Day counts, the first-year choice, the closer-connection exception, and treaty tie-breakers. |
-| U.S. dual-status year | No standard deduction for the whole return; separate returns without the election. | The non-resident part's itemized-deduction limits and the year-end-resident spouse's own rules. |
+| U.S. dual-status year | No standard deduction and no head of household for the whole return; separate returns without the election. | The non-resident part's itemized-deduction limits and the year-end-resident spouse's own rules. |
 | U.S. source of a job's pay | The job's country (its jurisdiction). | Where each day's work is performed. |
 | FICA on a job abroad | A U.S. job is covered; a foreign job only under §3121(l) or a totalization assignment by residence. | Work physically in the U.S. for a foreign employer, the detached-worker period, and Social Security credits for §3121(l) wages. |
 | U.S. FDAP tax | 30% or the treaty cap on the non-resident months' U.S.-source dividends, pensions and other income; Social Security at 25.5%; interest and gains exempt. | Withholding by other payers (dividends are taxed on the return), and the 183-day capital gains rule. |

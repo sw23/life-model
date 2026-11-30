@@ -23,13 +23,16 @@ non-resident alien married to a U.S. person as a U.S. person for the year, so th
   a job's work is sourced in its country) and the return's own adjustments (entries without a source country).
   The other U.S.-source income of those months is FDAP income, taxed apart at 30% (IRC §871(a)) or the treaty's cap
   (:data:`US_NONRESIDENT`), and foreign-source income is not taxed;
+* in a ``RESIDENT`` month, the share of foreign-source income a treaty article has the residence country include
+  (``Article.residence_inclusion_pct``, :func:`~life_model.cross_border.residence_inclusion`); not for a U.S. person
+  abroad, whom the U.S. taxes as a citizen;
 * FICA wages only where FICA applies (:func:`fica_covered`): wages from an American employer (a U.S. job), or from
   a foreign affiliate covered by a §3121(l) agreement (``section_3121l_affiliates``, by the affiliate's country),
   unless a totalization agreement assigns the coverage to the other country (:attr:`Totalization.coverage`).
 
 **The dual-status return.** A return with a member who is a non-resident alien in any month of the year has no
-standard deduction (IRS Pub. 519, "Dual-Status Tax Year") and no joint filing: a married couple files separately
-unless the election is made (:func:`joint_filing_allowed`).
+standard deduction, no head of household status (IRS Pub. 519, "Restrictions for Dual-Status Taxpayers") and no joint
+filing: a married couple files separately unless the election is made (:func:`joint_filing_allowed`).
 
 **Non-resident tax.** A non-resident alien's U.S.-source FDAP income of the non-resident months bears 30% of the
 gross (IRC §871(a)(1)), dividends, pensions, lump sums and other income alike; Social Security bears 30% of 85% of
@@ -54,6 +57,7 @@ from ...cross_border import (
     NonresidentWithholding,
     SeenEntry,
     income_category,
+    residence_inclusion,
     tax_by_source,
 )
 from ...tax.income import US_TAX_CURRENCY, IncomeEntry, IncomeType
@@ -301,6 +305,10 @@ class USIncomeView:
                     continue  # booked again under the U.S. treatment
                 if entry.income_type in _PFIC_TYPES and entry.source in _PFIC_SOURCES:
                     entry = replace(entry, income_type=IncomeType.ORDINARY)
+                if self.kind_in(month) is RESIDENT:
+                    included = residence_inclusion(US, entry)
+                    if included != 1.0:
+                        entry = replace(entry, amount=entry.amount * included, gross=entry.gross * included)
             if (
                 entry.fica_wages
                 and entry.income_type is IncomeType.WAGES
