@@ -529,14 +529,17 @@ def _apply_ira_phaseouts(unit: "TaxUnit") -> None:
     from ..account.traditional_IRA import ira_contribution_limit
 
     abroad = getattr(unit, "abroad", None)
+    if abroad is not None and abroad.excluded <= 0:
+        abroad = None
     for member in unit.members:
         # The phase-out reduces the member's own limit, the age-50 catch-up included (Pub. 590-A worksheets).
         limit = ira_contribution_limit(member, member.model.year)
         contributed = _ira_contributions(member, "traditional")
         if abroad is not None:
-            # §219(b)(1)(B): at most the U.S.-taxable compensation; wages the exclusion leaves out do not count
-            # (§911(d)(9)). An excess traditional contribution is returned with its deduction.
-            limit = min(limit, abroad.taxable_compensation(member))
+            # §219(b)(1)(B) and (c): at most the U.S.-taxable compensation (the couple's on a joint return); wages the
+            # exclusion leaves out do not count (§911(d)(9)). An excess traditional contribution is returned with its
+            # deduction.
+            limit = min(limit, abroad.compensation_limit(member))
             if contributed - limit > 0.005:
                 _return_excess_traditional(member, contributed - limit)
                 contributed = limit

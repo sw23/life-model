@@ -271,7 +271,9 @@ IRC §904(d)(6), so the excess tax on other foreign income does not shelter it);
 foreign earned income exclusion is Form 2555 (`people[].us.feie`): foreign wages and self-employment income of the
 months abroad up to the year's limit (`tax_years.<year>.foreign_earned_income_exclusion`), prorated by those
 months, with §911(f) stacking; the foreign tax on the excluded part is not creditable, and an IRA contribution is
-limited to the U.S.-taxable compensation (the excess is returned at the year end).
+limited to the U.S.-taxable compensation (on a joint return, a spouse with less may use the couple's, less the other
+spouse's own IRA contributions: IRC §219(c)); the excess is returned at the year end. Without an exclusion the
+compensation test is not applied, as in a U.S.-only model.
 
 **Estates.** A U.S. person or resident is taxed on the worldwide estate in dollars at the death month's rate. A
 non-resident alien is taxed on the estate situated in the U.S. (`taxes_nonresident_estates`): the §2001(c) tax less

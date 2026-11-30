@@ -639,6 +639,21 @@ class USReturnAbroad:
         compensation = ledger.wages + max(0.0, ledger.self_employment_income)
         return max(0.0, compensation - (view.excluded if view is not None else 0.0))
 
+    def compensation_limit(self, member: Any) -> float:
+        """The most ``member`` may put in IRAs on this return by the compensation test: their own U.S.-taxable
+        compensation (:meth:`taxable_compensation`, §219(b)(1)(B)) or, on a joint return when the spouse's is larger,
+        that plus the spouse's less the spouse's own IRA contributions, traditional and Roth (§219(c)(1))."""
+        own = self.taxable_compensation(member)
+        others = [m for m in self.unit.members if m is not member]
+        if not others or self.unit.filing_status.name != "MARRIED_FILING_JOINTLY":
+            return own
+        (spouse,) = others
+        theirs = self.taxable_compensation(spouse)
+        if theirs <= own:
+            return own
+        contributed = sum(a.contributions_ytd for a in (*spouse.traditional_iras, *spouse.roth_iras))
+        return own + max(0.0, theirs - contributed)
+
     def foreign_income(self) -> "dict[str, float]":
         """The return's foreign-source income by income category, in dollars, as the return sees it (before the
         exclusion)."""

@@ -988,5 +988,59 @@ class TestTheExclusionAndTheStateOfAPartYear(unittest.TestCase):
         self.assertAlmostEqual(california.income, 50_500.0, places=6)
 
 
+class TestASpousalIRA(unittest.TestCase):
+    """The IRA limit of a spouse without pay on a joint return (IRC §219(c)): the couple's compensation counts.
+
+    **A Texas couple with a ZYD bank account** (so the model has two countries): Al earns $100,000, Bea none and puts
+    $7,000 in a traditional IRA in June. Nothing is excluded, so the U.S.-only rules apply: the contribution stays and is
+    deducted. Taxable 100,000 - 32,200 - 7,000 = 60,800; tax 10% x 24,800 + 12% x 36,000 = **6,800**.
+
+    **The same couple in ZY**, both U.S. citizens, with Form 2555 elected: Al earns 1,200,000 ZYD ($150,000), of which
+    132,900 is excluded, leaving $17,100 of U.S.-taxable compensation. Bea's $7,000 contribution is within the couple's
+    17,100 (her own 0 plus Al's 17,100 less his own IRA contributions, none), so it stays. Were all of Al's pay excluded
+    (480,000 ZYD, $60,000), her limit would be 0 and the contribution would be returned.
+    """
+
+    def _couple(self, *, abroad: bool, wages: float):
+        register_stub_countries(self)
+        model = _model()
+        place = {"country": "ZY", "citizenships": ["US"]} if abroad else {"state": "TX"}
+        al = _person(model, "Al", **place)
+        bea = Person(al.family, "Bea", 50, 65, Spending(model, base_annual=0.0), **place)
+        al.get_married(bea)
+        if abroad:
+            BankAccount(al, company="ZY Bank", balance=100_000, interest_pct=0.0)
+            al.connect_country("US").elections["feie"] = True
+            bea.connect_country("US").elections["feie"] = True
+            Job(al, company="ZY Works", salary=Salary(model, base_annual=wages))
+        else:
+            BankAccount(al, company="US Bank", balance=50_000, interest_pct=0.0)
+            BankAccount(al, company="ZY Bank", balance=1_000, interest_pct=0.0, jurisdiction="ZY", currency="ZYD")
+            Job(al, company="US Works", salary=Salary(model, base_annual=wages))
+        ira = TraditionalIRA(owner=bea, balance=0, growth_pct=0, jurisdiction="US", currency="USD")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            while (model.year, model.month) < (2026, 6):
+                model.step()
+            ira.contribute(7_000)
+        _run(self, model)
+        self.assertTrue(model.multi_country)
+        return model.tax_returns[(2026, al.unique_id)], ira
+
+    def test_a_couple_with_nothing_excluded_keeps_the_us_only_rule(self):
+        tax_return, ira = self._couple(abroad=False, wages=100_000)
+        self.assertEqual(tax_return.filing_status, "MARRIED_FILING_JOINTLY")
+        self.assertAlmostEqual(ira.balance, 7_000.0, places=6)
+        self.assertAlmostEqual(tax_return.taxable_income, 60_800.0, places=6)
+        self.assertAlmostEqual(tax_return.federal_tax, 6_800.0, places=6)
+
+    def test_the_spouses_us_taxable_pay_counts_on_a_joint_return(self):
+        _return, ira = self._couple(abroad=True, wages=1_200_000)
+        self.assertAlmostEqual(ira.balance, 7_000.0, places=6)
+        self.doCleanups()
+        _return, ira = self._couple(abroad=True, wages=480_000)
+        self.assertEqual(ira.balance, 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()
