@@ -63,7 +63,6 @@ test packs ZZ and ZY (`life_model/tests/stub_countries/`) are small ones, regist
     spec can override both (`economy.currencies`, `economy.fx`).
 11. **Registry slots the engine does not read.** The registry checks and keeps these, and no engine code reads
     them: `check_region` (`(model, region) -> None`, the pack's check of a region a person lives in),
-    `supported_tools` (the tool names that support the country),
     `reconciler` (a reconciliation with the forms filed there), `frame_replaces_neutral` and `legacy_return_keys`
     (legacy output shapes), `aliases` (legacy attribute names on neutral classes), and the config model's
     `cost_levels()` (None by default).
@@ -592,9 +591,13 @@ year's list). A check that needs the state at the year's start is marked with `s
 `zz_taxes_non_negative`. `payroll_maximums` asks only the involved countries' tax systems.
 
 **Tools.** `life_model.supported_tools(model or spec)` lists the tools that support every jurisdiction the household
-involves (`life_model.tools.TOOL_COUNTRIES`). The RL environment, the SLM adviser, `reconcile` and
-`scripts/household_goldens.py` are U.S.-only and raise `UnsupportedJurisdictionError` with a one-line reason for
-anything else, including a U.S. household with one foreign item.
+involves. The simulator, `explain`, `compare`, Monte Carlo and the validator support every country
+(`life_model.tools.EVERY_COUNTRY_TOOLS`); any other tool supports the countries whose pack lists it in
+`Country.supported_tools` (`life_model.tools.tool_countries()`, also `TOOL_COUNTRIES`). The U.S. pack lists the RL
+environment (`rl_env`), the SLM adviser (`slm`), `reconcile`, `scripts/household_goldens.py` (`household_goldens`)
+and the dashboard (`dashboard`); each calls `require_tool`, which raises `UnsupportedJurisdictionError` with a
+one-line reason for anything else, including a U.S. household with one foreign item. A pack may also list a tool of
+its own (the stub ZZ's `zz_statement`).
 
 ## Limitations
 

@@ -55,7 +55,8 @@ long-term-care program. :data:`ZZ_MORTALITY_TABLE` is a stub table: ``q`` is :da
 half that for women below age 80, and 1.0 from 80 (a resident of 80 dies in the first month). ZZ has no property rules.
 
 **Invariant**: :func:`zz_taxes_non_negative` (no ZZ return has a negative resident or non-resident tax), run after
-``payroll_maximums`` for a model that involves ZZ.
+``payroll_maximums`` for a model that involves ZZ. **Tools**: ZZ declares a tool of its own, ``zz_statement``, which
+supports a household that involves ZZ alone.
 
 ``register_zz(case)`` registers the country for one test; ``zz_country(system)`` is its registry entry;
 :func:`full_zz_system` is the system with every optional rule on (the two-country exit test's).
@@ -641,6 +642,7 @@ def zz_country(system: "ZZTaxSystem | None" = None, *, pension=None, health_syst
         mortality_table=ZZ_MORTALITY_TABLE,
         profile_factory=ZZProfile,
         invariants=(("zz_taxes_non_negative", zz_taxes_non_negative, "payroll_maximums"),),
+        supported_tools=frozenset({"zz_statement"}),
     )
 
 

@@ -259,7 +259,6 @@ ALLOWLIST = (
     ("tax/tax.py", "<module>", "import", "life_model.tax.fica", 1, "U.S. code outside the pack"),
     ("tax/tax.py", "<module>", "import", "life_model.tax.self_employment", 1, "U.S. code outside the pack"),
     ("tax/tax.py", "<module>", "import", "life_model.tax.state", 1, "U.S. code outside the pack"),
-    ("tools.py", "<module>", "literal", "US", 4, "the tools support the U.S. only"),
     ("tools.py", "_spec_jurisdictions", "literal", "US", 2, "the tools support the U.S. only"),
     ("work/job.py", "<module>", "import", "life_model.account.job401k", 1, "uses a U.S. account class"),
     ("work/job.py", "<module>", "import", "life_model.account.traditional_IRA", 1, "uses a U.S. account class"),

@@ -5,25 +5,29 @@
 
 """Which tools support a household's jurisdictions.
 
-The simulator, ``explain``, ``compare``, Monte Carlo and the validator work for every registered country. Some tools
-are built on one country's law or data and refuse anything else: the RL environment (``deepqlearning/``) and the SLM
-adviser (``slm/``) are trained on U.S. households, ``reconcile`` compares a year with U.S. forms (Form 1040, W-2,
-1099), and ``scripts/household_goldens.py`` works the U.S. forms by hand. They check every jurisdiction the household
-involves (each residence, citizenship and item's country), not the spec's default country, so a U.S. household with
-another country's account is refused too, with :class:`UnsupportedJurisdictionError` and a one-line reason.
+The simulator, ``explain``, ``compare``, Monte Carlo and the validator work for every registered country
+(:data:`EVERY_COUNTRY_TOOLS`). The other tools are built on one country's law or data, and a country pack declares the
+ones that support it (``Country.supported_tools``): the RL environment (``deepqlearning/``), the SLM adviser
+(``slm/``), ``reconcile`` (a year against the filed forms), ``scripts/household_goldens.py`` and the dashboard
+(``dashboard/``) are the U.S. pack's. A tool checks every jurisdiction the household involves (each residence,
+citizenship and item's country), not the spec's default country, so a household with one item in a country the tool
+does not support is refused too, with :class:`UnsupportedJurisdictionError` and a one-line reason.
 
 :func:`supported_tools` lists the tools that support a model (or spec), :func:`require_tool` raises for one that does
-not, and :data:`TOOL_COUNTRIES` says what each tool supports (None: every country).
+not, and :func:`tool_countries` (also ``TOOL_COUNTRIES``) says which countries each tool supports (None: every
+country).
 """
 
 from typing import Any
 
 __all__ = [
-    "TOOL_COUNTRIES",
+    "EVERY_COUNTRY_TOOLS",
+    "TOOL_COUNTRIES",  # noqa: F822 (the module's __getattr__)
     "UnsupportedJurisdictionError",
     "jurisdictions",
     "require_tool",
     "supported_tools",
+    "tool_countries",
 ]
 
 
@@ -31,26 +35,40 @@ class UnsupportedJurisdictionError(ValueError):
     """A tool was given a household in a jurisdiction it does not support (the message is one line)."""
 
 
-#: Each tool -> the countries it supports (None: every registered country).
-TOOL_COUNTRIES: dict[str, frozenset[str] | None] = {
-    "run": None,
-    "explain": None,
-    "compare": None,
-    "montecarlo": None,
-    "validate": None,
-    "rl_env": frozenset({"US"}),
-    "slm": frozenset({"US"}),
-    "reconcile": frozenset({"US"}),
-    "household_goldens": frozenset({"US"}),
-}
+#: The tools that support every registered country.
+EVERY_COUNTRY_TOOLS = ("run", "explain", "compare", "montecarlo", "validate")
 
-#: How each tool is named in a refusal.
+#: The tools a country pack may declare it supports (``Country.supported_tools``), and how each is named in a refusal.
+#: A pack may also declare a tool of its own, named by its name.
 _TOOL_NAMES = {
     "rl_env": "the RL environment",
     "slm": "the SLM adviser",
     "reconcile": "reconcile",
     "household_goldens": "the household goldens script",
+    "dashboard": "the dashboard",
 }
+
+
+def tool_countries() -> dict[str, frozenset[str] | None]:
+    """Each tool -> the registered countries that declare it (None: every country): :data:`EVERY_COUNTRY_TOOLS`, then
+    the tools packs may declare, then any other tool a pack declares (sorted)."""
+    from .countries import known_countries
+
+    declared: dict[str, set[str]] = {}
+    for country in known_countries():
+        for tool in country.supported_tools or ():
+            declared.setdefault(tool, set()).add(country.code)
+    table: dict[str, frozenset[str] | None] = dict.fromkeys(EVERY_COUNTRY_TOOLS)
+    for tool in [*_TOOL_NAMES, *sorted(set(declared) - set(_TOOL_NAMES) - set(EVERY_COUNTRY_TOOLS))]:
+        table[tool] = frozenset(declared.get(tool, ()))
+    return table
+
+
+def __getattr__(name: str) -> Any:
+    """``TOOL_COUNTRIES``: :func:`tool_countries` as the registry stands."""
+    if name == "TOOL_COUNTRIES":
+        return tool_countries()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def jurisdictions(target: Any) -> dict[str, str]:
@@ -111,24 +129,25 @@ def _spec_jurisdictions(spec: dict) -> dict[str, str]:
 
 
 def supported_tools(target: Any) -> frozenset[str]:
-    """The tools (:data:`TOOL_COUNTRIES` keys) that support every jurisdiction ``target`` involves."""
+    """The tools (:func:`tool_countries` keys) that support every jurisdiction ``target`` involves."""
     countries = set(jurisdictions(target))
-    return frozenset(tool for tool, allowed in TOOL_COUNTRIES.items() if allowed is None or countries <= allowed)
+    return frozenset(tool for tool, allowed in tool_countries().items() if allowed is None or countries <= allowed)
 
 
 def require_tool(tool: str, target: Any) -> None:
     """Raise :class:`UnsupportedJurisdictionError` when ``tool`` does not support a jurisdiction ``target``
     involves; return None otherwise."""
-    if tool not in TOOL_COUNTRIES:
-        raise ValueError(f"unknown tool {tool!r} (known: {', '.join(TOOL_COUNTRIES)})")
-    allowed = TOOL_COUNTRIES[tool]
+    table = tool_countries()
+    if tool not in table:
+        raise ValueError(f"unknown tool {tool!r} (known: {', '.join(table)})")
+    allowed = table[tool]
     if allowed is None:
         return
     found = jurisdictions(target)
     outside = [(code, where) for code, where in found.items() if code not in allowed]
     if outside:
         what = ", ".join(f"{code} ({where})" for code, where in outside)
-        supported = ", ".join(sorted(allowed))
+        supported = f"only {', '.join(sorted(allowed))}" if allowed else "no registered country's"
         raise UnsupportedJurisdictionError(
-            f"{_TOOL_NAMES.get(tool, tool)} supports only {supported} households; this one involves {what}"
+            f"{_TOOL_NAMES.get(tool, tool)} supports {supported} households; this one involves {what}"
         )

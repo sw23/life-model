@@ -40,7 +40,15 @@ from ..api import example_spec as load_example
 from ..frame_columns import NEUTRAL_COLUMNS, column_country, country_columns, neutral_frame
 from ..results import RunResult
 from ..spec import build_model
-from ..tools import TOOL_COUNTRIES, UnsupportedJurisdictionError, jurisdictions, require_tool, supported_tools
+from ..tools import (
+    EVERY_COUNTRY_TOOLS,
+    TOOL_COUNTRIES,
+    UnsupportedJurisdictionError,
+    jurisdictions,
+    require_tool,
+    supported_tools,
+    tool_countries,
+)
 from .stub_currency_household import stub_household
 from .test_tax_payments_per_system import PaystubSystem
 from .test_tax_payments_per_system import _run as paystub_run
@@ -255,6 +263,30 @@ class TestSupportedTools(unittest.TestCase):
         spec = spec_of(minimal(country="ZZ", district="N"))
         with self.assertRaisesRegex(UnsupportedJurisdictionError, "reconcile supports only US households"):
             run_for_reconciliation(spec, 2026)
+
+    def test_each_pack_declares_the_tools_that_support_it(self):
+        table = tool_countries()
+        self.assertEqual(TOOL_COUNTRIES, table)
+        self.assertEqual([tool for tool, allowed in table.items() if allowed is None], list(EVERY_COUNTRY_TOOLS))
+        us_only = {tool: allowed for tool, allowed in table.items() if allowed is not None}
+        self.assertEqual(
+            us_only, dict.fromkeys(("rl_env", "slm", "reconcile", "household_goldens", "dashboard"), frozenset({"US"}))
+        )
+
+    def test_a_pack_may_declare_a_tool_of_its_own(self):
+        from .stub_countries import register_stub_countries
+
+        register_stub_countries(self)
+        self.assertEqual(tool_countries()["zz_statement"], frozenset({"ZZ"}))
+        zz_only = {"people": [{"name": "Rae", "country": "ZZ"}]}
+        self.assertEqual(supported_tools(zz_only), frozenset({*EVERY_COUNTRY_TOOLS, "zz_statement"}))
+        require_tool("zz_statement", zz_only)
+        with self.assertRaisesRegex(UnsupportedJurisdictionError, r"^the dashboard supports only US households"):
+            require_tool("dashboard", zz_only)
+        both = {"people": [{"name": "Rae", "country": "ZZ", "citizenship": ["US"]}]}
+        self.assertEqual(supported_tools(both), frozenset(EVERY_COUNTRY_TOOLS))
+        with self.assertRaisesRegex(UnsupportedJurisdictionError, r"^zz_statement supports only ZZ households"):
+            require_tool("zz_statement", both)
 
 
 class TestGoldensScriptGuard(unittest.TestCase):

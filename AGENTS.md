@@ -165,8 +165,9 @@ fixtures use only synthetic names (a test enforces an allowlist).
   one, `countries/us/frame.py`). `tax_returns[(system, year, unit_id)]` reaches any system's return (the coordinator
   records other systems' `TaxResult`s; `(year, unit_id)`, iteration and `len` stay the U.S. view), and `explain()`
   adds a neutral paragraph per other system, with each system's settlement month. `life_model.supported_tools`
-  (`tools.py`) says which tools support a household's jurisdictions; the RL env, the SLM, `reconcile` and the
-  goldens script raise `UnsupportedJurisdictionError` for anything not U.S.
+  (`tools.py`) says which tools support a household's jurisdictions, from each pack's `Country.supported_tools`; the
+  RL env, the SLM, `reconcile`, the goldens script and the dashboard are the U.S. pack's and raise
+  `UnsupportedJurisdictionError` for anything not U.S.
 - **Moves between countries.** `Person.move` (from `MoveEvent`, for the mover and spouse) and a dated
   cross-country `residency` entry (`Person.events`, that person alone) run the same steps in order: departure and
   arrival rules, account eligibility, the health switch, the spending budget, jobs in the old country (kept when

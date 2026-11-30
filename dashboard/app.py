@@ -24,6 +24,7 @@ from life_model.currency import get_currency
 from life_model.model import LifeModel
 from life_model.people.family import Family
 from life_model.spec import HouseholdSpec, populate_model
+from life_model.tools import require_tool
 
 # Label used in the scenario dropdown for "use the packaged defaults" (scenario=None).
 SCENARIO_DEFAULT_LABEL = "(default)"
@@ -306,6 +307,7 @@ class DashboardLifeModel(LifeModel):
         # The sliders bound every value, and a retirement age below the current age is allowed (the
         # person retires in the first year), so the build skips the validator's errors.
         populate_model(self, self.household_spec, check=False)
+        require_tool("dashboard", self)  # a household in a country that does not declare the dashboard is refused
 
     def step(self):
         """Simulate one year: the engine's months through the next year end."""

@@ -39,7 +39,8 @@ Its model-frame columns (:mod:`life_model.countries.us.frame`) are every core co
 form, program or product, each under its name and in its place.
 
 Its invariants (:mod:`life_model.countries.us.invariants`) check the contribution limits, the required minimum
-distributions and the return's lines.
+distributions and the return's lines. The tools built on U.S. law or data support it (``supported_tools``): the RL
+environment, the SLM adviser, ``reconcile``, the household goldens script and the dashboard.
 
 Its currency is the U.S. dollar (:data:`USD`). It is the first pack (``order`` 0), and a person may live in it.
 """
@@ -87,6 +88,7 @@ COUNTRY = Country(
     order=0,
     simulated=True,
     invariants=US_INVARIANTS,
+    supported_tools=frozenset({"rl_env", "slm", "reconcile", "household_goldens", "dashboard"}),
 )
 
 #: :data:`COUNTRY` under the pack's own name.
