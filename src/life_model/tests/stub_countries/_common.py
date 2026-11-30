@@ -6,7 +6,7 @@
 """What the stub tax systems share: months of residence, connection segments, the year's entries of a member in
 a system's currency, the contributions a system deducts and the detail lines of a return."""
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -69,19 +69,24 @@ def booked(member: Any, unit: FilingUnit, inputs: TaxInputs, currency: str, conv
     """``member``'s entries for the year so far, then their hypothetical additions in ``inputs``, each converted into
     ``currency`` at the rate of its own month (a hypothetical one, without a month, at the current month's), or by
     ``conversion`` (a :class:`~life_model.cross_border.FxConversion`) when given."""
+    yield from booked_entries(member, member.income.entries, currency, conversion)
+    yield from booked_entries(
+        member, (entry for who, entry in inputs.hypothetical if who is member), currency, conversion
+    )
+
+
+def booked_entries(
+    member: Any, entries: "Iterable[IncomeEntry]", currency: str, conversion: Any = None
+) -> Iterator[Booked]:
+    """``entries`` of ``member`` as :func:`booked` gives them: each converted into ``currency`` at the rate of its own
+    month (one without a month at the current month's), or by ``conversion`` when given."""
     model = member.model
     fx = model.fx
     year = model.year
-
-    def amount(entry):
-        if conversion is None:
-            return entry.amount_in(currency, fx)
-        return conversion.amount(entry, currency, fx, year)
-
-    for entry in member.income.entries:
+    for entry in entries:
         month = entry.month if entry.month is not None else model.month
-        yield Booked(entry, month, amount(entry))
-    for who, entry in inputs.hypothetical:
-        if who is member:
-            month = entry.month if entry.month is not None else model.month
-            yield Booked(entry, month, amount(entry))
+        if conversion is None:
+            amount = entry.amount_in(currency, fx)
+        else:
+            amount = conversion.amount(entry, currency, fx, year)
+        yield Booked(entry, month, amount)

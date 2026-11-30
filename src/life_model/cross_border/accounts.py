@@ -18,14 +18,21 @@ A system asked for its treatment of a foreign kind (``TaxSystem.treatment``) ans
 :func:`annual_growth` is the year's growth of an account a system taxes under its default. The validator warns
 ``foreign_account_default_treatment`` once per kind a system treats by its default
 (``TaxSystemDefaults.treatment_source``).
+
+**Withdrawals.** A withdrawal books its income by the kind's own country's treatment. A system whose treatment of
+the kind taxes a withdrawal's contributions or earnings differently (a treaty's deferral of a kind its country
+leaves tax-free, or a default that leaves withdrawals free) books it by its own treatment instead:
+:func:`withdrawal_entries` gives the kinds whose booked entries the system sets aside and the entries its own
+treatment books from the year's withdrawals (``RegisteredAccount.distributions``).
 """
 
 from dataclasses import dataclass
 from typing import Any
 
-from ..tax_system import EXEMPT, ORDINARY, AccountTreatment, WithdrawalTax
+from ..tax.income import IncomeEntry, IncomeType
+from ..tax_system import CAPITAL_GAIN, EXEMPT, ORDINARY, AccountTreatment, WithdrawalTax
 
-__all__ = ["TREATY_DEFERRED", "ForeignAccountDefault", "annual_growth", "foreign_treatment"]
+__all__ = ["TREATY_DEFERRED", "ForeignAccountDefault", "annual_growth", "foreign_treatment", "withdrawal_entries"]
 
 #: The withdrawal of an account a treaty makes deferred: the contributions come out free, the earnings as income.
 TREATY_DEFERRED = WithdrawalTax(basis=EXEMPT, earnings=ORDINARY)
@@ -97,3 +104,57 @@ def annual_growth(account: Any) -> float:
     account's currency)."""
     start = getattr(account, "balance_at_year_start", account.balance)
     return account.balance - start + account.withdrawals_ytd - account.contributions_ytd
+
+
+#: The income type a withdrawal's part is booked as, by how it is taxed (an exempt part books nothing).
+_INCOME_TYPES = {ORDINARY: IncomeType.PRETAX_DISTRIBUTION, CAPITAL_GAIN: IncomeType.LONG_TERM_CAPITAL_GAIN}
+_PERIODIC = {"payment": "periodic"}
+_LUMP_SUM = {"payment": "lump_sum"}
+
+
+def _withdrawal_taxes(treatment: "AccountTreatment | None", person: Any, year: int) -> tuple[str, str]:
+    """How a treatment taxes a withdrawal's contributions and its earnings (no treatment: neither)."""
+    if treatment is None:
+        return EXEMPT, EXEMPT
+    return treatment.withdrawal.basis, treatment.withdrawal.earnings_tax(person, year)
+
+
+def withdrawal_entries(system: Any, person: Any, year: int) -> "tuple[frozenset[str], list[IncomeEntry]]":
+    """How ``system`` (a tax system) books ``person``'s withdrawals this year (``year``) from accounts of another
+    country's kinds that it taxes differently from the kind's own country: the codes of those kinds, whose booked
+    entries (``IncomeEntry.source``) the system sets aside, and the entries its own treatment books in their place,
+    one per taxed part and withdrawal, in the account's currency, sourced in the account's country and dated in the
+    withdrawal's month. A kind the system has no view of keeps the entries its country booked."""
+    codes: set[str] = set()
+    entries: list[IncomeEntry] = []
+    for account in getattr(person, "registered_accounts", ()):
+        kind = account.kind
+        if kind.country == system.country:
+            continue
+        own = system.treatment(kind, person, year)
+        if own is None:
+            continue
+        taxes = _withdrawal_taxes(own, person, year)
+        if taxes == _withdrawal_taxes(account.treatment(year), person, year):
+            continue
+        codes.add(kind.code)
+        place = account.jurisdiction.country
+        for withdrawal in account.distributions:
+            parts: dict[str, float] = {}
+            for tax, part in zip(taxes, (withdrawal.basis, withdrawal.earnings), strict=True):
+                if part > 0 and tax in _INCOME_TYPES:
+                    parts[tax] = parts.get(tax, 0.0) + part
+            for tax, part in parts.items():
+                entries.append(
+                    IncomeEntry(
+                        _INCOME_TYPES[tax],
+                        part,
+                        source=kind.code,
+                        month=withdrawal.month,
+                        currency=account.currency,
+                        source_country=place,
+                        year=year,
+                        attributes=_PERIODIC if withdrawal.required else _LUMP_SUM,
+                    )
+                )
+    return frozenset(codes), entries

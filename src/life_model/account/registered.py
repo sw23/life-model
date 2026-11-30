@@ -33,6 +33,7 @@ Growth is the :class:`~life_model.base_classes.Investment` growth in the account
 """
 
 import math
+from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TYPE_CHECKING, ClassVar, Optional
 
@@ -44,12 +45,30 @@ if TYPE_CHECKING:
     from ..jurisdiction import Jurisdiction
     from ..people.person import Person
 
-__all__ = ["RegisteredAccount"]
+__all__ = ["Distribution", "RegisteredAccount"]
 
 #: How a withdrawal's income entries describe it: the year's required minimum is a periodic payment, any other a
 #: lump sum.
 _PERIODIC = MappingProxyType({"payment": "periodic"})
 _LUMP_SUM = MappingProxyType({"payment": "lump_sum"})
+
+
+@dataclass(frozen=True)
+class Distribution:
+    """One withdrawal from a registered account this year, in the account's currency: the month, the amount, the
+    part of it that came out of contributions (``basis``; the rest is earnings), and whether it was the year's
+    required minimum. A system that taxes the kind differently from the kind's own country books its income from
+    these (:func:`~life_model.cross_border.withdrawal_entries`)."""
+
+    month: int
+    amount: float
+    basis: float
+    required: bool = False
+
+    @property
+    def earnings(self) -> float:
+        """The part of the withdrawal beyond its contributions."""
+        return self.amount - self.basis
 
 
 class RegisteredAccount(KindedAccount, Investment):
@@ -130,6 +149,8 @@ class RegisteredAccount(KindedAccount, Investment):
         #: The balance the year's growth is measured from: the balance at the start of the year, or the opening
         #: balance for an account opened during it (in the account's currency).
         self.balance_at_year_start = float(balance)
+        #: The year's withdrawals with their contribution and earnings parts (reset at the year end).
+        self.distributions: list[Distribution] = []
         #: Contributions still in the account (withdrawals take basis first).
         self.contribution_basis = float(balance) if basis is None else float(basis)
         #: The year's required minimum withdrawal (figured at the year start; 0.0 without required withdrawals).
@@ -249,19 +270,21 @@ class RegisteredAccount(KindedAccount, Investment):
         (``withdrawal``: the basis part, then the earnings, each ``ORDINARY`` as a pre-tax distribution,
         ``CAPITAL_GAIN`` as a long-term gain, ``EXEMPT`` not at all), sourced in the account's country with the kind's
         code as the entry's source and described as a periodic payment (``required``, the year's minimum) or a lump
-        sum (``IncomeEntry.attributes``). A kind its country has no view of books nothing. Returns the amount
-        withdrawn; the caller moves and posts the cash."""
+        sum (``IncomeEntry.attributes``). A kind its country has no view of books nothing. Each withdrawal is also
+        kept with its contribution and earnings parts (:attr:`distributions`), for the systems that tax the kind by
+        another treatment. Returns the amount withdrawn; the caller moves and posts the cash."""
         basis = self.contribution_basis
         withdrawn = self.withdraw(amount)
         if withdrawn <= 0:
             return withdrawn
+        from_basis = min(basis, withdrawn)
+        self.distributions.append(Distribution(self.model.month, withdrawn, from_basis, required))
         treatment = self.treatment()
         if treatment is None:
             return withdrawn
         from ..tax.income import IncomeType
         from ..tax_system import CAPITAL_GAIN, ORDINARY
 
-        from_basis = min(basis, withdrawn)
         parts = (
             (treatment.withdrawal.basis, from_basis),
             (treatment.withdrawal.earnings_tax(self.person, self.model.year), withdrawn - from_basis),
@@ -372,6 +395,7 @@ class RegisteredAccount(KindedAccount, Investment):
         self._convert_if_due()
         self.contributions_ytd = 0.0
         self.withdrawals_ytd = 0.0
+        self.distributions = []
 
     def _convert_if_due(self) -> None:
         """Become the first conversion's kind whose age the owner reaches this year (``rules.conversions``)."""

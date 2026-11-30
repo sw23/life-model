@@ -159,6 +159,12 @@ A system asked for its treatment of another country's account kind (`TaxSystem.t
    (`annual_growth`: the year's change in balance plus withdrawals less contributions, measured from the opening
    balance for an account opened during the year), withdrawals free, and a `taxable` account in the waterfall.
 
+A withdrawal books its income by the kind's own country's treatment. A system whose treatment taxes the
+withdrawal's contributions or earnings differently (a treaty's deferral of a kind its own country leaves tax-free,
+or a default that leaves withdrawals free) sets those entries aside and books the withdrawal by its own treatment:
+`withdrawal_entries` reads the year's withdrawals with their contribution and earnings parts
+(`RegisteredAccount.distributions`).
+
 The validator warns `foreign_account_default_treatment` once per kind and system that falls to the default
 (`TaxSystemDefaults.treatment_source`). Contribution eligibility after a move is the kind's own rule: the move's
 account step stops contributions the owner may no longer make.

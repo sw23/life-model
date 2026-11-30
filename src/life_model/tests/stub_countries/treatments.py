@@ -14,7 +14,8 @@
   of ``zz_tfsa``.
 
 A system with a view of a kind votes on the waterfall class of the accounts of the people it taxes (the most-taxed
-treatment wins); the treatment of the kind's own country books each withdrawal's income.
+treatment wins); the treatment of the kind's own country books each withdrawal's income, and ZY books a withdrawal
+from a ZZ kind it taxes differently by its own treatment (``cross_border.withdrawal_entries``).
 """
 
 from ...tax_system import EXEMPT, ORDINARY, AccountTreatment, WithdrawalTax

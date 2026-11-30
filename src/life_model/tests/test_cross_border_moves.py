@@ -77,6 +77,7 @@ from ..health_system import coverage_gap_months
 from ..healthcare.public_coverage import BridgeCoverage, PublicHealthCoverage
 from ..insurance.public_pension import PublicPensionClaim
 from ..jurisdiction import Jurisdiction
+from ..ledger import FlowKind
 from ..model import EventKind, LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
@@ -352,6 +353,43 @@ class TestAForeignAccountByDefault(unittest.TestCase):
         self.assertAlmostEqual(tfsa.balance, 5_000 + growth, places=6)
         self.assertAlmostEqual(result.detail.income, 2 * growth, places=6)
         self.assertAlmostEqual(result.total, 0.2 * growth, places=6)
+
+
+class TestATreatyDeferredWithdrawal(unittest.TestCase):
+    def test_the_earnings_are_income_where_the_treaty_defers_the_account(self):
+        """Zoe lives in ZY with a ``zz_tfsa`` of 10,000 ZZD (all contributions) growing 12% a year; the treaty
+        recognizes tax-free savings as deferred in ZY and she made the election. ZZ's own view of the kind is
+        tax-free, so a withdrawal books nothing by ZZ's treatment; ZY's deferred view makes the earnings ordinary.
+
+        * 2030: the growth is deferred in ZY: tax **0**.
+        * June 2031: she withdraws the whole balance, 10,000 x 1.12 ** (17 / 12) = 11,741.55 ZZD (17 months of
+          growth), of which 10,000 is contributions (free) and 1,741.55 earnings: 3,483.10 ZYD of income, tax
+          10% = **348.31 ZYD**.
+        """
+        _zz, zy = register_stub_countries(self, zy=ZYTaxSystem(foreign_account_default=ForeignAccountDefault()))
+        recognition = Recognition("tax_free_savings", "zz_tfsa_election")
+        register_treaty(Treaty({"ZZ", "ZY"}, deferral_recognition={"ZY": (recognition,)}), test_only=True)
+        self.addCleanup(unregister_treaty, "ZZ", "ZY")
+        model = _model(2031)
+        zoe = _person(model, "Zoe", 50, "ZY")
+        bank = BankAccount(zoe, company="ZY Bank", balance=10_000, interest_pct=0.0)
+        tfsa = RegisteredAccount(zoe, ZZ_TFSA, balance=10_000, opening_room=0.0, growth_pct=12.0)
+        zoe.connect_country("ZY").elections["zz_tfsa_election"] = True
+        _step_to(model, 2031, 6)
+        balance = tfsa.balance
+        self.assertAlmostEqual(balance, 10_000 * 1.12 ** (17 / 12), places=6)
+        net = tfsa.pay_out(balance)
+        self.assertAlmostEqual(net, balance, places=6)
+        bank.balance += model.ledger.post_transfer(net, tfsa, bank, FlowKind.TRANSFER, cause="withdrawal", agent=zoe)
+        self.assertEqual([e for e in zoe.income.entries if e.source == "zz_tfsa"], [])
+        _quiet(model.run)
+        _checked(self, model)
+        self.assertAlmostEqual(zy.settled[(2030, zoe.unique_id)][0].total, 0.0, places=6)
+        result = zy.settled[(2031, zoe.unique_id)][0]
+        earnings = balance - 10_000
+        self.assertAlmostEqual(result.detail.income, 2 * earnings, places=6)
+        self.assertAlmostEqual(result.detail.foreign_income, 2 * earnings, places=6)
+        self.assertAlmostEqual(result.total, 0.2 * earnings, places=6)
 
 
 class TestAnExchangeGainOnALoan(unittest.TestCase):

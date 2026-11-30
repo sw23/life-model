@@ -90,6 +90,7 @@ order the death hooks run in.
 import math
 import unittest
 from dataclasses import dataclass, field
+from itertools import chain
 
 from ...countries import Country, register_country, unregister_country
 from ...cross_border import (
@@ -104,6 +105,7 @@ from ...cross_border import (
     annual_growth,
     foreign_treatment,
     income_category,
+    withdrawal_entries,
 )
 from ...currency import Currency
 from ...death import Charge
@@ -127,7 +129,7 @@ from ...tax_system import (
     WithheldTax,
     YearEndSettlement,
 )
-from ._common import booked, deductible_contributions, money_lines, resident_months, segments
+from ._common import booked, booked_entries, deductible_contributions, money_lines, resident_months, segments
 from .accounts import ZY_ACCOUNT_KINDS, stub_fragment
 from .treatments import zy_treatment
 
@@ -363,13 +365,14 @@ class ZYTaxSystem(TaxSystemDefaults):
         months = self._taxed_months(member, year)
         income = foreign = pension = 0.0
         fx = member.model.fx
-        growth, untaxed = self._default_growth(member, year, months)
-        for item in booked(member, unit, inputs, self.currency, self.fx_conversion):
+        growth = self._default_growth(member, year, months)
+        replaced, withdrawals = withdrawal_entries(self, member, year) if months else (frozenset(), [])
+        items = booked(member, unit, inputs, self.currency, self.fx_conversion)
+        kept = (item for item in items if item.entry.source not in replaced)
+        for item in chain(kept, booked_entries(member, withdrawals, self.currency, self.fx_conversion)):
             if item.month not in months:
                 continue
             entry = item.entry
-            if untaxed and entry.source in untaxed:
-                continue
             if self.average_cost and entry.income_type in _GAIN_TYPES and entry.source == "brokerage_sale":
                 continue
             amount = item.amount
@@ -648,23 +651,20 @@ class ZYTaxSystem(TaxSystemDefaults):
         """The year's taxable exchange gain (negative: a deductible loss) under :attr:`fx_gain_rule`."""
         return self.fx_gain_rule.taxable_amount(self.fx_gains(member, year))
 
-    def _default_growth(self, member, year, months) -> "tuple[dict, frozenset]":
+    def _default_growth(self, member, year, months) -> dict:
         """The year's growth of ``member``'s accounts ZY taxes by its foreign-account default (prorated by the months
-        ZY taxes them), in ZYD by the account's country, and those accounts' kind codes (whose withdrawals ZY leaves
-        untaxed)."""
+        ZY taxes them), in ZYD by the account's country."""
         if self.foreign_account_default is None or not months:
-            return {}, frozenset()
+            return {}
         growth: dict = {}
-        codes = set()
         for account in member.registered_accounts:
             if self.treatment_source(account.kind, member, year) != "default":
                 continue
-            codes.add(account.kind.code)
             amount = annual_growth(account) * len(months) / 12
             if account.currency != self.currency:
                 amount = member.model.fx.convert(amount, account.currency, self.currency)
             growth[account.kind.country] = growth.get(account.kind.country, 0.0) + amount
-        return growth, frozenset(codes)
+        return growth
 
     def capital_gain(self, disposition, person):
         """ZY's gain on a disposition of a brokerage account: its value less its average-cost pool (None for anything

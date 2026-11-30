@@ -19,13 +19,14 @@ cross-border code.
 * :mod:`.moves`: the departure and arrival rules, :class:`DeemedDisposition` and :class:`BasisReset`, and the basis
   records they write (:class:`LotBasis`, :class:`PoolBasis`).
 * :mod:`.accounts`: a system's treatment of another country's account kinds (:func:`foreign_treatment`, with the
-  treaty's recognition and :class:`ForeignAccountDefault`).
+  treaty's recognition and :class:`ForeignAccountDefault`), and the income it books from their withdrawals
+  (:func:`withdrawal_entries`).
 * :mod:`.fx_rules`: currency in the tax base (:class:`FxConversion`, :class:`FxGainRule`).
 
 ``docs/moving-between-countries.md`` describes what happens at a move, in order, and lists every simplification.
 """
 
-from .accounts import TREATY_DEFERRED, ForeignAccountDefault, annual_growth, foreign_treatment
+from .accounts import TREATY_DEFERRED, ForeignAccountDefault, annual_growth, foreign_treatment, withdrawal_entries
 from .fx_rules import ANNUAL_AVERAGE, SPOT_MONTH, FxConversion, FxGainRule, asset_fx_gain, liability_fx_gain
 from .income import SeenEntry, entries_seen, income_category, kind_by_month, months_by_kind
 from .moves import (
@@ -70,5 +71,6 @@ __all__ = [
     "short_term_resident",
     "situated_in",
     "tax_by_source",
+    "withdrawal_entries",
     "withhold_from_payment",
 ]

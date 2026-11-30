@@ -174,8 +174,8 @@ fixtures use only synthetic names (a test enforces an allowlist).
   own cross-border code: what it sees under its connection segments (`entries_seen`), `NonresidentWithholding`
   (withheld at payment from accounts, pensions and public pensions, capped by treaty), `ForeignTaxCredit`
   (categories, carryovers in `CountryProfile`) and `ForeignIncomeExclusion`, `DeemedDisposition` / `BasisReset` on a
-  `LotBasis` or `PoolBasis` record, `foreign_treatment` with `ForeignAccountDefault`, and `FxConversion` /
-  `FxGainRule`. A `Treaty` (`countries/treaties/`) is validated data: articles, deferral recognition, re-sourcing,
+  `LotBasis` or `PoolBasis` record, `foreign_treatment` with `ForeignAccountDefault` (and `withdrawal_entries` for a
+  withdrawal it taxes by its own treatment), and `FxConversion` / `FxGainRule`. A `Treaty` (`countries/treaties/`) is validated data: articles, deferral recognition, re-sourcing,
   totalization. The coordinator passes a later system's source tax, a residence system's tax for a citizen abroad
   (`TaxResult.taxed_by_source`) and re-sourced income. See
   [docs/moving-between-countries.md](docs/moving-between-countries.md).
