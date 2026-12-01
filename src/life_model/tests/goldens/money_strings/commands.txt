@@ -129,4 +129,3 @@ final net worth: p10 $6,474,458, p50 $6,605,250, p90 $6,956,518
 ## Notes
 
 - Withholding, estimated payments and the refund have nothing to match: without payroll.withholding or estimated_payments the model settles the year's taxes as a December lump.
-

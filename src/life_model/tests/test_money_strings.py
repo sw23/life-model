@@ -92,7 +92,7 @@ def render_commands() -> str:
         )
         report = reconcile(spec, year, actuals=records)
     parts += ["## reconcile", report.to_markdown()]
-    return "\n".join(parts) + "\n"
+    return "\n".join(parts).rstrip("\n") + "\n"
 
 
 def _renders() -> dict[str, Callable[[], str]]:
