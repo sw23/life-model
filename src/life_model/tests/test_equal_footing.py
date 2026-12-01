@@ -13,6 +13,7 @@ neutral code. Each test marked as an expected failure names what it waits for.
 
 import dataclasses
 import json
+import os
 import re
 import subprocess
 import sys
@@ -185,12 +186,17 @@ case.doCleanups()
 
 class TestWithoutTheUSPack(unittest.TestCase):
     def test_an_interpreter_without_the_us_pack_runs_the_household(self):
+        # The package under test, with its tests, which an installed wheel leaves out.
+        env = dict(os.environ)
+        package_root = str(Path(__file__).resolve().parents[2])
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, [package_root, env.get("PYTHONPATH")]))
         done = subprocess.run(
             [sys.executable, "-c", _WITHOUT_US, json.dumps(household())],
             capture_output=True,
             text=True,
             timeout=300,
             check=False,
+            env=env,
         )
         self.assertEqual(done.returncode, 0, done.stderr[-3000:])
         countries, currency, last_year = json.loads(done.stdout.splitlines()[-1])
