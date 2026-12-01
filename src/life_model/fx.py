@@ -61,19 +61,19 @@ def _realized_fx_tables() -> dict:
 _PACK_TABLES: "tuple[int, dict[str, tuple[dict, str]]]" = (-1, {})
 
 
-def _pack_fx_tables() -> "dict[str, tuple[dict, str]]":
-    """Every registered pack's ``Country.realized_fx`` tables, by pair, with the pack's code (read again after the
-    registry changes)."""
+def _pack_fx_tables() -> "dict[str, list[tuple[dict, str]]]":
+    """Every registered pack's ``Country.realized_fx`` tables, by pair, each with the pack's code (read again after
+    the registry changes)."""
     global _PACK_TABLES
     from .countries import known_countries, registry_generation
 
     generation = registry_generation()
     if _PACK_TABLES[0] != generation:
-        found: dict[str, tuple[dict, str]] = {}
+        found: dict[str, list[tuple[dict, str]]] = {}
         for country in known_countries():
             tables = country.realized_fx() if callable(country.realized_fx) else country.realized_fx
             for pair, table in (tables or {}).items():
-                found.setdefault(pair, (table, country.code))
+                found.setdefault(pair, []).append((table, country.code))
         _PACK_TABLES = (generation, found)
     return _PACK_TABLES[1]
 
@@ -85,7 +85,11 @@ def _packaged_table(base: str, quote: str) -> "tuple[dict, bool] | None":
         ValueError: two sources (the neutral file, a pack) give the pair or its inverse.
     """
     sources = [(_realized_fx_tables(), _NEUTRAL_SOURCE)]
-    sources += [({pair: table}, f"the {code} pack's realized_fx") for pair, (table, code) in _pack_fx_tables().items()]
+    sources += [
+        ({pair: table}, f"the {code} pack's realized_fx")
+        for pair, tables in _pack_fx_tables().items()
+        for table, code in tables
+    ]
     found = [
         (tables[pair], pair != f"{base}/{quote}", source)
         for tables, source in sources

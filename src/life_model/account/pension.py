@@ -291,11 +291,37 @@ class Pension(Benefit):
         U.S. for a U.S. taxpayer): the first of :attr:`monthly_exclusions`, 0 before payments start."""
         return next(iter(self.monthly_exclusions.values()), 0.0)
 
+    @monthly_exclusion.setter
+    def monthly_exclusion(self, value: float) -> None:
+        """Set the first taxing system's tax-free part (that of the first system taxing the owner now, when none
+        has been fixed yet)."""
+        code = self._first_code(self.monthly_exclusions)
+        if code is not None:
+            self.monthly_exclusions[code] = value
+
     @property
     def remaining_basis(self) -> float:
         """The basis still to recover under the first system taxing the owner: the first of
         :attr:`remaining_bases`; before payments start the whole basis, after a lump sum 0."""
         return next(iter(self.remaining_bases.values()), self._unrecovered)
+
+    @remaining_basis.setter
+    def remaining_basis(self, value: float) -> None:
+        """Set the first taxing system's basis to recover; before payments start, the basis every system starts
+        from."""
+        code = next(iter(self.remaining_bases), None)
+        if code is None:
+            self._unrecovered = value
+        else:
+            self.remaining_bases[code] = value
+
+    def _first_code(self, table: dict[str, float]) -> str | None:
+        """The first country code in ``table``, else that of the first system taxing the owner now."""
+        code = next(iter(table), None)
+        if code is None:
+            systems = self._taxing_systems()
+            code = systems[0].country if systems else None
+        return code
 
     def _ask_exclusion(self, system) -> None:
         """Fix ``system``'s tax-free part of each monthly payment and start its basis to recover."""

@@ -109,6 +109,18 @@ class TestEachTaxingSystemsExclusion(unittest.TestCase):
         self.assertAlmostEqual(entry.amount, 2_000 - self.SIMPLIFIED)
         self.assertAlmostEqual(entry.taxable_for("ZY"), 2_000 - zy)
 
+    def test_the_single_names_set_the_first_taxing_system_s_figures(self):
+        pension = self._pension("US", "USD", country="ZY")
+        pension.remaining_basis = 30_000  # before payments start: the basis every system starts from
+        self._first_payment(pension)
+        zy = 60_000 / ZY_PENSION_RECOVERY_PAYMENTS
+        self.assertAlmostEqual(pension.remaining_bases["ZY"], 30_000 - zy)
+        pension.monthly_exclusion = 100.0
+        pension.remaining_basis = 5_000.0
+        self.assertEqual(pension.monthly_exclusions, {"US": 100.0, "ZY": zy})
+        self.assertEqual(pension.remaining_bases["US"], 5_000.0)
+        self.assertEqual((pension.monthly_exclusion, pension.remaining_basis), (100.0, 5_000.0))
+
     def test_a_payment_without_an_exclusion_is_booked_as_before(self):
         pension = self._pension("ZZ", "ZZD", country="ZZ")
         entry = self._first_payment(pension)

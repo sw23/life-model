@@ -100,8 +100,8 @@ warning. You need to change nothing, but new code, and code for another country,
 - **Pension payments with an employee basis** are booked at their gross: the income entry's `gross` is the payment
   and `attributes["excluded"]` holds each taxing system's tax-free part, by country code. Its `amount` is the
   U.S. taxable part, as before.
-  `Pension.monthly_exclusion` and `remaining_basis` are now read-only views of the first taxing system's figures:
-  code that assigned them sets that system's entry of `monthly_exclusions` or `remaining_bases` instead.
+  `Pension.monthly_exclusion` and `remaining_basis` read and set the first taxing system's figures (before
+  payments start, `remaining_basis` sets the basis every system starts from).
 - **The spec reference** labels money fields of the neutral models `money` instead of `USD`, and their
   descriptions name the holder's currency (the person's, the parent's, the job's, the account's or the home's,
   "start-year terms" where the amount grows from the start year) instead of "dollars"; the U.S. fields keep `USD`.

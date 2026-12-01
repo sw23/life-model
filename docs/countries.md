@@ -230,7 +230,7 @@ type-checked when the `Country` is made.
 | `property_rules` | The property country's rules (`PropertyRules`). | None: no mortgage insurance, transfer tax or probate; the validator's `no_property_rules`. |
 | `mortality_table` | The residence country's life table (`MortalityTable`). | None: `q = 0`, and `no_mortality_table` for stochastic mortality. |
 | `realized_economy` | The currency's realized-economy series. No engine code reads it: the backtest reads `config/data/realized_economy.yaml`, by currency. | None. |
-| `realized_fx` | The pack's realized exchange-rate history: a mapping, or a zero-argument callable returning one, of `"BASE/QUOTE"` tables in the format of `config/data/realized_fx.yaml` (`monthly` and `annual_average`, units of the quote per unit of the base), read by an FX pair in `realized` mode (`fx.realized_fx`) beside that file's tables. A pair found in two places (the file and a pack, or a pair and its inverse) is a `ValueError` naming both when the pair is read; when two packs give the same `"BASE/QUOTE"` key, the first registered pack's table is read. | None: no history. |
+| `realized_fx` | The pack's realized exchange-rate history: a mapping, or a zero-argument callable returning one, of `"BASE/QUOTE"` tables in the format of `config/data/realized_fx.yaml` (`monthly` and `annual_average`, units of the quote per unit of the base), read by an FX pair in `realized` mode (`fx.realized_fx`) beside that file's tables. A pair found in two places (the file and a pack, two packs, or a pair and its inverse) is a `ValueError` naming both when the pair is read. | None: no history. |
 | `spec_fragment` | A zero-argument callable returning the pack's `SpecFragment` (the next table). | None: the spec has no residence entry, block, kinds or events for the country. |
 | `profile_factory` | `(person, code) -> CountryProfile`: a person's record for the country. | A plain `CountryProfile`. |
 | `frame_columns` | The country's model-frame columns (`FrameColumn`s and titles of core columns it owns, or a zero-argument callable returning them, called once per registration). | None. |
@@ -575,7 +575,7 @@ currency. The stub ZZ shows both readings: as packaged it taxes the `amount`, an
 An employer pension whose owner has an employee basis is taxed by each system on its own figure. Each system taxing
 the owner gives its tax-free part of each payment (`TaxSystem.pension_exclusion`, asked once, at the first payment
 that system taxes) and recovers the basis on its own: `Pension.monthly_exclusions` and `Pension.remaining_bases` hold
-each system's part and the basis it has left, by country code (`monthly_exclusion` and `remaining_basis` read the
+each system's part and the basis it has left, by country code (`monthly_exclusion` and `remaining_basis` read and set the
 first taxing system's, in registry order: the U.S. for a U.S. taxpayer). A payment is booked at its gross
 (`IncomeLedger.add_excluding`): `IncomeEntry.gross`, which `received` reads, with each system's excluded part in
 `attributes["excluded"]` (by country, in the entry's currency). `IncomeEntry.taxable_for(country)` is the gross less

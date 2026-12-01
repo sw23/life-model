@@ -425,6 +425,15 @@ class TestPackRealizedFx(unittest.TestCase):
         ):
             fx_module.realized_fx("USD", "ZZD")
 
+    def test_a_pair_two_packs_give_is_an_error_naming_both(self):
+        from ..countries import Country, register_country, unregister_country
+
+        self.register(ZZ_HISTORY)
+        register_country(Country(code="ZX", name="Zedex", currency=ZZD, realized_fx=ZZ_HISTORY), test_only=True)
+        self.addCleanup(unregister_country, "ZX")
+        with self.assertRaisesRegex(ValueError, r"the ZZ pack's realized_fx and in the ZX pack's realized_fx"):
+            fx_module.realized_fx("USD", "ZZD")
+
     def test_a_removed_pack_s_history_is_gone(self):
         from ..countries import Country, register_country, unregister_country
 
