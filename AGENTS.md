@@ -312,7 +312,9 @@ notes go in the git-ignored `CLAUDE.local.md`.
   `tax_years` entry consistent with the table.
 - Core constructor changes stay keyword-only with defaults (dashboard, RL and adviser code construct
   core objects directly).
-- New spec fields: add them to `spec/schema.py` with units and descriptions, map them in the builder
+- New spec fields: add them to `spec/schema.py` with units and descriptions (a neutral field's money is in its
+  holder's currency, written that way: "in the person's currency (start-year terms)", never "dollars"; only a
+  U.S.-owned field says dollars), map them in the builder
   and extractor, and regenerate `docs/household-spec.md`.
 - New CLI subcommands: one handler plus one `Command(...)` line in `cli.py` (`COMMANDS`), and a
   section in `docs/cli.md` (a test checks every subcommand and flag is documented).

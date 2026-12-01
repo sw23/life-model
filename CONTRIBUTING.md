@@ -132,7 +132,9 @@ status table in `docs/countries.md` is generated from the same list.
    `make -C docs generated` (or `python scripts/generate_country_status.py` and
    `python scripts/generate_household_spec_docs.py`).
 
-A feature may rename or add spec fields and config fields within its own part; keep their descriptions current.
+A feature may rename or add spec fields and config fields within its own part; keep their descriptions current. A
+neutral spec field's description names its holder's currency ("in the person's currency (start-year terms)"), never
+dollars; only a country's own fields name its currency.
 The yearly refresh of the Canadian data is in the `refresh-financial-data` skill (`.claude/skills/`), section
 "Canada".
 

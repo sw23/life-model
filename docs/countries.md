@@ -296,7 +296,7 @@ Every country a person is tied to is one the model involves (`model.countries`).
   `taxing_systems`, `basis_keepers` and `death_tax_systems` all start from it.
 - **Every system taxing a person** in a year is `account.classes.taxing_systems(person, year)`: the involved
   systems whose `connections` to the person are not empty. A question neutral code asks on every system's behalf goes
-  to these (a gift's exclusion, a pension's basis exclusion, an annuity's additional tax, a dependent's income test
+  to these (a gift's exclusion, a pension's basis exclusion, a home sale's exclusion, an annuity's additional tax, a dependent's income test
   with no country named, the grandfathered caps a mortgage lists), and each system answers for the kind of
   connection it has: the U.S. answers `gift_exclusion` with None for a donor it taxes only as a non-resident.
 - A question a system's own return asks names that system's country and is that system's alone:
@@ -312,9 +312,9 @@ Every country a person is tied to is one the model involves (`model.countries`).
 the annuity's (a system that records in its own currency converts it at the month of the withdrawal); and
 `Mortgage.acquisition_split` gives balances in the mortgage's. The caller converts with `model.fx` before it compares
 or records: a trust's gifts into each asking system's currency, each at the month it was made; a dependent's gross
-income at the year's average rate; a student loan's adjusted income into the loan's currency at this month's rate.
-An amount already in the right currency is never converted, so a one-currency model computes exactly what it
-would without the rule.
+income at the year's average rate; a home sale's exclusion into the home's currency at the sale month's rate; a
+student loan's adjusted income into the loan's currency at this month's rate. An amount already in the right
+currency is never converted, so a one-currency model computes exactly what it would without the rule.
 
 ### Tax system hooks and who is asked
 
@@ -336,7 +336,7 @@ fills every optional hook. Each hook is asked of a particular system, by the rul
 | `withdrawal_withholding`, `inherit_deferred` | The account kind's country. | None withheld; nothing (the accounts pass as they are). |
 | `withholds_at_payment`, `payment_withholding` | The payer's country (a pension or a public pension claim). | False; none. |
 | `pension_exclusion` | Each system taxing the owner of an employer pension with an employee basis, once, at the first payment it taxes (at commencement for the systems taxing the owner then). The tax-free part of each payment, in the pension's currency; each system recovers the basis on its own (`Pension.monthly_exclusions`, `Pension.remaining_bases`, by country code), and each payment's income entry carries every system's part (`IncomeEntry.taxable_for`; see "Income" under [The protocol](#the-protocol)). | 0: every payment taxable. |
-| `housing_items` | Asked for a home sale's exclusion of its gain (`HousingItems.sale_exclusion`). In the system's currency. | `HousingItems()`: nothing allowed. |
+| `housing_items` | Every system taxing the seller that year, at a home sale, for its `sale_exclusion` (`Home.sale_exclusions()`); in the system's currency, converted into the home's at the sale month's rate. Each system taxes the gain less its own part. A scaffold pack whose `housing_items` raises `CountryFeatureMissing` (Canada's, until its `housing` feature is filled in) stops a sale by anyone it taxes, resident or not. | `HousingItems()`: nothing allowed. |
 | `dependent_income_limit` | Every system taxing the supporter that year (`Dependent.qualifies(year)`: the dependent qualifies when each finds the income under its limit), or only the country named (`Dependent.qualifies(year, cc)`, a system's own return). In the system's currency; the income is converted at the year's average rate. | None: no income test. |
 | `gift_exclusion`, `record_taxable_gift` | Every system taxing the grantor that year, at each gift to an irrevocable trust (`Trust.fund`); `record_taxable_gift` only of a system whose exclusion is not None, with the part of the year's gifts newly above it. In the system's currency; the gifts are converted, each at its month. | None (no gift tax); nothing recorded. |
 | `mortgage_grandfather_month` | Only the system whose grandfathered balance is read, when it is read (`Mortgage.grandfathered_cap_for(cc)`; a system's return reads it through `Mortgage.acquisition_split(cc)`). `Mortgage.grandfathered_caps` lists the caps of the systems taxing the borrower that year. The answer depends on the loan, not on where the borrower lives; `Mortgage.set_grandfathered_cap(cc, value)` overrides it. | None: no grandfathered balance. |
@@ -1011,7 +1011,13 @@ Property rules belong to the property's country. `Country.property_rules` is a `
 | `financed_premium(home, price, loan)` | A mortgage default insurance premium charged at a purchase and added to the mortgage's principal (re-amortized over its term), a `Charge` or None. |
 | `probate(estate_in_country)` | A probate fee or estate administration tax on the estate in the country. |
 
-How a home is taxed is each system's `housing_items`, in that system's currency.
+How a home is taxed is each system's `housing_items`, in that system's currency. At a sale, every system taxing the
+seller that year gives its `sale_exclusion` (`Home.sale_exclusions()`, by country code, each converted into the
+home's currency at the sale month's rate), and each system taxes the gain less its own part, as with a pension's
+basis (see "Income" under [The protocol](#the-protocol)). When every system excludes the same part, the gain entry
+is the gain less that part; when the parts differ, it is booked at the gross gain with each system's part in
+`attributes["excluded"]`, so a pack reads `IncomeEntry.taxable_for(country)`. `Home.section_121_exclusion()` and the
+sale event's `taxable_gain` give the first taxing system's view (registry order: the U.S. for a U.S. taxpayer).
 
 ## Moving between countries
 
@@ -1146,6 +1152,11 @@ records field (`actuals`, the U.S. fragment's legacy field) and returns its repo
 - **The tax year is the calendar year** for every system (the coordinator refuses another `tax_year_end_month`).
 - **Paying as you go is decided for the whole payment unit**: if any system is paid during the year, every system's
   balance is accrued to its settlement month.
+- **Itemized deductions in other currencies.** The U.S. return converts a foreign home's mortgage interest and
+  property tax into dollars at the year's average rate, but sums its medical, cash charity, donor-advised fund and
+  long-term-care premium inputs without conversion: those agents do not record their amounts' currency.
+- **The validator's default child-cost warning** still describes the configured child costs as "start-year
+  dollars", whatever the household's currency.
 - **A renewed mortgage** carries one grandfathered balance in its renewal state (the largest of the caps of the
   systems taxing the borrower), and a loan resumed from it gives that balance to every system with a grandfather
   month.

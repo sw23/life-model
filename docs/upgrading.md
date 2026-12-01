@@ -102,8 +102,14 @@ warning. You need to change nothing, but new code, and code for another country,
   U.S. taxable part, as before.
   `Pension.monthly_exclusion` and `remaining_basis` are now read-only views of the first taxing system's figures:
   code that assigned them sets that system's entry of `monthly_exclusions` or `remaining_bases` instead.
-- **The spec reference** labels money fields of the neutral models `money` (the reporting currency) instead of
-  `USD`; the U.S. fields keep `USD`.
+- **The spec reference** labels money fields of the neutral models `money` instead of `USD`, and their
+  descriptions name the holder's currency (the person's, the parent's, the job's, the account's or the home's,
+  "start-year terms" where the amount grows from the start year) instead of "dollars"; the U.S. fields keep `USD`.
+- **A home sale's taxable gain is figured per taxing system**: each system taxing the seller excludes its own part
+  of the gain (`Home.sale_exclusions()`), and the sale event's `taxable_gain` is the first taxing system's (the U.S.
+  for a U.S. taxpayer), as before.
+- **Property tax on a foreign home** enters a U.S. taxpayer's state and local tax deduction in dollars, at the
+  year's average rate.
 - **Cost levels are country data.** The child cost bands, long-term-care costs and end-of-life costs are the
   residence country's (`CountryConfigModel.cost_levels()`, read through `model.cost_level(person, part)`), with no
   fallback to another country's: a household that relies on cost levels its country has not filled in is the

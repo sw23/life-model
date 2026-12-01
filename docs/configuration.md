@@ -516,7 +516,7 @@ overrides the economy (constructor argument wins); pass `None` to defer to the
 economy.
 
 Query rates directly with `model.economy.equity_return(year)`,
-`model.economy.inflation(year)`, etc. Report balances in start-year dollars with
+`model.economy.inflation(year)`, etc. Report balances in start-year terms with
 `model.get_yearly_stat_df(..., real_dollars=True)`, which deflates every money
 column by the economy's cumulative inflation, or with `model.run().real_terms()`
 (also spelled `real_dollars()`), which deflates everything a run produced (model
