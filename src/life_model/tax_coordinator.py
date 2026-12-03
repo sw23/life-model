@@ -345,11 +345,14 @@ class TaxCoordinator:
         for index, (system, units) in enumerate(plan):
             settled = []
             for unit, inputs in self._system_inputs(system, units, (), foreign):
+                # A system that keeps its own records (the U.S.) returns no result, and a later system still needs
+                # what it passes on. It is figured before the settlement, from the ledger the settlement uses: the
+                # settlement records the year's carryovers (the minimum tax credit, the foreign tax credit's), which
+                # a return figured after it would read as this year's.
+                before = system.compute(unit, year, inputs) if index < len(plan) - 1 else None
                 settlement = system.settle(unit, year, inputs, paid_as_you_go=paid_as_you_go)
-                if settlement.result is None and index < len(plan) - 1:
-                    # A system that keeps its own records (the U.S.) returns no result; a later system still
-                    # needs what it passes on, so it is figured from the ledger the settlement used.
-                    _collect_foreign_tax(foreign, system.country, system.compute(unit, year, inputs), unit)
+                if settlement.result is None and before is not None:
+                    _collect_foreign_tax(foreign, system.country, before, unit)
                 if settlement.system is None:
                     settlement.system = system.country
                 if settlement.result is not None:

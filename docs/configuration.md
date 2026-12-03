@@ -592,14 +592,16 @@ economy:
 
 - **`fixed`**: every month is `rate`.
 - **`path`**: `paths` sets the level of a listed year or month; an unlisted
-  month falls back to its year's entry, then `rate`.
+  month falls back to its year's entry, then `rate`. So after the last listed
+  period the pair returns to `rate`: to hold a level, list every year or set
+  `rate` to it.
 - **`realized`**: the packaged history (a month's rate, else the year's annual
   average, else `rate`): the tables in `config/data/realized_fx.yaml` and each
   registered country pack's `Country.realized_fx`, in the same format. A pair,
   or its inverse, belongs in one place: a pair found both in the file and in a
   pack, or both as itself and as its inverse, is an error naming the two
   sources. The file and the packaged packs hold no history, so this mode is an
-  error for every pair.
+  error for every pair: the validator reports it (`missing_fx_history`).
 - **`stochastic`**: a monthly log random walk from `rate`. Each month's log
   change is the two currencies' inflation difference that month (relative
   purchasing power, so the real exchange rate has no drift), plus

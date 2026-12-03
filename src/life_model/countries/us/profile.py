@@ -65,11 +65,12 @@ class USProfile(CountryProfile):
         #: The fourth estimated-tax installment decided at December's settlement, ``(tax year, amount)``,
         #: paid in January.
         self.estimated_q4: tuple[int, float] | None = None
-        #: A U.S. person's foreign fund accounts under mark-to-market (IRC §1296), by ``id(account)``: the unrealized
-        #: gain already taxed and the net inclusions not yet reversed by a loss (dollars).
+        #: A U.S. person's foreign fund accounts under mark-to-market (IRC §1296), by the account's ``unique_id``: the
+        #: unrealized gain already taxed and the net inclusions not yet reversed by a loss (dollars).
         self.pfic_unrealized: dict[int, float] = {}
         self.pfic_inclusions: dict[int, float] = {}
-        #: The U.S. basis of each treaty-deferred foreign pension, by ``id(account)`` (the account's currency).
+        #: The U.S. basis of each treaty-deferred foreign pension, by the account's ``unique_id`` (the account's
+        #: currency).
         self.foreign_pension_basis: dict[int, float] = {}
         #: The unified estate-tax exemption used during life by taxable gifts (irrevocable trust funding above the
         #: annual gift exclusion); the estate tax subtracts it from the exemption at death.

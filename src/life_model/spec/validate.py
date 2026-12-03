@@ -346,6 +346,7 @@ class _SpecChecker:
         self.check_registered_accounts()
         self.check_foreign_accounts()
         self.check_economy_blocks()
+        self.check_fx_series()
         self.check_markets()
         self.check_currency_coverage()
         self.check_births()
@@ -1215,10 +1216,11 @@ class _SpecChecker:
                 "missing_currency_series",
             )
 
-    def _fx_equity_correlations(self) -> "list[tuple[str, str, str]]":
-        """``(pair, currency, path)`` for each currency a stochastic FX pair's ``equity_correlation`` names: the config's
-        pairs, then the scenario's and the spec's (each replacing a pair of the same name)."""
-        found: dict[str, tuple[str, dict, str]] = {}
+    def _fx_pairs(self) -> "dict[str, tuple[str | None, dict[str, float], str]]":
+        """Each FX pair the run configures, ``{key: (mode, equity_correlation, path)}``: the config's pairs, then the
+        scenario's and the spec's (each replacing a pair of the same name). ``path`` is where it is set
+        (``economy.fx``, ``meta.scenario`` or the spec's ``economy.fx.pairs['BASE/QUOTE']``)."""
+        found: dict[str, tuple[str | None, dict[str, float], str]] = {}
         for key, pair in self.config.base.economy.fx.pairs.items():
             found[key] = (pair.mode, dict(pair.equity_correlation or {}), "economy.fx")
         meta = self.spec.meta
@@ -1234,14 +1236,43 @@ class _SpecChecker:
         declared = self.spec.economy
         if declared is not None and declared.fx is not None:
             for key, pair in (declared.fx.pairs or {}).items():
-                path = f"economy.fx.pairs[{key!r}].equity_correlation"
-                found[key] = (getattr(pair, "mode", None), dict(getattr(pair, "equity_correlation", None) or {}), path)
+                correlation = dict(getattr(pair, "equity_correlation", None) or {})
+                found[key] = (getattr(pair, "mode", None), correlation, f"economy.fx.pairs[{key!r}]")
+        return found
+
+    def _fx_equity_correlations(self) -> "list[tuple[str, str, str]]":
+        """``(pair, currency, path)`` for each currency a stochastic FX pair's ``equity_correlation`` names
+        (:meth:`_fx_pairs`)."""
         return [
-            (key, code, path)
-            for key, (mode, correlation, path) in found.items()
+            (key, code, f"{path}.equity_correlation" if path.startswith("economy.fx.pairs") else path)
+            for key, (mode, correlation, path) in self._fx_pairs().items()
             if mode == "stochastic"
             for code in correlation
         ]
+
+    def check_fx_series(self) -> None:
+        """A ``realized`` pair needs a packaged history (``missing_fx_history``, an error: the run would raise when it
+        first reads the pair)."""
+        from ..fx import realized_fx
+
+        for key, (mode, _, path) in self._fx_pairs().items():
+            parts = key.split("/")
+            if mode != "realized" or len(parts) != 2 or parts[0] == parts[1]:
+                continue  # a malformed key is reported by check_economy_blocks
+            try:
+                found = realized_fx(*parts)
+            except ValueError as exc:
+                self.error(path, str(exc), "keep the pair's history in one place.", "missing_fx_history")
+                continue
+            if found is None:
+                self.error(
+                    path,
+                    f"fx pair {key} is in realized mode, but no packaged history has it (neither "
+                    "config/data/realized_fx.yaml nor a country pack's realized_fx).",
+                    "use mode 'fixed', 'path' or 'stochastic', or add the pair's history to a country pack's "
+                    "realized_fx.",
+                    "missing_fx_history",
+                )
 
     def check_residence(self) -> None:
         countries: set[str] = set()

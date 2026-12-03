@@ -320,8 +320,9 @@ FEATURES: tuple[Feature, ...] = (
         "Cross-border",
         "Part-year and non-resident returns, the departure and arrival rules, Canada's view of foreign registered "
         "plans, and the foreign tax credit.",
-        "A Canadian connection in a month the person does not live in Canada (an account there, or a move); a "
-        "Canadian resident's U.S. account, U.S. job or Social Security; a non-resident's claim on ca_cpp or ca_oas.",
+        "A Canadian connection in a month the person does not live in Canada (an account there, a citizenship, or a "
+        "move); a Canadian resident's U.S. account, U.S. job or Social Security; a non-resident's claim on ca_cpp or "
+        "ca_oas.",
         (),
         (
             "CATaxSystem.connections (non-resident months)",

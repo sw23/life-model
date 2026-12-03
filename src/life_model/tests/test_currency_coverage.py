@@ -247,5 +247,33 @@ people:
         self.runs(fixed)
 
 
+class TestTheValidatorChecksFxHistory(unittest.TestCase):
+    """A ``realized`` pair needs a packaged history: none ships, so it is an error before the run (which raised a
+    ValueError in its first month)."""
+
+    def setUp(self):
+        register_stub_countries(self, fragments=True)
+
+    def findings(self, pair: str, end_year: int = 2030) -> list[tuple[str, str, str]]:
+        text = (
+            ZZ_HOUSEHOLD.replace("end_year: 2027", f"end_year: {end_year}")
+            + f"economy:\n  currencies: {{ZZD: {{}}}}\n  fx: {{pairs: {{USD/ZZD: {pair}}}}}\n"
+        )
+        return [(f.level, f.code, f.path) for f in validate_spec(loads(text), config=FinancialConfig())]
+
+    def test_a_realized_pair_without_a_history_is_an_error(self):
+        self.assertIn(
+            ("error", "missing_fx_history", "economy.fx.pairs['USD/ZZD']"), self.findings("{rate: 4, mode: realized}")
+        )
+        self.assertNotIn("missing_fx_history", [code for _, code, _ in self.findings("{rate: 4}")])
+
+    def test_a_realized_pair_with_a_pack_history_is_not(self):
+        from ..fx import realized_fx
+
+        with mock.patch("life_model.fx.realized_fx", return_value={"monthly": {}, "annual_average": {}}):
+            self.assertNotIn("missing_fx_history", [code for _, code, _ in self.findings("{rate: 4, mode: realized}")])
+        self.assertIsNone(realized_fx("USD", "ZZD"))
+
+
 if __name__ == "__main__":
     unittest.main()

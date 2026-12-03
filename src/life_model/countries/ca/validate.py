@@ -110,9 +110,16 @@ def _residences(spec, person) -> list[tuple[str, tuple[str, str | None]]]:
     return found
 
 
+def _citizenships(person) -> list[tuple[int, str]]:
+    """``(index, country)`` of each of ``person``'s ``citizenship`` entries (a code, or a ``Citizenship``)."""
+    return [(k, entry if isinstance(entry, str) else entry.country) for k, entry in enumerate(person.citizenship or ())]
+
+
 def _involves_canada(spec) -> bool:
     for person in spec.people:
         if person.country == CA or getattr(person, "canada", None) is not None:
+            return True
+        if any(country == CA for _, country in _citizenships(person)):
             return True
         if any(_place(entry)[0] == CA for entry in person.residency or ()):
             return True
@@ -167,6 +174,10 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
                         need("cross_border", f"{path}.{collection}[{k}]", "a Canadian item of a non-resident")
             if getattr(person, "canada", None) is not None:
                 need("cross_border", f"{path}.canada", "Canadian fields of a non-resident")
+            for k, country in _citizenships(person):
+                if country == CA:
+                    # Canada connects to its citizens wherever they live, so its non-resident rules are asked.
+                    need("cross_border", f"{path}.citizenship[{k}]", "Canadian citizenship of a non-resident")
             for collection in ("jobs", "housing"):
                 for k, item in enumerate(getattr(person, collection)):
                     if getattr(item, "canada", None) is not None:

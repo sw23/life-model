@@ -20,6 +20,11 @@ The old paths are silent in 0.6.0. From the next minor release they raise a `Dep
 and they are removed one release after that. Switch to the new paths now; to find each import, run your code with
 `python -W error::DeprecationWarning` once the warnings are on.
 
+An alias module fills itself in when it is imported, so tools that read the source without running it (an IDE's
+completion and go-to-definition, a type checker pointed at the source) see no names in it:
+`from life_model.account.job401k import Job401kAccount` runs, but such a tool reports the name as missing. Import
+from the new path to keep those tools working.
+
 | Old path | New path |
 |---|---|
 | `life_model.tax.amt` | `life_model.countries.us.tax.amt` |

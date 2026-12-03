@@ -452,8 +452,8 @@ class TestForeignAccounts(unittest.TestCase):
         profile = sam.profile("US")
         self.assertAlmostEqual(first.total_income, 1_000.0, places=4)
         self.assertAlmostEqual(second.total_income, -1_000.0, places=4)
-        self.assertAlmostEqual(profile.pfic_unrealized[id(fund)], 0.0, places=4)
-        self.assertAlmostEqual(profile.pfic_inclusions[id(fund)], 0.0, places=4)
+        self.assertAlmostEqual(profile.pfic_unrealized[fund.unique_id], 0.0, places=4)
+        self.assertAlmostEqual(profile.pfic_inclusions[fund.unique_id], 0.0, places=4)
 
     def _registered(self, kind, *, citizen: bool, treaty: bool, balance: float, withdraw: float = 0.0):
         from ..account.registered import RegisteredAccount

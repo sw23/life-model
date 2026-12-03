@@ -276,6 +276,17 @@ class TestCountryDataIncomplete(unittest.TestCase):
         data["people"][0]["accounts"].append({"kind": "bank", "company": "Lakeshore Bank", "country": "CA"})
         self.assertEqual(set(incomplete(validate_spec(data))), {"cross_border"})
 
+    def test_a_non_resident_canadian_citizen_needs_cross_border(self):
+        """Canada connects to its citizens abroad (non-resident months), so its treatment of their accounts is asked:
+        the validator refuses what the run would raise on."""
+        for entry in ("CA", {"country": "CA"}):
+            with self.subTest(entry=entry):
+                data = minimal()
+                data["people"][0]["citizenship"] = ["US", entry]
+                findings = validate_spec(data)
+                self.assertEqual(set(incomplete(findings)), {"cross_border"})
+                self.assertIn("people[0].citizenship[1]", [f.path for f in findings])
+
     def test_a_non_residents_claim_on_a_canadian_pension_needs_the_pension_and_cross_border(self):
         data = minimal()
         data["events"] = [

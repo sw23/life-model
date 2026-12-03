@@ -532,7 +532,7 @@ class USIncomeView:
         all of it when the pension's own country deducted the contributions (IRC §72(w): pay that no country taxed
         gives no basis), none otherwise. Contributions made while a U.S. person are taken to share it."""
         profile = us_profile(self.person)
-        key = id(account)
+        key = account.unique_id
         if key not in profile.foreign_pension_basis:
             model = self.person.model
             share = 0.0
@@ -564,9 +564,9 @@ class USIncomeView:
         if account.currency != US_TAX_CURRENCY:
             value = model.fx.convert(account.balance, account.currency, US_TAX_CURRENCY)
             unrealized = value - LotBasis(US_TAX_CURRENCY).cost(account)
-        change = unrealized - profile.pfic_unrealized.get(id(account), 0.0)
+        change = unrealized - profile.pfic_unrealized.get(account.unique_id, 0.0)
         if change < 0:
-            change = max(change, -profile.pfic_inclusions.get(id(account), 0.0))
+            change = max(change, -profile.pfic_inclusions.get(account.unique_id, 0.0))
         return change
 
     def fx_gains(self) -> "list[float]":
@@ -629,7 +629,7 @@ class USIncomeView:
         profile = us_profile(self.person)
         for account in self.foreign_brokerage():
             inclusion = self.pfic_inclusion(account)
-            key = id(account)
+            key = account.unique_id
             profile.pfic_unrealized[key] = profile.pfic_unrealized.get(key, 0.0) + inclusion
             profile.pfic_inclusions[key] = profile.pfic_inclusions.get(key, 0.0) + inclusion
         for account, source in self.foreign_accounts():

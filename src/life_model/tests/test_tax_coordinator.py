@@ -45,6 +45,7 @@ from ..tax_system import (
     TaxInputs,
     TaxResult,
     TaxSystemDefaults,
+    YearEndSettlement,
 )
 from .stub_residence import register_stubland
 from .test_us_tax_system import EXAMPLES, households, run, snapshot
@@ -291,6 +292,56 @@ class TestOrdering(unittest.TestCase):
             system.settle(unit, 2030, TaxInputs(), paid_as_you_go=False)
         self.assertEqual(system.preview(unit, 2030, TaxInputs()), 0.0)
         self.assertEqual(system.expected_unpaid(unit, 2030), 0.0)
+
+
+class _SelfRecordingSystem(StubSystem):
+    """A source system that keeps its own records, as the U.S. does: its settlement returns no result and records the
+    year's carryover, which its ``compute`` reads (a return figured after the settlement would differ)."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.carryover = 0.0
+
+    def compute(self, unit, year, inputs):
+        return TaxResult(
+            self.country,
+            year,
+            self.currency,
+            total=100.0,
+            foreign_tax_paid_out={("pension", self.country): 100.0 + self.carryover},
+        )
+
+    def settle(self, unit, year, inputs, *, paid_as_you_go):
+        self.carryover = 900.0
+        return YearEndSettlement(currency=self.currency, total=100.0)
+
+
+class TestSettlement(unittest.TestCase):
+    def test_a_system_without_a_result_passes_on_its_return_as_settled(self):
+        """What a system with no settlement result passes to the next system is its return before the settlement
+        records the year's carryovers: 100, not the 1,000 a return figured after it would give."""
+        from ..currency import get_currency
+
+        model = LifeModel(start_year=2030, end_year=2031)
+        alex = _person(model)
+        source = _SelfRecordingSystem("ZZ", "USD", {"Alex": [Segment(NONRESIDENT)]})
+        register_country(Country(code="ZZ", name="ZZ", currency=get_currency("USD"), tax_system=source), test_only=True)
+        self.addCleanup(unregister_country, "ZZ")
+        model.register_country("ZZ")
+        alex.income.add(IncomeType.PENSION, 1_000.0, source_country="ZZ")
+        coordinator = TaxUnit([alex]).coordinator
+        self.assertEqual([system.country for system in coordinator.systems()], ["ZZ", "US"])
+
+        passed = []
+
+        def settle(system, unit, year, inputs, *, paid_as_you_go):
+            passed.append(dict(inputs.foreign_tax))
+            return YearEndSettlement(currency="USD", total=0.0)
+
+        with mock.patch.object(type(US_TAX_SYSTEM), "settle", settle):
+            coordinator.settle(paid_as_you_go=False)
+        self.assertEqual(passed, [{("ZZ", "pension"): 100.0}])
+        self.assertEqual(source.carryover, 900.0)
 
 
 class TestTaxQuestions(unittest.TestCase):
