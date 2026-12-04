@@ -25,6 +25,7 @@ end year, a dependent-care FSA with no child under 13, a child whose income is o
 limit (the child's own return is not modeled).
 """
 
+import functools
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -33,9 +34,26 @@ from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ValidationError
 
+from ..config.config_set import ConfigSet
 from ..config.financial_config import FinancialConfig, default_financial_config
-from ..config.models import DEFAULT_STATE_KEY
+from ..config.models import CostLevels
+from ..countries import (
+    CountryRuleMissing,
+    RegionFieldError,
+    UnknownCountryError,
+    UnknownRegionError,
+    UnsupportedCountryError,
+    default_country,
+    get_country,
+    known_countries,
+    parse_jurisdiction,
+    require_supported,
+)
+from ..currency import UnknownCurrencyError, format_amount, format_money, get_currency, known_currencies
+from ..health_system import coverage_gap_months
+from . import fragments
 from . import schema as s
+from .residence import ambiguous_region, default_region_country, household_default, pair_country, residence_country
 
 Level = Literal["error", "warning"]
 ERROR: Level = "error"
@@ -64,6 +82,19 @@ MORTGAGE_BALANCE_TOLERANCE = 0.15
 MORTGAGE_PAYMENT_TOLERANCE = 0.05
 #: Bank account names/types that look like a stand-in for a fixed-income holding.
 _BOND_LIKE = re.compile(r"\b(bonds?|treasur(y|ies)|t-?bills?|cds?|certificates?|i-?bonds?)\b", re.IGNORECASE)
+#: The core account kinds a savings sweep moves cash into (a country's kind takes a sweep when its rules take cash
+#: contributions, :func:`~life_model.account.rules.takes_cash_contributions`).
+_SWEEP_KINDS = ("brokerage", "fixed_income", "bank")
+
+
+def _takes_cash(code: str) -> bool:
+    """Whether the registered account kind ``code`` takes contributions of cash (False for a code no country has)."""
+    from ..account.rules import find_kind, takes_cash_contributions
+
+    kind = find_kind(code)
+    return kind is not None and takes_cash_contributions(kind)
+
+
 #: Account kinds whose growth follows the economy when growth_pct is "economy".
 _INVESTMENT_KINDS = ("brokerage", "401k", "traditional_ira", "roth_ira", "hsa", "529", "trust")
 
@@ -87,6 +118,15 @@ class Finding:
         return f"[{self.level}] {self.path}: {self.message}{fix}"
 
 
+def _claims_social_security(event) -> bool:
+    """Whether ``event`` claims Social Security: ``claim_social_security``, or ``claim_public_pension`` with
+    ``program: social_security`` (its neutral spelling)."""
+    return (
+        isinstance(event, s.ClaimSocialSecurityEvent | s.ClaimPublicPensionEvent)
+        and event.claimed_program == "social_security"
+    )
+
+
 def errors(findings: list[Finding]) -> list[Finding]:
     """The error-level findings."""
     return [f for f in findings if f.level == ERROR]
@@ -100,12 +140,22 @@ def warnings_of(findings: list[Finding]) -> list[Finding]:
 # --- Generic walks ---------------------------------------------------------------------------------
 
 
+def spelled_path(model: Any, path: str, name: str) -> str:
+    """The path of field ``name`` of the spec model at ``path`` as the spec wrote it: a person field given in a
+    country's person block (``SpecFragment.block_aliases``) is ``people[0].us.social_security``, else
+    ``people[0].social_security``."""
+    block = (getattr(model, "_in_block", None) or {}).get(name)
+    where = f"{block}.{name}" if block is not None else name
+    return f"{path}.{where}" if path else where
+
+
 def _walk(obj: Any, path: str):
-    """Yield ``(path, model)`` for every spec model nested in ``obj``."""
+    """Yield ``(path, model)`` for every spec model nested in ``obj`` (a field given in a country's person block is
+    reached at the path the spec wrote, :func:`spelled_path`)."""
     if isinstance(obj, BaseModel):
         yield path, obj
         for name in type(obj).model_fields:
-            yield from _walk(getattr(obj, name), f"{path}.{name}" if path else name)
+            yield from _walk(getattr(obj, name), spelled_path(obj, path, name))
     elif isinstance(obj, (list, tuple)):
         for index, item in enumerate(obj):
             yield from _walk(item, f"{path}[{index}]")
@@ -229,6 +279,39 @@ def validate_spec(
     return findings
 
 
+def _taxes_citizens_abroad(country: str) -> bool:
+    """Whether ``country``'s tax system taxes its citizens while they live abroad (``taxes_citizens_abroad``)."""
+    try:
+        system = get_country(country).tax_system
+    except UnknownCountryError:
+        return False
+    return bool(getattr(system, "taxes_citizens_abroad", False))
+
+
+def _unconverted(a: str, b: str, pairs: set, reporting: str | None) -> "list[frozenset[str]]":
+    """The pairs a conversion between ``a`` and ``b`` lacks: none when the two are the same or have a pair of their
+    own; else the legs to the reporting currency that have none (the model converts through it,
+    :class:`~life_model.fx.FxService`)."""
+
+    def direct(x: str, y: str) -> bool:
+        return x == y or f"{x}/{y}" in pairs or f"{y}/{x}" in pairs
+
+    if direct(a, b):
+        return []
+    if reporting is None or reporting in (a, b):
+        return [frozenset((a, b))]
+    return [frozenset((code, reporting)) for code in (a, b) if not direct(code, reporting)]
+
+
+@dataclass(frozen=True)
+class _ResidencyMove:
+    """A dated ``people[].residency`` entry, as ``check_moves`` reads it: a move of ``person`` alone to ``country``."""
+
+    person: str
+    country: str
+    path: str
+
+
 class _SpecChecker:
     def __init__(self, spec: s.HouseholdSpec, config: FinancialConfig):
         self.spec = spec
@@ -239,7 +322,12 @@ class _SpecChecker:
         self.start_month = int(spec.meta.start.split("-")[1]) if spec.meta.start is not None else 1
         self.end = spec.meta.end_year if spec.meta.end_year is not None else self.start + 50
         self.people = {p.id: p for p in spec.people}
+        #: The country of a residence given without one (``meta.default_country`` when registered, else the
+        #: registry's; :mod:`life_model.spec.residence`).
+        self.default_country = household_default(spec.meta)
         self.person_index = {p.id: i for i, p in enumerate(spec.people)}
+        #: The currency pairs already reported ``missing_fx_pair`` (each pair once).
+        self.missing_pairs: set[frozenset[str]] = set()
 
     def error(self, path: str, message: str, fix: str | None = None, code: str = "invalid") -> None:
         self.findings.append(Finding(ERROR, path, message, fix, code))
@@ -250,22 +338,44 @@ class _SpecChecker:
     def run(self) -> list[Finding]:
         self.check_ids()
         self.check_start()
-        self.check_states()
+        self.check_countries()
+        self.at("run:countries")
+        self.check_residence()
+        self.check_country_hooks()
+        self.check_situs()
+        self.check_registered_accounts()
+        self.check_foreign_accounts()
+        self.check_economy_blocks()
+        self.check_fx_series()
+        self.check_markets()
+        self.check_currency_coverage()
         self.check_births()
         self.check_people()
         self.check_marriages()
         self.check_events()
         self.check_unmarried_adults()
         self.check_growth()
-        self.check_actuals()
-        self.check_withholding_inputs()
-        self.check_tax_inputs()
+        self.at("run:growth")
         self.check_children()
-        self.check_retirement_gaps()
+        self.at("run:children")
         self.check_late_life_costs()
+        self.check_cost_levels()
         self.check_cash_sweep()
         self.check_withdrawal_floors()
+        self.check_fragments()
         return self.findings
+
+    def check_fragments(self) -> None:
+        """Each registered country's own checks (``SpecFragment.checks``), in fragment order."""
+        for fragment in fragments.fragments():
+            for check in fragment.checks:
+                self.findings.extend(check(self.spec, self.config))
+
+    def at(self, point: str, *args: Any) -> None:
+        """Run every registered fragment's check at ``point`` (``SpecFragment.check_points``), in fragment order,
+        with this checker and ``args``."""
+        for check in fragments.check_point_functions(point):
+            check(self, *args)
 
     # --- gaps an early retirement or a long run would silently leave out ---
 
@@ -279,67 +389,88 @@ class _SpecChecker:
         year, month = self._birth(person)
         return (year * 12 + month - 1 + round(age * 12)) // 12
 
-    def check_retirement_gaps(self) -> None:
-        """Warn when a worker retiring before Medicare has no health coverage cost before 65 and no Medicare
-        after, and when an SSA statement's PIA override (which assumes work until full retirement age) meets an
-        earlier retirement without the earnings record that would scale it."""
-        from ..insurance.social_security import full_retirement_age
-
-        medicare_age = self.config.healthcare.medicare.eligibility_age
-        for i, p in enumerate(self.spec.people):
-            path = f"people[{i}]"
-            works = bool(p.jobs) or p.self_employment is not None
-            retire_year = self._year_at(p, p.retirement_age)
-            # (retirement_age below the current age with a job is already an error: retirement_before_age)
-            if works and p.age <= p.retirement_age < medicare_age and retire_year <= self.end:
-                care = p.healthcare
-                has_policy = any(policy.kind == "health" for policy in p.insurance)
-                has_costs = care is not None and (care.medical_costs or care.medical_costs_annual is not None)
-                gaps = []
-                if not has_policy and not has_costs:
-                    gaps.append(
-                        f"no health coverage cost from retirement at {p.retirement_age:g} to {medicare_age} "
-                        "(payroll premiums stop with the job)"
-                    )
-                if (care is None or not care.medicare) and self._year_at(p, medicare_age) <= self.end:
-                    gaps.append(f"no Medicare premiums from {medicare_age}")
-                if gaps:
-                    self.warn(
-                        f"{path}.healthcare",
-                        f"{p.name} retires before Medicare and the spec has " + " and ".join(gaps) + ".",
-                        f"add insurance {{kind: health, premium_annual: <quote>, coverage_start_age: "
-                        f"{int(p.retirement_age)}, coverage_end_age: {medicare_age - 1}}} for the years before "
-                        "Medicare: for ACA marketplace coverage add marketplace: {slcsp_monthly: <benchmark "
-                        "premium>, advance_monthly: estimate} (the premium tax credit then offsets the premium "
-                        "on the return), or enter a COBRA or retiree plan's premium; and healthcare: "
-                        "{medicare: true} from 65 (plus medical_costs: true for out-of-pocket costs); or accept "
-                        "it (meta.accepted_warnings: [no_health_coverage]).",
-                        "no_health_coverage",
-                    )
-            ss = p.social_security
-            if ss is not None and ss.pia_override_monthly is not None and ss.earnings_history is None and works:
-                birth_year = self._birth(p)[0]
-                fra = (
-                    full_retirement_age(birth_year, self.config)
-                    if ss.fra_from_birth_year
-                    else (self.config.social_security.normal_retirement_age)
-                )
-                if p.retirement_age < fra:
-                    self.warn(
-                        f"{path}.social_security.pia_override_monthly",
-                        f"the SSA statement's estimate assumes {p.name} keeps working at the latest earnings until "
-                        f"full retirement age ({fra:g}), but they retire at {p.retirement_age:g}: the override "
-                        "overstates the benefit (a retirement-age change does not move it).",
-                        "add earnings_history (the statement's earnings record): the override is then scaled for "
-                        "the years not worked; or reduce the override, or accept it (meta.accepted_warnings: "
-                        "[ss_estimate_assumes_work]).",
-                        "ss_estimate_assumes_work",
-                    )
-
     #: A bank yield (APR, percent) below this counts as low for the surplus-cash warning.
     LOW_CASH_YIELD_PCT = 1.0
     #: Runs at least this long get the surplus-cash warning.
     LONG_RUN_YEARS = 10
+
+    @functools.cached_property
+    def config_set(self) -> ConfigSet:
+        """The countries' configs around the spec's config (for their cost levels)."""
+        return ConfigSet(self.config)
+
+    def cost_part(self, country: str, part: str) -> Any:
+        """``part`` of ``country``'s cost levels (``CountryConfigModel.cost_levels()``), or None when the country
+        publishes none, its pack has not filled them in (that pack's own check reports it) or it is unknown."""
+        try:
+            levels = self.config_set.cost_levels(country)
+        except (CountryRuleMissing, UnknownCountryError):  # reported by the pack's own check, or the residence check
+            return None
+        return None if levels is None else getattr(levels, part)
+
+    def lived_in(self, person: s.Person) -> list[str]:
+        """The countries ``person`` lives in during the run: the first one, each residency entry's and each move's
+        (a move by the person or by a spouse moves both), in order, once each."""
+        countries = [self.first_country(person)]
+        countries += [self.entry_country(entry) for entry in person.residency or ()]
+        pairs = [tuple(m.spouses) for m in self.spec.relationships.marriages]
+        pairs += [(e.person, e.spouse) for e in self.spec.events if isinstance(e, s.MarryEvent)]
+        partners = {b for a, b in pairs if a == person.id} | {a for a, b in pairs if b == person.id}
+        for event in self.spec.events:
+            if isinstance(event, s.MoveEvent) and (event.person == person.id or event.person in partners):
+                country = self.move_country(event)
+                if country is not None:
+                    countries.append(country)
+        return list(dict.fromkeys(countries))
+
+    def check_cost_levels(self) -> None:
+        """A household that relies on a country's cost levels needs that country to publish them
+        (``missing_cost_levels``): every country a person lives in during the run needs its child cost bands for
+        their children (the band ages apply even to entered costs), its long-term care costs for
+        ``healthcare.long_term_care``, and its end-of-life costs for a person with healthcare who can die in the run.
+        A pack whose cost levels are not filled in reports them itself (Canada's ``cost_levels`` feature)."""
+        dies_by_event = {e.person for e in self.spec.events if getattr(e, "action", None) == "die"}
+        for i, p in enumerate(self.spec.people):
+            path = f"people[{i}]"
+            care = p.healthcare
+            needs = []
+            if p.children:
+                needs.append(("children", f"{path}.children", "children"))
+            if care is not None and care.long_term_care:
+                needs.append(
+                    ("long_term_care", f"{spelled_path(p, path, 'healthcare')}.long_term_care", "long-term care")
+                )
+            dies = (
+                p.id in dies_by_event
+                or p.mortality == "stochastic"
+                or (
+                    p.mortality == "fixed_age" and p.death_age is not None and self._year_at(p, p.death_age) <= self.end
+                )
+            )
+            if (
+                dies
+                and care is not None
+                and (
+                    care.medical_costs or care.medical_costs_annual is not None or care.medicare or care.long_term_care
+                )
+            ):
+                needs.append(("end_of_life", spelled_path(p, path, "healthcare"), "a death with healthcare costs"))
+            for country in self.lived_in(p):
+                try:
+                    levels = self.config_set.cost_levels(country)
+                except (CountryRuleMissing, UnknownCountryError):  # reported elsewhere (see cost_part)
+                    continue
+                for part, where, why in needs:
+                    if levels is None or getattr(levels, part) is None:
+                        name = get_country(country).name
+                        self.error(
+                            where,
+                            f"{name} ({country}) publishes no {CostLevels.PARTS[part]}, and {p.name}'s {why} in "
+                            f"{country} need them.",
+                            f"add the {CostLevels.PARTS[part]} to the {name} pack's cost levels "
+                            "(CountryConfigModel.cost_levels), or remove what needs them.",
+                            "missing_cost_levels",
+                        )
 
     def check_late_life_costs(self) -> None:
         """Warn when an ltc policy has no care need to pay for, and when a person who can die in the run has
@@ -349,7 +480,7 @@ class _SpecChecker:
             care = p.healthcare
             if any(policy.kind == "ltc" for policy in p.insurance) and (care is None or not care.long_term_care):
                 self.warn(
-                    f"{path}.healthcare.long_term_care",
+                    f"{spelled_path(p, path, 'healthcare')}.long_term_care",
                     f"{p.name} has a long-term-care policy but no long-term-care need is modeled, so the policy "
                     "only pays premiums and never a benefit.",
                     "add healthcare: {long_term_care: true} (the care hazard and costs the policy reimburses), or "
@@ -364,7 +495,7 @@ class _SpecChecker:
             )
             if dies and not has_care:
                 self.warn(
-                    f"{path}.healthcare",
+                    spelled_path(p, path, "healthcare"),
                     f"{p.name} can die during the run but has no healthcare block, so no funeral or final-year "
                     "medical costs are charged at death.",
                     "add healthcare: {medical_costs: true, medicare: true} (the funeral and a final-year medical "
@@ -379,7 +510,7 @@ class _SpecChecker:
             return
         if any(p.savings_policy is not None for p in self.spec.people):
             return
-        economy_yield = float(getattr(self.config.economy, "cash_yield", 0.0) or 0.0)
+        economy_yield = float(getattr(self.config.base.economy, "cash_yield", 0.0) or 0.0)
         low = []
         for p in self.spec.people:
             for a in p.accounts:
@@ -430,8 +561,10 @@ class _SpecChecker:
                 present.add("reserve" if account.reserve else "fixed_income")
             elif account.kind == "bank" and account.reserve:
                 present.add("reserve")
+        from ..account.classes import canonical_floor
+
         for source in self.spec.withdrawal_floors:
-            if source not in present:
+            if canonical_floor(source) not in {canonical_floor(name) for name in present}:
                 self.warn(
                     f"withdrawal_floors.{source}",
                     f"withdrawal_floors sets a floor on {source!r}, but the household has no {source} accounts.",
@@ -440,30 +573,34 @@ class _SpecChecker:
                 )
 
     def check_children(self) -> None:
-        """Warn about every configured child-cost band a child gets by default (they come on top of the
-        person's spending, which excludes modeled child costs), and about care_expenses_annual without a
-        birth month."""
+        """Warn about every child-cost band a child gets by default (the parent's residence country's cost levels at
+        the start; they come on top of the person's spending, which excludes modeled child costs), and about
+        care_expenses_annual without a birth month."""
         from ..dependents.child import Child
 
-        dep = self.config.dependents
-        bands = [
-            ("childcare", 0, Child.CHILDCARE_END_AGE - 1, dep.childcare_annual_cost, "cost_override_annual"),
-            (
-                "school age",
-                Child.CHILDCARE_END_AGE,
-                dep.adult_age - 1,
-                dep.school_age_annual_cost,
-                "cost_override_annual",
-            ),
-            (
-                "college",
-                dep.college_start_age,
-                dep.college_start_age + dep.college_years - 1,
-                dep.college_annual_cost,
-                "college_cost_annual",
-            ),
-        ]
         for p_index, person in enumerate(self.spec.people):
+            country = self.first_country(person)
+            dep = self.cost_part(country, "children") if person.children else None
+            currency = get_country(country).currency.code if dep is not None else None
+            bands = []
+            if dep is not None:
+                bands = [
+                    ("childcare", 0, Child.CHILDCARE_END_AGE - 1, dep.childcare_annual_cost, "cost_override_annual"),
+                    (
+                        "school age",
+                        Child.CHILDCARE_END_AGE,
+                        dep.adult_age - 1,
+                        dep.school_age_annual_cost,
+                        "cost_override_annual",
+                    ),
+                    (
+                        "college",
+                        dep.college_start_age,
+                        dep.college_start_age + dep.college_years - 1,
+                        dep.college_annual_cost,
+                        "college_cost_annual",
+                    ),
+                ]
             for c_index, child in enumerate(person.children):
                 path = f"people[{p_index}].children[{c_index}]"
                 parts = []
@@ -475,7 +612,7 @@ class _SpecChecker:
                     if first > last:
                         continue
                     span = f"{first}" if first == last else f"{first}-{last}"
-                    parts.append(f"{band} ${amount:,.0f}/yr (ages {low}-{high}, {span})")
+                    parts.append(f"{band} {format_money(amount, currency)}/yr (ages {low}-{high}, {span})")
                 if parts:
                     self.warn(
                         path,
@@ -498,36 +635,6 @@ class _SpecChecker:
                             f"set birth_month (1-12): care is then paid through the month before the birthday in {year}.",
                             "child_birth_month_assumed",
                         )
-
-    # --- tax inputs with a surprising treatment ---
-
-    def check_tax_inputs(self) -> None:
-        """Warn about tax inputs the engine treats in a way the user may not expect: a dependent-care FSA with
-        no child under 13, and a child's investment income over the Form 8814 limit."""
-        children = [child for p in self.spec.people for child in p.children]
-        young = any(0 <= self.start - child.birth_year < 13 for child in children)
-        for p_index, person in enumerate(self.spec.people):
-            for j_index, job in enumerate(person.jobs):
-                if job.payroll is not None and job.payroll.dependent_care_fsa_annual and not young:
-                    self.warn(
-                        f"people[{p_index}].jobs[{j_index}].payroll.dependent_care_fsa_annual",
-                        "A dependent-care FSA with no child under 13 in the household: with no care expenses the "
-                        "election is taxable wages (Form 2441 line 26).",
-                        "Add the child (children[]), or remove the election.",
-                        "fsa_without_care",
-                    )
-            for c_index, child in enumerate(person.children):
-                gross = child.interest_annual + child.dividends_annual
-                params = self.config.tax_year(self.start).kiddie_tax
-                if params is not None and gross >= 10 * params.base_amount:
-                    self.warn(
-                        f"people[{p_index}].children[{c_index}]",
-                        f"The child's interest and dividends (${gross:,.0f}) are over the Form 8814 limit "
-                        f"(${10 * params.base_amount:,.0f}): the child files their own return (Form 8615), which "
-                        "the model does not include.",
-                        None,
-                        "child_files_own_return",
-                    )
 
     # --- the first month and birth months ---
 
@@ -562,67 +669,6 @@ class _SpecChecker:
                     "make age the completed years in the first simulated month.",
                     "birth_age_mismatch",
                 )
-
-    # --- actual records ---
-
-    def check_actuals(self) -> None:
-        """``actuals``: line names exist on that year's forms, and every person/account id resolves."""
-        if not self.spec.actuals:
-            return
-        from .actuals import LINE_TABLE_YEARS, unknown_lines
-
-        ids = self.item_ids()
-        for year, records in self.spec.actuals.items():
-            base = f"actuals.{year}"
-            if year < self.start or year > self.end:
-                self.warn(
-                    base,
-                    f"actual records for {year} are outside the simulated years {self.start}-{self.end}",
-                    "reconcile a simulated year (start the spec at the year of the records), or run a backtest",
-                    "actuals_outside_run",
-                )
-            if not LINE_TABLE_YEARS[0] <= year <= LINE_TABLE_YEARS[-1]:
-                self.warn(
-                    base,
-                    f"no Form 1040 line table for {year}; reconcile reads it with the nearest year's line numbers",
-                    None,
-                    "actuals_line_table",
-                )
-            for path, line in unknown_lines(records, year):
-                self.error(
-                    f"{base}.{path}",
-                    f"{line!r} is not a line of the {year} forms",
-                    "use the official line number of that year (docs/reconciliation.md lists them)",
-                    "unknown_line",
-                )
-            for i, tax_return in enumerate(records.returns):
-                if tax_return.filer is not None and tax_return.filer not in self.people:
-                    self.error(
-                        f"{base}.returns[{i}].filer", f"unknown person {tax_return.filer!r}", None, "unknown_ref"
-                    )
-            for collection, items in (
-                ("w2", records.w2),
-                ("form_1099", records.form_1099),
-                ("paystub", records.paystub),
-            ):
-                for i, item in enumerate(items):
-                    if item.person is not None and item.person not in self.people:
-                        self.error(
-                            f"{base}.{collection}[{i}].person", f"unknown person {item.person!r}", None, "unknown_ref"
-                        )
-                    account = getattr(item, "account", None)
-                    if account is not None and account not in ids:
-                        self.error(
-                            f"{base}.{collection}[{i}].account", f"unknown account id {account!r}", None, "unknown_ref"
-                        )
-            for account in records.balances:
-                if account not in ids:
-                    self.error(
-                        f"{base}.balances.{account}",
-                        f"unknown account or debt id {account!r}",
-                        "give the account an 'id' in the spec and use it here",
-                        "unknown_ref",
-                    )
 
     # --- ids and references ---
 
@@ -661,35 +707,905 @@ class _SpecChecker:
             for collection, item in _event_items(event):
                 claim(item.id, f"events[{i}].{collection}.id")
 
-    def check_states(self) -> None:
-        packs = set(self.config.tax.state.packs)
-
-        def check(code: str | None, path: str) -> None:
-            if code is None or code == DEFAULT_STATE_KEY:
-                return
-            if code not in packs:
+    def check_countries(self) -> None:
+        meta = self.spec.meta
+        if meta.default_country is not None:
+            try:
+                get_country(meta.default_country)
+            except UnknownCountryError as exc:
                 self.error(
-                    path,
-                    f"no state tax pack for {code!r}; the engine refuses a state it has no tax pack for.",
-                    f"use one of {sorted(c for c in packs if c != DEFAULT_STATE_KEY)}, or 'DEFAULT' (a flat "
-                    "rate on the federal-style base) deliberately.",
-                    "unknown_state",
+                    "meta.default_country",
+                    str(exc),
+                    f"use one of {[c.code for c in known_countries()]} (ISO 3166-1 alpha-2), or leave it out for "
+                    f"{default_country()}.",
+                    "unknown_country",
+                )
+        if meta.reporting_currency is not None:
+            try:
+                get_currency(meta.reporting_currency)
+            except UnknownCurrencyError as exc:
+                self.error(
+                    "meta.reporting_currency",
+                    str(exc),
+                    f"use one of {[c.code for c in known_currencies()]} (ISO 4217), or leave it out for the "
+                    "default country's currency.",
+                    "unknown_currency",
                 )
 
-        check(self.spec.meta.default_state, "meta.default_state")
+    # --- residence and citizenship ---
+
+    def first_country(self, p: s.Person) -> str:
+        """The country ``p`` lives in in the first month (:func:`~life_model.spec.residence.residence_country`)."""
+        return residence_country(p.country, fragments.region_values(p), self.default_country)
+
+    def entry_country(self, entry: Any) -> str:
+        """The country of a residency entry: an object entry's ``country``, a bare pair's (a U.S. state)."""
+        if isinstance(entry, s.ResidenceEntry):
+            return getattr(entry, "country", None) or self.default_country
+        return pair_country(self.default_country)
+
+    def move_country(self, event: s.MoveEvent) -> str | None:
+        """The country a move event moves to, or None when it names no residence."""
+        regions = fragments.region_values(event)
+        if event.country is None and not regions:
+            return None
+        return residence_country(event.country, regions, self.default_country)
+
+    def check_place(self, country: str | None, regions: dict[str, str], path: str) -> str | None:
+        """Check one residence (a country and its region field); returns its country, or None when invalid. Without
+        ``country`` it is the household's default country, or the country of a region field in its legacy placement
+        (:func:`~life_model.spec.residence.residence_country`).
+
+        A U.S. state is checked against the state packs by the U.S. checks (``run:countries``), not here. A region
+        field that both the household default and another country's legacy placement claim, given without ``country``,
+        is ``ambiguous_region``.
+        """
+        clash = ambiguous_region(country, regions, self.default_country)
+        if clash is not None:
+            field = fragments.region_field(clash[0])
+            named = " or ".join(f"{get_country(code).name} ({code})" for code in clash)
+            self.error(
+                f"{path}.{field}",
+                f"{field}: {regions[field]!r} without a country could be in {named}: {clash[0]} is the household's "
+                f"default country, and {clash[1]}'s spec keeps {field!r} for its residences",
+                f"add country: {clash[1]} or country: {clash[0]}.",
+                "ambiguous_region",
+            )
+            return None
+        states = default_region_country()
+        place = residence_country(country, regions, self.default_country)
+        if country is None and place == states and set(regions) <= {fragments.region_field(place)}:
+            return place
+        try:
+            parse_jurisdiction(place, **regions)
+        except UnknownCountryError as exc:
+            self.error(
+                f"{path}.country",
+                str(exc),
+                f"use one of {[c.code for c in known_countries()]} (ISO 3166-1 alpha-2).",
+                "unknown_country",
+            )
+            return None
+        except RegionFieldError as exc:
+            field = fragments.region_field(place)
+            fix = f"give the region as '{field}'." if field else "leave the region out."
+            self.error(path, str(exc), fix, "wrong_region_field")
+            return None
+        except UnknownRegionError as exc:
+            if place != states:  # a U.S. state without a pack is check_states' unknown_state
+                self.error(path, str(exc), None, "unknown_region")
+                return None
+        try:
+            require_supported(place)
+        except UnsupportedCountryError as exc:
+            self.error(
+                f"{path}.country",
+                str(exc),
+                "only United States residences can be simulated.",
+                "unsupported_country",
+            )
+            return None
+        return place
+
+    def _situs_items(self):
+        """``(path, item, owner's first-residence country)`` for every item that takes ``country`` / ``currency``."""
+        owners = {p.id: self.first_country(p) for p in self.spec.people}
         for i, p in enumerate(self.spec.people):
-            check(p.state, f"people[{i}].state")
-            for k, (when, code) in enumerate(p.residency or ()):
-                check(code, f"people[{i}].residency[{k}]")
+            for collection in ("jobs", "accounts", "debts", "housing", "insurance"):
+                for k, item in enumerate(getattr(p, collection)):
+                    if type(item).__name__ in s.SITUS_MODELS:
+                        yield f"people[{i}].{collection}[{k}]", item, owners[p.id]
+        for i, event in enumerate(self.spec.events):
+            for name in ("account", "home"):
+                item = getattr(event, name, None)
+                if item is not None and type(item).__name__ in s.SITUS_MODELS:
+                    yield f"events[{i}].{name}", item, owners.get(getattr(event, "person", None), self.default_country)
+
+    def check_situs(self) -> None:
+        """An item's ``country`` must be a simulated country, its ``currency`` a known one, and a kind not marked
+        ``foreign_currency_ok`` must use its country's currency. An item without ``country`` is checked
+        against its owner's first residence country (one added later by an event follows the residence then)."""
+        for path, item, owner_country in self._situs_items():
+            country = owner_country
+            if item.country is not None:
+                country = self.check_place(item.country, {}, path)
+                if country is None:
+                    continue
+            if item.currency is None:
+                continue
+            try:
+                get_currency(item.currency)
+            except UnknownCurrencyError as exc:
+                self.error(
+                    f"{path}.currency",
+                    str(exc),
+                    f"use one of {[c.code for c in known_currencies()]} (ISO 4217), or leave it out for the "
+                    "country's currency.",
+                    "unknown_currency",
+                )
+                continue
+            used = get_country(country).currency.code
+            if item.currency != used and not getattr(type(item), "FOREIGN_CURRENCY_OK", False):
+                self.error(
+                    f"{path}.currency",
+                    f"{item.currency} is not the currency of {get_country(country).name} ({country}), which uses "
+                    f"{used}; a {item.kind if hasattr(item, 'kind') else type(item).__name__} must be held in its "
+                    "country's currency.",
+                    f"use {used}, or leave currency out. Only bank, brokerage and fixed-income accounts may hold "
+                    "another currency.",
+                    "currency_mismatch",
+                )
+
+    def check_registered_accounts(self) -> None:
+        """A registered account's ``kind`` must be one of its ``country``'s kinds, and its ``currency`` one the kind may
+        hold. An unknown country is :meth:`check_situs`' ``unknown_country``."""
+        from ..account.rules import UnknownAccountKindError, kind_for
+
+        for path, item, _owner in self._situs_items():
+            if not isinstance(item, s.RegisteredAccount):
+                continue
+            try:
+                get_country(item.country)
+            except UnknownCountryError:
+                continue
+            try:
+                kind = kind_for(item.country, item.kind)
+            except UnknownAccountKindError as exc:
+                self.error(
+                    f"{path}.kind",
+                    str(exc),
+                    "use a kind of the account's country (see Countries in docs/household-spec.md), or the country "
+                    "whose kind it is.",
+                    "unknown_account_kind",
+                )
+                continue
+            allowed = kind.currencies()
+            if item.currency is not None and item.currency not in allowed:
+                self.error(
+                    f"{path}.currency",
+                    f"a {kind.code} account ({kind.country}) holds {', '.join(allowed)}, not {item.currency}.",
+                    f"use {allowed[0]}, or leave currency out.",
+                    "currency_not_allowed",
+                )
+
+    def _taxing_countries(self, index: int) -> set[str]:
+        """The countries whose tax systems may tax ``people[index]`` during the run: their residences (the start, dated
+        entries and every move event, which moves a spouse along) and the citizenships whose country taxes citizens
+        abroad."""
+        p = self.spec.people[index]
+        countries = {self.first_country(p)}
+        for entry in p.residency or ():
+            countries.add(self.entry_country(entry))
+        for event in self.spec.events:
+            destination = self.move_country(event) if isinstance(event, s.MoveEvent) else None
+            if destination is not None:
+                countries.add(destination)
+        for entry in p.citizenship or ():
+            code = entry if isinstance(entry, str) else entry.country
+            if _taxes_citizens_abroad(code):
+                countries.add(code)
+        return countries
+
+    def check_foreign_accounts(self) -> None:
+        """Warn ``foreign_account_default_treatment`` once per account kind and tax system when a system that may
+        tax the owner treats the kind by its foreign-account default (no rule of its own and no treaty recognition:
+        growth taxed each year, withdrawals free)."""
+        from ..account.rules import UnknownAccountKindError, kind_for
+
+        warned: set[tuple[str, str]] = set()
+        taxing: dict[int, set[str]] = {}
+        for path, item, _owner in self._situs_items():
+            if not isinstance(item, s.RegisteredAccount):
+                continue
+            match = re.match(r"people\[(\d+)\]", path)
+            if match is None:
+                continue
+            index = int(match.group(1))
+            try:
+                kind = kind_for(item.country, item.kind)
+            except (UnknownAccountKindError, UnknownCountryError):
+                continue
+            if index not in taxing:
+                taxing[index] = self._taxing_countries(index)
+            for country in sorted(taxing[index]):
+                if country == kind.country or (country, kind.code) in warned:
+                    continue
+                try:
+                    system = get_country(country).tax_system
+                except UnknownCountryError:
+                    continue
+                source = getattr(system, "treatment_source", None)
+                if source is None or source(kind, None, self.start) != "default":
+                    continue
+                warned.add((country, kind.code))
+                self.warn(
+                    path,
+                    f"{get_country(country).name} ({country}) has no rule for a {kind.code} account and no treaty "
+                    f"recognizes it: its default taxes the account's growth every year and its withdrawals not at all.",
+                    "check how that country taxes the account; a treaty election or the country's rule may defer it.",
+                    "foreign_account_default_treatment",
+                )
+
+    def _economy_coverage(self) -> tuple[str | None, set[str], set[str]]:
+        """``(reporting currency, currencies with economy series, configured FX pairs)``, from the config plus
+        ``meta.scenario``'s economy block. The reporting currency is None when its code is invalid (reported
+        by :meth:`check_countries`)."""
+        meta = self.spec.meta
+        try:
+            if meta.reporting_currency is not None:
+                reporting: str | None = get_currency(meta.reporting_currency).code
+            else:
+                reporting = get_country(meta.default_country or default_country()).currency.code
+        except (UnknownCurrencyError, UnknownCountryError):
+            reporting = None
+        economy = self.config.base.economy
+        currencies = set(economy.currencies)
+        pairs = set(economy.fx.pairs)
+        declared = self.spec.economy
+        if declared is not None:
+            currencies |= set(declared.currencies or {})
+            pairs |= set((declared.fx.pairs or {}) if declared.fx is not None else {})
+        if meta.scenario is not None:
+            from ..config.scenarios import get_scenario
+
+            try:
+                block = (get_scenario(meta.scenario) or {}).get("economy") or {}
+            except (KeyError, FileNotFoundError):
+                block = {}
+            currencies |= set(block.get("currencies") or {})
+            pairs |= set((block.get("fx") or {}).get("pairs") or {})
+        if reporting is not None:
+            currencies.add(reporting)
+        return reporting, currencies, pairs
+
+    def check_economy_blocks(self) -> None:
+        """``economy.currencies`` keys are known currencies other than the reporting one (whose series are the
+        top-level ones), and ``economy.fx.pairs`` keys are ``BASE/QUOTE`` pairs of two known currencies, each
+        listed once."""
+        economy = self.spec.economy
+        if economy is None:
+            return
+        reporting = self._economy_coverage()[0]
+        for code in economy.currencies or {}:
+            path = f"economy.currencies.{code}"
+            try:
+                get_currency(code)
+            except UnknownCurrencyError as exc:
+                self.error(
+                    path,
+                    str(exc),
+                    f"use one of {[c.code for c in known_currencies()]} (ISO 4217).",
+                    "unknown_currency",
+                )
+                continue
+            if code == reporting:
+                self.error(
+                    path,
+                    f"{code} is the reporting currency: its series are economy's top-level fields.",
+                    "move these fields to the top of economy (inflation_pct, equity_return_pct, ...).",
+                    "reporting_currency_block",
+                )
+        pairs = (economy.fx.pairs or {}) if economy.fx is not None else {}
+        for key in pairs:
+            path = f"economy.fx.pairs.{key}"
+            parts = key.split("/")
+            if len(parts) != 2:
+                self.error(path, f"fx pair {key!r} is not 'BASE/QUOTE'.", "write it as 'USD/CAD'.", "invalid_fx_pair")
+                continue
+            unknown = []
+            for code in parts:
+                try:
+                    get_currency(code)
+                except UnknownCurrencyError:
+                    unknown.append(code)
+            if unknown:
+                self.error(
+                    path,
+                    f"fx pair {key!r} names an unknown currency ({', '.join(unknown)}).",
+                    f"use currencies from {[c.code for c in known_currencies()]} (ISO 4217).",
+                    "unknown_currency",
+                )
+            elif parts[0] == parts[1]:
+                self.error(
+                    path,
+                    f"fx pair {key!r} converts a currency to itself (that rate is always 1).",
+                    "remove it.",
+                    "invalid_fx_pair",
+                )
+            elif f"{parts[1]}/{parts[0]}" in pairs:
+                self.error(
+                    path,
+                    f"fx pairs {key!r} and its inverse are both listed.",
+                    "list one: the other is 1/rate.",
+                    "invalid_fx_pair",
+                )
+
+    def check_markets(self) -> None:
+        """An asset class that names a market (``equity:US``) needs a registered country; when the
+        account follows the economy, that country's currency needs economy series and, when it is not the
+        account's currency, an exchange rate to it."""
+        coverage = None
+        for path, item, owner_country in self._situs_items():
+            keys = [(f"{path}.allocation_pct", key) for key in (getattr(item, "allocation_pct", None) or {})]
+            if isinstance(item, s.Trust):
+                keys.append((f"{path}.asset_class", item.asset_class))
+            if not keys and getattr(item, "allocation_pct", "") is None:
+                keys.append((f"{path}.growth_pct", "equity"))  # no allocation: the home market's equity return
+            home_checked = False
+            for key_path, key in keys:
+                _, _, market = key.partition(":")
+                if not market:
+                    # A class alone is the home market of the account's currency, which then needs its series.
+                    if home_checked or getattr(item, "growth_pct", "economy") != "economy":
+                        continue
+                    home_checked = True
+                    try:
+                        held = item.currency or get_country(item.country or owner_country).currency.code
+                    except UnknownCountryError:
+                        continue  # reported by check_situs
+                    if coverage is None:
+                        coverage = self._economy_coverage()
+                    reporting, currencies, _ = coverage
+                    if held not in currencies:
+                        self.error(
+                            key_path,
+                            f"{key!r} is the home market of the account's currency, {held}, but the economy has no "
+                            f"series for {held}.",
+                            f"add economy.currencies.{held} (the top-level series are "
+                            f"{reporting or 'the reporting currency'}'s), or name a market ('{key}:US').",
+                            "missing_market_series",
+                        )
+                    continue
+                try:
+                    country = get_country(market)
+                except UnknownCountryError as exc:
+                    self.error(
+                        key_path,
+                        f"{key!r} names an unknown market: {exc}",
+                        f"after the colon use one of {[c.code for c in known_countries()]} (ISO 3166-1 alpha-2), "
+                        "or give the class alone for the home market of the account's currency.",
+                        "unknown_market",
+                    )
+                    continue
+                if getattr(item, "growth_pct", "economy") != "economy":
+                    continue
+                if coverage is None:
+                    coverage = self._economy_coverage()
+                reporting, currencies, pairs = coverage
+                code = country.currency.code
+                if code not in currencies:
+                    self.error(
+                        key_path,
+                        f"{key!r} is {country.name}'s market, but the economy has no series for {code}.",
+                        f"add economy.currencies.{code} to the config or scenario (the top-level series are "
+                        f"{reporting or 'the reporting currency'}'s), or use another market.",
+                        "missing_market_series",
+                    )
+                try:
+                    held = item.currency or get_country(item.country or owner_country).currency.code
+                except UnknownCountryError:
+                    continue  # reported by check_situs
+                missing = _unconverted(code, held, pairs, reporting)
+                if missing:
+                    self.missing_pairs.update(missing)
+                    self.error(
+                        key_path,
+                        f"{key!r} is in {code}, the account in {held}, and no exchange rate converts the two, "
+                        f"directly or through the reporting currency.",
+                        f"add economy.fx.pairs['{held}/{code}'] to the config or scenario.",
+                        "missing_fx_pair",
+                    )
+
+    def _currencies_in_use(self) -> "tuple[dict[str, str], dict[str, str]]":
+        """``(currency -> first path, country -> first path)`` of what the household involves: each person's
+        residences, move destinations and the citizenships whose country taxes citizens abroad, and each situs item's
+        country and currency. Unknown codes are left out (other checks report them)."""
+        currencies: dict[str, str] = {}
+        countries: dict[str, str] = {}
+
+        def add(country: str | None, path: str, currency: str | None = None) -> None:
+            try:
+                code = get_country(country or self.default_country).code
+                held = get_currency(currency).code if currency is not None else get_country(code).currency.code
+            except (UnknownCountryError, UnknownCurrencyError):
+                return
+            countries.setdefault(code, path)
+            currencies.setdefault(held, path)
+
+        for i, p in enumerate(self.spec.people):
+            add(self.first_country(p), f"people[{i}]")
+            for k, entry in enumerate(p.residency or ()):
+                add(self.entry_country(entry), f"people[{i}].residency[{k}]")
+            for k, entry in enumerate(p.citizenship or ()):
+                # A citizenship involves its country only when that country taxes its citizens abroad.
+                code = entry if isinstance(entry, str) else entry.country
+                if _taxes_citizens_abroad(code):
+                    add(code, f"people[{i}].citizenship[{k}]")
+        for i, event in enumerate(self.spec.events):
+            destination = self.move_country(event) if isinstance(event, s.MoveEvent) else None
+            if destination is not None:
+                add(destination, f"events[{i}]")
+        for path, item, owner_country in self._situs_items():
+            add(item.country or owner_country, path, item.currency)
+        return currencies, countries
+
+    def _projected_past(self, country: str) -> int | None:
+        """The last published year of ``country``'s tax table when the run goes past it and the table is then
+        projected by inflation (None when it is not, or the country has no config)."""
+        from ..config.config_set import ConfigSet, MissingCountryConfigError
+
+        try:
+            config = ConfigSet(self.config).country(country)
+        except MissingCountryConfigError:
+            return None
+        model = config.model if isinstance(config, FinancialConfig) else config
+        published, indexes = model.published_years(), model.indexes_unpublished_years()
+        if not indexes or not published or self.end <= published[-1]:
+            return None
+        return published[-1]
+
+    def check_currency_coverage(self) -> None:
+        """Every currency the household involves (:meth:`_currencies_in_use`) needs a direct exchange rate to the
+        reporting currency (``missing_fx_pair``): the model converts every balance, flow and tax into it, and converts
+        two other currencies with no pair of their own through it. A country whose tax table the run projects past its
+        last published year needs its currency's economy series unless that is the reporting currency
+        (``missing_currency_series``)."""
+        reporting, series, pairs = self._economy_coverage()
+        if reporting is None:
+            return
+        currencies, countries = self._currencies_in_use()
+        for code, path in currencies.items():
+            if code == reporting or frozenset((code, reporting)) in self.missing_pairs:
+                continue
+            if f"{code}/{reporting}" not in pairs and f"{reporting}/{code}" not in pairs:
+                self.missing_pairs.add(frozenset((code, reporting)))
+                self.error(
+                    path,
+                    f"the household involves {code} (first here), but no exchange rate converts {code} to the "
+                    f"reporting currency, {reporting}: the model converts every balance, flow and tax into "
+                    f"{reporting}, and converts other currencies to each other through it.",
+                    f"add economy.fx.pairs['{code}/{reporting}'] to the spec, config or scenario, or set "
+                    "meta.reporting_currency.",
+                    "missing_fx_pair",
+                )
+        for country, path in countries.items():
+            pack = get_country(country)
+            code = pack.currency.code
+            if code == reporting or code in series:
+                continue
+            last = self._projected_past(country)
+            if last is None:
+                continue
+            self.error(
+                path,
+                f"the {pack.name} ({country}) tax table ends in {last}; the run projects it to {self.end} with {code} "
+                f"inflation, but the economy has no series for {code}.",
+                f"add economy.currencies.{code} to the spec, config or scenario (the top-level series are "
+                f"{reporting}'s), or end the run in {last}.",
+                "missing_currency_series",
+            )
+        for key, code, path in self._fx_equity_correlations():
+            if code in series:
+                continue
+            self.error(
+                path,
+                f"the stochastic exchange rate {key} is correlated with {code} equity returns, but the economy has no "
+                f"series for {code}.",
+                f"add economy.currencies.{code} to the spec, config or scenario, or drop {code} from "
+                "equity_correlation.",
+                "missing_currency_series",
+            )
+
+    def _fx_pairs(self) -> "dict[str, tuple[str | None, dict[str, float], str]]":
+        """Each FX pair the run configures, ``{key: (mode, equity_correlation, path)}``: the config's pairs, then the
+        scenario's and the spec's (each replacing a pair of the same name). ``path`` is where it is set
+        (``economy.fx``, ``meta.scenario`` or the spec's ``economy.fx.pairs['BASE/QUOTE']``)."""
+        found: dict[str, tuple[str | None, dict[str, float], str]] = {}
+        for key, pair in self.config.base.economy.fx.pairs.items():
+            found[key] = (pair.mode, dict(pair.equity_correlation or {}), "economy.fx")
+        meta = self.spec.meta
+        if meta.scenario is not None:
+            from ..config.scenarios import get_scenario
+
+            try:
+                block = (get_scenario(meta.scenario) or {}).get("economy") or {}
+            except (KeyError, FileNotFoundError):
+                block = {}
+            for key, pair in ((block.get("fx") or {}).get("pairs") or {}).items():
+                found[key] = (pair.get("mode"), dict(pair.get("equity_correlation") or {}), "meta.scenario")
+        declared = self.spec.economy
+        if declared is not None and declared.fx is not None:
+            for key, pair in (declared.fx.pairs or {}).items():
+                correlation = dict(getattr(pair, "equity_correlation", None) or {})
+                found[key] = (getattr(pair, "mode", None), correlation, f"economy.fx.pairs[{key!r}]")
+        return found
+
+    def _fx_equity_correlations(self) -> "list[tuple[str, str, str]]":
+        """``(pair, currency, path)`` for each currency a stochastic FX pair's ``equity_correlation`` names
+        (:meth:`_fx_pairs`)."""
+        return [
+            (key, code, f"{path}.equity_correlation" if path.startswith("economy.fx.pairs") else path)
+            for key, (mode, correlation, path) in self._fx_pairs().items()
+            if mode == "stochastic"
+            for code in correlation
+        ]
+
+    def check_fx_series(self) -> None:
+        """A ``realized`` pair needs a packaged history (``missing_fx_history``, an error: the run would raise when it
+        first reads the pair)."""
+        from ..fx import realized_fx
+
+        for key, (mode, _, path) in self._fx_pairs().items():
+            parts = key.split("/")
+            if mode != "realized" or len(parts) != 2 or parts[0] == parts[1]:
+                continue  # a malformed key is reported by check_economy_blocks
+            try:
+                found = realized_fx(*parts)
+            except ValueError as exc:
+                self.error(path, str(exc), "keep the pair's history in one place.", "missing_fx_history")
+                continue
+            if found is None:
+                self.error(
+                    path,
+                    f"fx pair {key} is in realized mode, but no packaged history has it (neither "
+                    "config/data/realized_fx.yaml nor a country pack's realized_fx).",
+                    "use mode 'fixed', 'path' or 'stochastic', or add the pair's history to a country pack's "
+                    "realized_fx.",
+                    "missing_fx_history",
+                )
+
+    def check_residence(self) -> None:
+        countries: set[str] = set()
+        for i, p in enumerate(self.spec.people):
+            path = f"people[{i}]"
+            countries.add(self.check_place(p.country, fragments.region_values(p), path) or self.default_country)
+            for k, entry in enumerate(p.residency or ()):
+                if isinstance(entry, s.ResidenceEntry):
+                    entry_path = f"{path}.residency[{k}]"
+                    found = self.check_place(
+                        getattr(entry, "country", None), fragments.region_values(entry), entry_path
+                    )
+                    countries.add(found or self.default_country)
+            for k, entry in enumerate(p.citizenship or ()):
+                code = entry if isinstance(entry, str) else entry.country
+                try:
+                    get_country(code)
+                except UnknownCountryError as exc:
+                    fix = f"use one of {[c.code for c in known_countries()]} (ISO 3166-1 alpha-2)."
+                    self.error(f"{path}.citizenship[{k}]", str(exc), fix, "unknown_country")
+                    continue
+                countries.add(code)
         for i, event in enumerate(self.spec.events):
             if isinstance(event, s.MoveEvent):
-                check(event.state, f"events[{i}].state")
+                regions = fragments.region_values(event)
+                if event.country is not None or regions:
+                    countries.add(self.check_place(event.country, regions, f"events[{i}]") or self.default_country)
+        if len(countries) > 1:
+            for i, p in enumerate(self.spec.people):
+                if p.citizenship is None:
+                    first = self.first_country(p)
+                    self.warn(
+                        f"people[{i}].citizenship",
+                        f"{p.name} has no citizenship: the household involves {', '.join(sorted(countries))}, so "
+                        f"{p.name} is taken to be a citizen of {first} only.",
+                        "list the person's citizenships (citizenship: [US], or {country, kind, from} entries).",
+                        "citizenship_unspecified",
+                    )
+        self.check_spouse_countries()
+        self.check_moves()
+
+    def check_moves(self) -> None:
+        """A move between countries: warn ``spending_converted_on_move`` for each budget converted into
+        the new currency, error when nothing converts it (``missing_fx_pair``) or grows it after the move
+        (``missing_spending_series``), and error on ``new_spending`` given to a move that does not change the country
+        (``new_spending_without_country_change``). A move into an unregistered country is ``check_place``'s
+        ``unknown_country`` (``unsupported_country`` for a registered country the engine cannot simulate)."""
+        known = {c.code for c in known_countries()}
+        jobs = [(f"people[{i}].jobs[{k}]", job) for i, p in enumerate(self.spec.people) for k, job in enumerate(p.jobs)]
+        jobs += [
+            (f"events[{i}].new_job", event.new_job)
+            for i, event in enumerate(self.spec.events)
+            if isinstance(event, s.ChangeJobEvent) and event.new_job is not None
+        ]
+        for path, job in jobs:
+            for k, code in enumerate(job.remote_from or ()):
+                if code not in known:
+                    self.error(
+                        f"{path}.remote_from[{k}]",
+                        f"unknown country {code!r} in remote_from",
+                        f"use one of {sorted(known)} (ISO 3166-1 alpha-2).",
+                        "unknown_country",
+                    )
+        by_id = {e.id: e for e in self.spec.events if e.id is not None}
+        people = {p.id: p for p in self.spec.people}
+        # Each person's country, as moves and dated residency entries change it (an entry that changes the country
+        # runs the move's steps for that person); and the spouse a move takes along (marriages from the
+        # start, or marry events before it).
+        country = {p.id: self.first_country(p) for p in self.spec.people}
+        spouses: dict[str, str] = {}
+        for marriage in self.spec.relationships.marriages:
+            if marriage.year is None or marriage.year <= self.start:
+                a, b = marriage.spouses
+                spouses[a], spouses[b] = b, a
+        dated = []
+        for i, event in enumerate(self.spec.events):
+            index = self._event_index(event, by_id)
+            if index is not None and isinstance(event, (s.MoveEvent, s.MarryEvent)):
+                dated.append((index, i, event))
+        first = self._month(self.start, self.start_month)
+        for i, p in enumerate(self.spec.people):
+            for k, entry in enumerate(p.residency or ()):
+                when = entry.from_ if isinstance(entry, s.ResidenceEntry) else entry[0]
+                code = self.entry_country(entry)
+                year, month = (int(part) for part in when.split("-"))
+                index = self._month(year, month)
+                if index > first:
+                    dated.append((index, -1, _ResidencyMove(p.id, code, f"people[{i}].residency[{k}]")))
+        coverage = None
+        for index, i, event in sorted(dated, key=lambda item: (item[0], item[1])):
+            if isinstance(event, s.MarryEvent):
+                spouses[event.person], spouses[event.spouse] = event.spouse, event.person
+                continue
+            if event.person not in people:
+                continue
+            entry = isinstance(event, _ResidencyMove)
+            path = event.path if entry else f"events[{i}]"
+            if entry:
+                destination = event.country
+            else:
+                destination = self.move_country(event)
+            old = country[event.person]
+            if destination is None or destination == old or destination not in known or old not in known:
+                if entry:
+                    if destination in known:
+                        country[event.person] = destination
+                    continue
+                if event.new_spending is not None and (destination is None or destination == old):
+                    self.error(
+                        f"events[{i}].new_spending",
+                        "new_spending applies only to a move to another country: this move keeps the country, so "
+                        "the budget would not change.",
+                        "use a change_spending event for a new budget within a country.",
+                        "new_spending_without_country_change",
+                    )
+                continue
+            when = f"{index // 12}-{index % 12 + 1:02d}"
+            gap = coverage_gap_months(old, destination)
+            if gap:
+                how = "residency entry" if entry else "move"
+                self.warn(
+                    path,
+                    f"the {how} to {destination} in {when} leaves {gap} month(s) without public health coverage: "
+                    f"{get_country(destination).name}'s health system has a waiting period and "
+                    f"{get_country(old).name}'s does not cover a resident abroad.",
+                    "budget the gap, or buy a bridge plan with the move (Person.move(bridge_coverage=)).",
+                    "health_coverage_gap",
+                )
+            old_code, new_code = get_country(old).currency.code, get_country(destination).currency.code
+            # A residency entry is the person's own (spouses apart are spouses_in_different_countries' error).
+            movers = [event.person] + ([spouses[event.person]] if event.person in spouses and not entry else [])
+            for pid in movers:
+                if pid not in people:
+                    continue
+                country[pid] = destination
+                spending = people[pid].spending
+                if old_code == new_code or spending is None:
+                    continue
+                if coverage is None:
+                    coverage = self._economy_coverage()
+                reporting, currencies, pairs = coverage
+                replaced = not entry and pid == event.person and event.new_spending is not None
+                how = "residency entry" if entry else "move"
+                if not replaced:
+                    self.warn(
+                        path,
+                        f"{people[pid].name}'s spending budget is converted from {old_code} to {new_code} at the "
+                        f"{when} exchange rate by the {how} to {destination}, and grows with {new_code} inflation after.",
+                        "give the mover's budget in the new currency with a move event's new_spending, or accept the "
+                        "conversion.",
+                        "spending_converted_on_move",
+                    )
+                    missing = _unconverted(old_code, new_code, pairs, reporting)
+                    if missing:
+                        self.missing_pairs.add(frozenset((old_code, new_code)))
+                        self.missing_pairs.update(missing)
+                        self.error(
+                            path,
+                            f"the {how} to {destination} converts {people[pid].name}'s spending from {old_code} to "
+                            f"{new_code}, but no exchange rate converts the two, directly or through the reporting "
+                            "currency.",
+                            f"add economy.fx.pairs['{old_code}/{new_code}'] to the config or scenario, or give "
+                            "new_spending.",
+                            "missing_fx_pair",
+                        )
+                follows = spending.growth_pct == "economy" or any(
+                    line.growth_pct == "economy" for line in (spending.categories or {}).values()
+                )
+                if follows and new_code not in currencies:
+                    self.error(
+                        path,
+                        f"{people[pid].name}'s spending follows inflation, which is {new_code}'s after the {how} to "
+                        f"{destination}, but the economy has no series for {new_code}.",
+                        f"add economy.currencies.{new_code} to the config or scenario (the top-level series are "
+                        f"{reporting or 'the reporting currency'}'s), or give the spending a fixed growth_pct.",
+                        "missing_spending_series",
+                    )
+
+    def _residence_countries(self) -> "dict[str, tuple[str, bool]]":
+        """Each registered country someone lives in, in the order found: ``(first path, someone there has stochastic
+        mortality)``."""
+        found: dict[str, tuple[str, bool]] = {}
+        known = {c.code for c in known_countries()}
+
+        def add(country: str | None, path: str, stochastic: bool) -> None:
+            code = country or self.default_country
+            if code not in known:
+                return
+            first, any_stochastic = found.get(code, (path, False))
+            found[code] = (first, any_stochastic or stochastic)
+
+        stochastic = {p.id: p.mortality == "stochastic" for p in self.spec.people}
+        for i, p in enumerate(self.spec.people):
+            add(self.first_country(p), f"people[{i}]", stochastic[p.id])
+            for k, entry in enumerate(p.residency or ()):
+                if isinstance(entry, s.ResidenceEntry):
+                    add(getattr(entry, "country", None), f"people[{i}].residency[{k}]", stochastic[p.id])
+        for i, event in enumerate(self.spec.events):
+            if isinstance(event, s.MoveEvent) and event.country is not None:
+                add(event.country, f"events[{i}]", any(stochastic.values()))
+        return found
+
+    def check_country_hooks(self) -> None:
+        """Warn once per country about a hook it does not define: a residence country with no public
+        health model (``no_public_health_model``) or, where someone has stochastic mortality, no mortality table
+        (``no_mortality_table``), and a home's country with no property rules (``no_property_rules``)."""
+        for country, (path, stochastic) in self._residence_countries().items():
+            pack = get_country(country)
+            if pack.health_system is None:
+                self.warn(
+                    path,
+                    f"{pack.name} ({country}) has no public health model: nobody living there is covered or charged a "
+                    "public health premium, and its out-of-pocket costs and long-term-care program are none.",
+                    "model health costs explicitly (healthcare.medical_costs_annual, a health insurance policy), or "
+                    "accept the warning.",
+                    "no_public_health_model",
+                )
+            if stochastic and pack.mortality_table is None:
+                self.warn(
+                    path,
+                    f"{pack.name} ({country}) has no mortality table: stochastic mortality never dies while living "
+                    "there.",
+                    "use mortality: fixed_age with a death_age, or accept the warning.",
+                    "no_mortality_table",
+                )
+        warned: set[str] = set()
+        for path, item, owner_country in self._situs_items():
+            if not isinstance(item, s.Home):
+                continue
+            country = item.country or owner_country
+            if country in warned or country not in {c.code for c in known_countries()}:
+                continue
+            warned.add(country)
+            pack = get_country(country)
+            if pack.property_rules is None:
+                self.warn(
+                    path,
+                    f"{pack.name} ({country}) has no property rules: no mortgage insurance, transfer tax or probate "
+                    "is charged on a home there.",
+                    "add the costs to the home's closing costs or expenses, or accept the warning.",
+                    "no_property_rules",
+                )
+
+    def _month(self, year: int, month: int) -> int:
+        return year * 12 + month - 1
+
+    def _event_index(self, event: s.EventBase, by_id: Mapping[str, s.EventBase]) -> int | None:
+        """The month index an event fires in (None when its timing cannot be resolved)."""
+        year = self.resolve(event.at, event.person, by_id)
+        if year is None:
+            return None
+        month = self.event_month(event, by_id)
+        if month is None:
+            month = self.start_month if year == self.start else 1
+        return self._month(year, month)
+
+    def check_spouse_countries(self) -> None:
+        """Error on married spouses living in different countries in any month (a documented limitation)."""
+        start = self._month(self.start, self.start_month)
+        end = self._month(self.end, 12)
+        by_id = {e.id: e for e in self.spec.events if e.id is not None}
+        timelines: dict[str, dict[int, str]] = {}
+        for p in self.spec.people:
+            entries = [(start, self.first_country(p))]
+            for entry in p.residency or ():
+                when = entry.from_ if isinstance(entry, s.ResidenceEntry) else entry[0]
+                country = self.entry_country(entry)
+                year, month = (int(part) for part in when.split("-"))
+                entries.append((self._month(year, month), country))
+            entries.sort(key=lambda item: item[0])  # as Person: from the start, a later entry for a month wins
+            timelines[p.id] = dict(entries)
+        # Marriages: (path, spouses, first month, month it ends).
+        marriages: list[tuple[str, tuple[str, str], int]] = []
+        for i, marriage in enumerate(self.spec.relationships.marriages):
+            begins = start if marriage.year is None or marriage.year <= self.start else self._month(marriage.year, 1)
+            marriages.append((f"relationships.marriages[{i}]", marriage.spouses, begins))
+        endings: list[tuple[int, set[str]]] = []
+        moves: list[tuple[int, str, str]] = []
+        for i, event in enumerate(self.spec.events):
+            index = self._event_index(event, by_id)
+            if index is None:
+                continue
+            if isinstance(event, s.MarryEvent):
+                marriages.append((f"events[{i}]", (event.person, event.spouse), index))
+            elif isinstance(event, s.DivorceEvent):
+                endings.append((index, {event.person, event.spouse}))
+            elif isinstance(event, s.DieEvent):
+                endings.append((index, {event.person}))
+            elif isinstance(event, s.MoveEvent):
+                destination = self.move_country(event)
+                if destination is not None:
+                    moves.append((index, event.person, destination))
+        spans = []
+        for path, (a, b), begins in marriages:
+            if a not in timelines or b not in timelines or a == b:
+                continue
+            ends = min([index for index, who in endings if index > begins and who & {a, b}], default=end + 1)
+            spans.append((path, a, b, begins, ends))
+        for index, mover, country in sorted(moves, key=lambda item: item[0]):
+            if mover not in timelines:
+                continue
+            timelines[mover][index] = country
+            for _, a, b, begins, ends in spans:  # a move takes the spouse along
+                if begins <= index < ends and mover in (a, b):
+                    timelines[b if mover == a else a][index] = country
+
+        def country_at(pid: str, index: int) -> str:
+            current = None
+            for when, country in sorted(timelines[pid].items()):
+                if when > index:
+                    break
+                current = country
+            return current if current is not None else timelines[pid][min(timelines[pid])]
+
+        for path, a, b, begins, ends in spans:
+            for index in range(max(begins, start), min(ends, end + 1)):
+                ca, cb = country_at(a, index), country_at(b, index)
+                if ca != cb:
+                    names = f"{self.people[a].name} and {self.people[b].name}"
+                    self.error(
+                        path,
+                        f"{names} are married but live in different countries from {index // 12}-{index % 12 + 1:02d} "
+                        f"({ca} and {cb}). Spouses in different countries are a known limitation of the model, not a "
+                        "mistake in the spec: a household's payment and filing units cannot span countries.",
+                        "keep married spouses in the same country in every month (a move event moves both "
+                        "spouses), or model the spouses as separate households.",
+                        "spouses_in_different_countries",
+                    )
+                    break
 
     # --- people ---
 
     def check_people(self) -> None:
-        min_claim = self.config.social_security.min_early_retirement_age
-        claim_events = {e.person: e for e in self.spec.events if isinstance(e, s.ClaimSocialSecurityEvent)}
         bank_added_later = {
             e.person for e in self.spec.events if isinstance(e, s.AddAccountEvent) and e.account.kind == "bank"
         }
@@ -771,20 +1687,7 @@ class _SpecChecker:
                     "raise retirement_age, or remove the jobs of a person who is already retired.",
                     "retirement_before_age",
                 )
-            if p.social_security is not None:
-                claim = p.social_security.claim_age
-                source = f"{path}.social_security.claim_age"
-                if p.id in claim_events:
-                    claim = None  # the event's age is checked in check_events
-                elif claim is None:
-                    claim, source = p.retirement_age, f"{path}.retirement_age"
-                if claim is not None and claim < min_claim:
-                    self.error(
-                        source,
-                        f"Social Security claim age {claim:g} is below {min_claim} (core raises).",
-                        f"set social_security.claim_age to {min_claim} or later.",
-                        "ss_claim_too_early",
-                    )
+            self.at("person:retirement_age", i, p, path)
             if p.spending is None:
                 spouses = {
                     q for m in self.spec.relationships.marriages if p.id in m.spouses for q in m.spouses if q != p.id
@@ -834,7 +1737,7 @@ class _SpecChecker:
                 self.check_account_refs(account, apath, job_ids, child_ids)
                 self.check_account_rules(account, apath)
             self.check_policies(p, path)
-            self.check_payroll(p, path)
+            self.at("person:policies", i, p, path)
             for e_index, event in enumerate(self.spec.events):
                 if isinstance(event, s.AddAccountEvent) and event.person == p.id:
                     self.check_account_refs(event.account, f"events[{e_index}].account", job_ids, child_ids)
@@ -847,11 +1750,13 @@ class _SpecChecker:
                         "default_rent_growth",
                     )
                 if isinstance(item, s.Home) and item.mortgage is not None:
-                    self.check_mortgage(item.mortgage, f"{path}.housing[{j}].mortgage")
+                    self.check_mortgage(
+                        item.mortgage, f"{path}.housing[{j}].mortgage", currency=self.item_currency(item, p)
+                    )
             home_ids = {h.id for h in p.housing if isinstance(h, s.Home) and h.id is not None}
             for j, debt in enumerate(p.debts):
                 if isinstance(debt, s.CarLoan | s.StudentLoan):
-                    self.check_loan(debt, f"{path}.debts[{j}]")
+                    self.check_loan(debt, f"{path}.debts[{j}]", currency=self.item_currency(debt, p))
                 if (
                     isinstance(debt, s.StudentLoan)
                     and debt.repayment_plan == "repayment_assistance_plan"
@@ -898,10 +1803,11 @@ class _SpecChecker:
                         f"{path}.insurance[{j}].issue_year",
                         f"issue_year {policy.issue_year} is after the start year (a later policy belongs in an event).",
                     )
-            self.check_annuities_pensions_and_benefits(p, path)
+            self.check_annuities_pensions_and_benefits(i, p, path)
 
-    def check_annuities_pensions_and_benefits(self, p: s.Person, path: str) -> None:
-        """Cross-field checks of annuities in payout, pension rollovers, Social Security and disability."""
+    def check_annuities_pensions_and_benefits(self, index: int, p: s.Person, path: str) -> None:
+        """Cross-field checks of annuities in payout and pension rollovers, the country checks at
+        ``person:pensions``, then disability."""
         ira_ids = {a.id for a in p.accounts if a.kind == "traditional_ira" and a.id is not None}
         for j, account in enumerate(p.accounts):
             apath = f"{path}.accounts[{j}]"
@@ -926,28 +1832,7 @@ class _SpecChecker:
                         "rollover_account is only used with lump_sum_option.",
                         code="unused_field",
                     )
-        ss = p.social_security
-        if ss is not None:
-            birth_year = int(p.birth.split("-")[0]) if p.birth is not None else self.start - p.age
-            if not ss.fra_from_birth_year and birth_year < 1960:
-                self.warn(
-                    f"{path}.social_security.fra_from_birth_year",
-                    f"{p.name} was born in {birth_year}: the full retirement age for that birth year is below the "
-                    "configured 67, so early reductions and delayed credits are off.",
-                    "set fra_from_birth_year: true.",
-                    "ss_fra_by_birth_year",
-                )
-            if ss.spousal_benefit:
-                spouse_ids = {
-                    pid for m in self.spec.relationships.marriages if p.id in m.spouses for pid in m.spouses
-                } - {p.id}
-                spouses = [q for q in self.spec.people if q.id in spouse_ids]
-                if not spouses or all(q.social_security is None for q in spouses):
-                    self.warn(
-                        f"{path}.social_security.spousal_benefit",
-                        f"{p.name} has no spouse with social_security, so there is no spousal benefit.",
-                        code="unused_field",
-                    )
+        self.at("person:pensions", index, p, path)
         if any(isinstance(e, s.DisabilityEvent) and e.person == p.id for e in self.spec.events) and not any(
             isinstance(policy, s.GeneralInsurance) and policy.kind == "disability" and policy.benefit_pct
             for policy in p.insurance
@@ -1019,8 +1904,9 @@ class _SpecChecker:
     def check_policies(self, p: s.Person, path: str) -> None:
         """Contribution plans, the savings sweep and the Roth conversion name the person's own accounts of
         a kind they can use."""
+        from ..account.rules import find_kind, has_room
+
         accounts = self._person_accounts(p)
-        limited = ("401k", "traditional_ira", "roth_ira", "hsa", "529")
         for k, plan in enumerate(p.contribution_plans or ()):
             ppath = f"{path}.contribution_plans[{k}]"
             account = accounts.get(plan.account)
@@ -1045,7 +1931,8 @@ class _SpecChecker:
                 self.error(f"{ppath}.source", "payroll contributions go to a 401k or an HSA; use source: bank.")
             if plan.source == "payroll" and kind == "hsa" and not p.jobs:
                 self.error(f"{ppath}.source", f"{p.name} has no W-2 job to deduct the HSA contribution from.")
-            if plan.max_out and kind not in limited:
+            rules_kind = find_kind(kind)
+            if plan.max_out and (rules_kind is None or not has_room(rules_kind)):
                 self.error(f"{ppath}.max_out", f"a {kind} account has no annual limit to max out.")
             last = None
             if plan.until_age is not None:
@@ -1067,7 +1954,7 @@ class _SpecChecker:
                 self.error(
                     f"{path}.savings_policy.sweep_to", f"unknown account {policy.sweep_to!r}", code="unknown_reference"
                 )
-            elif account.kind not in ("brokerage", "fixed_income", "bank", "traditional_ira", "roth_ira", "hsa", "529"):
+            elif account.kind not in _SWEEP_KINDS and not _takes_cash(account.kind):
                 self.error(f"{path}.savings_policy.sweep_to", f"cannot sweep cash into a {account.kind} account.")
             if policy.source_bank is not None:
                 source = opening_accounts.get(policy.source_bank)
@@ -1079,86 +1966,6 @@ class _SpecChecker:
                     )
                 elif not isinstance(source, s.BankAccount) or source.reserve:
                     self.error(f"{path}.savings_policy.source_bank", "the source must be a non-reserve bank account.")
-        rc = p.roth_conversion
-        if rc is not None:
-            self.check_conversion_refs(accounts, rc.source, rc.target, f"{path}.roth_conversion")
-
-    def check_conversion_refs(self, accounts: dict, source, target, path: str) -> None:
-        if source is not None:
-            account = accounts.get(source)
-            if account is None or account.kind not in ("traditional_ira", "401k"):
-                self.error(
-                    f"{path}.source",
-                    f"{source!r} is not a traditional_ira or 401k of the person",
-                    code="unknown_reference",
-                )
-        if target is not None:
-            account = accounts.get(target)
-            if account is None or account.kind != "roth_ira":
-                self.error(f"{path}.target", f"{target!r} is not a roth_ira of the person", code="unknown_reference")
-
-    def check_withholding_inputs(self) -> None:
-        """Suggest withholding when the records show it (W-2 box 2) but no job withholds."""
-        if not self.spec.actuals:
-            return
-        withholds = any(
-            job.payroll is not None and job.payroll.withholding is not None for p in self.spec.people for job in p.jobs
-        )
-        estimates = any(p.estimated_payments is not None for p in self.spec.people)
-        for year, records in self.spec.actuals.items():
-            if not withholds and any(w2.boxes.get("2") for w2 in records.w2):
-                self.warn(
-                    f"actuals.{year}.w2",
-                    "the W-2s show federal tax withheld (box 2) but no job withholds: the model pays the year's "
-                    "taxes as a December lump, so box 2, the refund and the April settlement cannot reconcile.",
-                    "set payroll.withholding on the jobs ('w4_default', or the W-4's entries) so withholding, the "
-                    "refund or balance due and its April settlement are modeled.",
-                    "withholding_suggested",
-                )
-            lines = [r.form_1040 for r in records.all_returns()]
-            if not estimates and any(line.get("26") for line in lines):
-                self.warn(
-                    f"actuals.{year}",
-                    "the return shows estimated tax payments (1040 line 26) but no one pays estimates.",
-                    "add estimated_payments (quarterly amounts or a policy) to the person who pays them.",
-                    "estimated_payments_suggested",
-                )
-
-    def check_payroll(self, p: s.Person, path: str) -> None:
-        """Payroll HSA money needs an HSA; a health FSA over the year's limit is cut to it; employer HSA money
-        is entered once."""
-        has_hsa = any(a.kind == "hsa" for a in p.accounts)
-        payroll_employer = any(job.payroll is not None and job.payroll.hsa_employer_annual for job in p.jobs)
-        for j, account in enumerate(p.accounts):
-            if account.kind == "hsa" and account.employer_contribution_annual and payroll_employer:
-                self.error(
-                    f"{path}.accounts[{j}].employer_contribution_annual",
-                    "employer HSA money is given twice: the account's employer_contribution_annual (a yearly "
-                    "deposit at each year start) and the job's payroll.hsa_employer_annual (per paycheck) would "
-                    "both be paid.",
-                    "keep payroll.hsa_employer_annual (preferred) and remove employer_contribution_annual.",
-                    "hsa_employer_twice",
-                )
-        fsa_limit = self.config.tax_year(self.start).limit_health_fsa
-        for j, job in enumerate(p.jobs):
-            payroll = job.payroll
-            if payroll is None:
-                continue
-            if (payroll.hsa_employee_annual or payroll.hsa_employer_annual) and not has_hsa:
-                self.error(
-                    f"{path}.jobs[{j}].payroll",
-                    "payroll HSA contributions need an HSA account (kind: hsa).",
-                    "add {kind: hsa, ...} to the person's accounts.",
-                    "payroll_hsa_without_hsa",
-                )
-            if fsa_limit is not None and payroll.fsa_annual > fsa_limit:
-                self.warn(
-                    f"{path}.jobs[{j}].payroll.fsa_annual",
-                    f"the health FSA election {payroll.fsa_annual:,.0f} is over the {self.start} limit "
-                    f"({fsa_limit:,.0f}); only the limit is excluded from wages.",
-                    None,
-                    "fsa_over_limit",
-                )
 
     def check_person_ref(self, pid: str, path: str) -> None:
         if pid not in self.people:
@@ -1183,9 +1990,27 @@ class _SpecChecker:
         if isinstance(account, s.Annuity) and account.joint_annuitant is not None:
             self.check_person_ref(account.joint_annuitant, f"{path}.joint_annuitant")
 
-    def check_loan(self, m, path: str, *, as_of: tuple[int, int] | None = None, rate_pct: float | None = None) -> bool:
+    def item_currency(self, item: Any, p: s.Person) -> str | None:
+        """The currency of person ``p``'s spec item ``item``: its ``currency``, else that of its ``country`` or of
+        ``p``'s first residence; None when that names no registered country (the situs checks report it)."""
+        if getattr(item, "currency", None) is not None:
+            return item.currency
+        try:
+            return get_country(getattr(item, "country", None) or self.first_country(p)).currency.code
+        except UnknownCountryError:
+            return None
+
+    def check_loan(
+        self,
+        m,
+        path: str,
+        *,
+        as_of: tuple[int, int] | None = None,
+        rate_pct: float | None = None,
+        currency: str | None = None,
+    ) -> bool:
         """Resolve a loan's statement inputs like the builder does; an inconsistency is an error naming the
-        field. Returns True when the loan resolved."""
+        field, with its amounts in ``currency`` (the loan's). Returns True when the loan resolved."""
         from ..debt.terms import LoanTermsError, resolve_loan_terms
 
         payment = m.payment_monthly
@@ -1216,6 +2041,7 @@ class _SpecChecker:
                 monthly_payment=payment,
                 names=_LOAN_FIELD_NAMES,
                 schedule=m.schedule,
+                currency=currency,
             )
         except LoanTermsError as exc:
             field = exc.field
@@ -1224,7 +2050,11 @@ class _SpecChecker:
             return False
         return True
 
-    def check_mortgage(self, m: s.Mortgage, path: str, *, as_of: tuple[int, int] | None = None) -> None:
+    def check_mortgage(
+        self, m: s.Mortgage, path: str, *, as_of: tuple[int, int] | None = None, currency: str | None = None
+    ) -> None:
+        """Check a mortgage's terms (:meth:`check_loan`) and whether its payment and balance agree with them; amounts
+        are written in ``currency`` (the mortgage's)."""
         from datetime import date
 
         from ..debt.terms import mortgage_rate_on_monthly_basis
@@ -1241,7 +2071,7 @@ class _SpecChecker:
                 self.error(f"{path}.prepayment_privilege", str(error))
 
         rate_pct = mortgage_rate_on_monthly_basis(m.rate_pct, m.rate_compounding)
-        if not self.check_loan(m, path, as_of=as_of, rate_pct=rate_pct):
+        if not self.check_loan(m, path, as_of=as_of, rate_pct=rate_pct, currency=currency):
             return
         if m.original_amount is None or m.term_years is None or m.origination is not None:
             return  # statement inputs: resolved (and checked) above
@@ -1258,7 +2088,8 @@ class _SpecChecker:
         if m.escrow_monthly is None and payment_off and payment_off > MORTGAGE_PAYMENT_TOLERANCE:
             self.warn(
                 f"{path}.payment_monthly",
-                f"payment ${m.payment_monthly:,.0f}/mo differs from the ${payment:,.0f}/mo principal+interest of "
+                f"payment {format_amount(m.payment_monthly, currency)}/mo differs from the "
+                f"{format_amount(payment, currency)}/mo principal+interest of "
                 f"{m.original_amount:,.0f} at {m.rate_pct:g}% over {m.term_years}y (escrow included?).",
                 "enter principal and interest only, give escrow_monthly, or leave payment_monthly unset.",
                 "mortgage_inconsistent",
@@ -1278,7 +2109,7 @@ class _SpecChecker:
             self.warn(
                 f"{path}.start_year",
                 f"no current balance or origination month: the mortgage is taken to originate in January {origin} "
-                f"(amortized balance ~${expected:,.0f} at the start).",
+                f"(amortized balance ~{format_amount(expected, currency)} at the start).",
                 "enter origination (YYYY-MM) or the statement's current principal as balance.",
                 "mortgage_inconsistent",
             )
@@ -1287,8 +2118,9 @@ class _SpecChecker:
         ):
             self.warn(
                 f"{path}.balance",
-                f"balance ${m.balance:,.0f} is inconsistent with ${m.original_amount:,.0f} at {m.rate_pct:g}% over "
-                f"{m.term_years}y from {origin} (amortized balance ~${expected:,.0f}).",
+                f"balance {format_amount(m.balance, currency)} is inconsistent with "
+                f"{format_amount(m.original_amount, currency)} at {m.rate_pct:g}% over "
+                f"{m.term_years}y from {origin} (amortized balance ~{format_amount(expected, currency)}).",
                 "check original_amount, rate_pct, term_years and start_year against the statement.",
                 "mortgage_inconsistent",
             )
@@ -1428,13 +2260,14 @@ class _SpecChecker:
         by_id = {e.id: e for e in self.spec.events if e.id is not None}
         item_ids = self.item_ids()
         self.check_event_order(by_id)
-        min_claim = self.config.social_security.min_early_retirement_age
         for i, event in enumerate(self.spec.events):
             path = f"events[{i}]"
             self.check_person_ref(event.person, f"{path}.person")
             if event.at.person is not None:
                 self.check_person_ref(event.at.person, f"{path}.at.person")
-            if event.at.day is not None and isinstance(event, s.ClaimSocialSecurityEvent | s.DieEvent):
+            if event.at.day is not None and isinstance(
+                event, s.ClaimSocialSecurityEvent | s.ClaimPublicPensionEvent | s.DieEvent
+            ):
                 self.error(
                     f"{path}.at.day",
                     f"'{event.action}' is applied as an age when the household is built, so a day would have no "
@@ -1557,13 +2390,6 @@ class _SpecChecker:
                         self.error(f"{path}.account", f"recurring contributions to a {kind} account are not supported.")
                     if kind == "401k" and target[2].job is None and isinstance(event, s.ChangeContributionEvent):
                         self.error(f"{path}.account", "a 401k without a job takes no contributions.")
-            if isinstance(event, s.ConvertToRothEvent):
-                if event.at.day is not None and event.fill_bracket_pct is not None and event.at.month != 12:
-                    self.error(f"{path}.at.day", "A bracket-fill conversion with a day must be scheduled in December.")
-                if event.person in self.people:
-                    self.check_conversion_refs(
-                        self._person_accounts(self.people[event.person]), event.source, event.target, path
-                    )
             if isinstance(event, s.RecurringExpenseEvent):
                 last: int | None = self.end
                 if event.until is not None:
@@ -1584,21 +2410,43 @@ class _SpecChecker:
                         "Choose a day that occurs every year, or end the recurrence in the starting year.",
                         "invalid_recurrence_day",
                     )
-            if isinstance(event, s.ClaimSocialSecurityEvent):
-                person = self.people.get(event.person)
-                if person is not None and person.social_security is None:
-                    self.error(path, f"{person.name} has no social_security to claim.", code="unknown_reference")
-                own_age = event.at.person is None or event.at.person == event.person
-                age = event.at.age if own_age else None
-                if age is None and year is not None and person is not None:
-                    age = person.age + (year - self.start)
-                if age is not None and age < min_claim:
-                    self.error(
-                        f"{path}.at",
-                        f"Social Security claim age {age} is below {min_claim} (core raises).",
-                        f"claim at {min_claim} or later.",
-                        "ss_claim_too_early",
-                    )
+            if isinstance(event, s.ClaimPublicPensionEvent) and not _claims_social_security(event):
+                self.check_public_pension_claim(event, path, year)
+            self.at("event", i, event, path, year)
+
+    def check_public_pension_claim(self, event, path: str, year: int | None) -> None:
+        """A ``claim_public_pension`` of a program other than Social Security, which gives the person a claim on it:
+        the program must be registered (``Country.public_pensions``), and the person's age at the claim (``year``:
+        the year it resolves to) within the program's claim ages (``PublicPension.claim_ages``, when the program
+        can say them without a person). Its country's own checks (``SpecFragment.checks``) cover what else the
+        claim needs, including a rule its pack has not filled in."""
+        from ..countries import CountryRuleMissing
+        from ..public_pension import UnknownPublicPensionError, get_public_pension
+
+        try:
+            program = get_public_pension(event.program)
+        except UnknownPublicPensionError as exc:
+            self.error(f"{path}.program", str(exc), "claim a registered program.", "unknown_public_pension")
+            return
+        try:
+            ages = program.claim_ages(self.config)
+        except CountryRuleMissing:
+            return
+        person = self.people.get(event.person)
+        if ages is None or person is None:
+            return
+        own_age = event.at.person is None or event.at.person == event.person
+        age = event.at.age if own_age else None
+        if age is None and year is not None:
+            age = person.age + (year - self.start)
+        earliest, latest = ages
+        if age is not None and not earliest <= age <= latest:
+            self.error(
+                f"{path}.at",
+                f"{program.name} is claimed from age {earliest:g} to {latest:g}; {person.name} would be {age:g}.",
+                f"claim between {earliest:g} and {latest:g}.",
+                "claim_age_out_of_range",
+            )
 
     def _cycle(self, event, by_id: dict) -> bool:
         seen = set()
@@ -1767,9 +2615,6 @@ def validate_model(model) -> list[Finding]:
     from ..work.job import Job
 
     findings: list[Finding] = []
-    config = model.config
-    packs = set(config.tax.state.packs)
-    min_claim = config.social_security.min_early_retirement_age
     agents = list(model.agents)
     people = [a for a in agents if isinstance(a, Person)]
 
@@ -1779,16 +2624,13 @@ def validate_model(model) -> list[Finding]:
     def add(level, path, message, fix=None, code="invalid"):
         findings.append(Finding(level, path, message, fix, code))
 
+    def at(point: str, agent, path: str) -> None:
+        for check in fragments.check_point_functions(point):
+            check(model, agent, path, add)
+
     for person in people:
         path = ppath(person)
-        if person.state is not None and person.state != DEFAULT_STATE_KEY and person.state not in packs:
-            add(
-                ERROR,
-                f"{path}.state",
-                f"no state tax pack for {person.state!r}: there is no fallback rate.",
-                None,
-                "unknown_state",
-            )
+        at("model_person:start", person, path)
         if not person.usable_bank_accounts:
             add(
                 ERROR,
@@ -1805,15 +2647,7 @@ def validate_model(model) -> list[Finding]:
                 None,
                 "retirement_before_age",
             )
-        ss = person.social_security
-        if ss is not None and ss.withdrawal_start_age < min_claim:
-            add(
-                ERROR,
-                f"{path}.social_security",
-                f"claim age {ss.withdrawal_start_age:g} is below {min_claim}.",
-                None,
-                "ss_claim_too_early",
-            )
+        at("model_person:retirement_age", person, path)
         increase = person.spending._yearly_increase_override
         if increase == 0:
             add(
@@ -1857,7 +2691,8 @@ def validate_model(model) -> list[Finding]:
                     add(
                         WARNING,
                         f"{path}.homes[{home.name}].mortgage",
-                        f"principal ${mortgage.principal:,.0f} is inconsistent with the amortized ~${expected:,.0f}.",
+                        f"principal {format_amount(mortgage.principal, mortgage.currency)} is inconsistent with "
+                        f"the amortized ~{format_amount(expected, mortgage.currency)}.",
                         None,
                         "mortgage_inconsistent",
                     )
@@ -1870,21 +2705,7 @@ def validate_model(model) -> list[Finding]:
                 add(WARNING, f"{path}.salary", f"salary at {agent.company} never rises (0%/yr).", None, "zero_growth")
             elif override is not None and 0 < override < 1:
                 findings.append(_fraction_finding(f"{path}.salary.yearly_increase", override))
-            account = agent.retirement_account
-            if account is not None and account.company_match_percent:
-                pct = account.company_match_percent
-                add(
-                    WARNING,
-                    f"{path}.retirement_account.company_match_percent",
-                    f"company_match_percent={pct:g} is deprecated (a {pct:g}% match on each deferred dollar).",
-                    f"pass match_tiers; a dollar-for-dollar match up to {pct:g}% of pay is match_tiers=[(100, {pct:g})].",
-                    "deprecated_match",
-                )
-            if account is not None:
-                for name in ("pretax_contrib_percent", "roth_contrib_percent", "company_match_percent"):
-                    value = getattr(account, name)
-                    if 0 < value < 1:
-                        findings.append(_fraction_finding(f"{path}.retirement_account.{name}", value))
+            at("model_job:salary", agent, path)
         elif isinstance(agent, Apartment) and agent._yearly_increase_override == 5:
             add(
                 WARNING,

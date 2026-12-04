@@ -15,13 +15,18 @@ The model records an opening and a closing balance sheet around each simulated y
 simulated month (when it collects data), along with the range of ledger entries posted during it,
 so the check also works on a finished run. The monthly check (``monthly=True``) is the finer guard:
 every month's change in net worth must equal that month's ledger flows.
+
+**Currencies.** In a model with more than one currency, money is conserved in each currency on
+its own (that currency's balance-sheet lines against its entries, an ``fx_conversion`` leg counting as an
+external flow) and in the reporting currency (every entry converted at its month's rate, plus the
+``fx_revaluation`` entries that carry the rate changes). ``currency=`` selects one currency's records.
 """
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .ledger import BalanceSheet
+    from .ledger import BalanceSheet, LedgerEntry
     from .model import LifeModel
 
 #: Default tolerance of the conservation check, in dollars per year.
@@ -88,32 +93,78 @@ class ConservationError(AssertionError):
     the ledger's net flow."""
 
 
-def _record(model: "LifeModel", balances, month: int | None = None) -> ConservationRecord:
+_REVALUATION = "fx_revaluation"
+
+
+def entry_value(model: "LifeModel", entry: "LedgerEntry") -> float:
+    """``entry.amount`` in the reporting currency, at the rate of the entry's month."""
+    reporting = model.reporting_currency
+    if entry.currency == reporting:
+        return entry.amount
+    return model.fx.convert(entry.amount, entry.currency, reporting, when=(entry.year, entry.month))
+
+
+def flows(model: "LifeModel", entries: "list[LedgerEntry]", currency: str | None = None) -> tuple[float, float]:
+    """``(inflows, outflows)`` of ``entries``: in the reporting currency (``currency=None``; in a model with
+    more than one currency, every entry converted at its month's rate, revaluation included), or in one
+    ``currency`` (that currency's entries only, revaluation excluded)."""
+    if currency is None and not model.multi_currency:
+        return sum(e.amount for e in entries if e.is_inflow), sum(e.amount for e in entries if e.is_outflow)
+    if currency is None:
+        return (
+            sum(entry_value(model, e) for e in entries if e.is_inflow),
+            sum(entry_value(model, e) for e in entries if e.is_outflow),
+        )
+    mine = [e for e in entries if e.currency == currency and e.kind != _REVALUATION]
+    return sum(e.amount for e in mine if e.is_inflow), sum(e.amount for e in mine if e.is_outflow)
+
+
+def net_worth_in(sheet: "BalanceSheet", currency: str | None) -> float:
+    """``sheet``'s net worth in the reporting currency (``currency=None``), or of one currency's lines."""
+    if currency is None:
+        return sheet.net_worth
+    part = sheet.by_currency().get(currency)
+    return 0.0 if part is None else part.net_worth
+
+
+def currencies_checked(model: "LifeModel") -> "list[str | None]":
+    """The conservation passes a model needs: the reporting currency (None), then, in a model with more than
+    one currency, each currency on its own."""
+    return [None, *model.currencies] if model.multi_currency else [None]
+
+
+def _record(model: "LifeModel", balances, month: int | None = None, currency: str | None = None) -> ConservationRecord:
     entries = model.ledger.between(balances.ledger_start, balances.ledger_end)
+    inflows, outflows = flows(model, entries, currency)
     return ConservationRecord(
         year=balances.year,
         month=month,
-        opening_net_worth=balances.opening.net_worth,
-        closing_net_worth=balances.closing.net_worth,
-        inflows=sum(e.amount for e in entries if e.is_inflow),
-        outflows=sum(e.amount for e in entries if e.is_outflow),
+        opening_net_worth=net_worth_in(balances.opening, currency),
+        closing_net_worth=net_worth_in(balances.closing, currency),
+        inflows=inflows,
+        outflows=outflows,
     )
 
 
-def conservation_records(model: "LifeModel", *, monthly: bool = False) -> list[ConservationRecord]:
+def conservation_records(
+    model: "LifeModel", *, monthly: bool = False, currency: str | None = None
+) -> list[ConservationRecord]:
     """One :class:`ConservationRecord` per simulated year, or per simulated month with ``monthly=True``
-    (requires a model that collected data)."""
+    (requires a model that collected data). Amounts are in the reporting currency, or in ``currency`` for that
+    currency's own conservation."""
     if monthly:
-        return [_record(model, balances, balances.month) for balances in model.month_balance_sheets.values()]
-    return [_record(model, balances) for balances in model.balance_sheets.values()]
+        return [_record(model, balances, balances.month, currency) for balances in model.month_balance_sheets.values()]
+    return [_record(model, balances, currency=currency) for balances in model.balance_sheets.values()]
 
 
 def check_conservation(
-    model: "LifeModel", *, tolerance: float = CONSERVATION_TOLERANCE, monthly: bool = False
+    model: "LifeModel", *, tolerance: float = CONSERVATION_TOLERANCE, monthly: bool = False, currency: str | None = None
 ) -> list[ConservationRecord]:
     """The years (or months, with ``monthly=True``) whose residual exceeds ``tolerance`` dollars (empty
-    when money is conserved)."""
-    return [record for record in conservation_records(model, monthly=monthly) if not record.ok(tolerance)]
+    when money is conserved), in the reporting currency or in ``currency``."""
+    return [
+        record for record in conservation_records(model, monthly=monthly, currency=currency) if not record.ok(tolerance)
+    ]
 
 
 def account_residuals(
@@ -127,6 +178,8 @@ def account_residuals(
     entries = model.ledger.between(balances.ledger_start, balances.ledger_end)
     posted: dict[str, float] = {}
     for entry in entries:
+        if entry.kind == _REVALUATION:  # a reporting-currency measure, not a movement of the line's money
+            continue
         if entry.from_account is not None:
             posted[entry.from_account] = posted.get(entry.from_account, 0.0) - entry.amount
         if entry.to_account is not None:
@@ -148,12 +201,18 @@ def assert_conservation(
     accounts, where net worth moved without a matching ledger flow."""
     if not model.balance_sheets and not model.month_balance_sheets:
         raise ConservationError("No balance sheets were recorded (build the model with collect_data=True and run it)")
-    failures = check_conservation(model, tolerance=tolerance, monthly=monthly)
+    failures = [
+        (currency, record)
+        for currency in currencies_checked(model)
+        for record in check_conservation(model, tolerance=tolerance, monthly=monthly, currency=currency)
+    ]
     if not failures:
         return
     lines = []
-    for record in failures[:10]:
+    for currency, record in failures[:10]:
         when = f"{record.year}-{record.month:02d}" if record.month is not None else f"{record.year}"
+        if currency is not None:
+            when += f" ({currency})"
         lines.append(
             f"{when}: net worth changed {record.change:,.2f} but the ledger's net flow is "
             f"{record.net_flow:,.2f} (residual {record.residual:,.2f})"

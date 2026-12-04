@@ -124,7 +124,9 @@ class Donation(LifeModelAgent):
 
             # Log the donation event
             model = cast(LifeModel, self.person.model)
-            model.event_log.add(Event(f"{self.person.name} donated ${amount_withdrawn:,.0f} to {self.charity_name}"))
+            model.event_log.add(
+                Event(f"{self.person.name} donated {model.format_money(amount_withdrawn)} to {self.charity_name}")
+            )
 
         return amount_withdrawn
 
@@ -173,8 +175,17 @@ class Donation(LifeModelAgent):
         from ..tax.income import IncomeEntry, IncomeType
 
         # On Form 1040 line 4a (gross) but not 4b (taxable): a zero-amount entry carrying the gross.
-        self.person.income.entries.append(
-            IncomeEntry(IncomeType.PRETAX_DISTRIBUTION, 0.0, gross=taken, source="qcd", month=self.model.month)
+        self.person.income.append(
+            IncomeEntry(
+                IncomeType.PRETAX_DISTRIBUTION,
+                0.0,
+                gross=taken,
+                source="qcd",
+                month=self.model.month,
+                currency=ira.currency,
+                source_country=ira.jurisdiction.country,
+                year=self.model.year,
+            )
         )
         self.qcd_this_year += taken
         self.stat_charitable_donations += taken

@@ -5,29 +5,111 @@
 
 import math
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, ClassVar, Optional
+from typing import TYPE_CHECKING, Any, ClassVar, Optional
 
-from ..account.job401k import Job401kAccount
+from ..countries import get_country, on_register, region_field_country
+from ..frame_columns import reports_country_stats
+from ..jurisdiction import Citizenship, Jurisdiction
 from ..ledger import FlowKind, cash_label, debt_label
-from ..limits import federal_retirement_age
-from ..model import Event, EventKind, LifeModel, LifeModelAgent, snap_money
+from ..model import Event, EventKind, LifeModel, LifeModelAgent, month_index, snap_money
+from ..mortality_table import monthly_hazard
 from ..services.debt_service import DebtService
-from ..services.payment_service import PaymentService
-from ..services.tax_calculation_service import TaxCalculationService
-from ..tax.deductions import deductible_charity, salt_cap, senior_deduction
-from ..tax.federal import FilingStatus, get_federal_standard_deduction
-from ..tax.income import IncomeLedger, IncomeType
-from ..tax.tax import TaxesDue
+from ..situs import assign_situs
+from ..tax.income import IncomeLedger
+from .country_profile import CountryProfile, accepts_aliases
 from .family import Family
-from .mortality import get_blended_chance_of_mortality, get_chance_of_mortality, monthly_hazard
 from .types import GenderAtBirth, MortalityMode
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from ..dependents.child import Child
-    from ..insurance.social_security import SocialSecurity
-    from ..tax.payments import EstimatedPayments
+
+
+#: The region field of ``Person(state=)``, the bare residency entries and the ``state_at`` / ``states_in_year``
+#: spellings: they name the country whose spec fragment keeps ``people[].state`` in its legacy placement (the U.S.).
+_STATE_FIELD = "state"
+
+
+def _legacy_region_country(field: str) -> str | None:
+    """The country whose spec fragment keeps ``people[].<field>`` in its legacy placement, or None (importing the spec
+    package loads the fragments)."""
+    from ..spec.residence import legacy_owner
+
+    return legacy_owner(f"people[].{field}")
+
+
+def _state_country() -> str:
+    """The country the bare ``state`` spellings name: the one whose spec fragment keeps ``people[].state``."""
+    code = _legacy_region_country(_STATE_FIELD)
+    if code is None:
+        raise ValueError(f"no country's spec fragment keeps the region field {_STATE_FIELD!r} in its legacy placement")
+    return code
+
+
+def _as_jurisdiction(place: "str | Jurisdiction | None") -> Jurisdiction:
+    """A residence entry as a :class:`Jurisdiction`: a bare code (or None) is a region of the country whose spec
+    fragment keeps ``people[].state`` (a U.S. state)."""
+    if isinstance(place, Jurisdiction):
+        return place
+    if place is None or isinstance(place, str):
+        return Jurisdiction(_state_country(), place)
+    raise TypeError(f"a residence is a U.S. state code, None or a Jurisdiction, got {place!r}")
+
+
+def _initial_residence(
+    state: str | None, country: str | None, jurisdiction: "Jurisdiction | None", default: str
+) -> Jurisdiction:
+    """The first residence from ``Person``'s ``state`` / ``country`` / ``jurisdiction`` arguments; with none of them,
+    the model's default country ``default``."""
+    from ..countries import parse_jurisdiction
+
+    if jurisdiction is not None:
+        if state is not None or country is not None:
+            raise ValueError("give jurisdiction= alone, not with state= or country=")
+        return _as_jurisdiction(jurisdiction)
+    if country is None and state is not None:
+        owner = _legacy_region_country(_STATE_FIELD)
+        if owner is not None and owner != default and get_country(default).region_field == _STATE_FIELD:
+            raise ValueError(
+                f"state={state!r} could be a region of {get_country(owner).name} ({owner}) or of "
+                f"{get_country(default).name} ({default}), the model's default country: give country= too"
+            )
+        country = owner or default
+    elif country is None:
+        country = default
+    if state is not None and get_country(country).region_field == _STATE_FIELD:
+        return Jurisdiction(country, state)  # checked by the country's check_region
+    # A U.S. state given with another country: the error names the country's own region field.
+    return parse_jurisdiction(country) if state is None else parse_jurisdiction(country, state=state)
+
+
+def _check_residence(model: LifeModel, place: Jurisdiction) -> None:
+    """Refuse a residence the engine cannot simulate: its country must be registered and simulated (or a test-only
+    stub), and its region pass the country's ``check_region`` (a U.S. state needs a tax pack:
+    :class:`~life_model.countries.us.config.UnknownStateError`), or without one be a code of its table, not an alias."""
+    from ..countries import require_supported
+
+    pack = require_supported(place.country)
+    if place.region is None:
+        return
+    if pack.check_region is not None:
+        pack.check_region(model, place.region)
+    elif pack.parse_region(place.region) != place.region:
+        raise ValueError(f"{place}: use {pack.name}'s code {pack.parse_region(place.region)!r}, not an alias")
+
+
+def _citizenships(given: "Sequence[Citizenship | str] | None", first_country: str) -> "tuple[Citizenship, ...]":
+    """The citizenship set: the entries given (codes become citizenships held from before the run), else one
+    citizenship of the first residence country."""
+    from ..countries import get_country
+
+    if given is None:
+        return (Citizenship(first_country),)
+    held = tuple(entry if isinstance(entry, Citizenship) else Citizenship(entry) for entry in given)
+    for citizenship in held:
+        get_country(citizenship.country)
+    return held
 
 
 class Person(LifeModelAgent):
@@ -36,28 +118,17 @@ class Person(LifeModelAgent):
             "stat_bank_balance",
             "stat_brokerage_balance",
             "stat_money_spent",
-            "stat_taxes_paid",
-            "stat_taxes_paid_federal",
-            "stat_taxes_paid_state",
-            "stat_taxes_paid_ss",
-            "stat_taxes_paid_medicare",
-            "stat_taxes_paid_niit",
             "stat_housing_costs",
             "stat_interest_paid",
-            "stat_ss_income",
             "stat_capital_gains",
-            "stat_itemized_deductions",
-            "stat_tax_credits",
-            "stat_tax_penalties",
             "stat_net_worth",
-            "stat_agi",
-            "stat_taxable_income",
-            "stat_marginal_rate",
-            "stat_standard_deduction_taken",
             "stat_forced_sales",
-            "stat_pretax_withdrawals",
         }
     )
+
+    #: A person's stats are kept in the reporting currency (their tallies are converted as they accrue in a model
+    #: with more than one currency), so model sums do not convert them again (``MoneyStat``).
+    STATS_IN_REPORTING_CURRENCY: ClassVar[bool] = True
 
     # Mortality is drawn in pre_step after the month's income and benefits arrived (0), so a death in
     # month m stops wages and benefits from month m+1; before stock vests (5) and premiums (10). The
@@ -76,10 +147,13 @@ class Person(LifeModelAgent):
         mortality_mode: MortalityMode = MortalityMode.IMMORTAL,
         death_age: int | None = None,
         state: str | None = None,
+        country: str | None = None,
+        jurisdiction: "Jurisdiction | None" = None,
         birth: str | None = None,
-        residency: "Sequence[tuple[str, str]] | None" = None,
+        residency: "Sequence[tuple[str, str | Jurisdiction | None]] | None" = None,
+        citizenships: "Sequence[Citizenship | str] | None" = None,
         widowed_year: int | None = None,
-        estimated_payments: "EstimatedPayments | None" = None,
+        estimated_payments: Any = None,
         unpaid_bills_debt: float = 0.0,
     ):
         """Person
@@ -102,29 +176,49 @@ class Person(LifeModelAgent):
             mortality_mode (MortalityMode, optional): How death is determined each year. Defaults to
                 ``IMMORTAL`` (the person never dies), which keeps runs deterministic.
             death_age (int, optional): Age of death when ``mortality_mode`` is ``FIXED_AGE``.
-            state (str, optional): Two-letter state of residence for state income tax (a state with a
-                tax pack, or ``"DEFAULT"`` for the flat default rate). Defaults to ``None``, which falls
-                back to ``config.tax.state.default_state``. A code without a pack raises
-                :class:`~life_model.config.models.UnknownStateError`.
+            state (str, optional): Two-letter U.S. state of residence for state income tax (a state with a
+                tax pack, or ``"DEFAULT"`` for the flat default rate); ``state`` is the U.S. region field, so
+                ``state="CA"`` is California under any default country whose region field is not ``state`` (under one
+                whose is, give ``country=`` too: the spelling is ambiguous). Defaults to ``None``: a U.S.
+                resident without a state files in ``config.tax.state.default_state``. A code without a pack
+                raises :class:`~life_model.countries.us.config.UnknownStateError`.
+            country (str, optional): The country of residence (ISO 3166-1 alpha-2; keyword-only). None is
+                the model's default country (``LifeModel.default_country``), or the United States with
+                ``state``. A country is given alone (a country-level residence) or through ``jurisdiction``;
+                another country than the U.S. with ``state`` is a
+                :class:`~life_model.countries.RegionFieldError` (the message names the country's own region
+                field). Only simulated and test-only countries can be lived in
+                (:class:`~life_model.countries.UnsupportedCountryError`).
+            jurisdiction (Jurisdiction, optional): The residence as a
+                :class:`~life_model.jurisdiction.Jurisdiction` (keyword-only), in place of ``state`` and
+                ``country``: ``Jurisdiction("US", "CA")`` is ``state="CA"``.
             birth (str, optional): Birth month ``"YYYY-MM"`` (keyword-only). When given with
                 ``age``, the two must agree.
-            residency (optional): The residency timeline ``[("YYYY-MM", state), ...]`` (keyword-only):
-                the state from each month on. Before its first entry the person lives in
-                ``state``. A unit files in its head's state each month: a year with moves files part-year
-                returns (wages by the months worked in each state, other income by residence at receipt).
+            residency (optional): The residency timeline ``[("YYYY-MM", residence), ...]`` (keyword-only):
+                the residence from each month on, a U.S. state code (``"CA"`` is California), None (the
+                default state) or a :class:`~life_model.jurisdiction.Jurisdiction`. Before its first
+                entry the person lives in the residence ``state`` / ``country`` / ``jurisdiction`` give. A unit files in its head's state each month: a year
+                with moves files part-year returns (wages by the months worked in each state, other income
+                by residence at receipt).
+            citizenships (optional): The person's citizenships (keyword-only):
+                :class:`~life_model.jurisdiction.Citizenship` entries or country codes. Defaults to one
+                citizenship of the first residence country.
             widowed_year (int, optional): The year a spouse died before the run (keyword-only): the person
                 files as a qualifying surviving spouse for the two following years while a dependent child
                 lives with them (IRC §2(a)).
             estimated_payments (optional): Quarterly federal estimated tax payments
-                (:class:`~life_model.tax.payments.EstimatedPayments`; keyword-only).
+                (:class:`~life_model.countries.us.tax.payments.EstimatedPayments`; keyword-only).
             unpaid_bills_debt (float, optional): Opening balance of unpaid bills due in the first month.
         """
         if not math.isfinite(unpaid_bills_debt) or unpaid_bills_debt < 0:
             raise ValueError("Opening unpaid-bills debt must be finite and non-negative")
-        # A state without a tax pack is refused before the person joins the model.
-        for code in [state, *(entry[1] for entry in residency or ())]:
-            if code is not None:
-                family.model.config.tax.state.resolve_state_code(code)
+        # A state without a tax pack (or a country the engine cannot simulate) is refused before the person
+        # joins the model.
+        initial = _initial_residence(state, country, jurisdiction, family.model.default_country)
+        timeline = [(when, _as_jurisdiction(code)) for when, code in residency or ()]
+        for place in [initial, *(place for _, place in timeline)]:
+            _check_residence(family.model, place)
+        held = _citizenships(citizenships, initial.country)
         super().__init__(family.model)
         self.family = family
         self.name = name
@@ -152,19 +246,45 @@ class Person(LifeModelAgent):
         if getattr(spending, "person", None) is None:
             spending.person = self  # whose spending it is (reporting: the agent frame's Owner column)
             spending._start_schedule()
-        #: The residency timeline: ``(month index, state)`` from that month on.
-        self._residency: list[tuple[int, str | None]] = []
-        self._set_residency(state, residency)
+        #: The residency timeline: ``(month index, Jurisdiction)`` from that month on.
+        self._residency: list[tuple[int, Jurisdiction]] = []
+        self._set_residency(initial, timeline)
+        #: The months (``month_index``) in which a timeline entry starts after the first month: in each, :meth:`events`
+        #: compares last month's country with this month's and runs the move's steps when they differ. The month of
+        #: the last move between countries, so a month's steps run once, and the new budget a move gave for them.
+        from ..model import month_index
+
+        first = month_index(self.model.year, self.model.month)
+        self._entry_months: set[int] = {index for index, _ in self._residency if index > first}
+        self._moved_in: int | None = None
+        self._pending_new_spending: SpendingBudget | None = None
+        self._pending_bridge: dict | None = None
+        #: The person's citizenships, in the order given.
+        self.citizenships: tuple[Citizenship, ...] = held
+        # One CountryProfile per country the person connects to, in connection order, and the
+        # profiles made before their country connected (adopted by connect_country).
+        self._profiles: dict[str, CountryProfile] = {}
+        self._unconnected_profiles: dict[str, CountryProfile] = {}
+        for _, place in self._residency:
+            self.connect_country(place.country)
+            self.model.register_country(place.country)
+        for citizenship in held:
+            self.connect_country(citizenship.country)
+            self.model.register_country(citizenship.country)
+        #: The currency of the person's own pseudo-accounts (cash outside a bank, unpaid-bills debt, a return's
+        #: balance due or refund): the currency of the residence at construction, fixed after.
+        self.currency: str = get_country(self.residence.country).currency.code
+        self.model.register_currency(self.currency, self)
+        if spending.person is self and spending.currency is None:
+            assign_situs(spending, self, **spending._situs_request)
         #: The year this person's spouse died (qualifying surviving spouse for two years after, IRC §2(a)).
         self.spouse_death_year: int | None = widowed_year
-        #: Federal estimated tax payments policy.
-        self.estimated_payments = estimated_payments
-        #: Tax payments by tax year (withholding, estimated payments).
-        self.tax_payments: dict = {}
-        #: The balance due on a filed return, payable in April (a liability, ``TaxDue:<id>``), and a refund
-        #: receivable in April (an asset, ``TaxRefund:<id>``).
-        self.taxes_owed = 0.0
-        self.tax_refund_due = 0.0
+        if estimated_payments is not None:
+            # The U.S. legacy constructor argument, kept in the person's U.S. record.
+            self.estimated_payments = estimated_payments
+        #: The balances due and refunds receivable on other tax systems' returns, by balance label
+        #: (``TaxDue:<id>:<cc>``, ``TaxRefund:<id>:<cc>``), each in its system's currency.
+        self.tax_balances: dict[str, float] = {}
         self.gender = gender
         self.mortality_mode = mortality_mode
         self.death_age = death_age
@@ -174,9 +294,6 @@ class Person(LifeModelAgent):
         # Optional explicit estate beneficiary (a Person). When unset, the estate passes to the
         # surviving spouse, then to the first surviving family member.
         self.estate_beneficiary: Person | None = None
-        # Unified estate-tax exemption consumed during life by taxable gifts (e.g. irrevocable
-        # trust funding above the annual gift exclusion). Reduces the exemption at death.
-        self.estate_exemption_used = 0.0
         # End-of-life costs the decedent's bank could not cover; the estate (via the inheritor)
         # pays them in the death year. See _charge_end_of_life_costs.
         self._unpaid_final_expenses = 0.0
@@ -190,24 +307,14 @@ class Person(LifeModelAgent):
         self._deferred_debt: tuple[int, float] | None = None
         # Per-person income ledger: separates FICA wages from ordinary taxable income so that
         # payroll tax and income tax each see the correct base (see tax/income.py).
-        self.income = IncomeLedger(clock=self._income_month)
+        self.income = IncomeLedger(clock=self._income_month, year_clock=self._income_year, fx=self._income_fx)
         self.spouse = None
-        # Per-year record of this member's share of the tax unit's AGI, stamped during
-        # ``TaxUnit.settle_year``. Medicare/IRMAA reads this with a two-year lookback.
-        self.agi_history: dict[int, float] = {}
-        #: The return this person was on each year (a :class:`~life_model.tax.return_record.TaxReturn`,
-        #: shared by both spouses of a joint return), stamped during ``TaxUnit.settle_year``.
-        self.tax_returns: dict = {}
         # Medical costs reimbursed tax-free from HSAs this year (reset at year end).
         self.hsa_medical_reimbursed = 0.0
-        # Charitable gifts above the AGI limit, carried forward as (year given, amount).
-        self.charitable_carryforwards: list[tuple[int, float]] = []
-        # Capital losses beyond the year's $3,000 ordinary offset, carried to future years. The
-        # income ledger is cleared every post_step and tax units are rebuilt every year, so the
-        # person is the only durable home for it.
-        self.capital_loss_carryforward = 0.0
-        self.filing_status = FilingStatus.SINGLE
-        self.social_security: SocialSecurity | None = None
+        self.social_security: Any = None
+        #: The person's claims on public pension programs, by program: ``SocialSecurity`` under
+        #: ``"social_security"``, a ``PublicPensionClaim`` for any other program.
+        self.public_pension_claims: dict[str, Any] = {}
         self.retirement_triggered = False
         self._retirement_age_event_logged = False
         # Cash held when the person has no bank account (see receive_cash).
@@ -232,8 +339,6 @@ class Person(LifeModelAgent):
         self.stat_ss_income = 0.0
 
         # Initialize services for business logic
-        self.tax_service = TaxCalculationService(self)
-        self.payment_service = PaymentService(self)
         self.debt_service = DebtService(self)
 
         self.family.members.append(self)
@@ -356,76 +461,446 @@ class Person(LifeModelAgent):
         """Get all child dependents for this person from the registry"""
         return self.model.registries.children.get_items(self)
 
-    # --- residency ---
+    # --- residency, citizenship and country profiles ---
 
-    def _set_residency(self, state: str | None, residency) -> None:
+    def _set_residency(self, initial: Jurisdiction, timeline) -> None:
         from ..model import month_index, parse_year_month
 
         start = month_index(self.model.year, self.model.month)
-        timeline: list[tuple[int, str | None]] = [(start, state)]
-        for when, code in residency or ():
+        entries: list[tuple[int, Jurisdiction]] = [(start, initial)]
+        for when, place in timeline:
             year, month = parse_year_month(when) if isinstance(when, str) else when
-            timeline.append((month_index(year, month), code))
-        timeline.sort(key=lambda item: item[0])
-        for _, code in timeline:
-            self._check_state(code)
+            entries.append((month_index(year, month), place))
+        entries.sort(key=lambda item: item[0])
         # A later entry for the same month replaces an earlier one (the timeline's own first month wins
         # over ``state``).
-        merged: dict[int, str | None] = {}
-        for index, code in timeline:
-            merged[index] = code
+        merged: dict[int, Jurisdiction] = {}
+        for index, place in entries:
+            merged[index] = place
         self._residency = sorted(merged.items())
 
-    def _check_state(self, code: str | None) -> None:
-        """Raise :class:`~life_model.config.models.UnknownStateError` for a state with no tax pack."""
-        if code is not None:
-            self.model.config.tax.state.resolve_state_code(code)
+    def move_to(self, place: "Jurisdiction") -> None:
+        """Live in ``place`` from the current month on (later entries of the timeline are kept).
 
-    @property
-    def state(self) -> str | None:
-        """The state of residence this month (from the residency timeline)."""
-        return self.state_at(self.model.year, self.model.month)
-
-    @state.setter
-    def state(self, value: str | None) -> None:
-        """Move to ``value`` from the current month on (later entries of the timeline are kept)."""
+        Only the residence timeline changes (:meth:`move` runs the steps of a move between countries).
+        A country the person had not connected to gets its :class:`CountryProfile` now.
+        """
         from ..model import month_index
 
-        self._check_state(value)
+        place = _as_jurisdiction(place)
+        _check_residence(self.model, place)
         now = month_index(self.model.year, self.model.month)
         merged = dict(getattr(self, "_residency", []))
-        merged[now] = value
+        merged[now] = place
         self._residency = sorted(merged.items())
+        self.connect_country(place.country)
+        self.model.register_country(place.country)
 
-    @property
-    def residency(self) -> "list[tuple[str, str | None]]":
-        """The residency timeline as ``[("YYYY-MM", state), ...]``."""
-        return [(f"{index // 12}-{index % 12 + 1:02d}", code) for index, code in self._residency]
-
-    def state_at(self, year: int, month: int = 12) -> str | None:
-        """The state of residence in ``year``-``month``."""
+    def move_residence(
+        self,
+        place: "Jurisdiction | str | None",
+        *,
+        new_spending: "SpendingBudget | None" = None,
+        bridge_coverage: "dict | None" = None,
+    ):
+        """Live in ``place`` from the start of this month, before the month's pay and mortality (a ``move`` event to
+        another country in a spec): the residence timeline changes now and the move's steps run in the events stage
+        (:meth:`events`), with ``new_spending`` for the budget, exactly as for a dated residency entry."""
         from ..model import month_index
 
+        self.move_to(_as_jurisdiction(place))
+        self._entry_months.add(month_index(self.model.year, self.model.month))
+        if new_spending is not None:
+            self._pending_new_spending = new_spending
+        if bridge_coverage is not None:
+            self._pending_bridge = bridge_coverage
+
+    def move(
+        self,
+        place: "Jurisdiction | str | None",
+        month: "tuple[int, int] | None" = None,
+        *,
+        new_spending: "SpendingBudget | None" = None,
+        bridge_coverage: "dict | None" = None,
+    ) -> None:
+        """Move to ``place`` (a :class:`~life_model.jurisdiction.Jurisdiction`, or a U.S. state code) in ``month``,
+        the current month (``(year, month)``; default: now). ``MoveEvent`` calls it for the person and the spouse.
+
+        The residence timeline changes as :meth:`move_to` changes it. A move within a country (a U.S. state change)
+        does nothing else. A move to another country then runs, in order, each step posting a typed
+        event (``moved_country`` first):
+
+        1. the old country's tax system's ``on_emigrate`` (``emigrated``);
+        2. the new country's ``on_immigrate`` (``immigrated``);
+        3. each owned account kind's :meth:`~life_model.account.rules.AccountKind.on_owner_moved`: the year's room
+           re-figured, and a planned contribution the owner may no longer make closed (``contribution_stopped``);
+        4. the health-system switch (``health_system_switched``), and the mortality table of the new residence
+           (``mortality_table_switched``: the table is read from the residence each month);
+        5. the spending budget restated in the new country's currency at the month's rate, or replaced by
+           ``new_spending`` (a :class:`SpendingBudget` in that currency), growing with that currency's inflation after
+           (``spending_converted`` / ``spending_replaced``; nothing when the currency is unchanged and no budget is
+           given);
+        6. every job in the old country ends (``job_ended_by_move``) unless it is ``remote_from`` the new country
+           (``job_kept_remote``: its pay is converted into the payee's bank currency).
+
+        ``bridge_coverage`` (``{"months": n, "monthly_premium": amount}``, in the new country's currency) buys a
+        private plan for a gap in public health coverage, charged from the move month
+        (:class:`~life_model.healthcare.public_coverage.BridgeCoverage`); the ``health_system_switched`` event then
+        says ``bridge_months``, and ``coverage_gap_months`` when the move leaves a gap.
+
+        ``person.currency`` (the currency of the person's own pseudo-accounts) stays the construction residence's.
+        A dated entry of the residency timeline that changes the country runs the same steps in its month
+        (:meth:`events`).
+        """
+        now = (self.model.year, self.model.month)
+        if month is not None and tuple(month) != now:
+            raise ValueError(
+                f"a move happens in the current month {now[0]}-{now[1]:02d}, not {month[0]}-{month[1]:02d}"
+            )
+        if new_spending is not None and new_spending.base_annual < 0:
+            raise ValueError("new_spending must not be negative")
+        place = _as_jurisdiction(place)  # a bare code, or None (the default state), is a U.S. residence
+        old = self.residence
+        self.move_to(place)
+        if place.country == old.country:
+            return
+        self._run_move_hooks(old, place, now, new_spending, bridge_coverage)
+
+    def events(self):
+        """A dated ``residency`` entry that changes the country runs the move's steps in its month: the
+        timeline already holds the new residence, so this is :meth:`move` without the timeline change. An entry
+        within a country (a U.S. state change) only changes the timeline. Whether an entry moves the person is decided
+        in its month, comparing last month's country with this month's."""
+        if not self._entry_months or self.is_deceased:
+            return
+        from ..model import month_index
+
+        year, month = self.model.year, self.model.month
+        now = month_index(year, month)
+        if now not in self._entry_months or self._moved_in == now:
+            return
+        previous = now - 1
+        old = self.residence_at(previous // 12, previous % 12 + 1)
+        place = self.residence
+        if old.country != place.country:
+            budget, self._pending_new_spending = self._pending_new_spending, None
+            bridge, self._pending_bridge = self._pending_bridge, None
+            self._run_move_hooks(old, place, (year, month), budget, bridge)
+
+    def _run_move_hooks(
+        self,
+        old: "Jurisdiction",
+        place: "Jurisdiction",
+        now: tuple[int, int],
+        new_spending: "SpendingBudget | None",
+        bridge: "dict | None" = None,
+    ) -> None:
+        """The steps of a move from ``old`` to ``place``, another country, in the current month ``now`` (see
+        :meth:`move`); the residence timeline already says ``place``."""
+        from ..health_system import coverage_gap_months, switch_health_system
+        from ..model import month_index
+
+        self._moved_in = month_index(*now)
+        log = self.model.event_log.add
+        before, after = get_country(old.country), get_country(place.country)
+        details = {"from_country": old.country, "to_country": place.country}
+        log(
+            Event(
+                EventKind.MOVED_COUNTRY,
+                person=self,
+                message=f"{self.name} moved from {before.name} ({old.country}) to {after.name} ({place})",
+                residence=str(place),
+                **details,
+            )
+        )
+        # 1-2. Departure and arrival rules.
+        if before.tax_system is not None:
+            before.tax_system.on_emigrate(self, now)
+            log(Event(EventKind.EMIGRATED, person=self, country=old.country, message=f"{self.name} left {before.name}"))
+        if after.tax_system is not None:
+            after.tax_system.on_immigrate(self, now)
+            log(
+                Event(
+                    EventKind.IMMIGRATED,
+                    person=self,
+                    country=place.country,
+                    message=f"{self.name} became resident in {after.name}",
+                )
+            )
+        # 3. Account kinds: room and eligibility.
+        by_kind: dict = {}
+        for account in self.model.registries.accounts_by_kind.get_all_items(self):
+            by_kind.setdefault(account.kind, []).append(account)
+        for kind, accounts in by_kind.items():
+            for plan, reason in kind.on_owner_moved(self, accounts, old.country, place.country, now):
+                log(
+                    Event(
+                        EventKind.CONTRIBUTION_STOPPED,
+                        person=self,
+                        account=plan.account,
+                        cause=reason,
+                        account_kind=kind.code,
+                        message=f"{self.name}'s planned contribution to {kind.name or kind.code} stopped ({reason})",
+                    )
+                )
+        # 4. Health system (with any gap and bridge plan) and mortality table.
+        switch_health_system(self, old.country, place.country, now)
+        health = {}
+        gap = coverage_gap_months(old.country, place.country)
+        if gap:
+            health["coverage_gap_months"] = gap
+        if bridge is not None:
+            health["bridge_months"] = int(bridge["months"])
+        log(
+            Event(
+                EventKind.HEALTH_SYSTEM_SWITCHED,
+                person=self,
+                message=f"{self.name}'s public health system is {after.name}'s",
+                **details,
+                **health,
+            )
+        )
+        table = after.mortality_table
+        log(
+            Event(
+                EventKind.MORTALITY_TABLE_SWITCHED,
+                person=self,
+                table=None if table is None else getattr(table, "name", repr(table)),
+                message=f"{self.name}'s mortality is {after.name}'s"
+                + ("" if table is not None else f" ({after.name} has no mortality table)"),
+                **details,
+            )
+        )
+        # 5. The spending budget.
+        self._move_spending(place, after.currency.code, new_spending)
+        if bridge is not None:  # charged from this month, into the budget in its new currency
+            from ..healthcare.public_coverage import BridgeCoverage
+
+            BridgeCoverage(
+                self,
+                months=int(bridge["months"]),
+                monthly_premium=float(bridge["monthly_premium"]),
+                currency=after.currency.code,
+            )
+        # 6. Jobs in the old country.
+        for job in list(self.jobs):
+            if job.retired or job.jurisdiction.country != old.country:
+                continue
+            if place.country in job.remote_from:
+                log(
+                    Event(
+                        EventKind.JOB_KEPT_REMOTE,
+                        person=self,
+                        cause=job.company,
+                        country=old.country,
+                        message=f"{self.name} keeps working for {job.company} remotely from {after.name}",
+                    )
+                )
+                continue
+            job.retire(
+                message=f"{self.name}'s job at {job.company} ended with the move to {after.name}",
+                kind=EventKind.JOB_ENDED_BY_MOVE,
+                country=old.country,
+            )
+
+    def _move_spending(self, place: "Jurisdiction", currency: str, new_spending: "SpendingBudget | None") -> None:
+        """Step 5 of :meth:`move`: restate the spending budget in ``currency`` (or replace its base)."""
+        spending = self.spending
+        if spending is None or spending.person is not self:
+            return
+        old = spending.currency
+        if old == currency and new_spending is None:
+            return
+        rate = 1.0 if old in (None, currency) else self.model.fx.rate(old, currency)
+        old_base = spending.base
+        spending.restate(currency, rate, budget=new_spending, jurisdiction=place)
+        kind = EventKind.SPENDING_CONVERTED if new_spending is None else EventKind.SPENDING_REPLACED
+        verb = "was converted" if new_spending is None else "was replaced"
+        self.model.event_log.add(
+            Event(
+                kind,
+                person=self,
+                amount=spending.base,
+                message=f"{self.name}'s spending budget {verb}: {old_base:,.2f} {old} a year is now "
+                f"{spending.base:,.2f} {currency}",
+                from_currency=old,
+                to_currency=currency,
+                rate=rate,
+                old_base=old_base,
+            )
+        )
+
+    @property
+    def residency(self) -> "list[tuple[str, str | Jurisdiction | None]]":
+        """The residency timeline as ``[("YYYY-MM", residence), ...]``: a U.S. residence as its state code
+        (None for the default state), any other as its :class:`~life_model.jurisdiction.Jurisdiction`."""
+        bare = _legacy_region_country(_STATE_FIELD)
+        return [
+            (f"{index // 12}-{index % 12 + 1:02d}", place.region if place.country == bare else place)
+            for index, place in self._residency
+        ]
+
+    @property
+    def residence(self) -> "Jurisdiction":
+        """The residence this month."""
+        return self.residence_at(self.model.year, self.model.month)
+
+    def residence_at(self, year: int, month: int = 12) -> "Jurisdiction":
+        """The residence in ``year``-``month`` (the first entry for a month before the timeline starts)."""
         target = month_index(year, month)
-        current = self._residency[0][1] if self._residency else None
-        for index, code in self._residency:
+        current = self._residency[0][1]
+        for index, place in self._residency:
             if index > target:
                 break
-            current = code
+            current = place
         return current
 
-    def states_in_year(self, year: int) -> "list[str | None]":
-        """The states lived in during ``year``, in order (one entry for a full-year resident)."""
-        states: list[str | None] = []
+    def region_at(self, country: str, year: int, month: int = 12) -> str | None:
+        """The region of residence in ``country`` in ``year``-``month`` (None while living elsewhere, or there without a
+        region)."""
+        place = self.residence_at(year, month)
+        return place.region if place.country == country else None
+
+    def state_at(self, year: int, month: int = 12) -> str | None:
+        """The U.S. state of residence in ``year``-``month`` (None while living outside the U.S.):
+        :meth:`region_at` for the country whose spec fragment keeps ``people[].state``."""
+        return self.region_at(_state_country(), year, month)
+
+    def jurisdictions_in_year(self, year: int) -> "list[Jurisdiction]":
+        """Every residence during ``year``, in order (one entry for a full-year resident)."""
+        places: list[Jurisdiction] = []
         for month in range(1, 13):
-            code = self.state_at(year, month)
-            if not states or states[-1] != code:
-                states.append(code)
-        return states
+            place = self.residence_at(year, month)
+            if not places or places[-1] != place:
+                places.append(place)
+        return places
+
+    def regions_in_year(self, country: str, year: int) -> "list[str | None]":
+        """The regions of ``country`` lived in during ``year``, in order (one entry for a full-year resident; the months
+        spent outside ``country`` are left out, so a year lived wholly elsewhere has none)."""
+        regions: list[str | None] = []
+        for month in range(1, 13):
+            place = self.residence_at(year, month)
+            if place.country == country and (not regions or regions[-1] != place.region):
+                regions.append(place.region)
+        return regions
+
+    def states_in_year(self, year: int) -> "list[str | None]":
+        """The U.S. states lived in during ``year``, in order: :meth:`regions_in_year` for the country whose spec
+        fragment keeps ``people[].state``."""
+        return self.regions_in_year(_state_country(), year)
+
+    def residence_countries(self, year: int) -> "list[str]":
+        """The countries lived in during ``year``, in order of first arrival."""
+        return list(dict.fromkeys(place.country for place in self.jurisdictions_in_year(year)))
+
+    def months_resident_in(self, country: str, year: int) -> int:
+        """The months of ``year`` lived in ``country``."""
+        return sum(self.residence_at(year, month).country == country for month in range(1, 13))
+
+    def residence_years(
+        self, country: str, *, from_age: float | None = None, through: "tuple[int, int] | None" = None
+    ) -> float:
+        """Years lived in ``country`` (months / 12) from the start of the timeline, or from the month the
+        person reaches ``from_age`` when later, through the current month (or the ``(year, month)``
+        ``through``).
+
+        The timeline starts at the model's first month: residence before the run is not recorded.
+        """
+        from ..model import month_index
+
+        first = self._residency[0][0]
+        if from_age is not None:
+            birth = month_index(self.birth_year, self.birth_month)
+            first = max(first, birth + math.ceil(from_age * 12))
+        now = month_index(*through) if through is not None else month_index(self.model.year, self.model.month)
+        months = sum(
+            self.residence_at(index // 12, index % 12 + 1).country == country for index in range(first, now + 1)
+        )
+        return months / 12
+
+    def is_citizen(self, country: str, year: int, month: int = 12) -> bool:
+        """Whether the person is a citizen of ``country`` in ``year``-``month`` (not a permanent resident)."""
+        return any(c.country == country and c.kind == "citizen" and c.held_at(year, month) for c in self.citizenships)
+
+    def citizenships_at(self, year: int, month: int = 12) -> "list[Citizenship]":
+        """The citizenships (and permanent residences) held in ``year``-``month``."""
+        return [c for c in self.citizenships if c.held_at(year, month)]
+
+    def public_pension(self, program: str) -> Any:
+        """The person's claim on public pension ``program`` (``"social_security"``), or None."""
+        return self.public_pension_claims.get(program)
+
+    def claim_public_pension(self, program: str, *, age: float | None = None) -> None:
+        """Claim public pension ``program`` at ``age`` (default: now, at the exact age; no earlier than the program
+        allows). Raises a ValueError when the person holds no claim on it."""
+        claim = self.public_pension_claims.get(program)
+        if claim is None:
+            raise ValueError(f"{self.name} has no {program} claim to make")
+        claim.claim(age)
+
+    def claim_social_security(self, *, age: float | None = None) -> None:
+        """Claim Social Security (``claim_public_pension("social_security")``)."""
+        self.claim_public_pension("social_security", age=age)
+
+    def connect_country(self, country: str) -> CountryProfile:
+        """The person's :class:`CountryProfile` for ``country``, created at the first connection.
+
+        The country pack's ``profile_factory`` builds it (a plain :class:`CountryProfile` without one). A
+        record made before the country connected (:meth:`country_record`) is adopted, with whatever it holds.
+        """
+        profile = self._profiles.get(country)
+        if profile is None:
+            profile = self._unconnected_profiles.pop(country, None) or self._new_profile(country)
+            self._profiles[country] = profile
+        return profile
+
+    def _new_profile(self, country: str) -> CountryProfile:
+        """A new profile for ``country``, from its pack's ``profile_factory`` (through the registry)."""
+        factory = get_country(country).profile_factory or CountryProfile
+        return factory(self, country)
+
+    def country_record(self, country: str, *, make: bool = True) -> "CountryProfile | None":
+        """The person's record for ``country``: their profile when the country is connected, else the record kept aside
+        for a later connection, made on the first call (:meth:`connect_country` adopts it). With ``make=False``, None
+        instead of a new record. How a country's own code reaches a person's state before, or without, a connection;
+        neutral code reads :meth:`profile`."""
+        profile = self._profiles.get(country)
+        if profile is None:
+            profile = self._unconnected_profiles.get(country)
+            if profile is None and make:
+                profile = self._unconnected_profiles[country] = self._new_profile(country)
+        return profile
+
+    def _records(self) -> "list[CountryProfile]":
+        """Every record the person holds: the connected profiles, then the ones kept aside."""
+        return [*self._profiles.values(), *self._unconnected_profiles.values()]
+
+    def profile(self, country: str) -> CountryProfile:
+        """The person's :class:`CountryProfile` for ``country``; a KeyError when they never connected to it."""
+        try:
+            return self._profiles[country]
+        except KeyError:
+            raise KeyError(
+                f"{self.name} has no {country} profile (connected: {', '.join(self._profiles) or 'none'})"
+            ) from None
+
+    @property
+    def profiles(self) -> "dict[str, CountryProfile]":
+        """Every :class:`CountryProfile`, by country, in connection order."""
+        return dict(self._profiles)
 
     def _income_month(self) -> int:
         """The month income booked now belongs to (stamped on income entries for part-year returns)."""
         return self.model.month
+
+    def _income_year(self) -> int:
+        """The year income booked now belongs to (stamped on income entries in another currency)."""
+        return self.model.year
+
+    def _income_fx(self):
+        """The model's exchange rates, for income entries in another currency."""
+        return self.model.fx
 
     @property
     def qualifying_relatives(self):
@@ -508,204 +983,7 @@ class Person(LifeModelAgent):
         return total
 
     @property
-    def charitable_deductions(self) -> float:
-        """Calculate total charitable deductions for the year
-
-        Includes:
-        - Direct donations (deductible at time of donation)
-        - DAF contributions (deductible at time of contribution, not distribution)
-        """
-        # Sum deductions from direct donations
-        donation_deductions = sum(d.get_tax_deduction_amount() for d in self.donations)
-
-        # Sum deductions from DAF contributions (tracked in stat_contributions_this_year)
-        # DAF contributions are deductible when contributed, not when distributed
-        daf_contribution_deductions = sum(daf.stat_contributions_this_year for daf in self.donor_advised_funds)
-
-        return donation_deductions + daf_contribution_deductions
-
-    @property
-    def unreimbursed_medical_expenses(self) -> float:
-        """This year's unreimbursed medical spend from the healthcare agents.
-
-        Sums the ``stat_medical_costs`` stamped in ``pre_step`` by the person's opt-in healthcare
-        agents: age-curve costs (MedicalCosts), Medicare premiums (deductible per IRS Pub. 502),
-        and net-of-insurance long-term-care costs, plus long-term care insurance premiums up to the
-        §213(d)(10) age limit.
-        """
-        from ..tax.deductions import deductible_insurance_premiums
-
-        agents = [*self.medical_costs, *self.medicare, *self.long_term_care]
-        # Costs reimbursed tax-free from an HSA can't also be deducted (IRC §213 / §223(f)(1)).
-        costs = sum(agent.stat_medical_costs for agent in agents) + deductible_insurance_premiums(self)
-        return max(0.0, costs - self.hsa_medical_reimbursed)
-
-    def reimburse_medical_from_hsas(self, amount: float) -> float:
-        """Reimburse up to ``amount`` of this year's medical costs tax-free from HSAs into the bank.
-
-        Limited to the year's not-yet-reimbursed medical costs. Returns the amount reimbursed.
-        """
-        amount = min(amount, self.unreimbursed_medical_expenses)
-        if amount <= 0:
-            return 0.0
-        withdrawn = self._draw_to_bank(
-            [(hsa, hsa.withdraw_medical) for hsa in self.hsas],
-            amount,
-            FlowKind.WITHDRAWAL,
-            "qualified medical reimbursement (tax-free)",
-        )
-        self.hsa_medical_reimbursed += withdrawn
-        return withdrawn
-
-    def medical_expense_deduction_with(self, additional_income: float = 0.0) -> float:
-        """Itemizable unreimbursed medical: the excess over the AGI floor (IRC §213(a)).
-
-        The floor uses ordinary income *before* deductions: this model computes AGI as
-        ``ordinary - deductions`` (tax.py), so using post-deduction income here would be circular.
-        For a joint unit the floor is applied per member on their own income (approximation).
-
-        Args:
-            additional_income: Prospective ordinary income not yet in the ledger (e.g. a 401k
-                withdrawal being sized by ``TaxUnit``). Raising the floor by it keeps sized taxes
-                equal to settled taxes — otherwise the floor would rise once the withdrawal lands
-                in the ledger, shrinking the deduction and leaving settlement short of taxes
-                (phantom year-end debt).
-        """
-        medical = self.unreimbursed_medical_expenses
-        if medical <= 0:
-            return 0.0
-        floor_pct = self.model.config.healthcare.medical_deduction_agi_floor
-        floor = (self.income.ordinary_taxable + additional_income) * floor_pct / 100
-        return max(0.0, medical - floor)
-
-    @property
-    def medical_expense_deduction(self) -> float:
-        """Itemizable unreimbursed medical with no prospective income (see the ``_with`` method)."""
-        return self.medical_expense_deduction_with(0.0)
-
-    def salt_paid(self, state_income_tax_paid: float = 0.0) -> float:
-        """State and local taxes paid this year before the cap: property tax on the person's homes plus
-        ``state_income_tax_paid``."""
-        return state_income_tax_paid + sum(home.property_tax_for_year for home in self.homes)
-
-    def itemized_deductions(
-        self,
-        state_income_tax_paid: float = 0.0,
-        additional_income: float = 0.0,
-        *,
-        include_charitable: bool = True,
-        include_salt: bool = True,
-    ) -> float:
-        """Calculate total itemized deductions.
-
-        Includes:
-
-        - Charitable contributions
-        - Mortgage interest (capped to the first $750k of acquisition debt, TCJA)
-        - State and local taxes: property tax plus ``state_income_tax_paid``, capped at the SALT
-          limit. ``state_income_tax_paid`` defaults to 0 (property tax only) for callers that do
-          not thread state income tax.
-        - Unreimbursed medical expenses above the 7.5%-of-income floor;
-          ``additional_income`` (a prospective 401k withdrawal being sized) raises that floor so
-          sized taxes equal settled taxes.
-
-        ``include_charitable=False`` leaves charity out so a return can add it back capped at its AGI
-        limit (see :mod:`life_model.tax.deductions`); ``include_salt=False`` leaves SALT out so a joint
-        return can cap the members' combined SALT once (the cap is per return, not per person).
-        """
-        itemized = self.charitable_deductions if include_charitable else 0.0
-        itemized += self.medical_expense_deduction_with(additional_income)
-
-        # Mortgage (and home-improvement HELOC) interest actually paid this year, within the
-        # acquisition-debt limits (IRC §163(h)(3); a separate return gets half of the limits).
-        from ..housing.home import qualified_residence_interest
-
-        itemized += qualified_residence_interest(self)
-        salt_paid = state_income_tax_paid
-        for home in self.homes:
-            salt_paid += home.property_tax_for_year
-
-        if include_salt:
-            # SALT deduction (property tax + state income tax) is capped (the year's cap and phase-down).
-            cap = salt_cap(self.filing_status, self.agi(additional_income), self.model.year_config)
-            itemized += min(salt_paid, cap)
-
-        return itemized
-
-    def itemized_deduction_components(
-        self, state_income_tax_paid: float = 0.0, additional_income: float = 0.0
-    ) -> dict[str, float]:
-        """The non-charity parts of :meth:`itemized_deductions` by line, for the tax return record:
-        ``mortgage_interest`` (limited to the acquisition-debt cap), ``salt`` (after the cap) and
-        ``medical`` (above the floor). Charity is added per return (it is capped at the return's AGI)."""
-        from ..housing.home import qualified_residence_interest
-
-        mortgage_interest = qualified_residence_interest(self)
-        salt_paid = state_income_tax_paid
-        for home in self.homes:
-            salt_paid += home.property_tax_for_year
-        cap = salt_cap(self.filing_status, self.agi(additional_income), self.model.year_config)
-        return {
-            "mortgage_interest": mortgage_interest,
-            "salt": min(salt_paid, cap),
-            "medical": self.medical_expense_deduction_with(additional_income),
-        }
-
-    def total_itemized_deductions_with(self, additional_income: float = 0.0) -> float:
-        """Total itemized deductions with ``additional_income`` raising the medical floor.
-
-        Property-only SALT (no state income tax threaded); see ``itemized_deductions``.
-        """
-        return self.itemized_deductions(additional_income=additional_income)
-
-    @property
-    def total_itemized_deductions(self) -> float:
-        """Itemized deductions with no prospective income and property-only SALT."""
-        return self.itemized_deductions()
-
-    def federal_deductions_with_state_tax(self, state_income_tax_paid: float, additional_income: float = 0.0) -> float:
-        """Greater of the standard deduction or itemized deductions including state income tax in SALT.
-
-        ``additional_income`` (a prospective 401k withdrawal being sized) raises the medical-expense
-        floor so sized taxes equal settled taxes.
-        """
-        agi = self.agi(additional_income)
-        itemized = self.itemized_deductions(state_income_tax_paid, additional_income, include_charitable=False)
-        itemized += deductible_charity([self], agi, self.model.year_config)
-        senior = senior_deduction([self], self.filing_status, agi, self.model.year, self.model.year_config)
-        return max(self.standard_deduction, itemized) + senior
-
-    def agi(self, additional_income: float = 0.0) -> float:
-        """Adjusted gross income on this person's own return (ordinary income is already net of
-        above-the-line deductions), with an optional prospective ordinary amount."""
-        return max(self.taxable_income + self.preferential_income + additional_income, 0.0)
-
-    @property
-    def federal_deductions(self) -> float:
-        """Get federal deductions - use greater of standard or itemized (property-only SALT)"""
-        return self.federal_deductions_with_state_tax(0.0)
-
-    @property
-    def standard_deduction(self) -> float:
-        """This year's standard deduction for the person's filing status.
-
-        Zero for a separate filer whose spouse itemizes: if one spouse itemizes on a separate
-        return, the other must too (IRC §63(c)(6)(A)).
-        """
-        if self.filing_status == FilingStatus.MARRIED_FILING_SEPARATELY and self._spouse_itemizes_separately():
-            return 0.0
-        return get_federal_standard_deduction(self.filing_status, self.model.year_config)
-
-    def _spouse_itemizes_separately(self) -> bool:
-        """Whether this person's living spouse files separately and itemizes (property-only SALT)."""
-        spouse = self.spouse
-        if spouse is None or spouse.is_deceased or spouse.filing_status != FilingStatus.MARRIED_FILING_SEPARATELY:
-            return False
-        own_standard = get_federal_standard_deduction(spouse.filing_status, spouse.model.year_config)
-        return spouse.total_itemized_deductions > own_standard
-
-    @property
-    def all_retirement_accounts(self) -> list[Job401kAccount]:
+    def all_retirement_accounts(self) -> list:
         """All 401k accounts owned by this person (registry-backed)."""
         return self.model.registries.job_401k_accounts.get_items(self)
 
@@ -713,31 +991,6 @@ class Person(LifeModelAgent):
     def all_tax_advantaged_accounts(self) -> list:
         """All tax-advantaged accounts (HSA, Roth IRA, Traditional IRA) owned by this person."""
         return [*self.hsas, *self.roth_iras, *self.traditional_iras]
-
-    def remaining_401k_elective_room(self) -> float:
-        """Remaining 402(g) elective-deferral room this year, aggregated across all jobs."""
-        from ..limits import job_401k_contrib_limit
-
-        # Catch-up eligibility is by the age reached by the end of the year (IRC §414(v)).
-        limit = job_401k_contrib_limit(self.age_in(self.model.year), self.model.year_config)
-        return max(0.0, limit - self._elective_deferrals_ytd)
-
-    @property
-    def elective_deferrals_ytd(self) -> float:
-        """Elective 401k deferrals recorded so far this year (all jobs, pre-tax + Roth)."""
-        return self._elective_deferrals_ytd
-
-    def record_401k_elective_deferral(self, amount: float) -> None:
-        """Record an elective 401k deferral against this year's aggregated 402(g) room."""
-        self._elective_deferrals_ytd += amount
-
-    @property
-    def ira_contributions_ytd(self) -> float:
-        """Total contributions made to all of this person's IRAs (Roth + Traditional) this year.
-
-        Used to enforce the single IRA contribution limit shared across account types.
-        """
-        return sum(a.contributions_ytd for a in (*self.roth_iras, *self.traditional_iras))
 
     @property
     def is_retired(self) -> bool:
@@ -780,21 +1033,6 @@ class Person(LifeModelAgent):
         """Balances of this person's own bank accounts (joint ones titled to the spouse are the spouse's)."""
         return sum(x.balance for x in self.bank_accounts)
 
-    @property
-    def taxable_income(self) -> float:
-        """Ordinary taxable income accumulated this year (income tax base)."""
-        return self.income.ordinary_taxable
-
-    @property
-    def preferential_income(self) -> float:
-        """Long-term capital gains and qualified dividends accumulated this year."""
-        return self.income.preferential_income
-
-    @property
-    def fica_wages(self) -> float:
-        """Earned income subject to FICA this year (payroll tax base)."""
-        return self.income.fica_wages
-
     @staticmethod
     def _withdraw_sequence(withdrawers, amount: float) -> float:
         """Withdraw ``amount`` from a sequence of withdraw callables, in order.
@@ -820,6 +1058,7 @@ class Person(LifeModelAgent):
         to_account=None,
         cause: str | None = None,
         include_reserve: bool = True,
+        currency: str | None = None,
     ) -> float:
         """Deducts money from bank accounts.
 
@@ -830,10 +1069,14 @@ class Person(LifeModelAgent):
         Args:
             amount (float): Amount to deduct.
             include_reserve (bool): Whether emergency reserves can cover any remainder.
+            currency (str, optional): The amount's currency in a multi-currency model (default: ``to_account``'s,
+                else this person's). A bank in another currency is drawn for what converts into the amount still due.
 
         Returns:
             float: Amount that could not be deducted.
         """
+        if self.model.multi_currency:
+            return self._deduct_converting(amount, kind, sink, to_account, cause, include_reserve, currency)
         remaining = amount
         # Emergency-reserve accounts last; joint accounts titled to the spouse after this person's own.
         for account in sorted(self.usable_bank_accounts, key=lambda a: bool(getattr(a, "reserve", False))):
@@ -844,11 +1087,42 @@ class Person(LifeModelAgent):
             taken = account.withdraw(remaining)
             remaining -= taken
             if kind is not None and taken > 0:
-                self.model.ledger.post(
+                self.model.ledger.post_transfer(
                     taken,
+                    account,
+                    to_account,
                     kind,
-                    from_account=account,
-                    to_account=to_account,
+                    sink=None if to_account is not None else (sink or cause),
+                    cause=cause,
+                    agent=self,
+                )
+        return remaining
+
+    def _deduct_converting(self, amount, kind, sink, to_account, cause, include_reserve, currency) -> float:
+        ledger = self.model.ledger
+        fx = self.model.fx
+        spread = 1 - fx.cost_pct / 100
+        currency = currency or ledger.currency_of(to_account) or self.currency
+        remaining = amount
+        for account in sorted(self.usable_bank_accounts, key=lambda a: bool(getattr(a, "reserve", False))):
+            if remaining <= 0:
+                break
+            if not include_reserve and getattr(account, "reserve", False):
+                break
+            own = getattr(account, "currency", None) or currency
+            if own == currency:
+                taken = account.withdraw(remaining)
+                remaining -= taken
+            else:
+                need = fx.convert(remaining, currency, own) / spread
+                taken = account.withdraw(need)
+                remaining -= remaining if taken >= need else fx.convert(taken * spread, own, currency)
+            if kind is not None and taken > 0:
+                ledger.post_transfer(
+                    taken,
+                    account,
+                    to_account,
+                    kind,
                     sink=None if to_account is not None else (sink or cause),
                     cause=cause,
                     agent=self,
@@ -920,11 +1194,11 @@ class Person(LifeModelAgent):
         )
         label = debt_label(self)
         self.model.ledger.name_label(label, f"{self.name}'s unpaid-bills debt")
-        self.model.ledger.post(
+        self.model.ledger.post_transfer(
             amount,
+            label,
+            to_account,
             kind,
-            from_account=label,
-            to_account=to_account,
             sink=None if to_account is not None else (sink or cause or "unpaid bills"),
             cause=cause,
             agent=self,
@@ -942,10 +1216,17 @@ class Person(LifeModelAgent):
         """Take up to ``amount`` from ``draws`` (``(account, withdraw_callable)`` pairs, in order) into
         this person's bank, posting one transfer per account. When ``max_reduction`` is supplied, stop
         once total balance removed across the drawn accounts reaches it (including any early-redemption
-        penalty). Returns the cash raised."""
+        penalty). Returns the cash raised.
+
+        In a multi-currency model ``amount`` is in the bank's currency: accounts in that currency are drawn first, each
+        other account is asked for what converts into the amount still wanted, and the bank receives what
+        ``post_transfer`` delivers."""
         destination = self.cash_destination
+        ledger = self.model.ledger
         # The caller's reason (e.g. "fund 2031 bills and taxes") wins over the generic one.
-        cause = self.model.ledger.current_cause or cause
+        cause = ledger.current_cause or cause
+        if self.model.multi_currency:
+            return self._draw_to_bank_converting(draws, amount, kind, cause, destination, max_reduction)
         remaining = amount
         remaining_reduction = max_reduction
         for account, withdraw in draws:
@@ -958,196 +1239,76 @@ class Person(LifeModelAgent):
             if remaining_reduction is not None:
                 remaining_reduction = max(0.0, remaining_reduction - (before - account.balance))
             if taken > 0:
-                self.model.ledger.post(
-                    taken, kind, from_account=account, to_account=destination, cause=cause, agent=self
-                )
+                self.model.ledger.post_transfer(taken, account, destination, kind, cause=cause, agent=self)
         drawn = amount - remaining
         self.receive_cash(drawn, post=False)
         return drawn
 
-    def deduct_from_pretax_401ks(self, amount: float) -> float:
-        """Deducts money from pre-tax 401ks.
-
-        Args:
-            amount (float): Amount to deduct.
-
-        Returns:
-            float: Amount that could not be deducted.
-        """
-        return self._withdraw_sequence((account.deduct_pretax for account in self.all_retirement_accounts), amount)
-
-    def deduct_from_roth_401ks(self, amount: float) -> float:
-        """Deducts money from roth 401ks.
-
-        Args:
-            amount (float): Amount to deduct.
-
-        Returns:
-            float: Amount that could not be deducted.
-        """
-        return self._withdraw_sequence((account.deduct_roth for account in self.all_retirement_accounts), amount)
-
-    def deduct_from_roth_iras(self, amount: float) -> float:
-        """Deducts money from Roth IRAs, taking only what can come out tax-free.
-
-        This runs on the bill-payment path, after the year's taxes are computed, so it must not
-        create taxable income: before 59.5 only contribution basis is drawn; from 59.5 the whole
-        balance is a qualified, tax-free distribution.
-
-        Args:
-            amount (float): Amount to deduct.
-
-        Returns:
-            float: Amount that could not be deducted.
-        """
-        withdrawers = (
-            (lambda remaining, a=account: a.withdraw(min(remaining, a.tax_free_withdrawable())))
-            for account in self.roth_iras
-        )
-        return self._withdraw_sequence(withdrawers, amount)
-
-    def withdraw_tax_free_from_roth_iras(self, amount: float) -> float:
-        """Withdraw up to ``amount`` of tax-free Roth IRA money (basis before 59.5, everything from
-        59.5) into the bank. Returns the amount withdrawn."""
-        draws = [
-            (account, lambda remaining, a=account: a.withdraw(min(remaining, a.tax_free_withdrawable())))
-            for account in self.roth_iras
-        ]
-        return self._draw_to_bank(draws, amount, FlowKind.WITHDRAWAL, "tax-free Roth IRA withdrawal")
-
-    def withdraw_from_pretax_401ks(self, amount: float) -> float:
-        """Withdraws money from pre-tax 401ks into the bank account.
-
-        The amount actually withdrawn is added to taxable income and deposited into the bank.
-
-        Args:
-            amount (float): Amount to withdraw.
-
-        Returns:
-            float: Amount actually withdrawn (may be less than requested if funds are short).
-        """
-        withdrawn = self._draw_to_bank(
-            [(account, account.deduct_pretax) for account in self.all_retirement_accounts],
-            amount,
-            FlowKind.WITHDRAWAL,
-            "pre-tax 401k withdrawal",
-        )
-        # Pre-tax 401k distributions are ordinary income but are NOT FICA wages.
-        self.income.add(IncomeType.PRETAX_DISTRIBUTION, withdrawn, source="401k")
-        self._charge_early_withdrawal_penalty(withdrawn)
-        return withdrawn
+    def _draw_to_bank_converting(self, draws, amount, kind, cause, destination, max_reduction) -> float:
+        ledger = self.model.ledger
+        home = ledger.currency_of(destination)
+        draws = sorted(draws, key=lambda pair: (ledger.currency_of(pair[0]) or home) != home)
+        remaining = amount
+        remaining_reduction = max_reduction
+        for account, withdraw in draws:
+            if remaining <= 0 or (remaining_reduction is not None and remaining_reduction < 0.005):
+                break
+            request = ledger.source_amount_for(remaining, account, destination)
+            if remaining_reduction is not None:
+                request = min(request, remaining_reduction)
+            before = account.balance if remaining_reduction is not None else 0.0
+            taken = withdraw(request)
+            if remaining_reduction is not None:
+                remaining_reduction = max(0.0, remaining_reduction - (before - account.balance))
+            if taken > 0:
+                remaining -= ledger.post_transfer(taken, account, destination, kind, cause=cause, agent=self)
+        drawn = amount - remaining
+        self.receive_cash(drawn, post=False)
+        return drawn
 
     @property
     def spendable_resources(self) -> float:
-        """Everything the payment waterfall can draw to pay this person's bills: bank, brokerage,
-        pre-tax 401k/IRA/HSA, Roth 401k and Roth IRA balances."""
-        roth_401k = sum(a.roth_balance for a in self.all_retirement_accounts)
-        roth_ira = sum(a.balance for a in self.roth_iras)
-        return self.bank_account_balance + self.brokerage_balance + self.pretax_account_balance + roth_401k + roth_ira
+        """Everything the payment waterfall can draw to pay this person's bills: bank and brokerage balances and the
+        accounts in the tax-deferred and tax-free classes."""
+        from ..account.classes import class_balance
+
+        deferred = class_balance(self, "tax_deferred")
+        return self.bank_account_balance + self.brokerage_balance + deferred + class_balance(self, "tax_free")
+
+    def _kind_treatment(self, kind):
+        """How ``kind``'s own country taxes this person's money in it this year (an ``AccountTreatment`` or None)."""
+        system = get_country(kind.country).tax_system
+        return None if system is None else system.treatment(kind, self, self.model.year)
+
+    def _kind_penalty_rate(self, kind) -> float:
+        """The penalty rate (percent) on a withdrawal from ``kind`` now, by its treatment."""
+        treatment = self._kind_treatment(kind)
+        return 0.0 if treatment is None else treatment.penalty_rate_pct(self, self.model.year)
 
     @property
-    def pretax_account_balance(self) -> float:
-        """Combined balance of the taxable-on-withdrawal sources settlement draws: 401k pre-tax
-        sub-balances (and after-tax buckets), Traditional IRAs, and HSAs (non-medical use)."""
-        return sum(balance for balance, _fraction, _penalty in self._pretax_draw_sources())
+    def registered_accounts(self) -> list:
+        """This person's accounts of a country's registered kind (``RegisteredAccount``)."""
+        return self.model.registries.registered_accounts.get_items(self)
 
-    @property
-    def pretax_taxable_capacity(self) -> float:
-        """The taxable income draining every pre-tax source would produce (balances less basis)."""
-        return sum(balance * fraction for balance, fraction, _penalty in self._pretax_draw_sources())
+    def registered_in(self, source: str) -> list:
+        """This person's registered accounts the waterfall draws in ``source`` (a treatment class; ``"tax_free"``: either
+        tax-free class) this year, by their classes (:meth:`~life_model.account.rules.KindedAccount.classes`)."""
+        accounts = self.registered_accounts
+        if not accounts:
+            return []
+        year = self.model.year
+        wanted = {"tax_free_basis", "tax_free_earnings"} if source == "tax_free" else {source}
+        return [account for account in accounts if wanted & set(account.classes(year))]
 
-    def prospective_taxable(self, amount: float) -> float:
-        """The taxable income a pre-tax draw of ``amount`` would produce, walking the sources in the
-        order :meth:`withdraw_from_pretax_accounts` drains them (side-effect free). Equal to ``amount``
-        unless a source holds basis (after-tax 401(k) money, nondeductible IRA contributions)."""
-        taxable = 0.0
-        remaining = amount
-        for balance, fraction, _penalty in self._pretax_draw_sources():
-            if remaining <= 0:
-                break
-            take = min(remaining, balance)
-            taxable += take * fraction
-            remaining -= take
-        return taxable + max(0.0, remaining)
-
-    def _pretax_sources(self) -> list[tuple[float, float]]:
-        """``(taxable capacity, penalty_rate)`` for each taxable source, in draw order (see
-        :meth:`_pretax_draw_sources`)."""
-        return [(balance * fraction, penalty) for balance, fraction, penalty in self._pretax_draw_sources()]
-
-    def _pretax_draw_sources(self) -> list[tuple[float, float, float]]:
-        """``(balance, taxable_fraction, penalty_rate)`` for each pre-tax source, in draw order: pre-tax
-        401ks, after-tax 401k buckets (the earnings share is taxable), Traditional IRAs (pro rata to
-        basis; 10% before 59.5), then HSAs as non-medical distributions (20% before 65)."""
-        from ..account.traditional_IRA import ira_basis_ratio
-
-        config = self.model.config
-        retirement_penalty = (
-            config.retirement.early_withdrawal_penalty_rate
-            if self.age_years_fractional < federal_retirement_age(config)
-            else 0.0
-        )
-        hsa_config = config.accounts.hsa
-        hsa_penalty = (
-            hsa_config.non_medical_penalty_rate
-            if self.age_years_fractional < hsa_config.non_medical_penalty_age
-            else 0.0
-        )
-        accounts = self.all_retirement_accounts
-        after_tax = sum(a.after_tax_balance for a in accounts)
-        after_tax_earnings = sum(a.after_tax_balance * a.after_tax_earnings_fraction for a in accounts)
-        return [
-            (sum(a.pretax_balance for a in accounts), 1.0, retirement_penalty),
-            (after_tax, after_tax_earnings / after_tax if after_tax > 0 else 0.0, retirement_penalty),
-            (sum(a.balance for a in self.traditional_iras), 1.0 - ira_basis_ratio(self), retirement_penalty),
-            (sum(a.balance for a in self.hsas), 1.0, hsa_penalty),
-        ]
-
-    def prospective_penalty(self, amount: float) -> float:
-        """Additional tax a settlement draw producing ``amount`` of taxable income would incur, walking
-        the sources' taxable capacity in the order :meth:`withdraw_from_pretax_accounts` drains them
-        (side-effect free)."""
-        penalty = 0.0
-        remaining = amount
-        for balance, rate in self._pretax_sources():
-            if remaining <= 0:
-                break
-            take = min(remaining, balance)
-            penalty += take * rate / 100
-            remaining -= take
-        return penalty
-
-    def withdraw_from_pretax_accounts(self, amount: float) -> float:
-        """Withdraw from pre-tax 401ks, then Traditional IRAs, then HSAs (non-medical), into the bank.
-
-        This is the order the tax unit's settlement solver assumes when it sizes a pre-tax draw.
-
-        Returns:
-            float: Amount actually withdrawn.
-        """
-        withdrawn = self.withdraw_from_pretax_401ks(amount)
-        if amount - withdrawn > 0:
-            withdrawn += self.withdraw_from_after_tax_401ks(amount - withdrawn)
-        if amount - withdrawn > 0:
-            withdrawn += self.withdraw_from_traditional_iras(amount - withdrawn)
-        if amount - withdrawn > 0:
-            withdrawn += self.withdraw_from_hsas(amount - withdrawn)
-        return withdrawn
-
-    def early_withdrawal_penalty(self, amount: float) -> float:
-        """Additional tax a pre-tax distribution of ``amount`` would incur at this person's age.
-
-        IRC §72(t): distributions before the federal retirement age (59.5) carry the configured
-        additional tax. Exceptions (age-55 separation, SEPP, disability, ...) are not modeled.
-        """
-        config = self.model.config
-        if amount <= 0 or self.age_years_fractional >= federal_retirement_age(config):
+    def withdraw_from_registered(self, source: str, amount: float) -> float:
+        """Withdraw up to ``amount`` (what should reach the bank) from the registered accounts drawn in ``source``, into
+        the bank: each booking its income and paying its withholding (``RegisteredAccount.pay_out``). Returns the
+        amount that reached the bank."""
+        accounts = [account for account in self.registered_in(source) if account.balance > 0]
+        if not accounts or amount <= 0:
             return 0.0
-        return amount * config.retirement.early_withdrawal_penalty_rate / 100
-
-    def _charge_early_withdrawal_penalty(self, amount: float) -> None:
-        """Record the early-withdrawal additional tax for a pre-tax distribution on the ledger."""
-        self.income.add_penalty(self.early_withdrawal_penalty(amount))
+        draws = [(account, lambda request, a=account: a.pay_out(request)) for account in accounts]
+        return self._draw_to_bank(draws, amount, FlowKind.WITHDRAWAL, f"{source.replace('_', '-')} withdrawal")
 
     # ------------------------------------------------------------------
     # Person-level withdrawal helpers.
@@ -1230,80 +1391,6 @@ class Person(LifeModelAgent):
             raised += self.redeem_fixed_income(amount - raised, reserve=True, max_reduction=remaining_reduction)
         return raised
 
-    def withdraw_from_roth_401ks(self, amount: float) -> float:
-        """Withdraws money from Roth 401ks into the bank account.
-
-        Qualified distributions (age 59.5 and over) are tax-free. Before 59.5, an account that tracks
-        its contribution basis (``roth_basis``) posts the earnings share as ordinary income plus the
-        10% additional tax; an account without a tracked basis is treated as all basis (tax-free).
-
-        Returns:
-            float: Amount actually withdrawn.
-        """
-        return self._draw_to_bank(
-            [(account, account.distribute_roth) for account in self.all_retirement_accounts],
-            amount,
-            FlowKind.WITHDRAWAL,
-            "Roth 401k withdrawal",
-        )
-
-    def withdraw_from_traditional_iras(self, amount: float) -> float:
-        """Withdraws money from Traditional IRAs into the bank account.
-
-        Traditional IRA distributions are ordinary income (no FICA), exactly like pre-tax 401k
-        distributions; the ledger entry is settled by the tax unit at year end.
-
-        Returns:
-            float: Amount actually withdrawn.
-        """
-        # Each account posts the taxable share (pro rata to Form 8606 basis) and the penalty itself.
-        return self._draw_to_bank(
-            [(acct, acct.distribute) for acct in self.traditional_iras],
-            amount,
-            FlowKind.WITHDRAWAL,
-            "Traditional IRA withdrawal",
-        )
-
-    def withdraw_from_after_tax_401ks(self, amount: float) -> float:
-        """Withdraw from 401(k) after-tax buckets into the bank: the contributions come back tax-free,
-        the earnings share is ordinary income (plus the 10% additional tax before 59.5). Returns the
-        amount withdrawn."""
-        return self._draw_to_bank(
-            [(acct, acct.distribute_after_tax) for acct in self.all_retirement_accounts if acct.after_tax_balance > 0],
-            amount,
-            FlowKind.WITHDRAWAL,
-            "after-tax 401k withdrawal",
-        )
-
-    def withdraw_from_roth_iras(self, amount: float) -> float:
-        """Withdraws money from Roth IRAs into the bank account.
-
-        Basis comes out first, tax-free; earnings withdrawn before 59.5 are taxed and penalized by
-        the account itself (see :meth:`RothIRA.withdraw`).
-
-        Returns:
-            float: Amount actually withdrawn.
-        """
-        return self._draw_to_bank(
-            [(acct, acct.withdraw) for acct in self.roth_iras], amount, FlowKind.WITHDRAWAL, "Roth IRA withdrawal"
-        )
-
-    def withdraw_from_hsas(self, amount: float) -> float:
-        """Withdraws money from HSAs into the bank account as a non-medical distribution.
-
-        Cash moved to the bank is not tied to a medical bill (the simulation pays medical costs
-        through spending), so it is ordinary income plus the 20% additional tax before 65.
-
-        Returns:
-            float: Amount actually withdrawn.
-        """
-        return self._draw_to_bank(
-            [(acct, acct.withdraw_non_medical) for acct in self.hsas],
-            amount,
-            FlowKind.WITHDRAWAL,
-            "non-medical HSA withdrawal",
-        )
-
     def withdraw_from_brokerage_accounts(self, amount: float) -> float:
         """Withdraws money from brokerage accounts into the bank account.
 
@@ -1355,6 +1442,7 @@ class Person(LifeModelAgent):
         from_account=None,
         cause: str | None = None,
         post: bool = True,
+        currency: str | None = None,
     ):
         """Receive cash into the person's primary bank account.
 
@@ -1365,6 +1453,10 @@ class Person(LifeModelAgent):
         when the money came from another household account, else an inflow from ``source`` of
         ``kind`` (default ``other``). ``post=False`` is for callers that posted it themselves.
 
+        ``amount`` is in ``currency`` (an inflow; None: the destination's) or ``from_account``'s currency (a transfer).
+        When the bank is in another currency the receipt is converted (``post_transfer`` / ``post_inflow``) and what
+        arrives is deposited; ``post=False`` callers deposit an amount already in the bank's currency.
+
         Args:
             amount (float): Amount of cash received.
             source (str, optional): Description of where the cash came from (the inflow's
@@ -1373,15 +1465,15 @@ class Person(LifeModelAgent):
         if amount <= 0:
             return
         if post:
-            self.model.ledger.post(
-                amount,
-                kind or (FlowKind.TRANSFER if from_account is not None else FlowKind.OTHER),
-                from_account=from_account,
-                to_account=self.cash_destination,
-                source=source,
-                cause=cause,
-                agent=self,
-            )
+            kind = kind or (FlowKind.TRANSFER if from_account is not None else FlowKind.OTHER)
+            if from_account is None and currency is not None and self.model.multi_currency:
+                amount = self.model.ledger.post_inflow(
+                    amount, currency, self.cash_destination, kind, source=source, cause=cause, agent=self
+                )
+            else:
+                amount = self.model.ledger.post_transfer(
+                    amount, from_account, self.cash_destination, kind, source=source, cause=cause, agent=self
+                )
         primary = self.primary_bank_account
         if primary is not None:
             primary.balance += amount
@@ -1389,7 +1481,10 @@ class Person(LifeModelAgent):
             self.cash += amount
             if not self._warned_no_bank_account:
                 self.model.event_log.add(
-                    Event(f"{self.name} received ${amount:,.0f} from {source} but has no bank account; holding as cash")
+                    Event(
+                        f"{self.name} received {self.model.format_money(amount)} from {source} but has no bank "
+                        "account; holding as cash"
+                    )
                 )
                 self._warned_no_bank_account = True
 
@@ -1402,41 +1497,6 @@ class Person(LifeModelAgent):
         """
         self.receive_cash(amount, source, **kwargs)
 
-    def pay_bills(self, spending_balance: float) -> float:
-        """Pays bills from this person's own accounts using the payment service.
-
-        Person-level only (bank, brokerage, Roth 401k, tax-free Roth IRA). The engine pays through
-        the household waterfall instead (:meth:`TaxUnit.pay_bills`, via ``TaxUnit.for_member``),
-        which uses a spouse's bank before anyone's brokerage and can draw pre-tax money.
-
-        Args:
-            spending_balance (float): Amount of money spent.
-
-        Returns:
-            float: Amount that could not be paid.
-        """
-        return self.payment_service.pay_bills_with_prioritization(spending_balance)
-
-    def get_income_taxes_due(self, additional_income: float = 0) -> TaxesDue:
-        """Income taxes due this year on this person's own return, at their filing status.
-
-        A thin view over the one tax path: it is ``TaxUnit([self]).get_income_taxes_due`` (state
-        pack, SALT, Child Tax Credit, Social Security provisional income, early-withdrawal
-        penalties), so it can never disagree with settlement for a one-person unit. FICA is on the
-        person's own wages; ``additional_income`` (e.g. a prospective pre-tax 401k withdrawal) is
-        ordinary income but not FICA wages. A married person's joint liability comes from their
-        actual unit, ``TaxUnit.for_member(person)``.
-
-        Args:
-            additional_income (float, optional): Additional ordinary income not present in the ledger.
-
-        Returns:
-            TaxesDue: Taxes due, split by type.
-        """
-        from .tax_unit import TaxUnit
-
-        return TaxUnit([self]).get_income_taxes_due(additional_income)
-
     def get_married(self, spouse: "Person", link_spouse: bool = True, *, log_event: bool = True):
         """Get married.
 
@@ -1448,7 +1508,8 @@ class Person(LifeModelAgent):
                 does not report it as something that happened in the run.
         """
         self.spouse = spouse
-        self.filing_status = FilingStatus.MARRIED_FILING_JOINTLY
+        for record in self._records():
+            record.on_marriage(spouse)
         # Remarrying ends qualifying-surviving-spouse status (IRC §2(a)(2)(A)).
         self.spouse_death_year = None
         if link_spouse:
@@ -1542,9 +1603,10 @@ class Person(LifeModelAgent):
     def on_year_start(self):
         # A surviving spouse files jointly for the year of the death, then single the following year; the
         # tax unit files as a qualifying surviving spouse for two years while a dependent child lives with
-        # them (TaxUnit.build_units).
+        # them (PaymentUnit.build).
         if self._widowed_year is not None and self.model.year > self._widowed_year:
-            self.filing_status = FilingStatus.SINGLE
+            for record in self._records():
+                record.on_widowhood_over()
             self._widowed_year = None
         self.deceased_spouse_this_year = None
 
@@ -1572,12 +1634,12 @@ class Person(LifeModelAgent):
             self.die()
 
     def annual_mortality_chance(self) -> float:
-        """This year's probability of death: the mortality table's ``q`` at the person's age, raised by
-        long-term care to ``1 - (1 - q) ** m`` (a hazard ratio of the care setting's multiplier ``m``)."""
-        if self.gender == GenderAtBirth.OTHER:
-            chance = get_blended_chance_of_mortality(self.age)
-        else:
-            chance = get_chance_of_mortality(self.age, self.gender)
+        """This year's probability of death: the ``q`` at the person's age in the mortality table of the country they
+        live in this month (``Country.mortality_table``; ``OTHER`` blends the sexes; 0 in a country
+        without a table), raised by long-term care to ``1 - (1 - q) ** m`` (a hazard ratio of the care setting's
+        multiplier ``m``)."""
+        table = get_country(self.residence.country).mortality_table
+        chance = 0.0 if table is None else table.annual_probability(self.age, self.gender)
         multiplier = max((care.mortality_multiplier for care in self.long_term_care), default=1.0)
         if multiplier != 1.0 and chance < 1.0:
             chance = 1.0 - (1.0 - chance) ** multiplier
@@ -1597,16 +1659,19 @@ class Person(LifeModelAgent):
                 job.retire()
             self.retirement_triggered = True
 
-        retirement_age = federal_retirement_age(self.model.config)
-        if not self._retirement_age_event_logged and self.age_years_fractional >= retirement_age:
-            self.model.event_log.add(
-                Event(
-                    EventKind.RETIREMENT_AGE,
-                    person=self,
-                    message=f"{self.name} reached retirement age (age {retirement_age})",
+        if not self._retirement_age_event_logged:
+            # The age the residence country marks (``Country.retirement_event_age``); none, no event.
+            rule = get_country(self.residence.country).retirement_event_age
+            retirement_age = None if rule is None else rule(self)
+            if retirement_age is not None and self.age_years_fractional >= retirement_age:
+                self.model.event_log.add(
+                    Event(
+                        EventKind.RETIREMENT_AGE,
+                        person=self,
+                        message=f"{self.name} reached retirement age (age {retirement_age})",
+                    )
                 )
-            )
-            self._retirement_age_event_logged = True
+                self._retirement_age_event_logged = True
 
     def die(self):
         """Orchestrate the person's death for the current year.
@@ -1617,11 +1682,12 @@ class Person(LifeModelAgent):
         simulation so nothing of theirs steps again.
 
         Simplifications:
-          * Non-spouse inherited pre-tax accounts follow ``estate.inherited_pretax_mode``: the
-            SECURE Act 10-year even spread (default) or the death-year lump sum.
-          * A widowed spouse files jointly in the death year, then as a qualifying surviving
-            spouse for two years while a dependent child lives with them, else single or head of
-            household.
+          * Accounts passing to someone other than the spouse follow their country's successor rule
+            (``TaxSystem.inherit_deferred``; the U.S. pre-tax accounts: ``estate.inherited_pretax_mode``, the
+            SECURE Act 10-year even spread by default, or the death-year lump sum).
+          * A widowed spouse's records hear when the year of the death is over (``on_widowhood_over``; the U.S.
+            files jointly in the death year, then as a qualifying surviving spouse for two years while a dependent
+            child lives with them, else single or head of household).
           * Pensions with a survivor election continue a reduced stream to a surviving spouse;
             single-life pensions and life-only annuities simply stop; no state estate taxes.
         """
@@ -1696,17 +1762,15 @@ class Person(LifeModelAgent):
         surviving joint owner (registry and owner move; no money moves), one titled to the spouse becomes the
         spouse's alone. A brokerage account's basis steps up on the decedent's half (IRC §1014(b)(9),
         §2040(b))."""
-        from ..account.brokerage import BrokerageAccount
-
         registries = self.model.registries
+        systems = None
         for registry in (registries.bank_accounts, registries.brokerage_accounts):
             for account in list(registry.get_all_items()):
                 joint = getattr(account, "joint_owner", None)
                 if joint is None:
                     continue
                 if account.person is self and not joint.is_deceased:
-                    if isinstance(account, BrokerageAccount):
-                        account.step_up_basis_at_death(0.5)
+                    systems = self._step_up_basis(account, 0.5, systems)
                     registry.unregister(self, account)
                     registry.register(joint, account)
                     account.person = joint
@@ -1724,8 +1788,7 @@ class Person(LifeModelAgent):
                         )
                     )
                 elif joint is self:
-                    if isinstance(account, BrokerageAccount):
-                        account.step_up_basis_at_death(0.5)
+                    systems = self._step_up_basis(account, 0.5, systems)
                     account.joint_owner = None
                     if hasattr(account, "joint_primary"):
                         account.joint_primary = False
@@ -1770,16 +1833,19 @@ class Person(LifeModelAgent):
         for care in self.long_term_care:
             care.settle_at_death()
 
-        healthcare = self.model.config.healthcare
-        cost = healthcare.funeral_cost * self.model.economy.cumulative_inflation(self.model.year)
+        end_of_life = self.model.cost_level(self, "end_of_life")
+        cost = end_of_life.funeral_cost * self.model.economy.cumulative_inflation(self.model.year)
         for medical in self.medical_costs:
-            cost += medical.final_year_cost(healthcare.final_year_medical_multiplier)
+            cost += medical.final_year_cost(end_of_life.final_year_medical_multiplier)
         unpaid = self.deduct_from_bank_accounts(
             cost, kind=FlowKind.SPENDING, sink="end-of-life costs", cause=f"{self.name}'s end-of-life costs"
         )
         self._unpaid_final_expenses = unpaid
         self.model.event_log.add(
-            Event(f"{self.name}'s estate paid ${cost - unpaid:,.0f} in end-of-life costs (funeral + final medical)")
+            Event(
+                f"{self.name}'s estate paid {self.model.format_money(cost - unpaid)} in end-of-life costs "
+                "(funeral + final medical)"
+            )
         )
 
         # Retire the healthcare agents with their owner.
@@ -1795,9 +1861,12 @@ class Person(LifeModelAgent):
         if unpaid <= 0:
             return
         self._unpaid_final_expenses = 0.0
-        inheritor.spending.add_expense(unpaid, category="end_of_life")
+        inheritor.spending.add_expense(unpaid, category="end_of_life", currency=self.currency)
         self.model.event_log.add(
-            Event(f"{inheritor.name} pays ${unpaid:,.0f} of {self.name}'s end-of-life costs from the estate")
+            Event(
+                f"{inheritor.name} pays {self.model.format_money(unpaid)} of {self.name}'s end-of-life costs "
+                "from the estate"
+            )
         )
 
     def _settle_pensions_on_death(self, spouse: Optional["Person"]):
@@ -1831,7 +1900,7 @@ class Person(LifeModelAgent):
                 self.model.event_log.add(
                     Event(
                         f"{spouse.name} continues {pension.company} pension at "
-                        f"${pension.benefit_amount:,.0f}/yr after {self.name}'s death"
+                        f"{self.model.format_money(pension.benefit_amount)}/yr after {self.name}'s death"
                     )
                 )
             else:
@@ -1844,18 +1913,40 @@ class Person(LifeModelAgent):
 
         return [a for a in self.model.agents if isinstance(a, FinancialAccount) and getattr(a, "person", None) is self]
 
+    def _death_tax_systems(self) -> list:
+        """The tax systems whose death rules apply: those taxing the person as a resident or citizen this month
+        (:func:`~life_model.death.death_tax_systems`)."""
+        from ..death import death_tax_systems
+
+        return death_tax_systems(self, self.model.year, self.model.month)
+
+    def _step_up_basis(self, account, share: float, systems: "list | None") -> list:
+        """Move ``account``'s basis toward its value by the first death tax system with a rule for it
+        (:meth:`~life_model.tax_system.TaxSystem.basis_at_death`; the decedent's ``share``); the systems, for reuse."""
+        if systems is None:
+            systems = self._death_tax_systems()
+        for system in systems:
+            fraction = system.basis_at_death(account, share=share)
+            if fraction is not None:
+                account.step_up_basis_at_death(fraction)
+                break
+        return systems
+
     def _step_up_taxable_basis(self):
-        """Reset the basis of inherited taxable accounts to fair market value (IRC §1014).
+        """Each death tax system's death rules (:mod:`life_model.death`, step 1): its
+        :meth:`~life_model.tax_system.TaxSystem.on_death`, then the basis of each asset by
+        :meth:`~life_model.tax_system.TaxSystem.basis_at_death` (the U.S.: reset to fair market value, IRC §1014).
 
         Applied before either transfer path runs, so it covers designated and residual accounts
         alike. Without it, heirs would be taxed on appreciation the tax code forgives. Gifts and
         trust funding keep carryover basis and are unaffected — only the death transfer steps up.
         """
-        from ..account.brokerage import BrokerageAccount
-
+        systems = self._death_tax_systems()
+        month = (self.model.year, self.model.month)
+        for system in systems:
+            system.on_death(self, month)
         for acct in self._owned_financial_agents():
-            if isinstance(acct, BrokerageAccount):
-                acct.step_up_basis_at_death()
+            self._step_up_basis(acct, 1.0, systems)
 
     def _transfer_estate(self, inheritor: "Person", is_spouse: bool):
         """Move the estate to ``inheritor``.
@@ -1864,8 +1955,8 @@ class Person(LifeModelAgent):
         first — designation beats the will, as with real retirement accounts. The residual estate
         then goes to ``inheritor``: a surviving spouse inherits via the unlimited marital deduction
         (no estate tax) and rolls pre-tax accounts over tax-free; a non-spouse inheritor receives
-        pre-tax accounts per ``estate.inherited_pretax_mode``, and the estate above the exemption
-        is subject to estate tax.
+        each account through its country's successor rule (the U.S. pre-tax accounts per
+        ``estate.inherited_pretax_mode``), and the estate above the exemption is subject to estate tax.
 
         Estate tax: the unlimited marital deduction shelters only the portion actually passing to
         the surviving spouse (the residual when the spouse is the residual inheritor, plus any
@@ -1877,18 +1968,22 @@ class Person(LifeModelAgent):
         gross_estate = self._gross_estate_value()
         # End-of-life costs still owed, and unpaid bills carried as debt, are debts of the estate
         # (deductible, IRC §2053).
-        taxable_base = max(0.0, gross_estate - self._marital_share(is_spouse) - self._unpaid_final_expenses - self.debt)
+        final_expenses = self._estate_value(self._unpaid_final_expenses, self)
+        marital = self._marital_share(is_spouse)
+        deductions = final_expenses + self._estate_value(self.debt, self)
+        taxable_base = max(0.0, gross_estate - marital - final_expenses - self._estate_value(self.debt, self))
+        estate = self._estate(inheritor, is_spouse, gross_estate, taxable_base, marital, deductions)
 
         self._step_up_taxable_basis()
         self._transfer_designated_accounts()
 
         if not is_spouse:
-            self._liquidate_pretax_to(inheritor)
+            self._inherit_deferred(inheritor, self._owned_financial_agents())
 
         self._reassign_owned_agents(inheritor)
         self._pass_cash_and_debt_to(inheritor)
 
-        self._apply_estate_tax(inheritor, taxable_base)
+        self._apply_estate_tax(inheritor, taxable_base, estate)
 
         self.model.event_log.add(
             Event(
@@ -1900,9 +1995,14 @@ class Person(LifeModelAgent):
             )
         )
 
+    def _estate_value(self, value: float, holder) -> float:
+        """``value``, held in ``holder``'s currency (an account, a home, a trust, or the person for their own debts),
+        in the currency the estate is valued in: the reporting currency, at this month's rate."""
+        return self.in_reporting(value, getattr(holder, "currency", None))
+
     def _marital_share(self, is_spouse: bool) -> float:
         """Value of the estate passing to the surviving spouse (sheltered by the unlimited
-        marital deduction).
+        marital deduction), in the reporting currency.
 
         Counts spousal-designated account balances, the spouse's share of revocable-trust payouts,
         and — when the spouse is the residual inheritor — the residual estate (everything not
@@ -1921,7 +2021,7 @@ class Person(LifeModelAgent):
             beneficiary = self._designated_beneficiary(acct)
             if beneficiary is None or beneficiary.is_deceased or beneficiary is self:
                 continue
-            balance = getattr(acct, "balance", 0.0)
+            balance = self._estate_value(getattr(acct, "balance", 0.0), acct)
             passing_outside_residual += balance
             if beneficiary is spouse:
                 share += balance
@@ -1930,9 +2030,10 @@ class Person(LifeModelAgent):
                 continue
             survivors = [b for b in trust.beneficiaries if not b.is_deceased]
             if survivors:
-                passing_outside_residual += trust.balance
+                balance = self._estate_value(trust.balance, trust)
+                passing_outside_residual += balance
                 if spouse in survivors:
-                    share += trust.balance / len(survivors)
+                    share += balance / len(survivors)
             # else: the corpus escheats to the residual estate (counted in the residual below).
         if is_spouse:
             residual = self._gross_estate_value() - passing_outside_residual
@@ -1949,30 +2050,18 @@ class Person(LifeModelAgent):
     def _transfer_designated_accounts(self):
         """Route each account with a designated surviving beneficiary directly to that person.
 
-        A designated pre-tax balance passing to someone other than the surviving spouse is
-        distributed under ``estate.inherited_pretax_mode`` (10-year spread or lump sum), exactly
-        like the residual path; a spouse designee gets the tax-free rollover. A predeceased
-        beneficiary is skipped, so the account falls through to the residual-estate path.
+        An account passing to someone other than the surviving spouse goes through its kind's country's successor
+        rule first (:meth:`_inherit_deferred`: the U.S. distributes the pre-tax money under
+        ``estate.inherited_pretax_mode``), exactly like the residual path; a spouse designee gets the tax-free
+        rollover. A predeceased beneficiary is skipped, so the account falls through to the residual-estate path.
         """
-        from ..account.job401k import Job401kAccount
-        from ..account.traditional_IRA import TraditionalIRA
-
         spouse = self.spouse if (self.spouse is not None and not self.spouse.is_deceased) else None
         for acct in self._owned_financial_agents():
             beneficiary = self._designated_beneficiary(acct)
             if beneficiary is None or beneficiary.is_deceased or beneficiary is self:
                 continue
             if beneficiary is not spouse:
-                # Non-spouse designee: the pre-tax portion is a taxable inheritance.
-                pretax = 0.0
-                if isinstance(acct, Job401kAccount):
-                    pretax = acct.pretax_balance
-                    acct.pretax_balance = 0.0
-                elif isinstance(acct, TraditionalIRA):
-                    pretax = acct.balance
-                    acct.balance = 0.0
-                if pretax > 0:
-                    self._distribute_inherited_pretax(pretax, beneficiary, [(acct, pretax)])
+                self._inherit_deferred(beneficiary, [acct])
             acct.person = beneficiary
             if hasattr(acct, "owner"):
                 acct.owner = beneficiary
@@ -1993,7 +2082,7 @@ class Person(LifeModelAgent):
             )
 
     def _gross_estate_value(self) -> float:
-        """Approximate transferable estate value (account balances plus home equity).
+        """Approximate transferable estate value (account balances plus home equity), in the reporting currency.
 
         Revocable-trust balances are included (the grantor keeps control, so they remain in the
         gross estate); irrevocable-trust balances are excluded — that exclusion is the modelable
@@ -2001,67 +2090,26 @@ class Person(LifeModelAgent):
         """
         from ..estate.trust import TrustType
 
-        total = sum(getattr(a, "balance", 0.0) for a in self._owned_financial_agents())
+        total = sum(self._estate_value(getattr(a, "balance", 0.0), a) for a in self._owned_financial_agents())
         for home in self.homes:
             equity = home.home_value - (home.mortgage.principal if home.mortgage is not None else 0.0)
-            total += max(0.0, equity)
-        total += sum(t.balance for t in self.trusts if t.trust_type == TrustType.REVOCABLE)
+            total += self._estate_value(max(0.0, equity), home)
+        total += sum(self._estate_value(t.balance, t) for t in self.trusts if t.trust_type == TrustType.REVOCABLE)
         return total
 
-    def _liquidate_pretax_to(self, inheritor: "Person"):
-        """Pass the decedent's pre-tax balances to a non-spouse beneficiary.
-
-        Under ``estate.inherited_pretax_mode == "ten_year"`` (default) the balance moves into an
-        :class:`~life_model.account.inherited.InheritedPretaxAccount` that spreads the distribution
-        (and its tax) over ten years per the SECURE Act. Under ``"lump_sum"`` the whole balance is
-        distributed and taxed to the beneficiary in the death year (a simplification, kept as an
-        option to compare against).
-        """
-        from ..account.job401k import Job401kAccount
-        from ..account.traditional_IRA import TraditionalIRA
-
-        total_pretax = 0.0
-        sources = []
-        for acct in self._owned_financial_agents():
-            if isinstance(acct, Job401kAccount):
-                sources.append((acct, acct.pretax_balance))
-                total_pretax += acct.pretax_balance
-                acct.pretax_balance = 0.0
-            elif isinstance(acct, TraditionalIRA):
-                sources.append((acct, acct.balance))
-                total_pretax += acct.balance
-                acct.balance = 0.0
-        self._distribute_inherited_pretax(total_pretax, inheritor, sources)
-
-    def _distribute_inherited_pretax(
-        self, amount: float, beneficiary: "Person", sources: "list[tuple[object, float]] | None" = None
-    ):
-        """Pass ``amount`` of inherited pre-tax money to a non-spouse ``beneficiary`` per the
-        configured ``estate.inherited_pretax_mode`` (see ``_liquidate_pretax_to``). ``sources`` are
-        the ``(account, amount)`` pairs it was taken from (posted as the inheritance's origin)."""
-        if amount <= 0:
-            return
-        sources = [(account, taken) for account, taken in (sources or []) if taken > 0]
-        cause = f"estate of {self.name}"
-        mode = self.model.config.estate.inherited_pretax_mode
-        if mode == "lump_sum":
-            beneficiary.income.add(IncomeType.PRETAX_DISTRIBUTION, amount, source="inherited")
-            destination = beneficiary.cash_destination
-            beneficiary.receive_cash(amount, source=f"inherited retirement from {self.name}", post=False)
-        else:  # "ten_year"
-            from ..account.inherited import InheritedPretaxAccount
-
-            with self.model.ledger.moving_balances():
-                destination = InheritedPretaxAccount(beneficiary, balance=amount, decedent_name=self.name)
-        for account, taken in sources:
-            self.model.ledger.post(
-                taken,
-                FlowKind.INHERITANCE,
-                from_account=account,
-                to_account=destination,
-                cause=cause,
-                agent=beneficiary,
-            )
+    def _inherit_deferred(self, beneficiary: "Person", accounts: list) -> None:
+        """Pass ``accounts`` (the decedent's, going to ``beneficiary``, who is not the surviving spouse) through each
+        account kind's country's successor rule (:meth:`~life_model.tax_system.TaxSystem.inherit_deferred`), each
+        country's accounts together in the order given."""
+        by_country: dict[str, list] = {}
+        for account in accounts:
+            country = getattr(getattr(account, "kind", None), "country", None)
+            if isinstance(country, str):
+                by_country.setdefault(country, []).append(account)
+        for country, group in by_country.items():
+            system = get_country(country).tax_system
+            if system is not None:
+                system.inherit_deferred(self, beneficiary, group)
 
     def _reassign_owned_agents(self, inheritor: "Person"):
         """Reassign ownership of every owned agent (accounts, homes, jobs, insurance, debts) to
@@ -2085,30 +2133,47 @@ class Person(LifeModelAgent):
         if self.cash:
             inheritor.receive_cash(self.cash, kind=FlowKind.INHERITANCE, from_account=cash_label(self), cause=cause)
             self.cash = 0.0
-        # A return's balance due or refund passes with the estate.
-        for attribute, prefix in (("taxes_owed", "TaxDue"), ("tax_refund_due", "TaxRefund")):
-            amount = getattr(self, attribute)
+        # A return's balance due or refund passes with the estate, in the currency its label is in.
+        from .payment_unit import set_tax_balance, tax_balance
+
+        ledger = self.model.ledger
+        for prefix in ("TaxDue", "TaxRefund"):
+            own, heir = f"{prefix}:{self.unique_id}", f"{prefix}:{inheritor.unique_id}"
+            amount = tax_balance(self, own)
             if amount:
-                setattr(self, attribute, 0.0)
-                setattr(inheritor, attribute, getattr(inheritor, attribute) + amount)
-                ends = (f"{prefix}:{inheritor.unique_id}", f"{prefix}:{self.unique_id}")
+                set_tax_balance(self, own, 0.0)
+                set_tax_balance(inheritor, heir, tax_balance(inheritor, heir) + amount)
+                ends = (heir, own)
+                currency = ledger.label_currency(ends[1])
+                if currency is not None:
+                    what = "taxes owed" if prefix == "TaxDue" else "tax refund due"
+                    ledger.name_label(ends[0], f"{inheritor.name}'s {what}", currency=currency)
                 if prefix == "TaxRefund":
                     ends = ends[::-1]
-                self.model.ledger.post(
-                    amount, FlowKind.INHERITANCE, from_account=ends[0], to_account=ends[1], cause=cause, agent=inheritor
-                )
+                ledger.post_transfer(amount, ends[0], ends[1], FlowKind.INHERITANCE, cause=cause, agent=inheritor)
+        # So do the balances on other tax systems' returns (``TaxDue:<id>:<cc>``), each in its own currency.
+        for label, amount in list(self.tax_balances.items()):
+            del self.tax_balances[label]
+            prefix, _, code = label.split(":", 2)
+            heir = f"{prefix}:{inheritor.unique_id}:{code}"
+            what = "taxes owed" if prefix == "TaxDue" else "tax refund due"
+            ledger.name_label(heir, f"{inheritor.name}'s {code} {what}", currency=ledger.currency_of(label))
+            inheritor.tax_balances[heir] = inheritor.tax_balances.get(heir, 0.0) + amount
+            ends = (heir, label) if prefix == "TaxDue" else (label, heir)
+            ledger.post_transfer(amount, ends[0], ends[1], FlowKind.INHERITANCE, cause=cause, agent=inheritor)
         if self.debt:
             debt = self.debt
             self.debt = 0
-            inheritor.debt += debt
             self.model.ledger.name_label(debt_label(inheritor), f"{inheritor.name}'s unpaid-bills debt")
-            self.model.ledger.post(
-                debt,
-                FlowKind.INHERITANCE,
-                from_account=debt_label(inheritor),
-                to_account=debt_label(self),
-                cause=cause,
-                agent=inheritor,
+            # The heir's debt is in the heir's currency: what clears the decedent's, converted.
+            owed = (
+                ledger.source_amount_for(debt, debt_label(inheritor), debt_label(self))
+                if self.model.multi_currency
+                else debt
+            )
+            inheritor.debt += owed
+            self.model.ledger.post_transfer(
+                owed, debt_label(inheritor), debt_label(self), FlowKind.INHERITANCE, cause=cause, agent=inheritor
             )
 
     def _dissolve_estate(self) -> None:
@@ -2142,8 +2207,12 @@ class Person(LifeModelAgent):
                     agent.balance = 0.0
         self.cash = 0.0
         self.debt = 0
-        self.taxes_owed = 0.0
-        self.tax_refund_due = 0.0
+        from .payment_unit import set_tax_balance, tax_balance, tax_due_label, tax_refund_label
+
+        for label in (tax_due_label(self), tax_refund_label(self)):
+            if tax_balance(self, label):
+                set_tax_balance(self, label, 0.0)
+        self.tax_balances.clear()
 
     def _settle_trusts_on_death(self, inheritor: Optional["Person"]):
         """Settle this person's trusts at death: revocable trusts pay out to their beneficiaries
@@ -2155,29 +2224,82 @@ class Person(LifeModelAgent):
             if trust.trust_type == TrustType.REVOCABLE:
                 trust.pay_out_at_grantor_death(residual_inheritor=inheritor)
 
-    def _apply_estate_tax(self, inheritor: "Person", taxable_base: float):
-        """Apply estate tax on ``taxable_base`` (the gross estate net of the marital share).
+    def _estate(
+        self,
+        inheritor: "Person",
+        is_spouse: bool,
+        gross_value: float,
+        taxable_base: float,
+        marital_share: float = 0.0,
+        deductions: float = 0.0,
+    ):
+        """The estate record (:class:`~life_model.death.Estate`), valued now: ``gross_value``, ``taxable_base`` and its
+        ``marital_share`` and ``deductions`` as :meth:`_transfer_estate` figured them (in the reporting currency), and
+        the gross estate by the country of each asset's situs, in that country's currency."""
+        from ..death import Estate
+        from ..estate.trust import TrustType
 
-        The tax is charged to the residual inheritor (documented simplification: no
+        by_country: dict[str, float] = {}
+
+        def add(agent, value: float) -> None:
+            place = getattr(agent, "jurisdiction", None)
+            country = place.country if place is not None else self.residence.country
+            currency = getattr(agent, "currency", None)
+            wanted = get_country(country).currency.code
+            if currency is not None and currency != wanted:
+                value = self.model.fx.convert(value, currency, wanted)
+            by_country[country] = by_country.get(country, 0.0) + value
+
+        for account in self._owned_financial_agents():
+            add(account, getattr(account, "balance", 0.0))
+        for home in self.homes:
+            equity = home.home_value - (home.mortgage.principal if home.mortgage is not None else 0.0)
+            add(home, max(0.0, equity))
+        for trust in self.trusts:
+            if trust.trust_type == TrustType.REVOCABLE:
+                add(trust, trust.balance)
+        month = (self.model.year, self.model.month)
+        return Estate(
+            self,
+            inheritor,
+            is_spouse,
+            month,
+            gross_value,
+            taxable_base,
+            by_country,
+            self.model.reporting_currency,
+            marital_share,
+            deductions,
+        )
+
+    def _apply_estate_tax(self, inheritor: "Person", taxable_base: float, estate=None):
+        """Each death tax system's estate tax on the estate (``taxable_base``: the gross estate net of the marital
+        share, final expenses and debts), then probate in each country the estate holds property in
+        (:mod:`life_model.death`, steps 3 and 4). The U.S. estate tax is
+        :func:`~life_model.countries.us.estate.us_estate_tax`.
+
+        Each charge is paid by the residual inheritor (documented simplification: no
         per-beneficiary apportionment of who pays).
         """
-        federal = self.model.config.tax.federal
-        exemption = getattr(federal, "estate_tax_exemption", 15000000)
-        # Lifetime taxable gifts (e.g. irrevocable trust funding above the annual exclusion)
-        # consume the unified exemption.
-        exemption = max(0.0, exemption - self.estate_exemption_used)
-        rate = getattr(federal, "estate_tax_rate", 40.0)
-        taxable = max(0.0, taxable_base - exemption)
-        estate_tax = taxable * (rate / 100)
-        if estate_tax > 0:
-            from .tax_unit import TaxUnit
+        from ..death import pay_charge
 
-            cause = f"estate tax on {self.name}'s estate"
-            unpaid = TaxUnit.for_member(inheritor).pay_bills(
-                estate_tax, kind=FlowKind.TAX, sink="IRS: estate tax", cause=cause
-            )
-            inheritor.add_debt(unpaid, kind=FlowKind.TAX, sink="IRS: estate tax", cause=cause)
-            self.model.event_log.add(Event(f"Estate tax of ${estate_tax:,.0f} paid on {self.name}'s estate"))
+        if estate is None:
+            gross = self._gross_estate_value()
+            estate = self._estate(inheritor, inheritor is self.spouse, gross, taxable_base)
+        from ..death import situs_estate_systems
+
+        systems = self._death_tax_systems()
+        for system in systems + situs_estate_systems(estate, systems):
+            charge = system.estate_tax(estate)
+            if charge is not None and charge.amount > 0:
+                pay_charge(self, inheritor, charge)
+        for country in estate.by_country:
+            rules = get_country(country).property_rules
+            if rules is None:
+                continue
+            charge = rules.probate(estate.in_country(country))
+            if charge is not None and charge.amount > 0:
+                pay_charge(self, inheritor, charge)
 
     def _apply_survivor_adjustments(self, spouse: "Person"):
         """Update the surviving spouse: unlink marriage, schedule the filing-status change, and
@@ -2186,13 +2308,14 @@ class Person(LifeModelAgent):
         spouse._widowed_year = self.model.year
         spouse.spouse_death_year = self.model.year
         spouse.deceased_spouse_this_year = self
-        # Social Security survivor approximation: the survivor receives at least the deceased's
-        # benefit (max of own vs. deceased's), applied as a monthly floor once benefits start.
-        if self.social_security is not None and spouse.social_security is not None:
-            deceased_monthly = self.social_security.get_pia()
-            spouse.social_security.survivor_pia_floor = max(
-                getattr(spouse.social_security, "survivor_pia_floor", 0.0), deceased_monthly
-            )
+        # Public pension survivor benefits: in each program both spouses claim, the survivor's benefit is
+        # floored at the program's survivor amount (Social Security: at least the deceased's benefit, max of
+        # own vs. deceased's), applied as a monthly floor once benefits start.
+        for program, claim in self.public_pension_claims.items():
+            survivor = spouse.public_pension_claims.get(program)
+            if survivor is not None:
+                deceased_monthly = claim.pension.survivor(claim)
+                survivor.survivor_floor = max(getattr(survivor, "survivor_floor", 0.0), deceased_monthly)
 
     def _remove_from_simulation(self):
         """Remove the deceased and any now-empty owned agents from the model, and zero the
@@ -2218,18 +2341,118 @@ class Person(LifeModelAgent):
         self.remove()
 
     def collect_stats(self):
-        """Year-end balances (after December's bills and the year's taxes)."""
+        """Year-end balances (after December's bills and the year's taxes); in a model with more than one currency,
+        each account at this month's rate into the reporting currency."""
         if self.is_deceased:
+            return
+        if self.model.multi_currency:
+            self.stat_bank_balance = sum(self.in_reporting(x.balance, x.currency) for x in self.bank_accounts)
+            self.stat_brokerage_balance = sum(self.in_reporting(x.balance, x.currency) for x in self.brokerage_accounts)
             return
         self.stat_bank_balance = self.bank_account_balance
         self.stat_brokerage_balance = self.brokerage_balance
 
+    def in_reporting(self, amount: float, currency: str | None) -> float:
+        """``amount`` of ``currency`` (None: the reporting currency) in the reporting currency at this month's rate:
+        how the person's stats are kept (``amount`` itself in a one-currency model)."""
+        model = self.model
+        if not model.multi_currency or currency is None or currency == model.reporting_currency or not amount:
+            return amount
+        return model.fx.convert(amount, currency, model.reporting_currency)
+
     def on_year_end(self):
-        # After the year's return was settled: next year's ledger and limits start empty.
+        # After the year's return was settled: next year's ledger and limits start empty. The invariant checker's
+        # currency_consistency rule reads the year's income entries without a currency first.
+        snapshot = self.model._invariant_snapshots.get(self.model.year)
+        if snapshot is not None and self.model.multi_currency:
+            snapshot.setdefault("income_without_currency", []).extend(
+                (self.unique_id, e.source) for e in self.income.entries if e.currency is None
+            )
+        if self.profiles:
+            from ..account.rules import close_person_rooms
+
+            close_person_rooms(self, self.model.year)
         self.income.clear()
         self.hsa_medical_reimbursed = 0.0
         self._elective_deferrals_ytd = 0.0
         self.roth_conversions_ytd = 0.0
+
+
+def _region_property(name: str) -> property:
+    """``Person.<name>`` for the region field ``name`` (``state``, ``province``): the region while the person lives in a
+    country whose region field it is, else None; setting it moves within that country from the current month on."""
+
+    def get(self: Person) -> str | None:
+        place = self.residence
+        return place.region if get_country(place.country).region_field == name else None
+
+    def set_(self: Person, value: str | None) -> None:
+        country = self.residence.country
+        if get_country(country).region_field != name:
+            found = _legacy_region_country(name) or region_field_country(name)
+            if found is None:
+                raise ValueError(
+                    f"{self.name} lives in {country}, and {name!r} is not one country's region field: move with "
+                    "move_to(Jurisdiction(country, region))"
+                )
+            country = found
+        self.move_to(Jurisdiction(country, value))
+
+    return property(
+        get,
+        set_,
+        doc=f"The ``{name}`` of residence this month: the region while living in a country whose region field is "
+        f"``{name}``, else None (and None for a resident there without one). Setting it moves within that country "
+        f"(from elsewhere, to the country whose spec fragment keeps ``people[].{name}``, else the one country whose "
+        "region field it is) from the current month on.",
+    )
+
+
+#: The region properties installed on ``Person``, by field name.
+_REGION_PROPERTIES: set[str] = set()
+
+
+def _assigned_attributes(cls: type) -> frozenset[str]:
+    """The attribute names ``cls``'s own functions assign (``self.name = ...``): the instance attributes a property
+    of the same name would capture."""
+    import dis
+
+    names: set[str] = set()
+    codes = []
+    for value in vars(cls).values():
+        for func in (
+            value,
+            getattr(value, "fget", None),
+            getattr(value, "fset", None),
+            getattr(value, "__func__", None),
+        ):
+            code = getattr(func, "__code__", None)
+            if code is not None:
+                codes.append(code)
+    while codes:
+        code = codes.pop()
+        names.update(op.argval for op in dis.get_instructions(code) if op.opname == "STORE_ATTR")
+        codes.extend(const for const in code.co_consts if hasattr(const, "co_code"))
+    return frozenset(names)
+
+
+def _install_region_property(country: Any) -> None:
+    """Give ``Person`` a property for ``country``'s region field (one per field name, shared by the countries using
+    it); a field that names another ``Person`` attribute refuses the country's registration."""
+    name = country.region_field
+    if name is None or name in _REGION_PROPERTIES:
+        return
+    if hasattr(Person, name) or name in _assigned_attributes(Person):
+        raise ValueError(f"country {country.code}: region field {name!r} is already a Person attribute")
+    setattr(Person, name, _region_property(name))
+    _REGION_PROPERTIES.add(name)
+
+
+on_register(_install_region_property)
+# A pack's legacy spellings on Person (the U.S. ``filing_status``, ``agi_history``, ...): its alias table.
+accepts_aliases(Person)
+# A pack's frame columns that a person reports (the U.S. ``Federal Taxes``, ``AGI``, ...).
+reports_country_stats(Person)
 
 
 @dataclass
@@ -2282,6 +2505,17 @@ class RecurringExpense(SpendingLine):
         super().__init__(amount, period, growth_pct, start_year, end_year, essential)
 
 
+@dataclass(frozen=True)
+class SpendingBudget:
+    """A replacement spending budget, in the new country's currency (``Person.move(new_spending=)``):
+    :class:`Spending`'s own arguments. ``growth_pct`` None follows the new currency's inflation."""
+
+    base_annual: float
+    growth_pct: float | None = 0.0
+    categories: "dict[str, SpendingLine] | None" = None
+    schedule: "list[tuple[float, float]] | None" = None
+
+
 class Spending(LifeModelAgent):
     """A person's living spending: an annual ``base`` paid a twelfth a month, plus one-time expenses
     paid with the bills of the month they are added in (an expense added after the month's bills
@@ -2298,6 +2532,8 @@ class Spending(LifeModelAgent):
         *,
         categories: "dict[str, SpendingLine] | None" = None,
         schedule: "list[tuple[float, float]] | None" = None,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         """Spending
 
@@ -2313,8 +2549,15 @@ class Spending(LifeModelAgent):
                 age, every line (base and categories) becomes ``percent`` of what it was (e.g. a
                 retirement spending smile ``[(75, 80), (85, 87.5)]``). Ages already reached when the
                 person is created count as applied (the entered amounts are today's).
+            jurisdiction, currency (optional): Where the spending happens and its currency, for the spending
+                and all its lines (keyword-only). Unset, both follow the person's residence when the person
+                is created; fixed after.
         """
         super().__init__(model)
+        #: Set when the person is known (``Person`` calls :func:`~life_model.situs.assign_situs`).
+        self.jurisdiction: Jurisdiction | None = None
+        self.currency: str | None = None
+        self._situs_request = {"jurisdiction": jurisdiction, "currency": currency}
         self.base = base_annual
         self._yearly_increase_override = growth_pct
         self.categories: dict[str, SpendingLine] = dict(categories or {})
@@ -2341,19 +2584,60 @@ class Spending(LifeModelAgent):
         self._month_offset: tuple[int, float, bool] | None = None
         #: Living spending not paid this year because a care facility's fee replaced it.
         self.facility_offset_this_year = 0.0
+        #: The currency whose inflation grows a line that follows the economy: None for the reporting currency's
+        #: (the top-level series); a move into another currency sets it to the new one (:meth:`restate`).
+        self.inflation_currency: str | None = None
 
     @property
     def yearly_increase(self) -> float:
-        """Yearly percentage increase: the explicit override if set, else the economy's inflation."""
+        """Yearly percentage increase: the explicit override if set, else the economy's inflation (of
+        :attr:`inflation_currency`)."""
         if self._yearly_increase_override is not None:
             return self._yearly_increase_override
-        return self.model.economy.inflation(self.model.year)
+        return self.model.economy.inflation(self.model.year, currency=self.inflation_currency)
 
     @yearly_increase.setter
     def yearly_increase(self, value: float | None) -> None:
         self._yearly_increase_override = value
 
-    def add_expense(self, amount: float, *, category: str = "one_time"):
+    def restate(
+        self,
+        currency: str,
+        rate: float,
+        *,
+        budget: "SpendingBudget | None" = None,
+        jurisdiction: "Jurisdiction | None" = None,
+    ) -> None:
+        """Restate the budget in ``currency`` (a move between countries): the base and every line times
+        ``rate`` (units of ``currency`` per unit of the old one), or replaced by ``budget`` (its base, growth,
+        lines and schedule, already in ``currency``). The year's tallies and the unpaid one-time expenses are
+        converted either way. The lines that follow the economy grow with ``currency``'s inflation from now on
+        (:attr:`inflation_currency`; ``economy.currencies`` must configure it unless it is the reporting
+        currency)."""
+        if budget is None:
+            self.base *= rate
+            for line in self.categories.values():
+                line.amount *= rate
+        else:
+            self.base = float(budget.base_annual)
+            self._yearly_increase_override = budget.growth_pct
+            self.categories = dict(budget.categories or {})
+            self.schedule = sorted((float(a), float(p)) for a, p in (budget.schedule or []))
+            self._schedule_applied = None
+            self._start_schedule()
+        self._base_paid *= rate
+        self._category_paid = {name: amount * rate for name, amount in self._category_paid.items()}
+        self.one_time_expenses *= rate
+        self.one_time_by_category = {name: amount * rate for name, amount in self.one_time_by_category.items()}
+        self._unpaid_by_category = {name: amount * rate for name, amount in self._unpaid_by_category.items()}
+        self.facility_offset_this_year *= rate
+        self.currency = currency
+        if jurisdiction is not None:
+            self.jurisdiction = jurisdiction
+        self.inflation_currency = None if currency == self.model.reporting_currency else currency
+        self.model.register_currency(currency, self)
+
+    def add_expense(self, amount: float, *, category: str = "one_time", currency: str | None = None):
         """Adds a one-time expense, paid with this month's bills (or next month's, when added after
         this month's bills were paid).
 
@@ -2361,7 +2645,14 @@ class Spending(LifeModelAgent):
             amount (float): Amount of expense to add.
             category (str, optional): What it is for (``"medical"``, ``"dependents"``,
                 ``"insurance_premium"``, ...), shown on the ledger and in ``explain``. Keyword-only.
+            currency (str, optional): The amount's currency (keyword-only). In a model with more than one currency,
+                an amount in another currency than the spending's is converted into it at this month's rate. None: the
+                spending's currency.
         """
+        if currency is not None and self.model.multi_currency:
+            own = self.currency or getattr(self.person, "currency", None)
+            if own is not None and currency != own:
+                amount = self.model.fx.convert(amount, currency, own)
         self.one_time_expenses += amount
         self.one_time_by_category[category] = self.one_time_by_category.get(category, 0.0) + amount
         self._unpaid_by_category[category] = self._unpaid_by_category.get(category, 0.0) + amount
@@ -2412,7 +2703,7 @@ class Spending(LifeModelAgent):
         :class:`~life_model.healthcare.LongTermCare` when it charges a facility month, before the bills).
 
         The cut applies to the base and the essential categorized lines, or with ``all_lines`` to every
-        categorized line too (a Medicaid resident keeps only the personal needs allowance). One-time
+        categorized line too (a resident whose means-tested care program leaves them only a personal allowance). One-time
         expenses (the care charge itself, premiums, medical bills) are never cut.
         """
         self._month_offset = (self.model.period, min(100.0, max(0.0, pct)), all_lines)
@@ -2523,7 +2814,11 @@ class Spending(LifeModelAgent):
         # expenses added after December's bills stay unpaid and are paid in January.
         self.base += self.base * (self.yearly_increase / 100)
         for line in self.categories.values():
-            growth = self.model.economy.inflation(self.model.year) if line.growth_pct is None else line.growth_pct
+            growth = (
+                self.model.economy.inflation(self.model.year, currency=self.inflation_currency)
+                if line.growth_pct is None
+                else line.growth_pct
+            )
             line.amount *= 1 + growth / 100
         self.one_time_expenses = 0
         self.one_time_by_category = {}

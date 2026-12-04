@@ -7,7 +7,7 @@
 
 Subcommands (``life-model <command> --help`` for the flags)::
 
-    life-model run SPEC [--seed N] [--years N | --end-year Y] [--scenario NAME] [--real-dollars]
+    life-model run SPEC [--seed N] [--years N | --end-year Y] [--scenario NAME] [--real-terms]
                         [--out DIR --format json|csv|parquet] [--checks strict|warn|off]
     life-model validate SPEC
     life-model explain SPEC --year Y
@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__, api
+from .currency import format_money, unit_name
 
 EXIT_OK = 0
 EXIT_RUNTIME = 1
@@ -84,7 +85,7 @@ def _spec_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--example", metavar="NAME", help="use a shipped example spec instead of SPEC")
 
 
-def _run_arguments(parser: argparse.ArgumentParser, *, real_dollars: bool = True) -> None:
+def _run_arguments(parser: argparse.ArgumentParser, *, real_terms: bool = True) -> None:
     _spec_arguments(parser)
     parser.add_argument("--seed", type=int, help="random seed (overrides meta.seed)")
     span = parser.add_mutually_exclusive_group()
@@ -98,8 +99,14 @@ def _run_arguments(parser: argparse.ArgumentParser, *, real_dollars: bool = True
         help="validator and yearly invariant checks: strict: warnings and violations fail; warn (default): "
         "errors fail, warnings and violations reported; off: skip checks",
     )
-    if real_dollars:
-        parser.add_argument("--real-dollars", action="store_true", help="report money in start-year dollars")
+    if real_terms:
+        parser.add_argument(
+            "--real-terms",
+            "--real-dollars",
+            dest="real_terms",
+            action="store_true",
+            help="report money in start-year terms (--real-dollars is an alias)",
+        )
 
 
 def _spec_source(args: argparse.Namespace) -> Any:
@@ -120,8 +127,8 @@ def _run_kwargs(args: argparse.Namespace) -> dict[str, Any]:
         "scenario": args.scenario,
         "checks": args.checks,
     }
-    if hasattr(args, "real_dollars"):
-        kwargs["real_dollars"] = args.real_dollars
+    if hasattr(args, "real_terms"):
+        kwargs["real_terms"] = args.real_terms
     return kwargs
 
 
@@ -147,20 +154,27 @@ def check_output_path(path: str | Path) -> Path:
     return resolved
 
 
-def _money(value: float) -> str:
-    sign = "-" if value < 0 else ""
-    return f"{sign}${abs(value):,.0f}"
+def _money(summary: dict[str, Any]):
+    """``format_money`` in the summary's currency (``summary["currency"]``: set only when the run reports in another
+    currency than the default; unset, the default currency's format)."""
+    currency = summary.get("currency")
+
+    def money(value: float, *, signed: bool = False) -> str:
+        return format_money(value, currency, signed=signed)
+
+    return money
 
 
-def _signed(value: float) -> str:
-    return ("+" if value > 0 else "") + _money(value)
+def _unit(summary: dict[str, Any]) -> str:
+    """What prose calls the summary's money (``"dollars"``, or a currency code)."""
+    return unit_name(summary.get("currency"))
 
 
-def _table(rows: list[dict[str, Any]]) -> str:
+def _table(rows: list[dict[str, Any]], currency: str | None = None) -> str:
     if not rows:
         return ""
     columns = list(rows[0])
-    cells = [[str(r[c]) if c == "Year" else _money(r[c]) for c in columns] for r in rows]
+    cells = [[str(r[c]) if c == "Year" else format_money(r[c], currency) for c in columns] for r in rows]
     widths = [max(len(c), *(len(row[i]) for row in cells)) for i, c in enumerate(columns)]
     lines = ["  ".join(c.rjust(w) for c, w in zip(columns, widths, strict=True))]
     lines += ["  ".join(v.rjust(w) for v, w in zip(row, widths, strict=True)) for row in cells]
@@ -168,20 +182,21 @@ def _table(rows: list[dict[str, Any]]) -> str:
 
 
 def _summary_text(summary: dict[str, Any]) -> str:
+    format_money = _money(summary)
     span = f"{summary['years'][0]}-{summary['years'][-1]}"
     if summary.get("start"):
         span = f"{summary['start']} to {summary['years'][-1]}-12"
     lines = [
         (
             f"{summary.get('household') or 'household'}: {span}, "
-            f"seed {summary.get('seed')}, {summary['dollars']} dollars"
+            f"seed {summary.get('seed')}, {summary['dollars']} {_unit(summary)}"
         ),
     ]
     if summary.get("months"):
         lines.append(f"month-end rows: {summary['months']}")
     if "final_net_worth" in summary:
-        lines.append(f"final net worth ({summary['final_year']}): {_money(summary['final_net_worth'])}")
-        totals = ", ".join(f"{k.lower()} {_money(v)}" for k, v in summary.get("totals", {}).items())
+        lines.append(f"final net worth ({summary['final_year']}): {format_money(summary['final_net_worth'])}")
+        totals = ", ".join(f"{k.lower()} {format_money(v)}" for k, v in summary.get("totals", {}).items())
         lines.append(f"totals: {totals}")
         lines += _extremes_text(summary)
         shortfalls = summary.get("shortfall_years", [])
@@ -190,12 +205,13 @@ def _summary_text(summary: dict[str, Any]) -> str:
         if failures:
             lines.append(f"conservation check failed in: {failures} (a model bug: please report it)")
         else:
-            lines.append("conservation check: passed in every year (checked in nominal dollars)")
+            lines.append(f"conservation check: passed in every year (checked in nominal {_unit(summary)})")
     return "\n".join(lines)
 
 
 def _extremes_text(summary: dict[str, Any]) -> list[str]:
-    """The net-worth peak and lowest-cash lines of a run summary (both in nominal and start-year dollars)."""
+    """The net-worth peak and lowest-cash lines of a run summary (both in nominal and start-year money)."""
+    format_money = _money(summary)
     lines = []
     for key, label in (
         ("net_worth_peak", "net worth peak"),
@@ -207,8 +223,8 @@ def _extremes_text(summary: dict[str, Any]) -> list[str]:
             continue
         nominal, real = block["nominal"], block["real"]
         lines.append(
-            f"{label}: {_money(nominal['amount'])} in {nominal['year']} (nominal); "
-            f"{_money(real['amount'])} in {real['year']} (start-year dollars)"
+            f"{label}: {format_money(nominal['amount'])} in {nominal['year']} (nominal); "
+            f"{format_money(real['amount'])} in {real['year']} (start-year {_unit(summary)})"
         )
     return lines
 
@@ -263,7 +279,7 @@ def _run(args: argparse.Namespace) -> tuple[dict, str]:
             result.to_parquet(out)
             files = sorted(str(p) for p in out.iterdir() if p.suffix in (".parquet", ".json"))
     payload = {"summary": summary, "files": files}
-    text = _table(summary.get("yearly", [])) + "\n\n" + _summary_text(summary)
+    text = _table(summary.get("yearly", []), summary.get("currency")) + "\n\n" + _summary_text(summary)
     if files:
         text += "\nwrote: " + ", ".join(files)
     return payload, text
@@ -346,17 +362,18 @@ def _compare(args: argparse.Namespace) -> tuple[dict, str]:
     ]
     lines = [f"changes (seed {payload['seed']}): " + "; ".join(described)]
     base, changed = payload["base"], payload["changed"]
+    format_money = _money(base)
     lines.append(
-        f"final net worth: {_money(base.get('final_net_worth', 0))} -> {_money(changed.get('final_net_worth', 0))} "
-        f"({_signed(deltas['final_net_worth'])})"
+        f"final net worth: {format_money(base.get('final_net_worth', 0))} -> {format_money(changed.get('final_net_worth', 0))} "
+        f"({format_money(deltas['final_net_worth'], signed=True)})"
     )
     lines.append(
-        f"total taxes: {_money(base.get('totals', {}).get('Taxes', 0))} -> "
-        f"{_money(changed.get('totals', {}).get('Taxes', 0))} ({_signed(deltas['total_taxes'])})"
+        f"total taxes: {format_money(base.get('totals', {}).get('Taxes', 0))} -> "
+        f"{format_money(changed.get('totals', {}).get('Taxes', 0))} ({format_money(deltas['total_taxes'], signed=True)})"
     )
     for column, delta in deltas["final_balances"].items():
         if abs(delta) >= 0.5:
-            lines.append(f"final {column}: {_signed(delta)}")
+            lines.append(f"final {column}: {format_money(delta, signed=True)}")
     lines.append(
         f"shortfall years: {len(base.get('shortfall_years', []))} -> {len(changed.get('shortfall_years', []))} "
         f"({deltas['shortfall_years']:+d})"
@@ -368,11 +385,11 @@ def _compare(args: argparse.Namespace) -> tuple[dict, str]:
     ):
         if key not in base or key not in changed:
             continue
-        for dollars, unit in (("nominal", "nominal"), ("real", "start-year dollars")):
+        for dollars, unit in (("nominal", "nominal"), ("real", f"start-year {_unit(base)}")):
             old, new = base[key][dollars], changed[key][dollars]
             lines.append(
-                f"{label} ({unit}): {_money(old['amount'])} in {old['year']} -> {_money(new['amount'])} in "
-                f"{new['year']} ({_signed(new['amount'] - old['amount'])})"
+                f"{label} ({unit}): {format_money(old['amount'])} in {old['year']} -> {format_money(new['amount'])} in "
+                f"{new['year']} ({format_money(new['amount'] - old['amount'], signed=True)})"
             )
     for name, block in (("base", base), ("changed", changed)):
         if block.get("conservation_failures"):
@@ -430,9 +447,10 @@ def _montecarlo(args: argparse.Namespace) -> tuple[dict, str]:
     summary = api.montecarlo_summary(result)
     files = _write_montecarlo(result, out, args.format, summary) if out is not None else []
     payload = {"summary": summary, "files": files}
-    pct = ", ".join(f"{k} {_money(v)}" for k, v in summary["final_net_worth"].items())
+    money = _money(summary)
+    pct = ", ".join(f"{k} {money(v)}" for k, v in summary["final_net_worth"].items())
     text = (
-        f"{summary['trials']} trials, {summary['years'][0]}-{summary['years'][1]}, {summary['dollars']} dollars\n"
+        f"{summary['trials']} trials, {summary['years'][0]}-{summary['years'][1]}, {summary['dollars']} {_unit(summary)}\n"
         f"success rate: {summary['success_rate']:.1%} ({summary['success_definition']})\n"
         f"final net worth: {pct}"
     )
@@ -491,7 +509,7 @@ def _examples(args: argparse.Namespace) -> tuple[dict, str]:
 
 
 def _reconcile_add(parser: argparse.ArgumentParser) -> None:
-    _run_arguments(parser, real_dollars=False)
+    _run_arguments(parser, real_terms=False)
     parser.add_argument("--year", type=int, required=True, help="the tax year to reconcile (the run ends there)")
     parser.add_argument(
         "--actuals",

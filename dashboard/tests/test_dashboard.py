@@ -456,3 +456,21 @@ def test_one_step_is_a_year_and_months_feed_the_liquidity_chart():
     # The component renders from the monthly rows without error.
     box, _rc = solara.render(app.LiquidityChart(model), handle_error=False)
     assert box is not None
+
+
+def test_the_dashboard_checks_the_household_is_in_a_country_it_supports(monkeypatch):
+    """The model asks ``require_tool("dashboard", ...)`` once built; the U.S. pack declares the dashboard."""
+    from life_model.tools import UnsupportedJurisdictionError, supported_tools
+
+    calls = []
+    monkeypatch.setattr(app, "require_tool", lambda tool, target: calls.append((tool, target)))
+    model = DashboardLifeModel(start_year=2026, end_year=2027, jane_enabled=False)
+    assert calls == [("dashboard", model)]
+    assert "dashboard" in supported_tools(model)
+
+    def refuse(tool, target):
+        raise UnsupportedJurisdictionError(f"{tool} refused")
+
+    monkeypatch.setattr(app, "require_tool", refuse)
+    with pytest.raises(UnsupportedJurisdictionError, match="dashboard refused"):
+        DashboardLifeModel(start_year=2026, end_year=2027, jane_enabled=False)

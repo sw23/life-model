@@ -5,6 +5,7 @@
 
 """Tests for the Monte Carlo runner and result API."""
 
+import os
 import unittest
 
 from ..account.bank import BankAccount
@@ -30,6 +31,18 @@ def _build_trial(seed: int) -> LifeModel:
     person = Person(family, "A", 30, 65, Spending(model, base_annual=0))
     BankAccount(person, company="Bank", balance=10000)
     return model
+
+
+class _FailsInAWorker:
+    """A picklable factory that builds :func:`_build_trial` in the process that made it and raises in any other."""
+
+    def __init__(self):
+        self.parent = os.getpid()
+
+    def __call__(self, seed: int) -> LifeModel:
+        if os.getpid() != self.parent:
+            raise RuntimeError("not in the parent process")
+        return _build_trial(seed)
 
 
 class TestMonteCarlo(unittest.TestCase):
@@ -73,6 +86,15 @@ class TestMonteCarlo(unittest.TestCase):
     def test_picklability_detection(self):
         self.assertTrue(MonteCarlo(_build_trial, n=1)._factory_is_picklable())
         self.assertFalse(MonteCarlo(lambda seed: _build_trial(seed), n=1)._factory_is_picklable())
+
+    def test_a_pool_failure_warns_and_runs_the_trials_here(self):
+        expected = MonteCarlo(_build_trial, n=2, seed=8, workers=1).run()
+        with self.assertWarnsRegex(
+            RuntimeWarning, "worker processes failed .*RuntimeError.*the 2 trials in this process"
+        ):
+            result = MonteCarlo(_FailsInAWorker(), n=2, seed=8, workers=2).run()
+        for got, want in zip(result.frames, expected.frames, strict=True):
+            self.assertTrue(got.equals(want))
 
     def test_invalid_n(self):
         with self.assertRaises(ValueError):

@@ -25,6 +25,7 @@ from ..account.pension import Pension
 from ..account.roth_IRA import RothIRA
 from ..account.traditional_IRA import TraditionalIRA
 from ..charity.donation import Donation
+from ..countries.us.spec_builders import build_social_security
 from ..debt.car_loan import CarLoan
 from ..dependents.child import Child
 from ..healthcare.medical_costs import MedicalCosts
@@ -374,19 +375,15 @@ def run_spec_shuffled_construction(name: str, seed: int | None):
     for marriage in spec.relationships.marriages:
         if marriage.year is None or marriage.year <= model.start_year:
             head, spouse = marriage.spouses
-            steps.append(
-                lambda m=marriage, h=head, w=spouse: builder.marry(
-                    builder.person(h), builder.person(w), m.filing_status
-                )
-            )
+            steps.append(lambda m=marriage, h=head, w=spouse: builder.marry(builder.person(h), builder.person(w), m))
 
     def social_security_and_events():
         timing = ev.EventTiming(builder)
         claims = ev.apply_build_time_events(builder, timing)
         for p in spec.people:
             if p.social_security is not None:
-                claim = claims.get(p.id, p.social_security.claim_age)
-                builder.build_social_security(builder.person(p.id), p, claim)
+                claim = claims.get((p.id, "social_security"), p.social_security.claim_age)
+                build_social_security(builder, builder.person(p.id), p, claim)
         return timing
 
     if seed is not None:

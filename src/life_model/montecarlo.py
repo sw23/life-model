@@ -35,6 +35,7 @@ current process (the simulation is CPU-light, so this is only a speed difference
 
 import json
 import os
+import warnings
 from collections.abc import Callable, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -98,14 +99,18 @@ class MonteCarloResult:
         self.seeds = list(seeds) if seeds is not None else None
         self.agent_frames = agent_frames
         self.events = events
-        #: Per-trial cumulative inflation by year (for :meth:`real_dollars`).
+        #: Per-trial cumulative inflation of the reporting currency by year (for :meth:`real_terms`).
         self.deflators = deflators
-        #: True when money is in start-year dollars.
+        #: True when money is in start-year terms.
         self.real = real
 
     def real_dollars(self) -> "MonteCarloResult":
-        """A copy with every trial's money columns deflated to start-year dollars by that trial's own
-        realized inflation (agent frames too; event amounts likewise). Idempotent."""
+        """:meth:`real_terms` under its U.S. name (an alias, kept without a deprecation warning)."""
+        return self.real_terms()
+
+    def real_terms(self) -> "MonteCarloResult":
+        """A copy with every trial's money columns deflated to start-year money by that trial's own
+        realized inflation of the reporting currency (agent frames too; event amounts likewise). Idempotent."""
         if self.real:
             return self
         if self.deflators is None:
@@ -312,9 +317,15 @@ class MonteCarlo:
             try:
                 with ProcessPoolExecutor(max_workers=self.workers) as executor:
                     trials = list(executor.map(_run_trial, args))
-            except Exception:  # noqa: BLE001
-                # Fall back to sequential execution if the pool can't run the trials (e.g. an
-                # object deep in the model turns out not to be picklable). The sim is CPU-light.
+            except Exception as error:  # noqa: BLE001
+                # The pool could not run the trials (an object deep in the model is not picklable, or a worker's
+                # interpreter lacks something registered here): every trial runs again in this process.
+                warnings.warn(
+                    f"the worker processes failed ({type(error).__name__}: {error}); running the {self.n} trials in "
+                    "this process instead",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
                 trials = [_run_trial(a) for a in args]
         return MonteCarloResult(
             [trial["frame"] for trial in trials],

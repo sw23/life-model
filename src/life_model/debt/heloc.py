@@ -8,6 +8,7 @@
 import html
 from typing import TYPE_CHECKING
 
+from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from .credit_card import PaymentStrategy, RevolvingDebt
 
@@ -46,6 +47,8 @@ class HomeEquityLine(RevolvingDebt):
         payment_monthly: float = 0.0,
         minimum_payment_pct: float | None = None,
         name: str | None = None,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         """Home equity line of credit (every argument after the owner is keyword-only).
 
@@ -73,6 +76,9 @@ class HomeEquityLine(RevolvingDebt):
             minimum_payment_pct=minimum_payment_pct,
             payment_strategy=payment_strategy,
             payment_monthly=payment_monthly,
+            # A line secured by a home sits where the home does, in its currency.
+            jurisdiction=home.jurisdiction if jurisdiction is None else jurisdiction,
+            currency=home.currency if currency is None else currency,
         )
         self.home = home
         self.improvement_balance = float(improvement_balance)
@@ -134,8 +140,9 @@ class HomeEquityLine(RevolvingDebt):
         balances = self._month_start_balances
         return sum(balances) / len(balances) if balances else self.balance
 
-    def acquisition_split(self) -> tuple[float, float]:
-        """``(acquisition, grandfathered)`` average balances: the improvement share of the average."""
+    def acquisition_split(self, country: str | None = None) -> tuple[float, float]:
+        """``(acquisition, grandfathered)`` average balances: the improvement share of the average (no system
+        grandfathers a line)."""
         average = self.average_balance_this_year
         share = self.improvement_balance / self.balance if self.balance > 0 else 0.0
         return average * min(1.0, share), 0.0
@@ -148,13 +155,8 @@ class HomeEquityLine(RevolvingDebt):
         """Repay the whole balance out of the home's sale price (called by :meth:`Home.sell`)."""
         payoff = self.balance
         if payoff > 0:
-            self.model.ledger.post(
-                payoff,
-                FlowKind.HOUSING,
-                from_account=self.home,
-                to_account=self,
-                cause=f"{cause}: {self.name} payoff",
-                agent=self.person,
+            self.model.ledger.post_transfer(
+                payoff, self.home, self, FlowKind.HOUSING, cause=f"{cause}: {self.name} payoff", agent=self.person
             )
         self.balance = 0.0
         self.improvement_balance = 0.0

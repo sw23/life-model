@@ -8,6 +8,8 @@ from typing import ClassVar
 
 from ..base_classes import FinancialAccount
 from ..economy import annual_to_monthly
+from ..frame_columns import reports_country_stats
+from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..model import compound_interest
 from ..people.person import Person
@@ -32,8 +34,6 @@ class BankAccount(FinancialAccount):
     ``collect_stats``.
     """
 
-    STATS_OWNED = frozenset({"stat_useable_balance"})
-
     # Accrue interest before tax-unit settlement (0) so the interest is on this year's return.
     STEP_PRIORITY: ClassVar[dict[str, int]] = {"step": -10}
 
@@ -49,6 +49,8 @@ class BankAccount(FinancialAccount):
         reserve: bool = False,
         joint_owner: Person | None = None,
         joint_primary: bool = False,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         """Class modeling bank accounts
 
@@ -74,14 +76,14 @@ class BankAccount(FinancialAccount):
         Every argument after ``owner`` is keyword-only.
         """
         interest_rate = interest_pct
-        super().__init__(owner, balance)
+        super().__init__(owner, balance, jurisdiction=jurisdiction, currency=currency)
         self.company = company
         self.type = type
         #: Whether this is an emergency reserve (drawn last by the waterfall, never receives income).
         self.reserve = reserve
         self.joint_owner = joint_owner
         self.joint_primary = joint_primary
-        bank_config = self.model.config.accounts.bank
+        bank_config = self.model.base_config.accounts.bank
         # An explicit interest_rate overrides the economy; None defers to the
         # economy's cash yield, re-read each year.
         self._interest_rate_override = interest_rate
@@ -132,3 +134,7 @@ class BankAccount(FinancialAccount):
     def collect_stats(self):
         # Year-end statistics, after the month's bills and the year's taxes were paid.
         self.stat_useable_balance = self.balance
+
+
+# A pack's frame columns that a bank account reports (the U.S. ``Useable Balance``).
+reports_country_stats(BankAccount)

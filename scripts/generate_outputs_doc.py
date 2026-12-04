@@ -6,8 +6,8 @@
 
 """Generate docs/outputs.md, the glossary of every output life-model produces.
 
-The glossary is rendered from the code: ``LifeModel.STATS`` / ``EXTRA_STATS`` (titles, owners,
-aggregation, descriptions), the agent-frame columns, the :class:`~life_model.tax.return_record.TaxReturn`
+The glossary is rendered from the code: ``LifeModel.STATS`` / ``EXTRA_STATS`` (the core columns and every
+registered country's, with titles, owners, aggregation and descriptions), the agent-frame columns, the :class:`~life_model.countries.us.tax.return_record.TaxReturn`
 fields, the ledger's entry fields and flow kinds, and the event kinds. Run it after changing any of
 them; ``test_outputs_doc`` fails while the committed file is stale.
 
@@ -76,10 +76,11 @@ def _type_text(annotation: object) -> str:
 
 def render() -> str:
     _import_all_modules()
-    from life_model.ledger import FLOW_KIND_DOCS, LEDGER_COLUMNS, LedgerEntry
+    from life_model.countries.us.tax.return_record import FIELD_DOCS, TaxReturn
+    from life_model.frame_columns import NEUTRAL_COLUMNS, column_country
+    from life_model.ledger import FLOW_KIND_DOCS, LEDGER_CURRENCY_COLUMNS, LedgerEntry
     from life_model.model import EVENT_COLUMNS, EVENT_KIND_DOCS, EventKind, LifeModel, MoneyStat
     from life_model.results import BALANCE_SHEET_COLUMNS, MONTHLY_BALANCE_SHEET_COLUMNS, MONTHLY_POSITION_COLUMNS
-    from life_model.tax.return_record import FIELD_DOCS, TaxReturn
 
     out = [
         "# Outputs glossary",
@@ -89,8 +90,9 @@ def render() -> str:
         "Everything a run produces, column by column. `LifeModel.run()` returns a `RunResult`",
         "(`life_model.results`) holding all of it: `model_frame`, `agent_frame`, `tax_returns`, `ledger`,",
         "`events`, `balance_sheets`, `monthly_balance_sheets`, `monthly_frame`, `monthly_positions`, `seed`, `spec`; `to_json` /",
-        "`to_csv` / `to_parquet` / `load`, `real_dollars()` (money in start-year dollars) and",
-        "`explain(year)`. Money is nominal dollars unless a result is `real`; rates are percents.",
+        "`to_csv` / `to_parquet` / `load`, `real_terms()` (money in start-year terms; `real_dollars()` is its",
+        "alias) and `explain(year)`. Money is nominal, in the model's reporting currency (dollars unless",
+        "`meta.reporting_currency` says otherwise), unless a result is `real`; rates are percents.",
         "",
         "The engine steps one month at a time (`LifeModel.step()`); a year is the reporting cadence.",
         "Rows are collected at each year end (December), after the year's taxes are settled.",
@@ -103,19 +105,51 @@ def render() -> str:
         "`get_yearly_stat_df`; `EXTRA_STATS` are collected too. A **flow** stat (income, spending, taxes)",
         "accumulates month by month over the year and restarts at 0 each January (an agent removed during",
         "the year, such as a decedent, keeps its flows in that year's total); the others are balances read",
-        "at the year end.",
+        "at the year end. In a model that holds more than one currency, each owner's money is converted into",
+        "the reporting currency before it is summed (a flow at the year's average rate, a balance at the",
+        "month's rate; a person's own stats are kept in the reporting currency as they accrue).",
         "",
-        "| Column | Attribute | Set | Owners | Aggregate | Money | Flow | Description |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- |",
-        "| Year | `year` | | LifeModel | | no | | The simulated year. |",
+        "**Set** names the core list that defines a column: `CORE_STATS` columns are `STATS`, the default",
+        "columns of `get_yearly_stat_df`, and `CORE_EXTRA_STATS` columns are `EXTRA_STATS`. A **Country**",
+        "column is that country's own (`Country.frame_columns`, defined in its pack), shown in its place: it is",
+        "among `STATS` or `EXTRA_STATS` as its pack says, and a model's frames (`RunResult.model_frame`,",
+        "`agent_frame` and `monthly_frame`) carry it only when the model involves the country. A model that",
+        "involves no country (no people) carries every country's columns. The data collector",
+        "(`model.datacollector`) and `model.monthly_frame()` collect every registered country's columns.",
+        "",
+        "| Column | Attribute | Set | Owners | Aggregate | Money | Flow | Country | Description |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| Year | `year` | | LifeModel | | no | | | The simulated year. |",
     ]
+    core = {id(stat) for stat in (*LifeModel.CORE_STATS, *LifeModel.CORE_EXTRA_STATS)}
     for group, stats in (("STATS", LifeModel.STATS), ("EXTRA_STATS", LifeModel.EXTRA_STATS)):
         for stat in stats:
             out.append(
-                f"| {stat.title} | `{stat.name}` | {group} | {', '.join(_owners(stat.name))} | "
+                f"| {stat.title} | `{stat.name}` | {group if id(stat) in core else ''} | {', '.join(_owners(stat.name))} | "
                 f"{stat.aggregator.__name__} | {'yes' if isinstance(stat, MoneyStat) else 'no'} | "
-                f"{'yes' if stat.flow else ''} | {_escape(stat.description)} |"
+                f"{'yes' if stat.flow else ''} | {column_country(stat.title) or ''} | {_escape(stat.description)} |"
             )
+    out += [
+        "",
+        "### Neutral columns",
+        "",
+        "Every model figures these (`life_model.frame_columns`), in the reporting currency:",
+        "`RunResult.neutral_frame` has them, with `Year`. The model frame (and its JSON, CSV and Parquet)",
+        "carries them after the columns above and before any country's captured `FrameColumn`s, unless every",
+        "country the model involves sets `Country.frame_replaces_neutral`, and always when the model holds more",
+        "than one currency. The U.S. sets it, so a model whose only country is the U.S. writes exactly the",
+        "columns above. A model in another country alone (a Canadian household) writes the core columns and",
+        "these, and none of the U.S. columns; a model that involves the U.S. and another country writes both.",
+        "Tax amounts convert at the year's average rate, balances at December's.",
+        "",
+        "| Column | Money | Flow | Description |",
+        "| --- | --- | --- | --- |",
+    ]
+    for column in NEUTRAL_COLUMNS:
+        out.append(
+            f"| {column.title} | {'yes' if column.money else 'no'} | {'yes' if column.flow else ''} | "
+            f"{_escape(column.description)} |"
+        )
     out += [
         "",
         '## Monthly frame (one row per month, `collect="month"`)',
@@ -151,14 +185,28 @@ def render() -> str:
         "## Tax returns",
         "",
         "`model.tax_returns[(year, unit_id)]` (or `[year]` when the year has one return; `.for_year(year)`),",
-        "`person.tax_returns[year]`, `RunResult.tax_returns`: one",
-        "`TaxReturn` (`life_model.tax.return_record`) per tax unit per year, built from the numbers the",
+        "`person.tax_returns[year]`, `RunResult.tax_returns`: the U.S. returns, one",
+        "`TaxReturn` (`life_model.countries.us.tax.return_record`) per tax unit per year, built from the numbers the",
         (
             "year was settled with. `total_income - total_adjustments = agi`; `agi - deduction ="
             " taxable_income` (both floored at 0); `ordinary_tax + preferential_tax + niit + amt -"
             " total_credits + total_penalties = federal_tax`; `federal_tax + state_tax + social_security_tax"
             " + medicare_tax = total_tax`, which equals the ledger's tax and penalty outflows for the unit."
         ),
+        "",
+        "`model.tax_returns` (`life_model.tax_returns.TaxReturns`) keeps every system's returns the same way,",
+        'keyed `(system, year, unit_id)`: `tax_returns[("ZZ", 2030, 7)]` is that system\'s own record (its',
+        '`TaxResult` when it keeps none), `tax_returns[("US", year, unit_id)]` the U.S. `TaxReturn`;',
+        "`.result(key)` is any return's neutral `TaxResult` (`life_model.tax_system`; a U.S. return's comes from",
+        "`TaxReturn.neutral_result()`), `.system_keys()` lists every key, `.results_for_year(year)` a year's",
+        "results across systems and `.units_for_year(year)` who each return was filed for. The two-part keys,",
+        "iteration and `len` are the returns of the pack that sets `Country.legacy_return_keys` (the U.S.).",
+        "Other systems' results are written as",
+        "`tax_results` in `result.json` and `meta.json` only when there are any (the output-shape rule).",
+        "`explain(year)` asks each return's tax system for its section (`TaxSystem.explain_section`): the",
+        "U.S. return form by form, and by default a paragraph of neutral totals in the system's currency,",
+        "with each system's settlement month from its calendar. Its amounts are in the reporting currency,",
+        'named by `Currency.unit_name` ("nominal dollars") or by the code ("nominal ZZD").',
         "",
         "| Field | Type | Description |",
         "| --- | --- | --- |",
@@ -175,6 +223,10 @@ def render() -> str:
         ),
         "kind": "Flow kind (below).",
         "amount": "Dollars moved (negative only for corrections such as a payroll true-up).",
+        "currency": (
+            "ISO 4217 code of `amount`, its accounts' currency. Written only by a model that holds more than one"
+            " currency (which also adds a `Currency` column to the agent frame)."
+        ),
         "from_account": "Household account the money left (empty for an inflow).",
         "to_account": "Household account the money went to (empty for an outflow).",
         "source": "External counterparty of an inflow.",
@@ -184,8 +236,8 @@ def render() -> str:
         "from_name": "Readable name of `from_account`.",
         "to_name": "Readable name of `to_account`.",
     }
-    assert set(entry_docs) == set(LEDGER_COLUMNS), "document every ledger column"
-    assert {f.name for f in fields(LedgerEntry)} <= set(LEDGER_COLUMNS)
+    assert set(entry_docs) == set(LEDGER_CURRENCY_COLUMNS), "document every ledger column"
+    assert {f.name for f in fields(LedgerEntry)} <= set(LEDGER_CURRENCY_COLUMNS)
     out += [
         "",
         "## Cash-flow ledger",
@@ -194,12 +246,16 @@ def render() -> str:
         "the DataCollector table `Ledger`. An entry with only `to_account` is an inflow (raises net",
         "worth), one with only `from_account` an outflow, one with both a transfer between household",
         "accounts. Account labels are `<Class>:<unique_id>`, plus `Cash:<person>` (cash held outside",
-        "banks) and `Debt:<person>` (unpaid bills carried as debt, a liability).",
+        "banks) and `Debt:<person>` (unpaid bills carried as debt, a liability). A model with more than one",
+        "currency also uses `FX:<cc>` (the conversion counterparty) and `Payroll:<job id>`, a clearing label",
+        "in the job's currency through which a paycheck paid into a bank in another currency passes (wages,",
+        "deferrals, withholding and premiums post there; the take-home moves on converted); and",
+        "`TaxDue:<id>:<cc>` / `TaxRefund:<id>:<cc>`, another system's balance due or refund in its currency.",
         "",
         "| Column | Description |",
         "| --- | --- |",
     ]
-    out += [f"| `{column}` | {entry_docs[column]} |" for column in LEDGER_COLUMNS]
+    out += [f"| `{column}` | {entry_docs[column]} |" for column in LEDGER_CURRENCY_COLUMNS]
     out += ["", "| Kind | Meaning |", "| --- | --- |"]
     out += [f"| `{kind}` | {_escape(doc)} |" for kind, doc in FLOW_KIND_DOCS.items()]
 
@@ -253,7 +309,7 @@ def render() -> str:
         "",
         "There is one row per closing balance-sheet line, including zero balances. A joint account",
         "appears once under the owner recorded on the balance sheet. Summing the signed balances",
-        "for a month gives that month's closing net worth. `real_dollars()` deflates the balance",
+        "for a month gives that month's closing net worth. `real_terms()` deflates the balance",
         "to start-year dollars.",
         "",
         "| Column | Description |",

@@ -17,6 +17,7 @@ from life_model.limits import required_min_distrib, rmd_start_age
 from life_model.people.mortality import get_blended_chance_of_mortality, get_chance_of_mortality
 from life_model.people.person import GenderAtBirth
 from life_model.spec import create_model, populate_model
+from life_model.tools import require_tool
 
 from .actions import (
     TRANSFER_ACTIONS,
@@ -404,6 +405,8 @@ class FinancialLifeEnv(gym.Env):
         # The household is generated, not user-written: skip the validator's per-reset cost (the
         # sampler's households are validated in tests); not-yet-supported fields are still rejected.
         built = populate_model(self.model, self.episode_spec, check=False)
+        # The environment is trained on U.S. households: refuse any other jurisdiction.
+        require_tool("rl_env", self.model)
         self.family = built.family
 
         # The person dies model-natively (stochastic mortality against the model's seeded RNG), and

@@ -1,0 +1,336 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""The U.S. pack's invariants: rules a correct U.S. year satisfies, run with the neutral ones in
+:mod:`life_model.invariants` for a model that involves the U.S.
+
+* ``contribution_limits`` (after ``no_draw_above_cash_floor``): 401(k) elective deferrals (402(g) + catch-up),
+  415(c) annual additions per plan, IRA and HSA contributions stay within the year's limits;
+* ``rmd_minimum`` (after ``payroll_maximums``): from the start age, each pre-tax IRA/401(k) paid out at least the
+  prior year-end pre-tax balance over the Uniform Lifetime Table divisor (from the year-start snapshot of the pre-tax
+  balances, :func:`pretax_balances`);
+* ``taxes_non_negative``: no tax line is negative, and federal tax is negative only by refundable credits;
+* ``deduction_choice``: an itemized return itemizes at least the standard deduction, and every return deducts the
+  larger of the two (plus the senior deduction);
+* ``return_identities``: the Form 1040 identities of each :class:`~life_model.countries.us.tax.return_record.TaxReturn`.
+
+The last three run in that order after ``rmd_minimum``.
+"""
+
+from typing import TYPE_CHECKING, Any
+
+from ...invariants import MONEY_TOLERANCE, Violation, YearContext, snapshots_at_year_start
+from ...ledger import FlowKind
+
+if TYPE_CHECKING:
+    from ...model import LifeModel
+
+
+def _contributions_by(ctx: YearContext) -> dict[str, dict[int, float]]:
+    """``{account label: {person_id: dollars}}`` of contributions (employee and employer) this year."""
+    from .employer_plans import AFTER_TAX_401K_CAUSE, SELF_EMPLOYED_EMPLOYER_CAUSE
+
+    out: dict[str, dict[int, float]] = {}
+    for entry in ctx.entries:
+        if entry.kind != FlowKind.CONTRIBUTION.value or entry.to_account is None:
+            continue
+        if entry.cause in (SELF_EMPLOYED_EMPLOYER_CAUSE, AFTER_TAX_401K_CAUSE):
+            continue  # employer money (SEP / profit sharing) or after-tax 401k money: 415(c) only, below
+        by_person = out.setdefault(entry.to_account, {})
+        by_person[entry.agent_id] = by_person.get(entry.agent_id, 0.0) + entry.amount
+    return out
+
+
+def contribution_limits(ctx: YearContext) -> list[Violation]:
+    """Contributions stay within the year's limits: 402(g) elective deferrals (plus the age-50
+    catch-up) across a person's 401(k)s, 415(c) annual additions per plan, the shared IRA limit (plus
+    the age-50 catch-up) and the HSA limit for the coverage (plus the age-55 catch-up)."""
+    from .agents.hsa import HealthSavingsAccount, HSAType
+    from .agents.job401k import Job401kAccount
+    from .agents.roth_ira import RothIRA
+    from .agents.traditional_ira import TraditionalIRA
+
+    config = ctx.model.config_for_year(ctx.year)
+    params = ctx.model.tax_params_for_year(ctx.year)
+    agents = ctx.agents_by_label()
+    people = ctx.people()
+    deferrals: dict[int, float] = {}
+    ira: dict[int, float] = {}
+    hsa: dict[int, tuple[float, float]] = {}
+    additions: dict[str, float] = {}
+    for label, by_person in _contributions_by(ctx).items():
+        account = agents.get(label)
+        total = sum(by_person.values())
+        if isinstance(account, Job401kAccount):
+            additions[label] = additions.get(label, 0.0) + total
+            for person_id, amount in by_person.items():
+                deferrals[person_id] = deferrals.get(person_id, 0.0) + amount
+        elif isinstance(account, (TraditionalIRA, RothIRA)):
+            owner = account.person.unique_id
+            ira[owner] = ira.get(owner, 0.0) + total
+        elif isinstance(account, HealthSavingsAccount):
+            owner = account.person.unique_id
+            base = config.accounts.hsa.contribution_limit_family
+            if account.hsa_type != HSAType.FAMILY:
+                base = config.accounts.hsa.contribution_limit
+            paid, limit = hsa.get(owner, (0.0, 0.0))
+            hsa[owner] = (paid + total, max(limit, base))
+    from .employer_plans import AFTER_TAX_401K_CAUSE, SELF_EMPLOYED_EMPLOYER_CAUSE
+
+    for entry in ctx.entries:
+        employer = entry.kind == FlowKind.MATCH.value or (
+            entry.kind == FlowKind.CONTRIBUTION.value
+            and entry.cause in (SELF_EMPLOYED_EMPLOYER_CAUSE, AFTER_TAX_401K_CAUSE)
+        )
+        if employer and entry.to_account is not None:
+            additions[entry.to_account] = additions.get(entry.to_account, 0.0) + entry.amount
+
+    violations = []
+
+    def age_of(person_id: int) -> int | None:
+        person = people.get(person_id)
+        return None if person is None else person.age_in(ctx.year)
+
+    def over(person_id, paid, limit, what, account=None):
+        if paid > limit + MONEY_TOLERANCE:
+            violations.append(
+                Violation(
+                    ctx.year,
+                    "contribution_limits",
+                    f"{what}: {paid:,.2f} contributed, limit {limit:,.2f}",
+                    amount=paid - limit,
+                    person_id=person_id,
+                    account=account,
+                )
+            )
+
+    for person_id, paid in deferrals.items():
+        age = age_of(person_id)
+        limit = config.get_job_401k_contrib_limit(age if age is not None else 0)
+        over(person_id, paid, limit, "401(k) elective deferrals (402(g))")
+    annual_additions = config.get_job_401k_annual_additions_limit()
+    for label, paid in additions.items():
+        account = agents.get(label)
+        owner = getattr(getattr(account, "person", None), "unique_id", None)
+        over(owner, paid, annual_additions, f"{ctx.model.ledger.describe(label)} annual additions (415(c))", label)
+    for person_id, paid in ira.items():
+        age = age_of(person_id)
+        limit = config.retirement.ira.contribution_limit + (params.limit_ira_catch_up if age and age >= 50 else 0)
+        over(person_id, paid, limit, "IRA contributions")
+    hsa_config = config.accounts.hsa
+    for person_id, (paid, base) in hsa.items():
+        age = age_of(person_id)
+        limit = base + (hsa_config.catch_up_amount if age is not None and age >= hsa_config.catch_up_age else 0)
+        over(person_id, paid, limit, "HSA contributions")
+    return violations
+
+
+def pretax_balances(model: "LifeModel") -> dict[str, Any]:
+    """The year-start snapshot ``rmd_minimum`` reads: ``{"pretax": {account label: (owner id, balance)}}``, the
+    prior year-end pre-tax balance of each living owner's 401(k) and traditional IRA."""
+    from ...ledger import account_label
+    from .agents.job401k import Job401kAccount
+    from .agents.traditional_ira import TraditionalIRA
+
+    pretax = {}
+    for agent in model.agents:
+        if isinstance(agent, Job401kAccount):
+            balance = agent.pretax_balance
+        elif isinstance(agent, TraditionalIRA):
+            balance = agent.balance
+        else:
+            continue
+        person = getattr(agent, "person", None)
+        if person is not None and not person.is_deceased:
+            pretax[account_label(agent)] = (person.unique_id, balance)
+    return {"pretax": pretax}
+
+
+@snapshots_at_year_start(pretax_balances)
+def rmd_minimum(ctx: YearContext) -> list[Violation]:
+    """From the RMD start age, each pre-tax IRA / 401(k) paid out at least its prior year-end pre-tax
+    balance divided by the Uniform Lifetime Table period for the owner's age this year (needs the
+    year-start snapshot; skipped on a finished run without one)."""
+    if not ctx.snapshot:
+        return []
+    from .accounts import required_min_distrib, rmd_start_age
+
+    paid: dict[str, float] = {}
+    for entry in ctx.entries:
+        # A qualified charitable distribution (a gift straight from the IRA) counts toward the RMD.
+        if entry.from_account is not None and entry.kind in (
+            FlowKind.RMD.value,
+            FlowKind.WITHDRAWAL.value,
+            FlowKind.GIFT.value,
+        ):
+            paid[entry.from_account] = paid.get(entry.from_account, 0.0) + entry.amount
+    people = ctx.people()
+    violations = []
+    for label, (owner_id, pretax_balance) in ctx.snapshot.get("pretax", {}).items():
+        person = people.get(owner_id)
+        if person is None or person.is_deceased or pretax_balance <= 0:
+            continue
+        age = person.age_in(ctx.year)
+        start = rmd_start_age(ctx.year - age, config=ctx.model.config, year=ctx.year)
+        required = required_min_distrib(age, pretax_balance, config=ctx.model.config, start_age=start)
+        taken = paid.get(label, 0.0)
+        if required > 0 and taken < required - MONEY_TOLERANCE:
+            violations.append(
+                Violation(
+                    ctx.year,
+                    "rmd_minimum",
+                    f"{ctx.model.ledger.describe(label)}: distributed {taken:,.2f}, required {required:,.2f} "
+                    f"(prior year-end pre-tax balance {pretax_balance:,.2f}, age {age})",
+                    amount=required - taken,
+                    person_id=owner_id,
+                    account=label,
+                )
+            )
+    return violations
+
+
+def taxes_non_negative(ctx: YearContext) -> list[Violation]:
+    """No tax line is negative; federal tax is negative only by refundable credits; nonrefundable
+    credits never exceed the income tax they offset."""
+    violations = []
+    for r in ctx.returns:
+        names = ", ".join(r.member_names)
+        for name in (
+            "ordinary_tax",
+            "preferential_tax",
+            "niit",
+            "amt",
+            "state_tax",
+            "social_security_tax",
+            "medicare_tax",
+            "total_penalties",
+        ):
+            value = getattr(r, name)
+            if value < -MONEY_TOLERANCE:
+                violations.append(Violation(ctx.year, "taxes_non_negative", f"{names}: {name} {value:,.2f}", value))
+        if r.federal_tax < -r.refundable_credits - MONEY_TOLERANCE:
+            violations.append(
+                Violation(
+                    ctx.year,
+                    "taxes_non_negative",
+                    f"{names}: federal tax {r.federal_tax:,.2f} is below minus the refundable credits "
+                    f"({r.refundable_credits:,.2f})",
+                    r.federal_tax,
+                )
+            )
+        liability = r.ordinary_tax + r.preferential_tax + r.kiddie_tax + r.amt + r.excess_advance_ptc_repayment
+        if r.nonrefundable_credits > liability + MONEY_TOLERANCE:
+            violations.append(
+                Violation(
+                    ctx.year,
+                    "taxes_non_negative",
+                    f"{names}: nonrefundable credits {r.nonrefundable_credits:,.2f} exceed the income tax {liability:,.2f}",
+                    r.nonrefundable_credits - liability,
+                )
+            )
+    return violations
+
+
+def deduction_choice(ctx: YearContext) -> list[Violation]:
+    """An itemizing return's itemized deductions are at least its standard deduction, and every return
+    deducts ``max(standard, itemized) + senior``."""
+    violations = []
+    for r in ctx.returns:
+        names = ", ".join(r.member_names)
+        if r.deduction_taken == "itemized" and r.itemized_deductions < r.standard_deduction - MONEY_TOLERANCE:
+            violations.append(
+                Violation(
+                    ctx.year,
+                    "deduction_choice",
+                    f"{names}: itemized {r.itemized_deductions:,.2f} below the standard deduction "
+                    f"{r.standard_deduction:,.2f}",
+                    r.itemized_deductions - r.standard_deduction,
+                )
+            )
+        standard = r.standard_deduction + r.charitable_deduction_non_itemizer
+        base = r.itemized_deductions if r.deduction_taken == "itemized" else standard
+        if base < max(standard, r.itemized_deductions) - MONEY_TOLERANCE:
+            violations.append(
+                Violation(
+                    ctx.year,
+                    "deduction_choice",
+                    f"{names}: took the smaller deduction ({r.deduction_taken} {base:,.2f})",
+                    base - max(standard, r.itemized_deductions),
+                )
+            )
+        expected = base + r.senior_deduction + r.qbi_deduction
+        if abs(r.deduction - expected) > MONEY_TOLERANCE:
+            violations.append(
+                Violation(
+                    ctx.year,
+                    "deduction_choice",
+                    f"{names}: deducted {r.deduction:,.2f}, expected the larger of standard (+ non-itemizer charity) "
+                    f"and itemized, + senior + QBI = {expected:,.2f}",
+                    r.deduction - expected,
+                )
+            )
+    return violations
+
+
+def return_identities(ctx: YearContext) -> list[Violation]:
+    """The Form 1040 identities of each return (see :mod:`life_model.countries.us.tax.return_record`)."""
+    violations = []
+    for r in ctx.returns:
+        names = ", ".join(r.member_names)
+        checks = {
+            "agi = max(total income - adjustments, 0)": (r.agi, max(r.total_income - r.total_adjustments, 0.0)),
+            "taxable income = max(agi - deduction, 0)": (r.taxable_income, max(r.agi - r.deduction, 0.0)),
+            "federal tax = taxes - credits + penalties": (
+                r.federal_tax,
+                r.ordinary_tax
+                + r.preferential_tax
+                + r.kiddie_tax
+                + r.niit
+                + r.amt
+                + r.excess_advance_ptc_repayment
+                - r.total_credits
+                + r.total_penalties,
+            ),
+            # Form 1040 lines 33-37: the balance due or overpayment, with the Form 2210 penalty.
+            "amount owed - overpaid = total tax - payments + penalty": (
+                r.amount_owed - r.overpayment,
+                r.federal_tax
+                + r.refundable_credits
+                + r.self_employment_tax
+                + r.additional_medicare_tax
+                - r.total_payments
+                + r.estimated_tax_penalty,
+            ),
+            "total tax = federal + state + payroll + self-employment": (
+                r.total_tax,
+                r.federal_tax + r.state_tax + r.social_security_tax + r.medicare_tax + r.self_employment_tax,
+            ),
+            "credits = nonrefundable + refundable": (
+                r.total_credits,
+                r.nonrefundable_credits + r.refundable_credits,
+            ),
+        }
+        for what, (value, expected) in checks.items():
+            if abs(value - expected) > MONEY_TOLERANCE:
+                violations.append(
+                    Violation(
+                        ctx.year,
+                        "return_identities",
+                        f"{names}: {what}: {value:,.2f} vs {expected:,.2f}",
+                        value - expected,
+                    )
+                )
+    return violations
+
+
+#: The U.S. invariants as ``(name, check, after)``, placed so a U.S. model reports them in this order among the
+#: neutral ones.
+US_INVARIANTS = (
+    ("contribution_limits", contribution_limits, "no_draw_above_cash_floor"),
+    ("rmd_minimum", rmd_minimum, "payroll_maximums"),
+    ("taxes_non_negative", taxes_non_negative, "rmd_minimum"),
+    ("deduction_choice", deduction_choice, "taxes_non_negative"),
+    ("return_identities", return_identities, "deduction_choice"),
+)

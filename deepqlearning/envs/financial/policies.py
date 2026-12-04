@@ -59,6 +59,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from life_model.account.classes import legacy_source_name
 from life_model.account.fixed_income import FixedIncomeHolding
 from life_model.insurance.social_security import get_max_delayed_retirement_credit_age, get_min_early_retirement_age
 from life_model.people.tax_unit import DEFAULT_WITHDRAWAL_ORDER, validate_withdrawal_order
@@ -140,16 +141,22 @@ SLOTS: tuple[PolicySlot, ...] = (
 
 SLOT_NAMES: tuple[str, ...] = tuple(slot.name for slot in SLOTS)
 SLOT_BY_NAME: dict[str, PolicySlot] = {slot.name: slot for slot in SLOTS}
+#: Other names a caller may give a slot (:func:`slot_name`): ``claim_public_pension`` is the neutral name of the
+#: Social Security claim slot (``Person.claim_public_pension``).
+SLOT_ALIASES: dict[str, str] = {"claim_public_pension": "claim_social_security"}
 #: The MultiDiscrete ``nvec``.
 NVEC: tuple[int, ...] = tuple(slot.size for slot in SLOTS)
 
 #: ``spending_adjust`` value -> fractional change per year of decision interval.
 SPENDING_CHANGES: dict[str, float] = {"cut_10": -0.10, "cut_5": -0.05, "hold": 0.0, "raise_5": 0.05, "raise_10": 0.10}
 
-#: ``withdrawal_order`` value -> the household waterfall (every step of ``DEFAULT_WITHDRAWAL_ORDER``).
+#: ``withdrawal_order`` value -> the household waterfall (every step of ``DEFAULT_WITHDRAWAL_ORDER``). The orders are
+#: spelled with the sources' legacy names, which the engine accepts as aliases of the treatment classes
+#: (bank = cash, brokerage = taxable, roth_basis = tax_free_basis, pretax = tax_deferred, roth_earnings =
+#: tax_free_earnings); :data:`WITHDRAWAL_ORDER_CLASSES` is each one in classes.
 WITHDRAWAL_ORDERS: dict[str, tuple[str, ...]] = {
     # bank, bonds, taxable, Roth basis (penalty-free young), pre-tax, Roth earnings, reserves.
-    "default": DEFAULT_WITHDRAWAL_ORDER,
+    "default": tuple(legacy_source_name(source) for source in DEFAULT_WITHDRAWAL_ORDER),
     # Tax-free money first: preserves pre-tax balances (and their deferral) longest.
     "roth_first": ("bank", "fixed_income", "roth_basis", "roth_earnings", "brokerage", "pretax", "reserve"),
     # Pre-tax first: draws ordinary income early, e.g. to shrink later RMDs.
@@ -157,8 +164,10 @@ WITHDRAWAL_ORDERS: dict[str, tuple[str, ...]] = {
     # The textbook order: taxable, then tax-deferred, then Roth last (bonds after stocks are sold).
     "brokerage_first": ("bank", "brokerage", "fixed_income", "pretax", "roth_basis", "roth_earnings", "reserve"),
 }
-for _order in WITHDRAWAL_ORDERS.values():
-    validate_withdrawal_order(_order)
+#: ``withdrawal_order`` value -> the same waterfall in treatment classes (what the payment unit draws).
+WITHDRAWAL_ORDER_CLASSES: dict[str, tuple[str, ...]] = {
+    name: validate_withdrawal_order(order) for name, order in WITHDRAWAL_ORDERS.items()
+}
 
 _ROTH_BRACKETS = {"to_bracket_12": 12, "to_bracket_22": 22}
 
@@ -183,10 +192,16 @@ def no_change_vector() -> np.ndarray:
     return np.zeros(len(SLOTS), dtype=np.int64)
 
 
+def slot_name(name: str) -> str:
+    """The slot's name for ``name``, a slot name or an alias (:data:`SLOT_ALIASES`)."""
+    return SLOT_ALIASES.get(name, name)
+
+
 def encode_policy_action(changes: dict[str, str] | None = None) -> np.ndarray:
-    """The action vector setting ``changes`` (slot name -> value) and ``NO_CHANGE`` elsewhere."""
+    """The action vector setting ``changes`` (slot name or alias -> value) and ``NO_CHANGE`` elsewhere."""
     vector = no_change_vector()
     for name, value in (changes or {}).items():
+        name = slot_name(name)
         vector[SLOT_NAMES.index(name)] = SLOT_BY_NAME[name].index(value)
     return vector
 
@@ -447,11 +462,8 @@ class StandingPolicies:
 
     def _set_claim_social_security(self, value: str, _interval: int) -> None:
         if value == "now":
-            ss = self.person.social_security
-            ss.withdrawal_start_age = max(
-                self.person.age_years_fractional, float(get_min_early_retirement_age(self._config))
-            )
-            ss._pia_by_year.clear()
+            # At the current exact age (62 at the earliest); the year's benefit is recomputed.
+            self.person.claim_social_security()
         self.state["claim_social_security"] = value
 
     def _conversion_source(self):

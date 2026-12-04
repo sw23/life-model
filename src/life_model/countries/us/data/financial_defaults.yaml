@@ -3,7 +3,10 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-# Default financial configuration values for life-model
+# Default financial configuration values for life-model: the U.S. sections. The U.S. tree is the neutral
+# base (config/data/base_defaults.yaml: the bank and brokerage accounts, the insurance products, credit
+# cards, the housing transaction costs, stock compensation, payroll timing, the economy and medical
+# inflation) merged with this file.
 #
 # The top-level `tax` section holds the current-year (2026) snapshot used by the
 # single-year tax path. The year-indexed `tax_years` table near the bottom of this
@@ -855,12 +858,6 @@ social_security:
     2026: [1286, 7749]
 
 accounts:
-  bank:
-    compound_rate: 12  # monthly compounding
-  brokerage:
-    # Slice of the total return paid out as qualified dividends instead of accruing as untaxed
-    # price appreciation. 0 keeps accounts pure-appreciation; total return is unaffected either way.
-    dividend_yield: 0.0  # percentage
   hsa:
     # vintage: 2026, source: IRS Rev. Proc. 2025-19
     contribution_limit: 4400  # self-only
@@ -879,30 +876,6 @@ accounts:
     qualified_expense_penalty: 10.0  # percentage penalty on earnings for non-qualified withdrawals
 
 insurance:
-  life:
-    default_loan_interest_rate: 6.0  # percentage
-    default_cash_value_growth_rate: 0.0
-    default_max_missed_payments: 3
-    surrender_percentages:
-      early: 0.5  # less than 3 years
-      standard: 0.8  # 3+ years
-    cash_value_premium_fraction_first_year: 0.3  # fraction of premium to cash value in year 1
-    cash_value_premium_fraction_later: 0.6  # fraction of premium to cash value after year 1
-    loan_to_value_ratio: 0.9  # max fraction of available cash value borrowable
-    # Term-life premium multiplier by attained age (interpolated). Modeling assumption shaped like
-    # level-term rate curves; not a published table, so no vintage stamp.
-    term_age_multipliers: {20: 1.0, 25: 1.1, 30: 1.3, 35: 1.6, 40: 2.1, 45: 2.8, 50: 3.8, 55: 5.2, 60: 7.1, 65: 10.0, 70: 15.0, 75: 23.0, 80: 35.0, 85: 55.0}
-  annuity:
-    default_interest_rate: 3.0  # percentage
-    default_payout_start_age: 65
-    default_surrender_charge_years: 7
-    default_surrender_charge_rate: 7.0  # percentage
-    default_period_certain_years: 10
-    max_projection_age: 120  # actuarial horizon for annuity-factor integration
-    survival_probability_cutoff: 0.001  # stop integrating once survival falls below this
-  general:
-    default_premium_increase_rate: 3.0  # percentage
-    default_max_claims_per_year: 3
   pension:
     # The Simplified Method's number of anticipated monthly payments (an employee's after-tax basis is
     # recovered tax-free over them): [maximum age, payments] for one life, [maximum combined age, payments]
@@ -910,15 +883,8 @@ insurance:
     # Worksheet Tables 1 and 2 (irs.gov/publications/p575, fetched 2026-10-18), IRC §72(d)(1)(B)
     simplified_method_single: [[55, 360], [60, 310], [65, 260], [70, 210], [200, 160]]
     simplified_method_joint: [[110, 410], [120, 360], [130, 310], [140, 260], [400, 210]]
-    # Interest rate for a lump sum's present value and the actuarial survivor reduction when the plan does
-    # not state them: a modeling assumption (not the IRC §417(e) segment rates), so no vintage.
-    lump_sum_interest_rate: 5.0
 
 debt:
-  credit_card:
-    default_interest_rate: 18.0  # percentage
-    default_minimum_payment_percent: 2.0  # percentage
-    default_minimum_payment_floor: 25.0  # dollars, typical card minimum-payment floor
   student_loan:
     # vintage: statutory, source: IRC §221(b)(1) above-the-line interest deduction cap (MAGI phase-out: tax_years)
     interest_deduction_limit: 2500  # dollars per year
@@ -934,9 +900,6 @@ debt:
       principal_match_monthly: 50.0
       forgiveness_years: 30
       forgiveness_taxable: true  # ARPA §9675 exclusion ended with 2025 discharges
-  # Interest on unpaid bills carried into the next year (Person.debt). Modeling assumption, not a
-  # published figure: null charges the credit-card rate above.
-  unpaid_balance_interest_rate: null
 
 housing:
   # PMI charged (a twelfth a month) while loan-to-value exceeds the threshold, then dropped.
@@ -948,8 +911,6 @@ housing:
   # 2026-10-18)
   pmi_ltv_threshold: 80.0  # percent LTV (cancellation date)
   pmi_termination_ltv: 78.0  # percent LTV (termination date)
-  closing_cost_percent: 2.0  # percent of purchase price paid at purchase
-  selling_cost_percent: 6.0  # percent of sale price paid at sale (agent commission, etc.)
   # vintage: statutory, source: IRC §121 primary-residence capital-gains exclusion (unindexed)
   section_121_exclusion:
     single: 250000
@@ -990,18 +951,6 @@ dependents:
   actc_earned_income_threshold: 2500
   actc_rate: 15.0
 
-# Stock compensation defaults. These are modeling conventions rather than published figures, so
-# they carry no vintage stamp. A stock plan that names no schedule uses default_schedule; the
-# "even" preset spreads a grant evenly over default_vesting_years.
-equity_comp:
-  default_schedule: four_year   # four_year | three_year | front_loaded | back_loaded | even
-  default_vesting_years: 4
-
-# Payroll timing (jobs pay monthly; a yearly bonus is paid in bonus_month). A modeling convention, not a
-# published figure.
-payroll:
-  bonus_month: 3  # month (1-12) a yearly bonus is paid in
-
 # Estate settlement. inherited_pretax_mode controls how a non-spouse beneficiary receives an
 # inherited pre-tax retirement balance: "ten_year" applies the SECURE Act 10-year rule (the
 # balance keeps growing and pays out an even slice each year over ten years), while "lump_sum"
@@ -1009,36 +958,6 @@ payroll:
 # vintage: 2020, source: SECURE Act §401 (10-year rule for non-eligible designated beneficiaries)
 estate:
   inherited_pretax_mode: ten_year  # ten_year | lump_sum
-
-# Economy-wide rates driving account returns, wage growth, and inflation. A single
-# EconomyModel per simulation reads this section and answers per-year rate queries.
-# The defaults are long-run assumptions; in `mode: fixed` every account without its own rate grows
-# at them every year. See docs/configuration.md for path/stochastic modes.
-economy:
-  mode: fixed  # fixed | path | stochastic
-  inflation: 3.0          # percent CPI (drives spending/rent increases when opted in)
-  wage_growth: 3.0        # percent nominal wage growth (salary increases when opted in)
-  equity_return: 7.0      # percent (brokerage / IRA / 529 default return)
-  bond_return: 3.0        # percent
-  cash_yield: 0.0         # percent (bank account default interest)
-  home_appreciation: 4.0  # percent home value appreciation
-  paths: {}               # PATH mode: {rate_name: {year: percent, ...}, ...}
-  stochastic:             # STOCHASTIC mode distribution parameters (percent)
-    equity_mean: 7.0
-    equity_vol: 15.0
-    bond_mean: 3.0
-    bond_vol: 5.0
-    inflation_mean: 3.0
-    inflation_vol: 1.5
-    cash_yield_mean: 0.0
-    cash_yield_vol: 0.5
-    home_appreciation_mean: 4.0
-    home_appreciation_vol: 6.0
-    wage_growth_mean: 3.0
-    wage_growth_vol: 1.0
-    equity_bond_correlation: 0.1
-    equity_inflation_correlation: -0.1
-    bond_inflation_correlation: -0.2
 
 # Healthcare, Medicare & long-term care. Opt-in agents (MedicalCosts, Medicare,
 # LongTermCare) read this section; a simulation with none constructed is unaffected. Dollar
@@ -1058,10 +977,6 @@ healthcare:
     - {max_age: 74,  annual_cost: 1600}
     - {max_age: 84,  annual_cost: 1800}
     - {max_age: 200, annual_cost: 2600}
-  # Percentage points medical inflation runs above CPI.
-  # vintage: 2025, source: CMS National Health Expenditure Projections 2025-2034, Tables 1 and 5:
-  # per-capita out-of-pocket spending grows 4.4% a year 2024-2034 against 2.45% CPI-U (+2.0 points).
-  medical_inflation_premium: 2.0
   medicare:
     eligibility_age: 65
     # Part A is premium-free with sufficient work history (documented simplification).
@@ -1192,6 +1107,8 @@ tax_years:
     limit_hsa_self: 3650
     limit_hsa_family: 7300
     gift_exclusion: 16000
+    # vintage: 2022, source: IRS Rev. Proc. 2021-45 (the 2022 inflation adjustments) (IRC §911(b)(2)(D), foreign earned income exclusion)
+    foreign_earned_income_exclusion: 112000
     rmd_start_age: 73
     # vintage: 2022, source: IRS Rev. Proc. 2021-45 §3.03 (MFS set explicitly: its 15% bound is not always half the
     # joint one)
@@ -1251,6 +1168,8 @@ tax_years:
     limit_hsa_self: 3850
     limit_hsa_family: 7750
     gift_exclusion: 17000
+    # vintage: 2023, source: IRS Rev. Proc. 2022-38 (IRC §911(b)(2)(D), foreign earned income exclusion)
+    foreign_earned_income_exclusion: 120000
     rmd_start_age: 73
     # vintage: 2023, source: IRS Rev. Proc. 2022-38 §3.03 (MFS set explicitly: its 15% bound is not always half the
     # joint one)
@@ -1313,6 +1232,8 @@ tax_years:
     limit_health_fsa: 3200
     limit_commuter_monthly: 315
     gift_exclusion: 18000
+    # vintage: 2024, source: IRS Rev. Proc. 2023-34 (IRC §911(b)(2)(D), foreign earned income exclusion)
+    foreign_earned_income_exclusion: 126500
     rmd_start_age: 73
     # vintage: 2024, source: IRS Rev. Proc. 2023-34 §3.03 (MFS set explicitly: its 15% bound is not always half the
     # joint one)
@@ -1442,6 +1363,8 @@ tax_years:
     limit_health_fsa: 3300
     limit_commuter_monthly: 325
     gift_exclusion: 19000
+    # vintage: 2025, source: IRS Rev. Proc. 2024-40; Instructions for Form 2555 (2025) (IRC §911(b)(2)(D), foreign earned income exclusion)
+    foreign_earned_income_exclusion: 130000
     rmd_start_age: 73
     # vintage: 2025, source: IRS Rev. Proc. 2024-40 §2.03 (MFS set explicitly: its 15% bound is not always half the
     # joint one)
@@ -1571,6 +1494,8 @@ tax_years:
     limit_health_fsa: 3400
     limit_commuter_monthly: 340
     gift_exclusion: 19000
+    # vintage: 2026, source: IRS Rev. Proc. 2025-32; IRS newsroom, 2026 inflation adjustments (IRC §911(b)(2)(D), foreign earned income exclusion)
+    foreign_earned_income_exclusion: 132900
     rmd_start_age: 73
     # vintage: 2026, source: IRS Rev. Proc. 2025-32 §4.03 (MFS set explicitly: its 15% bound is not always half the
     # joint one)

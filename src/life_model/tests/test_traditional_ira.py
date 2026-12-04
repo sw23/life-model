@@ -115,6 +115,23 @@ class TestTraditionalIRATaxSemantics(unittest.TestCase):
         self.assertEqual(person.income.fica_wages, 0)
         self.assertEqual(person.income.penalties, 0)
 
+    def test_other_distributions_count_toward_the_minimum(self):
+        """Every distribution in the year counts toward its required minimum: after January's twelfth, a draw of half
+        the minimum leaves 5/12 of it, paid as the twelfths of February to June; a draw of the whole minimum leaves
+        nothing more to pay."""
+        for drawn_share, twelfths in ((0.5, 6), (1.0, 1)):
+            with self.subTest(drawn_share=drawn_share):
+                person = _person_at(age=75, year=2020)
+                trad = TraditionalIRA(person, balance=100000, growth_pct=0)
+                trad.on_year_start()
+                minimum = trad.rmd_for_year
+                self.assertGreater(minimum, 0)
+                run_months(person.model, trad.pre_step, months=[1])
+                person.withdraw_from_traditional_iras(minimum * drawn_share)
+                run_months(person.model, trad.pre_step, months=range(2, 13))
+                self.assertAlmostEqual(trad.stat_required_min_distrib, minimum * twelfths / 12, places=6)
+                self.assertAlmostEqual(trad.balance, 100000 - minimum * max(1.0, drawn_share + 1 / 12), places=6)
+
     def test_no_rmd_before_start_age(self):
         person = _person_at(age=60, year=2020)
         trad = TraditionalIRA(person, balance=100000, growth_pct=0)

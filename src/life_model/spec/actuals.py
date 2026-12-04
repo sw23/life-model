@@ -8,8 +8,11 @@
 ``HouseholdSpec.actuals`` maps a tax year to an :class:`ActualRecords`: the filed Form 1040 and its
 schedules (by the official line numbers of that year), W-2s, 1099s, the state return, a paystub,
 year-end statement balances and a few spending totals. The builder ignores them; ``life-model
-reconcile`` (:mod:`life_model.reconciliation`) compares them with the simulated year. Real documents
-belong in ``my-models/`` (git-ignored), never in a tracked file.
+reconcile`` (:mod:`life_model.countries.us.reconcile.reconciliation`) compares them with the simulated
+year. Real documents belong in ``my-models/`` (git-ignored), never in a tracked file.
+
+The records are U.S. forms, a field the U.S. spec fragment keeps in its legacy placement (``actuals``): spec models
+of the forms' lines and boxes only, which the U.S. pack's reconciler (``Country.reconciler``) reads.
 
 Line names are the official ones for the year (:data:`FORM_1040_LINES`, :data:`SCHEDULE_LINES`):
 ``"1a"``, ``"11"`` (2024) or ``"11a"`` (2025), ``"12e"``... Every amount is in dollars of that year,
@@ -393,12 +396,14 @@ class W2(SpecModel):
     person: Identifier | None = spec_field(None, description="Person id of the employee (the only adult when unset).")
     employer: str = spec_field(description="Employer name (matches the job's company).")
     boxes: dict[str, Money] = spec_field(
-        default_factory=dict, description="Box number -> amount, e.g. {'1': 85000, '2': 9100, '3': 92000}.", unit="USD"
+        default_factory=dict,
+        description="Box number -> amount, e.g. {'1': 85000, '2': 9100, '3': 92000}.",
+        unit="money",
     )
     box12: dict[str, Money] = spec_field(
         default_factory=dict,
         description="Box 12 code -> amount, e.g. {D: 7000} (pre-tax 401k), AA (Roth 401k), W (HSA).",
-        unit="USD",
+        unit="money",
     )
 
 
@@ -413,7 +418,7 @@ class InformationReturn(SpecModel):
     account: Identifier | None = spec_field(
         None, description="Id of the spec account or debt it reports on (lets reconcile compare that account's flows)."
     )
-    boxes: dict[str, Money] = spec_field(default_factory=dict, description="Box -> amount.", unit="USD")
+    boxes: dict[str, Money] = spec_field(default_factory=dict, description="Box -> amount.", unit="money")
     code: str | None = spec_field(None, description="1099-R box 7 distribution code; 1099-B short/long term.")
 
 
@@ -421,10 +426,10 @@ class StateReturnActuals(SpecModel):
     """The filed state return."""
 
     state: str = spec_field(description="Two-letter state.")
-    agi: Money | None = spec_field(None, description="State AGI / income.", unit="USD")
-    taxable_income: Money | None = spec_field(None, description="State taxable income.", unit="USD")
-    tax: Money | None = spec_field(None, description="State income tax (before payments).", unit="USD")
-    withheld: Money | None = spec_field(None, description="State tax withheld.", unit="USD")
+    agi: Money | None = spec_field(None, description="State AGI / income.", unit="money")
+    taxable_income: Money | None = spec_field(None, description="State taxable income.", unit="money")
+    tax: Money | None = spec_field(None, description="State income tax (before payments).", unit="money")
+    withheld: Money | None = spec_field(None, description="State tax withheld.", unit="money")
     lines: dict[str, Money] = spec_field(default_factory=dict, description="Other lines by the state form's numbers.")
 
 
@@ -433,17 +438,17 @@ class Paystub(SpecModel):
 
     person: Identifier | None = spec_field(None, description="Employee's person id.")
     employer: str | None = spec_field(None, description="Employer name.")
-    gross_monthly: NonNegativeMoney | None = spec_field(None, description="Gross pay.", unit="USD/month")
+    gross_monthly: NonNegativeMoney | None = spec_field(None, description="Gross pay.", unit="money/month")
     pretax_deductions_monthly: dict[str, NonNegativeMoney] = spec_field(
         default_factory=dict,
         description="Pre-tax deductions by name: 401k, roth_401k, health, dental_vision, hsa, fsa, dependent_care_fsa, "
         "commuter.",
-        unit="USD/month",
+        unit="money/month",
     )
     federal_withholding_monthly: NonNegativeMoney | None = spec_field(
-        None, description="Federal withholding.", unit="USD/month"
+        None, description="Federal withholding.", unit="money/month"
     )
-    net_monthly: NonNegativeMoney | None = spec_field(None, description="Net pay.", unit="USD/month")
+    net_monthly: NonNegativeMoney | None = spec_field(None, description="Net pay.", unit="money/month")
 
 
 class ReturnActuals(SpecModel):
@@ -456,12 +461,12 @@ class ReturnActuals(SpecModel):
     form_1040: dict[str, Money] = spec_field(
         default_factory=dict,
         description="Form 1040 line -> amount, by that year's line numbers ('1a', '11', '12e').",
-        unit="USD",
+        unit="money",
     )
     schedules: dict[str, dict[str, Money]] = spec_field(
         default_factory=dict,
         description="Schedule ('1', '1-A', '2', '3', 'A', 'B', 'D') -> line -> amount.",
-        unit="USD",
+        unit="money",
     )
     state_return: StateReturnActuals | None = spec_field(None, description="The state return.")
 
@@ -469,18 +474,18 @@ class ReturnActuals(SpecModel):
 class SpendingActuals(SpecModel):
     """Year totals from bank/card statements, for calibration against the model's assumptions."""
 
-    living_annual: NonNegativeMoney | None = spec_field(None, description="Living spending.", unit="USD/year")
+    living_annual: NonNegativeMoney | None = spec_field(None, description="Living spending.", unit="money/year")
     medical_out_of_pocket_annual: NonNegativeMoney | None = spec_field(
-        None, description="Out-of-pocket medical.", unit="USD/year"
+        None, description="Out-of-pocket medical.", unit="money/year"
     )
     medicare_premiums_annual: NonNegativeMoney | None = spec_field(
-        None, description="Medicare premiums.", unit="USD/year"
+        None, description="Medicare premiums.", unit="money/year"
     )
     dependent_costs_annual: NonNegativeMoney | None = spec_field(
-        None, description="Child and dependent costs.", unit="USD/year"
+        None, description="Child and dependent costs.", unit="money/year"
     )
     housing_annual: NonNegativeMoney | None = spec_field(
-        None, description="Rent / mortgage / property costs.", unit="USD/year"
+        None, description="Rent / mortgage / property costs.", unit="money/year"
     )
 
 
@@ -490,10 +495,10 @@ class ActualRecords(SpecModel):
     form_1040: dict[str, Money] = spec_field(
         default_factory=dict,
         description="The household's Form 1040 lines when it files one return (else use 'returns').",
-        unit="USD",
+        unit="money",
     )
     schedules: dict[str, dict[str, Money]] = spec_field(
-        default_factory=dict, description="Schedules of that single return: schedule -> line -> amount.", unit="USD"
+        default_factory=dict, description="Schedules of that single return: schedule -> line -> amount.", unit="money"
     )
     state_return: StateReturnActuals | None = spec_field(None, description="State return of that single return.")
     returns: list[ReturnActuals] = spec_field(
@@ -505,7 +510,7 @@ class ActualRecords(SpecModel):
     balances: dict[Identifier, NonNegativeMoney] = spec_field(
         default_factory=dict,
         description="Year-end (December 31) statement balances by spec account or debt id (debts as positive balances).",
-        unit="USD",
+        unit="money",
     )
     spending: SpendingActuals | None = spec_field(None, description="Spending totals for calibration.")
     notes: str | None = spec_field(None, description="Free text.")

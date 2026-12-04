@@ -5,6 +5,7 @@
 import html
 
 from ..base_classes import Loan
+from ..jurisdiction import Jurisdiction
 from ..people.person import Person
 
 
@@ -25,6 +26,8 @@ class CarLoan(Loan):
         remaining_months: int | None = None,
         extra_principal_monthly: float = 0.0,
         schedule: str = "contract",
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         """Models a car loan for a person
 
@@ -64,6 +67,8 @@ class CarLoan(Loan):
             remaining_months=remaining_months,
             extra_principal_monthly=extra_principal_monthly,
             schedule=schedule,
+            jurisdiction=jurisdiction,
+            currency=currency,
         )
         self.name = name
         self.model.registries.car_loans.register(owner, self)

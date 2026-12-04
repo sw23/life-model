@@ -37,6 +37,8 @@ import math
 from dataclasses import dataclass
 from typing import Literal
 
+from ..currency import format_amount
+
 MortgageRateCompounding = Literal["monthly", "semiannual"]
 
 
@@ -150,6 +152,7 @@ def resolve_loan_terms(
     monthly_payment: float | None = None,
     names: dict[str, str] | None = None,
     schedule: str = "contract",
+    currency: str | None = None,
 ) -> LoanTerms:
     """Resolve a loan's terms from the inputs a statement shows.
 
@@ -163,6 +166,7 @@ def resolve_loan_terms(
         names: How to name each argument in an error (e.g. ``{"current_balance": "balance"}``).
         schedule: ``"contract"`` (the original terms rule) or ``"statement"`` (trust the statement's balance;
             see the module docstring).
+        currency: The loan's currency, which an error writes its amounts in (None: the default country's).
 
     Returns:
         The resolved :class:`LoanTerms`.
@@ -174,6 +178,9 @@ def resolve_loan_terms(
 
     def name(arg: str) -> str:
         return names.get(arg, arg)
+
+    def money(value: float) -> str:
+        return format_amount(value, currency, ",.2f")
 
     origin = parse_origination(origination)
     if origin is not None:
@@ -209,6 +216,7 @@ def resolve_loan_terms(
             current_balance=current_balance,
             monthly_payment=monthly_payment,
             name=name,
+            currency=currency,
         )
 
     # Months: payments made + remaining = term (one month of slack for the first-payment convention).
@@ -270,7 +278,7 @@ def resolve_loan_terms(
         if balance > schedule + tolerance:
             raise LoanTermsError(
                 name("current_balance"),
-                f"${balance:,.2f} is above the ${schedule:,.2f} the original schedule leaves after {payments_made} "
+                f"{money(balance)} is above the {money(schedule)} the original schedule leaves after {payments_made} "
                 "payments: recheck the original amount, rate, term or origination (a lower balance is a prepaid "
                 "loan), or, for a loan behind on its payments, trust the statement's balance with schedule "
                 "'statement'",
@@ -285,15 +293,15 @@ def resolve_loan_terms(
         if payment < required - max(1.0, 0.005 * required):
             raise LoanTermsError(
                 name("monthly_payment"),
-                f"${payment:,.2f} does not pay ${balance:,.2f} off in {remaining_months} months "
-                f"(that takes ${required:,.2f}; is escrow included?)",
+                f"{money(payment)} does not pay {money(balance)} off in {remaining_months} months "
+                f"(that takes {money(required)}; is escrow included?)",
             )
 
     if term_months is None:
         months = months_to_pay_off(balance, rate_pct, payment)
         if months is None:
             raise LoanTermsError(
-                name("monthly_payment"), f"${payment:,.2f} never pays the loan off (below the interest)"
+                name("monthly_payment"), f"{money(payment)} never pays the loan off (below the interest)"
             )
         term_months = (payments_made or 0) + months
     original = original_amount if original_amount is not None else balance
@@ -318,8 +326,13 @@ def _resolve_from_statement(
     current_balance: float | None,
     monthly_payment: float | None,
     name,
+    currency: str | None = None,
 ) -> LoanTerms:
     """``schedule="statement"``: amortize the statement's balance (see the module docstring)."""
+
+    def money(value: float) -> str:
+        return format_amount(value, currency, ",.2f")
+
     if current_balance is None:
         raise LoanTermsError(
             name("current_balance"), 'schedule "statement" amortizes the statement\'s current balance: give it'
@@ -340,15 +353,15 @@ def _resolve_from_statement(
         if payment < required - max(1.0, 0.005 * required):
             raise LoanTermsError(
                 name("monthly_payment"),
-                f"${payment:,.2f} does not pay ${current_balance:,.2f} off in {remaining_months} months "
-                f"(that takes ${required:,.2f})",
+                f"{money(payment)} does not pay {money(current_balance)} off in {remaining_months} months "
+                f"(that takes {money(required)})",
             )
     months = remaining_months
     if months is None:
         months = months_to_pay_off(current_balance, rate_pct, payment)
         if months is None:
             raise LoanTermsError(
-                name("monthly_payment"), f"${payment:,.2f} never pays the loan off (below the interest)"
+                name("monthly_payment"), f"{money(payment)} never pays the loan off (below the interest)"
             )
     made = payments_made or 0
     return LoanTerms(

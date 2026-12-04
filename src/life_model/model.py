@@ -3,21 +3,33 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
+import functools
+import hashlib
+import random
 from collections.abc import Callable
 from datetime import datetime
 from enum import Enum
 from math import e as const_e
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import mesa
 import pandas as pd
 from pandas.io.formats.style import Styler
 
+from .config.config_set import ConfigSet
 from .config.financial_config import FinancialConfig
+from .config.models import CostLevels, MissingCostLevelsError
+from .countries import default_country as registry_default_country
+from .countries import get_country
+from .currency import format_money, get_currency
+from .frame_columns import StatList
 from .ledger import LEDGER_COLUMNS, CashFlowLedger
+from .people.country_profile import accepts_aliases
 from .registry import ModelRegistries
 
 if TYPE_CHECKING:
+    from .config.models import BaseFinancialConfigModel
+    from .fx import FxService
     from .results import RunResult
 
 
@@ -29,7 +41,9 @@ def continous_interest(principal: float, rate: float, elapsed_time_periods: int 
     return principal * pow(const_e, (rate / 100) * elapsed_time_periods) - principal
 
 
-FMT_MONEY = "${:,.0f}"
+#: The format of a :class:`MoneyStat` column: :func:`~life_model.currency.format_money` (whole units). The
+#: model's styled tables show it in the model's reporting currency.
+FMT_MONEY = format_money
 
 
 def round_money(amount: float) -> float:
@@ -68,19 +82,20 @@ class Stat:
         self,
         name: str,
         title: str | None = None,
-        fmt: str | None = None,
+        fmt: str | Callable[[float], str] | None = None,
         aggregator: Callable | None = None,
         *,
         description: str = "",
         default=0,
         flow: bool = False,
+        country: str | None = None,
     ):
         """Stat
 
         Args:
             name (str): Name of stat.
             title (str, optional): Title of stat.
-            fmt (str, optional): Format string for printing.
+            fmt (str | Callable, optional): Format string (or formatter callable) for printing.
             aggregator (Callable, optional): Function to aggregate stat values. Default is sum().
             description (str, optional): What the stat measures (rendered into docs/outputs.md).
             default (optional): Model-level value when no agent owns the stat (an aggregator such as
@@ -88,6 +103,8 @@ class Stat:
             flow (bool, optional): A flow over the year (income, taxes, spending) rather than a balance
                 read at year end. Flow stats accumulate month by month and are reset to 0 after each
                 year's row is collected (keyword-only).
+            country (str, optional): The country whose column this is (``"US"`` for the U.S. columns),
+                None for a neutral column (keyword-only; see :mod:`life_model.frame_columns`).
         """
         self.name = name
         self.title = title or name
@@ -96,6 +113,7 @@ class Stat:
         self.description = description
         self.default = default
         self.flow = flow
+        self.country = country
 
     def model_reporter(self, model: "LifeModel"):
         """Aggregate the stat over the agents whose class declares it in ``STATS_OWNED``.
@@ -115,8 +133,49 @@ class Stat:
 
 
 class MoneyStat(Stat):
-    def __init__(self, name: str, title: str | None = None, description: str = "", *, flow: bool = False):
-        super().__init__(name, title, FMT_MONEY, description=description, flow=flow)
+    def __init__(
+        self,
+        name: str,
+        title: str | None = None,
+        description: str = "",
+        *,
+        flow: bool = False,
+        country: str | None = None,
+    ):
+        super().__init__(name, title, FMT_MONEY, description=description, flow=flow, country=country)
+
+    def model_reporter(self, model: "LifeModel"):
+        """The stat's sum, as :meth:`Stat.model_reporter`; in a model that holds more than one currency, each owner's
+        value is first converted from its currency (``model.agent_currencies``) into the reporting currency: a flow
+        at the year's average rate, a balance at the current month's rate. A one-currency model adds
+        the raw values."""
+        if not model.multi_currency:
+            return super().model_reporter(model)
+        name, reporting, currencies = self.name, model.reporting_currency, model.agent_currencies
+        fx, year, month = model.fx, model.year, model.month
+        rates: dict[str, float] = {}
+        values = []
+        for agent in model.agents:
+            if name not in agent.STATS_OWNED:
+                continue
+            value = getattr(agent, name)
+            currency = reporting if agent.STATS_IN_REPORTING_CURRENCY else currencies.get(agent.unique_id, reporting)
+            if currency != reporting and value:
+                rate = rates.get(currency)
+                if rate is None:
+                    rate = rates[currency] = (
+                        fx.annual_average(currency, reporting, year)
+                        if self.flow
+                        else fx.rate(currency, reporting, year, month)
+                    )
+                value = value * rate
+            values.append(value)
+        departed = model._departed_flows.get(name) if self.flow else None
+        if departed:
+            values.append(departed)
+        if not values:
+            return self.default
+        return self.aggregator(values)
 
 
 class EventKind(str, Enum):
@@ -148,6 +207,18 @@ class EventKind(str, Enum):
     MORTGAGE_PREPAYMENT = "mortgage_prepayment"
     CASH_RESERVED = "cash_reserved"
     CLOSING_SHORTFALL = "closing_shortfall"
+    # A move between countries, in the order Person.move posts them.
+    MOVED_COUNTRY = "moved_country"
+    EMIGRATED = "emigrated"
+    IMMIGRATED = "immigrated"
+    CONTRIBUTION_STOPPED = "contribution_stopped"
+    HEALTH_SYSTEM_SWITCHED = "health_system_switched"
+    MORTALITY_TABLE_SWITCHED = "mortality_table_switched"
+    SPENDING_CONVERTED = "spending_converted"
+    SPENDING_REPLACED = "spending_replaced"
+    JOB_ENDED_BY_MOVE = "job_ended_by_move"
+    JOB_KEPT_REMOTE = "job_kept_remote"
+    ACCOUNT_CONVERTED = "account_converted"
 
     @property
     def is_detail(self) -> bool:
@@ -187,6 +258,27 @@ EVENT_KIND_DOCS: dict[str, str] = {
     "closing_shortfall": "A cash-funded closing lacked the bank cash its terms require, so the purchase closed on the "
     "required down payment through the payment waterfall (amount: the bank cash missing; details: required, "
     "available).",
+    "moved_country": "A person moved to another country (details: from_country, to_country, residence); the move's "
+    "steps follow as the typed events below, in this order.",
+    "emigrated": "The old country's tax system ran its departure rules (on_emigrate; details: country).",
+    "immigrated": "The new country's tax system ran its arrival rules (on_immigrate; details: country).",
+    "contribution_stopped": "A move made the owner ineligible for an account kind, so its planned contribution was "
+    "closed (account; cause: the eligibility rule's reason; details: account_kind).",
+    "health_system_switched": "The person's public health system became the new country's (details: from_country, "
+    "to_country).",
+    "mortality_table_switched": "The person's mortality table became the new country's (details: from_country, "
+    "to_country, table: None for a country without one).",
+    "spending_converted": "The spending budget was converted into the new country's currency at the month's rate and "
+    "grows with that currency's inflation (amount: the new base; details: from_currency, to_currency, rate, "
+    "old_base).",
+    "spending_replaced": "The move's new_spending replaced the spending budget (base, growth, lines and schedule), in "
+    "the new country's currency (amount: the new base; details: from_currency, to_currency, rate, old_base).",
+    "job_ended_by_move": "A job in the old country ended because its owner moved to a country it is not remote_from "
+    "(cause: the company; details: country).",
+    "job_kept_remote": "A job in the old country continues after the move because it is remote_from the new country; "
+    "its pay is converted into the payee's bank currency (cause: the company; details: country).",
+    "account_converted": "An account became another kind of its country at the age its rules force it to (an RRSP "
+    "becoming a RRIF; account; details: from_kind, to_kind).",
 }
 
 _DETAIL_KINDS = frozenset(
@@ -242,6 +334,8 @@ class Event:
         self.month: int | None = None
         self.person_name: str | None = getattr(person, "name", person)
         self.person_id: int | None = getattr(person, "unique_id", None)
+        #: The currency of :attr:`amount` in the generated message (the person's model's reporting currency).
+        self._currency: str | None = getattr(getattr(person, "model", None), "reporting_currency", None)
         self.amount = amount
         from .ledger import account_label, describe_account
 
@@ -255,14 +349,14 @@ class Event:
 
     def _auto_message(self) -> str:
         who = self.person_name or "Someone"
-        amount = f"${self.amount:,.0f}" if self.amount is not None else ""
+        amount = format_money(self.amount, self._currency) if self.amount is not None else ""
         account = self.account_name or "an account"
         because = f" to {self.cause}" if self.cause else ""
         target = self.details.get("target")
         if self.kind == EventKind.FORCED_SALE:
             return f"{who} sold {amount} of {account}{because}"
         if self.kind == EventKind.PRETAX_WITHDRAWAL:
-            sized = f" (solver target ${target:,.0f})" if target is not None else ""
+            sized = f" (solver target {format_money(target, self._currency)})" if target is not None else ""
             return f"{who} withdrew {amount} pre-tax from {account}{sized}{because}"
         if self.kind == EventKind.WITHDRAWAL:
             return f"{who} withdrew {amount} from {account}{because}"
@@ -438,7 +532,9 @@ class LifeModelDataCollector(mesa.DataCollector):
 
 
 class LifeModel(mesa.Model):
-    STATS: ClassVar[list[MoneyStat]] = [
+    #: The core model-frame columns that are ``get_yearly_stat_df``'s defaults (neutral; a country's own columns
+    #: are its pack's ``Country.frame_columns``, see :mod:`life_model.frame_columns`).
+    CORE_STATS: ClassVar[list[Stat]] = [
         MoneyStat(
             "stat_gross_income", "Income", "Gross income made in the year (salary, bonus, RSU vests).", flow=True
         ),
@@ -448,27 +544,10 @@ class LifeModel(mesa.Model):
             "Bank account balances at year end, after December's bills and the taxes.",
         ),
         MoneyStat("stat_brokerage_balance", "Brokerage Balance", "Taxable brokerage balances at year end."),
-        MoneyStat("stat_401k_balance", "401k Balance", "401k balances (pre-tax plus Roth) at year end."),
-        MoneyStat(
-            "stat_useable_balance", "Useable Balance", "Balances usable without penalty (banks, 401ks past 59.5)."
-        ),
         MoneyStat("stat_debt", "Debt", "Unpaid-bills debt plus outstanding loan and mortgage balances."),
-        MoneyStat(
-            "stat_taxes_paid",
-            "Taxes",
-            "All taxes paid in the year: federal, state, payroll, NIIT, net of credits.",
-            flow=True,
-        ),
         MoneyStat(
             "stat_money_spent", "Spending", "Living expenses plus one-time expenses charged in the year.", flow=True
         ),
-        MoneyStat(
-            "stat_retirement_contrib",
-            "401k Contrib",
-            "Employee 401k deferrals (pre-tax and Roth) in the year.",
-            flow=True,
-        ),
-        MoneyStat("stat_retirement_match", "401k Match", "Employer 401k match in the year.", flow=True),
         MoneyStat("stat_required_min_distrib", "RMDs", "Required minimum distributions taken in the year.", flow=True),
         MoneyStat(
             "stat_housing_costs", "Housing", "Mortgage payments, home expenses and rent paid in the year.", flow=True
@@ -476,7 +555,6 @@ class LifeModel(mesa.Model):
         MoneyStat(
             "stat_interest_paid", "Interest Paid", "Interest charged on mortgages, loans and carried debt.", flow=True
         ),
-        MoneyStat("stat_ss_income", "SS Income", "Social Security benefits received in the year.", flow=True),
         MoneyStat(
             "stat_charitable_donations",
             "Charity",
@@ -485,13 +563,8 @@ class LifeModel(mesa.Model):
         ),
     ]
 
-    EXTRA_STATS: ClassVar[list[Stat]] = [
-        MoneyStat("stat_taxes_paid_federal", "Federal Taxes", "Federal income tax, including penalties.", flow=True),
-        MoneyStat("stat_taxes_paid_state", "State Taxes", "State income tax.", flow=True),
-        MoneyStat("stat_taxes_paid_ss", "SS Taxes", "Social Security payroll tax.", flow=True),
-        MoneyStat(
-            "stat_taxes_paid_medicare", "Medicare Taxes", "Medicare payroll tax (incl. the additional tax).", flow=True
-        ),
+    #: The other core model-frame columns.
+    CORE_EXTRA_STATS: ClassVar[list[Stat]] = [
         MoneyStat("stat_premium_payments", "Life Ins Premiums", "Life insurance premiums paid in the year.", flow=True),
         MoneyStat("stat_cash_value", "Life Ins Cash Value", "Whole-life cash value."),
         MoneyStat("stat_death_benefit_paid", "Death Benefits", "Life insurance death benefits paid out.", flow=True),
@@ -500,38 +573,19 @@ class LifeModel(mesa.Model):
             "stat_dependent_costs", "Dependent Costs", "Child and dependent costs charged in the year.", flow=True
         ),
         MoneyStat("stat_pension_income", "Pension Income", "Defined-benefit pension income received.", flow=True),
-        MoneyStat("stat_taxes_paid_niit", "NIIT", "Net investment income tax.", flow=True),
         MoneyStat("stat_capital_gains", "Capital Gains", "Net capital gains realized (after loss netting).", flow=True),
         MoneyStat("stat_stock_vested", "Stock Vested", "Value of stock compensation vesting in the year.", flow=True),
         MoneyStat("stat_stock_unvested", "Stock Unvested", "Value of unvested stock grants at year end."),
-        MoneyStat(
-            "stat_itemized_deductions",
-            "Itemized Deductions",
-            "Itemized deductions claimed (0 when standard was taken).",
-            flow=True,
-        ),
-        MoneyStat("stat_tax_credits", "Credits", "Tax credits (child tax credit, ...) claimed.", flow=True),
-        MoneyStat(
-            "stat_tax_penalties",
-            "Penalties",
-            "Additional taxes (early-withdrawal penalties); part of Federal Taxes.",
-            flow=True,
-        ),
         MoneyStat(
             "stat_net_worth",
             "Net Worth",
             "Assets minus liabilities at year end (the household balance sheet the conservation check uses).",
         ),
-        MoneyStat("stat_traditional_ira_balance", "Traditional IRA Balance", "Traditional IRA balances at year end."),
-        MoneyStat("stat_roth_ira_balance", "Roth IRA Balance", "Roth IRA balances at year end."),
-        MoneyStat("stat_hsa_balance", "HSA Balance", "Health savings account balances at year end."),
-        MoneyStat("stat_529_balance", "529 Balance", "529 education plan balances at year end."),
         MoneyStat(
             "stat_fixed_income_balance",
             "Fixed Income Balance",
             "CDs, Treasuries, I bonds and bond funds (fixed-income holdings) at year end.",
         ),
-        MoneyStat("stat_inherited_ira_balance", "Inherited IRA Balance", "Inherited (10-year rule) IRA balances."),
         MoneyStat(
             "stat_cash_reserve_balance",
             "Cash Reserve Balance",
@@ -543,36 +597,20 @@ class LifeModel(mesa.Model):
         MoneyStat("stat_home_value", "Home Value", "Market value of homes owned at year end."),
         MoneyStat("stat_home_equity", "Home Equity", "Home value minus the mortgage balance."),
         MoneyStat("stat_mortgage_principal", "Mortgage Principal", "Mortgage balances at year end."),
-        MoneyStat("stat_agi", "AGI", "Adjusted gross income on the year's returns.", flow=True),
-        MoneyStat("stat_taxable_income", "Taxable Income", "Taxable income on the year's returns.", flow=True),
-        Stat(
-            "stat_marginal_rate",
-            "Marginal Rate",
-            "{:.0f}%",
-            max,
-            description="Federal ordinary bracket rate (percent) of the last taxable dollar (max across returns).",
-        ),
-        Stat(
-            "stat_standard_deduction_taken",
-            "Standard Deduction Taken",
-            None,
-            max,
-            description="Whether a return took the standard deduction (True if any did).",
-            default=False,
-        ),
         MoneyStat(
             "stat_forced_sales",
             "Forced Sales",
             "Brokerage holdings the payment waterfall sold to pay bills and taxes.",
             flow=True,
         ),
-        MoneyStat(
-            "stat_pretax_withdrawals",
-            "Pre-tax Withdrawals",
-            "401k/IRA/HSA money the payment waterfall withdrew to pay bills and taxes (RMDs excluded).",
-            flow=True,
-        ),
     ]
+
+    #: The default columns: :attr:`CORE_STATS` with the countries' columns in their places. On the class, every
+    #: registered country's (what the data collector collects); on a model, those of the countries it involves
+    #: (:class:`~life_model.frame_columns.StatList`).
+    STATS = StatList(extra=False)
+    #: :attr:`CORE_EXTRA_STATS` with the countries' columns in their places, like :attr:`STATS`.
+    EXTRA_STATS = StatList(extra=True)
 
     #: The ordered stages one ``step()`` (one simulated **month**) runs over every agent:
     #:
@@ -609,6 +647,8 @@ class LifeModel(mesa.Model):
         collect: str = "year",
         checks: str = "off",
         collect_positions: bool = False,
+        reporting_currency: str | None = None,
+        default_country: str | None = None,
     ):
         """LifeModel Helper Class
 
@@ -645,11 +685,20 @@ class LifeModel(mesa.Model):
                 end of every simulated year: ``"strict"`` raises ``InvariantError`` on a violation,
                 ``"warn"`` emits ``InvariantWarning``, ``"off"`` (default) skips it. Violations are
                 kept on ``invariant_violations``. Keyword-only.
+            reporting_currency (str, optional): ISO 4217 code of the currency the model reports in
+                (``"USD"``). Defaults to the default country's currency. An unknown code raises
+                :class:`~life_model.currency.UnknownCurrencyError`. Keyword-only.
+            default_country (str, optional): ISO 3166-1 alpha-2 code of the model's default country: the country of
+                a residence given without one, and of the reporting currency when none is given. Defaults to the
+                registry's (:func:`~life_model.countries.default_country`). An unknown code raises
+                :class:`~life_model.countries.UnknownCountryError`. Keyword-only.
         """
         # Mesa 3.5 deprecates ``seed=`` in favor of ``rng=``; both seed ``self.random`` identically.
         super().__init__(rng=seed)
         #: The seed this model was built with (None when unseeded; see ``RunResult.seed``).
         self.initial_seed = seed
+        # Child generators by series name (see ``rng_for``), created on first use.
+        self._child_rngs: dict[str, random.Random] = {}
         if start is not None:
             start_year_from, start_month_from = parse_year_month(start)
             if start_year is not None and start_year != start_year_from:
@@ -673,8 +722,11 @@ class LifeModel(mesa.Model):
             from .config.scenarios import get_scenario
 
             config.apply_scenario(scenario, get_scenario(scenario))
-        self.config = config
-        self._year_configs: dict[tuple[int, int], FinancialConfig] = {}
+        #: The model's :class:`~life_model.config.financial_config.FinancialConfig`: the neutral base
+        #: (:attr:`base_config`), the scenario's country configs, and the tree of the country whose config model extends
+        #: the base (loaded when read). Replacing it replaces :attr:`config_set`.
+        self.financial_config: FinancialConfig = config
+        self._config_set: ConfigSet | None = None  # built on first use (see ``config_set``)
 
         # Initialize registries
         self.registries = ModelRegistries()
@@ -693,10 +745,45 @@ class LifeModel(mesa.Model):
         #: ``"year"`` or ``"month"`` (see the ``collect`` argument).
         self.collect = collect
         self.collect_positions = collect_positions
+        #: The model's default country: the country of a residence given without one, and of the default reporting
+        #: currency.
+        self.default_country: str = get_country(
+            registry_default_country() if default_country is None else default_country
+        ).code
+        tree = ConfigSet.tree_country()
+        if tree is not None and tree.code == self.default_country:
+            # The default country's residents read its tree from the first agent on: load it now, so the neutral
+            # sections (``base_config``) are the tree's own objects throughout. Any other model loads it only if
+            # something reads it.
+            config.model  # noqa: B018
+        if reporting_currency is None:
+            reporting_currency = get_country(self.default_country).currency.code
+        #: ISO 4217 code of the currency the model reports in (the default country's unless set).
+        self.reporting_currency: str = get_currency(reporting_currency).code
+        #: The currencies the model holds money in, in first-use order (the reporting currency first). Agents
+        #: add theirs at construction (:func:`~life_model.situs.assign_situs`).
+        self.currencies: dict[str, None] = {self.reporting_currency: None}
+        #: True once the model holds a currency besides the reporting one: the ledger then posts FX legs and
+        #: revaluation, and outputs gain their ``currency`` fields (the output-shape rule).
+        self.multi_currency = False
+        #: The countries the model involves (residences, citizenships, agents' jurisdictions), in first-use order.
+        self.countries: dict[str, None] = {}
+        #: True once the model involves more than one country: with :attr:`multi_currency`, the model frame then
+        #: gains the neutral columns (:mod:`life_model.frame_columns`).
+        self.multi_country = False
+        # What the neutral frame columns are figured from, captured at each year end (see frame_columns).
+        self.neutral_marks: dict = {}
+        # Payroll contributions withheld for systems that do not settle them on the return, by year, in the
+        # reporting currency (the neutral "Payroll Contributions" column).
+        self.payroll_withheld: dict[int, float] = {}
+        #: Benefits the tax systems pay through their returns, by the ``(year, month)`` they are paid in: ``(system,
+        #: ScheduledPayment, recipient)`` (:meth:`schedule_benefit`; paid with the recipient's month's bills).
+        self.scheduled_benefits: dict[tuple[int, int], list] = {}
         self.event_log = EventLog(self)
-        #: Every settled return, keyed ``(year, unit_id)``; ``tax_returns[year]`` works when the year
-        #: has one return (see :class:`~life_model.tax.return_record.TaxReturns`).
-        from .tax.return_record import TaxReturns
+        #: Every settled return, keyed ``(system, year, unit_id)``, and ``(year, unit_id)`` for the system with the
+        #: two-part keys; ``tax_returns[year]`` works when the year has one such return (see
+        #: :class:`~life_model.tax_returns.TaxReturns`).
+        from .tax_returns import TaxReturns
 
         self.tax_returns = TaxReturns()
         #: Append-only record of every money movement (see :mod:`life_model.ledger`).
@@ -723,6 +810,10 @@ class LifeModel(mesa.Model):
         # Attributes snapshotted before post_step (see add_agent_stat(..., pre_post=True)).
         self._pre_post_attrs: set[str] = {"base_salary", "base_spending"}
         self._closing_sheet = None
+        # Foreign-currency balance-sheet lines at the last month end, revalued when the next month starts.
+        self._fx_marks: dict = {}
+        #: Agent ``unique_id`` -> its currency (the agent frame's ``Currency`` column in a multi-currency model).
+        self.agent_currencies: dict[int, str] = {}
         #: The stage currently executing (one of ``STAGES``, ``YEAR_START_STAGES`` or
         #: ``YEAR_END_STAGES``), or None outside ``step()`` (model setup, between months). Agents
         #: record it at construction (``created_in_stage``).
@@ -739,15 +830,15 @@ class LifeModel(mesa.Model):
             self.datacollector = LifeModelDataCollector(
                 model_reporters={
                     "Year": "year",
-                    **{x.title: lambda model, x=x: x.model_reporter(model) for x in self.STATS},
-                    **{x.title: lambda model, x=x: x.model_reporter(model) for x in self.EXTRA_STATS},
+                    **{x.title: lambda model, x=x: x.model_reporter(model) for x in type(self).STATS},
+                    **{x.title: lambda model, x=x: x.model_reporter(model) for x in type(self).EXTRA_STATS},
                 },
                 agent_reporters={
                     "Name": agent_name,
                     "Type": lambda agent: type(agent).__name__,
                     "Owner": agent_owner_name,
-                    **{x.title: _optional_attribute(x.name) for x in self.STATS},
-                    **{x.title: _optional_attribute(x.name) for x in self.EXTRA_STATS},
+                    **{x.title: _optional_attribute(x.name) for x in type(self).STATS},
+                    **{x.title: _optional_attribute(x.name) for x in type(self).EXTRA_STATS},
                     # This year's salary and base spending, before the year-end escalators.
                     "Salary": _pre_post_attribute("base_salary"),
                     "Spending Base": _pre_post_attribute("base_spending"),
@@ -863,6 +954,11 @@ class LifeModel(mesa.Model):
 
         checking = self.checks != "off"
         track = self.datacollector is not None or checking or self.collect_positions
+        if self._fx_marks:
+            # Last month end's foreign-currency balances, revalued to this month's rates. Posted
+            # before the month opens, so it falls between months (and between years in January).
+            self.ledger.post_revaluation(self._fx_marks)
+            self._fx_marks = {}
         if self.is_year_start:
             if self.period > 0:
                 self._reset_flow_stats()
@@ -920,6 +1016,9 @@ class LifeModel(mesa.Model):
                 )
                 # Collect after the stages so row Year=Y holds year-Y flows and balances.
                 if self.datacollector is not None:
+                    from .frame_columns import capture_year_end
+
+                    capture_year_end(self)
                     for record in self.ledger.to_records(self._year_ledger_start):
                         self.datacollector.add_table_row("Ledger", record)
                     self.datacollector.collect(self)
@@ -927,6 +1026,10 @@ class LifeModel(mesa.Model):
             from .invariants import run_year_checks
 
             run_year_checks(self, self.year)
+        if self.multi_currency:
+            from .ledger import foreign_marks
+
+            self._fx_marks = foreign_marks(self, closing if track else None)
 
         self._advance_month()
         self.running = not self.is_finished
@@ -993,7 +1096,7 @@ class LifeModel(mesa.Model):
 
     def _monthly_row(self) -> dict:
         row = {"Year": self.year, "Month": self.month}
-        for stat in (*self.STATS, *self.EXTRA_STATS):
+        for stat in (*type(self).STATS, *type(self).EXTRA_STATS):
             row[stat.title] = stat.model_reporter(self)
         return row
 
@@ -1027,53 +1130,150 @@ class LifeModel(mesa.Model):
             if values:
                 agent.pre_post_values = values
 
+    def register_currency(self, code: str, agent: Any = None) -> None:
+        """Record that the model holds money in ``code`` (called by
+        :func:`~life_model.situs.assign_situs`), for ``agent`` when given; a second currency sets
+        :attr:`multi_currency`."""
+        if agent is not None:
+            self.agent_currencies[agent.unique_id] = code
+        if code not in self.currencies:
+            self.currencies[code] = None
+            self.multi_currency = True
+
+    def register_country(self, code: str) -> None:
+        """Record that the model involves country ``code`` (called when a person connects to a country and when an
+        agent gets its jurisdiction); a second country sets :attr:`multi_country`."""
+        if code not in self.countries:
+            self.countries[code] = None
+            if len(self.countries) > 1:
+                self.multi_country = True
+
+    def schedule_benefit(self, system: Any, payment: Any, recipient: Any) -> None:
+        """Pay ``payment`` (a :class:`~life_model.tax_system.ScheduledPayment` of ``system``, in its currency) to
+        ``recipient`` in the payment's month (:attr:`scheduled_benefits`)."""
+        self.scheduled_benefits.setdefault(tuple(payment.when), []).append((system, payment, recipient))
+
+    def format_money(self, value: float, *, cents: bool = False, signed: bool = False) -> str:
+        """``value`` formatted by :func:`~life_model.currency.format_money` in the model's reporting currency."""
+        return format_money(value, self.reporting_currency, cents=cents, signed=signed)
+
     def get_year_range(self) -> range:
         """Get the inclusive range of simulated years ``[start_year, end_year]``."""
         return range(self.start_year, self.end_year + 1)
 
-    def tax_params_for_year(self, year: int):
-        """Tax parameters for ``year``, inflation-projected past the published table.
-
-        For years beyond the last published tax year, the dollar-denominated parameters are
-        indexed by the economy's realized cumulative inflation from the last published year to
-        ``year`` (so a 50-year simulation doesn't apply frozen present-day brackets in 2050).
-        Years within the published table are returned unchanged.
-        """
-        return self.config.tax_year(year, inflation_factor=self._tax_projection_factor(year))
-
-    def _tax_projection_factor(self, year: int) -> float:
-        """Cumulative realized inflation from the last published tax year to ``year`` (1.0 if the
-        year is published, earlier, or the config freezes unpublished years)."""
-        published_years = self.config.model.tax_years
-        last_published = max(published_years) if published_years else year
-        if year <= last_published or self.config.model.tax_years_projection == "frozen":
+    def inflation_factor_for(self, code: str, year: int) -> float:
+        """The factor country ``code``'s year config for ``year`` is projected with (:meth:`year_config_for`): the
+        cumulative realized inflation of the country's currency from the last year its config's table publishes to
+        ``year``; 1.0 for a published or earlier year, a config without a table, or one that freezes unpublished
+        years."""
+        config = self.config_set.country_model(code)
+        published = config.published_years()
+        last_published = published[-1] if published else year
+        if year <= last_published or not config.indexes_unpublished_years():
             return 1.0
+        return self._inflation_since(last_published, year, get_country(code).currency.code)
+
+    def _inflation_since(self, start: int, year: int, currency: str | None = None) -> float:
+        """Cumulative realized inflation from ``start`` to ``year`` in ``currency``'s CPI (the reporting
+        currency's when None)."""
         factor = 1.0
-        for y in range(last_published, year):
-            factor *= 1 + self.economy.inflation(y) / 100
+        for y in range(start, year):
+            factor *= 1 + self.economy.inflation(y, currency=currency) / 100
         return factor
 
-    def config_for_year(self, year: int) -> FinancialConfig:
-        """This model's config with ``year``'s tax parameters and contribution limits in effect.
+    def rng_for(self, name: str) -> random.Random:
+        """The child random generator of the stochastic series ``name`` (``"fx:USD/CAD"``).
 
-        Built from :meth:`tax_params_for_year` (published values, else the projection rule) and
-        cached per year. Tax and contribution-limit code reads this instead of the static config so
-        a multi-decade run applies each year's brackets, deductions, wage base and limits.
+        Each series draws from its own generator, seeded from the model seed and the name, so adding a
+        series never changes the draws of the main stream (``self.random``) or of another series. The
+        generator is created on first use and kept, so a series the model never uses draws nothing.
         """
-        # Keyed on the underlying validated model too: applying a scenario replaces it, which must
-        # invalidate views built from the old values.
-        key = (year, id(self.config.model))
-        cached = self._year_configs.get(key)
-        if cached is None:
-            factor = self._tax_projection_factor(year)
-            cached = self.config.year_view(self.config.tax_year(year, inflation_factor=factor), factor)
-            self._year_configs[key] = cached
-        return cached
+        rng = self._child_rngs.get(name)
+        if rng is None:
+            digest = hashlib.sha256(f"{int(self._seed)}:{name}".encode()).digest()
+            rng = self._child_rngs[name] = random.Random(int.from_bytes(digest[:8], "big"))
+        return rng
+
+    def country_state(self, code: str) -> dict:
+        """The state country ``code``'s pack keeps for this model's run (created empty on first use).
+
+        A pack's registered parts (its tax system, programs, hooks) are process-wide singletons shared by every model,
+        so state that belongs to one run (a tax system's own basis record, its deemed dispositions) lives here, or in
+        the person's ``CountryProfile`` when it is a person's; never on the singleton, where it would carry into the
+        next run (Monte Carlo trials, ``compare``, a second ``run`` in one process)."""
+        states = self.__dict__.setdefault("_country_states", {})
+        found = states.get(code)
+        if found is None:
+            found = states[code] = {}
+        return found
 
     @property
-    def year_config(self) -> FinancialConfig:
-        """:meth:`config_for_year` for the current simulated year."""
-        return self.config_for_year(self.year)
+    def fx(self) -> "FxService":
+        """The exchange-rate service (:class:`~life_model.fx.FxService`), owned by the economy."""
+        return self.economy.fx
+
+    @property
+    def base_config(self) -> "BaseFinancialConfigModel":
+        """The neutral config sections (:class:`~life_model.config.models.BaseFinancialConfigModel`): the economy,
+        the bank and brokerage sections, the insurance products, credit cards and unpaid bills, the neutral housing
+        keys, stock compensation, payroll timing and medical inflation.
+
+        Reading it never loads a country's tree: it is :attr:`financial_config`'s base
+        (:attr:`FinancialConfig.base <life_model.config.financial_config.FinancialConfig.base>`), the tree's own
+        model once that tree is loaded and a standalone base until then.
+        """
+        return self.financial_config.base
+
+    @property
+    def config_set(self) -> ConfigSet:
+        """The base config plus one config per country (:class:`~life_model.config.config_set.ConfigSet`).
+
+        Built on first use around :attr:`financial_config` (and rebuilt if it is replaced); it caches each country's
+        year configs.
+        """
+        configs = self._config_set
+        if configs is None or configs.us is not self.financial_config:
+            configs = self._config_set = ConfigSet(self.financial_config)
+        return configs
+
+    def country_config(self, code: str):
+        """Country ``code``'s config: :attr:`financial_config` for the country whose config model is its tree, else
+        the pack's config model.
+
+        Raises :class:`~life_model.countries.UnknownCountryError` for an unregistered code.
+        """
+        return self.config_set.country(code)
+
+    def cost_levels(self, person: Any) -> CostLevels:
+        """The cost levels of ``person``'s residence country this month (:class:`~life_model.config.models.CostLevels`,
+        in that country's currency); every part None for a country that publishes none."""
+        levels = self.config_set.cost_levels(person.residence.country)
+        return CostLevels() if levels is None else levels
+
+    def cost_level(self, person: Any, part: str) -> Any:
+        """One part of :meth:`cost_levels` (``"children"``, ``"long_term_care"`` or ``"end_of_life"``); raises
+        :class:`~life_model.config.models.MissingCostLevelsError` naming the country and the part when the country
+        does not publish it."""
+        found = getattr(self.cost_levels(person), part)
+        if found is None:
+            raise MissingCostLevelsError(person.residence.country, part)
+        return found
+
+    def year_config_for(self, code: str, year: int):
+        """Country ``code``'s config with ``year``'s table in effect, cached per year.
+
+        Each country projects its own year table (``for_year`` of its config): past its last published year,
+        indexed by the cumulative inflation of its own currency (:meth:`inflation_factor_for`) unless its config
+        freezes unpublished years, and rounded by its own rules. The tree's country gets a view of
+        :attr:`financial_config` (``FinancialConfig.for_year``), any other country its config model's year.
+        """
+        configs = self._config_set
+        if configs is None or configs.us is not self.financial_config:
+            configs = self.config_set
+        found = configs.recent_year(code, year)
+        if found is None:
+            found = configs.for_year(code, year, lambda: self.inflation_factor_for(code, year))
+        return found
 
     def run(self, *, spec=None) -> "RunResult":
         """Run the simulation over every remaining month through ``end_year``'s December.
@@ -1195,7 +1395,7 @@ class LifeModel(mesa.Model):
             df = df.drop(df.index[0])
         if not styled:
             return df
-        formats = {x.title: x.fmt for x in stats if x.fmt is not None}
+        formats = self._stat_formats(stats)
         if column_formats is not None:
             formats.update(column_formats)
         return df.style.format(precision=0, na_rep="MISSING", formatter=formats).hide()
@@ -1219,6 +1419,11 @@ class LifeModel(mesa.Model):
                 df[col] = [value / deflators[i] for i, value in enumerate(df[col].tolist())]
         return df
 
+    def _stat_formats(self, stats: list[Stat]) -> dict[str, "str | Callable[[float], str]"]:
+        """The Styler formatter of each stat column (money in the model's reporting currency)."""
+        money = functools.partial(format_money, currency=self.reporting_currency)
+        return {x.title: money if x.fmt is FMT_MONEY else x.fmt for x in stats if x.fmt is not None}
+
     def format_dataframe(self, df: pd.DataFrame, extra_formats: dict[str, str] | None = None) -> Styler:
         """Format a dataframe
 
@@ -1231,7 +1436,7 @@ class LifeModel(mesa.Model):
         """
         stats = [self.get_stat_by_title(str(x)) for x in df.columns]
         stats = [x for x in stats if x is not None]
-        formats = {x.title: x.fmt for x in stats if x.fmt is not None}
+        formats = self._stat_formats(stats)
         formats = {**formats, **extra_formats} if extra_formats is not None else formats
         return df.style.format(precision=0, na_rep="MISSING", formatter=formats).hide()
 
@@ -1282,9 +1487,6 @@ class LifeModelAgent(mesa.Agent):
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
         declared = frozenset(cls.__dict__.get("STATS_OWNED", frozenset()))
-        unknown = declared - LifeModel.stat_names()
-        if unknown:
-            raise TypeError(f"{cls.__name__}.STATS_OWNED names unknown model stats: {sorted(unknown)}")
         inherited = frozenset().union(*(getattr(base, "STATS_OWNED", frozenset()) for base in cls.__bases__))
         cls.STATS_OWNED = inherited | declared
         priorities: dict[str, int] = {}
@@ -1292,6 +1494,14 @@ class LifeModelAgent(mesa.Agent):
             priorities.update(getattr(base, "STEP_PRIORITY", {}))
         priorities.update(cls.__dict__.get("STEP_PRIORITY", {}))
         cls.STEP_PRIORITY = priorities
+
+    @classmethod
+    def _check_stats_owned(cls) -> None:
+        """Raise TypeError when ``STATS_OWNED`` names a stat no core list or registered country defines."""
+        unknown = cls.STATS_OWNED - LifeModel.stat_names()
+        if unknown:
+            raise TypeError(f"{cls.__name__}.STATS_OWNED names unknown model stats: {sorted(unknown)}")
+        cls._stats_owned_checked = True
 
     def __repr__(self) -> str:
         """``<Class id=N>``, plus the agent's ``name`` when it has one.
@@ -1320,7 +1530,10 @@ class LifeModelAgent(mesa.Agent):
         #: between years). See :attr:`created_during_this_year`.
         self.created_in_stage: str | None = getattr(model, "current_stage", None)
 
-        # Initialize the stats this agent type owns.
+        # Initialize the stats this agent type owns (checked once per class: a country's stats are known once its
+        # pack is registered, which can be after the class is defined).
+        if "_stats_owned_checked" not in type(self).__dict__:
+            type(self)._check_stats_owned()
         for name in self.STATS_OWNED:
             setattr(self, name, 0)
 
@@ -1347,15 +1560,26 @@ class LifeModelAgent(mesa.Agent):
     def post_step(self):
         """Post-step phase. Called for all agents after the step phase."""
 
+    #: True when the agent's stats are already in the reporting currency (a person's), so model sums do not convert
+    #: them from the agent's currency.
+    STATS_IN_REPORTING_CURRENCY: ClassVar[bool] = False
+
     def remove(self):
         """Remove the agent from the model, keeping this year's flow stats (income, spending, taxes,
         ...) it accumulated in the year's model totals."""
         model = self.model
         departed = getattr(model, "_departed_flows", None)
         if departed is not None:
+            rate = None
             for name in model._flow_stat_names() & self.STATS_OWNED:
                 value = getattr(self, name, 0) or 0
                 if value:
+                    if model.multi_currency and not self.STATS_IN_REPORTING_CURRENCY:
+                        # Kept in the reporting currency, at the year's average rate (as MoneyStat sums flows).
+                        if rate is None:
+                            currency = model.agent_currencies.get(self.unique_id, model.reporting_currency)
+                            rate = model.fx.annual_average(currency, model.reporting_currency, model.year)
+                        value = value * rate
                     departed[name] = departed.get(name, 0.0) + value
         super().remove()
 
@@ -1373,3 +1597,6 @@ class LifeModelAgent(mesa.Agent):
 
 class ModelSetupException(Exception):
     """Exception raised when there is an error setting up the model."""
+
+
+accepts_aliases(LifeModel)

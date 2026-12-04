@@ -62,22 +62,57 @@ fixtures use only synthetic names (a test enforces an allowlist).
 - **Stages.** Each simulated month (`model.step()`) runs four stages over all agents:
   `pre_step` (ages advance, mortality, wages and benefits arrive, RMDs) -> `events` (scheduled
   `LifeEvents` fire, after income and before the month's bills) -> `step` (account growth, then the
-  month's bills through each tax unit) -> `post_step` (end-of-month bookkeeping). The first month of a
+  month's bills through each payment unit) -> `post_step` (end-of-month bookkeeping). The first month of a
   year starts with `on_year_start`; December ends with `on_year_end` (the year's tax settlement,
   escalators and resets). Within a stage, agents run by `STEP_PRIORITY` (ascending; e.g. the economy
   at -100 in `pre_step`), then construction order.
-- **Settlement.** `Family.step` groups members into `TaxUnit`s (`people/tax_unit.py`): single filers
-  and married couples (joint or separate). Each unit pays the month's bills, and in December the
+- **Paying and filing.** `Family.step` groups members into **payment units**
+  (`PaymentUnit.build`, `people/payment_unit.py`): a single person, or a married couple who pool their
+  money (the household's rule, `Family(shared_waterfall=)`: by default a couple shares one waterfall unless a
+  system's election keeps them apart, `TaxSystem.pays_separately`, so U.S. spouses filing separately are two units
+  and a ZY couple is one). The
+  payment unit holds only payment code: the waterfall, bills, floors and the cash side of settlement.
+  Filing is separate: its `TaxCoordinator` (`tax_coordinator.py`) asks the `TaxSystem` (`tax_system.py`, reached
+  through the country registry) of every country the model involves (`involved_tax_systems`) for its `connections`
+  to each member, drops systems that tax nobody, orders the rest (source-only, residence, citizenship-only;
+  a treaty's `ordering` overrides) and builds each system's **filing units**. The U.S. system
+  (`countries/us/tax_system.py`) files joint or separate, head of household and qualifying surviving
+  spouse; a `FilingUnit`'s `state` is a `USFilingUnit` (`countries/us/filing_unit.py`), which owns the
+  return. For a U.S. household the payment unit and its one U.S. filing unit hold the same people.
+  `TaxUnit` (`countries/us/tax_unit.py`) is `PaymentUnit` under its U.S. name; the U.S. return methods on a payment
+  unit (`agi()`, `get_income_taxes_due()`, ...) are the U.S. pack's alias entries over the U.S. filing unit, and new
+  code calls the filing unit or the coordinator. The waterfall asks the coordinator its tax questions (`tax_with`, the year's tax
+  with a prospective draw or sale; `marginal_cost`), and December settlement runs each system's
+  `prepare_year_end`, `realize_gains` and `settle`, which records the return and returns the tax lines
+  the payment unit pays. `IncomeType` is the shared vocabulary; the U.S. groupings of it (preferential,
+  net investment, the state Treasury-interest exemption) are `countries/us/income_rules.py`, and the
+  states are the U.S. system's region packs (`countries/us/regions.py`, wrapping `countries/us/tax/state.py`).
+  `docs/countries.md` describes the protocol, `TaxResult`, the ordering and the calendar rule; the stub
+  countries ZZ and ZY (`tests/stub_countries/`) are its worked test packs.
+- **Account kinds.** An account's product rules are its kind's (`account/rules.py`: `AccountKind(code, country,
+  rules)`, `AccountRules` with a room model, eligibility, required withdrawals, conversions, successor and
+  currencies); how it is taxed is each tax system's `treatment(kind, person, year)` (an `AccountTreatment`, with the
+  penalty). The U.S. kinds and limits are `countries/us/accounts.py` (`limits.py` is its alias module), their treatments
+  `countries/us/treatment.py`; the U.S. classes carry `kind` and `rules` and read their limits, RMDs and penalties
+  from them. A new country's kind is a `RegisteredAccount(owner, kind)` (`account/registered.py`; spec `{kind,
+  country}`), with its room in `person.profile(cc).rooms`. `registries.accounts_by_kind` and
+  `registries.by_treatment_class` list kinded accounts.
+- **Settlement.** Each payment unit pays the month's bills, and in December the
   year's taxes, through one **household waterfall** (`Family(withdrawal_order=, withdrawal_floors=)`,
-  default bank -> fixed income -> brokerage -> Roth basis -> pre-tax (sized for its own tax and
-  penalty) -> Roth earnings -> emergency reserves) across every member; optional household-wide
-  `withdrawal_floors` cap waterfall draws per non-bank source (`"roth"` covers both Roth steps) while
+  by treatment class, default cash -> fixed_income -> taxable -> tax_free_basis -> tax_deferred (sized for its
+  own tax and penalty) -> tax_free_earnings -> reserve; the legacy names bank, brokerage, roth_basis, pretax and
+  roth_earnings are aliases, and the draw events keep them) across every member. Each kinded account's class comes
+  from the treatments of every system taxing its owner, the most-taxed winning (`account/classes.py`; the U.S. 59.5
+  rule is the Roth treatment's `roth_qualified`). Within a class each member's accounts are drawn by their kinds'
+  `draw_rank` (`class_draws`, from each account type's `waterfall_draws`; unranked kinds after the ranked ones), and
+  the U.S. ranks give the engine's historical order, so a new rank or step changes U.S. floats; optional household-wide
+  `withdrawal_floors` cap waterfall draws per non-bank source (`"tax_free"`/`"roth"` covers both tax-free steps) while
   leaving RMDs, HSA medical reimbursements, Roth conversions, contribution plans and explicit events
   unaffected. An unpaid gap becomes debt (`shortfall_debt` events). Settlement is order-independent:
   `tests/test_construction_order.py` builds households in shuffled construction orders and requires
   identical frames.
-- **The federal return.** `TaxUnit.get_income_taxes_due` computes the return the
-  waterfall sizes against; the return-level rules live in `tax/`: `household.py` (deduction choice
+- **The federal return.** `USFilingUnit.get_income_taxes_due` computes the return the
+  waterfall sizes against; the return-level rules live in `countries/us/tax/`: `household.py` (deduction choice
   with §63(f), the 2026 charitable floor / non-itemizer deduction / §68 limit, QBI; the Form 8814 tax;
   AMT; the year-end adjustments posted once before the waterfall: half of SE tax, taxable dependent
   care benefits, IRA and Roth phase-outs, student loan interest), `credits.py` (an ordered registry:
@@ -91,6 +126,12 @@ fixtures use only synthetic names (a test enforces an allowlist).
   RSU vests as supplemental wages), `Person(estimated_payments=EstimatedPayments(...))` pays quarterly; such a
   unit's December settlement figures the return and accrues the balance due (`TaxDue:<id>`, a liability) or
   refund (`TaxRefund:<id>`, an asset), paid in April. Without either the year settles as a December lump.
+  These run through the tax systems: a job asks its own country's `TaxSystem.payroll` for the payroll items
+  (FICA; the system reads where the work is done, `Job.work_country`: the owner's residence for a remote job) and
+  its owner's residence system's `withholding` for the income tax (`countries/us/payroll.py`), and
+  the payment unit asks each system for its `instalments` and settles each system's balance in its calendar's
+  `settlement_month`, in its currency (another system's labels are `TaxDue:<id>:<cc>` / `TaxRefund:<id>:<cc>`,
+  held in `Person.tax_balances`).
   Filing statuses: head of household for a dependent child or a qualifying relative
   (`Dependent`), qualifying surviving spouse for two years after a spouse's death. Self-employment is
   `Job(kind="self_employed")` (profit paid monthly; the SEP via `sep_account`, or a solo 401(k) via a
@@ -104,33 +145,101 @@ fixtures use only synthetic names (a test enforces an allowlist).
   I bonds / bond funds, `allocation=` / `expense_ratio_pct=` on investments); jobs take the pay stub
   (`PayrollDeductions`, `start_year` / `end_year`, `Bonus`, `raises`, existing RSU grants, `ESPP`).
   Recurring contributions, the yearly surplus sweep and Roth conversions are standing policies on the
-  person (`life_model/policies.py`: `ContributionPlan`, `SavingsPolicy`, `RothConversionPolicy`,
-  `convert_to_roth`), changeable between months; a `ContributionPlan` has a `start`/`end` window. Bank
+  person (`life_model/policies.py`: `ContributionPlan`, `SavingsPolicy`; the U.S. `RothConversionPolicy` and
+  `convert_to_roth` are in `countries/us/policies.py`, also importable from `policies`), changeable between months; a `ContributionPlan` has a `start`/`end` window. Bank
   and brokerage accounts can be joint between spouses (`joint_owner=`; registered under the titled
   owner, usable by both, income split 50/50, passed to the survivor at a death). Constructors take canonical keyword names (`owner=`,
   `*_pct`, `*_annual`) and are keyword-only past the owner. A future rename keeps the old name for one
   release with a `DeprecationWarning` (`life_model/deprecated_names.py`); library code uses the canonical
-  names.
+  names. A module that moves keeps its old import path as an *alias module* (`life_model/_aliases.py`: the file
+  holds only `alias_module(__name__, "<new path>")`, so the old path is the same module object;
+  `tests/test_alias_modules.py` lists every one). Aliases are silent until `_aliases.DEPRECATED_IN` is set: silent in
+  the release that moves a module, a `DeprecationWarning` from the next minor release, removed one release after
+  that; `docs/upgrading.md` lists each.
 - **Construction.** The recommended path is the household spec (`life_model.spec`):
   `build_model(load(path))` validates, canonicalizes list order and constructs agents in a fixed
   order (`spec/builder.py` docstring). Direct constructors remain the low-level API; keep their
   changes keyword-only with defaults, since the dashboard and RL code call them directly.
 - **Outputs.** `model.run()` returns a `RunResult` (`results.py`): model and agent frames,
   `tax_returns` (`TaxReturn` per unit and year), the cash-flow `ledger` (every money movement),
-  typed `events`, balance sheets, `real_dollars()`, `explain(year)`, `conservation()`, and
-  `to_json/to_csv/to_parquet/load`. `MonteCarlo` (`montecarlo.py`) runs seeded trials.
+  typed `events`, balance sheets, `real_terms()` (alias `real_dollars()`), `explain(year)`,
+  `conservation()`, and `to_json/to_csv/to_parquet/load`. `MonteCarlo` (`montecarlo.py`) runs seeded trials.
+  Neutral outputs: `frame_columns.py` figures the neutral columns (`Income Tax`, `Payroll
+  Contributions`, `Foreign Tax Credit`, `Tax-Deferred Balance`, `Tax-Free Balance`, reporting currency) for every
+  model (`RunResult.neutral_frame`), written to the model frame unless every country the model involves sets
+  `Country.frame_replaces_neutral` (the U.S.), and always with more than one currency; `Country.frame_columns` registers
+  a country's own columns (the U.S. ones are agent stats in their places, `countries/us/frame.py`), which a model's
+  frames carry only when the model involves the country. `tax_returns[(system, year, unit_id)]` reaches any system's
+  return (`tax_returns.py`; the coordinator records other systems' `TaxResult`s; `(year, unit_id)`, iteration and `len`
+  are the returns of the pack that sets `Country.legacy_return_keys`, the U.S.), and `explain()` asks each return's
+  tax system for its section (`TaxSystem.explain_section`; the default is a neutral paragraph, the U.S. writes its
+  form-by-form one), with each system's settlement month, and names money by the reporting currency's
+  `Currency.unit_name` (or its code). `life_model.supported_tools` (`tools.py`) says which tools support a household's jurisdictions, from each pack's `Country.supported_tools`; the
+  RL env, the SLM, `reconcile`, the goldens script and the dashboard are the U.S. pack's and raise
+  `UnsupportedJurisdictionError` for anything not U.S.
+- **Moves between countries.** `Person.move` (from `MoveEvent`, for the mover and spouse) and a dated
+  cross-country `residency` entry (`Person.events`, that person alone) run the same steps in order: departure and
+  arrival rules, account eligibility, the health switch, the spending budget, jobs in the old country (kept when
+  `remote_from` the new one). See [docs/countries.md](docs/countries.md#moving-between-countries).
+- **Cross-border tax.** A tax system composes the neutral parts in `life_model/cross_border/` rather than writing its
+  own cross-border code: what it sees under its connection segments (`entries_seen`), `NonresidentWithholding`
+  (withheld at payment from accounts, pensions and public pensions, capped by treaty), `ForeignTaxCredit`
+  (categories, carryovers in `CountryProfile`) and `ForeignIncomeExclusion`, `DeemedDisposition` / `BasisReset` on a
+  `LotBasis` or `PoolBasis` record, `foreign_treatment` with `ForeignAccountDefault` (and `withdrawal_entries` for a
+  withdrawal it taxes by its own treatment), and `FxConversion` / `FxGainRule`. A `Treaty` (`countries/treaties/`) is validated data: articles, deferral recognition, re-sourcing,
+  totalization. The coordinator passes a later system's source tax, a residence system's tax for a citizen abroad
+  (`TaxResult.taxed_by_source`) and re-sourced income, each system's source tax by the months a system taxes the
+  person's worldwide income. The U.S. side is `countries/us/cross_border.py`: the U.S. view of a person's income
+  (`IncomeLedger.view`, installed only in a model with more than one country), `USReturnAbroad` on a return (Form
+  1116, Form 2555, FDAP tax), and the elections in `people[].us`. See
+  [docs/moving-between-countries.md](docs/moving-between-countries.md).
+- **Country profiles.** Per-person state that belongs to one country lives in `person.profile(cc)`, a
+  `CountryProfile` made by the pack's `Country.profile_factory` when the country first connects to the person
+  (residence, citizenship, an account or job, or a country block in the spec, `people[].canada`, which the builder
+  delivers as `profile.spec_block`), and kept after they leave. The U.S. one, `USProfile`
+  (`countries/us/profile.py`), holds the filing status, returns, AGI history, carryforwards, estimated-payment
+  policy, payment records and the April balance; the old attribute names on `Person` (`person.filing_status`, ...)
+  are the U.S. pack's alias entries over it (`countries/us/aliases.py`), and pack code reads `us_profile(person)`.
+- **Public pensions.** `Country.public_pensions` lists a country's programs (`PublicPension`,
+  `public_pension.py`); each person's record in a program (`CoverageRecord` of covered earnings, or
+  `ResidenceRecord` from the residence timeline) is in `profile(cc).pension_records`. A job writes coverage on every
+  payment from its own country's system's `covered_earnings` (with or without a withholding policy), never to a pension object
+  directly. U.S. Social Security is `USSocialSecurity` (`countries/us/social_security.py`, with §86); the person's
+  claim is still `SocialSecurity` (its `income_history` is a view of the U.S. record), any other program's a
+  `PublicPensionClaim`; both register in `person.public_pension_claims`, and `claim_public_pension(program)` is the
+  neutral claim (spec event and RL slot alias; the spec event claims any registered program). See
+  [docs/countries.md](docs/countries.md).
 - **Registries and stats.** Ownership links live in per-type registries (`registry.py`) keyed by
   person `unique_id`, exposed as `Person` properties. Stats are `stat_*` attributes each agent class
   declares in `STATS_OWNED`; model reporters sum only over owners (a suite-wide fixture rejects
-  undeclared writes).
-- **Config.** Financial constants live in `src/life_model/config/data/financial_defaults.yaml`
+  undeclared writes). A country's stat columns name the neutral classes that report them
+  (`FrameColumn.owners`), which own those stats while the pack is registered.
+- **Config.** Financial constants live in `src/life_model/config/data/base_defaults.yaml` (the neutral
+  sections) and `src/life_model/countries/us/data/financial_defaults.yaml` (the U.S. ones), merged into the U.S. tree
   (loaded with `importlib.resources`, so it works from an installed wheel and any working
-  directory), validated by Pydantic models in `config/models.py`. Each `LifeModel` owns a
-  `FinancialConfig` (`model.config`); simulated years read brackets, deductions, wage base and
-  contribution limits from `model.year_config` (the `tax_years` table, inflation-projected past the
-  last published year). Module helpers take an optional `config=` that falls back to
+  directory), validated by Pydantic models in `countries/us/config.py` (the U.S. tree) and `config/models.py` (the
+  neutral base and the models every country shares). Each `LifeModel` owns a
+  `FinancialConfig` (`model.financial_config`; `model.config` is its permanent U.S. spelling); U.S. code reads a
+  simulated year's brackets, deductions, wage base and contribution limits from `model.year_config_for("US", year)`
+  (`model.config_for_year(year)` and `model.year_config` are its U.S. spellings: the `tax_years` table,
+  inflation-projected past the last published year). The tree is `USConfigModel` (alias `FinancialConfigModel`), which extends the
+  neutral `BaseFinancialConfigModel` (economy, bank, brokerage, insurance products, credit cards and unpaid bills,
+  neutral housing, equity compensation, payroll, medical inflation), which neutral code reads as
+  `model.base_config` (the U.S. tree is loaded only when read: at construction for a model whose default
+  country is the U.S., else only if the model involves the U.S.); other
+  countries' configs are read through `model.country_config(cc)` and `model.year_config_for(cc, year)`
+  (`config/config_set.py`; only one pack's config model may extend `BaseFinancialConfigModel`, the tree behind
+  `model.config`: another pack's extends `CountryConfigModel` and reads the neutral sections from
+  `model.base_config`, and registering a second tree model is refused), and a scenario's `countries:` block patches them (`countries: {US: ...}` is the U.S. tree's equal spelling of its top-level keys; neutral top-level keys patch the base without loading the U.S. tree). Module helpers take an optional `config=` that falls back to
   `default_financial_config()` (there is no process-global config). Scenarios are YAML overlays in `config/data/scenarios/`
-  (`list_scenarios()`; `stochastic` turns on random economy draws).
+  (`list_scenarios()`; `stochastic` turns on random economy draws). The top-level `economy` series are
+  the reporting currency's; `economy.currencies` adds other currencies (every economy accessor takes
+  `currency=`) and `economy.fx.pairs` the exchange rates (`model.fx`, `fx.py`). Only the reporting
+  currency's series draw from `model.random`; every other stochastic series draws from its own
+  `model.rng_for(name)`, so adding one never changes a U.S. run's draws. An investment's asset class
+  (and each `allocation` key) is in the home market of the account's currency unless it names one
+  (`"equity:US"`, `"bond:CA"`); a market in another currency adds the month's exchange-rate move
+  (`markets.py`).
 - **RL environment** (`deepqlearning/envs/financial/`). `FinancialLifeEnv(config=
   {"action_space": "flat" | "factored", "decision_interval": "year" | "quarter" | "month"})`: the
   flat `Discrete(52)` one-off moves stay the default; the factored `MultiDiscrete` space is ten
@@ -170,7 +279,7 @@ training casually: they are long and memory-hungry.
 
 Generated docs (regenerate after changing their sources; tests fail while they are stale):
 `python scripts/generate_household_spec_docs.py`, `python scripts/generate_outputs_doc.py`,
-`python scripts/generate_cheatsheet.py` (or `make -C docs generated`). The household goldens and the
+`python scripts/generate_cheatsheet.py`, `python scripts/generate_country_status.py` (or `make -C docs generated`). The household goldens and the
 backtest example are written by `python scripts/household_goldens.py` (re-run it after changing a
 golden's inputs and review the `worksheet.md` diff) and `python scripts/backtest_example.py
 [statements]`.
@@ -203,10 +312,73 @@ notes go in the git-ignored `CLAUDE.local.md`.
   `tax_years` entry consistent with the table.
 - Core constructor changes stay keyword-only with defaults (dashboard, RL and adviser code construct
   core objects directly).
-- New spec fields: add them to `spec/schema.py` with units and descriptions, map them in the builder
+- New spec fields: add them to `spec/schema.py` with units and descriptions (a neutral field's money is in its
+  holder's currency, written that way: "in the person's currency (start-year terms)", never "dollars"; only a
+  U.S.-owned field says dollars), map them in the builder
   and extractor, and regenerate `docs/household-spec.md`.
 - New CLI subcommands: one handler plus one `Command(...)` line in `cli.py` (`COMMANDS`), and a
   section in `docs/cli.md` (a test checks every subcommand and flag is documented).
+- **Country packs.** A country is a pack under `countries/<cc>/` defining one `Country` as `COUNTRY`, which the
+  registry discovers and registers by `(order, code)`; adding one needs no edit outside its directory (plus its
+  docs, examples and goldens). [docs/countries.md](docs/countries.md#adding-a-country) has the checklist and every
+  `Country` slot, `SpecFragment` slot and `TaxSystem` hook with its default and who is asked. A rule belongs to its
+  owner (the tax system taxes, the product's country sets its account rules, the residence country owns health and
+  mortality, the property's country its property rules). Neutral code asks only the tax systems of the countries
+  the model involves (`involved_tax_systems`); a question it asks on every system's behalf goes to the systems taxing
+  the person (`account.classes.taxing_systems`), and a question a system's own return asks names its country. A
+  hook's amounts are in the answering system's currency (a part of an agent's own amount stays in the agent's), and
+  the caller converts with `model.fx`; a system connects a person only through a tie to its country (docs/countries.md,
+  "Which systems are asked, and in what currency"). Per-run state goes in the person's profile or
+  `model.country_state(cc)`, never on a pack's shared parts. Money in neutral text goes through
+  `currency.format_money` (or `currency.format_amount` where the text keeps an f-string's layout) in the amount's own
+  currency, never a bare `$`. If a pack seems to need a neutral edit, the engine needs a slot or hook instead: add it
+  separately, with a stub using it and U.S. output byte-identical.
+- **The U.S. pack.** The U.S. is one pack among others, the first and most complete
+  ([docs/countries.md](docs/countries.md#the-united-states-pack)). All U.S. code lives in `countries/us/`: the
+  return engine `countries/us/tax/`, the account classes, the 529, Social Security, Medicare and the marketplace
+  `countries/us/agents/`, the config models and data `countries/us/config.py` and `countries/us/data/`, the
+  reconciler `countries/us/reconcile/`, and the policies, services, spec builders, extractors, checks, frame columns
+  and invariants beside them. **Edit only those paths.** The old paths (`tax/federal.py`, `account/job401k.py`,
+  `limits.py`, ... `MOVED` in `tests/test_alias_modules.py`) are alias modules that hold a docstring and an
+  `alias_module` call, nothing else; a few moved names are lazy re-exports (a module `__getattr__`) in neutral
+  modules. The U.S. names on neutral classes (`person.filing_status`, `unit.agi()`, `ledger.ordinary_taxable`,
+  `model.config`) are the pack's alias table (`countries/us/aliases.py`): permanent, but code in the pack reads
+  `us_profile(person)`, the filing unit and the pack's functions, and neutral code uses the neutral API
+  (`model.financial_config`, `model.base_config`, `model.country_config(cc)`, `model.year_config_for(cc, year)`).
+  The U.S. spec keys stay at the top level permanently; `people[].us` takes the U.S. person fields too.
+  `people[].healthcare` is a neutral block (only its `medicare` and `medicaid` switches are U.S. fields;
+  `people[].us.healthcare` is also accepted). The bare `state` spellings (`people[].state`, bare residency pairs,
+  `meta.default_state`, `Person(state=)`) name the country whose spec fragment keeps the field
+  (`spec.residence.legacy_owner`), and two fragments may not keep the same legacy field.
+- **The neutral audit and the acceptance tests.** `tests/test_neutral_audit.py` scans the source of every module
+  outside the packs and the tests for three kinds of violation: `import` (a pack, U.S. code at a legacy path, an
+  alias module's target, a dynamic import whose name folds to a constant: `importlib.import_module`,
+  `import_module`, `__import__`, and a `getattr`-family call whose constant name is a pack's subpackage), `literal`
+  (a country or currency code, or a string expression that folds to one, `"U" + "S"`) and `config` (`model.config`,
+  `year_config`, `config_for_year`, `tax_params_for_year`, the `tax_years` table, a country-only section; spelled
+  directly, with a `getattr`-family call and a constant name, or off a plain name assigned the model in the same
+  scope). The findings must match `ALLOWLIST` in `tests/neutral_audit_allowlist.py`, which only shrinks and holds
+  only the final exception list (alias modules, lazy legacy re-exports, the student loan's Repayment Assistance Plan;
+  see "What neutral code may name" in docs/countries.md): a new violation fails, and so does a stale line. A second,
+  Tier B, scan flags neutral code using a registered pack's legacy spelling (a name in its `AliasTable`:
+  `person.filing_status`, `unit.agi()`); a name a neutral class defines itself goes in `TIER_B_SHARED` with its
+  reason, and any other use must match `TIER_B_ALLOWLIST`, which only shrinks. The scans read the source, so they
+  cannot see a name computed at run time, the model reached through a container, an attribute, a parameter or
+  another scope, a renamed `getattr` or `import_module`, or `exec`/`eval`: review neutral code for those. `tests/test_equal_footing.py` holds
+  the acceptance tests (a stub default country with nothing from the U.S., an interpreter without the U.S. pack,
+  neutral generated docs, capability parity between the U.S. and the stubs, discovery by pattern); keep them
+  passing. `tests/test_import_isolation.py` imports every module and legacy path in a fresh interpreter (update its
+  `KNOWN_CYCLES` when imports change), and `tests/test_pack_discovery.py` and `tests/test_alias_modules.py` guard
+  discovery and the alias modules.
+- **Output shape.** A new output field follows the output-shape rule: written only when the model uses
+  it (another country or currency), so a U.S. household's `result.json`, CSV, Parquet and `explain` stay
+  byte-identical (`plans/_baseline/COMPARE.md` locally). Test a pack with the stub countries ZZ and ZY and a
+  hand-worked worksheet; API and CLI names are currency-neutral (`real_terms`, `--real-terms`; the `dollars` names
+  stay as aliases).
+- **The Canadian pack** (`countries/ca/`) is a scaffold filled in feature by feature (`countries/ca/features.py`):
+  a rule that needs Canadian law raises `CountryFeatureMissing` and the validator refuses a household needing an
+  unfilled feature (`country_data_incomplete`). Never put a placeholder number in it; see "Filling in a country
+  pack" in `CONTRIBUTING.md`.
 
 ## Known landmines
 
@@ -216,8 +388,9 @@ notes go in the git-ignored `CLAUDE.local.md`.
   residency timeline.
 - Silent defaults: `Person` is immortal and files single unless told otherwise; `Spending` and
   `Salary` growth default to 0%; rent rises 5%; investments grow at 7%; cash earns 0% and surplus
-  cash is never invested without a `SavingsPolicy`; every child costs the configured bands on top of
-  spending; health costs stop with the job (no coverage before Medicare, no Medicare premiums without
+  cash is never invested without a `SavingsPolicy`; every child costs its parent's residence country's bands
+  (`model.cost_level(person, "children")`; a country without cost levels is an error, never another country's) on
+  top of spending; health costs stop with the job (no coverage before Medicare, no Medicare premiums without
   `healthcare`); funeral and final-year medical costs are charged only for a person with a `healthcare`
   block; long-term care is off unless `healthcare.long_term_care`, and an unpaid care cost becomes debt
   unless `healthcare.medicaid` (an `ltc` policy without `long_term_care` only pays premiums); an assisted
@@ -235,5 +408,25 @@ notes go in the git-ignored `CLAUDE.local.md`.
   income, the RMD age table, and more). Investigate surprising numbers rather than papering over them.
 - The PyPI release can lag `main`; test against `pip install -e .`, or build the wheel the way CI's
   build-and-smoke job does.
+- Money holders carry a fixed `jurisdiction` and `currency` (`life_model/situs.py`, from the owner's residence at
+  construction). A movement between two household accounts is posted with `ledger.post_transfer(amount,
+  from_account, to_account, kind, ...)`, which posts the FX legs across currencies and returns what reaches the
+  destination (deposit that: every converting site does); a direct `ledger.post` naming both accounts
+  fails an audit test. Outside money in a currency other than the bank's goes through `receive_cash(...,
+  currency=)` / `ledger.post_inflow`; `ledger.source_amount_for` is the gross-up for "what must leave to deliver
+  X". Bill lines carry a `currency` (spending's, home's, loan's, tax system's), and in a multi-currency model the
+  payment unit pays them currency by currency, converting a bank in another currency. A one-currency model writes
+  no `currency` field or FX kind (the output-shape rule), and every multi-currency branch is behind
+  `model.multi_currency`, so U.S. floats do not move.
 - `ProcessPoolExecutor` Monte Carlo needs a picklable top-level factory; it silently falls back to
-  sequential runs otherwise.
+  sequential runs otherwise. Workers import the packs afresh: `run_montecarlo` pins the household's default country
+  into the trials' `meta.default_country`, and when the pool itself fails (a worker lacks something registered only
+  in the parent, an object that cannot be pickled) every trial runs again in the parent with a `RuntimeWarning`.
+- In a multi-currency model a person's `stat_*` values are kept in the reporting currency (`Person.in_reporting`
+  at each tally; `STATS_IN_REPORTING_CURRENCY`), while account agents' stats are in the account's currency and
+  `MoneyStat` converts them when it sums. A new person-level tally must convert the same way; a one-currency model
+  never converts, so its floats do not move.
+- A dated `residency` entry that changes the country is a move: it converts the budget and ends jobs in its month,
+  so the model needs the exchange rate and series a `move` event would (the validator checks both). Same-country
+  entries and entries at the first month only change the timeline. Married spouses in different countries are an
+  error (`spouses_in_different_countries`, a known limitation).

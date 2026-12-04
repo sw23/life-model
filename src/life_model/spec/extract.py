@@ -15,22 +15,30 @@ to specs.
 What cannot be read from agents comes from small provenance records the builder leaves on the
 model: ``model.household.spec.meta`` (name, description, as-of date, seed, default state), the
 ``spec_source`` of each pending ``LifeEvent``, and ``model.household_build_time_events`` (the
-``die`` / ``claim_social_security`` events and the values they replaced). Explicit item ids are
+``die`` and claim events, a country event applied at once, and the values they replaced). Explicit item ids are
 read from ``agent.spec_id``.
+
+The parts of a household a country owns are written by its spec fragment's ``extractors``
+(``SpecFragment.extractors``, by :data:`~life_model.spec.fragments.EXTRACT_STAGES`; the U.S. legacy-placement fields
+are the U.S. fragment's), each called with a :class:`PersonExtract`.
 
 Lossy cases (documented, not errors): a value equal to the core/config default extracts as
 "unset"; an age-banded term policy with custom multipliers extracts as ``age_banded``; a home
 bought with ``purchase: true`` extracts as already owned; a fired event is gone (its effect is in
-the state); retired jobs are omitted.
+the state); retired jobs are omitted; a country block (``people[].canada``) is the one the spec gave; after a step,
+a claim on a public pension other than Social Security is dropped (no spec field holds a claim already made).
 """
 
 import re
-from dataclasses import asdict
+from dataclasses import asdict, dataclass, field
 from datetime import date
 from typing import Any, Literal, cast
 
 from ..account.bank import COMPOUNDING_PERIODS
 from ..config.financial_config import FinancialConfig
+from ..countries import default_country, get_country
+from ..jurisdiction import Citizenship
+from . import fragments
 from . import schema as s
 from .builder import (
     ACCOUNT_KIND_ORDER,
@@ -39,6 +47,7 @@ from .builder import (
     INSURANCE_KIND_ORDER,
     _sorted,
 )
+from .residence import default_region_country, pair_country
 
 
 def _growth(override: float | None) -> float | Literal["economy"]:
@@ -58,10 +67,49 @@ def _pcts(schedule) -> list[float] | None:
     return None if schedule is None else [round(f * 100, 10) for f in schedule.fractions]
 
 
+@dataclass
+class PersonExtract:
+    """What a fragment's extractor (``SpecFragment.extractors``) is called with: the extractor and the person whose
+    parts it writes (None at the ``meta`` stage), with the helpers the neutral extractor uses for its own fields."""
+
+    #: The extractor: its ``model``, ``source_meta`` (the source spec's meta, or None), ``build_time`` (the build-time
+    #: events and the values they replaced), ``stepped``, ``start`` and ``item_ids``.
+    extractor: "_Extractor"
+    #: The person, or None at the ``meta`` stage.
+    person: Any = None
+    #: The person's spec id.
+    pid: str | None = None
+    #: The stage's item: the job (``job``), the policy (``insurance``) or the spouse (``marriage``).
+    item: Any = None
+    #: The spec ids of the person's jobs, by the job's ``unique_id`` (the jobs written so far at the ``job`` stage).
+    job_ids: dict[int, str] = field(default_factory=dict)
+
+    def item_id(self, agent: Any) -> str | None:
+        """The agent's spec id: its explicit one, else the one the extractor gave it for a reference."""
+        return self.extractor.item_id(agent)
+
+    def situs(self, agent: Any) -> dict[str, Any]:
+        """An item's ``country`` / ``currency`` fields, where they differ from the builder's defaults."""
+        return self.extractor.situs(agent)
+
+    @staticmethod
+    def growth(override: float | None) -> "float | Literal['economy']":
+        """A growth rate's spec value: ``"economy"`` for None."""
+        return _growth(override)
+
+    @staticmethod
+    def invest(account: Any) -> dict[str, Any]:
+        """An investment account's allocation and expense-ratio fields (omitted at their defaults)."""
+        return _invest(account)
+
+
 class _Extractor:
     def __init__(self, model):
         self.model = model
-        self.config = model.config
+        #: The model's config: its scenario name.
+        self.config = model.financial_config
+        #: The neutral sections, read without loading a country's tree.
+        self.base = model.base_config
         household = getattr(model, "household", None)
         self.source_meta: s.Meta | None = household.spec.meta if household is not None else None
         # After the model has stepped, the spec describes the current state as a fresh start: the
@@ -74,22 +122,127 @@ class _Extractor:
         self.person_ids: dict[int, str] = {}
         self.item_ids: dict[int, str] = {}
 
+    # --- the fragments' extractors ---
+
+    def fragment_fields(self, stage: str, person: Any = None, **context: Any) -> dict[str, Any]:
+        """The fields every fragment's extractor at ``stage`` writes (``SpecFragment.extractors``), merged in
+        fragment order."""
+        out: dict[str, Any] = {}
+        pid = self.person_ids.get(person.unique_id) if person is not None else None
+        for extract in fragments.extractor_functions(stage):
+            out.update(extract(PersonExtract(self, person, pid, **context)) or {})
+        return out
+
+    def fragment_items(self, stage: str, person: Any, **context: Any) -> list:
+        """The items every fragment's extractor at ``stage`` lists (accounts), in fragment order."""
+        out: list = []
+        pid = self.person_ids.get(person.unique_id)
+        for extract in fragments.extractor_functions(stage):
+            out.extend(extract(PersonExtract(self, person, pid, **context)) or ())
+        return out
+
     # --- ids ---
 
     def _first_period(self) -> tuple[int, int]:
         return self.start, self.model.month
 
-    def residency(self, person) -> "list[tuple[str, str]] | None":
-        """The moves still ahead of the spec's start (the residency timeline after the first month)."""
+    def residency(self, person) -> "list[Any] | None":
+        """The moves still ahead of the spec's start (the residency timeline after the first month): a region of the
+        default country, when that is the country of the bare pairs (a U.S. state), as the ``[YYYY-MM, state]`` pair,
+        any other residence as its country's object entry."""
         from ..model import month_index
 
         first = month_index(*self._first_period())
-        moves = [
-            (f"{index // 12}-{index % 12 + 1:02d}", code)
-            for index, code in getattr(person, "_residency", [])
-            if index > first and code is not None
-        ]
+        default = self.model.default_country
+        bare = pair_country(default)
+        moves: list[Any] = []
+        abroad = person.residence_at(*self._first_period()).country != default
+        for index, place in getattr(person, "_residency", []):
+            if index <= first:
+                continue
+            when = f"{index // 12}-{index % 12 + 1:02d}"
+            if place.country != default or place.country != bare:
+                moves.append(_residence_entry(when, place))
+                abroad = True
+            elif place.region is not None:
+                moves.append((when, place.region))
+            elif abroad:  # back to the default state from abroad
+                moves.append(_residence_entry(when, place))
         return moves or None
+
+    @staticmethod
+    def residence(person, first: "tuple[int, int]", default_state: str | None, default: str) -> dict[str, Any]:
+        """The spec person's ``state`` / ``country`` / region field for the residence in the first month: ``country``
+        only when it is not ``default`` (the model's default country), and no region where ``meta.default_state``
+        gives it."""
+        place = person.residence_at(*first)
+        region = place.region
+        if region is not None and region == default_state and place.country == default_region_country():
+            region = None
+        fields: dict[str, Any] = {"state": None}
+        if place.country != default:
+            fields["country"] = place.country
+        if region is not None:
+            fields[fragments.region_field(place.country)] = region
+        return fields
+
+    @staticmethod
+    def citizenship(person, first: "tuple[int, int]") -> "list[str | s.Citizenship] | None":
+        """The spec ``citizenship``: None for the default (a citizen of the first residence country only)."""
+        held = list(person.citizenships)
+        if held == [Citizenship(person.residence_at(*first).country)]:
+            return None
+        return [
+            c.country
+            if c.start is None and c.kind == "citizen"
+            else s.Citizenship.model_validate({"country": c.country, "kind": c.kind, "from": c.start})
+            for c in held
+        ]
+
+    def situs(self, agent) -> dict[str, Any]:
+        """An item's ``country`` / ``currency``, written only when they differ from what the builder
+        defaults to: the owner's first-residence country and that country's currency."""
+        owner = getattr(agent, "person", None) or getattr(agent, "owner", None) or getattr(agent, "grantor", None)
+        place, currency = getattr(agent, "jurisdiction", None), getattr(agent, "currency", None)
+        if owner is None or place is None:
+            return {}
+        country = owner.residence_at(*self._first_period()).country
+        out: dict[str, Any] = {}
+        if place.country != country:
+            out["country"] = place.country
+        if currency != get_country(place.country).currency.code:
+            out["currency"] = currency
+        return out
+
+    def registered_accounts(self, person) -> list:
+        """The person's accounts of registered kinds, with the room as ``opening_room`` on the first
+        account of each room when it differs from what the kind's rules figure."""
+        out = []
+        rooms_written: set[tuple[str, str]] = set()
+        for agent in self.model.registries.registered_accounts.get_items(person):
+            kind = agent.kind
+            opening_room = None
+            state = agent.room_state()
+            key = (kind.country, kind.room_key())
+            if state is not None and key not in rooms_written:
+                rooms_written.add(key)
+                default = kind.rules.room.open(person, state.year).available
+                if abs(state.available - default) >= 0.005:
+                    opening_room = state.available
+            out.append(
+                s.RegisteredAccount(
+                    kind=kind.code,
+                    country=kind.country,
+                    id=self.item_id(agent),
+                    balance=agent.balance,
+                    basis=None if abs(agent.contribution_basis - agent.balance) < 0.005 else agent.contribution_basis,
+                    opening_room=opening_room,
+                    growth_pct=_growth(agent._growth_rate_override),
+                    **_invest(agent),
+                    currency=None if agent.currency == get_country(kind.country).currency.code else agent.currency,
+                )
+            )
+        return out
 
     def pid(self, person) -> str:
         return self.person_ids[person.unique_id]
@@ -149,16 +302,16 @@ class _Extractor:
 
     def withdrawal_order(self) -> list | None:
         from ..people.family import Family
-        from ..people.tax_unit import DEFAULT_WITHDRAWAL_ORDER
+        from ..people.payment_unit import DEFAULT_WITHDRAWAL_ORDER, validate_withdrawal_order
 
         for family in (a for a in self.model.agents if isinstance(a, Family)):
-            if family.members and tuple(family.withdrawal_order) != DEFAULT_WITHDRAWAL_ORDER:
+            if family.members and validate_withdrawal_order(family.withdrawal_order) != DEFAULT_WITHDRAWAL_ORDER:
                 return list(family.withdrawal_order)
         return None
 
     def withdrawal_floors(self) -> dict | None:
         from ..people.family import Family
-        from ..people.tax_unit import validate_withdrawal_floors
+        from ..people.payment_unit import validate_withdrawal_floors
 
         for family in (a for a in self.model.agents if isinstance(a, Family)):
             floors = validate_withdrawal_floors(getattr(family, "withdrawal_floors", None))
@@ -177,15 +330,70 @@ class _Extractor:
             end_year=max(self.model.end_year, self.start),
             seed=src.seed if src is not None else None,
             scenario=self.config.scenario,
-            default_state=src.default_state if src is not None else None,
+            default_country=self.default_country(),
+            reporting_currency=self.reporting_currency(),
             accepted_warnings=src.accepted_warnings if src is not None else None,
+            **self.fragment_fields("meta"),
         )
 
+    def default_country(self) -> str | None:
+        """``meta.default_country``: the source spec's, else the model's unless it is the registry's."""
+        src = self.source_meta
+        if src is not None:
+            return src.default_country
+        return None if self.model.default_country == default_country() else self.model.default_country
+
+    def reporting_currency(self) -> str | None:
+        """``meta.reporting_currency``: the model's, unless it is the default the meta would give anyway."""
+        src = self.source_meta
+        if src is not None and src.reporting_currency is not None:
+            return self.model.reporting_currency
+        implied = get_country(self.default_country() or default_country()).currency.code
+        return None if self.model.reporting_currency == implied else self.model.reporting_currency
+
     def economy(self) -> s.Economy | None:
+        current = self.base.economy
+        baseline = FinancialConfig(scenario=self.config.scenario).base.economy
+        values = self._series(current, baseline)
+        # Other currencies' series and the exchange rates, where they differ from the config's.
+        currencies = {}
+        for code, block in current.currencies.items():
+            base = baseline.currencies.get(code)
+            if base is None:
+                base = type(block)()
+                changed = self._series(block, base) or {}
+                currencies[code] = s.CurrencyEconomy(**changed)
+            else:
+                changed = self._series(block, base)
+                if changed:
+                    currencies[code] = s.CurrencyEconomy(**changed)
+        if currencies:
+            values["currencies"] = currencies
+        fx: dict[str, Any] = {}
+        if current.fx.cost_pct != baseline.fx.cost_pct:
+            fx["cost_pct"] = current.fx.cost_pct
+        pairs = {}
+        for key, pair in current.fx.pairs.items():
+            if baseline.fx.pairs.get(key) == pair:
+                continue
+            pairs[key] = s.FxPair(
+                rate=pair.rate,
+                mode=None if pair.mode == "fixed" else pair.mode,
+                paths=dict(pair.paths) or None,
+                volatility_pct=pair.volatility or None,
+                equity_correlation=dict(pair.equity_correlation) or None,
+            )
+        if pairs:
+            fx["pairs"] = pairs
+        if fx:
+            values["fx"] = s.Fx(**fx)
+        return s.Economy(**values) if values else None
+
+    @staticmethod
+    def _series(current, baseline) -> dict[str, Any]:
+        """The spec fields of one currency's series that differ from ``baseline``'s."""
         from .builder import _ECONOMY_FIELDS
 
-        current = self.config.economy
-        baseline = FinancialConfig(scenario=self.config.scenario).economy
         values: dict[str, Any] = {}
         if current.mode != baseline.mode:
             values["mode"] = current.mode
@@ -209,7 +417,7 @@ class _Extractor:
                 stochastic[key] = getattr(current.stochastic, name)
         if stochastic:
             values["stochastic"] = s.StochasticEconomy(**stochastic)
-        return s.Economy(**values) if values else None
+        return values
 
     def person(self, person) -> s.Person:
         pid = self.pid(person)
@@ -247,14 +455,9 @@ class _Extractor:
             else f"{person.birth_year:04d}-{person.birth_month:02d}",
             gender=person.gender.value,
             retirement_age=person.retirement_age,
-            state=None
-            if person.state_at(*self._first_period()) == default_state
-            else person.state_at(*self._first_period()),
+            **self.residence(person, self._first_period(), default_state, self.model.default_country),
             residency=self.residency(person),
-            widowed_year=person.spouse_death_year
-            if person.spouse_death_year is not None and person.spouse is None
-            else None,
-            estimated_payments=_estimated_payments_spec(person.estimated_payments),
+            citizenship=self.citizenship(person, self._first_period()),
             mortality=mortality,
             death_age=death_age,
             spending=self.spending(person.spending),
@@ -264,7 +467,6 @@ class _Extractor:
             debts=_sorted(self.debts(person, housing), DEBT_KIND_ORDER),
             housing=_sorted(housing, HOUSING_KIND_ORDER),
             insurance=_sorted(self.insurance(person), INSURANCE_KIND_ORDER),
-            social_security=self.social_security(person, pid),
             healthcare=self.healthcare(person),
             giving=_sorted(self.giving(person)),
             children=_sorted(children),
@@ -282,9 +484,33 @@ class _Extractor:
                     for d in person.qualifying_relatives
                 ]
             ),
-            self_employment=self.self_employment(person, job_ids),
             **self.policies(person),
+            **self.country_blocks(person),
+            **self.fragment_fields("person", person, job_ids=job_ids),
         )
+
+    @staticmethod
+    def item_blocks(agent, model_name: str) -> dict[str, Any]:
+        """Each country block on the item ``agent`` was built from (``agent.country_blocks``), by its spec field, for
+        the fragments with a block on ``model_name``."""
+        held = getattr(agent, "country_blocks", None)
+        if not held:
+            return {}
+        return {
+            fragment.block_field: held[fragment.country]
+            for fragment in fragments.fragments()
+            if model_name in fragment.item_blocks and fragment.country in held
+        }
+
+    @staticmethod
+    def country_blocks(person) -> dict[str, Any]:
+        """Each country block the person's profiles hold (``CountryProfile.spec_block``), by its spec field."""
+        blocks = {}
+        for fragment in fragments.fragments():
+            profile = person.profiles.get(fragment.country) if fragment.block_field is not None else None
+            if profile is not None and profile.spec_block is not None:
+                blocks[fragment.block_field] = profile.spec_block
+        return blocks
 
     def spending(self, spending) -> s.Spending | None:
         if getattr(spending, "spec_omitted", False) and spending.base == 0 and not spending.categories:
@@ -323,9 +549,7 @@ class _Extractor:
         policy = person.savings_policy
         if policy is not None:
             referenced += [account for account in (policy.sweep_to, policy.source_bank) if account is not None]
-        rc = person.roth_conversion_policy
-        if rc is not None:
-            referenced += [a for a in (rc.source, rc.target) if a is not None]
+        referenced += self.fragment_items("policy_accounts", person)
         for n, account in enumerate(referenced, start=1):
             if getattr(account, "spec_id", None) is None and id(account) not in self.item_ids:
                 self.item_ids[id(account)] = f"{pid}_account{n}"
@@ -367,39 +591,7 @@ class _Extractor:
                 start_year=policy.start_year,
                 end_year=policy.end_year,
             )
-        rc = person.roth_conversion_policy
-        if rc is not None:
-            out["roth_conversion"] = s.RothConversion(
-                fill_bracket_pct=rc.fill_bracket_pct,
-                amount_annual=rc.amount_annual,
-                source=self.item_id(rc.source) if rc.source is not None else None,
-                target=self.item_id(rc.target) if rc.target is not None else None,
-                until_age=rc.until_age,
-            )
         return out
-
-    def self_employment(self, person, job_ids: dict[int, str]) -> s.SelfEmployment | None:
-        """The person's (first active) self-employed job as the spec's ``self_employment``."""
-        job = next((j for j in person.jobs if not j.retired and j.kind == "self_employed"), None)
-        if job is None:
-            return None
-        sep = None
-        if job.sep_account is not None:
-            sep = self.item_id(job.sep_account)
-        receipts_only = job.expenses_annual > 0
-        return s.SelfEmployment(
-            id=job_ids.get(job.unique_id),
-            business=job.company,
-            net_profit_annual=None if receipts_only else job.salary.base,
-            gross_receipts_annual=job.salary.base if receipts_only else None,
-            expenses_annual=job.expenses_annual * (job.salary.base / job._receipts_at_start)
-            if receipts_only and job._receipts_at_start > 0
-            else job.expenses_annual,
-            growth_pct=_growth(job.salary._yearly_increase_override),
-            sep_ira_contrib_pct=job.plan_contribution_percent,
-            sep_account=sep,
-            sstb=job.sstb,
-        )
 
     # --- jobs ---
 
@@ -413,12 +605,6 @@ class _Extractor:
                 ids[job.unique_id] = job_id
             if job.kind == "self_employed":
                 continue  # extracted as the person's self_employment
-            payroll = None
-            if job.payroll is not None:
-                values = asdict(job.payroll)
-                values["withholding"] = _withholding_spec(job.payroll.withholding)
-                if any(values.values()):
-                    payroll = s.Payroll(**values)
             salary = job.salary
             bonus = salary.bonus_plan
             jobs.append(
@@ -438,7 +624,11 @@ class _Extractor:
                     else None,
                     end_year=_job_month(job.end, first=False) if job.end is not None else None,
                     stock_plan=self.stock_plan(job.stock_plan) if job.stock_plan is not None else None,
-                    payroll=payroll,
+                    remote_from=list(job.remote_from) or None,
+                    detached=True if job.detached else None,
+                    **self.situs(job),
+                    **self.item_blocks(job, "Job"),
+                    **self.fragment_fields("job", person, item=job, job_ids=ids),
                 )
             )
         return _sorted(jobs), ids
@@ -446,7 +636,7 @@ class _Extractor:
     def stock_plan(self, plan) -> s.StockPlan:
         from ..work.stock import VestingSchedule
 
-        equity = self.config.equity_comp
+        equity = self.base.equity_comp
         default = VestingSchedule.from_name(equity.default_schedule, equity.default_vesting_years)
         schedule = _none_if(_pcts(plan.schedule), _pcts(default))
         signon_schedule = _pcts(plan.signon_schedule)
@@ -511,10 +701,8 @@ class _Extractor:
 
     def accounts(self, person, job_ids: dict[int, str]) -> list:
         from ..account.cash_reserve import CashReserve
-        from ..account.inherited import InheritedPretaxAccount
         from ..insurance.annuity import AnnuityType
 
-        cfg = self.config
         out: list = []
         banks = person.bank_accounts
         for index, bank in enumerate(banks):
@@ -527,13 +715,14 @@ class _Extractor:
                     balance=bank.balance,
                     interest_pct=_growth(bank._interest_rate_override),
                     compounding=None
-                    if bank.compound_rate == cfg.accounts.bank.compound_rate
+                    if bank.compound_rate == self.base.accounts.bank.compound_rate
                     else cast(Any, {v: k for k, v in COMPOUNDING_PERIODS.items()}.get(bank.compound_rate)),
                     primary=getattr(bank, "spec_primary", False)
                     if self.spec_built
                     else (index == 0 and len(banks) > 1),
                     reserve=bank.reserve,
                     joint=getattr(bank, "joint_owner", None) is not None,
+                    **self.situs(bank),
                 )
             )
         for account in self.model.agents_by_type.get(CashReserve, ()):
@@ -546,6 +735,7 @@ class _Extractor:
                         balance=account.balance,
                         release_on=account.release_on,
                         interest_pct=account.interest_pct,
+                        **self.situs(account),
                     )
                 )
         for holding in person.fixed_income_holdings:
@@ -572,34 +762,7 @@ class _Extractor:
                     reserve=holding.reserve,
                     accrued_interest=holding.accrued_interest,
                     cost_basis=None if abs(holding.cost_basis - holding.balance) < 0.005 else holding.cost_basis,
-                )
-            )
-        for account in person.all_retirement_accounts:
-            job = account.job
-            out.append(
-                s.Job401k(
-                    kind="401k",
-                    id=self.item_id(account),
-                    job=job_ids.get(job.unique_id) if job is not None else None,
-                    pretax_balance=account.pretax_balance,
-                    roth_balance=account.roth_balance,
-                    pretax_contrib_pct=account.pretax_contrib_percent,
-                    roth_contrib_pct=account.roth_contrib_percent,
-                    growth_pct=_growth(account._growth_rate_override),
-                    company_match_pct=account.company_match_percent,
-                    match_tiers=None
-                    if account.match_tiers is None
-                    else [s.MatchTier(match_pct=rate, up_to_pay_pct=width) for rate, width in account.match_tiers],
-                    bonus_is_plan_pay=account.bonus_is_plan_pay,
-                    match_vesting_years=account.match_vesting_years,
-                    after_tax_balance=account.after_tax_balance or None,
-                    after_tax_basis=None
-                    if abs(account.after_tax_basis - account.after_tax_balance) < 0.005
-                    else account.after_tax_basis,
-                    after_tax_contrib_pct=account.after_tax_contrib_percent,
-                    in_plan_roth_conversion=account.in_plan_roth_conversion,
-                    roth_basis=account.roth_basis,
-                    **_invest(account),
+                    **self.situs(holding),
                 )
             )
         for account in person.brokerage_accounts:
@@ -634,65 +797,13 @@ class _Extractor:
                     dividend_yield_pct=account._dividend_yield_override,
                     reinvest_dividends=account.reinvest_dividends,
                     joint=getattr(account, "joint_owner", None) is not None,
+                    security=account.security,
                     **_invest(account),
+                    **self.situs(account),
                 )
             )
-        for account in person.traditional_iras:
-            out.append(
-                s.TraditionalIRA(
-                    kind="traditional_ira",
-                    id=self.item_id(account),
-                    balance=account.balance,
-                    growth_pct=_growth(account._growth_rate_override),
-                    contribution_limit_annual=account._contribution_limit_override,
-                    nondeductible_basis=account.nondeductible_basis or None,
-                    **_invest(account),
-                )
-            )
-        for account in person.roth_iras:
-            out.append(
-                s.RothIRA(
-                    kind="roth_ira",
-                    id=self.item_id(account),
-                    balance=account.balance,
-                    growth_pct=_growth(account._growth_rate_override),
-                    contribution_limit_annual=account._contribution_limit_override,
-                    contribution_basis=None
-                    if abs(account.contribution_basis + account.conversion_basis - account.balance) < 0.005
-                    else account.contribution_basis,
-                    conversion_basis=account.conversion_basis or None,
-                    **_invest(account),
-                )
-            )
-        for account in person.hsas:
-            out.append(
-                s.HealthSavingsAccount(
-                    kind="hsa",
-                    id=self.item_id(account),
-                    coverage="family" if account.hsa_type.name == "FAMILY" else "individual",
-                    balance=account.balance,
-                    growth_pct=_growth(account._growth_rate_override),
-                    employer_contribution_annual=_none_if(
-                        account.employer_contribution, cfg.accounts.hsa.default_employer_contribution
-                    ),
-                    contribution_limit_annual=account._contribution_limit_override,
-                    basis=None
-                    if abs(account.contribution_basis - account.balance) < 0.005
-                    else account.contribution_basis,
-                    **_invest(account),
-                )
-            )
-        for agent in self.model.agents:
-            if isinstance(agent, InheritedPretaxAccount) and agent.person is person:
-                out.append(
-                    s.InheritedPretaxAccount(
-                        kind="inherited_pretax",
-                        id=self.item_id(agent),
-                        balance=agent.balance,
-                        decedent_name=agent.decedent_name,
-                        years=agent.years_remaining,
-                    )
-                )
+        out += self.fragment_items("accounts", person, job_ids=job_ids)
+        out += self.registered_accounts(person)
         for pension in person.pensions:
             formula = pension.benefit_multiplier is not None
             history = dict(pension.salary_history) or None
@@ -729,9 +840,10 @@ class _Extractor:
                     rollover_account=None
                     if rollover is None
                     else (getattr(rollover, "spec_id", None) or self.item_ids.get(id(rollover))),
+                    **self.situs(pension),
                 )
             )
-        annuity_cfg = cfg.insurance.annuity
+        annuity_cfg = self.base.insurance.annuity
         for annuity in self.model.registries.annuities.get_items(person):
             deferred = annuity.annuity_type == AnnuityType.DEFERRED
             if deferred:
@@ -766,6 +878,7 @@ class _Extractor:
                     qualified=annuity.qualified,
                     in_payout=annuity.insurer_funded,
                     cola_pct=annuity.cola_percent,
+                    **self.situs(annuity),
                 )
             )
         for daf in person.donor_advised_funds:
@@ -778,6 +891,7 @@ class _Extractor:
                     growth_pct=daf.growth_rate,
                     management_fee_pct=daf.management_fee,
                     distribution_pct=daf.distribution_rate,
+                    **self.situs(daf),
                 )
             )
         for trust in person.trusts:
@@ -791,29 +905,7 @@ class _Extractor:
                     balance=trust.balance,
                     growth_pct=_growth(trust._growth_rate_override),
                     asset_class=trust.asset_class,
-                )
-            )
-        plan_cfg = cfg.accounts.plan_529
-        for index, plan in enumerate(person.plan_529s):
-            beneficiary = None
-            if plan.beneficiary is not None:
-                beneficiary = getattr(plan.beneficiary, "spec_id", None) or self.item_ids.get(id(plan.beneficiary))
-            out.append(
-                s.Plan529(
-                    kind="529",
-                    id=self.item_id(plan),
-                    beneficiary=beneficiary,
-                    balance=plan.balance,
-                    plan_state=plan.state,
-                    growth_pct=_growth(plan._growth_rate_override),
-                    contribution_limit_annual=_none_if(
-                        plan.annual_contribution_limit, plan_cfg.annual_contribution_limit
-                    ),
-                    lifetime_contribution_limit=_none_if(
-                        plan.lifetime_contribution_limit, plan_cfg.lifetime_contribution_limit
-                    ),
-                    basis=None if abs(plan.total_contributions - plan.balance) < 0.005 else plan.total_contributions,
-                    **_invest(plan),
+                    **self.situs(trust),
                 )
             )
         return out
@@ -864,7 +956,11 @@ class _Extractor:
 
         out: list = []
         for loan in person.car_loans:
-            out.append(s.CarLoan(kind="car", id=self.item_id(loan), name=loan.name, **self.loan_terms(loan)))
+            out.append(
+                s.CarLoan(
+                    kind="car", id=self.item_id(loan), name=loan.name, **self.loan_terms(loan), **self.situs(loan)
+                )
+            )
         for loan in person.student_loans:
             out.append(
                 s.StudentLoan(
@@ -879,9 +975,10 @@ class _Extractor:
                     else None,
                     qualifying_payments=loan.qualifying_payments,
                     **self.loan_terms(loan),
+                    **self.situs(loan),
                 )
             )
-        debt_cfg = self.config.debt.credit_card
+        debt_cfg = self.base.debt.credit_card
         for card in person.credit_cards:
             out.append(
                 s.CreditCard(
@@ -898,6 +995,7 @@ class _Extractor:
                     payment_strategy=card.payment_strategy.value,
                     payment_monthly=card.fixed_payment,
                     spending_charged_pct=card.spending_charge_pct,
+                    **self.situs(card),
                 )
             )
         for line in person.home_equity_lines:
@@ -1008,6 +1106,8 @@ class _Extractor:
                     pmi=home.pmi,
                     pmi_monthly=home.pmi_monthly,
                     closing_cost_pct=home.closing_cost_percent,
+                    **self.situs(home),
+                    **self.item_blocks(home, "Home"),
                 )
             )
         for apartment in person.apartments:
@@ -1018,6 +1118,7 @@ class _Extractor:
                     name=apartment.name,
                     rent_monthly=apartment.monthly_rent,
                     rent_growth_pct=_growth(apartment._yearly_increase_override),
+                    **self.situs(apartment),
                 )
             )
         return out
@@ -1026,7 +1127,7 @@ class _Extractor:
         from ..insurance.life_insurance import LifeInsuranceType, PremiumIncreaseType
 
         out: list = []
-        life_cfg = self.config.insurance.life
+        life_cfg = self.base.insurance.life
         for policy in person.life_insurance_policies:
             whole = policy.policy_type == LifeInsuranceType.WHOLE
             if policy.premium_increase_type == PremiumIncreaseType.YEARLY:
@@ -1056,9 +1157,10 @@ class _Extractor:
                     cash_value=policy.cash_value or None,
                     loan_balance=policy.outstanding_loan_balance or None,
                     premiums_paid=_none_if(policy.total_premiums_paid, policy.cash_value),
+                    **self.situs(policy),
                 )
             )
-        general_cfg = self.config.insurance.general
+        general_cfg = self.base.insurance.general
         for policy in self.model.registries.general_insurance_policies.get_items(person):
             kind = "ltc" if policy.insurance_type.name == "LONG_TERM_CARE" else policy.insurance_type.name.lower()
             out.append(
@@ -1085,53 +1187,20 @@ class _Extractor:
                     benefit_growth_pct=policy.benefit_growth_pct,
                     lifetime_benefit_max=policy.lifetime_benefit_max,
                     waive_premium_in_claim=policy.waive_premium_in_claim,
-                    marketplace=s.Marketplace(
-                        slcsp_monthly=policy.marketplace.slcsp_monthly,
-                        advance_monthly=policy.marketplace.advance_monthly,
-                    )
-                    if getattr(policy, "marketplace", None) is not None
-                    else None,
+                    **self.situs(policy),
+                    **self.fragment_fields("insurance", person, item=policy),
                 )
             )
         return out
 
-    # --- SS, healthcare, giving ---
-
-    def social_security(self, person, pid: str) -> s.SocialSecurity | None:
-        ss = person.social_security
-        if ss is None:
-            return None
-        claim = ss.withdrawal_start_age
-        for record in self.build_time:
-            event = record["event"]
-            if event.action == "claim_social_security" and event.person == pid:
-                claim = record["previous"]["claim_age"]
-        flags = {
-            "spousal_benefit": ss.spousal_benefit,
-            "fra_from_birth_year": ss.fra_from_birth_year,
-            "earnings_test": ss.earnings_test,
-        }
-        if ss.pia_override is not None:
-            history = (
-                {income.year: income.amount for income in ss.income_history}
-                if getattr(ss, "_statement_history", None)
-                else None
-            )
-            return s.SocialSecurity(
-                claim_age=claim, pia_override_monthly=ss.pia_override, earnings_history=history, **flags
-            )
-        synthesized = getattr(ss, "spec_synthesized_history", None)
-        if synthesized is not None and len(ss.income_history) == synthesized[1]:
-            return s.SocialSecurity(claim_age=claim, assumed_career_start_age=synthesized[0], **flags)
-        history = {income.year: income.amount for income in ss.income_history}
-        return s.SocialSecurity(claim_age=claim, earnings_history=history or None, **flags)
+    # --- healthcare, giving ---
 
     def healthcare(self, person) -> s.Healthcare | None:
         override = next((agent.annual_cost_override for agent in person.medical_costs), None)
+        extra = self.fragment_fields("healthcare", person)
         flags = s.Healthcare(
             medical_costs=bool(person.medical_costs) and override is None,
             medical_costs_annual=override,
-            medicare=bool(person.medicare),
             long_term_care=bool(person.long_term_care),
             medicaid=any(care.medicaid for care in person.long_term_care),
             facility_spending_offset_pct=next(
@@ -1142,8 +1211,9 @@ class _Extractor:
                 ),
                 None,
             ),
+            **extra,
         )
-        active = flags.medical_costs or flags.medicare or flags.long_term_care or override is not None
+        active = flags.medical_costs or flags.long_term_care or override is not None or any(extra.values())
         return flags if active else None
 
     def giving(self, person) -> list:
@@ -1165,8 +1235,6 @@ class _Extractor:
     # --- relationships and events ---
 
     def relationships(self, people) -> s.Relationships:
-        from ..tax.federal import FilingStatus
-
         marriages, seen = [], set()
         for person in people:
             spouse = person.spouse
@@ -1178,10 +1246,10 @@ class _Extractor:
             ):
                 continue
             seen.update({person.unique_id, spouse.unique_id})
-            separate = person.filing_status == FilingStatus.MARRIED_FILING_SEPARATELY
             marriages.append(
                 s.Marriage(
-                    spouses=(self.pid(person), self.pid(spouse)), filing_status="separate" if separate else "joint"
+                    spouses=(self.pid(person), self.pid(spouse)),
+                    **self.fragment_fields("marriage", person, item=spouse),
                 )
             )
         for source in self.pending_sources():
@@ -1306,28 +1374,12 @@ def spec_from_model(model) -> s.HouseholdSpec:
     return _Extractor(model).run()
 
 
-def _withholding_spec(policy):
-    """The spec form of a core withholding policy."""
-    from ..tax.payments import W4
-
-    if policy is None:
-        return None
-    if isinstance(policy, W4):
-        if policy == W4():
-            return "w4_default"
-        return s.Withholding(w4=s.W4Spec(**asdict(policy)))
-    return s.Withholding(wages_pct=policy.pct, amount_monthly=policy.amount_monthly)
-
-
-def _estimated_payments_spec(policy):
-    if policy is None:
-        return None
-    quarterly = list(policy.quarterly) if policy.quarterly is not None else None
-    if quarterly is not None and len(set(quarterly)) == 1:
-        quarterly = quarterly[0]
-    return s.EstimatedPayments(
-        quarterly=quarterly,
-        policy=policy.policy,
-        prior_year_tax=policy.prior_year_tax,
-        prior_year_agi=policy.prior_year_agi,
-    )
+def _residence_entry(when: str, place) -> s.SpecModel:
+    """``place`` as its country's residence entry (``{from, country, <region field>}``)."""
+    fragment = fragments.fragment_for(place.country)
+    if fragment is None or fragment.residence is None:
+        raise ValueError(f"{place.country} has no residence entry in the spec, so {place} cannot be written")
+    data: dict[str, Any] = {"from": when, "country": place.country}
+    if place.region is not None:
+        data[fragments.region_field(place.country)] = place.region
+    return fragment.residence.model_validate(data)

@@ -33,6 +33,7 @@ goldens apply the same rule to the 2026 rate schedule (Rev. Proc. 2025-32).
 
 import json
 import math
+import re
 import sys
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
@@ -1893,7 +1894,36 @@ def early_retiree_sale(year: int) -> tuple[float, float]:
 # --------------------------------------------------------------------------------------------------
 
 
+class UnsupportedJurisdictionError(ValueError):
+    """A golden whose household involves a country other than the U.S.: the script works U.S. forms only.
+    The name matches the library's own error in ``life_model.tools``, which this script does not import."""
+
+
+_COUNTRY_RE = re.compile(r"^\s*(?:-\s*)?country:\s*['\"]?([A-Za-z]{2})\b", re.MULTILINE)
+_CITIZENSHIP_FLOW_RE = re.compile(r"^\s*citizenship:\s*\[([^\]]*)\]", re.MULTILINE)
+_CITIZENSHIP_BLOCK_RE = re.compile(r"^(\s*)citizenship:\s*\n((?:\1\s*-\s*['\"]?[A-Za-z]{2}['\"]?\s*\n)+)", re.MULTILINE)
+
+
+def check_jurisdictions(name: str, year: int, info: dict) -> None:
+    """Refuse a golden whose ``spec.yaml`` (or info) names a country other than the U.S., in one line."""
+    countries = {info["country"]} if info.get("country") else set()
+    spec = GOLDENS / f"{name}_{year}" / "spec.yaml"
+    if spec.exists():
+        text = spec.read_text(encoding="utf-8")
+        countries |= {match.group(1) for match in _COUNTRY_RE.finditer(text)}
+        for match in _CITIZENSHIP_FLOW_RE.finditer(text):
+            countries |= {code.strip(" '\"") for code in match.group(1).split(",") if code.strip()}
+        for match in _CITIZENSHIP_BLOCK_RE.finditer(text):
+            countries |= set(re.findall(r"-\s*['\"]?([A-Za-z]{2})", match.group(2)))
+    other = sorted(countries - {"US"})
+    if other:
+        raise UnsupportedJurisdictionError(
+            f"{name}_{year}: the household goldens script works U.S. forms only; this golden involves {', '.join(other)}"
+        )
+
+
 def write(name: str, year: int, info: dict) -> None:
+    check_jurisdictions(name, year, info)
     directory = GOLDENS / f"{name}_{year}"
     directory.mkdir(exist_ok=True)
     returns = [work_return(r) for r in info["returns"]]

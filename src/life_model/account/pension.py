@@ -3,13 +3,19 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 import html
+from types import MappingProxyType
 from typing import TYPE_CHECKING, ClassVar
 
 from ..base_classes import Benefit
+from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..model import snap_money
 from ..people.person import Person
 from ..tax.income import IncomeType
+
+#: How a pension's income entries describe the payment (``IncomeEntry.attributes``).
+_PERIODIC = MappingProxyType({"payment": "periodic"})
+_LUMP_SUM = MappingProxyType({"payment": "lump_sum"})
 
 if TYPE_CHECKING:
     from ..work.job import Job
@@ -18,7 +24,7 @@ if TYPE_CHECKING:
 class Pension(Benefit):
     """Models a defined-benefit pension plan that pays a person a flat annual benefit in retirement.
 
-    The benefit is wired into the simulation like the :class:`~life_model.insurance.social_security.SocialSecurity`
+    The benefit is wired into the simulation like the :class:`~life_model.countries.us.agents.social_security.SocialSecurity`
     agent: once the person is eligible, each month's ``pre_step`` deposits a twelfth of the annual
     benefit as cash and records it in the income ledger as
     :class:`~life_model.tax.income.IncomeType.PENSION` — ordinary taxable income with **no FICA**
@@ -71,6 +77,8 @@ class Pension(Benefit):
         lump_sum_amount: float | None = None,
         lump_sum_rate_pct: float | None = None,
         rollover_account=None,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         """Models a pension plan for a person
 
@@ -105,8 +113,9 @@ class Pension(Benefit):
                 own benefit: a percent (the plan's joint-and-survivor factor, e.g. 10 for 90%), or
                 ``"actuarial"`` (equal present value at ``insurance.pension.lump_sum_interest_rate``
                 with the spouse's age). None keeps the full benefit (no reduction).
-            employee_basis: After-tax employee contributions: recovered tax-free over the Simplified
-                Method's number of payments (IRS Pub. 575), then the benefit is fully taxable.
+            employee_basis: After-tax employee contributions: recovered tax-free by the rule of the pension's
+                country's tax system (the U.S.: over the Simplified Method's number of payments, IRS Pub. 575), then
+                the benefit is fully taxable.
             lump_sum: Take the benefit as a lump sum at the start age instead of an annuity.
             lump_sum_amount: The plan's stated lump sum (else its present value at
                 ``lump_sum_rate_pct``, default the configured rate, over the owner's life expectancy).
@@ -119,7 +128,7 @@ class Pension(Benefit):
         """
         person, benefit_amount, cola_percent, survivor_percent = owner, benefit_annual, cola_pct, survivor_pct
         benefit_multiplier, final_salary = benefit_multiplier_pct, final_salary_annual
-        super().__init__(person, company)
+        super().__init__(person, company, jurisdiction=jurisdiction, currency=currency)
         if benefit_multiplier is not None and final_salary is None and salary_history:
             final_salary = self._final_average(salary_history, final_average_years)
         if (benefit_multiplier is None) != (final_salary is None):
@@ -158,9 +167,15 @@ class Pension(Benefit):
         self.rollover_account = rollover_account
         #: The factor fixed when payments start (early-retirement and survivor reductions; 1 before).
         self.commencement_factor: float | None = None
-        #: Basis still to recover and the tax-free part of each monthly payment (Simplified Method).
-        self.remaining_basis = self.employee_basis
-        self.monthly_exclusion = 0.0
+        #: The tax-free part of each monthly payment that recovers the employee's basis, by the country code of each
+        #: tax system taxing the owner (``TaxSystem.pension_exclusion``; the U.S.: the Simplified Method), in the
+        #: pension's currency: fixed at the first payment the system taxes (at commencement for the systems taxing
+        #: the owner then).
+        self.monthly_exclusions: dict[str, float] = {}
+        #: The basis each of those systems has still to recover, by country code.
+        self.remaining_bases: dict[str, float] = {}
+        # The basis a system not yet asked has to recover: all of it, until a lump sum pays it out.
+        self._unrecovered = self.employee_basis
         #: True once a lump sum has been paid (the plan owes nothing more).
         self.paid_out = False
         #: A surviving spouse's continued benefit (no reductions of its own at commencement).
@@ -243,69 +258,135 @@ class Pension(Benefit):
         spouse = self.person.spouse
         if spouse is None:
             return 1.0
-        from ..insurance.annuity import AnnuityPayoutType, calculate_annuity_factor
+        from ..insurance.annuity import AnnuityPayoutType, calculate_annuity_factor, residence_country
 
-        rate = self.model.config.insurance.pension.lump_sum_interest_rate
+        rate = self.model.base_config.insurance.pension.lump_sum_interest_rate
         gender = getattr(self.person, "gender", None)
+        country = residence_country(self.person)
         single = calculate_annuity_factor(
-            self.person.age, rate, AnnuityPayoutType.LIFE_ONLY, gender=gender, config=self.model.config
+            self.person.age,
+            rate,
+            AnnuityPayoutType.LIFE_ONLY,
+            gender=gender,
+            config=self.model.base_config,
+            country=country,
         )
         joint = calculate_annuity_factor(
             self.person.age,
             rate,
             AnnuityPayoutType.JOINT_AND_SURVIVOR,
             gender=gender,
-            config=self.model.config,
+            config=self.model.base_config,
             joint_age=spouse.age,
             joint_gender=getattr(spouse, "gender", None),
             survivor_percent=self.survivor_percent,
+            country=country,
+            joint_country=residence_country(spouse),
         )
         return single / joint if joint > 0 else 1.0
 
-    def _expected_payments(self) -> int:
-        """The Simplified Method's number of anticipated payments (IRS Pub. 575 Table 1 or 2)."""
-        cfg = self.model.config.insurance.pension
-        spouse = self.person.spouse
-        if self.survivor_percent and spouse is not None:
-            combined = self.person.age + spouse.age
-            return next(n for limit, n in cfg.simplified_method_joint if combined <= limit)
-        return next(n for limit, n in cfg.simplified_method_single if self.person.age <= limit)
+    @property
+    def monthly_exclusion(self) -> float:
+        """The tax-free part of each monthly payment under the first system taxing the owner (registry order; the
+        U.S. for a U.S. taxpayer): the first of :attr:`monthly_exclusions`, 0 before payments start."""
+        return next(iter(self.monthly_exclusions.values()), 0.0)
+
+    @monthly_exclusion.setter
+    def monthly_exclusion(self, value: float) -> None:
+        """Set the first taxing system's tax-free part (that of the first system taxing the owner now, when none
+        has been fixed yet)."""
+        code = self._first_code(self.monthly_exclusions)
+        if code is not None:
+            self.monthly_exclusions[code] = value
+
+    @property
+    def remaining_basis(self) -> float:
+        """The basis still to recover under the first system taxing the owner: the first of
+        :attr:`remaining_bases`; before payments start the whole basis, after a lump sum 0."""
+        return next(iter(self.remaining_bases.values()), self._unrecovered)
+
+    @remaining_basis.setter
+    def remaining_basis(self, value: float) -> None:
+        """Set the first taxing system's basis to recover; before payments start, the basis every system starts
+        from."""
+        code = next(iter(self.remaining_bases), None)
+        if code is None:
+            self._unrecovered = value
+        else:
+            self.remaining_bases[code] = value
+
+    def _first_code(self, table: dict[str, float]) -> str | None:
+        """The first country code in ``table``, else that of the first system taxing the owner now."""
+        code = next(iter(table), None)
+        if code is None:
+            systems = self._taxing_systems()
+            code = systems[0].country if systems else None
+        return code
+
+    def _ask_exclusion(self, system) -> None:
+        """Fix ``system``'s tax-free part of each monthly payment and start its basis to recover."""
+        self.monthly_exclusions[system.country] = system.pension_exclusion(self)
+        self.remaining_bases[system.country] = self._unrecovered
+
+    def _taxing_systems(self) -> list:
+        from .classes import taxing_systems
+
+        return taxing_systems(self.person, self.model.year)
 
     def _commence(self) -> None:
         """Fix the benefit when payments start: early-retirement and survivor reductions, the tax-free
-        part of each payment, or the lump sum."""
+        part of each payment under each system taxing the owner, or the lump sum."""
         factor = 1.0
         if not self.is_survivor_stream:
             factor = self.early_retirement_factor(self.person.age_years_fractional) * self.survivor_factor()
         self.commencement_factor = factor
         if self.employee_basis > 0:
-            self.monthly_exclusion = self.employee_basis / self._expected_payments()
+            self.monthly_exclusions, self.remaining_bases = {}, {}
+            for system in self._taxing_systems():
+                self._ask_exclusion(system)
         if self.lump_sum:
             self._pay_lump_sum()
 
+    def _excluded_parts(self, benefit: float) -> dict[str, float]:
+        """Each taxing system's tax-free part of this month's ``benefit`` (each recovers its own remaining basis;
+        a system first taxing the owner now is asked for its rule), by country code; only the parts above 0."""
+        if self.employee_basis <= 0:
+            return {}
+        parts = {}
+        for system in self._taxing_systems():
+            code = system.country
+            if code not in self.monthly_exclusions:
+                self._ask_exclusion(system)
+            excluded = min(self.monthly_exclusions[code], self.remaining_bases[code], benefit)
+            self.remaining_bases[code] -= excluded
+            if excluded > 0:
+                parts[code] = excluded
+        return parts
+
     @staticmethod
     def _accepts_rollover(account) -> bool:
-        """Whether ``account`` holds pre-tax money a lump sum can be rolled into untaxed."""
-        from .job401k import Job401kAccount
-        from .traditional_IRA import TraditionalIRA
+        """Whether a lump sum can be rolled into ``account`` untaxed: its kind's rules accept rollovers
+        (``AccountRules.accepts_rollovers``: a traditional IRA or 401(k))."""
+        from .rules import KindedAccount
 
-        return isinstance(account, (TraditionalIRA, Job401kAccount))
+        return isinstance(account, KindedAccount) and account.kind is not None and account.rules.accepts_rollovers
 
     def _pay_lump_sum(self) -> None:
-        from ..insurance.annuity import AnnuityPayoutType, calculate_annuity_factor
+        from ..insurance.annuity import AnnuityPayoutType, calculate_annuity_factor, residence_country
 
         amount = self.lump_sum_amount
         if amount is None:
             rate = self.lump_sum_rate_pct
             if rate is None:
-                rate = self.model.config.insurance.pension.lump_sum_interest_rate
+                rate = self.model.base_config.insurance.pension.lump_sum_interest_rate
             monthly = self.benefit_amount * (self.commencement_factor or 1.0) / 12
             amount = monthly * calculate_annuity_factor(
                 self.person.age,
                 rate,
                 AnnuityPayoutType.LIFE_ONLY,
                 gender=getattr(self.person, "gender", None),
-                config=self.model.config,
+                config=self.model.base_config,
+                country=residence_country(self.person),
             )
         cause = f"{self.company} pension lump sum"
         if self.rollover_account is not None:
@@ -323,13 +404,24 @@ class Pension(Benefit):
             )
         else:
             taxable = max(0.0, amount - self.remaining_basis)
-            self.person.income.add(IncomeType.PENSION, taxable, source="pension")
-            self.person.receive_cash(amount, source=f"{self.company} pension", kind=FlowKind.BENEFIT, cause=cause)
+            self.person.income.add(IncomeType.PENSION, taxable, source="pension", origin=self, attributes=_LUMP_SUM)
+            self.person.receive_cash(
+                amount, source=f"{self.company} pension", kind=FlowKind.BENEFIT, cause=cause, currency=self.currency
+            )
+            self._withhold(amount, "pension_lump_sum")
             # The 10% additional tax applies before 59.5 unless separated from service in or after the year
             # the participant turns 55 (IRC §72(t)(2)(A)(v)); the engine assumes that exception applies.
-        self.remaining_basis = 0.0
+        self._unrecovered = 0.0
+        self.remaining_bases = dict.fromkeys(self.remaining_bases, 0.0)
         self.paid_out = True
         self.stat_pension_income = snap_money(self.stat_pension_income + amount)
+
+    def _withhold(self, amount: float, category: str) -> None:
+        """The tax the plan's country withholds from a payment of ``amount`` to an owner abroad (a source country's
+        non-resident tax), paid from the owner's bank to the system."""
+        from ..cross_border.withholding import withhold_from_payment
+
+        withhold_from_payment(self, self.person, amount, category, self.jurisdiction.country, self.currency)
 
     def get_annual_benefit(self) -> float:
         """Calculate the annual benefit amount payable this year (0 if not yet eligible)."""
@@ -349,11 +441,15 @@ class Pension(Benefit):
                 return
         benefit = self.get_annual_benefit() / 12
         if benefit > 0:
-            excluded = min(self.monthly_exclusion, self.remaining_basis, benefit)
-            self.remaining_basis -= excluded
+            excluded = self._excluded_parts(benefit)
             self.stat_pension_income = snap_money(self.stat_pension_income + benefit)
-            self.person.income.add(IncomeType.PENSION, benefit - excluded, source="pension")
-            self.person.receive_cash(benefit, source=f"{self.company} pension", kind=FlowKind.BENEFIT)
+            self.person.income.add_excluding(
+                IncomeType.PENSION, benefit, excluded, source="pension", origin=self, attributes=_PERIODIC
+            )
+            self.person.receive_cash(
+                benefit, source=f"{self.company} pension", kind=FlowKind.BENEFIT, currency=self.currency
+            )
+            self._withhold(benefit, "pension")
 
     def on_year_end(self):
         # Service for a year worked at the sponsor (after the year's payroll, before the salary

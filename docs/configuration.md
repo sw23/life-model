@@ -8,9 +8,12 @@ author scenarios, and the year-table projection rule.
 ## Where the values live
 
 The packaged defaults are in
-`src/life_model/config/data/financial_defaults.yaml`. Every value is validated
-against the Pydantic models in `src/life_model/config/models.py`
-(`FinancialConfigModel` and its nested models). Validation is strict:
+`src/life_model/config/data/base_defaults.yaml` (the neutral sections) and
+`src/life_model/countries/us/data/financial_defaults.yaml` (the U.S. sections),
+merged into one tree. Every value is validated
+against the Pydantic models in `src/life_model/countries/us/config.py`
+(`FinancialConfigModel` and its nested U.S. models) and `src/life_model/config/models.py`
+(the neutral base, `BaseFinancialConfigModel`). Validation is strict:
 `extra='forbid'` is set on **every** nested model, so a misspelled or unknown key
 — in the defaults *or* in a scenario override — raises a `ValidationError` at load
 time instead of being silently dropped.
@@ -33,9 +36,14 @@ high_tax = LifeModel(scenario="high_tax")  # a packaged scenario
 custom = LifeModel(config=my_config)  # a FinancialConfig you built
 ```
 
-Domain code reads configuration through the model:
-`self.model.config.tax.state.tax_rate`, `self.model.config.accounts.hsa.
-contribution_limit`, and so on. Module-level helpers (the tax functions such as
+Domain code reads configuration through the model. The model's `FinancialConfig` is
+`model.financial_config`: the neutral base, the scenario's country configs and the U.S. tree, which is
+loaded only when something reads it. Neutral code reads the neutral sections through
+`self.model.base_config` (`self.model.base_config.economy`) and a country's config through
+`self.model.country_config(cc)` and `self.model.year_config_for(cc, year)`. U.S. code (the U.S. pack)
+reads the U.S. tree through `self.model.config`, the permanent U.S. spelling of
+`model.financial_config` (`self.model.config.tax.state.tax_rate`,
+`self.model.config.accounts.hsa.contribution_limit`), and so on. Module-level helpers (the tax functions such as
 `federal_income_tax` and `get_income_taxes_due`, the `limits` helpers, the Social
 Security table lookups, and the annuity pricing functions) accept an optional
 `config` argument; agents pass `self.model.config` so the correct per-model values
@@ -67,6 +75,44 @@ Read values through the typed properties on `FinancialConfig`:
 There is no dot-notation accessor (`config.get("tax.state.tax_rate")`); use the
 typed properties above.
 
+### The config set: the neutral base and per-country configs
+
+The validated tree is `USConfigModel` (`FinancialConfigModel` is the same class
+under its earlier name). It extends `BaseFinancialConfigModel`, the
+country-neutral sections that neutral code may read: `economy` (home
+appreciation defaults included), `accounts.bank`, `accounts.brokerage`, the
+insurance products, `debt` (credit cards and unpaid bills), the neutral housing
+keys (`closing_cost_percent`, `selling_cost_percent`), `equity_comp`, `payroll`
+and `healthcare.medical_inflation_premium`. Every `model.config.<section>` path
+is unchanged.
+
+`model.base_config` is the base. The U.S. tree is loaded only when something
+reads it (`model.config.<section>`, `model.config_for_year`): a model whose
+default country is the U.S. loads it at construction, and any other model only
+if it involves the U.S. Until then `model.base_config` is a base validated from
+`base_defaults.yaml` alone; once the tree is loaded it is the tree's own model
+(the same objects), so a scenario patch is seen by both.
+
+`model.config_set` (a `ConfigSet`, built on first use) holds the base plus one
+config per country. `model.country_config("US")` is `model.config` (the U.S.
+spelling of `model.financial_config`, the model's `FinancialConfig`); any other
+registered country returns an instance of its pack's `Country.config_model` (a
+`CountryConfigModel`), loaded from the pack's `countries/<cc>/data/*.yaml` the
+first time it is asked for. `model.year_config_for(cc, year)` is that country's
+config with the year's table in effect: for the U.S. it is
+`model.config_for_year(year)` (the IRC-rounded projection below lives on
+`USConfigModel`). Every country, the U.S. included, projects its own table past
+its last published year with its own currency's inflation and its own rounding
+rules.
+
+The tree is one pack's: only one registered country's config model may extend
+`BaseFinancialConfigModel`, since that model is the `FinancialConfig` tree
+behind `model.config`. Registering a second such pack is refused with a
+`ValueError` naming both. Every other pack's config model extends
+`CountryConfigModel`, reads the shared neutral sections from
+`model.base_config`, and may reuse or extend the neutral section models of
+`config/models.py` for its own sections.
+
 ## Authoring scenarios
 
 Scenarios are YAML files under
@@ -91,6 +137,30 @@ The packaged scenarios are `aggressive`, `boom`, `conservative`, `deflation`,
 `high_inflation`, `high_tax`, `low_tax`, `recession`, `stochastic` and
 `tax_reform`; `life_model.config.scenarios.list_scenarios()` (or
 `life-model examples`) lists them, user scenarios included.
+
+Neutral top-level keys (the base's: `economy`, `debt`, `insurance.life`, ...)
+patch the base, and the U.S. tree's own top-level keys (`tax`, `retirement`, ...)
+patch the U.S. tree, its legacy spelling. A scenario of neutral keys alone does
+not load the U.S. tree: it patches the standalone base and is applied to the
+tree, in order, if the tree loads later. A `countries:` block patches a
+country's config, and each entry is validated against that country's config
+model (an unknown country or a country without a config is an error).
+`countries: {US: ...}` is the equal spelling of the U.S. tree's top-level keys,
+validated the same way and merged over them; it holds only U.S. keys (a neutral
+key there is an error: write it at the top level):
+
+```yaml
+economy:
+  inflation: 4.0
+countries:
+  US:
+    tax:
+      state:
+        tax_rate: 5.0
+  CA:
+    some_section:
+      some_key: 1
+```
 
 You can point life-model at your own scenario directory with
 `life_model.config.scenarios.set_scenario_directory(path)`; scenarios found there
@@ -279,6 +349,7 @@ retirement-limits notice for the IRA and Roth phase-outs, saver's credit ceiling
 | `limit_401k_catch_up_60_63` | §414(v)(2)(E) catch-up at ages 60-63 ($11,250 in 2025 and 2026; the regular catch-up otherwise) | IRS Notices 2024-80, 2025-67 |
 | `limit_health_fsa` | §125(i) health FSA salary-reduction limit ($3,200 / $3,300 / $3,400 for 2024-2026) | Rev. Procs. 2023-34 §3.16, 2024-40, 2025-32 |
 | `limit_commuter_monthly` | §132(f) monthly transit / parking exclusion ($315 / $325 / $340) | Rev. Procs. 2023-34 §3.17, 2024-40, 2025-32 |
+| `foreign_earned_income_exclusion` | §911(b)(2)(D) foreign earned income exclusion, Form 2555 ($112,000 / $120,000 / $126,500 / $130,000 / $132,900 for 2022-2026; projected rounded down to $100) | Rev. Procs. 2021-45, 2022-38, 2023-34, 2024-40, 2025-32 |
 
 `limit_ira_catch_up` (§219(b)(5)(B), $1,000; $1,100 from 2026) is added to the IRA limit from age 50.
 Statutory rules sit in the code: the §423(b)(8) $25,000 ESPP limit and the §423(b)(6) 15%
@@ -445,18 +516,138 @@ overrides the economy (constructor argument wins); pass `None` to defer to the
 economy.
 
 Query rates directly with `model.economy.equity_return(year)`,
-`model.economy.inflation(year)`, etc. Report balances in start-year dollars with
+`model.economy.inflation(year)`, etc. Report balances in start-year terms with
 `model.get_yearly_stat_df(..., real_dollars=True)`, which deflates every money
-column by the economy's cumulative inflation, or with `model.run().real_dollars()`,
-which deflates everything a run produced (model and agent frames, ledger, events
-and tax returns). See [the outputs glossary](outputs.md) for every output.
+column by the economy's cumulative inflation, or with `model.run().real_terms()`
+(also spelled `real_dollars()`), which deflates everything a run produced (model
+and agent frames, ledger, events and tax returns) by the reporting currency's
+CPI. See [the outputs glossary](outputs.md) for every output.
+
+### Series per currency
+
+The top-level series above are the **reporting currency's** (`USD` unless the
+model sets `reporting_currency`). Another currency gets its own block under
+`economy.currencies`, keyed by its ISO 4217 code. A block holds the same keys
+as the top level (`mode`, the six rates, `paths` and `stochastic`), with the
+same defaults:
+
+```yaml
+economy:
+  currencies:
+    CAD:
+      mode: fixed
+      inflation: 2.0
+      equity_return: 6.5
+```
+
+Every accessor takes a keyword-only `currency=` that defaults to the reporting
+currency: `model.economy.inflation(2030, currency="CAD")`, `rate(name, year,
+currency=)`, `monthly_rate`, `monthly_rates` and
+`cumulative_inflation(year, month, currency=)`. Asking for a currency other than
+the reporting one that has no block is an error
+(`MissingCurrencyEconomyError`), and so is a block for the reporting currency
+itself. A country's year table past its last published year is indexed by its
+own currency's CPI. The U.S. table is built for every model (it carries the
+neutral sections); in a model with no U.S. connection its dollar amounts tax no
+one, and it is indexed by the reporting currency's CPI instead, so such a
+household needs no USD series.
+
+A currency's `stochastic` mode draws from its own random generator, seeded from
+the model seed and the series name (`model.rng_for("economy:CAD")`). Only the
+reporting currency draws from the model's main stream, so adding a currency, or
+an FX pair, never changes the draws of a U.S.-only run. A block nothing reads
+creates no generator and draws nothing.
+
+### Exchange rates
+
+`model.fx` (an `FxService`, owned by the economy) converts between currencies:
+
+- `model.fx.rate(base, quote, year, month)`: units of `quote` per unit of
+  `base` during that month (the current month by default);
+- `model.fx.convert(amount, base, quote, when=(year, month))` (or
+  `when="YYYY-MM"`; the current month by default);
+- `model.fx.annual_average(base, quote, year)`: the mean of the year's twelve
+  monthly rates, in that direction.
+
+A currency's rate to itself is exactly `1.0` and needs no configuration. Every
+other pair is a series under `economy.fx.pairs`, listed once as `BASE/QUOTE`;
+the inverse is derived (`CAD/USD` is `1 / USD/CAD`). Two currencies with no pair
+of their own convert through the reporting currency, and only through it: with
+`USD` reporting and the pairs `USD/CAD` and `USD/EUR`, `rate("CAD", "EUR")` is
+`rate("CAD", "USD") * rate("USD", "EUR")` in the same month. A direct pair, when
+listed, always wins.
+
+```yaml
+economy:
+  fx:
+    cost_pct: 0.0          # the spread a conversion costs, percent of the amount
+    pairs:
+      USD/CAD:
+        mode: stochastic   # fixed | path | realized | stochastic
+        rate: 1.37         # CAD per USD at the model's first month
+        volatility: 8.0    # annual volatility of the log rate, percent
+        equity_correlation: {USD: -0.3}
+        paths: {}          # PATH mode: {2027: 1.40, "2027-03": 1.41}
+```
+
+- **`fixed`**: every month is `rate`.
+- **`path`**: `paths` sets the level of a listed year or month; an unlisted
+  month falls back to its year's entry, then `rate`. So after the last listed
+  period the pair returns to `rate`: to hold a level, list every year or set
+  `rate` to it.
+- **`realized`**: the packaged history (a month's rate, else the year's annual
+  average, else `rate`): the tables in `config/data/realized_fx.yaml` and each
+  registered country pack's `Country.realized_fx`, in the same format. A pair,
+  or its inverse, belongs in one place: a pair found both in the file and in a
+  pack, or both as itself and as its inverse, is an error naming the two
+  sources. The file and the packaged packs hold no history, so this mode is an
+  error for every pair: the validator reports it (`missing_fx_history`).
+- **`stochastic`**: a monthly log random walk from `rate`. Each month's log
+  change is the two currencies' inflation difference that month (relative
+  purchasing power, so the real exchange rate has no drift), plus
+  `volatility / sqrt(12)` times a standard normal shock. The shock is correlated
+  with each listed currency's equity shock by `equity_correlation` (only
+  currencies whose own economy is stochastic contribute; the squares must sum to
+  at most 1). The walk draws from `model.rng_for("fx:USD/CAD")`.
+
+`cost_pct` is read by the currency-conversion helper; it defaults to
+`0.0`.
+
+### Markets
+
+An investment's asset class has a market. `asset_class="equity"` (or `bond`,
+`cash`), and the same key in an `allocation`, means that class in the **home
+market of the account's currency**: a dollar account earns the dollar series,
+a CAD account the `CAD` block's. A key may name a country's market instead:
+`"equity:US"`, `"bond:CA"`. A market in the account's currency earns that
+currency's rate unchanged. A market in another currency earns, in the account's
+currency, each month
+
+```text
+(1 + r_market) * (fx_t / fx_{t-1}) - 1
+```
+
+where `r_market` is the market currency's monthly rate
+(`economy.monthly_rate("equity_return", currency=...)`) and `fx` is the
+account's currency per unit of the market's currency
+(`model.fx.rate(market, account)`) this month and last month. A Canadian
+holding an S&P 500 fund in a CAD account therefore gets the U.S. return plus
+the currency move. Drift and the year-end rebalance treat each key as its own
+sleeve, so `{equity: 60, "equity:US": 40}` drifts with the two returns and is
+reset to 60/40 each December. The validator rejects a market whose country is
+unknown (`unknown_market`), whose currency has no economy series
+(`missing_market_series`), or, in another currency than the account's, with no
+exchange rate to it (`missing_fx_pair`). The helpers are in
+`life_model/markets.py`.
 
 ## Monte Carlo studies
 
 Run many trials that differ only in their random draws and aggregate the results
 with the `MonteCarlo` runner. The factory must be a picklable top-level callable
 so trials can run in worker processes (it falls back to sequential execution
-otherwise):
+otherwise). When the worker pool itself fails, for example because a worker
+lacks something registered only in the parent process, every trial runs again
+in the parent with a `RuntimeWarning` naming the error:
 
 ```python
 from life_model import MonteCarlo, LifeModel
@@ -477,10 +668,14 @@ result.fan_chart("Bank Balance")  # matplotlib fan chart
 For a household spec, the command line does this in one step:
 `life-model montecarlo SPEC --scenario stochastic --n 1000 --seed 42` (or
 `life_model.api.run_montecarlo(spec, n=1000, scenario="stochastic", seed=42)`);
-see [the command line reference](cli.md).
+see [the command line reference](cli.md). `run_montecarlo` writes the
+household's default country into the spec it hands the trials
+(`meta.default_country`, else the registry's default in the calling process),
+so a worker process, which imports the country packs afresh, builds the same
+household as `workers=1`.
 
 Per-trial seeds are derived deterministically from the master `seed`, so a study
 is reproducible; `result.seeds[i]` rebuilds trial `i`. Pass `keep_agent_frames=True`
 and/or `keep_events=True` to keep each trial's agent frame and events, convert with
-`result.real_dollars()`, and save with `result.to_parquet(directory)` (needs the
+`result.real_terms()`, and save with `result.to_parquet(directory)` (needs the
 `parquet` extra) / `MonteCarloResult.load(directory)`.

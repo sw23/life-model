@@ -14,12 +14,26 @@ two tax bases separate:
   pre-tax 401k deferrals, but not retirement distributions or other unearned income.
 
 Income producers append typed entries via :meth:`IncomeLedger.add`; nothing writes a raw scalar.
-The tax computation reads ``ordinary_taxable`` (income tax base) and ``fica_wages`` (payroll tax
-base) off the ledger, so income tax and payroll tax each see the correct base.
+Each tax system reads the entries by its own rules, so income tax and payroll tax each see the correct base.
+
+:class:`IncomeType` is the vocabulary every country shares. How the U.S. groups it
+(``PREFERENTIAL_TYPES``, ``NON_TAXABLE_TYPES``, ``NET_INVESTMENT_TYPES``, the state Treasury-interest
+exemption) is U.S. law and lives in :mod:`life_model.countries.us.income_rules`. The raw
+:attr:`IncomeLedger.entries` and :meth:`IncomeLedger.totals_by_type` are the neutral API. The ledger properties
+named after the U.S. groupings (``ordinary_taxable``, ``fica_wages``, ...) are the U.S. pack's aliases
+(:mod:`life_model.people.country_profile`'s alias tables), and the grouping names stay importable from here.
+
+**The legacy currency.** The system whose returns answer to the two-part ``tax_returns`` keys (the U.S.) reads the
+ledger in its own currency (:attr:`IncomeLedger.legacy_currency`, dollars): :meth:`IncomeLedger.legacy_entries` are the
+entries converted into it, as that system's view lets it see them.
 """
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 from enum import Enum
+from typing import Any
+
+from ..people.country_profile import accepts_aliases
 
 
 class IncomeType(Enum):
@@ -27,8 +41,9 @@ class IncomeType(Enum):
 
     WAGES = "wages"  # Earned income: subject to both income tax and FICA.
     PRETAX_DISTRIBUTION = "pretax_distribution"  # 401k/IRA withdrawals & RMDs: ordinary income, no FICA.
-    # Social Security benefits. An entry's ``gross`` is the benefit received and its ``amount`` the
-    # taxable portion, which the tax unit sets at settlement from the unit's provisional income.
+    # Public pension benefits (Social Security and every other country's programs). An entry's ``gross`` is
+    # the benefit received, what every tax system reads (``IncomeEntry.received``); its ``amount`` is the U.S.
+    # return's taxable portion (IRC §86), which the U.S. filing unit sets from the unit's provisional income.
     SS_BENEFIT = "ss_benefit"
     PENSION = "pension"  # Defined-benefit pension income: ordinary, no FICA (retirees pay no payroll tax).
     INTEREST = "interest"  # Interest income (bank accounts, corporate bonds): ordinary, no FICA.
@@ -50,29 +65,14 @@ class IncomeType(Enum):
     SELF_EMPLOYMENT = "self_employment"
 
 
-#: Income types taxed under the preferential capital-gains rate schedule rather than the ordinary
-#: brackets. These are excluded from :attr:`IncomeLedger.ordinary_taxable` and surfaced separately
-#: as :attr:`IncomeLedger.preferential_income` so the stacking computation can see both bases.
-#: Short-term gains are deliberately absent — they are taxed at ordinary rates.
-PREFERENTIAL_TYPES = frozenset({IncomeType.LONG_TERM_CAPITAL_GAIN, IncomeType.QUALIFIED_DIVIDEND})
+def legacy_currency() -> str | None:
+    """The currency of the registered system whose returns answer to the two-part ``tax_returns`` keys
+    (:func:`~life_model.tax_returns.legacy_return_system`: the U.S. dollar), or None without one."""
+    from ..countries import get_country
+    from ..tax_returns import legacy_return_system
 
-#: Income types that are not part of either income-tax base (ordinary or preferential). They are
-#: still recorded, because some rules look at them (Social Security provisional income).
-NON_TAXABLE_TYPES = frozenset({IncomeType.TAX_EXEMPT_INTEREST})
-
-#: Income types that make up net investment income for the §1411 surtax: interest, dividends, and
-#: capital gains. Defined by inclusion rather than by subtracting excluded categories, so a new
-#: income type is outside the NIIT base until it is deliberately added here. Wages, Social Security,
-#: and retirement-plan distributions are statutorily excluded.
-NET_INVESTMENT_TYPES = frozenset(
-    {
-        IncomeType.INTEREST,
-        IncomeType.TREASURY_INTEREST,
-        IncomeType.QUALIFIED_DIVIDEND,
-        IncomeType.SHORT_TERM_CAPITAL_GAIN,
-        IncomeType.LONG_TERM_CAPITAL_GAIN,
-    }
-)
+    code = legacy_return_system()
+    return None if code is None else get_country(code).currency.code
 
 
 @dataclass
@@ -97,176 +97,301 @@ class IncomeEntry:
     #: The month (1-12) the entry was booked in, when the ledger has a clock: a part-year return allocates
     #: income to the state of residence that month.
     month: int | None = None
+    #: ISO 4217 code of the currency ``amount``, ``fica_wages`` and ``gross`` are in: the producing agent's
+    #: None for an entry recorded without one, read as the tax system's currency.
+    currency: str | None = None
+    #: Where the income arises (the producing agent's jurisdiction country), when it comes from one.
+    source_country: str | None = None
+    #: The year the entry was booked in, stamped on an entry in another currency than the ledger's
+    #: :attr:`~IncomeLedger.legacy_currency`, so :meth:`amount_in` converts it at its own month.
+    year: int | None = None
+    #: The producer's own description of the income, for the tax systems that read it (None: none):
+    #: ``{"payment": "periodic"}`` or ``{"payment": "lump_sum"}`` for a pension or plan payment; for a paycheck, its
+    #: gross pay and pre-tax items in the entry's currency (``{"gross": 5000.0, "deferral:401k": 500.0}``); for a
+    #: payment each tax system excludes a part of by its own rule (a pension recovering its basis), the parts by
+    #: country code in the entry's currency (``{"excluded": {"US": 285.71}}``, :meth:`taxable_for`).
+    attributes: "Mapping[str, Any] | None" = None
+    #: The agent that produced the entry (a job, an account, a public pension claim), when it was booked with one:
+    #: a system tells income apart by it (a claim's ``program``). Not compared and not serialized.
+    origin: Any = field(default=None, compare=False, repr=False)
+
+    @property
+    def received(self) -> float:
+        """The amount received: the ``gross`` of an entry booked at its gross (a public pension benefit, whose
+        ``amount`` is the U.S. return's taxable share), else ``amount``. The neutral measure a tax system other
+        than the U.S. reads (``amount_in(currency, fx, field="received")``)."""
+        return self.gross if self.gross else self.amount
+
+    def taxable_for(self, country: str) -> float:
+        """What the tax system of ``country`` taxes of the entry, in the entry's currency, when it is not the system
+        with the two-part return keys (which reads :attr:`amount`): for an entry booked with each system's excluded
+        part (``attributes["excluded"]``, :meth:`IncomeLedger.add_excluding`), its :attr:`gross` less that system's
+        part; for any other entry, its :attr:`amount`."""
+        parts = self.attributes.get("excluded") if self.attributes else None
+        if parts is None:
+            return self.amount
+        return self.gross - parts.get(country, 0.0)
+
+    def amount_in(self, currency: str, fx=None, *, field: str = "amount") -> float:
+        """``field`` (``"amount"``, ``"fica_wages"``, ``"gross"`` or ``"received"``) in ``currency``, converted by ``fx`` (an
+        :class:`~life_model.fx.FxService`) at the rate of the entry's month. The identity for an entry in
+        ``currency`` (or recorded without one). :func:`entry_in` converts a whole entry with it.
+        """
+        value = getattr(self, field)
+        if self.currency is None or self.currency == currency:
+            return value
+        if fx is None:
+            raise ValueError(f"converting a {self.currency} income entry to {currency} needs the model's fx")
+        when = None if self.year is None or self.month is None else (self.year, self.month)
+        return fx.convert(value, self.currency, currency, when=when)
+
+
+def entry_in(entry: IncomeEntry, currency: str, fx) -> IncomeEntry:
+    """``entry`` with its amounts in ``currency``, converted by :meth:`IncomeEntry.amount_in` at the entry's month: the
+    entry itself when it already is (or was recorded without a currency)."""
+    if entry.currency is None or entry.currency == currency:
+        return entry
+    return replace(
+        entry,
+        amount=entry.amount_in(currency, fx),
+        fica_wages=entry.amount_in(currency, fx, field="fica_wages"),
+        gross=entry.amount_in(currency, fx, field="gross"),
+        currency=currency,
+    )
 
 
 class IncomeLedger:
-    """Accumulates a person's income entries for the current simulated year."""
+    """Accumulates a person's income entries for the current simulated year.
 
-    def __init__(self, clock=None):
+    Entries are recorded in the producing agent's currency (``origin=``, or ``currency=``) and read through
+    :meth:`IncomeEntry.amount_in` in whatever currency a tax system figures its return in.
+    """
+
+    def __init__(self, clock=None, *, year_clock=None, fx=None):
         #: A callable returning the current month (1-12), stamped on each entry (None: unstamped).
         self.clock = clock
+        #: A callable returning the current year, stamped on an entry in another currency (None: unstamped).
+        self.year_clock = year_clock
+        # A callable returning the model's FxService (read only to convert an entry in another currency).
+        self._fx_source = fx
+        #: The currency of the system with the legacy return keys (:func:`legacy_currency`), read when the ledger is
+        #: made: an entry in another currency gets its booking year and :meth:`legacy_entries` converts it.
+        self.legacy_currency = legacy_currency()
+        # Whether an entry in another currency than the legacy one was added this year.
+        self._foreign = False
         self.entries: list[IncomeEntry] = []
-        # Additional federal tax from early-withdrawal / non-qualified-distribution penalties (e.g.
-        # 10% on early pre-tax distributions, 20% on non-medical HSA distributions), by source.
-        # Settled as federal tax with the year's return.
+        # Additional tax from early-withdrawal / non-qualified-distribution penalties a producer books (the U.S.: 10%
+        # on early pre-tax distributions, 20% on non-medical HSA distributions), by source. Settled with the year's
+        # return.
         self.penalties_by_source: dict[str, float] = {}
-        # Alternative minimum tax adjustments (Form 6251 Part I) by source, e.g. ``"iso"`` for the bargain
+        # Alternative minimum tax adjustments (the U.S. Form 6251 Part I) by source, e.g. ``"iso"`` for the bargain
         # element of incentive stock options exercised and held (a deferral item). Not income.
         self.amt_adjustments: dict[str, float] = {}
-        # Dependent care benefits (a dependent-care FSA, W-2 box 10) left out of wages this year; the
-        # tax unit adds back any part over the Form 2441 exclusion at settlement.
+        # Dependent care benefits (a dependent-care FSA, the U.S. W-2 box 10) left out of wages this year; the U.S.
+        # return adds back any part over the Form 2441 exclusion at settlement.
         self.dependent_care_benefits = 0.0
+        #: What the legacy system's return sees of the entries, when a person's year crosses a border
+        #: (:class:`~life_model.countries.us.cross_border.USIncomeView`): called on the entries (in the legacy
+        #: currency) by :meth:`legacy_entries`, with a ``keeps(entry)`` test. None: every entry, unchanged.
+        self.view = None
+        # The legacy system's taxable share of each public pension entry (``id(entry) -> (entry, share)``), while
+        # :attr:`view` is set: in a model with more than one country the shared entries keep only their gross, and
+        # :meth:`legacy_entries` gives that system copies carrying its share.
+        self._us_taxable_shares: dict[int, tuple[IncomeEntry, float]] = {}
+        #: Bumped by every change to the ledger's contents (an entry, a penalty, an AMT adjustment, a clear; not
+        #: the taxable share of Social Security a tax computation records), so a cached tax answer can tell
+        #: the ledger moved (``TaxCoordinator.marginal_cost``). Code that edits ``entries`` directly calls
+        #: :meth:`touch`.
+        self.version = 0
+
+    def touch(self) -> None:
+        """Record that ``entries`` changed outside :meth:`append` (bumps :attr:`version`)."""
+        self.version += 1
 
     def add_amt_adjustment(self, amount: float, *, source: str = "iso") -> None:
         """Record an AMT adjustment (positive increases alternative minimum taxable income)."""
         if amount:
             self.amt_adjustments[source] = self.amt_adjustments.get(source, 0.0) + amount
+            self.version += 1
 
     @property
     def penalties(self) -> float:
-        """Total additional federal tax (penalties) recorded this year."""
+        """Total additional tax (penalties) recorded this year."""
         return sum(self.penalties_by_source.values())
 
     def add(
-        self, income_type: IncomeType, amount: float, fica_wages: float = 0.0, *, source: str | None = None
+        self,
+        income_type: IncomeType,
+        amount: float,
+        fica_wages: float = 0.0,
+        *,
+        source: str | None = None,
+        origin=None,
+        currency: str | None = None,
+        source_country: str | None = None,
+        attributes: "Mapping[str, Any] | None" = None,
     ) -> None:
-        """Append an income entry (``source`` labels it for the tax return; keyword-only)."""
-        self.entries.append(IncomeEntry(income_type, amount, fica_wages, source=source, month=self._month()))
+        """Append an income entry (``source`` labels it for the tax return; keyword-only).
+
+        ``origin`` is the agent that produced it: the entry takes its ``currency`` and its jurisdiction's
+        country as ``source_country`` (or, for an origin with ``income_source()``, a job, the source country and
+        attributes that gives: where the work is performed). ``currency`` / ``source_country`` set them directly (an
+        amount a tax system figures itself, such as a deduction, is in that system's currency).
+        ``attributes`` is the producer's description of the income (:attr:`IncomeEntry.attributes`).
+        """
+        entry = self._entry(income_type, amount, fica_wages, 0.0, source, origin, currency, source_country)
+        if attributes is not None:
+            entry.attributes = {**(entry.attributes or {}), **attributes}
+        self.append(entry)
+
+    def add_excluding(
+        self,
+        income_type: IncomeType,
+        gross: float,
+        excluded: "Mapping[str, float]",
+        *,
+        source: str | None = None,
+        origin=None,
+        attributes: "Mapping[str, Any] | None" = None,
+    ) -> None:
+        """Append an entry for ``gross`` received, of which each tax system excludes its own part (``excluded``: by
+        country code, in the entry's currency; a pension recovering its basis under each system's rule). The entry
+        keeps the gross (:attr:`IncomeEntry.gross`, which :attr:`~IncomeEntry.received` reads) and the parts
+        (``attributes["excluded"]``, which :meth:`IncomeEntry.taxable_for` subtracts); its ``amount``, which the system
+        with the two-part return keys reads, is the gross less that system's part. Without a part, :meth:`add` of the
+        gross."""
+        if not excluded:
+            self.add(income_type, gross, source=source, origin=origin, attributes=attributes)
+            return
+        from ..tax_returns import legacy_return_system
+
+        amount = gross - excluded.get(legacy_return_system(), 0.0)
+        entry = self._entry(income_type, amount, 0.0, gross, source, origin, None, None)
+        entry.attributes = {**(entry.attributes or {}), **(attributes or {}), "excluded": dict(excluded)}
+        self.append(entry)
+
+    def _entry(self, income_type, amount, fica_wages, gross, source, origin, currency, source_country) -> IncomeEntry:
+        attributes = None
+        if origin is not None:
+            currency = origin.currency if currency is None else currency
+            if source_country is None:
+                sourcing = getattr(origin, "income_source", None)
+                if sourcing is not None:
+                    source_country, attributes = sourcing()
+                else:
+                    place = getattr(origin, "jurisdiction", None)
+                    source_country = None if place is None else place.country
+        year = None
+        if currency is not None and currency != self.legacy_currency and self.year_clock is not None:
+            year = self.year_clock()
+        return IncomeEntry(
+            income_type,
+            amount,
+            fica_wages,
+            gross,
+            source=source,
+            month=self._month(),
+            currency=currency,
+            source_country=source_country,
+            year=year,
+            origin=origin,
+            attributes=attributes,
+        )
 
     def _month(self) -> int | None:
         return self.clock() if self.clock is not None else None
 
-    def add_social_security(self, gross: float) -> None:
-        """Record Social Security benefits received (gross). The taxable portion depends on the
-        whole return's provisional income, so it starts at 0 and the tax unit sets it at settlement
-        (:meth:`set_taxable_social_security`)."""
+    @property
+    def fx(self):
+        """The model's :class:`~life_model.fx.FxService` (None for a ledger without one)."""
+        return self._fx_source() if self._fx_source is not None else None
+
+    def append(self, entry: IncomeEntry) -> None:
+        """Append a ready-made entry."""
+        if entry.currency is not None and entry.currency != self.legacy_currency:
+            self._foreign = True
+        self.entries.append(entry)
+        self.version += 1
+
+    def legacy_entries(self) -> "list[IncomeEntry]":
+        """The entries with their amounts in the :attr:`legacy_currency` (:func:`entry_in`): the entries themselves
+        until one in another currency arrives, so a one-currency ledger pays nothing for it (and the entries as they
+        are without a legacy system). With a :attr:`view`, the entries it lets the legacy system's return see."""
+        currency = self.legacy_currency
+        if not self._foreign or currency is None:
+            entries = self.entries
+        else:
+            fx = self.fx
+            entries = [entry_in(entry, currency, fx) for entry in self.entries]
+        if self.view is None:
+            return entries
+        shares = self._us_taxable_shares
+        if shares:
+            entries = [
+                replace(copy, amount=shares[id(raw)][1]) if shares.get(id(raw), (None,))[0] is raw else copy
+                for raw, copy in zip(self.entries, entries, strict=True)
+            ]
+        return self.view(entries)
+
+    def add_social_security(
+        self,
+        gross: float,
+        *,
+        origin=None,
+        currency: str | None = None,
+        source_country: str | None = None,
+        source: str = "social_security",
+    ) -> None:
+        """Record a public pension benefit received (``gross``), from ``origin`` (the claim) under ``source`` (the
+        program's name: ``"social_security"``, ``"ca_oas"``). Its ``amount``, the U.S. return's taxable portion,
+        depends on the whole return's provisional income, so it starts at 0 and the U.S. filing unit sets it
+        (:meth:`set_taxable_social_security`); every other system reads the gross (:attr:`IncomeEntry.received`)."""
         if gross > 0:
-            self.entries.append(
-                IncomeEntry(IncomeType.SS_BENEFIT, 0.0, gross=gross, source="social_security", month=self._month())
-            )
+            self.append(self._entry(IncomeType.SS_BENEFIT, 0.0, 0.0, gross, source, origin, currency, source_country))
 
-    @property
-    def social_security_benefits(self) -> float:
-        """Gross Social Security benefits received this year."""
-        return sum(e.gross for e in self.entries if e.income_type == IncomeType.SS_BENEFIT)
-
-    @property
-    def taxable_social_security(self) -> float:
-        """The currently recorded taxable portion of this year's Social Security benefits."""
-        return sum(e.amount for e in self.entries if e.income_type == IncomeType.SS_BENEFIT)
-
-    def set_taxable_social_security(self, taxable: float) -> None:
-        """Set the taxable portion of this year's benefits, spread over the benefit entries in
-        proportion to their gross (entries without a gross, e.g. ones added directly with an
-        amount, are left alone)."""
-        benefit_entries = [e for e in self.entries if e.income_type == IncomeType.SS_BENEFIT and e.gross > 0]
-        gross = sum(e.gross for e in benefit_entries)
-        for entry in benefit_entries:
-            entry.amount = taxable * entry.gross / gross if gross > 0 else 0.0
-
-    def add_wages(self, ordinary_amount: float, fica_wages: float, *, source: str = "wages") -> None:
+    def add_wages(self, ordinary_amount: float, fica_wages: float, *, source: str = "wages", origin=None) -> None:
         """Append earned income.
 
         Args:
             ordinary_amount: Wages included in ordinary taxable income (gross minus pre-tax deferrals).
             fica_wages: Wages subject to FICA (the full gross, including pre-tax deferrals).
+            origin: The paying agent (a job or stock plan): the entry's currency and source country.
         """
-        self.add(IncomeType.WAGES, ordinary_amount, fica_wages, source=source)
-
-    def add_deduction(self, amount: float, *, source: str = "adjustment") -> None:
-        """Record an above-the-line deduction (e.g. a deductible IRA or HSA contribution).
-
-        Modeled as negative ordinary income, the same way the student-loan interest deduction is,
-        so it reduces the income-tax base (and AGI) without touching FICA wages. ``source`` names
-        the adjustment on the tax return (``"ira_deduction"``, ``"hsa_deduction"``, ...).
-        """
-        if amount > 0:
-            self.add(IncomeType.ORDINARY, -amount, source=source)
+        self.add(IncomeType.WAGES, ordinary_amount, fica_wages, source=source, origin=origin)
 
     def add_penalty(self, amount: float, *, source: str = "early_withdrawal") -> None:
-        """Record an additional federal tax (10% early withdrawal, 20% HSA non-medical) by source."""
+        """Record an additional tax by source (the U.S.: 10% early withdrawal, 20% HSA non-medical)."""
         if amount > 0:
             self.penalties_by_source[source] = self.penalties_by_source.get(source, 0.0) + amount
+            self.version += 1
 
     def absorb(self, other: "IncomeLedger") -> None:
         """Move every entry and penalty of ``other`` onto this ledger (``other`` is left empty)."""
         self.entries.extend(other.entries)
+        self._us_taxable_shares.update(other._us_taxable_shares)
+        self._foreign = self._foreign or other._foreign
         for source, amount in other.penalties_by_source.items():
             self.penalties_by_source[source] = self.penalties_by_source.get(source, 0.0) + amount
+        self.version += 1
         other.clear()
 
     def clear(self) -> None:
         """Empty the ledger for the next year: entries, penalties, AMT adjustments and excluded dependent care."""
         self.entries.clear()
+        self._us_taxable_shares = {}
+        self._foreign = False
         self.penalties_by_source = {}
         self.amt_adjustments = {}
         self.dependent_care_benefits = 0.0
+        self.version += 1
 
-    @property
-    def ordinary_taxable(self) -> float:
-        """Total ordinary taxable income (the ordinary-rate tax base).
+    def totals_by_type(self, currency: str | None = None) -> "dict[IncomeType, float]":
+        """Taxable amount contributed by each income type, preferential types included: the neutral total every
+        tax system can read.
 
-        Preferential income (long-term gains, qualified dividends) is excluded — it is taxed on its
-        own rate schedule and is reported by :attr:`preferential_income`. Callers that want the full
-        income tax base must add the two together.
-        """
-        return sum(
-            e.amount
-            for e in self.entries
-            if e.income_type not in PREFERENTIAL_TYPES and e.income_type not in NON_TAXABLE_TYPES
-        )
-
-    @property
-    def preferential_income(self) -> float:
-        """Net long-term capital gains plus qualified dividends (the preferential-rate base).
-
-        May be negative in a net capital-loss year; loss netting and the $3,000 ordinary offset are
-        applied at settlement, so this is a raw figure rather than a clamped one.
-        """
-        return sum(e.amount for e in self.entries if e.income_type in PREFERENTIAL_TYPES)
-
-    @property
-    def net_investment_income(self) -> float:
-        """Net investment income for the §1411 surtax base (never negative)."""
-        return max(0.0, sum(e.amount for e in self.entries if e.income_type in NET_INVESTMENT_TYPES))
-
-    @property
-    def tax_exempt_interest(self) -> float:
-        """Tax-exempt (municipal) interest received this year (outside both tax bases)."""
-        return sum(e.amount for e in self.entries if e.income_type == IncomeType.TAX_EXEMPT_INTEREST)
-
-    @property
-    def fica_wages(self) -> float:
-        """Total FICA-subject wages (payroll tax base)."""
-        return sum(e.fica_wages for e in self.entries)
-
-    @property
-    def self_employment_income(self) -> float:
-        """Schedule C net profit recorded this year (the Schedule SE base)."""
-        return sum(e.amount for e in self.entries if e.income_type == IncomeType.SELF_EMPLOYMENT)
-
-    @property
-    def retirement_income(self) -> float:
-        """Pre-tax retirement distributions and pensions this year (a state's retirement exclusion base)."""
-        return sum(
-            e.amount for e in self.entries if e.income_type in (IncomeType.PRETAX_DISTRIBUTION, IncomeType.PENSION)
-        )
-
-    @property
-    def wages(self) -> float:
-        """W-2 box 1 wages (ordinary wage entries, net of pre-tax deferrals and excluded benefits)."""
-        return sum(e.amount for e in self.entries if e.income_type == IncomeType.WAGES)
-
-    def totals_by_type_and_month(self) -> "dict[int | None, dict[IncomeType, float]]":
-        """:meth:`totals_by_type` split by the month each entry was booked in (for part-year state returns)."""
-        out: dict[int | None, dict[IncomeType, float]] = {}
-        for entry in self.entries:
-            totals = out.setdefault(entry.month, {income_type: 0.0 for income_type in IncomeType})
-            totals[entry.income_type] += entry.amount
-        return out
-
-    def totals_by_type(self) -> "dict[IncomeType, float]":
-        """Taxable amount contributed by each income type, preferential types included.
+        ``currency`` is the currency to total in, each entry converted at the rate of its own month
+        (:meth:`IncomeEntry.amount_in`); None, or the :attr:`legacy_currency`, totals :meth:`legacy_entries` (the
+        legacy system's view; the entries' own amounts when there is no legacy system).
 
         Every :class:`IncomeType` is present in the result (0.0 when absent) so callers can index
         any type unconditionally. Used by the state tax base to subtract categories a state exempts
@@ -275,6 +400,31 @@ class IncomeLedger:
         that exempt them set ``capital_gains_taxable: false`` on their pack.
         """
         totals: dict[IncomeType, float] = {income_type: 0.0 for income_type in IncomeType}
-        for entry in self.entries:
+        if currency is not None and currency != self.legacy_currency:
+            fx = self.fx
+            for entry in self.entries:
+                totals[entry.income_type] += entry.amount_in(currency, fx)
+            return totals
+        for entry in self.legacy_entries():
             totals[entry.income_type] += entry.amount
         return totals
+
+
+#: The U.S. pack's income-rule names importable from here too (read lazily, so this module imports no pack).
+_LEGACY_NAMES = frozenset(
+    {"NET_INVESTMENT_TYPES", "NON_TAXABLE_TYPES", "PREFERENTIAL_TYPES", "US_TAX_CURRENCY", "entry_in_usd"}
+)
+
+
+def __getattr__(name: str) -> Any:
+    """The U.S. groupings and dollar helpers under their legacy import path
+    (:mod:`life_model.countries.us.income_rules`)."""
+    if name in _LEGACY_NAMES:
+        from ..countries.us import income_rules
+
+        return getattr(income_rules, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+# A pack's legacy spellings on IncomeLedger (the U.S. ``ordinary_taxable``, ``fica_wages``, ...): its alias table.
+accepts_aliases(IncomeLedger)

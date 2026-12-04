@@ -1,0 +1,106 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""The property-rules hook: the rules of the country a home is in.
+
+Property rules belong to the property's country. A country pack supplies :class:`PropertyRules` as
+``Country.property_rules``; a home reads its country's (``Home.property_rules``, fixed at construction like its
+situs). They cover:
+
+* :meth:`~PropertyRules.mortgage_insurance`: the year's mortgage default insurance premium (U.S. PMI, paid a twelfth
+  a month), and :meth:`~PropertyRules.mortgage_insurance_ltv`: the loan-to-value percents at which it is cancelled
+  and terminated (``Home.pmi_active``);
+* :meth:`~PropertyRules.transfer_tax`: a transfer tax paid at closing, as a :class:`~life_model.death.Charge` (the
+  closing cash includes it, :func:`~life_model.housing.closing.closing_transfer_tax`);
+* :meth:`~PropertyRules.financed_premium`: a mortgage default insurance premium charged once at a purchase and added to
+  the mortgage's principal (a Canadian CMHC premium), as a :class:`~life_model.death.Charge`;
+* :meth:`~PropertyRules.probate`: a probate fee or estate administration tax on the part of an estate in the country
+  (:class:`~life_model.death.EstateInCountry`), charged after every estate tax at a death.
+
+A country that defines none has none: no insurance, no transfer tax and no probate (the validator warns
+``no_property_rules`` once per such country). How a home is *taxed* (a mortgage-interest deduction, a sale
+exclusion) is each tax system's: :meth:`~life_model.tax_system.TaxSystem.housing_items`, a :class:`HousingItems`.
+"""
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+
+if TYPE_CHECKING:
+    from .death import Charge, EstateInCountry
+
+__all__ = ["HousingItems", "PropertyRules", "PropertyRulesDefaults", "property_rules_for"]
+
+
+@dataclass(frozen=True)
+class HousingItems:
+    """What one tax system allows for a home in a year, in its currency.
+
+    * ``deductible_interest``: the year's deductible mortgage interest (the U.S. §163(h)(3) qualified residence
+      interest);
+    * ``sale_exclusion``: the gain a sale now excludes (the U.S. §121 exclusion).
+    """
+
+    deductible_interest: float = 0.0
+    sale_exclusion: float = 0.0
+
+
+@runtime_checkable
+class PropertyRules(Protocol):
+    """A country's property rules. Packs implement them with plain classes."""
+
+    #: The country code and the currency its charges are in.
+    country: str
+    currency: str
+
+    def mortgage_insurance(self, home: Any, year: int) -> float:
+        """The year's mortgage default insurance premium on ``home`` (a twelfth is paid each month)."""
+        ...
+
+    def mortgage_insurance_ltv(self, home: Any) -> "tuple[float, float] | None":
+        """``(cancel, terminate)``: the loan-to-value percents of ``home``'s original value at which its mortgage
+        insurance ends, once the balance reaches ``cancel`` and once the original schedule reaches ``terminate``
+        (``Home.pmi_active``; the U.S.: the Homeowners Protection Act's 80% and 78%); None: it is not ended by the
+        loan-to-value."""
+        ...
+
+    def transfer_tax(self, home: Any, price: float) -> "Charge | None":
+        """The transfer tax on buying ``home`` for ``price``, paid at closing; None for none."""
+        ...
+
+    def financed_premium(self, home: Any, price: float, loan: float) -> "Charge | None":
+        """The mortgage default insurance premium on buying ``home`` for ``price`` with a mortgage of ``loan``, added to
+        the mortgage's principal at closing (in the home's currency); None for none."""
+        ...
+
+    def probate(self, estate_in_country: "EstateInCountry") -> "Charge | None":
+        """The probate fee or estate administration tax on the part of an estate in this country; None for none."""
+        ...
+
+
+class PropertyRulesDefaults:
+    """The protocol's defaults, for a property-rules class to inherit: no insurance (nor a loan-to-value that ends
+    it), transfer tax, financed premium or probate."""
+
+    def mortgage_insurance(self, home: Any, year: int) -> float:
+        return 0.0
+
+    def mortgage_insurance_ltv(self, home: Any) -> "tuple[float, float] | None":
+        return None
+
+    def transfer_tax(self, home: Any, price: float) -> "Charge | None":
+        return None
+
+    def financed_premium(self, home: Any, price: float, loan: float) -> "Charge | None":
+        return None
+
+    def probate(self, estate_in_country: "EstateInCountry") -> "Charge | None":
+        return None
+
+
+def property_rules_for(country: str) -> "PropertyRules | None":
+    """``country``'s property rules (``Country.property_rules``), or None for a country without them."""
+    from .countries import get_country
+
+    return get_country(country).property_rules

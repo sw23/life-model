@@ -1,0 +1,100 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""The Canadian part of a person: :class:`CAProfile` (``person.profile("CA")``), the pack's ``profile_factory``.
+
+It holds what Canada keeps about a person across years, and stays with them after they leave:
+
+* ``rooms``, ``pension_records`` and ``spec_block`` (from :class:`~life_model.people.country_profile.CountryProfile`):
+  the room under each Canadian account kind, the CPP and OAS records, and the person's ``people[].canada`` block
+  from the household spec (a ``CanadaPerson``, or None), which the features read;
+* :attr:`CAProfile.payments`: what was paid toward each tax year during it (income tax withheld, instalments,
+  payroll contributions), recorded as it is paid;
+* :attr:`CAProfile.returns`: each settled year's ``TaxResult``;
+* :attr:`CAProfile.acb_pools`: the adjusted cost base of the person's holdings outside registered plans, in CAD
+  (:class:`ACBPools`): one pool per security across all of their accounts (the accounts naming the same
+  ``security``; an account without one is its own pool). This is the Canadian tax system's own record of basis
+  (``keeps_basis``): the tax system routes every purchase, sale, gift and step-up to it by value
+  (``CATaxSystem.record_basis``, a :class:`~life_model.tax_system.BasisChange`), the engine's lots stay the
+  engine's record, and the return books the pool's gains in place of the engine's.
+
+The pool's rules (the average cost in CAD at each transaction's rate, the gain on a disposition, the superficial-loss
+rule) are the ``non_registered_acb`` feature's: until it is filled in, :meth:`ACBPools.record` and
+:meth:`ACBPools.gain` raise :class:`~life_model.countries.ca.features.CountryFeatureMissing`. The neutral
+:class:`~life_model.cross_border.PoolBasis` they extend already keeps a value-based average-cost pool per security.
+"""
+
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from ...cross_border import PoolBasis
+from ...people.country_profile import CountryProfile
+from .features import missing
+
+if TYPE_CHECKING:
+    from ...people.person import Person
+
+__all__ = ["ACBPools", "CAPayments", "CAProfile", "ca_profile"]
+
+
+class ACBPools(PoolBasis):
+    """A person's adjusted cost base by security, in CAD (see the module docstring): a
+    :class:`~life_model.cross_border.PoolBasis` pooled by security across the person's accounts. ``gains`` keeps
+    each disposition's gain by year for the return (``gains_by_source``)."""
+
+    def __init__(self) -> None:
+        super().__init__("CAD", by_security=True)
+
+    def record(self, change: Any) -> None:
+        """Keep the pool of ``change``'s account through a purchase (cost in CAD at the transaction's rate), a
+        reinvested distribution, a sale (the average cost of the part sold, and the gain after the superficial-loss
+        rule), a gift and a step-up.
+
+        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``non_registered_acb``
+        feature is filled in."""
+        raise missing("non_registered_acb")
+
+    def gain(self, disposition: Any, person: Any) -> Any:
+        """The gain on ``disposition`` (a deemed disposition) over the pool's cost, in CAD.
+
+        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``non_registered_acb``
+        feature is filled in."""
+        raise missing("non_registered_acb")
+
+
+@dataclass
+class CAPayments:
+    """What was paid toward one tax year during it, in CAD: income tax withheld, instalments, and the payroll
+    contributions withheld by item name (with the wages each was figured on)."""
+
+    withheld: float = 0.0
+    instalments: float = 0.0
+    contributions: dict[str, float] = field(default_factory=dict)
+    contribution_wages: dict[str, float] = field(default_factory=dict)
+
+
+class CAProfile(CountryProfile):
+    """A person's Canadian record (see the module docstring)."""
+
+    def __init__(self, person: "Person", country: str = "CA"):
+        super().__init__(person, country)
+        #: What was paid toward each tax year, by year.
+        self.payments: dict[int, CAPayments] = {}
+        #: Each settled year's ``TaxResult``, by year.
+        self.returns: dict[int, Any] = {}
+        #: The adjusted cost base of the holdings outside registered plans, by security.
+        self.acb_pools = ACBPools()
+
+    def payments_for(self, year: int) -> CAPayments:
+        """The payments toward tax year ``year`` (created empty the first time)."""
+        found = self.payments.get(year)
+        if found is None:
+            found = self.payments[year] = CAPayments()
+        return found
+
+
+def ca_profile(person: "Person") -> CAProfile:
+    """``person``'s Canadian profile, connecting Canada to them if it is not yet."""
+    return person.connect_country("CA")

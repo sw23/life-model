@@ -22,6 +22,7 @@ class TestBrokerage(unittest.TestCase):
         # real numbers rather than Mocks.
         self.mock_person.model.year = 2020
         self.mock_person.model.month = 1  # lots record their month; growth is monthly
+        self.mock_person.model.countries = {"US": None}
         self.mock_person.model.economy.monthly_rate.return_value = 0.5654145387405274
         self.mock_person.model.config.accounts.brokerage.dividend_yield = 0.0
         self.mock_person.model.config.accounts.brokerage.dividend_frequency = "quarterly"

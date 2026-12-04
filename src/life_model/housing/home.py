@@ -12,11 +12,15 @@ from decimal import ROUND_CEILING, ROUND_DOWN, Decimal
 from typing import TYPE_CHECKING, ClassVar, Literal
 
 from ..base_classes import Loan
+from ..countries import get_country
+from ..currency import format_amount
 from ..debt.terms import MortgageRateCompounding, mortgage_rate_on_monthly_basis, scheduled_balance
+from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..model import Event, EventKind, LifeModel, LifeModelAgent, round_money, snap_money
+from ..people.country_profile import accepts_aliases
 from ..people.person import Person
-from ..tax.federal import FilingStatus
+from ..situs import assign_situs
 from ..tax.income import IncomeType
 from .prepayment import MortgagePrepaymentPrivilege
 
@@ -30,13 +34,15 @@ def _bridge_draw_amount(gap: float) -> float:
 
 
 def _closing_costs(model: LifeModel, price: float, percent: float | None) -> float:
-    rate = model.config.housing.closing_cost_percent if percent is None else percent
+    rate = model.base_config.housing.closing_cost_percent if percent is None else percent
     return price * (rate / 100)
 
 
 @dataclass(frozen=True)
 class MortgageRenewalState:
-    """The PMI schedule and acquisition debt limits carried through a renewal."""
+    """The PMI schedule and acquisition debt limits carried through a renewal. ``grandfathered_cap`` is the largest of
+    the mortgage's grandfathered caps for the systems taxing the borrower (``Mortgage.grandfathered_caps``; every cap
+    that exists has the same size); a loan resumed from it gives it to every tax system with a grandfather month."""
 
     original_amount: float
     rate_pct: float
@@ -75,6 +81,8 @@ class Home(LifeModelAgent):
         pmi_monthly: float | None = None,
         closing_cost_percent: float | None = None,
         cash_only: bool = False,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         """Home
 
@@ -108,7 +116,7 @@ class Home(LifeModelAgent):
         """
         person = owner
         if purchase and cash_only:
-            from .closing import check_cash_purchase
+            from .closing import check_cash_purchase, closing_transfer_tax
 
             check_cash_purchase(
                 owner,
@@ -117,8 +125,12 @@ class Home(LifeModelAgent):
                 principal=mortgage.principal if mortgage is not None else 0,
                 closing_costs=round_money(_closing_costs(owner.model, purchase_price, closing_cost_percent)),
                 current_value=current_value,
+                transfer_tax=closing_transfer_tax(owner, purchase_price, jurisdiction=jurisdiction),
             )
         super().__init__(person.model)
+        assign_situs(self, person, jurisdiction=jurisdiction, currency=currency)
+        #: The home's country's :class:`~life_model.property_rules.PropertyRules` (None: the country has none).
+        self.property_rules = get_country(self.jurisdiction.country).property_rules
         self.person = person
         self.name = name
         self.purchase_price = purchase_price
@@ -197,61 +209,98 @@ class Home(LifeModelAgent):
         return self.mortgage.principal / self.original_value * 100
 
     def pmi_active(self) -> bool:
-        """Whether PMI is still charged (Homeowners Protection Act, 12 U.S.C. 4901-4902): it ends once
-        the balance reaches the cancellation LTV (80% of the original value, by actual payments: the
-        borrower is assumed to request cancellation), once the original schedule reaches the
-        automatic-termination LTV (78%), or at the midpoint of the term (final termination)."""
+        """Whether mortgage insurance is still charged: while the mortgage has a balance, until the loan-to-value
+        percents of the home's property rules end it
+        (:meth:`~life_model.property_rules.PropertyRules.mortgage_insurance_ltv`): once the balance reaches the
+        cancellation LTV (by actual payments: the borrower is assumed to request cancellation), once the original
+        schedule reaches the termination LTV, or at the midpoint of the term (final termination). For the U.S. these
+        are the Homeowners Protection Act's (12 U.S.C. 4901-4902) 80% and 78%. Without property rules, or rules that
+        give none, it runs while the loan does."""
         mortgage = self.mortgage
         if not self.pmi or mortgage is None or mortgage.principal <= 0 or self.original_value <= 0:
             return False
-        housing = self.model.config.housing
-        if self.loan_to_value <= housing.pmi_ltv_threshold:
+        rules = self.property_rules
+        limits = None if rules is None else rules.mortgage_insurance_ltv(self)
+        if limits is None:
+            return True
+        cancel, terminate = limits
+        if self.loan_to_value <= cancel:
             return False
-        return not mortgage.pmi_termination_reached(self.original_value, housing.pmi_termination_ltv)
+        return not mortgage.pmi_termination_reached(self.original_value, terminate)
 
     def _pmi_for_year(self) -> float:
-        """Private mortgage insurance charged this year (a year's premium; a twelfth is paid monthly)."""
-        if not self.pmi_active():
-            return 0.0
-        if self.pmi_monthly is not None:
-            return self.pmi_monthly * 12
-        return self.mortgage.principal * (self.model.config.housing.pmi_rate / 100)
+        """Mortgage default insurance charged this year (a year's premium; a twelfth is paid monthly): the home's
+        country's :meth:`~life_model.property_rules.PropertyRules.mortgage_insurance` (U.S. PMI), none without
+        property rules."""
+        rules = self.property_rules
+        return 0.0 if rules is None else rules.mortgage_insurance(self, self.model.year)
+
+    def sale_exclusions(self) -> dict[str, float]:
+        """The gain a sale now excludes under each system taxing the owner this year
+        (:func:`~life_model.account.classes.taxing_systems`, registry order), by country code: the ``sale_exclusion``
+        of each system's :meth:`~life_model.tax_system.TaxSystem.housing_items`, in the system's currency, returned in
+        the home's at this month's rate. For the U.S. it is the §121 exclusion: the filing status's maximum, or 0 when
+        the home was bought less than two years ago (the ownership test, IRC §121(a); the use test is assumed met, and
+        the reduced exclusion of §121(c) is not modeled); a home owned before the run with no purchase year passes."""
+        from ..account.classes import taxing_systems
+
+        exclusions = {}
+        for system in taxing_systems(self.person, self.model.year):
+            exclusion = system.housing_items(self, self.person, self.model.year).sale_exclusion
+            if exclusion and system.currency != self.currency:
+                exclusion = self.model.fx.convert(exclusion, system.currency, self.currency)
+            exclusions[system.country] = exclusion
+        return exclusions
 
     def section_121_exclusion(self) -> float:
-        """The §121 exclusion available on a sale now: the filing status's maximum, or 0 when the home
-        was bought less than two years ago (the ownership test, IRC §121(a); the use test is assumed
-        met, and the reduced exclusion of §121(c) is not modeled). A home owned before the run with no
-        purchase year passes."""
-        housing = self.model.config.housing
-        if self.person.filing_status == FilingStatus.MARRIED_FILING_JOINTLY:
-            exclusion = housing.section_121_exclusion.married_filing_jointly
-        else:
-            exclusion = housing.section_121_exclusion.single
-        if self.purchase_period is not None:
-            from ..debt.terms import months_between
+        """The gain a sale now excludes under the first system taxing the owner (registry order; the U.S. for a U.S.
+        taxpayer): the first of :meth:`sale_exclusions`, in the home's currency; 0 when no system taxes the owner."""
+        return next(iter(self.sale_exclusions().values()), 0.0)
 
-            if months_between(self.purchase_period, (self.model.year, self.model.month)) < 24:
-                return 0.0
-        return exclusion
+    def _book_gain(self, gain: float) -> float:
+        """Book a sale's ``gain`` (in the home's currency) as a long-term capital gain, less each taxing system's own
+        exclusion (:meth:`sale_exclusions`, each part at most the gain). When every system excludes the same part, the
+        entry is the gain less that part (none when nothing is left); otherwise it is booked at the gross gain with
+        each system's part (:meth:`~life_model.tax.income.IncomeLedger.add_excluding`), so each system taxes the gain
+        less its own part. A residence held long enough to qualify for an exclusion is held over a year, so the gain
+        is long-term. Returns the gain taxable under the first taxing system (registry order)."""
+        exclusions = self.sale_exclusions()
+        if gain <= 0:
+            return 0.0
+        parts = {country: min(exclusion, gain) for country, exclusion in exclusions.items()}
+        first = next(iter(parts.values()), 0.0)
+        if all(part == first for part in parts.values()):
+            if gain - first > 0:
+                self.person.income.add(IncomeType.LONG_TERM_CAPITAL_GAIN, gain - first, source="home_sale", origin=self)
+            return max(0.0, gain - first)
+        excluded = {country: part for country, part in parts.items() if part > 0}
+        self.person.income.add_excluding(
+            IncomeType.LONG_TERM_CAPITAL_GAIN, gain, excluded, source="home_sale", origin=self
+        )
+        return gain - first
 
     def buy(self):
         """Withdraw the down payment and closing costs from the owner's household.
 
         Used when a home is purchased during the simulation (``purchase=True``). The cash comes
-        through the household waterfall (:meth:`TaxUnit.pay_bills`): both spouses' banks, then
+        through the household waterfall (:meth:`PaymentUnit.pay_bills`): both spouses' banks, then
         brokerage, Roth basis, pre-tax accounts and the remaining Roth money; the gains, ordinary
         income and penalties it creates are taxed when the year settles. Any amount the household
         can't cover becomes debt on the owner.
         """
-        from ..people.tax_unit import TaxUnit
+        from ..people.payment_unit import PaymentUnit
 
         closing_costs = _closing_costs(self.model, self.purchase_price, self.closing_cost_percent)
         if self._cash_only:
             closing_costs = round_money(closing_costs)
         cash_needed = self.down_payment + closing_costs
+        # A transfer tax at closing is the home's country's (the U.S. has none).
+        transfer = None if self.property_rules is None else self.property_rules.transfer_tax(self, self.purchase_price)
+        if transfer is not None and transfer.amount > 0:
+            cash_needed += self._transfer_tax_amount(transfer)
         ledger = self.model.ledger
         cause = f"purchase of {self.name}"
-        unit = TaxUnit.for_member(self.person)
+        unit = PaymentUnit.for_member(self.person)
         if self._cash_only:
 
             def pay(amount: float, **post) -> float:
@@ -268,11 +317,14 @@ class Home(LifeModelAgent):
             self.person.add_debt(unpaid, to_account=self, cause=cause)
             unpaid = pay(closing_costs, kind=FlowKind.HOUSING, sink="closing costs", cause=cause)
             self.person.add_debt(unpaid, kind=FlowKind.HOUSING, sink="closing costs", cause=cause)
+            if transfer is not None and transfer.amount > 0:
+                tax = self._transfer_tax_amount(transfer)
+                unpaid = pay(tax, kind=FlowKind.TAX, sink=transfer.sink, cause=cause)
+                self.person.add_debt(unpaid, kind=FlowKind.TAX, sink=transfer.sink, cause=cause)
         principal = self.mortgage.principal if self.mortgage is not None else 0.0
         if self.mortgage is not None:
-            ledger.post(
-                principal, FlowKind.BORROW, from_account=self.mortgage, to_account=self, cause=cause, agent=self.person
-            )
+            ledger.post_transfer(principal, self.mortgage, self, FlowKind.BORROW, cause=cause, agent=self.person)
+            self._finance_premium(principal, cause)
         # A price not covered by the down payment plus the mortgage is value from outside the model.
         gap = self.home_value - self.down_payment - principal
         if abs(gap) > 0.005:
@@ -291,16 +343,46 @@ class Home(LifeModelAgent):
                 amount=self.purchase_price,
                 account=self,
                 cause=cause,
-                message=f"{self.person.name} bought {self.name} for ${self.purchase_price:,.0f} (down + closing "
-                f"${cash_needed:,.0f})",
+                message=f"{self.person.name} bought {self.name} for "
+                f"{self.model.format_money(self.purchase_price)} (down + closing "
+                f"{self.model.format_money(cash_needed)})",
             )
         )
+
+    def _finance_premium(self, loan: float, cause: str) -> None:
+        """Add the home's country's mortgage default insurance premium at closing to the mortgage's principal
+        (:meth:`~life_model.property_rules.PropertyRules.financed_premium`), re-amortized over its term: the premium is
+        borrowed from the mortgage and paid to the insurer."""
+        rules = self.property_rules
+        premium = None if rules is None else rules.financed_premium(self, self.purchase_price, loan)
+        if premium is None or premium.amount <= 0:
+            return
+        amount = premium.amount
+        if premium.currency != self.mortgage.currency:
+            amount = self.model.fx.convert(amount, premium.currency, self.mortgage.currency)
+        mortgage = self.mortgage
+        mortgage.principal += amount
+        mortgage.loan_amount += amount
+        mortgage.monthly_payment = mortgage.calculate_monthly_payment()
+        self.model.ledger.post_transfer(
+            amount, mortgage, None, FlowKind.HOUSING, sink=premium.sink, cause=premium.label, agent=self.person
+        )
+
+    def _transfer_tax_amount(self, transfer) -> float:
+        """A closing transfer tax (a :class:`~life_model.death.Charge`) in the payment unit's currency."""
+        from ..people.payment_unit import PaymentUnit
+
+        amount = transfer.amount
+        currency = PaymentUnit.for_member(self.person).currency
+        if transfer.currency != currency:
+            amount = self.model.fx.convert(amount, transfer.currency, currency)
+        return round_money(amount) if self._cash_only else amount
 
     def sell(self, selling_cost_percent: float | None = None, *, when: date | None = None) -> float:
         """Sell the home: pay off the mortgage, realize equity to cash, and tax the gain.
 
-        The taxable gain above the §121 primary-residence exclusion (2-of-5-year residency assumed)
-        is added to the owner's income. Net proceeds (sale price − selling costs − mortgage payoff)
+        The gain is added to the owner's income less each taxing system's exclusion (:meth:`_book_gain`; the U.S.
+        §121 primary-residence exclusion, 2-of-5-year residency assumed). Net proceeds (sale price − selling costs − mortgage payoff)
         are credited to the owner's bank account. Returns the net proceeds. The sale date defaults
         to the first of the simulated month and is used for dated credit secured by the home.
         """
@@ -309,7 +391,7 @@ class Home(LifeModelAgent):
         sale_date = when if when is not None else date(self.model.year, self.model.month, 1)
         if (sale_date.year, sale_date.month) != (self.model.year, self.model.month):
             raise ValueError("A home sale must execute in its scheduled month")
-        housing = self.model.config.housing
+        housing = self.model.base_config.housing
         if selling_cost_percent is None:
             selling_cost_percent = housing.selling_cost_percent
 
@@ -321,12 +403,7 @@ class Home(LifeModelAgent):
 
         cost_basis = self.cost_basis + self.total_improvements
         gain = sale_price - selling_costs - cost_basis
-        exclusion = self.section_121_exclusion()
-        taxable_gain = max(0.0, gain - exclusion)
-        if taxable_gain > 0:
-            # A residence held long enough to qualify for §121 is by definition held over a year,
-            # so the excess above the exclusion is always a long-term gain.
-            self.person.income.add(IncomeType.LONG_TERM_CAPITAL_GAIN, taxable_gain, source="home_sale")
+        taxable_gain = self._book_gain(gain)
 
         net_proceeds = sale_price - selling_costs - mortgage_payoff - heloc_payoff
         ledger = self.model.ledger
@@ -339,14 +416,15 @@ class Home(LifeModelAgent):
             selling_costs, FlowKind.HOUSING, from_account=self, sink="selling costs", cause=cause, agent=self.person
         )
         if self.mortgage is not None:
-            ledger.post(
+            ledger.post_transfer(
                 mortgage_payoff,
+                self,
+                self.mortgage,
                 FlowKind.HOUSING,
-                from_account=self,
-                to_account=self.mortgage,
                 cause=f"{cause}: mortgage payoff",
                 agent=self.person,
             )
+            self.mortgage._record_payoff(mortgage_payoff)
             self.mortgage.principal = 0.0
             self.model.registries.mortgages.unregister(self.person, self.mortgage)
         if net_proceeds > 0:
@@ -355,10 +433,10 @@ class Home(LifeModelAgent):
             # Underwater: the sale price doesn't cover the payoff and selling costs. The owner brings
             # the difference to closing (through the household waterfall; whatever can't be raised
             # becomes debt) instead of the lender writing it off.
-            from ..people.tax_unit import TaxUnit
+            from ..people.payment_unit import PaymentUnit
 
             shortfall = -net_proceeds
-            unpaid = TaxUnit.for_member(self.person).pay_bills(
+            unpaid = PaymentUnit.for_member(self.person).pay_bills(
                 shortfall, kind=FlowKind.HOUSING, to_account=self, cause=f"{cause}: underwater payoff"
             )
             self.person.add_debt(unpaid, to_account=self, cause=f"{cause}: underwater payoff")
@@ -372,8 +450,9 @@ class Home(LifeModelAgent):
                 amount=sale_price,
                 account=self,
                 cause=cause,
-                message=f"{self.person.name} sold {self.name} for ${sale_price:,.0f} "
-                f"(net ${net_proceeds:,.0f}, taxable gain ${taxable_gain:,.0f})",
+                message=f"{self.person.name} sold {self.name} for {format_amount(sale_price, self.currency)} "
+                f"(net {format_amount(net_proceeds, self.currency)}, "
+                f"taxable gain {format_amount(taxable_gain, self.currency)})",
                 net_proceeds=net_proceeds,
                 taxable_gain=taxable_gain,
             )
@@ -630,8 +709,10 @@ class Mortgage(Loan):
     interest; with ``escrow_monthly`` it is the statement's total payment and the escrow (property tax
     and insurance, which the home's expenses pay) is subtracted. Inputs that contradict each other
     raise :class:`~life_model.debt.terms.LoanTermsError` naming the field. A mortgage originated on or
-    before 2017-12-15 is grandfathered under the $1,000,000 acquisition-debt limit (IRC
-    §163(h)(3)(F)(i)(IV)).
+    before a tax system's grandfather month (:meth:`~life_model.tax_system.TaxSystem.mortgage_grandfather_month`,
+    asked of a system only when its return reads the cap) keeps its balance under that system's earlier
+    interest-deduction limit (:meth:`grandfathered_cap_for`; the U.S.: on or before 2017-12-15, the $1,000,000
+    acquisition-debt limit of IRC §163(h)(3)(F)(i)(IV)).
     """
 
     STATS_OWNED = frozenset({"stat_mortgage_principal"})
@@ -720,9 +801,14 @@ class Mortgage(Loan):
         #: The most of the balance that is acquisition debt (None: all of it); a refinance's cash-out
         #: beyond the old balance is not, unless it paid for improvements (IRC §163(h)(3)(B)).
         self.acquisition_cap = None if renewal_state is None else renewal_state.acquisition_cap
-        #: The most of the balance that is grandfathered acquisition debt (incurred on or before
-        #: 2017-12-15: the $1M limit); a refinance keeps it up to the refinanced balance.
-        self.grandfathered_cap = 0.0 if renewal_state is None else renewal_state.grandfathered_cap
+        # What a tax system's grandfathered balance is figured from (grandfathered_cap_for): the balance a system
+        # that grandfathers the loan keeps (the principal at origination, or a renewal state's carried cap; a
+        # refinance lowers it to the refinanced acquisition debt; None: no balance), the month the debt was incurred
+        # (None with a balance: a renewal state's, which every system with a grandfather month keeps), and caps set
+        # for a country directly.
+        self._grandfathered_balance: float | None = None
+        self._grandfathered_since: tuple[int, int] | None = None
+        self._caps_set: dict[str, float] = {}
         self._renewal_baseline = renewal_state
         self._renewal_opening_payments = self.payments_made if renewal_state is not None else 0
 
@@ -763,13 +849,55 @@ class Mortgage(Loan):
             self._set_terms(as_of=as_of, **{**self._term_inputs, "origination": origination})
             if self.model.current_stage is None and self.model.period == 0:
                 self.interest_paid_this_year = self.get_interest_for_year()
-        from ..debt.terms import parse_origination
-
-        cutoff = parse_origination(self.model.config.tax.federal.mortgage_interest_grandfather_date)
-        if self._renewal_baseline is not None:
+        baseline = self._renewal_baseline
+        if baseline is not None:
             self._renewal_opening_payments = self.payments_made
-        elif self.origination is not None and cutoff is not None and self.origination <= cutoff:
-            self.grandfathered_cap = self.principal
+            self._grandfathered_balance, self._grandfathered_since = baseline.grandfathered_cap, None
+        elif self.origination is not None:
+            self._grandfathered_balance, self._grandfathered_since = self.principal, self.origination
+
+    def _grandfathered_by(self, country: str) -> float | None:
+        """The balance ``country``'s tax system grandfathers, or None when it does not grandfather the loan: a cap
+        set for it, else the grandfathered balance when the debt was incurred on or before the system's grandfather
+        month (asked now)."""
+        if country in self._caps_set:
+            return self._caps_set[country]
+        balance = self._grandfathered_balance
+        if balance is None:
+            return None
+        system = get_country(country).tax_system
+        month = None if system is None else system.mortgage_grandfather_month(self)
+        if month is None:
+            return None
+        since = self._grandfathered_since
+        return balance if since is None or since <= month else None
+
+    def grandfathered_cap_for(self, country: str) -> float:
+        """The most of the balance ``country``'s tax system treats as grandfathered acquisition debt, in the
+        mortgage's currency: the balance at origination (a refinance keeps it up to the refinanced balance) when the
+        debt was incurred on or before the system's grandfather month
+        (:meth:`~life_model.tax_system.TaxSystem.mortgage_grandfather_month`; the U.S.: 2017-12-15 and the $1M limit),
+        0 otherwise. Only that system is asked, so the cap does not depend on where the borrower lives. A renewed
+        loan's carried cap goes to every system with a grandfather month; :meth:`set_grandfathered_cap` sets one."""
+        cap = self._grandfathered_by(country)
+        return 0.0 if cap is None else cap
+
+    def set_grandfathered_cap(self, country: str, value: float) -> None:
+        """Set ``country``'s grandfathered balance (:meth:`grandfathered_cap_for`) to ``value``."""
+        self._caps_set[country] = value
+
+    @property
+    def grandfathered_caps(self) -> dict[str, float]:
+        """The grandfathered balance of each system taxing the borrower this year that grandfathers the loan, by
+        country code (:meth:`grandfathered_cap_for`; :func:`~life_model.account.classes.taxing_systems`)."""
+        from ..account.classes import taxing_systems
+
+        caps = {}
+        for system in taxing_systems(self.person, self.model.year):
+            cap = self._grandfathered_by(system.country)
+            if cap is not None:
+                caps[system.country] = cap
+        return caps
 
     def pay_at_maturity(
         self, when: date, *, interest_due: float, cash_floor: float = 0.0, bridge: "DatedBridgeLine | None" = None
@@ -823,8 +951,9 @@ class Mortgage(Loan):
         self.stat_principal_payment_history.append(principal)
         self.stat_interest_payment_history.append(interest_due)
         self._record_month(principal, interest_due)
-        person.stat_housing_costs = snap_money(person.stat_housing_costs + payoff)
-        person.stat_interest_paid = snap_money(person.stat_interest_paid + interest_due)
+        currency = getattr(self, "currency", None)
+        person.stat_housing_costs = snap_money(person.stat_housing_costs + person.in_reporting(payoff, currency))
+        person.stat_interest_paid = snap_money(person.stat_interest_paid + person.in_reporting(interest_due, currency))
         event = Event(
             EventKind.MORTGAGE_PAID_AT_MATURITY,
             person=person,
@@ -875,7 +1004,9 @@ class Mortgage(Loan):
             self._record_month(paid, 0.0)
             if self.stat_principal_payment_history:
                 self.stat_principal_payment_history[-1] += paid
-            person.stat_housing_costs = snap_money(person.stat_housing_costs + paid)
+            person.stat_housing_costs = snap_money(
+                person.stat_housing_costs + person.in_reporting(paid, getattr(self, "currency", None))
+            )
             if privilege is not None:
                 privilege.record(when, Decimal(str(snap_money(paid))))
         event = Event(
@@ -914,12 +1045,28 @@ class Mortgage(Loan):
         balances = self._month_start_balances
         return sum(balances) / len(balances) if balances else self.principal
 
-    def acquisition_split(self) -> tuple[float, float]:
-        """``(acquisition, grandfathered)`` average balances this year: the part of the average balance
-        that is acquisition debt, and the part of that incurred on or before 2017-12-15."""
+    def acquisition_split(self, country: str | None = None) -> tuple[float, float]:
+        """``(acquisition, grandfathered)`` average balances this year, in the mortgage's currency: the part of the
+        average balance that is acquisition debt, and the part of that ``country``'s tax system grandfathers
+        (:meth:`grandfathered_cap_for`; the U.S.: incurred on or before 2017-12-15). ``country`` None is the system with
+        the two-part return keys."""
+        from ..tax_returns import legacy_return_system
+
         average = self.average_balance_this_year
         acquisition = average if self.acquisition_cap is None else min(average, self.acquisition_cap)
-        return acquisition, min(acquisition, self.grandfathered_cap)
+        code = legacy_return_system() if country is None else country
+        return acquisition, (0.0 if code is None else min(acquisition, self.grandfathered_cap_for(code)))
+
+    @property
+    def borrowed(self) -> "tuple[int, int] | None":
+        """``(year, month)`` the outstanding debt was borrowed: a renewed mortgage's is the origination of the
+        schedule it renewed (its renewal state's), since a renewal borrows nothing; otherwise the origination."""
+        baseline = self._renewal_baseline
+        if baseline is None:
+            return self.origination
+        from ..debt.terms import parse_origination
+
+        return parse_origination(baseline.origination)
 
     @property
     def renewal_state(self) -> MortgageRenewalState | None:
@@ -931,7 +1078,7 @@ class Mortgage(Loan):
             baseline,
             payments_made=baseline.payments_made + self.payments_made - self._renewal_opening_payments,
             acquisition_cap=self.acquisition_cap,
-            grandfathered_cap=self.grandfathered_cap,
+            grandfathered_cap=max(self.grandfathered_caps.values(), default=0.0),
         )
 
     def pmi_termination_reached(self, home_value: float, termination_ltv: float) -> bool:
@@ -986,7 +1133,7 @@ class Mortgage(Loan):
             payments_made=self.payments_made,
             origination=None if origin is None else f"{origin[0]}-{origin[1]:02d}",
             acquisition_cap=self.acquisition_cap,
-            grandfathered_cap=self.grandfathered_cap,
+            grandfathered_cap=max(self.grandfathered_caps.values(), default=0.0),
         )
         # Payment one is in this month; snapshots use the actual count of payments made.
         self._reset_loan_schedule(self.principal, rate, remaining)
@@ -1008,7 +1155,7 @@ class Mortgage(Loan):
                 amortization_months=remaining,
                 monthly_payment=self.monthly_payment,
                 message=f"{self.person.name} renewed the mortgage at {rate_pct:g}% for {remaining} payments "
-                f"(${self.monthly_payment:,.2f}/month)",
+                f"({self.model.format_money(self.monthly_payment, cents=True)}/month)",
             )
         )
 
@@ -1068,7 +1215,9 @@ class Mortgage(Loan):
         acquisition_before = old_principal if self.acquisition_cap is None else min(old_principal, self.acquisition_cap)
         cash_out = new_principal - old_principal
         improvements = getattr(self, "_cash_out_for_improvements", False)
-        self.grandfathered_cap = min(self.grandfathered_cap, acquisition_before)
+        if self._grandfathered_balance is not None:
+            self._grandfathered_balance = min(self._grandfathered_balance, acquisition_before)
+        self._caps_set = {code: min(cap, acquisition_before) for code, cap in self._caps_set.items()}
         if improvements:
             self.acquisition_cap = None if self.acquisition_cap is None else self.acquisition_cap + cash_out
         else:
@@ -1081,6 +1230,13 @@ class Mortgage(Loan):
         """Bind this mortgage to its owner and register it as a model agent."""
         self.person = person
         LifeModelAgent.__init__(self, person.model)
+        # A mortgage sits where its home does, in its currency.
+        home = getattr(self, "home", None)
+        if home is not None:
+            self.jurisdiction, self.currency = home.jurisdiction, home.currency
+            self.model.register_currency(self.currency, self)
+        else:
+            assign_situs(self, person)
         self._apply_origination((self.model.year, self.model.month))
         if self.model.current_stage is not None or self.model.period > 0:
             self.interest_paid_this_year = 0.0  # taken out mid-run: this year's payments accumulate
@@ -1100,37 +1256,14 @@ class Mortgage(Loan):
         return min(yearly_payment, self.principal + self.get_interest_amount("year"))
 
 
-def qualified_residence_interest(person: Person) -> float:
-    """The person's deductible home mortgage interest this year (IRC §163(h)(3), IRS Pub. 936).
+def __getattr__(name: str):
+    """``qualified_residence_interest`` under its legacy import path (the U.S. rule,
+    :func:`life_model.countries.us.person_rules.qualified_residence_interest`)."""
+    if name == "qualified_residence_interest":
+        from ..countries.us.person_rules import qualified_residence_interest
 
-    Interest on acquisition debt (mortgages, refinanced up to the old balance, and the part of a home
-    equity line or cash-out used to improve the home) is deductible within the debt limit: $750,000
-    ($375,000 married filing separately), reduced by any debt incurred on or before 2017-12-15, which
-    has its own $1,000,000 ($500,000) limit. When the year's average acquisition balance is over the
-    limit, the interest is scaled by limit / balance (Pub. 936's worksheet with average balances).
-    Interest on home-equity debt not used for the home is not deductible.
-    """
-    from ..debt.bridge import DatedBridgeLine
+        return qualified_residence_interest
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
-    federal = person.model.year_config.tax.federal
-    share = 0.5 if person.filing_status == FilingStatus.MARRIED_FILING_SEPARATELY else 1.0
-    debts = [home.mortgage for home in person.homes if getattr(home, "mortgage", None) is not None]
-    debts += [line for line in person.home_equity_lines if not isinstance(line, DatedBridgeLine)]
-    interest = acquisition = grandfathered = 0.0
-    for debt in debts:
-        debt_interest = debt.interest_paid_this_year
-        if not debt_interest:
-            continue
-        average = debt.average_balance_this_year
-        acq, old = debt.acquisition_split()
-        interest += debt_interest * (acq / average if average > 0 else 1.0)
-        acquisition += acq
-        grandfathered += old
-    if acquisition <= 0:
-        return interest
-    old_allowed = min(grandfathered, federal.mortgage_interest_grandfathered_debt_limit * share)
-    new_limit = max(0.0, federal.mortgage_interest_debt_limit * share - old_allowed)
-    allowed = old_allowed + min(acquisition - grandfathered, new_limit)
-    if allowed < acquisition:
-        interest *= allowed / acquisition
-    return interest
+
+accepts_aliases(Mortgage)

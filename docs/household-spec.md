@@ -12,8 +12,10 @@ in `my-models/`, which git ignores.
 
 **Conventions.** Every rate ends in `_pct` and is a percentage (4.5 = 4.5%); a value in (0, 1) on
 a field marked *typically > 1* warns "did you mean 4.5?". Every flow states its period
-(`_annual` or `_monthly`); balances and prices are dollars at the as-of date and never negative
-(debts are positive balances). `"economy"` in a growth field follows the simulation economy, so it
+(`_annual` or `_monthly`); balances and prices are amounts at the as-of date and never negative
+(debts are positive balances). A `money` unit is an amount in its holder's currency (the reporting
+currency unless the item names another); a field of a model a country owns (see Countries) shows that
+country's currency instead (`USD/year`). `"economy"` in a growth field follows the simulation economy, so it
 varies under stochastic and path economies. Unknown keys are errors.
 
 **Not yet supported.** Fields and kinds marked *not yet supported* are declared so statements can
@@ -35,7 +37,36 @@ error: put what already happened into the starting state (for example a marriage
 
 ## Event actions
 
-`marry`, `divorce`, `retire`, `change_job`, `move`, `buy_home`, `sell_home`, `one_time_expense`, `recurring_expense`, `change_spending`, `add_account`, `reserve_cash`, `contribute`, `stop_contribution`, `change_contribution`, `convert_to_roth`, `claim_social_security`, `die`, `refinance`, `renew_mortgage`, `pay_mortgage_at_maturity`, `prepay_mortgage`, `heloc_draw`, `draw_bridge`, `repay_bridge`, `disability`.
+`marry`, `divorce`, `retire`, `change_job`, `move`, `buy_home`, `sell_home`, `one_time_expense`, `recurring_expense`, `change_spending`, `add_account`, `reserve_cash`, `contribute`, `stop_contribution`, `change_contribution`, `convert_to_roth`, `claim_social_security`, `claim_public_pension`, `die`, `refinance`, `renew_mortgage`, `pay_mortgage_at_maturity`, `prepay_mortgage`, `heloc_draw`, `draw_bridge`, `repay_bridge`, `disability`, `expatriate`, `convert_rrsp_to_rrif`, `hbp_withdrawal`.
+
+## Countries
+
+Each country pack contributes its part of the spec as a fragment (`life_model.spec.fragments`): its residence entry, person block, account kinds, events and elections. Fields in a country's *legacy placement* stay at the top level of the spec instead of in its block.
+
+A country's *registered account kinds* (an RRSP, a TFSA) have no model of their own: each is written with the generic [RegisteredAccount](#registeredaccount) entry, `{kind: <code>, country: <country>}`, and its rules are the kind's.
+
+The account kinds and events every country shares come from the core fragment (`life_model.spec.core_fragment`): account kinds `bank`, `cash_reserve`, `fixed_income`, `brokerage`, `pension`, `annuity`, `daf`, `trust`; events `marry`, `divorce`, `retire`, `change_job`, `move`, `buy_home`, `sell_home`, `one_time_expense`, `recurring_expense`, `change_spending`, `add_account`, `reserve_cash`, `contribute`, `stop_contribution`, `change_contribution`, `claim_public_pension`, `die`, `refinance`, `renew_mortgage`, `pay_mortgage_at_maturity`, `prepay_mortgage`, `heloc_draw`, `draw_bridge`, `repay_bridge`, `disability`.
+
+### United States (US)
+
+Region field: `state`. Currency: USD.
+
+- Residence entry: [USResidence](#usresidence).
+- Person block: `people[].us` ([USPerson](#usperson)).
+- Person fields: `people[].us.widowed_year`, `people[].us.estimated_payments`, `people[].us.social_security`, `people[].us.self_employment`, `people[].us.roth_conversion`. Each may also be written at the top level of the person (`people[].widowed_year`), its legacy placement: the same field, given one way.
+- Also accepted: `people[].us.healthcare` for `people[].healthcare`, a neutral field holding some of this country's legacy-placement fields: the same field, given one way.
+- Legacy placement: `meta.default_state`, `people[].state`, `people[].residency`, `people[].widowed_year`, `people[].estimated_payments`, `people[].social_security`, `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].self_employment`, `people[].roth_conversion`, `people[].jobs[].payroll`, `relationships.marriages[].filing_status`, `actuals`.
+- Account kinds: `401k`, `traditional_ira`, `roth_ira`, `hsa`, `529`, `inherited_pretax`.
+- Events: `convert_to_roth`, `claim_social_security`, `expatriate`.
+
+### Canada (CA)
+
+Region field: `province`. Currency: CAD.
+
+- Residence entry: [CAResidence](#caresidence).
+- Person block: `people[].canada` ([CanadaPerson](#canadaperson)).
+- Events: `convert_rrsp_to_rrif`, `hbp_withdrawal`.
+- Registered account kinds ([RegisteredAccount](#registeredaccount)): `rrsp`, `spousal_rrsp`, `rrif`, `tfsa`, `fhsa`, `lira`, `rpp_dc`.
 
 ## HouseholdSpec
 
@@ -48,9 +79,9 @@ A complete household: metadata, optional economy overrides, people, relationship
 | `economy` | [Economy](#economy) (optional) |  | — |  | Economy overrides. |
 | `people` | list[[Person](#person)] |  | **required** |  | The people in the household (one family). |
 | `relationships` | [Relationships](#relationships) |  | {} |  | Marriages. |
-| `withdrawal_order` | list[`"bank"` \\| `"fixed_income"` \\| `"brokerage"` \\| `"roth_basis"` \\| `"pretax"` \\| `"roth_earnings"` \\| `"reserve"`] (optional) |  | — | `Family.withdrawal_order` | Household payment waterfall: the order sources are drawn to pay bills and taxes, across every member. Each source exactly once, starting with 'bank'. Defaults to bank, fixed_income, brokerage, roth_basis, pretax, roth_earnings, reserve (fixed_income and reserve may be left out: they then take those places). |
-| `withdrawal_floors` | map[`"fixed_income"` \\| `"brokerage"` \\| `"pretax"` \\| `"roth"` \\| `"reserve"` → number] (optional) | USD | — | `Family.withdrawal_floors` | Household-wide minimum combined balance to keep in each named non-bank waterfall source ('roth' covers both 'roth_basis' and 'roth_earnings' against the combined Roth balance). Waterfall draws for bills and taxes stop at each floor and spill to the next source; statutory RMDs, HSA medical reimbursements, Roth conversions, contribution plans and explicit events still run. For cash floors, use a reserve bank account or SavingsPolicy.cash_floor. |
-| `events` | list[one of: [MarryEvent](#marryevent), [DivorceEvent](#divorceevent), [RetireEvent](#retireevent), [ChangeJobEvent](#changejobevent), [MoveEvent](#moveevent), [BuyHomeEvent](#buyhomeevent), [SellHomeEvent](#sellhomeevent), [OneTimeExpenseEvent](#onetimeexpenseevent), [RecurringExpenseEvent](#recurringexpenseevent), [ChangeSpendingEvent](#changespendingevent), [AddAccountEvent](#addaccountevent), [ReserveCashEvent](#reservecashevent), [ContributeEvent](#contributeevent), [StopContributionEvent](#stopcontributionevent), [ChangeContributionEvent](#changecontributionevent), [ConvertToRothEvent](#converttorothevent), [ClaimSocialSecurityEvent](#claimsocialsecurityevent), [DieEvent](#dieevent), [RefinanceEvent](#refinanceevent), [MortgageRenewalEvent](#mortgagerenewalevent), [MortgageMaturityEvent](#mortgagematurityevent), [MortgagePrepaymentEvent](#mortgageprepaymentevent), [HelocDrawEvent](#helocdrawevent), [DrawBridgeEvent](#drawbridgeevent), [RepayBridgeEvent](#repaybridgeevent), [DisabilityEvent](#disabilityevent)] |  | [] |  | Dated life events. |
+| `withdrawal_order` | list[`"cash"` \\| `"fixed_income"` \\| `"taxable"` \\| `"tax_free_basis"` \\| `"tax_deferred"` \\| `"tax_free_earnings"` \\| `"reserve"` \\| `"bank"` \\| `"brokerage"` \\| `"roth_basis"` \\| `"pretax"` \\| `"roth_earnings"`] (optional) |  | — | `Family.withdrawal_order` | Household payment waterfall: the order the treatment classes are drawn to pay bills and taxes, across every member. Each source exactly once, starting with 'cash'. Defaults to cash, fixed_income, taxable, tax_free_basis, tax_deferred, tax_free_earnings, reserve (fixed_income and reserve may be left out: they then take those places). The legacy names bank, brokerage, roth_basis, pretax and roth_earnings are aliases of cash, taxable, tax_free_basis, tax_deferred and tax_free_earnings. |
+| `withdrawal_floors` | map[`"fixed_income"` \\| `"taxable"` \\| `"tax_deferred"` \\| `"tax_free"` \\| `"reserve"` \\| `"brokerage"` \\| `"pretax"` \\| `"roth"` → number] (optional) | money | — | `Family.withdrawal_floors` | Household-wide minimum combined balance to keep in each named non-bank waterfall source ('tax_free', or 'roth', covers both tax-free classes against the combined Roth balance; 'brokerage' and 'pretax' are aliases of 'taxable' and 'tax_deferred'). Waterfall draws for bills and taxes stop at each floor and spill to the next source; statutory RMDs, HSA medical reimbursements, Roth conversions, contribution plans and explicit events still run. For cash floors, use a reserve bank account or SavingsPolicy.cash_floor. |
+| `events` | list[one of: [MarryEvent](#marryevent), [DivorceEvent](#divorceevent), [RetireEvent](#retireevent), [ChangeJobEvent](#changejobevent), [MoveEvent](#moveevent), [BuyHomeEvent](#buyhomeevent), [SellHomeEvent](#sellhomeevent), [OneTimeExpenseEvent](#onetimeexpenseevent), [RecurringExpenseEvent](#recurringexpenseevent), [ChangeSpendingEvent](#changespendingevent), [AddAccountEvent](#addaccountevent), [ReserveCashEvent](#reservecashevent), [ContributeEvent](#contributeevent), [StopContributionEvent](#stopcontributionevent), [ChangeContributionEvent](#changecontributionevent), [ConvertToRothEvent](#converttorothevent), [ClaimSocialSecurityEvent](#claimsocialsecurityevent), [ClaimPublicPensionEvent](#claimpublicpensionevent), [DieEvent](#dieevent), [RefinanceEvent](#refinanceevent), [MortgageRenewalEvent](#mortgagerenewalevent), [MortgageMaturityEvent](#mortgagematurityevent), [MortgagePrepaymentEvent](#mortgageprepaymentevent), [HelocDrawEvent](#helocdrawevent), [DrawBridgeEvent](#drawbridgeevent), [RepayBridgeEvent](#repaybridgeevent), [DisabilityEvent](#disabilityevent), [ExpatriateEvent](#expatriateevent), [ConvertRrspToRrifEvent](#convertrrsptorrifevent), [HbpWithdrawalEvent](#hbpwithdrawalevent)] |  | [] |  | Dated life events. |
 | `actuals` | map[integer → [ActualRecords](#actualrecords)] (optional) |  | — |  | What the household's real documents say, by tax year (filed 1040 lines, W-2s, 1099s, statement balances): read by 'life-model reconcile' and the backtest, ignored by the builder. Keep real documents in my-models/ (git-ignored). |
 
 ## Meta
@@ -70,11 +101,13 @@ Builds: `LifeModel`.
 | `seed` | integer (optional) |  | — | `LifeModel.seed` | Random seed (stochastic economy and mortality draws). |
 | `scenario` | string (optional) |  | — | `LifeModel.scenario` | Named economic/regulatory scenario from life_model.config.scenarios (e.g. 'recession'). |
 | `default_state` | string (optional) |  | — | `config.tax.state.default_state` | Two-letter state of residence for people without their own 'state'. Must have a state tax pack (unknown codes are errors, never a silent flat 6%). |
+| `default_country` | string (optional) |  | — |  | ISO 3166-1 alpha-2 code of the country that supplies the household's defaults: the reporting currency and the country of a residence given without one. Defaults to US. An unknown code is an error. 'state' keeps meaning a U.S. state whatever the default. |
+| `reporting_currency` | string (optional) |  | — | `LifeModel.reporting_currency` | ISO 4217 code of the currency the results are reported in. Defaults to the default country's currency (USD). An unknown code is an error. |
 | `accepted_warnings` | list[string] (optional) |  | — |  | Validator warning codes the household keeps on purpose (e.g. [default_child_costs, cash_not_invested]): the validator drops them, so they do not fail --checks strict. Record why with the assumptions you report. Errors cannot be accepted. |
 
 ## Economy
 
-Overrides of the packaged economy (config ``economy``); unset fields keep the defaults. Same shape as the config block, with ``_pct`` names for the rates.
+Overrides of the packaged economy (config ``economy``); unset fields keep the defaults. Same shape as the config block, with ``_pct`` names for the rates. The top-level series are the reporting currency's; ``currencies`` overrides another currency's series and ``fx`` the exchange rates.
 
 Builds: `config.economy`.
 
@@ -89,6 +122,8 @@ Builds: `config.economy`.
 | `home_appreciation_pct` | number (optional) | percent (typically > 1) | — |  | Annual home appreciation. |
 | `paths` | map[`"inflation_pct"` \\| `"wage_growth_pct"` \\| `"equity_return_pct"` \\| `"bond_return_pct"` \\| `"cash_yield_pct"` \\| `"home_appreciation_pct"` → map[integer → number]] (optional) |  | — |  | Path mode: per-rate, per-year percentages, e.g. {equity_return_pct: {2027: -10}}. |
 | `stochastic` | [StochasticEconomy](#stochasticeconomy) (optional) |  | — |  | Stochastic-mode distribution overrides. |
+| `currencies` | map[string → [CurrencyEconomy](#currencyeconomy)] (optional) |  | — |  | Another currency's series, by currency code (e.g. {CAD: {inflation_pct: 2}}): what a budget in that currency grows with and its home market returns. |
+| `fx` | [Fx](#fx) (optional) |  | — |  | Exchange rates between the model's currencies. |
 
 ## StochasticEconomy
 
@@ -114,6 +149,49 @@ Builds: `config.economy.stochastic`.
 | `equity_inflation_correlation` | number (optional) |  | — |  | Equity/inflation correlation (-1..1, unitless). |
 | `bond_inflation_correlation` | number (optional) |  | — |  | Bond/inflation correlation (-1..1, unitless). |
 
+## CurrencyEconomy
+
+Overrides of another currency's economic series (config ``economy.currencies.<CODE>``): the inflation that grows a budget in that currency and the returns of its home market. Same fields as :class:`Economy`'s series; unset fields keep the config's (or the packaged defaults).
+
+Builds: `config.economy.currencies`.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `mode` | `"fixed"` \\| `"path"` \\| `"stochastic"` (optional) |  | — |  | 'fixed' constants every year, 'path' per-year overrides, 'stochastic' seeded random draws. |
+| `inflation_pct` | number (optional) | percent (typically > 1) | — |  | Annual inflation. |
+| `wage_growth_pct` | number (optional) | percent (typically > 1) | — |  | Annual wage growth. |
+| `equity_return_pct` | number (optional) | percent (typically > 1) | — |  | Annual equity return. |
+| `bond_return_pct` | number (optional) | percent (typically > 1) | — |  | Annual bond return. |
+| `cash_yield_pct` | number (optional) | percent | — |  | Annual cash yield. |
+| `home_appreciation_pct` | number (optional) | percent (typically > 1) | — |  | Annual home appreciation. |
+| `paths` | map[`"inflation_pct"` \\| `"wage_growth_pct"` \\| `"equity_return_pct"` \\| `"bond_return_pct"` \\| `"cash_yield_pct"` \\| `"home_appreciation_pct"` → map[integer → number]] (optional) |  | — |  | Path mode: per-rate, per-year percentages, e.g. {equity_return_pct: {2027: -10}}. |
+| `stochastic` | [StochasticEconomy](#stochasticeconomy) (optional) |  | — |  | Stochastic-mode distribution overrides. |
+
+## Fx
+
+Exchange rates between the model's currencies (config ``economy.fx``); unset fields keep the config's.
+
+Builds: `config.economy.fx`.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `cost_pct` | number (optional) | percent | — |  | The spread a currency conversion costs, percent of the amount converted. |
+| `pairs` | map[string → [FxPair](#fxpair)] (optional) |  | — |  | 'BASE/QUOTE' -> its series, e.g. {USD/CAD: {rate: 1.37}}. |
+
+## FxPair
+
+One exchange-rate series ``BASE/QUOTE`` (config ``economy.fx.pairs``): units of the quote currency per unit of the base (``USD/CAD: {rate: 1.37}``: one U.S. dollar buys 1.37 Canadian dollars). The inverse pair is derived as 1/rate, so list each pair once.
+
+Builds: `config.economy.fx.pairs`.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `mode` | `"fixed"` \\| `"path"` \\| `"realized"` \\| `"stochastic"` (optional) |  | — |  | 'fixed' (the core default) every month at rate, 'path' listed years or months, 'realized' the packaged FX history, 'stochastic' a monthly random walk from rate. |
+| `rate` | number | rate | **required** |  | Units of the quote currency per unit of the base (the fixed level, or where a path, history or walk starts). |
+| `paths` | map[integer \\| string → number] (optional) |  | — |  | Path mode: the level of listed years (2027) or months ('2027-03'). |
+| `volatility_pct` | number (optional) | percent | — |  | Stochastic mode: annual volatility of the log rate. |
+| `equity_correlation` | map[string → number] (optional) |  | — |  | Stochastic mode: the correlation of the rate's shock with each currency's equity shock (-1..1, unitless), by currency code. |
+
 ## Person
 
 A person and everything they own.
@@ -129,27 +207,62 @@ Builds: `Person`.
 | `gender` | `"male"` \\| `"female"` \\| `"other"` |  | `"other"` | `Person.gender` | Gender at birth for the mortality table ('other' blends). |
 | `retirement_age` | number | age | **required** | `Person.retirement_age` | Age at which every job stops. |
 | `state` | string (optional) |  | — | `Person.state` | Two-letter state of residence with a state tax pack, or 'DEFAULT' (the flat default rate, chosen deliberately); defaults to meta.default_state. A state without a pack is an error. |
-| `residency` | list[list[string, string]] (optional) |  | — | `Person.residency` | Moves: [[YYYY-MM, state], ...], the state from each month on (before the first, 'state'). A year with a move files part-year state returns: wages by the months worked in each state, other income by residence when received. |
-| `widowed_year` | integer (optional) | year | — | `Person.widowed_year` | The year a spouse died before the run: qualifying surviving spouse for the two following years while a dependent child lives with the person. |
-| `estimated_payments` | [EstimatedPayments](#estimatedpayments) (optional) |  | — | `Person.estimated_payments` | Federal estimated tax payments. |
+| `country` | string (optional) |  | — | `Person.country` | Country of residence in the first month (ISO 3166-1 alpha-2); unset is meta.default_country (the United States unless set), and unset with 'state' is the United States, whose region field is 'state'. Another country's region is given in its own field (see Countries), and a U.S. state with another country is an error. |
+| `residency` | list[list[string, string] \\| one of: [USResidence](#usresidence), [CAResidence](#caresidence)] (optional) |  | — | `Person.residency` | Moves: [[YYYY-MM, state], ...] (a U.S. state) or {from: YYYY-MM, country: XX, <region field>: ...} entries (any country's residence entry; see Countries), the residence from each month on (before the first, 'country' and 'state'). A year with a move files part-year state returns: wages by the months worked in each state, other income by residence when received. |
+| `citizenship` | list[string \\| [Citizenship](#citizenship)] (optional) |  | — | `Person.citizenships` | Citizenships: country codes, or {country, kind, from} entries. Unset: a citizen of the first residence country only (the validator warns when the household involves more than one country). |
+| `widowed_year` | integer (optional) | year | — | `Person.widowed_year` | Legacy placement of `us.widowed_year` ([USPerson](#usperson)), the canonical spelling: the same field, given one way. The year a spouse died before the run: qualifying surviving spouse for the two following years while a dependent child lives with the person. |
+| `estimated_payments` | [EstimatedPayments](#estimatedpayments) (optional) |  | — | `Person.estimated_payments` | Legacy placement of `us.estimated_payments` ([USPerson](#usperson)), the canonical spelling: the same field, given one way. Federal estimated tax payments. |
 | `mortality` | `"immortal"` \\| `"stochastic"` \\| `"fixed_age"` |  | `"immortal"` | `Person.mortality_mode` | How death is decided each year. |
 | `death_age` | integer (optional) | age | — | `Person.death_age` | Age of death for mortality 'fixed_age'. |
 | `spending` | [Spending](#spending) (optional) |  | — |  | This person's living spending. Spending is per person and adds across the household: the household's budget is the sum of every person's amount_annual, so give the whole household budget on one spouse (and leave the other spouse's spending out, or 0) or split it between them, never the full budget on each. Required for a person without a spouse (relationships.marriages) whose spending holds the budget; a spouse who leaves it out spends nothing of their own. |
 | `jobs` | list[[Job](#job)] |  | [] |  | Jobs (W-2). |
-| `accounts` | list[one of: [BankAccount](#bankaccount), [CashReserveAccount](#cashreserveaccount), [FixedIncomeAccount](#fixedincomeaccount), [BrokerageAccount](#brokerageaccount), [Job401k](#job401k), [TraditionalIRA](#traditionalira), [RothIRA](#rothira), [HealthSavingsAccount](#healthsavingsaccount), [Plan529](#plan529), [InheritedPretaxAccount](#inheritedpretaxaccount), [Pension](#pension), [Annuity](#annuity), [DonorAdvisedFund](#donoradvisedfund), [Trust](#trust)] |  | [] |  | Accounts, discriminated by 'kind'. |
-| `unpaid_bills_debt` | number | USD | `0.0` | `Person.unpaid_bills_debt` | Opening balance of unpaid bills carried into the first month's settlement. |
+| `accounts` | list[one of: [BankAccount](#bankaccount), [CashReserveAccount](#cashreserveaccount), [FixedIncomeAccount](#fixedincomeaccount), [BrokerageAccount](#brokerageaccount), [Job401k](#job401k), [TraditionalIRA](#traditionalira), [RothIRA](#rothira), [HealthSavingsAccount](#healthsavingsaccount), [Plan529](#plan529), [InheritedPretaxAccount](#inheritedpretaxaccount), [Pension](#pension), [Annuity](#annuity), [DonorAdvisedFund](#donoradvisedfund), [Trust](#trust), [RegisteredAccount](#registeredaccount)] |  | [] |  | Accounts, discriminated by 'kind'. |
+| `unpaid_bills_debt` | number | money | `0.0` | `Person.unpaid_bills_debt` | Opening balance of unpaid bills carried into the first month's settlement. |
 | `debts` | list[one of: [CarLoan](#carloan), [StudentLoan](#studentloan), [CreditCard](#creditcard), [HomeEquityLine](#homeequityline), [BridgeLine](#bridgeline)] |  | [] |  | Debts (car, student, credit_card, heloc, bridge_line). |
 | `housing` | list[one of: [Home](#home), [Rental](#rental)] |  | [] |  | Homes and rentals. |
 | `insurance` | list[one of: [LifeInsurance](#lifeinsurance), [GeneralInsurance](#generalinsurance)] |  | [] |  | Insurance policies. |
-| `social_security` | [SocialSecurity](#socialsecurity) (optional) |  | — |  | Social Security benefits. |
+| `social_security` | [SocialSecurity](#socialsecurity) (optional) |  | — |  | Legacy placement of `us.social_security` ([USPerson](#usperson)), the canonical spelling: the same field, given one way. Social Security benefits. |
 | `healthcare` | [Healthcare](#healthcare) (optional) |  | — |  | Opt-in healthcare cost agents. |
 | `giving` | list[[Donation](#donation)] |  | [] |  | Charitable giving. |
 | `children` | list[[Child](#child)] |  | [] |  | Child dependents. |
 | `dependents` | list[[Dependent](#dependent)] |  | [] |  | Dependents other than children (e.g. a supported parent). |
-| `self_employment` | [SelfEmployment](#selfemployment) (optional) |  | — |  | Self-employment income (Schedule C). |
+| `self_employment` | [SelfEmployment](#selfemployment) (optional) |  | — |  | Legacy placement of `us.self_employment` ([USPerson](#usperson)), the canonical spelling: the same field, given one way. Self-employment income (Schedule C). |
 | `contribution_plans` | list[[ContributionPlan](#contributionplan)] (optional) |  | — | `ContributionPlan` | Recurring contributions (person.add_contribution_plan). |
 | `savings_policy` | [SavingsPolicy](#savingspolicy) (optional) |  | — | `SavingsPolicy` | Surplus sweep above a cash floor (person.savings_policy). |
-| `roth_conversion` | [RothConversion](#rothconversion) (optional) |  | — | `RothConversionPolicy` | A standing yearly Roth conversion (person.roth_conversion_policy). |
+| `roth_conversion` | [RothConversion](#rothconversion) (optional) |  | — | `RothConversionPolicy` | Legacy placement of `us.roth_conversion` ([USPerson](#usperson)), the canonical spelling: the same field, given one way. A standing yearly Roth conversion (person.roth_conversion_policy). |
+| `province` | string (optional) |  | — |  | Region of residence in the first month with country CA: the province code (see Countries). |
+| `us` | [USPerson](#usperson) (optional) |  | — |  | United States (US) fields of this person. |
+| `canada` | [CanadaPerson](#canadaperson) (optional) |  | — |  | Canada (CA) fields of this person. |
+
+## USResidence
+
+A residence in the United States: {from: YYYY-MM, country: US, state: XX}.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `from` | string | YYYY-MM | **required** |  | The month the residence starts (YYYY-MM). |
+| `country` | `"US"` |  | **required** |  | The United States. |
+| `state` | string (optional) |  | — |  | Two-letter state with a state tax pack, or 'DEFAULT'; defaults to meta.default_state. A state without a pack is an error. |
+
+## CAResidence
+
+A residence in Canada: {from: YYYY-MM, country: CA, province: XX}.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `from` | string | YYYY-MM | **required** |  | The month the residence starts (YYYY-MM). |
+| `country` | `"CA"` |  | **required** |  | Canada. |
+| `province` | string (optional) |  | — |  | Two-letter province or territory code. Any of the 13 validates, but a Canadian residence needs a province with a tax pack: Ontario (ON). |
+
+## Citizenship
+
+A citizenship, or a permanent residence (a U.S. green card), held from a month on.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `country` | string |  | **required** | `Citizenship.country` | ISO 3166-1 alpha-2 country code (uppercase). |
+| `kind` | `"citizen"` \\| `"permanent_resident"` |  | `"citizen"` | `Citizenship.kind` | A citizenship, or a permanent residence. |
+| `from` | string (optional) | YYYY-MM | — | `Citizenship.start` | The month it is acquired (naturalization); unset: held from before the run. |
 
 ## EstimatedPayments
 
@@ -172,19 +285,19 @@ Builds: `Spending`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `amount_annual` | number | USD/year | **required** | `Spending.base` | Base living spending per year (this person's share of the household budget: the amounts of all people add up). Excludes modeled child costs (see Child). |
+| `amount_annual` | number | money/year | **required** | `Spending.base` | Base living spending per year (this person's share of the household budget: the amounts of all people add up). Excludes modeled child costs (see Child). |
 | `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `0.0` | `Spending.yearly_increase` | Yearly increase; 'economy' follows inflation. The core default 0 means spending never rises (the validator warns). |
 | `categories` | map[string → [SpendingCategory](#spendingcategory)] (optional) |  | — | `Spending.categories` | Categorized spending lines on top of amount_annual (then the uncategorized remainder), each paid with the month's bills under its name. |
 | `schedule` | list[list[number, number]] (optional) |  | — | `Spending.schedule` | (age, percent of prior spending) steps: in the month the person reaches each age, the base and every category become that percent of what they were, e.g. a retirement spending smile [[75, 80], [85, 87.5]] (80% from 75, 70% of the original from 85). Ages already reached at the start count as applied. |
 
 ## SpendingCategory
 
-A categorized spending line: a yearly or monthly amount in start-year dollars, grown every year, paid in the years ``start_year`` through ``end_year`` (a multi-year expense).
+A categorized spending line: a yearly or monthly amount in the person's currency (start-year terms), grown every year, paid in the years ``start_year`` through ``end_year`` (a multi-year expense).
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `amount_annual` | number (optional) | USD/year | — | `SpendingLine.amount` | Amount per year (or amount_monthly). |
-| `amount_monthly` | number (optional) | USD/month | — | `SpendingLine.amount` | Amount per month (or amount_annual). |
+| `amount_annual` | number (optional) | money/year | — | `SpendingLine.amount` | Amount per year (or amount_monthly). |
+| `amount_monthly` | number (optional) | money/month | — | `SpendingLine.amount` | Amount per month (or amount_annual). |
 | `growth_pct` | number \\| `"economy"` | percent | `"economy"` | `SpendingLine.growth_pct` | Annual growth; 'economy' follows inflation. |
 | `essential` | boolean |  | `True` | `SpendingLine.essential` | Essential (vs discretionary) spending. |
 | `start_year` | integer (optional) | year | — | `SpendingLine.start_year` | First year paid (the start when unset). |
@@ -201,17 +314,22 @@ Builds: `Job + Salary`.
 | `id` | string (optional) |  | — |  | Optional identifier for this job, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `company` | string |  | **required** | `Job.company` | Employer name. |
 | `role` | string |  | `"Employee"` | `Job.role` | Job title. |
-| `salary_annual` | number | USD/year | **required** | `Salary.base` | Base salary. |
+| `salary_annual` | number | money/year | **required** | `Salary.base` | Base salary. |
 | `raise_pct` | number \\| `"economy"` | percent (typically > 1) | `0.0` | `Salary.yearly_increase` | Yearly raise; 'economy' follows wage growth. The core default 0 means the salary never rises (the validator warns). |
 | `bonus_pct` | number | percent | `0.0` | `Salary.yearly_bonus` | Yearly bonus as a percent of base salary. |
 | `stock_plan` | [StockPlan](#stockplan) (optional) |  | — |  | RSU plan attached to this job. |
 | `start_year` | integer \\| string (optional) | year | — | `Job.start_year` | First year (or YYYY-MM month) the job pays; unset: from the start. |
 | `end_year` | integer \\| string (optional) | year | — | `Job.end_year` | Last year (its December, or the YYYY-MM month) the job pays; then the job ends (no more pay, match or vests; unvested match is forfeited). |
-| `bonus_fixed_annual` | number (optional) | USD/year | — | `Bonus.fixed_annual` | Fixed-dollar yearly bonus (added to any bonus_pct target). |
+| `bonus_fixed_annual` | number (optional) | money/year | — | `Bonus.fixed_annual` | Fixed yearly bonus in the job's currency (added to any bonus_pct target). |
 | `bonus_range_pct` | list[number, number] (optional) | percent | — | `Bonus.range_pct` | Payout range of the bonus as percents of target, e.g. [50, 150]: each year's multiplier is drawn between them (seeded). |
-| `signon_bonus` | number | USD | `0.0` | `Bonus.signon` | One-time sign-on bonus with the first paycheck. |
+| `signon_bonus` | number | money | `0.0` | `Bonus.signon` | One-time sign-on bonus with the first paycheck. |
 | `raises` | list[list[integer, number]] (optional) |  | — | `Salary.raises` | (year, raise percent) pairs: the raise taking effect in each listed year (raise_pct applies to the others). |
 | `payroll` | [Payroll](#payroll) (optional) |  | — | `Job.payroll` | Pre-tax payroll deductions. |
+| `remote_from` | list[string] (optional) |  | — | `Job.remote_from` | Countries (ISO 3166-1 alpha-2) the job can be worked from remotely: a move to one keeps the job, a move to any other country ends it. Its pay is converted into the bank's currency. The work is done where the person lives when that is one of them, else in the job's country. |
+| `detached` | boolean (optional) |  | — | `Job.detached` | The employer sent the person to work in another country for a while (a detached worker): a totalization agreement keeps the employer's country's social security for its period. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this job; default: the owner's country of residence when it is created. Fixed after. |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the job's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
+| `canada` | [CanadaJob](#canadajob) (optional) |  | — |  | Canada (CA) fields of this job. |
 
 ## StockPlan
 
@@ -221,8 +339,8 @@ Builds: `StockPlan`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `signon_value` | number | USD | `0.0` | `StockPlan.signon_value` | Sign-on grant issued in the plan's first year. |
-| `refresher_value` | number | USD | `0.0` | `StockPlan.refresher_value` | Each annual refresher grant. |
+| `signon_value` | number | money | `0.0` | `StockPlan.signon_value` | Sign-on grant issued in the plan's first year. |
+| `refresher_value` | number | money | `0.0` | `StockPlan.refresher_value` | Each annual refresher grant. |
 | `refresher_start_year` | integer | years | `1` | `StockPlan.refresher_start_year` | Years after the plan starts before the first refresher. |
 | `refresher_growth_pct` | number | percent | `0.0` | `StockPlan.refresher_growth_percent` | Yearly growth of the refresher value. |
 | `vesting_schedule_pct` | list[number] (optional) | percent | — | `StockPlan.schedule` | Percent of each refresher grant vesting 1, 2, ... years after grant (must sum to 100). Defaults to the configured preset. |
@@ -246,9 +364,9 @@ Builds: `StockGrant`.
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `grant_year` | integer | year | **required** | `StockGrant.grant_year` | Year granted. |
-| `value` | number | USD | **required** | `StockGrant.value_at_grant` | Grant value at grant (the award's dollar value). |
+| `value` | number | money | **required** | `StockGrant.value_at_grant` | Grant value at grant (the award's value, in the job's currency). |
 | `vesting_schedule_pct` | list[number] | percent | **required** | `StockGrant.schedule` | Percent vesting 1, 2, ... years after the grant year (must sum to 100). |
-| `unvested_value` | number (optional) | USD | — | `StockGrant.unvested_value` | Current market value of the still-unvested shares, from the equity statement (revalues the grant); unset keeps it at its grant value. |
+| `unvested_value` | number (optional) | money | — | `StockGrant.unvested_value` | Current market value of the still-unvested shares, from the equity statement (revalues the grant); unset keeps it at its grant value. |
 
 ## StockOption
 
@@ -260,13 +378,13 @@ Builds: `StockOption`.
 |---|---|---|---|---|---|
 | `kind` | `"iso"` \\| `"nso"` |  | **required** |  | Incentive (ISO) or nonqualified (NSO) option. |
 | `exercise_year` | integer | year | **required** |  | Year the option is exercised. |
-| `exercise_cost` | number | USD | **required** | `StockOption.exercise_cost` | Strike price times shares (cash paid at exercise). |
-| `value` | number | USD | **required** | `StockOption.value` | Market value of the shares at the start year; revalued by the plan's stock growth to the exercise year (set growth_pct 0 to exercise at exactly this value). |
+| `exercise_cost` | number | money | **required** | `StockOption.exercise_cost` | Strike price times shares (cash paid at exercise). |
+| `value` | number | money | **required** | `StockOption.value` | Market value of the shares at the start year; revalued by the plan's stock growth to the exercise year (set growth_pct 0 to exercise at exactly this value). |
 | `sell_at_exercise` | boolean |  | `False` | `StockOption.sell_at_exercise` | Cashless same-day sale (for an ISO a disqualifying disposition: ordinary income, no AMT). Otherwise the shares are held in the person's first brokerage account. |
 
 ## Payroll
 
-Pre-tax payroll deductions from the pay stub (see :mod:`life_model.work.payroll`).
+Pre-tax payroll deductions from the pay stub (see :mod:`life_model.countries.us.payroll_deductions`).
 
 Builds: `PayrollDeductions`.
 
@@ -308,6 +426,14 @@ Builds: `W4`.
 | `deductions_annual` | number | USD/year | `0.0` | `W4.deductions_annual` | Step 4(b): deductions beyond the standard deduction. |
 | `extra_monthly` | number | USD/month | `0.0` | `W4.extra_monthly` | Step 4(c): extra withholding each (monthly) paycheck. |
 
+## CanadaJob
+
+Canadian fields of a job (jobs[].canada). Read by the feature each names; a spec that sets one is refused (country_data_incomplete) until that feature is filled in.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `pension_adjustment` | number (optional) | CAD | — |  | The pension adjustment a year (box 52 of the T4) of the job's registered pension plan, which reduces the next year's RRSP room. Read by the rrsp feature. |
+
 ## BankAccount
 
 A checking or savings account. Income is deposited into the person's primary bank account.
@@ -320,12 +446,14 @@ Builds: `BankAccount`.
 | `id` | string (optional) |  | — |  | Optional identifier for this account, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `company` | string |  | `"Bank"` | `BankAccount.company` | Bank name. |
 | `type` | string |  | `"Checking"` | `BankAccount.type` | Account type label (Checking, Savings, ...). |
-| `balance` | number | USD | `0.0` | `BankAccount.balance` | Balance at the as-of date. |
+| `balance` | number | money | `0.0` | `BankAccount.balance` | Balance at the as-of date. |
 | `interest_pct` | number \\| `"economy"` | percent | `"economy"` | `BankAccount.interest_rate` | Annual interest rate (APR, compounded per 'compounding'); 'economy' (the core default) follows the economy's cash yield. Interest is taxed as ordinary income. |
 | `primary` | boolean |  | `False` |  | Receives income and pays bills first. Exactly one per person when they have several bank accounts; otherwise the first in canonical order is primary. |
 | `compounding` | `"monthly"` \\| `"annual"` (optional) |  | — | `BankAccount.compounding` | How interest_pct compounds: 'monthly' (an APR) or 'annual' (enter an APY). Defaults to the configured convention. |
 | `reserve` | boolean |  | `False` | `BankAccount.reserve` | An emergency reserve: income is not deposited here and the waterfall draws it only after every other source. |
 | `joint` | boolean |  | `False` | `BankAccount.joint_owner` | Owned jointly with this person's spouse (a marriage in relationships in effect at the start). List the account once, under either spouse. Either spouse's income can be paid in: the spouse's lands here when they have no bank account of their own, or always when this account is primary (primary for both). Either spouse can pay from it (a spouse needs no bank account of their own), its interest is split half and half between their returns (it matters filing separately), and it passes to the survivor at a death, outside the estate. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the owner's country of residence when it is created. Fixed after. |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It may be another currency than the country's (an account held abroad or in a foreign-currency deposit). |
 
 ## CashReserveAccount
 
@@ -338,9 +466,11 @@ Builds: `CashReserve`.
 | `kind` | `"cash_reserve"` |  | **required** |  |  |
 | `id` | string (optional) |  | — |  | Optional identifier for this account, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `name` | string |  | `"Earmarked cash"` |  | Label used on the ledger. |
-| `balance` | number | USD | **required** |  | Starting earmarked balance. |
+| `balance` | number | money | **required** |  | Starting earmarked balance. |
 | `release_on` | date |  | **required** |  | Calendar date when the balance becomes available. |
 | `interest_pct` | number | percent | `0.0` |  | Annual interest rate accrued using actual days/365 (compounded at calendar month ends and booked through release_on); taxed as ordinary interest. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the owner's country of residence when it is created. Fixed after. |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## FixedIncomeAccount
 
@@ -354,7 +484,7 @@ Builds: `FixedIncomeHolding`.
 | `id` | string (optional) |  | — |  | Optional identifier for this account, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `instrument` | `"cd"` \\| `"treasury"` \\| `"i_bond"` \\| `"bond_fund"` |  | **required** | `FixedIncomeHolding.kind` | Instrument type. |
 | `name` | string (optional) |  | — | `FixedIncomeHolding.name` | Issuer or fund name. |
-| `face` | number | USD | **required** | `FixedIncomeHolding.face` | Current value on the statement (a Treasury's face). |
+| `face` | number | money | **required** | `FixedIncomeHolding.face` | Current value on the statement (a Treasury's face). |
 | `rate_pct` | number | percent | **required** | `FixedIncomeHolding.rate_pct` | A CD's APR, a Treasury's coupon, an I bond's fixed rate, or a fund's distribution yield. |
 | `maturity` | string (optional) | YYYY-MM | — | `FixedIncomeHolding.maturity` | Maturity month (unset: never; an I bond's is 30 years). |
 | `purchased` | string (optional) | YYYY-MM | — | `FixedIncomeHolding.purchased` | Purchase / issue month (an I bond's lock, penalty and rate resets; a fund's holding period). Defaults to the first simulated month. |
@@ -362,8 +492,10 @@ Builds: `FixedIncomeHolding`.
 | `tax_exempt` | boolean |  | `False` | `FixedIncomeHolding.tax_exempt` | Interest exempt from federal tax (a municipal fund). |
 | `early_withdrawal_penalty_months` | integer |  | `0` | `FixedIncomeHolding.early_withdrawal_penalty_months` | CD penalty in months of interest. |
 | `reserve` | boolean |  | `True` | `FixedIncomeHolding.reserve` | Not drawn by the waterfall unless all else is exhausted (false: drawn right after the bank). |
-| `accrued_interest` | number | USD | `0.0` | `FixedIncomeHolding.accrued_interest` | An I bond's interest included in face (taxed at redemption). A CD's interest earned before the start that face (the statement's principal) leaves out, e.g. from the purchase month to the start: added to the value and taxed when paid (at maturity). |
-| `cost_basis` | number (optional) | USD | — | `FixedIncomeHolding.cost_basis` | A bond fund's cost basis (defaults to face). |
+| `accrued_interest` | number | money | `0.0` | `FixedIncomeHolding.accrued_interest` | An I bond's interest included in face (taxed at redemption). A CD's interest earned before the start that face (the statement's principal) leaves out, e.g. from the purchase month to the start: added to the value and taxed when paid (at maturity). |
+| `cost_basis` | number (optional) | money | — | `FixedIncomeHolding.cost_basis` | A bond fund's cost basis (defaults to face). |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this holding; default: the owner's country of residence when it is created. Fixed after. |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the holding's amounts; default: the country's currency. It may be another currency than the country's (an account held abroad or in a foreign-currency deposit). |
 
 ## BrokerageAccount
 
@@ -376,14 +508,17 @@ Builds: `BrokerageAccount`.
 | `kind` | `"brokerage"` |  | **required** |  |  |
 | `id` | string (optional) |  | — |  | Optional identifier for this account, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `company` | string |  | `"Brokerage"` | `BrokerageAccount.company` | Brokerage name. |
-| `balance` | number (optional) | USD | — | `BrokerageAccount.balance` | Balance, seeded as one lot with basis equal to the balance (no embedded gain). Mutually exclusive with lots. |
+| `balance` | number (optional) | money | — | `BrokerageAccount.balance` | Balance, seeded as one lot with basis equal to the balance (no embedded gain). Mutually exclusive with lots. |
 | `lots` | list[[TaxLot](#taxlot)] (optional) |  | — | `BrokerageAccount.lots` | Opening tax lots (value, cost basis, acquired year and month). |
+| `security` | string (optional) |  | — | `BrokerageAccount.security` | The security the account holds (a fund's ticker), carried by its lots: a tax system that pools identical property (Canada's adjusted cost base) pools the person's accounts that name the same security. Unset: the account is its own fund. |
 | `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `BrokerageAccount.growth_pct` | Total annual return; 'economy' follows the equity return (and varies under stochastic runs). |
 | `dividend_yield_pct` | number (optional) | percent | — | `BrokerageAccount.dividend_yield_pct` | Qualified-dividend yield carved out of the total return (the rest is untaxed price growth). Unset: the configured accounts.brokerage.dividend_yield, which is 0 in the packaged defaults (pure price appreciation, no dividends); enter the fund's yield from the statement. |
-| `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. |
+| `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
 | `reinvest_dividends` | boolean |  | `True` | `BrokerageAccount.reinvest_dividends` | False pays dividends to the bank instead. |
 | `joint` | boolean |  | `False` | `BrokerageAccount.joint_owner` | Owned jointly with this person's spouse (a marriage in relationships in effect at the start); list it once, under either spouse (that spouse's waterfall sells it). Dividends and realized gains are split half and half between the spouses' returns, and at a death it passes to the survivor outside the estate with the decedent's half of the basis stepped up. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the owner's country of residence when it is created. Fixed after. |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It may be another currency than the country's (an account held abroad or in a foreign-currency deposit). |
 
 ## TaxLot
 
@@ -391,8 +526,8 @@ One brokerage tax lot.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `value` | number | USD | **required** |  | Market value at the as-of date. |
-| `cost_basis` | number | USD | **required** |  | Cost basis. |
+| `value` | number | money | **required** |  | Market value at the as-of date. |
+| `cost_basis` | number | money | **required** |  | Cost basis. |
 | `acquired_year` | integer (optional) | year | — |  | Year acquired (long-term once held a year). Defaults to the start year. |
 | `acquired_month` | integer (optional) |  | — |  | Month acquired (defaults to January of an earlier year, else the first simulated month). |
 
@@ -421,8 +556,10 @@ Builds: `Job401kAccount`.
 | `after_tax_contrib_pct` | number | percent | `0.0` | `Job401kAccount.after_tax_contrib_pct` | After-tax (non-Roth) contributions, percent of plan pay (outside 402(g), inside 415(c)). |
 | `in_plan_roth_conversion` | boolean |  | `False` | `Job401kAccount.in_plan_roth_conversion` | Convert each after-tax contribution to Roth as it is made (the mega backdoor). |
 | `roth_basis` | number (optional) | USD | — | `Job401kAccount.roth_basis` | Roth contributions in roth_balance: a Roth distribution before 59.5 is taxed and penalized on its earnings share. Unset treats the whole Roth balance as basis. |
-| `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. |
+| `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this plan; default: the owner's country of residence when it is created. Fixed after. |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the plan's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## MatchTier
 
@@ -447,8 +584,10 @@ Builds: `TraditionalIRA`.
 | `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `TraditionalIRA.growth_rate` | Annual return; 'economy' follows the equity return. |
 | `contribution_limit_annual` | number (optional) | USD/year | — | `TraditionalIRA.contribution_limit` | Override of the annual contribution limit (shared across IRAs). |
 | `nondeductible_basis` | number (optional) | USD | — | `TraditionalIRA.nondeductible_basis` | Form 8606 basis (line 14 of the last filed 8606): distributions and conversions recover it pro rata across the person's traditional IRAs. |
-| `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. |
+| `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the owner's country of residence when it is created. Fixed after. |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## RothIRA
 
@@ -465,8 +604,10 @@ Builds: `RothIRA`.
 | `contribution_limit_annual` | number (optional) | USD/year | — | `RothIRA.contribution_limit` | Override of the annual contribution limit (shared across IRAs). |
 | `contribution_basis` | number (optional) | USD | — | `RothIRA.contribution_basis` | Regular contributions in the balance (withdrawable tax- and penalty-free any time). Unset: the whole balance less conversion_basis (no earnings). |
 | `conversion_basis` | number (optional) | USD | — | `RothIRA.conversion_basis` | Converted amounts in the balance (assumed more than five years old: tax- and penalty-free). |
-| `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. |
+| `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the owner's country of residence when it is created. Fixed after. |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## HealthSavingsAccount
 
@@ -484,8 +625,10 @@ Builds: `HealthSavingsAccount`.
 | `employer_contribution_annual` | number (optional) | USD/year | — | `HealthSavingsAccount.employer_contribution` | Employer contribution per year, deposited at each year start while the person has an active job. Prefer the job's payroll.hsa_employer_annual (paid per paycheck, as on the pay stub) and leave this unset: unset adds only the configured accounts.hsa.default_employer_contribution, which is 0 in the packaged defaults, so nothing is counted twice. Giving both is a validation error (hsa_employer_twice). |
 | `contribution_limit_annual` | number (optional) | USD/year | — | `HealthSavingsAccount.contribution_limit` | Override of the annual contribution limit. |
 | `basis` | number (optional) | USD | — | `HealthSavingsAccount.basis` | Contribution basis (informational: HSA distributions are tax-free for medical costs). |
-| `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. |
+| `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the owner's country of residence when it is created. Fixed after. |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## Plan529
 
@@ -504,8 +647,10 @@ Builds: `Plan529`.
 | `contribution_limit_annual` | number (optional) | USD/year | — | `Plan529.annual_contribution_limit` | Annual limit override. |
 | `lifetime_contribution_limit` | number (optional) | USD | — | `Plan529.lifetime_contribution_limit` | Lifetime limit override. |
 | `basis` | number (optional) | USD | — | `Plan529.basis` | Contributions in the balance; the rest is earnings, taxed and penalized pro rata on a non-qualified withdrawal. Unset: the whole balance. |
-| `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. |
+| `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this plan; default: the owner's country of residence when it is created. Fixed after. |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the plan's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## InheritedPretaxAccount
 
@@ -520,6 +665,8 @@ Builds: `InheritedPretaxAccount`.
 | `balance` | number | USD | **required** | `InheritedPretaxAccount.balance` | Balance. |
 | `decedent_name` | string |  | **required** | `InheritedPretaxAccount.decedent_name` | Name of the decedent. |
 | `years` | integer | years | `10` | `InheritedPretaxAccount.years` | Distribution window. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the owner's country of residence when it is created. Fixed after. |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## Pension
 
@@ -533,25 +680,27 @@ Builds: `Pension`.
 | `id` | string (optional) |  | — |  | Optional identifier for this account, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `company` | string |  | **required** | `Pension.company` | Plan sponsor. |
 | `vesting_years` | integer | years | **required** | `Pension.vesting_years` | Years of service to vest. |
-| `benefit_annual` | number | USD/year | `0.0` | `Pension.benefit_amount` | Flat annual benefit (ignored when the formula is given). |
+| `benefit_annual` | number | money/year | `0.0` | `Pension.benefit_amount` | Flat annual benefit (ignored when the formula is given). |
 | `start_age` | number (optional) | age | — | `Pension.start_age` | Benefit start age (defaults to the retirement age). |
 | `cola_pct` | number | percent | `0.0` | `Pension.cola_percent` | Annual cost-of-living adjustment once in pay. |
 | `survivor_pct` | number | percent (typically > 1) | `0.0` | `Pension.survivor_percent` | Share continued to a surviving spouse (50 = joint-and-50%). |
 | `years_of_service` | integer (optional) | years | — | `Pension.years_of_service` | Credited service (defaults to vesting_years). |
 | `benefit_multiplier_pct` | number (optional) | percent | — | `Pension.benefit_multiplier` | Percent of final salary accrued per year of service (with final_salary_annual). |
-| `final_salary_annual` | number (optional) | USD/year | — | `Pension.final_salary` | Final(-average) salary for the formula. |
+| `final_salary_annual` | number (optional) | money/year | — | `Pension.final_salary` | Final(-average) salary for the formula. |
 | `job` | string (optional) |  | — | `Pension.job` | Id of the owner's sponsoring job. Defaults to the owner's job whose company equals 'company' (if any). |
 | `accrues_service` | boolean |  | `True` | `Pension.accrues_service` | A year of service (and vesting) accrues for each year the sponsoring job books payroll; a formula benefit's final salary follows that job. |
-| `salary_history_annual` | map[integer → number] (optional) | USD/year | — | `Pension.salary_history` | Covered pay by year from the plan statement (the formula's final salary comes from it when final_salary_annual is unset; the sponsoring job's pay is added as service accrues). |
+| `salary_history_annual` | map[integer → number] (optional) | money/year | — | `Pension.salary_history` | Covered pay by year from the plan statement (the formula's final salary comes from it when final_salary_annual is unset; the sponsoring job's pay is added as service accrues). |
 | `final_average_years` | integer (optional) | years | — | `Pension.final_average_years` | Final-average-pay window: the highest average of this many consecutive years. |
 | `normal_retirement_age` | number (optional) | age | — | `Pension.normal_retirement_age` | The plan's normal retirement age. |
 | `early_retirement_reduction_pct` | number (optional) | percent | — | `Pension.early_reduction_pct_per_year` | Reduction per year the benefit starts before normal_retirement_age (prorated by month). |
 | `survivor_reduction_pct` | number \\| `"actuarial"` (optional) | percent | — | `Pension.survivor_reduction` | How the survivor election reduces the retiree's own benefit: the plan's percent (10 = a 90% joint-and-survivor factor) or 'actuarial' (equal present value with the spouse's age). Unset: no reduction. |
-| `employee_basis` | number | USD | `0.0` | `Pension.employee_basis` | After-tax employee contributions, recovered tax-free over the Simplified Method's payments. |
+| `employee_basis` | number | money | `0.0` | `Pension.employee_basis` | After-tax employee contributions, recovered tax-free over the Simplified Method's payments. |
 | `lump_sum_option` | boolean |  | `False` | `Pension.lump_sum` | Take the benefit as a lump sum at the start age. |
-| `lump_sum_amount` | number (optional) | USD | — | `Pension.lump_sum_amount` | The plan's stated lump sum (else the present value of the life annuity at lump_sum_rate_pct). |
+| `lump_sum_amount` | number (optional) | money | — | `Pension.lump_sum_amount` | The plan's stated lump sum (else the present value of the life annuity at lump_sum_rate_pct). |
 | `lump_sum_rate_pct` | number (optional) | percent | — | `Pension.lump_sum_rate_pct` | Interest rate for the lump sum's present value (configured default when unset). |
 | `rollover_account` | string (optional) |  | — | `Pension.rollover_account` | Id of the owner's traditional_ira the lump sum rolls into (untaxed); else it is paid to the bank and taxed. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this pension; default: the owner's country of residence when it is created. Fixed after. |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the pension's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## Annuity
 
@@ -564,21 +713,23 @@ Builds: `Annuity`.
 | `kind` | `"annuity"` |  | **required** |  |  |
 | `id` | string (optional) |  | — |  | Optional identifier for this account, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `annuity_type` | `"fixed"` \\| `"variable"` \\| `"immediate"` \\| `"deferred"` |  | **required** | `Annuity.annuity_type` | Contract type. |
-| `balance` | number | USD | `0.0` | `Annuity.initial_balance` | Contract value. |
+| `balance` | number | money | `0.0` | `Annuity.initial_balance` | Contract value. |
 | `interest_pct` | number (optional) | percent (typically > 1) | — | `Annuity.interest_rate` | Crediting rate; defaults to the configured rate. |
 | `payout_type` | `"life_only"` \\| `"life_with_period_certain"` \\| `"joint_and_survivor"` \\| `"lump_sum"` |  | `"life_only"` | `Annuity.payout_type` | Payout option. |
 | `payout_start_age` | integer (optional) | age | — | `Annuity.payout_start_age` | Age the contract annuitizes. Unset: an immediate annuity pays now, a deferred one at the configured age, and a fixed or variable one stays in accumulation. |
-| `payout_monthly` | number (optional) | USD/month | — | `Annuity.monthly_payout` | Fixed monthly payout (computed when unset). |
+| `payout_monthly` | number (optional) | money/month | — | `Annuity.monthly_payout` | Fixed monthly payout (computed when unset). |
 | `period_certain_years` | integer (optional) | years | — | `Annuity.period_certain_years` | Guaranteed years for period certain. |
 | `surrender_charge_years` | integer (optional) | years | — | `Annuity.surrender_charge_years` | Years surrender charges apply. |
 | `surrender_charge_pct` | number (optional) | percent | — | `Annuity.surrender_charge_rate` | Surrender charge rate. |
 | `joint_annuitant` | string (optional) |  | — | `Annuity.joint_annuitant` | Person id of the second life (joint_and_survivor). |
 | `survivor_pct` | number | percent | `100.0` | `Annuity.survivor_percent` | Share continued to the joint annuitant. |
-| `basis` | number (optional) | USD | — | `Annuity.basis` | Cost basis of an existing contract (after-tax money paid in; defaults to balance). |
+| `basis` | number (optional) | money | — | `Annuity.basis` | Cost basis of an existing contract (after-tax money paid in; defaults to balance). |
 | `purchase_year` | integer (optional) | year | — | `Annuity.purchase_year` | Year purchased (the surrender-charge clock and period-certain guarantee count from it). |
 | `qualified` | boolean |  | `False` | `Annuity.qualified` | Held in a qualified plan or IRA (pre-tax money): no basis, every payout taxable. |
 | `in_payout` | boolean |  | `False` | `Annuity.in_payout` | Already paying (an existing SPIA): payout_monthly is paid for life by the insurer (no reserve on the balance sheet; balance must be 0). |
 | `cola_pct` | number | percent | `0.0` | `Annuity.cola_percent` | Yearly payout increase in payout (a COLA rider). |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this annuity; default: the owner's country of residence when it is created. Fixed after. |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the annuity's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## DonorAdvisedFund
 
@@ -591,10 +742,12 @@ Builds: `DonorAdvisedFund`.
 | `kind` | `"daf"` |  | **required** |  |  |
 | `id` | string (optional) |  | — |  | Optional identifier for this account, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `name` | string |  | `"DAF"` | `DonorAdvisedFund.fund_name` | Fund name. |
-| `balance` | number | USD | `0.0` | `DonorAdvisedFund.balance` | Balance. |
+| `balance` | number | money | `0.0` | `DonorAdvisedFund.balance` | Balance. |
 | `growth_pct` | number | percent (typically > 1) | `7.0` | `DonorAdvisedFund.growth_rate` | Annual return. |
 | `management_fee_pct` | number | percent | `0.6` | `DonorAdvisedFund.management_fee` | Annual fee. |
 | `distribution_pct` | number | percent (typically > 1) | `5.0` | `DonorAdvisedFund.distribution_rate` | Share granted to charity each year. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this fund; default: the owner's country of residence when it is created. Fixed after. |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the fund's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## Trust
 
@@ -609,9 +762,30 @@ Builds: `Trust`.
 | `trust_type` | `"revocable"` \\| `"irrevocable"` |  | **required** | `Trust.trust_type` | Trust type. |
 | `beneficiaries` | list[string] |  | [] | `Trust.beneficiaries` | Person ids of the beneficiaries. |
 | `name` | string |  | `"Trust"` | `Trust.name` | Display name. |
-| `balance` | number | USD | `0.0` | `Trust.balance` | Initial corpus (not a gift). |
+| `balance` | number | money | `0.0` | `Trust.balance` | Initial corpus (not a gift). |
 | `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `Trust.growth_rate` | Annual return; 'economy' follows the asset class. |
-| `asset_class` | `"equity"` \\| `"bond"` \\| `"cash"` |  | `"equity"` | `Trust.asset_class` | Asset class. |
+| `asset_class` | `"equity"` \\| `"bond"` \\| `"cash"` \\| string |  | `"equity"` | `Trust.asset_class` | Asset class. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this trust; default: the owner's country of residence when it is created. Fixed after. |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the trust's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
+
+## RegisteredAccount
+
+An account of a country's registered kind, such as a Canadian RRSP or TFSA, written `{kind: <code>, country: <country>}`. Its contribution room, eligibility, required withdrawals and successor rules are the kind's, and how it is taxed is each tax system's. A country lists its registered kinds in its fragment (see Countries); this entry is one of the account kinds only while some registered country has one. Amounts are in the account's currency.
+
+Builds: `RegisteredAccount`.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `kind` | `"rrsp"` \\| `"spousal_rrsp"` \\| `"rrif"` \\| `"tfsa"` \\| `"fhsa"` \\| `"lira"` \\| `"rpp_dc"` |  | **required** |  | The kind's code: one of `country`'s registered account kinds. |
+| `country` | string |  | **required** |  | Country (ISO 3166-1 alpha-2) of the kind: the account's situs, wherever the owner lives. |
+| `id` | string (optional) |  | — |  | Optional identifier for this account, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
+| `balance` | number | money | `0.0` | `RegisteredAccount.balance` | Balance, in the account's currency. |
+| `basis` | number (optional) | money | — | `RegisteredAccount.contribution_basis` | Contributions in the balance. Unset: the whole balance. |
+| `opening_room` | number (optional) | money | — | `RegisteredAccount.opening_room` | The owner's contribution room under the kind in the first simulated year, as the country reports it (negative for an over-contribution). Unset: figured from the kind's rules. Shared by the owner's accounts of the kind; give it on one of them. |
+| `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `RegisteredAccount.growth_rate` | Annual return; 'economy' follows the asset class's return in the account currency's market. |
+| `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
+| `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts: one the kind may hold. Default: the country's currency. |
 
 ## CarLoan
 
@@ -621,20 +795,22 @@ Builds: `CarLoan`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `original_amount` | number (optional) | USD | — | `Loan.loan_amount` | Amount originally borrowed (may be omitted with balance and remaining_months). |
-| `balance` | number (optional) | USD | — | `Loan.principal` | Current principal (defaults to the original schedule's balance: original_amount for a new loan). |
+| `original_amount` | number (optional) | money | — | `Loan.loan_amount` | Amount originally borrowed (may be omitted with balance and remaining_months). |
+| `balance` | number (optional) | money | — | `Loan.principal` | Current principal (defaults to the original schedule's balance: original_amount for a new loan). |
 | `rate_pct` | number | percent (typically > 1) | **required** | `Loan.yearly_interest_rate` | APR. |
 | `term_years` | integer (optional) | years | — | `Loan.length_years` | Original term in whole years (or term_months). |
 | `term_months` | integer (optional) | months | — | `Loan.term_months` | Original term in months (66, 75, 360, ...). |
-| `payment_monthly` | number (optional) | USD/month | — | `Loan.monthly_payment` | Principal and interest per month (computed when unset). |
+| `payment_monthly` | number (optional) | money/month | — | `Loan.monthly_payment` | Principal and interest per month (computed when unset). |
 | `origination` | string (optional) | YYYY-MM | — | `Loan.origination` | Origination month. |
 | `payments_made` | integer (optional) |  | — | `Loan.payments_made` | Payments made before the start (instead of origination). |
 | `remaining_months` | integer (optional) | months | — | `Loan.remaining_months` | Payments left to maturity on the statement. |
-| `extra_principal_monthly` | number | USD/month | `0.0` | `Loan.extra_principal_monthly` | Extra principal paid with every payment (paid with the month's bills). |
+| `extra_principal_monthly` | number | money/month | `0.0` | `Loan.extra_principal_monthly` | Extra principal paid with every payment (paid with the month's bills). |
 | `schedule` | `"contract"` \\| `"statement"` |  | `"contract"` | `Loan.schedule` | Which inputs to trust. 'contract' (default): the original terms define the schedule and the statement must agree (a balance above the original schedule is an error). 'statement': the loan is behind its original schedule (late payments, a deferral, a forbearance) and the statement's balance is right: it amortizes from balance at payment_monthly, else over remaining_months, else at the contract payment of original_amount over the term (paying off after the original maturity); original_amount, term and origination are then kept for the record. Needs balance. |
 | `kind` | `"car"` |  | **required** |  |  |
 | `id` | string (optional) |  | — |  | Optional identifier for this debt, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `name` | string |  | `"Car"` | `CarLoan.name` | Vehicle (make/model). |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this loan; default: the owner's country of residence when it is created. Fixed after. |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the loan's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## StudentLoan
 
@@ -644,16 +820,16 @@ Builds: `StudentLoan`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `original_amount` | number (optional) | USD | — | `Loan.loan_amount` | Amount originally borrowed (may be omitted with balance and remaining_months). |
-| `balance` | number (optional) | USD | — | `Loan.principal` | Current principal (defaults to the original schedule's balance: original_amount for a new loan). |
+| `original_amount` | number (optional) | money | — | `Loan.loan_amount` | Amount originally borrowed (may be omitted with balance and remaining_months). |
+| `balance` | number (optional) | money | — | `Loan.principal` | Current principal (defaults to the original schedule's balance: original_amount for a new loan). |
 | `rate_pct` | number | percent (typically > 1) | **required** | `Loan.yearly_interest_rate` | APR. |
 | `term_years` | integer (optional) | years | — | `Loan.length_years` | Original term in whole years (or term_months). |
 | `term_months` | integer (optional) | months | — | `Loan.term_months` | Original term in months (66, 75, 360, ...). |
-| `payment_monthly` | number (optional) | USD/month | — | `Loan.monthly_payment` | Principal and interest per month (computed when unset). |
+| `payment_monthly` | number (optional) | money/month | — | `Loan.monthly_payment` | Principal and interest per month (computed when unset). |
 | `origination` | string (optional) | YYYY-MM | — | `Loan.origination` | Origination month. |
 | `payments_made` | integer (optional) |  | — | `Loan.payments_made` | Payments made before the start (instead of origination). |
 | `remaining_months` | integer (optional) | months | — | `Loan.remaining_months` | Payments left to maturity on the statement. |
-| `extra_principal_monthly` | number | USD/month | `0.0` | `Loan.extra_principal_monthly` | Extra principal paid with every payment (paid with the month's bills). |
+| `extra_principal_monthly` | number | money/month | `0.0` | `Loan.extra_principal_monthly` | Extra principal paid with every payment (paid with the month's bills). |
 | `schedule` | `"contract"` \\| `"statement"` |  | `"contract"` | `Loan.schedule` | Which inputs to trust. 'contract' (default): the original terms define the schedule and the statement must agree (a balance above the original schedule is an error). 'statement': the loan is behind its original schedule (late payments, a deferral, a forbearance) and the statement's balance is right: it amortizes from balance at payment_monthly, else over remaining_months, else at the contract payment of original_amount over the term (paying off after the original maturity); original_amount, term and origination are then kept for the record. Needs balance. |
 | `kind` | `"student"` |  | **required** |  |  |
 | `id` | string (optional) |  | — |  | Optional identifier for this debt, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
@@ -663,6 +839,8 @@ Builds: `StudentLoan`.
 | `repayment_plan` | `"standard"` \\| `"repayment_assistance_plan"` |  | `"standard"` | `StudentLoan.repayment_plan` | Standard amortization or the income-driven RAP (federal only). |
 | `deferment_until` | integer (optional) | year | — | `StudentLoan.deferment_until` | Last deferment year (inclusive): no payments through that December (unsubsidized interest capitalizes), then repayment over the months left. |
 | `qualifying_payments` | integer |  | `0` | `StudentLoan.qualifying_payments` | Forgiveness-qualifying payments already made under an income-driven plan. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this loan; default: the owner's country of residence when it is created. Fixed after. |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the loan's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## CreditCard
 
@@ -675,14 +853,16 @@ Builds: `CreditCard`.
 | `kind` | `"credit_card"` |  | **required** |  |  |
 | `id` | string (optional) |  | — |  | Optional identifier for this debt, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `name` | string |  | `"Card"` | `CreditCard.card_name` | Card issuer. |
-| `credit_limit` | number | USD | **required** | `CreditCard.credit_limit` | Credit limit. |
-| `balance` | number | USD | `0.0` | `CreditCard.current_balance` | Current balance owed. |
+| `credit_limit` | number | money | **required** | `CreditCard.credit_limit` | Credit limit. |
+| `balance` | number | money | `0.0` | `CreditCard.current_balance` | Current balance owed. |
 | `rate_pct` | number (optional) | percent (typically > 1) | — | `CreditCard.yearly_interest_rate` | APR (configured default when unset). |
 | `minimum_payment_pct` | number (optional) | percent | — | `CreditCard.minimum_payment_percent` | Minimum payment, percent of balance. |
 | `card_type` | `"visa"` \\| `"mastercard"` \\| `"american_express"` \\| `"discover"` \\| `"store_card"` (optional) |  | — | `CreditCard.card_type` | Card network. |
 | `payment_strategy` | `"minimum"` \\| `"full_balance"` \\| `"fixed"` |  | `"minimum"` | `CreditCard.payment_strategy` | How the balance is paid down each month. |
-| `payment_monthly` | number | USD/month | `0.0` | `CreditCard.fixed_payment` | Monthly payment for the 'fixed' strategy. |
+| `payment_monthly` | number | money/month | `0.0` | `CreditCard.fixed_payment` | Monthly payment for the 'fixed' strategy. |
 | `spending_charged_pct` | number | percent | `0.0` | `CreditCard.spending_charge_pct` | Percent of the owner's monthly living spending charged to the card (up to the available credit) instead of paid from the bank; 'full_balance' then pays it each month with no interest. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this card; default: the owner's country of residence when it is created. Fixed after. |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the card's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## HomeEquityLine
 
@@ -696,12 +876,12 @@ Builds: `HomeEquityLine`.
 | `id` | string (optional) |  | — |  | Optional identifier for this debt, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `home` | string |  | **required** | `HomeEquityLine.home` | Id of the home securing the line. |
 | `name` | string (optional) |  | — | `HomeEquityLine.name` | Display name. |
-| `credit_limit` | number | USD | **required** | `HomeEquityLine.credit_limit` | Credit limit. |
-| `balance` | number | USD | `0.0` | `HomeEquityLine.balance` | Current balance. |
+| `credit_limit` | number | money | **required** | `HomeEquityLine.credit_limit` | Credit limit. |
+| `balance` | number | money | `0.0` | `HomeEquityLine.balance` | Current balance. |
 | `rate_pct` | number | percent (typically > 1) | **required** | `HomeEquityLine.yearly_interest_rate` | APR. |
-| `improvement_balance` | number | USD | `0.0` | `HomeEquityLine.improvement_balance` | Part of the balance that paid for improvements to the home. |
+| `improvement_balance` | number | money | `0.0` | `HomeEquityLine.improvement_balance` | Part of the balance that paid for improvements to the home. |
 | `payment_strategy` | `"interest_only"` \\| `"minimum"` \\| `"full_balance"` \\| `"fixed"` |  | `"interest_only"` | `HomeEquityLine.payment_strategy` | How the balance is paid down each month. |
-| `payment_monthly` | number | USD/month | `0.0` | `HomeEquityLine.fixed_payment` | Monthly payment for the 'fixed' strategy. |
+| `payment_monthly` | number | money/month | `0.0` | `HomeEquityLine.fixed_payment` | Monthly payment for the 'fixed' strategy. |
 
 ## BridgeLine
 
@@ -715,12 +895,12 @@ Builds: `DatedBridgeLine`.
 | `id` | string (optional) |  | — |  | Optional identifier for this debt, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `home` | string |  | **required** | `DatedBridgeLine.home` | Id of the home securing the line. |
 | `name` | string (optional) |  | — |  | Display name. |
-| `credit_limit` | number | USD | **required** |  | Maximum drawn principal plus capitalized interest in whole cents. |
+| `credit_limit` | number | money | **required** |  | Maximum drawn principal plus capitalized interest in whole cents. |
 | `rate_pct` | number | percent | **required** |  | Annual interest rate. |
 | `interest_mode` | `"simple"` \\| `"compound_monthly"` \\| `"monthly_interest"` |  | `"simple"` |  | How actual-days/365 interest is handled: 'simple' accrues on drawn principal only, 'compound_monthly' capitalizes unpaid interest at each calendar month end (counting capitalized interest toward credit_limit headroom), and 'monthly_interest' bills accrued interest monthly through the household waterfall. |
-| `drawn_principal` | number | USD | `0.0` |  | Opening drawn principal in whole cents. |
-| `capitalized_interest` | number | USD | `0.0` |  | Opening interest already capitalized into the interest-bearing balance in whole cents (only valid for 'compound_monthly' with drawn principal). |
-| `accrued_interest` | number | USD | `0.0` |  | Opening unpaid interest, which can include fractional cents. |
+| `drawn_principal` | number | money | `0.0` |  | Opening drawn principal in whole cents. |
+| `capitalized_interest` | number | money | `0.0` |  | Opening interest already capitalized into the interest-bearing balance in whole cents (only valid for 'compound_monthly' with drawn principal). |
+| `accrued_interest` | number | money | `0.0` |  | Opening unpaid interest, which can include fractional cents. |
 | `accrued_through` | date (optional) |  | — |  | Date through which opening interest was calculated. |
 
 ## Home
@@ -734,18 +914,21 @@ Builds: `Home`.
 | `kind` | `"home"` |  | **required** |  |  |
 | `id` | string (optional) |  | — |  | Optional identifier for this home, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `name` | string |  | `"Home"` | `Home.name` | Name of the house. |
-| `purchase_price` | number | USD | **required** | `Home.purchase_price` | Purchase price (the original value PMI is measured against; the market value and cost basis unless current_value / cost_basis are given). |
+| `purchase_price` | number | money | **required** | `Home.purchase_price` | Purchase price (the original value PMI is measured against; the market value and cost basis unless current_value / cost_basis are given). |
 | `value_growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `Home.value_yearly_increase` | Yearly appreciation; 'economy' follows home appreciation. |
-| `down_payment` | number | USD | `0.0` | `Home.down_payment` | Down payment. |
+| `down_payment` | number | money | `0.0` | `Home.down_payment` | Down payment. |
 | `purchase` | boolean |  | `False` | `Home.purchase` | True: bought at the start (down payment and closing costs are paid from the owner's accounts). False: already owned, no cash changes hands. |
 | `mortgage` | [Mortgage](#mortgage) (optional) |  | — |  | The mortgage, if any. |
 | `expenses` | [HomeExpenses](#homeexpenses) |  | **required** |  | Recurring ownership costs. |
-| `current_value` | number (optional) | USD | — | `Home.current_value` | Market value today (defaults to purchase_price). |
-| `cost_basis` | number (optional) | USD | — | `Home.cost_basis` | Section 121 cost basis: price plus improvements so far (defaults to purchase_price). |
+| `current_value` | number (optional) | money | — | `Home.current_value` | Market value today (defaults to purchase_price). |
+| `cost_basis` | number (optional) | money | — | `Home.cost_basis` | Section 121 cost basis: price plus improvements so far (defaults to purchase_price). |
 | `purchase_year` | integer (optional) | year | — | `Home.purchase_year` | Year purchased: a sale less than two years later gets no Section 121 exclusion (unset for a home owned before the start: the test passes). |
 | `pmi` | boolean |  | `True` | `Home.pmi` | False: the mortgage carries no private mortgage insurance (already cancelled, lender-paid). |
-| `pmi_monthly` | number (optional) | USD/month | — | `Home.pmi_monthly` | The statement's PMI premium (instead of the configured rate times the balance). PMI ends at 80% of the original value (by request), 78% by the original schedule, or the term's midpoint. |
+| `pmi_monthly` | number (optional) | money/month | — | `Home.pmi_monthly` | The statement's PMI premium (instead of the configured rate times the balance). PMI ends at 80% of the original value (by request), 78% by the original schedule, or the term's midpoint. |
 | `closing_cost_pct` | number (optional) | percent | — | `Home.closing_cost_percent` | Closing costs of a purchase, percent of the price (configured default when unset). |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this home; default: the owner's country of residence when it is created. Fixed after. |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the home's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
+| `canada` | [CanadaHome](#canadahome) (optional) |  | — |  | Canada (CA) fields of this home. |
 
 ## Mortgage
 
@@ -755,22 +938,22 @@ Builds: `Mortgage`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `original_amount` | number (optional) | USD | — | `Loan.loan_amount` | Amount originally borrowed (may be omitted with balance and remaining_months). |
-| `balance` | number (optional) | USD | — | `Loan.principal` | Current principal (defaults to the original schedule's balance: original_amount for a new loan). |
+| `original_amount` | number (optional) | money | — | `Loan.loan_amount` | Amount originally borrowed (may be omitted with balance and remaining_months). |
+| `balance` | number (optional) | money | — | `Loan.principal` | Current principal (defaults to the original schedule's balance: original_amount for a new loan). |
 | `rate_pct` | number | percent (typically > 1) | **required** | `Loan.yearly_interest_rate` | APR. |
 | `term_years` | integer (optional) | years | — | `Loan.length_years` | Original term in whole years (or term_months). |
 | `term_months` | integer (optional) | months | — | `Loan.term_months` | Original term in months (66, 75, 360, ...). |
-| `payment_monthly` | number (optional) | USD/month | — | `Loan.monthly_payment` | Principal and interest per month (computed when unset). |
+| `payment_monthly` | number (optional) | money/month | — | `Loan.monthly_payment` | Principal and interest per month (computed when unset). |
 | `origination` | string (optional) | YYYY-MM | — | `Loan.origination` | Origination month. |
 | `payments_made` | integer (optional) |  | — | `Loan.payments_made` | Payments made before the start (instead of origination). |
 | `remaining_months` | integer (optional) | months | — | `Loan.remaining_months` | Payments left to maturity on the statement. |
-| `extra_principal_monthly` | number | USD/month | `0.0` | `Loan.extra_principal_monthly` | Extra principal paid with every payment (paid with the month's bills). |
+| `extra_principal_monthly` | number | money/month | `0.0` | `Loan.extra_principal_monthly` | Extra principal paid with every payment (paid with the month's bills). |
 | `schedule` | `"contract"` \\| `"statement"` |  | `"contract"` | `Loan.schedule` | Which inputs to trust. 'contract' (default): the original terms define the schedule and the statement must agree (a balance above the original schedule is an error). 'statement': the loan is behind its original schedule (late payments, a deferral, a forbearance) and the statement's balance is right: it amortizes from balance at payment_monthly, else over remaining_months, else at the contract payment of original_amount over the term (paying off after the original maturity); original_amount, term and origination are then kept for the record. Needs balance. |
 | `rate_compounding` | `"monthly"` \\| `"semiannual"` |  | `"monthly"` | `Mortgage.rate_compounding` | Compounding of the quoted annual rate. Semiannual quotes are converted to the monthly equivalent. |
 | `renewal_state` | [MortgageRenewalState](#mortgagerenewalstate) (optional) |  | — | `Mortgage.renewal_state` | PMI and acquisition debt state saved alongside the current repayment schedule after renewal. |
 | `prepayment_privilege` | [MortgagePrepaymentPrivilege](#mortgageprepaymentprivilege) (optional) |  | — | `Mortgage.prepayment_privilege` | Optional contract cap on lump sums. |
 | `start_year` | integer (optional) | year | — | `Mortgage.start_date` | Year the loan was originated (prefer origination). Without a balance, a year before the start is taken as an origination in January of that year. |
-| `escrow_monthly` | number (optional) | USD/month | — | `Mortgage.escrow_monthly` | Escrow included in payment_monthly (subtracted: the home's expenses pay tax and insurance). |
+| `escrow_monthly` | number (optional) | money/month | — | `Mortgage.escrow_monthly` | Escrow included in payment_monthly (subtracted: the home's expenses pay tax and insurance). |
 
 ## MortgageRenewalState
 
@@ -780,14 +963,14 @@ Builds: `MortgageRenewalState`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `original_amount` | number | USD | **required** |  | Principal at the start of the PMI schedule. |
+| `original_amount` | number | money | **required** |  | Principal at the start of the PMI schedule. |
 | `rate_pct` | number | percent | **required** |  | Annual rate on a monthly compounding basis. |
-| `payment_monthly` | number | USD/month | **required** |  | Scheduled principal and interest. |
+| `payment_monthly` | number | money/month | **required** |  | Scheduled principal and interest. |
 | `term_months` | integer | month | **required** |  | Full term of the PMI schedule. |
 | `payments_made` | integer | month | **required** |  | Payments made across all renewal terms. |
 | `origination` | string (optional) |  | — |  | Origination month of the PMI schedule, when known. |
-| `acquisition_cap` | number (optional) | USD | — |  | Maximum acquisition debt balance (omit if all debt qualifies). |
-| `grandfathered_cap` | number | USD | `0.0` |  | Maximum grandfathered debt balance. |
+| `acquisition_cap` | number (optional) | money | — |  | Maximum acquisition debt balance (omit if all debt qualifies). |
+| `grandfathered_cap` | number | money | `0.0` |  | Maximum grandfathered debt balance. |
 
 ## MortgagePrepaymentPrivilege
 
@@ -797,12 +980,12 @@ Annual cap on lump-sum principal payments.
 |---|---|---|---|---|---|
 | `anniversary` | date |  | **required** |  | First eligible date and annual reset anniversary. |
 | `annual_limit_pct` | number | percent | **required** |  | Percentage of the fixed contract basis allowed per contract year. |
-| `basis_amount` | number (optional) | USD | — |  | Fixed contract amount. Defaults to the original mortgage or the balance at renewal. |
-| `used` | number | USD | `0.0` |  | Amount already used in the opening contract year. |
+| `basis_amount` | number (optional) | money | — |  | Fixed contract amount. Defaults to the original mortgage or the balance at renewal. |
+| `used` | number | money | `0.0` |  | Amount already used in the opening contract year. |
 
 ## HomeExpenses
 
-Recurring costs of owning a home. Property tax is a dollar bill (property_tax_annual), a percent of an assessed value, or a percent of the market value; insurance a dollar premium or a percent of the market value.
+Recurring costs of owning a home, in the home's currency. Property tax is a fixed bill (property_tax_annual), a percent of an assessed value, or a percent of the market value; insurance a fixed premium or a percent of the market value.
 
 Builds: `HomeExpenses`.
 
@@ -810,18 +993,27 @@ Builds: `HomeExpenses`.
 |---|---|---|---|---|---|
 | `property_tax_pct` | number | percent | `0.0` | `HomeExpenses.property_tax_percent` | Property tax per year, percent of the assessed value when given, else of the market value. |
 | `insurance_pct` | number | percent | `0.0` | `HomeExpenses.home_insurance_percent` | Homeowner's insurance per year, percent of market value. |
-| `property_tax_annual` | number (optional) | USD/year | — | `HomeExpenses.property_tax_annual` | The property tax bill (replaces property_tax_pct). |
+| `property_tax_annual` | number (optional) | money/year | — | `HomeExpenses.property_tax_annual` | The property tax bill (replaces property_tax_pct). |
 | `property_tax_growth_pct` | number \\| `"economy"` | percent | `"economy"` | `HomeExpenses.property_tax_growth_pct` | Yearly growth of property_tax_annual; 'economy' follows inflation. |
-| `assessed_value` | number (optional) | USD | — | `HomeExpenses.assessed_value` | Assessed value property_tax_pct applies to (grows with the home, up to the cap). |
+| `assessed_value` | number (optional) | money | — | `HomeExpenses.assessed_value` | Assessed value property_tax_pct applies to (grows with the home, up to the cap). |
 | `assessment_growth_cap_pct` | number (optional) | percent | — | `HomeExpenses.assessment_growth_cap_pct` | Cap on the assessed value's yearly growth (e.g. 2 for California). |
-| `insurance_annual` | number (optional) | USD/year | — | `HomeExpenses.insurance_annual` | Homeowner's insurance premium (replaces insurance_pct). |
+| `insurance_annual` | number (optional) | money/year | — | `HomeExpenses.insurance_annual` | Homeowner's insurance premium (replaces insurance_pct). |
 | `insurance_growth_pct` | number \\| `"economy"` | percent | `"economy"` | `HomeExpenses.insurance_growth_pct` | Yearly growth of insurance_annual; 'economy' follows inflation. |
-| `maintenance_annual` | number | USD/year | `0.0` | `HomeExpenses.maintenance_amount` | Maintenance. |
+| `maintenance_annual` | number | money/year | `0.0` | `HomeExpenses.maintenance_amount` | Maintenance. |
 | `maintenance_growth_pct` | number \\| `"economy"` | percent | `0.0` | `HomeExpenses.maintenance_increase` | Yearly increase of maintenance; 'economy' follows inflation. |
-| `improvement_annual` | number | USD/year | `0.0` | `HomeExpenses.improvement_amount` | Improvements (added to cost basis). |
+| `improvement_annual` | number | money/year | `0.0` | `HomeExpenses.improvement_amount` | Improvements (added to cost basis). |
 | `improvement_growth_pct` | number \\| `"economy"` | percent | `0.0` | `HomeExpenses.improvement_increase` | Yearly increase of improvements; 'economy' follows inflation. |
-| `hoa_monthly` | number | USD/month | `0.0` | `HomeExpenses.hoa_amount` | HOA dues per month (core stores the annual amount). |
+| `hoa_monthly` | number | money/month | `0.0` | `HomeExpenses.hoa_amount` | HOA dues per month (core stores the annual amount). |
 | `hoa_growth_pct` | number \\| `"economy"` | percent | `0.0` | `HomeExpenses.hoa_increase` | Yearly increase of HOA dues; 'economy' follows inflation. |
+
+## CanadaHome
+
+Canadian fields of a home (housing[].canada, and a buy_home event's home.canada). Read by the housing feature; a spec that sets one is refused (country_data_incomplete) until it is filled in.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `first_time_buyer` | boolean (optional) |  | — |  | The buyer qualifies as a first-time home buyer (the land transfer tax refunds). Read by the housing feature. |
+| `municipality` | string (optional) |  | — |  | The municipality the home is in, for a municipal land transfer tax (Toronto's). Read by the housing feature. |
 
 ## Rental
 
@@ -834,8 +1026,10 @@ Builds: `Apartment`.
 | `kind` | `"rental"` |  | **required** |  |  |
 | `id` | string (optional) |  | — |  | Optional identifier for this rental, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `name` | string |  | `"Apartment"` | `Apartment.name` | Name of the rental. |
-| `rent_monthly` | number | USD/month | **required** | `Apartment.monthly_rent` | Monthly rent. |
+| `rent_monthly` | number | money/month | **required** | `Apartment.monthly_rent` | Monthly rent. |
 | `rent_growth_pct` | number \\| `"economy"` | percent (typically > 1) | `5.0` | `Apartment.yearly_increase` | Yearly rent increase; 'economy' follows inflation. The core default is 5 (the validator warns when it is left unset). |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this rental; default: the owner's country of residence when it is created. Fixed after. |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the rental's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## LifeInsurance
 
@@ -848,8 +1042,8 @@ Builds: `LifeInsurance`.
 | `kind` | `"life"` |  | **required** |  |  |
 | `id` | string (optional) |  | — |  | Optional identifier for this policy, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `policy` | `"term"` \\| `"whole"` |  | **required** | `LifeInsurance.policy_type` | Policy type. |
-| `death_benefit` | number | USD | **required** | `LifeInsurance.death_benefit` | Death benefit. |
-| `premium_monthly` | number | USD/month | **required** | `LifeInsurance.monthly_premium` | Monthly premium. |
+| `death_benefit` | number | money | **required** | `LifeInsurance.death_benefit` | Death benefit. |
+| `premium_monthly` | number | money/month | **required** | `LifeInsurance.monthly_premium` | Monthly premium. |
 | `term_years` | integer (optional) | years | — | `LifeInsurance.term_years` | Term length (term policies). |
 | `premium_schedule` | `"level"` \\| `"age_banded"` \\| `"yearly_increase"` |  | `"level"` | `LifeInsurance.premium_increase_rate` | 'level' fixed premium; 'age_banded' core's configured age multipliers; 'yearly_increase' grows by premium_increase_pct. |
 | `premium_increase_pct` | number (optional) | percent | — | `LifeInsurance.premium_increase_rate` | Yearly premium increase for premium_schedule 'yearly_increase'. |
@@ -859,10 +1053,12 @@ Builds: `LifeInsurance`.
 | `beneficiary` | string (optional) |  | — | `LifeInsurance.beneficiary` | Person id of the designated beneficiary. |
 | `issue_year` | integer (optional) | year | — | `LifeInsurance.issue_year` | Year issued (a term policy expires term_years after it; defaults to the start year). |
 | `issue_month` | integer (optional) | month | — | `LifeInsurance.issue_month` | Month issued (1-12). The policy year then runs from it: the year's premium (12 x premium_monthly) is charged on each anniversary instead of every January, and a term policy's coverage ends at the start of its last anniversary month (issue_year + term_years) instead of that December. |
-| `cash_value` | number (optional) | USD | — | `LifeInsurance.cash_value` | Existing whole-life cash value. |
-| `loan_balance` | number (optional) | USD | — | `LifeInsurance.loan_balance` | Existing policy loan. |
-| `premiums_paid` | number (optional) | USD | — | `LifeInsurance.premiums_paid` | Premiums paid so far: the policy's cost basis on a surrender (defaults to cash_value). |
+| `cash_value` | number (optional) | money | — | `LifeInsurance.cash_value` | Existing whole-life cash value. |
+| `loan_balance` | number (optional) | money | — | `LifeInsurance.loan_balance` | Existing policy loan. |
+| `premiums_paid` | number (optional) | money | — | `LifeInsurance.premiums_paid` | Premiums paid so far: the policy's cost basis on a surrender (defaults to cash_value). |
 | `group` | boolean |  | `False` |  | Employer group life. NOT YET SUPPORTED (employer group life is not modeled): rejected by the validator. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this policy; default: the owner's country of residence when it is created. Fixed after. |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the policy's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## GeneralInsurance
 
@@ -875,24 +1071,26 @@ Builds: `Insurance`.
 | `kind` | `"health"` \\| `"disability"` \\| `"umbrella"` \\| `"ltc"` \\| `"auto"` \\| `"home"` \\| `"renters"` \\| `"flood"` \\| `"earthquake"` |  | **required** |  |  |
 | `id` | string (optional) |  | — |  | Optional identifier for this policy, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `company` | string |  | `"Insurer"` | `Insurance.company` | Insurer. |
-| `premium_annual` | number | USD/year | **required** | `Insurance.annual_premium` | Annual premium. |
-| `coverage_amount` | number | USD | **required** | `Insurance.coverage_amount` | Coverage limit (ltc: the yearly benefit). |
-| `deductible` | number | USD | `0.0` | `Insurance.deductible` | Deductible. |
+| `premium_annual` | number | money/year | **required** | `Insurance.annual_premium` | Annual premium. |
+| `coverage_amount` | number | money | **required** | `Insurance.coverage_amount` | Coverage limit (ltc: the yearly benefit). |
+| `deductible` | number | money | `0.0` | `Insurance.deductible` | Deductible. |
 | `coverage_start_age` | integer (optional) | age | — | `Insurance.coverage_start_age` | Coverage start age (immediate when unset). |
 | `coverage_end_age` | integer (optional) | age | — | `Insurance.coverage_end_age` | Coverage end age (lifetime when unset). |
 | `premium_increase_pct` | number (optional) | percent | — | `Insurance.premium_increase_rate` | Yearly premium increase (configured default when unset). |
 | `max_claims_per_year` | integer (optional) |  | — | `Insurance.max_claims_per_year` | Claims allowed per year. |
-| `oop_max_annual` | number (optional) | USD/year | — | `Insurance.oop_max_annual` | Health: out-of-pocket maximum. With it or coinsurance_pct the policy caps the person's medical costs (healthcare.medical_costs): the deductible, then coinsurance, at most this a year. |
+| `oop_max_annual` | number (optional) | money/year | — | `Insurance.oop_max_annual` | Health: out-of-pocket maximum. With it or coinsurance_pct the policy caps the person's medical costs (healthcare.medical_costs): the deductible, then coinsurance, at most this a year. |
 | `coinsurance_pct` | number (optional) | percent | — | `Insurance.coinsurance_pct` | Health: the person's share of costs above the deductible (100 when unset). |
 | `benefit_pct` | number (optional) | percent | — | `Insurance.benefit_pct` | Disability: share of pre-disability pay replaced (paid after a 'disability' event). |
-| `benefit_max_monthly` | number (optional) | USD/month | — | `Insurance.benefit_max_monthly` | Disability: monthly benefit cap. |
+| `benefit_max_monthly` | number (optional) | money/month | — | `Insurance.benefit_max_monthly` | Disability: monthly benefit cap. |
 | `elimination_months` | integer | months | `3` | `Insurance.elimination_months` | Disability: months before benefits start; ltc: care months before benefits start (met once). |
 | `benefit_end_age` | number (optional) | age | — | `Insurance.benefit_end_age` | Disability: age benefits stop (coverage_end_age, else 65, when unset). |
 | `marketplace` | [Marketplace](#marketplace) (optional) |  | — | `Insurance.marketplace` | health: bought on the ACA marketplace (premium paid monthly while covered, net of any advance credit; the premium tax credit on the return). |
 | `benefits_taxable` | boolean |  | `False` | `Insurance.benefits_taxable` | Disability: premiums paid by the employer or pre-tax, so benefits are taxable (else tax-free). |
 | `benefit_growth_pct` | number | percent | `0.0` | `Insurance.benefit_growth_pct` | ltc: inflation rider; the annual benefit (coverage_amount) and the lifetime maximum grow by this percent a year, compounded. |
-| `lifetime_benefit_max` | number (optional) | USD | — | `Insurance.lifetime_benefit_max` | ltc: the policy's lifetime benefit pool (unlimited when unset). |
+| `lifetime_benefit_max` | number (optional) | money | — | `Insurance.lifetime_benefit_max` | ltc: the policy's lifetime benefit pool (unlimited when unset). |
 | `waive_premium_in_claim` | boolean |  | `True` | `Insurance.waive_premium_in_claim` | ltc: no premium for a year that starts while benefits are being paid. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this policy; default: the owner's country of residence when it is created. Fixed after. |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the policy's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## Marketplace
 
@@ -902,8 +1100,8 @@ Builds: `MarketplaceCoverage`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `slcsp_monthly` | number | USD/month | **required** | `MarketplaceCoverage.slcsp_monthly` | Second-lowest-cost silver plan premium for the people covered (1095-A column B), start-year dollars (grows with the premium). |
-| `advance_monthly` | number \\| `"estimate"` (optional) | USD/month | — | `MarketplaceCoverage.advance_monthly` | Advance premium tax credit paid to the insurer (1095-A column C): dollars a month, 'estimate' (from the last return's income), or unset (none: the whole credit on the return). |
+| `slcsp_monthly` | number | money/month | **required** | `MarketplaceCoverage.slcsp_monthly` | Second-lowest-cost silver plan premium for the people covered (1095-A column B), start-year dollars (grows with the premium). |
+| `advance_monthly` | number \\| `"estimate"` (optional) | money/month | — | `MarketplaceCoverage.advance_monthly` | Advance premium tax credit paid to the insurer (1095-A column C): dollars a month, 'estimate' (from the last return's income), or unset (none: the whole credit on the return). |
 
 ## SocialSecurity
 
@@ -928,7 +1126,7 @@ Opt-in healthcare cost agents.
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `medical_costs` | boolean |  | `False` | `MedicalCosts` | Age-banded out-of-pocket medical costs. |
-| `medical_costs_annual` | number (optional) | USD/year | — | `MedicalCosts.annual_cost` | The person's own yearly medical cost (start-year dollars, medical inflation) instead of the configured age bands; implies medical_costs. |
+| `medical_costs_annual` | number (optional) | money/year | — | `MedicalCosts.annual_cost` | The person's own yearly medical cost (in the person's currency, start-year terms, medical inflation) instead of the configured age bands; implies medical_costs. |
 | `medicare` | boolean |  | `False` | `Medicare` | Medicare premiums and IRMAA from the eligibility age. |
 | `long_term_care` | boolean |  | `False` | `LongTermCare` | Long-term-care need: a monthly onset hazard from the configured start age, an episode in home care, assisted living or a nursing home (each with its cost and a higher death hazard), claimed against any ltc insurance. |
 | `medicaid` | boolean |  | `False` | `LongTermCare.medicaid` | Medicaid pays long-term care once countable assets are spent down to the limit (a spouse at home keeps the resource allowance); the person pays their income above the personal needs allowance. Without it an unpaid care cost becomes debt. Needs long_term_care. |
@@ -945,7 +1143,7 @@ Builds: `Donation`.
 | `kind` | `"donation"` |  | **required** |  |  |
 | `id` | string (optional) |  | — |  | Optional identifier for this donation, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `charity` | string |  | **required** | `Donation.charity_name` | Charity name. |
-| `amount_annual` | number | USD/year | **required** | `Donation.annual_amount` | Amount given each time (every frequency_years). |
+| `amount_annual` | number | money/year | **required** | `Donation.annual_amount` | Amount given each time (every frequency_years). |
 | `donation_type` | `"cash"` \\| `"stock"` \\| `"property"` \\| `"other"` \\| `"qcd"` |  | `"cash"` | `Donation.donation_type` | What is given: 'cash'; 'stock' (appreciated long-term shares from the person's brokerage accounts, deducted at fair market value up to 30% of AGI with no capital gain; any shortfall in cash); 'qcd' (a qualified charitable distribution from the person's traditional IRAs from age 70½, up to the year's limit: not income, counts toward the RMD, not deductible; cash before then); 'property' and 'other' are deducted like cash. |
 | `tax_deductible` | boolean |  | `True` | `Donation.tax_deductible` | Deductible. |
 | `frequency_years` | integer | years | `1` | `Donation.frequency_years` | Give every N years. |
@@ -964,23 +1162,27 @@ Builds: `Child`.
 | `name` | string |  | **required** | `Child.name` | Child's name. |
 | `birth_year` | integer | year | **required** | `Child.birth_year` | Birth year (future years are planned births). |
 | `birth_month` | integer (optional) | month | — | `Child.birth_month` | Birth month (1-12). The cost bands, the college months and the end of care_expenses_annual follow the child's exact age: they change in the birthday month (care stops at the 13th birthday). Unset: January is assumed, so they change in January of the birthday year. |
-| `cost_override_annual` | number (optional) | USD/year | — | `Child.cost_annual` | This child's yearly cost while a dependent (birth to 18), in start-year dollars, instead of the configured childcare and school-age bands (see 'Child cost bands' below for their amounts). These costs are added on top of spending.amount_annual, which excludes modeled child costs: if the household budget already includes the child, set 0. Not counted as dependent care: use care_expenses_annual. |
-| `college_cost_annual` | number (optional) | USD/year | — | `Child.college_cost_annual` | This child's yearly college cost (start-year dollars) instead of the configured college band (see 'Child cost bands' below), paid from the child's 529 plans first. 0: no college costs. |
-| `care_expenses_annual` | number | USD/year | `0.0` | `Child.care_expenses_annual` | Dependent care (after-school care, day camp) paid until the child's 13th birthday (the month of it with birth_month; January of that year without), on top of the age-band cost, in start-year dollars. The childcare band's cost (under 6) already counts as care expenses for the dependent care credit. |
-| `interest_annual` | number | USD/year | `0.0` | `Child.interest_annual` | The child's own interest income (a custodial account, not part of the household's balances), reported by the parents on Form 8814 (kiddie tax). |
-| `dividends_annual` | number | USD/year | `0.0` | `Child.dividends_annual` | The child's own qualified dividends (same as interest_annual). |
+| `cost_override_annual` | number (optional) | money/year | — | `Child.cost_annual` | This child's yearly cost while a dependent (birth to 18), in the parent's currency (start-year terms), instead of the configured childcare and school-age bands (see 'Child cost bands' below for their amounts). These costs are added on top of spending.amount_annual, which excludes modeled child costs: if the household budget already includes the child, set 0. Not counted as dependent care: use care_expenses_annual. |
+| `college_cost_annual` | number (optional) | money/year | — | `Child.college_cost_annual` | This child's yearly college cost (in the parent's currency, start-year terms) instead of the configured college band (see 'Child cost bands' below), paid from the child's 529 plans first. 0: no college costs. |
+| `care_expenses_annual` | number | money/year | `0.0` | `Child.care_expenses_annual` | Dependent care (after-school care, day camp) paid until the child's 13th birthday (the month of it with birth_month; January of that year without), on top of the age-band cost, in the parent's currency (start-year terms). The childcare band's cost (under 6) already counts as care expenses for the dependent care credit. |
+| `interest_annual` | number | money/year | `0.0` | `Child.interest_annual` | The child's own interest income (a custodial account, not part of the household's balances), reported by the parents on Form 8814 (kiddie tax). |
+| `dividends_annual` | number | money/year | `0.0` | `Child.dividends_annual` | The child's own qualified dividends (same as interest_annual). |
 
 ### Child cost bands
 
-<!-- Generated from the packaged config (dependents in financial_defaults.yaml). -->
+<!-- Generated from each country pack's cost levels (CountryConfigModel.cost_levels). -->
 
-What a child costs unless the spec says otherwise, in start-year dollars a year, grown with inflation and charged a twelfth a month by the child's exact age (`birth_month`; January when unset). These costs come **on top of** the person's `spending.amount_annual`, which excludes modeled child costs: when the household budget already includes the child, set `cost_override_annual: 0` (and `college_cost_annual` to the planned amount, 0 for none). The validator warns about every band a child gets by default.
+What a child costs unless the spec says otherwise: the cost levels of the parent's residence country, in start-year money of its currency a year, grown with inflation and charged a twelfth a month by the child's exact age (`birth_month`; January when unset). These costs come **on top of** the person's `spending.amount_annual`, which excludes modeled child costs: when the household budget already includes the child, set `cost_override_annual: 0` (and `college_cost_annual` to the planned amount, 0 for none). The validator warns about every band a child gets by default, and a child in a country that publishes no bands is an error (`missing_cost_levels`): the band ages apply even to entered costs.
+
+**United States** (USD):
 
 | Band | Ages | Default cost (USD/year) | Note |
 |---|---|---|---|
 | childcare | 0-5 | $12,000 | counts as dependent care expenses (credit, dependent-care FSA); replaced by cost_override_annual |
 | school age | 6-17 | $8,000 | replaced by cost_override_annual |
 | college | 18-21 | $28,000 | paid from the child's 529 plans first; replaced by college_cost_annual (0: no college) |
+
+**Canada**: not filled in yet (its `cost_levels` feature).
 
 ## Dependent
 
@@ -994,8 +1196,8 @@ Builds: `Dependent`.
 | `name` | string |  | **required** | `Dependent.name` | The dependent's name. |
 | `relationship` | `"parent"` \\| `"grandparent"` \\| `"sibling"` \\| `"adult_child"` \\| `"other_relative"` \\| `"member_of_household"` |  | `"parent"` | `Dependent.relationship` | Relationship to the person. |
 | `birth_year` | integer (optional) | year | — | `Dependent.birth_year` | Birth year. |
-| `gross_income_annual` | number | USD/year | `0.0` | `Dependent.gross_income_annual` | The dependent's own gross income (Social Security does not count), in start-year dollars. |
-| `support_annual` | number | USD/year | `0.0` | `Dependent.support_annual` | What the person spends supporting the dependent, in start-year dollars (paid monthly). |
+| `gross_income_annual` | number | money/year | `0.0` | `Dependent.gross_income_annual` | The dependent's own gross income (Social Security does not count), in the person's currency (start-year terms). |
+| `support_annual` | number | money/year | `0.0` | `Dependent.support_annual` | What the person spends supporting the dependent, in the person's currency (start-year terms; paid monthly). |
 | `lives_with` | boolean |  | `False` | `Dependent.lives_with` | Lives with the person (needed for head of household unless a parent). |
 
 ## SelfEmployment
@@ -1025,7 +1227,7 @@ Builds: `ContributionPlan`.
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `account` | string |  | **required** |  | Target account id (a 401k, IRA, HSA, brokerage, 529, bank or fixed income). |
-| `amount_annual` | number (optional) | USD/year | — | `ContributionPlan.amount_annual` | Dollars per year, spread over the months. |
+| `amount_annual` | number (optional) | money/year | — | `ContributionPlan.amount_annual` | Amount per year in the account's currency, spread over the months. |
 | `max_out` | boolean |  | `False` | `ContributionPlan.amount_annual` | Contribute the account's annual limit (instead of amount_annual / pay_pct). |
 | `pay_pct` | number (optional) | percent | — | `ContributionPlan.pct_of_pay` | Percent of gross pay. |
 | `source` | `"bank"` \\| `"payroll"` |  | `"bank"` | `ContributionPlan.source` | 'bank' (moved after the month's bills, never more than the bank holds) or 'payroll' (a 401k deferral, or a pre-tax HSA deferral). |
@@ -1043,7 +1245,7 @@ Builds: `SavingsPolicy`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `cash_floor` | number | USD | **required** | `SavingsPolicy.cash_floor` | Cash kept in the named source bank, or across the person's non-reserve bank accounts. |
+| `cash_floor` | number | money | **required** | `SavingsPolicy.cash_floor` | Cash kept in the named source bank, or across the person's non-reserve bank accounts. |
 | `sweep_to` | string |  | **required** | `SavingsPolicy.sweep_to` | Account receiving the surplus (brokerage, fixed income, bank, or a tax-advantaged account within its room). |
 | `source_bank` | string (optional) |  | — | `SavingsPolicy.source_bank` | Opening bank account of the person that funds the sweep. It must be spendable. |
 | `start_year` | integer (optional) | year | — | `SavingsPolicy.start_year` | First transfer year, inclusive. |
@@ -1062,6 +1264,50 @@ Builds: `RothConversionPolicy`.
 | `source` | string (optional) |  | — |  | Source account id (a traditional IRA, or a 401k in plan); default every traditional IRA. |
 | `target` | string (optional) |  | — |  | Roth IRA id (default the first, opened if needed). |
 | `until_age` | integer (optional) |  | — |  | Stop converting once the person reaches this age. |
+
+## USPerson
+
+The U.S. fields of a person (people[].us): the U.S. person fields, which may also be written at the top level of the person (their legacy placement; give each one way), and the U.S. elections of a person whose life crosses the U.S. border.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `widowed_year` | integer (optional) | year | — | `Person.widowed_year` | The year a spouse died before the run: qualifying surviving spouse for the two following years while a dependent child lives with the person. |
+| `estimated_payments` | [EstimatedPayments](#estimatedpayments) (optional) |  | — | `Person.estimated_payments` | Federal estimated tax payments. |
+| `social_security` | [SocialSecurity](#socialsecurity) (optional) |  | — |  | Social Security benefits. |
+| `healthcare` | [Healthcare](#healthcare) (optional) |  | — |  | Opt-in healthcare cost agents. |
+| `self_employment` | [SelfEmployment](#selfemployment) (optional) |  | — |  | Self-employment income (Schedule C). |
+| `roth_conversion` | [RothConversion](#rothconversion) (optional) |  | — | `RothConversionPolicy` | A standing yearly Roth conversion (person.roth_conversion_policy). |
+| `us_joint_election` | boolean |  | `False` |  | The election to treat a non-resident alien spouse as a U.S. resident for the whole year (IRC §6013(g), or §6013(h) in the year of arrival), so the couple files a joint return on their worldwide income. Made by either spouse. Without it a U.S. person married to a non-resident alien files separately. |
+| `feie` | boolean |  | `False` |  | Elect the foreign earned income exclusion (Form 2555): foreign-source wages and self-employment income of the months abroad, up to the year's limit prorated by those months, are left out of U.S. taxable income and the rest is taxed at the rates it would bear on top of them; the foreign tax on the excluded part is not creditable. Without it the foreign tax credit (Form 1116) applies. |
+| `section_3121l_affiliates` | list[string] |  | [] |  | Countries (ISO 3166-1 alpha-2) of the foreign employers, affiliates of an American employer, whose §3121(l) agreement brings this U.S. person's wages under FICA. Unset: FICA applies only to U.S. jobs. |
+
+## CanadaPerson
+
+Canadian fields of a person (people[].canada). Each is read by the feature it names; a spec that sets one is refused (country_data_incomplete) until that feature is filled in.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `cpp` | [CanadaCPP](#canadacpp) (optional) |  | — |  | The CPP statement. Read by the cpp feature. |
+| `oas` | [CanadaOAS](#canadaoas) (optional) |  | — |  | OAS residence before the run. Read by the oas feature. |
+| `tfsa_room` | number (optional) | CAD | — |  | Unused TFSA contribution room at January 1 of the first simulated year, from CRA My Account (negative for an over-contribution). Unset: figured from the person's history. Read by the tfsa feature. |
+| `rrsp_room` | number (optional) | CAD | — |  | The RRSP deduction limit for the first simulated year, from the latest Notice of Assessment (negative for an over-contribution). Unset: figured from the person's history. Read by the rrsp feature. |
+| `pension_split` | `"auto"` \\| `"none"` \\| number (optional) |  | — |  | The pension income splitting election with a spouse: auto (the split, in whole percent, that gives the couple the lowest tax), none, or the percent of eligible pension income to split (0 to 50). Unset: auto. Read by the federal_tax feature. |
+
+## CanadaCPP
+
+The person's Canada Pension Plan statement (feature cpp).
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `statement_at_65_monthly` | number | CAD/month | **required** |  | The CPP retirement pension at 65 on the person's Statement of Contributions (My Service Canada Account). Read by the cpp feature. |
+
+## CanadaOAS
+
+The person's Old Age Security residence before the run (feature oas).
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `residence_years_before_run` | number | years | **required** |  | Years lived in Canada after age 18 before the first simulated month (OAS counts residence years). Read by the oas feature. |
 
 ## Relationships
 
@@ -1156,14 +1402,14 @@ Change a job: new salary, stop (quit / layoff with optional severance), or start
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"change_job"` |  | **required** |  |  |
 | `job` | string (optional) |  | — |  | Id of the existing job to change or stop. |
-| `salary_annual` | number (optional) | USD/year | — |  | New base salary. |
+| `salary_annual` | number (optional) | money/year | — |  | New base salary. |
 | `stop` | boolean |  | `False` |  | Stop the job (quit or layoff). |
-| `severance` | number | USD | `0.0` |  | One-time severance paid as wages on stopping. |
+| `severance` | number | money | `0.0` |  | One-time severance paid as wages on stopping. |
 | `new_job` | [Job](#job) (optional) |  | — |  | A job that starts at this time. |
 
 ## MoveEvent
 
-Move: change state of residence, end a rental, and/or buy or sell a home.
+Move: change state (or country) of residence, end a rental, and/or buy or sell a home. A move to another country also runs the move's country rules (departure and arrival, account eligibility, the health system, the spending budget's currency, jobs that end or stay remote; see Countries).
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
@@ -1173,10 +1419,13 @@ Move: change state of residence, end a rental, and/or buy or sell a home.
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"move"` |  | **required** |  |  |
 | `state` | string (optional) |  | — |  | New two-letter state (applies to the person and their spouse). |
+| `country` | string (optional) |  | — |  | New country of residence (ISO 3166-1 alpha-2; applies to the person and their spouse); unset with 'state' is the United States, unset with another region field meta.default_country. Its region goes in its own field (see Countries). |
+| `new_spending` | [Spending](#spending) (optional) |  | — | `Person.move` | On a move to another country: the mover's new living spending, in the new country's currency (replacing their budget; the spouse's is converted). Unset, the budget is converted at that month's exchange rate (the validator warns) and grows with the new currency's inflation after the move. |
 | `end_rental` | string (optional) |  | — |  | Id of a rental that ends. |
 | `sell_home` | string (optional) |  | — |  | Id of a home that is sold. |
 | `buy_home` | [Home](#home) (optional) |  | — |  | A home bought now (always paid from accounts). |
 | `new_rental` | [Rental](#rental) (optional) |  | — |  | A rental that starts now. |
+| `province` | string (optional) |  | — |  | New region of residence with country CA: the province code (see Countries). |
 
 ## BuyHomeEvent
 
@@ -1198,15 +1447,15 @@ Size a purchase from available bank cash after protecting cash and paying costs.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `closing_costs` | number | USD | **required** |  | Total cash cost of closing. |
-| `cash_floor` | number | USD | **required** |  | Bank cash to retain at closing. |
-| `minimum_down_payment` | number | USD | **required** |  | Minimum cash down payment. |
-| `mortgage_limit` | number | USD | **required** |  | Maximum financing available at closing. |
+| `closing_costs` | number | money | **required** |  | Total cash cost of closing. |
+| `cash_floor` | number | money | **required** |  | Bank cash to retain at closing. |
+| `minimum_down_payment` | number | money | **required** |  | Minimum cash down payment. |
+| `mortgage_limit` | number | money | **required** |  | Maximum financing available at closing. |
 | `rate_pct` | number | percent | **required** |  | Mortgage APR for the new loan. |
 | `rate_compounding` | `"monthly"` \\| `"semiannual"` |  | `"monthly"` |  | Compounding of the quoted rate (semiannual quotes convert to the monthly equivalent). |
 | `term_years` | integer | years | **required** |  | Mortgage amortization in years. |
 | `down_payment_fraction` | number |  | `1.0` |  | Share of available cash to put down after costs and retained cash (0 to 1). |
-| `extra_down_payment` | number | USD | `0.0` |  | Cash to add to the chosen share, subject to available funds. |
+| `extra_down_payment` | number | money | `0.0` |  | Cash to add to the chosen share, subject to available funds. |
 
 ## SellHomeEvent
 
@@ -1233,7 +1482,7 @@ A one-time expense added to that year's spending.
 | `person` | string |  | **required** |  | Person the event applies to. |
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"one_time_expense"` |  | **required** |  |  |
-| `amount` | number | USD | **required** |  | Amount (one time). |
+| `amount` | number | money | **required** |  | Amount (one time). |
 
 ## RecurringExpenseEvent
 
@@ -1246,7 +1495,7 @@ An expense added every year from ``at`` through ``until`` (inclusive). The calen
 | `person` | string |  | **required** |  | Person the event applies to. |
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"recurring_expense"` |  | **required** |  |  |
-| `amount_annual` | number | USD/year | **required** |  | Amount per year. |
+| `amount_annual` | number | money/year | **required** |  | Amount per year. |
 | `until` | [At](#at) (optional) |  | — |  | Last year (inclusive); the end of the simulation when unset. |
 
 ## ChangeSpendingEvent
@@ -1260,7 +1509,7 @@ Change base spending: a new annual amount, or a percent change.
 | `person` | string |  | **required** |  | Person the event applies to. |
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"change_spending"` |  | **required** |  |  |
-| `amount_annual` | number (optional) | USD/year | — |  | New base spending. |
+| `amount_annual` | number (optional) | money/year | — |  | New base spending. |
 | `change_pct` | number (optional) | percent | — |  | Percent change (-20 = cut by a fifth). |
 
 ## AddAccountEvent
@@ -1274,7 +1523,7 @@ Open an account.
 | `person` | string |  | **required** |  | Person the event applies to. |
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"add_account"` |  | **required** |  |  |
-| `account` | [BankAccount](#bankaccount) \\| [CashReserveAccount](#cashreserveaccount) \\| [FixedIncomeAccount](#fixedincomeaccount) \\| [BrokerageAccount](#brokerageaccount) \\| [Job401k](#job401k) \\| [TraditionalIRA](#traditionalira) \\| [RothIRA](#rothira) \\| [HealthSavingsAccount](#healthsavingsaccount) \\| [Plan529](#plan529) \\| [InheritedPretaxAccount](#inheritedpretaxaccount) \\| [Pension](#pension) \\| [Annuity](#annuity) \\| [DonorAdvisedFund](#donoradvisedfund) \\| [Trust](#trust) |  | **required** |  | The account opened. |
+| `account` | [BankAccount](#bankaccount) \\| [CashReserveAccount](#cashreserveaccount) \\| [FixedIncomeAccount](#fixedincomeaccount) \\| [BrokerageAccount](#brokerageaccount) \\| [Job401k](#job401k) \\| [TraditionalIRA](#traditionalira) \\| [RothIRA](#rothira) \\| [HealthSavingsAccount](#healthsavingsaccount) \\| [Plan529](#plan529) \\| [InheritedPretaxAccount](#inheritedpretaxaccount) \\| [Pension](#pension) \\| [Annuity](#annuity) \\| [DonorAdvisedFund](#donoradvisedfund) \\| [Trust](#trust) \\| [RegisteredAccount](#registeredaccount) |  | **required** |  | The account opened. |
 
 ## ReserveCashEvent
 
@@ -1288,7 +1537,7 @@ Move cash from an owned bank into an earmark until its scheduled release.
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"reserve_cash"` |  | **required** |  |  |
 | `bank` | string |  | **required** |  | Id of the owner's funding bank. |
-| `amount` | number | USD | **required** |  | Cash to earmark (less when the bank's cash after the year's unpaid tax falls short). |
+| `amount` | number | money | **required** |  | Cash to earmark (less when the bank's cash after the year's unpaid tax falls short). |
 | `release_on` | date |  | **required** |  | Release date in a later month, before ordinary events that day. |
 | `interest_pct` | number | percent | `0.0` |  | Annual interest rate accrued using actual days/365 (compounded at calendar month ends and booked through release_on); taxed as ordinary interest. |
 
@@ -1304,7 +1553,7 @@ A one-time contribution from the bank into an account. Tax-advantaged accounts t
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"contribute"` |  | **required** |  |  |
 | `account` | string |  | **required** |  | Target account id. |
-| `amount` | number | USD | **required** |  | Amount (one time). |
+| `amount` | number | money | **required** |  | Amount (one time). |
 
 ## StopContributionEvent
 
@@ -1333,7 +1582,7 @@ Change (or start) the person's recurring contribution into an account from this 
 | `action` | `"change_contribution"` |  | **required** |  |  |
 | `account` | string |  | **required** |  | Account id (one of the person's accounts). |
 | `bucket` | `"pretax"` \\| `"roth"` \\| `"after_tax"` (optional) |  | — |  | For a 401k: which bucket (default pretax). |
-| `amount_annual` | number (optional) | USD/year | — |  | New dollars per year. |
+| `amount_annual` | number (optional) | money/year | — |  | New amount per year, in the account's currency. |
 | `pay_pct` | number (optional) | percent | — |  | New percent of gross pay. |
 | `max_out` | boolean |  | `False` |  | Contribute the account's annual limit. |
 
@@ -1365,6 +1614,19 @@ Claim Social Security (sets the claiming age; the person needs social_security).
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"claim_social_security"` |  | **required** |  |  |
 
+## ClaimPublicPensionEvent
+
+Claim a public pension program from the event's age. The neutral spelling of claim_social_security: program social_security is the same event (the person needs social_security); any other registered program gives the person a claim on it.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `id` | string (optional) |  | — |  | Event id (needed to anchor relative events). |
+| `at` | [At](#at) |  | **required** |  | When the event happens: {year}, {age} or {relative: {after, years}}. |
+| `person` | string |  | **required** |  | Person the event applies to. |
+| `name` | string (optional) |  | — |  | Description shown in the event list. |
+| `action` | `"claim_public_pension"` |  | **required** |  |  |
+| `program` | string |  | **required** |  | The program claimed: social_security (U.S. Social Security; the person needs social_security), or another country's registered program (ca_cpp, ca_oas). |
+
 ## DieEvent
 
 Death at a given time (sets fixed-age mortality).
@@ -1393,9 +1655,9 @@ Refinance a mortgage (``debt`` is the home's id) or a car or student loan: a new
 | `rate_compounding` | `"monthly"` \\| `"semiannual"` |  | `"monthly"` |  | Compounding of a mortgage's new quoted rate. Semiannual quotes are converted to the monthly equivalent. Car and student loans use monthly. |
 | `term_years` | integer (optional) | years | — |  | New term in years. |
 | `term_months` | integer (optional) | months | — |  | New term in months. |
-| `costs` | number | USD | `0.0` |  | Closing costs. |
+| `costs` | number | money | `0.0` |  | Closing costs. |
 | `finance_costs` | boolean |  | `False` |  | Roll the costs into the new loan (else paid in cash). |
-| `cash_out` | number | USD | `0.0` |  | Cash taken out above the balance. |
+| `cash_out` | number | money | `0.0` |  | Cash taken out above the balance. |
 | `cash_out_for_improvements` | boolean |  | `False` |  | The cash-out pays for improvements to the home (acquisition debt: its interest is deductible). |
 
 ## MortgageRenewalEvent
@@ -1427,8 +1689,8 @@ Pay the live principal and quoted final interest on the contractual maturity dat
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"pay_mortgage_at_maturity"` |  | **required** |  |  |
 | `home` | string |  | **required** |  | Id of the borrower's home with the mortgage. |
-| `interest_due` | number | USD | **required** |  | Lender's quoted interest due at payoff. |
-| `cash_floor` | number | USD | `0.0` |  | Spendable bank cash protected from payoff withdrawals. |
+| `interest_due` | number | money | **required** |  | Lender's quoted interest due at payoff. |
+| `cash_floor` | number | money | `0.0` |  | Spendable bank cash protected from payoff withdrawals. |
 | `bridge` | string (optional) |  | — |  | Borrower's approved bridge line. Draw up to its headroom to fund the payoff and cash floor. |
 
 ## MortgagePrepaymentEvent
@@ -1444,7 +1706,7 @@ Apply surplus bank cash to mortgage principal after bills, reserving cash for ta
 | `action` | `"prepay_mortgage"` |  | **required** |  |  |
 | `home` | string |  | **required** |  | Id of the borrower's home with the mortgage. |
 | `cash_fraction` | number |  | `1.0` |  | Fraction of cash above the tax holdback and floor to pay, from zero to one. |
-| `cash_floor` | number | USD | `0.0` |  | Spendable cash to retain in addition to the tax holdback. |
+| `cash_floor` | number | money | `0.0` |  | Spendable cash to retain in addition to the tax holdback. |
 
 ## HelocDrawEvent
 
@@ -1458,7 +1720,7 @@ Draw on a home equity line: to the bank, or spent on improvements to the home se
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"heloc_draw"` |  | **required** |  |  |
 | `heloc` | string |  | **required** |  | Id of the home equity line (a 'heloc' debt). |
-| `amount` | number | USD | **required** |  | Amount drawn (up to the available credit). |
+| `amount` | number | money | **required** |  | Amount drawn (up to the available credit). |
 | `for_improvements` | boolean |  | `False` |  | Spent on improvements (cost basis; deductible interest) instead of paid to the bank. |
 
 ## DrawBridgeEvent
@@ -1473,7 +1735,7 @@ Deposit a dated draw from approved secured credit into bank cash.
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `bridge` | string |  | **required** |  | Id of the borrower's approved bridge line. |
 | `action` | `"draw_bridge"` |  | **required** |  |  |
-| `amount` | number | USD | **required** |  | Required draw in whole cents. |
+| `amount` | number | money | **required** |  | Required draw in whole cents. |
 
 ## RepayBridgeEvent
 
@@ -1487,7 +1749,7 @@ Repay the bridge from spendable cash, carrying any gap as unpaid-bills debt.
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `bridge` | string |  | **required** |  | Id of the borrower's approved bridge line. |
 | `action` | `"repay_bridge"` |  | **required** |  |  |
-| `cash_floor` | number | USD | `0.0` |  | Spendable cash protected from repayment. |
+| `cash_floor` | number | money | `0.0` |  | Spendable cash protected from repayment. |
 
 ## DisabilityEvent
 
@@ -1500,6 +1762,46 @@ The person becomes disabled: every job stops and each disability policy with a b
 | `person` | string |  | **required** |  | Person the event applies to. |
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"disability"` |  | **required** |  |  |
+
+## ExpatriateEvent
+
+Give up U.S. citizenship or a green card. Not modeled (IRC §877A): a spec with this event is refused when the household is built.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `id` | string (optional) |  | — |  | Event id (needed to anchor relative events). |
+| `at` | [At](#at) |  | **required** |  | When the event happens: {year}, {age} or {relative: {after, years}}. |
+| `person` | string |  | **required** |  | Person the event applies to. |
+| `name` | string (optional) |  | — |  | Description shown in the event list. |
+| `action` | `"expatriate"` |  | **required** |  |  |
+
+## ConvertRrspToRrifEvent
+
+Convert an RRSP to a RRIF in the event's month (feature rrif).
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `id` | string (optional) |  | — |  | Event id (needed to anchor relative events). |
+| `at` | [At](#at) |  | **required** |  | When the event happens: {year}, {age} or {relative: {after, years}}. |
+| `person` | string |  | **required** |  | Person the event applies to. |
+| `name` | string (optional) |  | — |  | Description shown in the event list. |
+| `action` | `"convert_rrsp_to_rrif"` |  | **required** |  |  |
+| `account` | string (optional) |  | — |  | The rrsp or spousal_rrsp account to convert. Unset: every RRSP of the person. |
+
+## HbpWithdrawalEvent
+
+Withdraw from an RRSP under the Home Buyers' Plan (feature hbp).
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `id` | string (optional) |  | — |  | Event id (needed to anchor relative events). |
+| `at` | [At](#at) |  | **required** |  | When the event happens: {year}, {age} or {relative: {after, years}}. |
+| `person` | string |  | **required** |  | Person the event applies to. |
+| `name` | string (optional) |  | — |  | Description shown in the event list. |
+| `action` | `"hbp_withdrawal"` |  | **required** |  |  |
+| `account` | string |  | **required** |  | The rrsp or spousal_rrsp account withdrawn from. |
+| `amount` | number | CAD | **required** |  | The amount withdrawn. |
+| `home` | string (optional) |  | — |  | The qualifying home (the id of the home a buy_home event buys). |
 
 ## ActualRecords
 

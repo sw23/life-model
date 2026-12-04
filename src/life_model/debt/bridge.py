@@ -10,6 +10,7 @@ from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 from math import isfinite
 from typing import TYPE_CHECKING, Literal
 
+from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..model import snap_money
 from .heloc import HomeEquityLine
@@ -54,6 +55,8 @@ class DatedBridgeLine(HomeEquityLine):
         accrued_through: date | None = None,
         interest_mode: BridgeInterestMode = "simple",
         capitalized_interest: float | Decimal = _ZERO,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         if home.person is not owner or home.sold:
             raise ValueError("A bridge line must be secured by the borrower's active home")
@@ -95,6 +98,8 @@ class DatedBridgeLine(HomeEquityLine):
             rate_pct=rate_pct,
             balance=float(principal + capitalized + _cents(interest)),
             name=name or f"Bridge on {home.name}",
+            jurisdiction=jurisdiction,
+            currency=currency,
         )
         self.drawn_principal = principal
         self.capitalized_interest = capitalized
@@ -128,7 +133,9 @@ class DatedBridgeLine(HomeEquityLine):
         self.balance = float(self.drawn_principal + self.capitalized_interest + _cents(interest))
         charged = float(increment)
         self.interest_paid_this_year += charged
-        self.person.stat_interest_paid = snap_money(self.person.stat_interest_paid + charged)
+        self.person.stat_interest_paid = snap_money(
+            self.person.stat_interest_paid + self.person.in_reporting(charged, getattr(self, "currency", None))
+        )
         self.model.ledger.post(
             charged,
             FlowKind.DEBT_SERVICE,

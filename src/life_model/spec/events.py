@@ -27,12 +27,19 @@ day 1), then anchors before their dependents, then in canonical order.
 The builder never creates a past-dated ``LifeEvent`` (see
 :mod:`life_model.spec.builder`).
 
-Two actions are compiled into constructor inputs instead of ``LifeEvent`` callables, because the
-engine decides them inside ``pre_step`` by comparing the person's age with a threshold:
-``claim_social_security`` sets ``SocialSecurity.withdrawal_start_age`` and ``die`` sets fixed-age
-mortality (``Person.death_age``). ``at: {age: A}`` is that threshold directly; a ``year`` or
+The claims and ``die`` are compiled into constructor inputs instead of ``LifeEvent`` callables, because the
+engine decides them inside ``pre_step`` by comparing the person's age with a threshold: a claim (an event with a
+``claimed_program``: ``claim_public_pension``, or a country's own spelling such as the U.S.
+``claim_social_security``) gives its program's claiming age to the builder, which passes it to the person builder
+of the country that owns the program (the U.S. ``SocialSecurity.withdrawal_start_age``) or gives the person a
+``PublicPensionClaim`` on it from that age; and ``die`` sets fixed-age mortality (``Person.death_age``). ``at: {age: A}`` is that threshold directly; a ``year`` or
 ``relative`` time becomes the person's age in that year (the inverse of ``get_year_at_age``). Either
 way the effect lands in the same year as an ordinary event with the same ``at``.
+
+**Country events.** An event a country fragment declares is compiled by the builder the fragment registers for its
+action (``SpecFragment.event_builders``), which gets a :class:`FragmentEventContext` and returns the event's
+``LifeEvent`` objects (made with :meth:`FragmentEventContext.life_event`, then dated like any other event's), or none
+when it applied the event at once; such an event is recorded with the build-time events for the extractor.
 
 Every compiled ``LifeEvent`` carries ``spec_source`` (the event or marriage it came from), which
 :func:`~life_model.spec.extract.spec_from_model` reads back.
@@ -44,13 +51,24 @@ from typing import TYPE_CHECKING, Any, cast
 
 from ..lifeevents import LifeEvent
 from ..model import Event
+from . import fragments
 from . import schema as s
 
 if TYPE_CHECKING:
     from .builder import _Builder
 
-#: Event actions applied at build time (constructor inputs) rather than as LifeEvent callables.
-BUILD_TIME_ACTIONS = ("claim_social_security", "die")
+
+def is_claim(event: s.EventBase) -> bool:
+    """Whether ``event`` claims a public pension program (it names one: ``claimed_program``)."""
+    return hasattr(event, "claimed_program")
+
+
+def is_build_time(event: s.EventBase) -> bool:
+    """Whether ``event`` is applied at build time (a constructor input) rather than as a ``LifeEvent``: a claim or
+    ``die``."""
+    return event.action == "die" or is_claim(event)
+
+
 #: Actions compiled to a stage other than ``events`` (a prepayment waits for the month's bills).
 ACTION_STAGES = {"prepay_mortgage": "post_step"}
 
@@ -144,19 +162,22 @@ class EventTiming:
         return person.age + (year - person.get_year_at_age(person.age))
 
 
-def apply_build_time_events(builder: "_Builder", timing: EventTiming) -> dict[str, float]:
-    """Apply ``die`` (fixed-age mortality) and collect ``claim_social_security`` claiming ages.
+def apply_build_time_events(builder: "_Builder", timing: EventTiming) -> dict[tuple[str, str], float]:
+    """Apply ``die`` (fixed-age mortality) and collect the claiming ages of the public pension claims (:func:`is_claim`).
 
-    Returns the claiming age per person id (passed to ``SocialSecurity``). Each applied event is
-    recorded in ``model.household_build_time_events`` with the values it replaced, so the extractor
+    Returns the claiming age by ``(person id, program)``, in event order (a later claim of the same program replaces
+    an earlier one): the person builder of the country owning a program takes its claim (the U.S. Social Security),
+    and the builder gives the person a ``PublicPensionClaim`` on each program left. Each applied event is recorded in
+    ``model.household_build_time_events`` with the values it replaced (for a program whose block the spec person
+    keeps in a field of the program's name, ``people[].social_security``: that block's claim age), so the extractor
     can reproduce the spec.
     """
     from ..people.types import MortalityMode
 
     records = []
-    claims: dict[str, float] = {}
+    claims: dict[tuple[str, str], float] = {}
     for event in builder.spec.events:
-        if event.action not in BUILD_TIME_ACTIONS:
+        if not is_build_time(event):
             continue
         person = builder.person(event.person)
         age = timing.age_of(event.at, event.person)
@@ -167,19 +188,61 @@ def apply_build_time_events(builder: "_Builder", timing: EventTiming) -> dict[st
             person.mortality_mode = MortalityMode.FIXED_AGE
             person.death_age = age
         else:
-            ss = builder.spec.person(event.person).social_security
-            records.append({"event": event, "previous": {"claim_age": ss.claim_age if ss is not None else None}})
-            claims[event.person] = age
+            program = event.claimed_program
+            previous = {}
+            if program in s.Person.model_fields:
+                block = getattr(builder.spec.person(event.person), program)
+                previous = {"claim_age": block.claim_age if block is not None else None}
+            records.append({"event": event, "previous": previous})
+            claims[(event.person, program)] = age
     builder.model.household_build_time_events = records
     return claims
 
 
 def _life_event(
-    year: int, name: str, source: Any, fn, *args, month: int | None = None, stage: str = "events"
+    year: int,
+    name: str,
+    source: Any,
+    fn,
+    *args,
+    month: int | None = None,
+    stage: str = "events",
+    before_year_start: bool = False,
 ) -> LifeEvent:
-    life_event = LifeEvent(year, name, fn, *args, month=month, stage=stage)
+    life_event = LifeEvent(year, name, fn, *args, month=month, stage=stage, before_year_start=before_year_start)
     setattr(life_event, "spec_source", source)  # read back by spec_from_model  # noqa: B010
     return life_event
+
+
+class FragmentEventContext:
+    """One spec event a country fragment declares, as the fragment's builder for it gets it
+    (``SpecFragment.event_builders``).
+
+    ``event`` is the spec event, ``person`` the agent of its person, ``year`` its resolved year and ``model`` the
+    model. :meth:`item` and :meth:`person_of` look agents up by spec id, when the household is built or later (an
+    account an ``add_account`` event opens exists once that event has fired); :meth:`life_event` makes an engine
+    event for the builder to return.
+    """
+
+    def __init__(self, builder: "_Builder", event: s.EventBase, year: int):
+        self._builder = builder
+        self.event = event
+        self.year = year
+        self.model = builder.model
+        self.person = builder.person(event.person)
+
+    def item(self, key: str) -> Any:
+        """The agent built for the spec item ``key`` (its id; ``KeyError`` when there is none yet)."""
+        return self._builder.built.item(key)
+
+    def person_of(self, person_id: str) -> Any:
+        """The agent of spec person ``person_id``."""
+        return self._builder.person(person_id)
+
+    def life_event(self, default_name: str, fn, *args, stage: str = "events") -> LifeEvent:
+        """A ``LifeEvent`` that calls ``fn(*args)`` in the event's year, named ``event.name`` or ``default_name``;
+        its month and day are the event's ``at`` (set when the events are compiled)."""
+        return _life_event(self.year, _name(self.event, default_name), self.event, fn, *args, stage=stage)
 
 
 def compile_events(builder: "_Builder", timing: EventTiming) -> list[LifeEvent]:
@@ -192,11 +255,11 @@ def compile_events(builder: "_Builder", timing: EventTiming) -> list[LifeEvent]:
         if marriage.year is not None and marriage.year > start:
             head, spouse = (builder.person(pid) for pid in marriage.spouses)
             name = f"{head.name} and {spouse.name} marry"
-            le = _life_event(marriage.year, name, marriage, builder.marry, head, spouse, marriage.filing_status)
+            le = _life_event(marriage.year, name, marriage, builder.marry, head, spouse, marriage)
             compiled.append(((marriage.year, 0, 1, 0, -1, index), le))
 
     for index, event in enumerate(spec.events):
-        if event.action in BUILD_TIME_ACTIONS:
+        if is_build_time(event):
             continue
         year = timing.year_of(event)
         month = timing.month_of(event)
@@ -224,7 +287,7 @@ def _compile_one(builder: "_Builder", timing: EventTiming, event, year: int) -> 
     if action == "marry":
         spouse = builder.person(event.spouse)
         name = _name(event, f"{person.name} and {spouse.name} marry")
-        return [_life_event(year, name, event, builder.marry, person, spouse, event.filing_status)]
+        return [_life_event(year, name, event, builder.marry, person, spouse, event)]
 
     if action == "retire":
         return [_life_event(year, _name(event, f"{person.name} retires"), event, _retire, person)]
@@ -235,11 +298,27 @@ def _compile_one(builder: "_Builder", timing: EventTiming, event, year: int) -> 
         ]
 
     if action == "move":
-        return [
-            _life_event(
-                year, _name(event, f"{person.name} moves"), event, _move, builder, person, event, timing.day_of(event)
+        place = builder.move_destination(event)
+        name = _name(event, f"{person.name} moves")
+        life_events = [_life_event(year, name, event, _move, builder, person, event, timing.day_of(event), place)]
+        if place is not None and _spec_involves_countries(builder.spec) > 1:
+            # A move to another country takes effect from the start of its month, as a residency entry does: the
+            # residence changes before the month's pay and mortality (in a month that opens a year, before the
+            # year-start stage), and the move's steps run in the events stage.
+            residence = _life_event(
+                year,
+                name,
+                event,
+                _move_residence,
+                builder,
+                person,
+                event,
+                place,
+                stage="pre_step",
+                before_year_start=True,
             )
-        ]
+            life_events.insert(0, residence)
+        return life_events
 
     if action == "buy_home":
         name = _name(event, f"{person.name} buys {event.home.name}")
@@ -254,12 +333,15 @@ def _compile_one(builder: "_Builder", timing: EventTiming, event, year: int) -> 
         ]
 
     if action == "one_time_expense":
-        name = _name(event, f"{person.name}: one-time expense ${event.amount:,.0f}")
+        name = _name(event, f"{person.name}: one-time expense {person.model.format_money(event.amount)}")
         return [_life_event(year, name, event, person.spending.add_expense, event.amount)]
 
     if action == "recurring_expense":
         last = builder.model.end_year if event.until is None else timing.resolve(event.until, event.person)
-        name = _name(event, f"{person.name}: recurring expense ${event.amount_annual:,.0f}/yr")
+        name = _name(
+            event,
+            f"{person.name}: recurring expense {person.model.format_money(event.amount_annual)}/yr",
+        )
         return [
             _life_event(y, name, event, person.spending.add_expense, event.amount_annual)
             for y in range(year, min(last, builder.model.end_year) + 1)
@@ -278,7 +360,7 @@ def _compile_one(builder: "_Builder", timing: EventTiming, event, year: int) -> 
         return [_life_event(year, name, event, _reserve_cash, builder, person, event, name)]
 
     if action == "contribute":
-        name = _name(event, f"{person.name} contributes ${event.amount:,.0f}")
+        name = _name(event, f"{person.name} contributes {person.model.format_money(event.amount)}")
         return [_life_event(year, name, event, _contribute, builder, person, event.account, event.amount)]
 
     if action == "stop_contribution":
@@ -310,26 +392,27 @@ def _compile_one(builder: "_Builder", timing: EventTiming, event, year: int) -> 
         return [_life_event(year, name, event, _prepay_mortgage, builder, person, event, stage=ACTION_STAGES[action])]
 
     if action == "heloc_draw":
-        name = _name(event, f"{person.name} draws ${event.amount:,.0f} on a home equity line")
+        name = _name(
+            event,
+            f"{person.name} draws {person.model.format_money(event.amount)} on a home equity line",
+        )
         return [_life_event(year, name, event, _heloc_draw, builder, event)]
 
     if action in ("draw_bridge", "repay_bridge"):
         name = _name(event, f"{person.name}: {action.replace('_', ' ')}")
         return [_life_event(year, name, event, _bridge_transaction, builder, event)]
 
-    if action == "convert_to_roth":
-        what = (
-            f"${event.amount:,.0f}"
-            if event.amount is not None
-            else f"to the top of the {event.fill_bracket_pct:g}% bracket"
-        )
-        name = _name(event, f"{person.name} converts {what} to Roth")
-        life_event = _life_event(year, name, event, _convert_to_roth, builder, person, event)
-        if event.fill_bracket_pct is not None:
-            life_event.fixed_month = 12  # it needs the year's income: December, before the year's taxes
-        return [life_event]
+    build = fragments.event_builder(action)
+    if build is not None:
+        life_events = list(build(FragmentEventContext(builder, event, year)) or ())
+        if not life_events:  # applied at once: kept for the extractor with the build-time events
+            builder.model.household_build_time_events.append({"event": event, "previous": {}})
+        return life_events
 
-    raise NotImplementedError(f"event action {action!r} is not supported by the builder")
+    raise NotImplementedError(
+        f"event action {action!r} is not supported by the builder (a country fragment's event needs a builder in "
+        "its SpecFragment.event_builders)"
+    )
 
 
 # --- Event effects (called when the LifeEvent fires) ---------------------------------------------
@@ -353,7 +436,7 @@ def _change_job(builder: "_Builder", person, event: s.ChangeJobEvent) -> None:
             job.retire(message=f"{person.name} left {job.company}")
             if event.severance > 0:
                 # Severance is wages: income tax and FICA.
-                person.income.add_wages(ordinary_amount=event.severance, fica_wages=event.severance)
+                person.income.add_wages(ordinary_amount=event.severance, fica_wages=event.severance, origin=job)
                 person.receive_cash(event.severance, source="severance")
     if event.new_job is not None:
         agent = builder.build_job(person, event.new_job)
@@ -364,11 +447,45 @@ def _change_job(builder: "_Builder", person, event: s.ChangeJobEvent) -> None:
             builder.build_stock_plan(agent, event.new_job.stock_plan)
 
 
-def _move(builder: "_Builder", person, event: s.MoveEvent, day: int | None) -> None:
-    if event.state is not None:
-        person.state = event.state
-        if person.spouse is not None:
-            person.spouse.state = event.state
+def _spec_involves_countries(spec) -> int:
+    """How many countries the spec's people live in, at the start or by a residency entry or a move event."""
+    default = spec.meta.default_country
+    countries = set()
+    for person in spec.people:
+        countries.add(getattr(person, "country", None) or default)
+        for entry in getattr(person, "residency", None) or ():
+            countries.add(getattr(entry, "country", None) or default)
+    for event in spec.events:
+        if getattr(event, "action", None) == "move":
+            countries.add(getattr(event, "country", None) or default)
+    return len(countries)
+
+
+def _move_residence(builder: "_Builder", person, event: s.MoveEvent, place) -> None:
+    """The start-of-month part of a move to another country: the mover's and the spouse's residence change now (the
+    mover's ``new_spending`` waits for the move's steps, which run in the events stage). A move within the country
+    the mover lives in is left to :func:`_move`."""
+    from ..people.person import _as_jurisdiction
+
+    destination = _as_jurisdiction(place)
+    if destination.country == person.residence.country:
+        return
+    budget = builder.spending_budget(event.new_spending) if event.new_spending is not None else None
+    person.move_residence(destination, new_spending=budget)
+    spouse = person.spouse
+    if spouse is not None and not spouse.is_deceased:
+        spouse.move_residence(destination)
+
+
+def _move(builder: "_Builder", person, event: s.MoveEvent, day: int | None, place) -> None:
+    # ``place`` is the new residence (``_Builder.move_destination``): a U.S. state code, a Jurisdiction, or None.
+    # ``Person.move`` runs a move between countries' rules; within a country only the residence changes.
+    if place is not None:
+        spouse = person.spouse
+        budget = builder.spending_budget(event.new_spending) if event.new_spending is not None else None
+        person.move(place, new_spending=budget)
+        if spouse is not None:
+            spouse.move(place)  # new_spending is the mover's budget; the spouse's own is converted
     if event.end_rental is not None:
         _end_rental(builder, person, event.end_rental)
     if event.sell_home is not None:
@@ -402,7 +519,7 @@ def _buy_home(builder: "_Builder", person, home: s.Home, cash_funding: s.HomeCas
         return
     cash_only = cash_funding is not None
     if cash_funding is not None:
-        from ..housing.closing import ClosingShortfall, cash_funded_down_payment
+        from ..housing.closing import ClosingShortfall, cash_funded_down_payment, closing_transfer_tax
         from ..model import EventKind
 
         price = Decimal(str(home.purchase_price))
@@ -411,6 +528,9 @@ def _buy_home(builder: "_Builder", person, home: s.Home, cash_funding: s.HomeCas
                 person,
                 price=price,
                 closing_costs=cash_funding.closing_costs,
+                transfer_tax=closing_transfer_tax(
+                    person, home.purchase_price, jurisdiction=getattr(home, "country", None)
+                ),
                 cash_floor=cash_funding.cash_floor,
                 minimum_down_payment=cash_funding.minimum_down_payment,
                 mortgage_limit=cash_funding.mortgage_limit,
@@ -450,6 +570,7 @@ def _buy_home(builder: "_Builder", person, home: s.Home, cash_funding: s.HomeCas
             }
         )
     agent = builder.build_home(person, home, purchase=True, cash_only=cash_only)
+    builder.deliver_item_blocks(home, agent)
     if home.id is not None:
         builder.built.items[home.id] = agent
         agent.spec_id = home.id
@@ -570,34 +691,43 @@ def _contribute(builder: "_Builder", person, account_id: str, amount: float) -> 
     move_from_bank(person, account, amount, cause=f"contribution to {account_id}")
 
 
-def _stop_contribution(builder: "_Builder", person, event: s.StopContributionEvent) -> None:
-    from ..account.job401k import Job401kAccount
+def _elective_payroll(account) -> Any:
+    """The payroll contribution of ``account``'s kind when its plans set a deferral election (a 401(k)), else None."""
+    from ..account.rules import KindedAccount
 
+    if not isinstance(account, KindedAccount) or account.kind is None:
+        return None
+    payroll = account.kind.payroll
+    return payroll if payroll is not None and payroll.elective else None
+
+
+def _stop_contribution(builder: "_Builder", person, event: s.StopContributionEvent) -> None:
     account = builder.built.items[event.account]
     person.remove_contribution_plan(account, bucket=event.bucket)
-    if isinstance(account, Job401kAccount):
-        for bucket in (event.bucket,) if event.bucket is not None else ("pretax", "roth", "after_tax"):
-            setattr(account, f"{bucket}_contrib_percent", 0.0)
+    payroll = _elective_payroll(account)
+    if payroll is not None:
+        for bucket in (event.bucket,) if event.bucket is not None else payroll.buckets:
+            account.set_election(bucket, 0.0)
     builder.model.event_log.add(Event(f"{person.name} stopped contributing to {event.account}"))
 
 
 def _change_contribution(builder: "_Builder", person, event: s.ChangeContributionEvent) -> None:
-    from ..account.job401k import Job401kAccount
     from ..policies import MAX, ContributionPlan
 
     account = builder.built.items[event.account]
-    is_401k = isinstance(account, Job401kAccount)
-    bucket = (event.bucket or "pretax") if is_401k else None
+    payroll = _elective_payroll(account)
+    elective = payroll is not None
+    bucket = (event.bucket or payroll.buckets[0]) if payroll is not None else None
     amount = MAX if event.max_out else event.amount_annual
     plan = next(
-        (p for p in person.contribution_plans if p.account is account and (not is_401k or p.bucket == bucket)), None
+        (p for p in person.contribution_plans if p.account is account and (not elective or p.bucket == bucket)), None
     )
     if plan is None:
         plan = ContributionPlan(
             account,
             amount_annual=amount,
             pct_of_pay=event.pay_pct,
-            source="payroll" if is_401k else "bank",
+            source="payroll" if elective else "bank",
             bucket=bucket,
         )
         person.add_contribution_plan(plan)
@@ -732,16 +862,3 @@ def _disability(person) -> None:
         if not job.retired:
             job.retire()
     person.model.event_log.add(Event(f"{person.name} became disabled and stopped working"))
-
-
-def _convert_to_roth(builder: "_Builder", person, event: s.ConvertToRothEvent) -> None:
-    from ..policies import convert_to_roth
-
-    items = builder.built.items
-    convert_to_roth(
-        person,
-        event.amount,
-        fill_bracket_pct=event.fill_bracket_pct,
-        source=items[event.source] if event.source is not None else None,
-        target=items[event.target] if event.target is not None else None,
-    )

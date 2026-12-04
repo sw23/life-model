@@ -5,8 +5,9 @@
 Everything a run produces, column by column. `LifeModel.run()` returns a `RunResult`
 (`life_model.results`) holding all of it: `model_frame`, `agent_frame`, `tax_returns`, `ledger`,
 `events`, `balance_sheets`, `monthly_balance_sheets`, `monthly_frame`, `monthly_positions`, `seed`, `spec`; `to_json` /
-`to_csv` / `to_parquet` / `load`, `real_dollars()` (money in start-year dollars) and
-`explain(year)`. Money is nominal dollars unless a result is `real`; rates are percents.
+`to_csv` / `to_parquet` / `load`, `real_terms()` (money in start-year terms; `real_dollars()` is its
+alias) and `explain(year)`. Money is nominal, in the model's reporting currency (dollars unless
+`meta.reporting_currency` says otherwise), unless a result is `real`; rates are percents.
 
 The engine steps one month at a time (`LifeModel.step()`); a year is the reporting cadence.
 Rows are collected at each year end (December), after the year's taxes are settled.
@@ -19,63 +20,92 @@ across both spouses, so the model total is the return's). `STATS` are the defaul
 `get_yearly_stat_df`; `EXTRA_STATS` are collected too. A **flow** stat (income, spending, taxes)
 accumulates month by month over the year and restarts at 0 each January (an agent removed during
 the year, such as a decedent, keeps its flows in that year's total); the others are balances read
-at the year end.
+at the year end. In a model that holds more than one currency, each owner's money is converted into
+the reporting currency before it is summed (a flow at the year's average rate, a balance at the
+month's rate; a person's own stats are kept in the reporting currency as they accrue).
 
-| Column | Attribute | Set | Owners | Aggregate | Money | Flow | Description |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Year | `year` | | LifeModel | | no | | The simulated year. |
-| Income | `stat_gross_income` | STATS | Job, StockPlan | sum | yes | yes | Gross income made in the year (salary, bonus, RSU vests). |
-| Bank Balance | `stat_bank_balance` | STATS | Person | sum | yes |  | Bank account balances at year end, after December's bills and the taxes. |
-| Brokerage Balance | `stat_brokerage_balance` | STATS | Person | sum | yes |  | Taxable brokerage balances at year end. |
-| 401k Balance | `stat_401k_balance` | STATS | Job401kAccount | sum | yes |  | 401k balances (pre-tax plus Roth) at year end. |
-| Useable Balance | `stat_useable_balance` | STATS | BankAccount, InheritedPretaxAccount, RetirementAccount | sum | yes |  | Balances usable without penalty (banks, 401ks past 59.5). |
-| Debt | `stat_debt` | STATS | Family | sum | yes |  | Unpaid-bills debt plus outstanding loan and mortgage balances. |
-| Taxes | `stat_taxes_paid` | STATS | Person | sum | yes | yes | All taxes paid in the year: federal, state, payroll, NIIT, net of credits. |
-| Spending | `stat_money_spent` | STATS | Person | sum | yes | yes | Living expenses plus one-time expenses charged in the year. |
-| 401k Contrib | `stat_retirement_contrib` | STATS | Job | sum | yes | yes | Employee 401k deferrals (pre-tax and Roth) in the year. |
-| 401k Match | `stat_retirement_match` | STATS | Job | sum | yes | yes | Employer 401k match in the year. |
-| RMDs | `stat_required_min_distrib` | STATS | Job401kAccount, TraditionalIRA | sum | yes | yes | Required minimum distributions taken in the year. |
-| Housing | `stat_housing_costs` | STATS | Person | sum | yes | yes | Mortgage payments, home expenses and rent paid in the year. |
-| Interest Paid | `stat_interest_paid` | STATS | Person | sum | yes | yes | Interest charged on mortgages, loans and carried debt. |
-| SS Income | `stat_ss_income` | STATS | Person | sum | yes | yes | Social Security benefits received in the year. |
-| Charity | `stat_charitable_donations` | STATS | Donation, DonorAdvisedFund | sum | yes | yes | Charitable donations (direct and DAF grants) in the year. |
-| Federal Taxes | `stat_taxes_paid_federal` | EXTRA_STATS | Person | sum | yes | yes | Federal income tax, including penalties. |
-| State Taxes | `stat_taxes_paid_state` | EXTRA_STATS | Person | sum | yes | yes | State income tax. |
-| SS Taxes | `stat_taxes_paid_ss` | EXTRA_STATS | Person | sum | yes | yes | Social Security payroll tax. |
-| Medicare Taxes | `stat_taxes_paid_medicare` | EXTRA_STATS | Person | sum | yes | yes | Medicare payroll tax (incl. the additional tax). |
-| Life Ins Premiums | `stat_premium_payments` | EXTRA_STATS | LifeInsurance | sum | yes | yes | Life insurance premiums paid in the year. |
-| Life Ins Cash Value | `stat_cash_value` | EXTRA_STATS | LifeInsurance | sum | yes |  | Whole-life cash value. |
-| Death Benefits | `stat_death_benefit_paid` | EXTRA_STATS | LifeInsurance | sum | yes | yes | Life insurance death benefits paid out. |
-| Medical Costs | `stat_medical_costs` | EXTRA_STATS | LongTermCare, MedicalCosts, Medicare | sum | yes | yes | Healthcare, Medicare and long-term-care costs. |
-| Dependent Costs | `stat_dependent_costs` | EXTRA_STATS | Child, Dependent | sum | yes | yes | Child and dependent costs charged in the year. |
-| Pension Income | `stat_pension_income` | EXTRA_STATS | Pension | sum | yes | yes | Defined-benefit pension income received. |
-| NIIT | `stat_taxes_paid_niit` | EXTRA_STATS | Person | sum | yes | yes | Net investment income tax. |
-| Capital Gains | `stat_capital_gains` | EXTRA_STATS | Person | sum | yes | yes | Net capital gains realized (after loss netting). |
-| Stock Vested | `stat_stock_vested` | EXTRA_STATS | StockPlan | sum | yes | yes | Value of stock compensation vesting in the year. |
-| Stock Unvested | `stat_stock_unvested` | EXTRA_STATS | StockPlan | sum | yes |  | Value of unvested stock grants at year end. |
-| Itemized Deductions | `stat_itemized_deductions` | EXTRA_STATS | Person | sum | yes | yes | Itemized deductions claimed (0 when standard was taken). |
-| Credits | `stat_tax_credits` | EXTRA_STATS | Person | sum | yes | yes | Tax credits (child tax credit, ...) claimed. |
-| Penalties | `stat_tax_penalties` | EXTRA_STATS | Person | sum | yes | yes | Additional taxes (early-withdrawal penalties); part of Federal Taxes. |
-| Net Worth | `stat_net_worth` | EXTRA_STATS | Person | sum | yes |  | Assets minus liabilities at year end (the household balance sheet the conservation check uses). |
-| Traditional IRA Balance | `stat_traditional_ira_balance` | EXTRA_STATS | TraditionalIRA | sum | yes |  | Traditional IRA balances at year end. |
-| Roth IRA Balance | `stat_roth_ira_balance` | EXTRA_STATS | RothIRA | sum | yes |  | Roth IRA balances at year end. |
-| HSA Balance | `stat_hsa_balance` | EXTRA_STATS | HealthSavingsAccount | sum | yes |  | Health savings account balances at year end. |
-| 529 Balance | `stat_529_balance` | EXTRA_STATS | Plan529 | sum | yes |  | 529 education plan balances at year end. |
-| Fixed Income Balance | `stat_fixed_income_balance` | EXTRA_STATS | FixedIncomeHolding | sum | yes |  | CDs, Treasuries, I bonds and bond funds (fixed-income holdings) at year end. |
-| Inherited IRA Balance | `stat_inherited_ira_balance` | EXTRA_STATS | InheritedPretaxAccount | sum | yes |  | Inherited (10-year rule) IRA balances. |
-| Cash Reserve Balance | `stat_cash_reserve_balance` | EXTRA_STATS | CashReserve | sum | yes |  | Earmarked cash held until its release date (counted in net worth, not in Bank Balance). |
-| Annuity Balance | `stat_annuity_balance` | EXTRA_STATS | Annuity | sum | yes |  | Annuity accumulation balances plus annuitized reserves. |
-| DAF Balance | `stat_daf_balance` | EXTRA_STATS | DonorAdvisedFund | sum | yes |  | Donor-advised fund balances (not counted in net worth). |
-| Trust Balance | `stat_trust_balance` | EXTRA_STATS | Trust | sum | yes |  | Trust balances (only revocable trusts count in net worth). |
-| Home Value | `stat_home_value` | EXTRA_STATS | Home | sum | yes |  | Market value of homes owned at year end. |
-| Home Equity | `stat_home_equity` | EXTRA_STATS | Home | sum | yes |  | Home value minus the mortgage balance. |
-| Mortgage Principal | `stat_mortgage_principal` | EXTRA_STATS | Mortgage | sum | yes |  | Mortgage balances at year end. |
-| AGI | `stat_agi` | EXTRA_STATS | Person | sum | yes | yes | Adjusted gross income on the year's returns. |
-| Taxable Income | `stat_taxable_income` | EXTRA_STATS | Person | sum | yes | yes | Taxable income on the year's returns. |
-| Marginal Rate | `stat_marginal_rate` | EXTRA_STATS | Person | max | no |  | Federal ordinary bracket rate (percent) of the last taxable dollar (max across returns). |
-| Standard Deduction Taken | `stat_standard_deduction_taken` | EXTRA_STATS | Person | max | no |  | Whether a return took the standard deduction (True if any did). |
-| Forced Sales | `stat_forced_sales` | EXTRA_STATS | Person | sum | yes | yes | Brokerage holdings the payment waterfall sold to pay bills and taxes. |
-| Pre-tax Withdrawals | `stat_pretax_withdrawals` | EXTRA_STATS | Person | sum | yes | yes | 401k/IRA/HSA money the payment waterfall withdrew to pay bills and taxes (RMDs excluded). |
+**Set** names the core list that defines a column: `CORE_STATS` columns are `STATS`, the default
+columns of `get_yearly_stat_df`, and `CORE_EXTRA_STATS` columns are `EXTRA_STATS`. A **Country**
+column is that country's own (`Country.frame_columns`, defined in its pack), shown in its place: it is
+among `STATS` or `EXTRA_STATS` as its pack says, and a model's frames (`RunResult.model_frame`,
+`agent_frame` and `monthly_frame`) carry it only when the model involves the country. A model that
+involves no country (no people) carries every country's columns. The data collector
+(`model.datacollector`) and `model.monthly_frame()` collect every registered country's columns.
+
+| Column | Attribute | Set | Owners | Aggregate | Money | Flow | Country | Description |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Year | `year` | | LifeModel | | no | | | The simulated year. |
+| Income | `stat_gross_income` | STATS | Job, StockPlan | sum | yes | yes |  | Gross income made in the year (salary, bonus, RSU vests). |
+| Bank Balance | `stat_bank_balance` | STATS | Person | sum | yes |  |  | Bank account balances at year end, after December's bills and the taxes. |
+| Brokerage Balance | `stat_brokerage_balance` | STATS | Person | sum | yes |  |  | Taxable brokerage balances at year end. |
+| 401k Balance | `stat_401k_balance` |  | Job401kAccount | sum | yes |  | US | 401k balances (pre-tax plus Roth) at year end. |
+| Useable Balance | `stat_useable_balance` |  | BankAccount, InheritedPretaxAccount, RetirementAccount | sum | yes |  | US | Balances usable without penalty (banks, 401ks past 59.5). |
+| Debt | `stat_debt` | STATS | Family | sum | yes |  |  | Unpaid-bills debt plus outstanding loan and mortgage balances. |
+| Taxes | `stat_taxes_paid` |  | Person | sum | yes | yes | US | All taxes paid in the year: federal, state, payroll, NIIT, net of credits. |
+| Spending | `stat_money_spent` | STATS | Person | sum | yes | yes |  | Living expenses plus one-time expenses charged in the year. |
+| 401k Contrib | `stat_retirement_contrib` |  | Job | sum | yes | yes | US | Employee 401k deferrals (pre-tax and Roth) in the year. |
+| 401k Match | `stat_retirement_match` |  | Job | sum | yes | yes | US | Employer 401k match in the year. |
+| RMDs | `stat_required_min_distrib` | STATS | Job401kAccount, RegisteredAccount, TraditionalIRA | sum | yes | yes |  | Required minimum distributions taken in the year. |
+| Housing | `stat_housing_costs` | STATS | Person | sum | yes | yes |  | Mortgage payments, home expenses and rent paid in the year. |
+| Interest Paid | `stat_interest_paid` | STATS | Person | sum | yes | yes |  | Interest charged on mortgages, loans and carried debt. |
+| SS Income | `stat_ss_income` |  | Person | sum | yes | yes | US | Social Security benefits received in the year. |
+| Charity | `stat_charitable_donations` | STATS | Donation, DonorAdvisedFund | sum | yes | yes |  | Charitable donations (direct and DAF grants) in the year. |
+| Federal Taxes | `stat_taxes_paid_federal` |  | Person | sum | yes | yes | US | Federal income tax, including penalties. |
+| State Taxes | `stat_taxes_paid_state` |  | Person | sum | yes | yes | US | State income tax. |
+| SS Taxes | `stat_taxes_paid_ss` |  | Person | sum | yes | yes | US | Social Security payroll tax. |
+| Medicare Taxes | `stat_taxes_paid_medicare` |  | Person | sum | yes | yes | US | Medicare payroll tax (incl. the additional tax). |
+| Life Ins Premiums | `stat_premium_payments` | EXTRA_STATS | LifeInsurance | sum | yes | yes |  | Life insurance premiums paid in the year. |
+| Life Ins Cash Value | `stat_cash_value` | EXTRA_STATS | LifeInsurance | sum | yes |  |  | Whole-life cash value. |
+| Death Benefits | `stat_death_benefit_paid` | EXTRA_STATS | LifeInsurance | sum | yes | yes |  | Life insurance death benefits paid out. |
+| Medical Costs | `stat_medical_costs` | EXTRA_STATS | BridgeCoverage, LongTermCare, MedicalCosts, PublicHealthCoverage | sum | yes | yes |  | Healthcare, Medicare and long-term-care costs. |
+| Dependent Costs | `stat_dependent_costs` | EXTRA_STATS | Child, Dependent | sum | yes | yes |  | Child and dependent costs charged in the year. |
+| Pension Income | `stat_pension_income` | EXTRA_STATS | Pension | sum | yes | yes |  | Defined-benefit pension income received. |
+| NIIT | `stat_taxes_paid_niit` |  | Person | sum | yes | yes | US | Net investment income tax. |
+| Capital Gains | `stat_capital_gains` | EXTRA_STATS | Person | sum | yes | yes |  | Net capital gains realized (after loss netting). |
+| Stock Vested | `stat_stock_vested` | EXTRA_STATS | StockPlan | sum | yes | yes |  | Value of stock compensation vesting in the year. |
+| Stock Unvested | `stat_stock_unvested` | EXTRA_STATS | StockPlan | sum | yes |  |  | Value of unvested stock grants at year end. |
+| Itemized Deductions | `stat_itemized_deductions` |  | Person | sum | yes | yes | US | Itemized deductions claimed (0 when standard was taken). |
+| Credits | `stat_tax_credits` |  | Person | sum | yes | yes | US | Tax credits (child tax credit, ...) claimed. |
+| Penalties | `stat_tax_penalties` |  | Person | sum | yes | yes | US | Additional taxes (early-withdrawal penalties); part of Federal Taxes. |
+| Net Worth | `stat_net_worth` | EXTRA_STATS | Person | sum | yes |  |  | Assets minus liabilities at year end (the household balance sheet the conservation check uses). |
+| Traditional IRA Balance | `stat_traditional_ira_balance` |  | TraditionalIRA | sum | yes |  | US | Traditional IRA balances at year end. |
+| Roth IRA Balance | `stat_roth_ira_balance` |  | RothIRA | sum | yes |  | US | Roth IRA balances at year end. |
+| HSA Balance | `stat_hsa_balance` |  | HealthSavingsAccount | sum | yes |  | US | Health savings account balances at year end. |
+| 529 Balance | `stat_529_balance` |  | Plan529 | sum | yes |  | US | 529 education plan balances at year end. |
+| Fixed Income Balance | `stat_fixed_income_balance` | EXTRA_STATS | FixedIncomeHolding | sum | yes |  |  | CDs, Treasuries, I bonds and bond funds (fixed-income holdings) at year end. |
+| Inherited IRA Balance | `stat_inherited_ira_balance` |  | InheritedPretaxAccount | sum | yes |  | US | Inherited (10-year rule) IRA balances. |
+| Cash Reserve Balance | `stat_cash_reserve_balance` | EXTRA_STATS | CashReserve | sum | yes |  |  | Earmarked cash held until its release date (counted in net worth, not in Bank Balance). |
+| Annuity Balance | `stat_annuity_balance` | EXTRA_STATS | Annuity | sum | yes |  |  | Annuity accumulation balances plus annuitized reserves. |
+| DAF Balance | `stat_daf_balance` | EXTRA_STATS | DonorAdvisedFund | sum | yes |  |  | Donor-advised fund balances (not counted in net worth). |
+| Trust Balance | `stat_trust_balance` | EXTRA_STATS | Trust | sum | yes |  |  | Trust balances (only revocable trusts count in net worth). |
+| Home Value | `stat_home_value` | EXTRA_STATS | Home | sum | yes |  |  | Market value of homes owned at year end. |
+| Home Equity | `stat_home_equity` | EXTRA_STATS | Home | sum | yes |  |  | Home value minus the mortgage balance. |
+| Mortgage Principal | `stat_mortgage_principal` | EXTRA_STATS | Mortgage | sum | yes |  |  | Mortgage balances at year end. |
+| AGI | `stat_agi` |  | Person | sum | yes | yes | US | Adjusted gross income on the year's returns. |
+| Taxable Income | `stat_taxable_income` |  | Person | sum | yes | yes | US | Taxable income on the year's returns. |
+| Marginal Rate | `stat_marginal_rate` |  | Person | max | no |  | US | Federal ordinary bracket rate (percent) of the last taxable dollar (max across returns). |
+| Standard Deduction Taken | `stat_standard_deduction_taken` |  | Person | max | no |  | US | Whether a return took the standard deduction (True if any did). |
+| Forced Sales | `stat_forced_sales` | EXTRA_STATS | Person | sum | yes | yes |  | Brokerage holdings the payment waterfall sold to pay bills and taxes. |
+| Pre-tax Withdrawals | `stat_pretax_withdrawals` |  | Person | sum | yes | yes | US | 401k/IRA/HSA money the payment waterfall withdrew to pay bills and taxes (RMDs excluded). |
+
+### Neutral columns
+
+Every model figures these (`life_model.frame_columns`), in the reporting currency:
+`RunResult.neutral_frame` has them, with `Year`. The model frame (and its JSON, CSV and Parquet)
+carries them after the columns above and before any country's captured `FrameColumn`s, unless every
+country the model involves sets `Country.frame_replaces_neutral`, and always when the model holds more
+than one currency. The U.S. sets it, so a model whose only country is the U.S. writes exactly the
+columns above. A model in another country alone (a Canadian household) writes the core columns and
+these, and none of the U.S. columns; a model that involves the U.S. and another country writes both.
+Tax amounts convert at the year's average rate, balances at December's.
+
+| Column | Money | Flow | Description |
+| --- | --- | --- | --- |
+| Income Tax | yes | yes | Income tax on every system's returns for the year (national, regional and other taxes, net of credits), in the reporting currency. |
+| Payroll Contributions | yes | yes | Payroll contributions for the year (on the returns, or withheld from pay), in the reporting currency. |
+| Foreign Tax Credit | yes | yes | Credits for foreign tax on the year's returns, in the reporting currency. |
+| Tax-Deferred Balance | yes |  | Year-end balances of the accounts the waterfall draws as tax_deferred, in the reporting currency. |
+| Tax-Free Balance | yes |  | Year-end balances of the accounts in the waterfall's tax-free classes, in the reporting currency. |
 
 ## Monthly frame (one row per month, `collect="month"`)
 
@@ -104,9 +134,23 @@ escalators the same way.
 ## Tax returns
 
 `model.tax_returns[(year, unit_id)]` (or `[year]` when the year has one return; `.for_year(year)`),
-`person.tax_returns[year]`, `RunResult.tax_returns`: one
-`TaxReturn` (`life_model.tax.return_record`) per tax unit per year, built from the numbers the
+`person.tax_returns[year]`, `RunResult.tax_returns`: the U.S. returns, one
+`TaxReturn` (`life_model.countries.us.tax.return_record`) per tax unit per year, built from the numbers the
 year was settled with. `total_income - total_adjustments = agi`; `agi - deduction = taxable_income` (both floored at 0); `ordinary_tax + preferential_tax + niit + amt - total_credits + total_penalties = federal_tax`; `federal_tax + state_tax + social_security_tax + medicare_tax = total_tax`, which equals the ledger's tax and penalty outflows for the unit.
+
+`model.tax_returns` (`life_model.tax_returns.TaxReturns`) keeps every system's returns the same way,
+keyed `(system, year, unit_id)`: `tax_returns[("ZZ", 2030, 7)]` is that system's own record (its
+`TaxResult` when it keeps none), `tax_returns[("US", year, unit_id)]` the U.S. `TaxReturn`;
+`.result(key)` is any return's neutral `TaxResult` (`life_model.tax_system`; a U.S. return's comes from
+`TaxReturn.neutral_result()`), `.system_keys()` lists every key, `.results_for_year(year)` a year's
+results across systems and `.units_for_year(year)` who each return was filed for. The two-part keys,
+iteration and `len` are the returns of the pack that sets `Country.legacy_return_keys` (the U.S.).
+Other systems' results are written as
+`tax_results` in `result.json` and `meta.json` only when there are any (the output-shape rule).
+`explain(year)` asks each return's tax system for its section (`TaxSystem.explain_section`): the
+U.S. return form by form, and by default a paragraph of neutral totals in the system's currency,
+with each system's settlement month from its calendar. Its amounts are in the reporting currency,
+named by `Currency.unit_name` ("nominal dollars") or by the code ("nominal ZZD").
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -218,7 +262,11 @@ year was settled with. `total_income - total_adjustments = agi`; `agi - deductio
 the DataCollector table `Ledger`. An entry with only `to_account` is an inflow (raises net
 worth), one with only `from_account` an outflow, one with both a transfer between household
 accounts. Account labels are `<Class>:<unique_id>`, plus `Cash:<person>` (cash held outside
-banks) and `Debt:<person>` (unpaid bills carried as debt, a liability).
+banks) and `Debt:<person>` (unpaid bills carried as debt, a liability). A model with more than one
+currency also uses `FX:<cc>` (the conversion counterparty) and `Payroll:<job id>`, a clearing label
+in the job's currency through which a paycheck paid into a bank in another currency passes (wages,
+deferrals, withholding and premiums post there; the take-home moves on converted); and
+`TaxDue:<id>:<cc>` / `TaxRefund:<id>:<cc>`, another system's balance due or refund in its currency.
 
 | Column | Description |
 | --- | --- |
@@ -228,6 +276,7 @@ banks) and `Debt:<person>` (unpaid bills carried as debt, a liability).
 | `stage` | Model stage that posted it (`pre_step`, `events`, `step`, `post_step`, `on_year_start`, `on_year_end`). |
 | `kind` | Flow kind (below). |
 | `amount` | Dollars moved (negative only for corrections such as a payroll true-up). |
+| `currency` | ISO 4217 code of `amount`, its accounts' currency. Written only by a model that holds more than one currency (which also adds a `Currency` column to the agent frame). |
 | `from_account` | Household account the money left (empty for an inflow). |
 | `to_account` | Household account the money went to (empty for an outflow). |
 | `source` | External counterparty of an inflow. |
@@ -265,6 +314,9 @@ banks) and `Debt:<person>` (unpaid bills carried as debt, a liability).
 | `forfeit` | Value surrendered to a counterparty (unvested match, annuity reserve at death). |
 | `opening_balance` | An account or asset that enters the simulation mid-run. |
 | `other` | Unclassified external flows (e.g. ``receive_cash`` from user code). |
+| `fx_conversion` | One currency's side of a transfer between household accounts in different currencies: an outflow in the source currency and an inflow in the destination currency (only in a model with more than one currency). |
+| `fx_cost` | The spread a currency conversion costs (``economy.fx.cost_pct`` of the amount converted). |
+| `fx_revaluation` | The month's change, in the reporting currency, of a balance held in another currency (the balance times the change in its exchange rate; posted only in a model with more than one currency). |
 
 ## Balance sheets and the conservation check
 
@@ -293,7 +345,7 @@ It exports as `monthly_positions` in JSON and `monthly_positions.csv` or
 
 There is one row per closing balance-sheet line, including zero balances. A joint account
 appears once under the owner recorded on the balance sheet. Summing the signed balances
-for a month gives that month's closing net worth. `real_dollars()` deflates the balance
+for a month gives that month's closing net worth. `real_terms()` deflates the balance
 to start-year dollars.
 
 | Column | Description |
@@ -353,3 +405,14 @@ notebook table (`_repr_html_`) shows the life story; detail kinds are kept but n
 | `mortgage_prepayment` |  | Month-end cash was applied to mortgage principal (amount: principal paid; details: date, cash_before, cash_floor, tax_holdback, cash_fraction, requested, limit_remaining when capped). |
 | `cash_reserved` |  | Bank cash was earmarked until a release date (amount: cash earmarked, which is less than requested when the funding bank's cash after the year's unpaid tax falls short; details: date, requested, available, tax_holdback, release_on). |
 | `closing_shortfall` |  | A cash-funded closing lacked the bank cash its terms require, so the purchase closed on the required down payment through the payment waterfall (amount: the bank cash missing; details: required, available). |
+| `moved_country` |  | A person moved to another country (details: from_country, to_country, residence); the move's steps follow as the typed events below, in this order. |
+| `emigrated` |  | The old country's tax system ran its departure rules (on_emigrate; details: country). |
+| `immigrated` |  | The new country's tax system ran its arrival rules (on_immigrate; details: country). |
+| `contribution_stopped` |  | A move made the owner ineligible for an account kind, so its planned contribution was closed (account; cause: the eligibility rule's reason; details: account_kind). |
+| `health_system_switched` |  | The person's public health system became the new country's (details: from_country, to_country). |
+| `mortality_table_switched` |  | The person's mortality table became the new country's (details: from_country, to_country, table: None for a country without one). |
+| `spending_converted` |  | The spending budget was converted into the new country's currency at the month's rate and grows with that currency's inflation (amount: the new base; details: from_currency, to_currency, rate, old_base). |
+| `spending_replaced` |  | The move's new_spending replaced the spending budget (base, growth, lines and schedule), in the new country's currency (amount: the new base; details: from_currency, to_currency, rate, old_base). |
+| `job_ended_by_move` |  | A job in the old country ended because its owner moved to a country it is not remote_from (cause: the company; details: country). |
+| `job_kept_remote` |  | A job in the old country continues after the move because it is remote_from the new country; its pay is converted into the payee's bank currency (cause: the company; details: country). |
+| `account_converted` |  | An account became another kind of its country at the age its rules force it to (an RRSP becoming a RRIF; account; details: from_kind, to_kind). |

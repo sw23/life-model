@@ -35,7 +35,12 @@ def simulator_commit() -> str:
 
 
 def config_hash() -> str:
-    """Short SHA-256 of the packaged financial-defaults YAML the scoring runs against."""
-    data_file = files("life_model.config") / "data" / "financial_defaults.yaml"
-    digest = hashlib.sha256(data_file.read_bytes()).hexdigest()
-    return digest[:16]
+    """Short SHA-256 of the packaged config data the scoring runs against: the neutral base's file and the U.S.
+    pack's data files, in that order."""
+    digest = hashlib.sha256()
+    digest.update((files("life_model.config") / "data" / "base_defaults.yaml").read_bytes())
+    directory = files("life_model.countries.us") / "data"
+    for entry in sorted(directory.iterdir(), key=lambda e: e.name):
+        if entry.name.endswith(".yaml"):
+            digest.update(entry.read_bytes())
+    return digest.hexdigest()[:16]

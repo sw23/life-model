@@ -10,10 +10,16 @@ configured cost curve, indexes it by cumulative *medical* inflation (CPI plus a 
 premium), and charges the result through ``person.spending.add_expense`` so it settles with every
 other bill. The curve captures chronic-care and general medical spend inside a single age band
 rather than modeling each condition separately (a documented simplification).
+
+The curve is the health system's of the country the person lives in that month
+(:meth:`~life_model.health_system.HealthSystem.out_of_pocket_bands`; the U.S.: the configured
+``healthcare.medical_cost_bands``). A country without a curve charges nothing unless the person has their own
+``annual_cost``.
 """
 
 from typing import cast
 
+from ..health_system import active_health_system
 from ..model import LifeModel, LifeModelAgent, snap_money
 from ..people.person import Person
 from .inflation import medical_inflation_factor
@@ -29,7 +35,7 @@ class MedicalCosts(LifeModelAgent):
 
         Args:
             person: The person who incurs these costs.
-            annual_cost: The person's own yearly medical cost in start-year dollars instead of the
+            annual_cost: The person's own yearly medical cost in the person's currency (start-year terms) instead of the
                 configured age bands (keyword-only), indexed by medical inflation.
 
         A HEALTH :class:`~life_model.insurance.general_insurance.Insurance` policy with an out-of-pocket
@@ -53,7 +59,9 @@ class MedicalCosts(LifeModelAgent):
         """Real (start-year-dollar) annual cost for a person of the given age."""
         if self.annual_cost_override is not None:
             return self.annual_cost_override
-        bands = self.model.config.healthcare.medical_cost_bands
+        bands = active_health_system(self.person).out_of_pocket_bands(self.model)
+        if not bands:
+            return 0.0
         for band in bands:
             if age <= band.max_age:
                 return band.annual_cost
@@ -122,7 +130,11 @@ class MedicalCosts(LifeModelAgent):
         if cost <= 0:
             return
         self.stat_medical_costs = snap_money(self.stat_medical_costs + cost)
-        self.person.spending.add_expense(cost, category="medical")
+        # The bands are in the active health system's currency; an entered annual cost is in the spending's.
+        currency = None
+        if self.annual_cost_override is None:
+            currency = getattr(active_health_system(self.person), "currency", None)
+        self.person.spending.add_expense(cost, category="medical", currency=currency)
 
     def _repr_html_(self):
         return (

@@ -17,7 +17,7 @@ class TestCreditCard(unittest.TestCase):
         self.mock_person = Mock(spec=Person)
         self.mock_person.model = Mock()
         # Provide the credit-card config defaults the constructor reads.
-        cc_config = self.mock_person.model.config.debt.credit_card
+        cc_config = self.mock_person.model.base_config.debt.credit_card
         cc_config.default_interest_rate = 18.0
         cc_config.default_minimum_payment_percent = 2.0
         cc_config.default_minimum_payment_floor = 25.0

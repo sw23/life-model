@@ -4,103 +4,223 @@
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
 import html
-from collections.abc import Sequence
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, ClassVar
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, fields, replace
+from typing import TYPE_CHECKING, Any, ClassVar
 
-from ..ledger import FlowKind
-from ..limits import job_401k_annual_additions_limit
+from ..frame_columns import reports_country_stats
+from ..jurisdiction import Jurisdiction
+from ..ledger import FlowKind, debt_label
 from ..model import Event, EventKind, LifeModel, LifeModelAgent, snap_money
 from ..people.person import Person
+from ..situs import assign_situs
 
 if TYPE_CHECKING:
-    from ..account.job401k import Job401kAccount
-    from ..account.traditional_IRA import TraditionalIRA
-    from .payroll import PayrollDeductions
+    from .employer_plan import EmployerPlan, PayPart
     from .stock import StockPlan
-
-#: Ledger cause of a self-employed person's own employer (SEP / profit-sharing) contribution.
-SELF_EMPLOYED_EMPLOYER_CAUSE = "self-employed plan contribution (employer)"
-
-
-#: Ledger cause of after-tax (non-Roth) 401(k) contributions (outside 402(g), inside 415(c)).
-AFTER_TAX_401K_CAUSE = "after-tax 401k contribution"
 
 
 @dataclass(frozen=True)
 class Payroll:
-    """A paycheck (or a sum of paychecks) for a job: gross pay and what comes out of it (all dollars)."""
+    """A paycheck (or a sum of paychecks) of a job, in the job's currency: the gross pay, its bonus part, the items
+    of the job's pay parts (:mod:`life_model.work.employer_plan`) and the taxes withheld.
+
+    An item is read by name as an attribute (``payroll.pretax``, a U.S. 401(k)'s pre-tax deferral), 0.0 when the
+    paycheck has none of it. How each item treats the pay is its part's (:attr:`parts`); :attr:`deferred`,
+    :attr:`wage_exclusions` and :meth:`cash_left` add the parts' answers up in their order.
+    """
 
     gross: float = 0.0
-    pretax: float = 0.0
-    roth: float = 0.0
-    match: float = 0.0
     #: The bonus part of ``gross``.
     bonus: float = 0.0
-    #: Dependent care FSA (W-2 jobs; excluded from wages).
-    fsa: float = 0.0
-    #: After-tax (non-Roth) 401(k) contributions (out of take-home pay).
-    after_tax: float = 0.0
-    #: Pre-tax (§125) health, dental and vision premiums.
-    premiums: float = 0.0
-    #: Health FSA election (§125).
-    health_fsa: float = 0.0
-    #: Employee HSA contributions (§125; W-2 box 12 W).
-    hsa: float = 0.0
-    #: Employer HSA contributions (W-2 box 12 W; never wages).
-    hsa_employer: float = 0.0
-    #: Qualified transportation benefit excluded from wages (within the §132(f) limit).
-    commuter: float = 0.0
-    #: Taxes withheld: federal income tax, Social Security, Medicare (with the Additional
-    #: Medicare Tax, ``additional_medicare`` of it) and state income tax.
-    federal_withheld: float = 0.0
-    ss_withheld: float = 0.0
-    medicare_withheld: float = 0.0
-    additional_medicare_withheld: float = 0.0
-    state_withheld: float = 0.0
+    #: The pay parts' amounts by item name.
+    items: Mapping[str, float] = field(default_factory=dict)
+    #: What the tax systems withheld, in posting order (:class:`~life_model.tax_system.PayrollItem`): the
+    #: residence system's national income tax, the work system's payroll contributions, the residence system's
+    #: regional income tax (for a U.S. job: federal income tax, Social Security, Medicare, state income tax).
+    withheld_items: tuple = ()
+    #: The pay parts that wrote the items (:class:`~life_model.work.employer_plan.PayPart`), in the order they ran.
+    parts: tuple = ()
 
-    @property
-    def elective(self) -> float:
-        """Employee elective deferrals (pre-tax + Roth)."""
-        return self.pretax + self.roth
+    def __post_init__(self) -> None:
+        # Each item is also an instance attribute, so reading one is a plain attribute read; a name the class already
+        # uses (a field, a property, a method) or a private one is read through ``items`` only.
+        values = self.__dict__
+        for name, amount in self.items.items():
+            if name not in _PAYROLL_NAMES and not name.startswith("_"):
+                values[name] = amount
+
+    def __getattr__(self, name: str) -> float:
+        # Reached only for a name that is not an attribute: an item the paycheck does not have.
+        items = self.__dict__.get("items")
+        if items is None or name.startswith("_"):
+            raise AttributeError(name)
+        return items.get(name, 0.0)
+
+    def with_items(self, part: "PayPart", **items: float) -> "Payroll":
+        """This paycheck with ``part``'s ``items`` (replacing any of the same name) and ``part`` among its parts."""
+        parts = self.parts if any(p is part for p in self.parts) else (*self.parts, part)
+        return replace(self, items={**self.items, **items}, parts=parts)
 
     @property
     def withheld(self) -> float:
-        """All taxes withheld from the paycheck (``additional_medicare_withheld`` is part of Medicare's)."""
-        return self.federal_withheld + self.ss_withheld + self.medicare_withheld + self.state_withheld
+        """All taxes withheld from the paycheck."""
+        return sum(item.employee for item in self.withheld_items)
+
+    @property
+    def deferred(self) -> float:
+        """Pay excluded from taxable wages but not from payroll wages (a pre-tax deferral)."""
+        total = 0.0
+        for part in self.parts:
+            for amount in part.deferred(self):
+                total += amount
+        return total
 
     @property
     def wage_exclusions(self) -> float:
-        """Pay excluded from wages and FICA wages alike (cafeteria-plan items and the commuter benefit)."""
-        return self.fsa + self.premiums + self.health_fsa + self.hsa + self.commuter
+        """Pay excluded from taxable wages and payroll wages alike (cafeteria-plan items, a commuter benefit)."""
+        total = 0.0
+        for part in self.parts:
+            for amount in part.excluded(self):
+                total += amount
+        return total
+
+    @property
+    def taxable_wages(self) -> float:
+        """Taxable wages: the gross pay less :attr:`deferred` and :attr:`wage_exclusions`."""
+        return self.gross - self.deferred - self.wage_exclusions
+
+    @property
+    def payroll_wages(self) -> float:
+        """Payroll wages (the payroll contributions' base): the gross pay less :attr:`wage_exclusions`."""
+        return self.gross - self.wage_exclusions
+
+    def cash_left(self) -> float:
+        """The gross pay less what the parts take out of it (:meth:`PayPart.deductions
+        <life_model.work.employer_plan.PayPart.deductions>`), before taxes."""
+        cash = self.gross
+        for part in self.parts:
+            for amount in part.deductions(self):
+                cash -= amount
+        return cash
+
+    def contributions(self) -> "tuple[float, float]":
+        """``(employee, employer)`` plan contributions in the paycheck (:meth:`PayPart.contributions
+        <life_model.work.employer_plan.PayPart.contributions>`)."""
+        employee = employer = 0.0
+        for part in self.parts:
+            amounts = part.contributions(self)
+            if amounts is not None:
+                employee += amounts[0]
+                employer += amounts[1]
+        return employee, employer
+
+    def breakdown(self) -> "dict[str, float]":
+        """The paycheck's parts for its wage entry's attributes: ``"gross"`` (the gross pay) and each part's pre-tax
+        items by key (:meth:`PayPart.breakdown <life_model.work.employer_plan.PayPart.breakdown>`)."""
+        found: dict[str, float] = {"gross": self.gross}
+        for part in self.parts:
+            found.update(part.breakdown(self))
+        return found
 
     def is_close(self, other: "Payroll", tolerance: float = 1e-6) -> bool:
-        """Whether every component matches ``other`` within ``tolerance`` dollars."""
-        return all(abs(getattr(self, name) - getattr(other, name)) <= tolerance for name in _PAYROLL_FIELDS)
+        """Whether every component matches ``other`` within ``tolerance``."""
+        if abs(self.gross - other.gross) > tolerance or abs(self.bonus - other.bonus) > tolerance:
+            return False
+        for name in (*self.items, *other.items):
+            if abs(self.items.get(name, 0.0) - other.items.get(name, 0.0)) > tolerance:
+                return False
+        if not self.withheld_items and not other.withheld_items:
+            return True
+        difference = _combine_items(self.withheld_items, other.withheld_items, subtract=True)
+        return all(
+            abs(item.employee) <= tolerance and all(abs(part) <= tolerance for part in item.parts.values())
+            for item in difference
+        )
+
+    def _combined(self, other: "Payroll", *, subtract: bool) -> "Payroll":
+        mine, theirs = self.items, other.items
+        names = (*mine, *(name for name in theirs if name not in mine))
+        if subtract:
+            items = {name: mine.get(name, 0.0) - theirs.get(name, 0.0) for name in names}
+            gross, bonus = self.gross - other.gross, self.bonus - other.bonus
+        else:
+            items = {name: mine.get(name, 0.0) + theirs.get(name, 0.0) for name in names}
+            gross, bonus = self.gross + other.gross, self.bonus + other.bonus
+        parts = self.parts + tuple(part for part in other.parts if not any(part is p for p in self.parts))
+        return Payroll(
+            gross=gross,
+            bonus=bonus,
+            items=items,
+            withheld_items=_combine_items(self.withheld_items, other.withheld_items, subtract=subtract),
+            parts=parts,
+        )
 
     def __add__(self, other: "Payroll") -> "Payroll":
-        return Payroll(**{name: getattr(self, name) + getattr(other, name) for name in _PAYROLL_FIELDS})
+        return self._combined(other, subtract=False)
 
     def __sub__(self, other: "Payroll") -> "Payroll":
-        return Payroll(**{name: getattr(self, name) - getattr(other, name) for name in _PAYROLL_FIELDS})
+        return self._combined(other, subtract=True)
 
 
-_PAYROLL_FIELDS = tuple(Payroll.__dataclass_fields__)
+#: The names ``Payroll`` itself uses (its fields and class attributes), which an item never shadows.
+_PAYROLL_NAMES = frozenset(dir(Payroll)) | {item.name for item in fields(Payroll)}
+
+
+def _combine_items(first: tuple, second: tuple, *, subtract: bool) -> tuple:
+    """``first`` plus (or minus) ``second``, item by item (by system and name, in ``first``'s order and then
+    ``second``'s): the employee amounts and their parts."""
+    if not second:
+        return first
+    if not first and not subtract:
+        return second
+    from ..tax_system import PayrollItem
+
+    others = {(item.system, item.name): item for item in second}
+    combined = []
+    for item in first:
+        other = others.pop((item.system, item.name), None)
+        if other is None:
+            combined.append(item)
+            continue
+        combined.append(_item_with(item, other, PayrollItem, subtract))
+    for other in others.values():
+        if subtract:
+            zero = PayrollItem(other.name, 0.0, 0.0, other.program, other.system, other.sink, other.description, {})
+            combined.append(_item_with(zero, other, PayrollItem, True))
+        else:
+            combined.append(other)
+    return tuple(combined)
+
+
+def _item_with(item, other, item_type, subtract: bool):
+    """``item`` with ``other``'s amounts added (or subtracted); the sink and description are ``item``'s."""
+    if subtract:
+        employee, employer = item.employee - other.employee, item.employer - other.employer
+        wages = item.wages - other.wages
+        parts = {key: item.parts.get(key, 0.0) - other.parts.get(key, 0.0) for key in {**item.parts, **other.parts}}
+    else:
+        employee, employer = item.employee + other.employee, item.employer + other.employer
+        wages = item.wages + other.wages
+        parts = {key: item.parts.get(key, 0.0) + other.parts.get(key, 0.0) for key in {**item.parts, **other.parts}}
+    return item_type(
+        item.name, employee, employer, item.program, item.system, item.sink, item.description, parts, wages
+    )
 
 
 class Job(LifeModelAgent):
-    """A W-2 job, paid monthly.
+    """A job, paid monthly.
 
-    Each month the job pays a twelfth of the base salary (plus the bonus in the salary's
-    ``bonus_month``), defers into its 401k per paycheck with the 402(g) room checked against
-    everything deferred so far this year (so a high deferral rate stops when the limit is reached,
-    as it really does), and posts the employer match per paycheck (capped by the year's 415(c)
-    room). With ``Job401kAccount(match_true_up=True)`` (the default) the December paycheck tops the
-    match up to the plan formula on the year's totals. Wages, deferrals and FICA wages land on the
-    owner's income ledger as they are paid; the year's taxes are settled in December.
+    Each month the job pays a twelfth of the base salary (plus the bonus in the salary's ``bonus_month``). What
+    comes out of the paycheck before the take-home pay comes from the job's pay parts, which its country supplies
+    (:mod:`life_model.work.employer_plan`): its employer plans (:attr:`plans`; a U.S. 401(k) defers per paycheck
+    within the person's 402(g) room and posts the employer match, trued up in December), its payroll deductions'
+    parts and the parts booking the owner's planned payroll contributions. The tax systems withhold from it
+    (:meth:`withhold`). The wages land on the owner's income ledger as they are paid, with the paycheck's gross pay and
+    pre-tax items in the entry's attributes (:meth:`Payroll.breakdown`); the year's taxes are settled at the year end.
     """
 
-    STATS_OWNED = frozenset({"stat_gross_income", "stat_retirement_contrib", "stat_retirement_match"})
+    STATS_OWNED = frozenset({"stat_gross_income"})
 
     # Payroll true-up runs early in the step stage: after the events stage (so this month's job and
     # salary changes are seen), before account growth (-10) and the month's bills (0).
@@ -122,10 +242,14 @@ class Job(LifeModelAgent):
         raises: "Sequence[tuple[int, float]] | dict[int, float] | None" = None,
         kind: str = "w2",
         expenses_annual: float = 0.0,
-        payroll: "PayrollDeductions | None" = None,
-        sep_account: "TraditionalIRA | None" = None,
+        payroll: Any = None,
+        sep_account: Any = None,
         plan_contribution_percent: float = 0.0,
         sstb: bool = False,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
+        remote_from: "Sequence[str] | None" = None,
+        detached: bool = False,
     ):
         """Job
 
@@ -143,13 +267,14 @@ class Job(LifeModelAgent):
                 return, less any federal estimated payments the owner makes (``Person(estimated_payments=...)``).
             expenses_annual: Business expenses (self-employed only), in start-year dollars; they scale
                 with the receipts so the margin is constant.
-            payroll: Pre-tax payroll deductions (W-2 jobs; :class:`~life_model.work.payroll.PayrollDeductions`).
-            sep_account: A traditional IRA receiving the self-employed person's SEP contribution.
-            plan_contribution_percent: The SEP (or solo 401(k) profit-sharing) plan rate, at most 25%; the
-                owner's own contribution is figured with Pub. 560's self-employed rate (rate / (1 + rate))
-                on net profit less half of SE tax, within the §401(a)(17) and §415(c) limits. A solo 401(k)
-                is a ``Job401kAccount`` on this job: its deferral percentages apply to the same net earnings.
-                The contributions are made with December's payment, on the year's profit.
+            payroll: The job's payroll deductions (W-2 jobs): its country's record of what comes out of each
+                paycheck and of the withholding policy (``withholding``), which supplies the pay parts that book
+                them (``pay_parts(job)``; a U.S. job's :class:`~life_model.countries.us.payroll_deductions.PayrollDeductions`).
+            sep_account: The account receiving the self-employed owner's own plan contribution (a U.S. traditional IRA
+                as a SEP): it attaches its plan (``sep_account.employer_plan(job)``).
+            plan_contribution_percent: The self-employed owner's own plan rate (the SEP's, or a solo 401(k)'s profit
+                sharing), which the plan reads (the U.S. self-employment plans: at most 25%, figured with Pub. 560's
+                self-employed rate on the year's net earnings, with December's payment).
             sstb: The business is a specified service trade or business (§199A(d)(2)).
             start_year: The first year (or ``"YYYY-MM"`` month) the job pays; default: now.
             end_year: The last year (its December, or the ``"YYYY-MM"`` month) the job pays. After it the
@@ -158,6 +283,14 @@ class Job(LifeModelAgent):
                 sign-on); sets ``salary.bonus_plan``.
             raises: ``[(year, percent), ...]``: the raise taking effect in each listed year (the salary's
                 ``yearly_increase`` applies to other years); sets ``salary.raises``.
+            jurisdiction, currency: The job's country (default: the owner's residence) and its pay's currency.
+            remote_from: Countries (ISO codes) the job can be worked from while it stays in its own country: a move
+                there keeps it, where a move to any other country ends it. Pay into a bank in another
+                currency is converted (``ledger.post_inflow`` / ``post_transfer``). The work is done where the
+                owner lives when that is one of them, else in the job's country (:attr:`work_country`).
+            detached: The employer sent the owner to work in another country for a while (a detached worker): a
+                totalization agreement keeps the employer's country's social security for its period
+                (:class:`~life_model.public_pension.CoverageRules`).
 
         Every argument after ``owner`` is keyword-only.
         """
@@ -168,6 +301,11 @@ class Job(LifeModelAgent):
         if kind == "self_employed" and payroll is not None:
             raise ValueError("payroll deductions are for W-2 jobs")
         super().__init__(owner.model)
+        assign_situs(self, owner, jurisdiction=jurisdiction, currency=currency)
+        #: The countries a move to keeps the job (worked remotely from there).
+        self.remote_from: tuple[str, ...] = tuple(remote_from or ())
+        #: Whether the employer sent the owner to work in another country (a detached worker).
+        self.detached = bool(detached)
         self.owner = owner
         self.company = company
         self.role = role
@@ -178,8 +316,13 @@ class Job(LifeModelAgent):
         self.expenses_annual = expenses_annual
         self._receipts_at_start = salary.base
         self.payroll = payroll
-        self.sep_account = sep_account
+        # The employer plans attached (by the accounts below, or with add_plan) and the shared parts by key.
+        self._plans: list[EmployerPlan] = []
+        self._shared_parts: dict[str, PayPart] = {}
+        self._retirement_account = None
+        self._sep_account = None
         self.plan_contribution_percent = plan_contribution_percent
+        self.sep_account = sep_account
         self.sstb = sstb
         #: First and last paid month ``(year, month)``, or None (from now / until retirement).
         self.start = _month(start_year, first=True)
@@ -192,9 +335,8 @@ class Job(LifeModelAgent):
             salary.raises = dict(raises)
         self._signon_paid = False
         self._signon_period: int | None = None
-        self.retirement_account: Job401kAccount | None = None
         # Set by StockPlan when one attaches to this job. Vest income is deliberately excluded from
-        # the 401(k)-eligible compensation computed below, matching the usual plan-document rule.
+        # the plan pay of the job's employer plans, matching the usual plan-document rule.
         self.stock_plan: StockPlan | None = None
         self.retired = False
         # Years of service: a year counts once its first paycheck is booked (a paid year is a worked
@@ -205,7 +347,7 @@ class Job(LifeModelAgent):
         self._booked_period: int | None = None
         #: The last year this job booked a paycheck in (pension service credit reads it).
         self._booked_year: int | None = None
-        # The year's payroll so far (all booked months), and the plan pay behind its 401k split.
+        # The year's payroll so far (all booked months), and the plan pay behind its employer plans' formulas.
         self._ytd = Payroll()
         self._ytd_compensation = 0.0
         self._ytd_year: int | None = None
@@ -220,6 +362,157 @@ class Job(LifeModelAgent):
 
     def _repr_html_(self):
         return f"{html.escape(self.role)} at {html.escape(self.company)}"
+
+    # --- the pay parts ---
+
+    @property
+    def plans(self) -> "tuple[EmployerPlan, ...]":
+        """The employer plans attached to the job (:class:`~life_model.work.employer_plan.EmployerPlan`), in the
+        order they were attached."""
+        return tuple(self._plans)
+
+    def add_plan(self, plan: "EmployerPlan") -> "EmployerPlan":
+        """Attach an employer plan (a part a country supplies); its contributions start with the next paycheck.
+        Returns ``plan``."""
+        if any(p is plan for p in self._plans):
+            return plan
+        self._plans.append(plan)
+        return plan
+
+    def remove_plan(self, plan: "EmployerPlan") -> None:
+        """Detach ``plan``: it takes nothing from later paychecks."""
+        self._plans = [p for p in self._plans if p is not plan]
+
+    def pay_part(self, key: str, make) -> "PayPart":
+        """The job's part under ``key``, made by ``make()`` the first time: one part shared by everything that brings
+        it (a country's payroll benefits, which its payroll deductions and its planned payroll contributions both
+        book)."""
+        part = self._shared_parts.get(key)
+        if part is None:
+            part = self._shared_parts[key] = make()
+        return part
+
+    def pay_parts(self) -> "tuple[PayPart, ...]":
+        """This month's pay parts, lowest :attr:`~life_model.work.employer_plan.PayPart.order` first: the employer
+        plans, the parts the payroll deductions supply (``payroll.pay_parts(job)``) and the parts booking the
+        owner's planned payroll contributions through this job (their kinds'
+        :class:`~life_model.account.rules.PayrollContribution`)."""
+        parts: list = list(self._plans)
+        supply = getattr(self.payroll, "pay_parts", None)
+        if supply is not None:
+            parts.extend(supply(self))
+        for plan in self.owner.payroll_contribution_plans(self):
+            kind = getattr(plan.account, "kind", None)
+            payroll = getattr(kind, "payroll", None)
+            if payroll is not None and payroll.part is not None:
+                parts.append(payroll.part(self))
+        unique: list = []
+        for part in parts:
+            if not any(part is seen for seen in unique):
+                unique.append(part)
+        return tuple(sorted(unique, key=lambda part: part.order))
+
+    def _attach_account(self, old, new) -> None:
+        """Swap the plan of ``old`` (an account the job contributed to) for ``new``'s (``new.employer_plan(job)``)."""
+        if old is not None:
+            self._plans = [p for p in self._plans if getattr(p, "account", None) is not old]
+        make = getattr(new, "employer_plan", None)
+        if make is not None:
+            self.add_plan(make(self))
+
+    @property
+    def retirement_account(self):
+        """The account of the job's retirement plan (a U.S. 401(k)), or None. Setting it attaches the account's
+        plan (``account.employer_plan(job)``) in place of the previous account's."""
+        return self._retirement_account
+
+    @retirement_account.setter
+    def retirement_account(self, account) -> None:
+        old = self._retirement_account
+        if account is old:
+            return
+        self._retirement_account = account
+        self._attach_account(old, account)
+
+    @property
+    def sep_account(self):
+        """The account receiving a self-employed owner's own plan contribution (a U.S. SEP IRA), or None. Setting it
+        attaches the account's plan (``account.employer_plan(job)``)."""
+        return self._sep_account
+
+    @sep_account.setter
+    def sep_account(self, account) -> None:
+        old = self._sep_account
+        if account is old:
+            return
+        self._sep_account = account
+        self._attach_account(old, account)
+
+    @property
+    def year_to_date(self) -> "Payroll":
+        """The paychecks booked so far this year (an empty paycheck before the year's first)."""
+        return self._ytd if self._ytd_year == self.model.year else Payroll()
+
+    def pay_this_year(self) -> "Payroll":
+        """:attr:`year_to_date` plus this month's paycheck when it is not booked yet (a job still paying)."""
+        ytd = self.year_to_date
+        if not self.retired and self._booked_this_month() is None:
+            ytd = ytd + self._compute_payroll()
+        return ytd
+
+    @property
+    def plan_pay_before_this_paycheck(self) -> float:
+        """This year's plan pay (:meth:`~life_model.work.employer_plan.PayPart.plan_pay`) of the paychecks booked
+        before this month's."""
+        return self._ytd_compensation - self._booked_compensation()
+
+    def _plan_pay(self, paycheck: "Payroll") -> float:
+        """``paycheck``'s plan pay: the first plan's that has one, else the gross pay."""
+        for plan in self._plans:
+            pay = plan.plan_pay(self, paycheck)
+            if pay is not None:
+                return pay
+        return paycheck.gross
+
+    @property
+    def work_country(self) -> str:
+        """The country the job's work is performed in this month: where the owner lives when the job is worked
+        remotely from there (a country in :attr:`remote_from`), else the job's own country."""
+        country = self.owner.residence.country
+        return country if country in self.remote_from else self.jurisdiction.country
+
+    def income_source(self) -> "tuple[str, dict[str, str] | None]":
+        """The source country of the pay booked this month and its income entry's attributes: pay for work is
+        sourced where the work is performed (:attr:`work_country`). When that is not the job's own country the
+        attributes name the employer's country (``"employer_country"``) and, for a detached job, the first month of
+        the posting there (``"posted"``, ``"YYYY-MM"``: from the owner's arrival in that country on the residence
+        timeline, or the job's start when later)."""
+        work = self.work_country
+        own = self.jurisdiction.country
+        if work == own:
+            return own, None
+        attributes = {"employer_country": own}
+        if self.detached:
+            year, month = self._posting_start(work)
+            attributes["posted"] = f"{year}-{month:02d}"
+        return work, attributes
+
+    def _posting_start(self, country: str) -> "tuple[int, int]":
+        from ..model import month_index
+
+        model = self.model
+        now = month_index(model.year, model.month)
+        since = None
+        for index, place in self.owner._residency:
+            if index > now:
+                break
+            if place.country != country:
+                since = None
+            elif since is None:
+                since = index
+        start = month_index(*self.start) if self.start is not None else since
+        since = max(since if since is not None else now, start if start is not None else now)
+        return since // 12, since % 12 + 1
 
     def is_active_in(self, year: int) -> bool:
         """Whether the job pays at some point in ``year`` (not retired, within its start and end)."""
@@ -250,11 +543,11 @@ class Job(LifeModelAgent):
         return self._booked if self._booked_period == self.model.period else None
 
     def _compute_payroll(self) -> "Payroll":
-        """This month's paycheck at the current salary and 401k elections (pure; moves no money).
+        """This month's paycheck at the current salary and the parts' elections (pure; moves no money): the gross
+        pay, then each pay part's items (:meth:`pay_parts`), then the taxes withheld.
 
-        The 402(g) room is the person's remaining room for the year plus whatever this job already
-        booked this month, so recomputing after a mid-month change (see :meth:`step`) doesn't count
-        the job's own earlier deferral against it.
+        Each part is given what this job already booked this month, so recomputing after a mid-month change (see
+        :meth:`step`) does not count the job's own earlier paycheck against a yearly limit.
         """
         if self.kind == "self_employed":
             return self._compute_self_employed_payroll()
@@ -263,180 +556,147 @@ class Job(LifeModelAgent):
         base = self.salary.base / 12
         bonus = self.salary.bonus if self.model.month == self.salary.bonus_month else 0.0
         bonus += self._signon_this_month()
-        gross_income = base + bonus
-        pretax = roth = match = after_tax = 0.0
-        fsa = 0.0
-        if self.payroll is not None:
-            # A twelfth of the year's election from each paycheck (W-2 box 10).
-            fsa = min(self.payroll.dependent_care_fsa_annual / 12, gross_income)
-        if self.retirement_account is not None:
-            account = self.retirement_account
-            # Plan pay: base salary, plus the bonus when the plan counts it (bonus_is_plan_pay).
-            compensation = account.plan_compensation(base, bonus)
-            # Elective deferrals share one 402(g) limit across all of the person's jobs, so two
-            # jobs cannot each defer the full limit.
-            room = min(self.owner.remaining_401k_elective_room() + booked.elective, compensation)
-            pretax = min(account.pretax_contrib(compensation), room)
-            room -= pretax
-            roth = min(account.roth_contrib(compensation), room)
-            elective = pretax + roth
-
-            # Employer match from the plan formula (match tiers, or the deprecated legacy percent) on
-            # this paycheck, or in December (true-up plans) on the year's totals less what was
-            # already matched; capped by the year's 415(c) overall annual-additions limit (employee
-            # + employer money per plan) so the match can't run away.
-            prior = self._ytd - booked
-            additions_limit = job_401k_annual_additions_limit(self.owner.model.year_config)
-            year_elective = prior.elective + elective
-            if account.match_true_up and self.model.month == 12:
-                # December true-up: the year's match is the formula on the year's totals, capped by
-                # 415(c); this paycheck pays the difference (negative when the paychecks overshot).
-                year_compensation = self._ytd_compensation - self._booked_compensation() + compensation
-                year_match = account.employer_match(year_elective, year_compensation)
-                match = max(0.0, min(year_match, additions_limit - year_elective - prior.after_tax)) - prior.match
-            else:
-                match = account.employer_match(elective, compensation)
-                match = max(0.0, min(match, additions_limit - year_elective - prior.match - prior.after_tax))
-            if account.after_tax_contrib_percent:
-                # After-tax contributions fill what 415(c) leaves after deferrals and the match.
-                room_415c = additions_limit - year_elective - prior.match - match - prior.after_tax
-                after_tax = max(0.0, min(account.after_tax_contrib(compensation), room_415c, gross_income - elective))
-        payroll = Payroll(
-            gross=gross_income, pretax=pretax, roth=roth, match=match, bonus=bonus, fsa=fsa, after_tax=after_tax
-        )
-        if self.payroll is not None or self.owner.payroll_contribution_plans(self):
-            payroll = self._with_benefits(payroll, booked)
-        if self.withholding is not None:
+        payroll = Payroll(gross=base + bonus, bonus=bonus)
+        for part in self.pay_parts():
+            payroll = part.on_paycheck(self, payroll, booked)
+        if self.withholds():
             payroll = self._with_withholding(payroll, booked)
         return payroll
 
     @property
     def withholding(self):
-        """The job's withholding policy, or None."""
-        return self.payroll.withholding if self.payroll is not None else None
+        """The job's withholding policy (its payroll deductions' ``withholding``), or None."""
+        return getattr(self.payroll, "withholding", None)
+
+    def _tax_systems(self) -> tuple:
+        """``(work system, residence system)`` for this month's pay: the tax system of the job's
+        country, which takes the payroll contributions, and of the owner's residence this month, which
+        withholds income tax (None for a country without one)."""
+        from ..countries import get_country
+
+        work = self._work_tax_system()
+        country = self.owner.residence.country
+        if country == self.jurisdiction.country:
+            return work, work
+        return work, get_country(country).tax_system
+
+    def _work_tax_system(self):
+        """The tax system of the job's country (cached), or None."""
+        work = self.__dict__.get("_work_system", False)
+        if work is False:
+            from ..countries import get_country
+
+            work = self._work_system = get_country(self.jurisdiction.country).tax_system
+        return work
+
+    def record_coverage(self, wages: float, *, kind: str = "wages", items: tuple = ()) -> None:
+        """Write one payment's public pension coverage to the owner's records: the work system's
+        :meth:`TaxSystem.covered_earnings <life_model.tax_system.TaxSystem.covered_earnings>` of ``wages`` (payroll
+        wages, or the self-employment profit with ``kind="self_employment"``) and of the system's payroll ``items``
+        on the payment. Every payment is recorded, with or without a withholding policy."""
+        work = self._work_tax_system()
+        if work is None:
+            return
+        mine = tuple(item for item in items if item.system == work.country)
+        credits = work.covered_earnings(self, wages, mine, kind=kind)
+        if credits:
+            from ..public_pension import record_covered_earnings
+
+            record_covered_earnings(self.owner, credits, self.model.year)
+
+    def withholds(self) -> bool:
+        """Whether a tax system takes anything from this job's pay (:meth:`TaxSystem.withholds_from
+        <life_model.tax_system.TaxSystem.withholds_from>`; for a U.S. job, a withholding policy)."""
+        work, home = self._tax_systems()
+        if work is not None and work.withholds_from(self):
+            return True
+        return home is not None and home is not work and home.withholds_from(self)
 
     def _withholding_year(self) -> dict:
-        """This year's withholding bookkeeping beyond the paychecks: supplemental wages and FICA wages paid
+        """This year's withholding bookkeeping beyond the paychecks: supplemental wages and payroll wages paid
         through other channels (RSU vests) by this employer."""
         book = getattr(self, "_wh_book", None)
         if book is None or book["year"] != self.model.year:
-            book = self._wh_book = {"year": self.model.year, "supplemental": 0.0, "fica_wages": 0.0}
+            book = self._wh_book = {"year": self.model.year, "supplemental": 0.0, "payroll_wages": 0.0}
         return book
 
-    def withhold(self, regular: float, supplemental: float, fica_wages: float, prior_fica_wages: float) -> dict:
-        """Taxes withheld from a payment by this employer (see :mod:`life_model.tax.payments`):
-        ``regular`` and ``supplemental`` taxable wages, ``fica_wages`` of FICA wages with the year's FICA
-        wages paid before it ``prior_fica_wages``. Returns ``federal``, ``ss``, ``medicare``,
-        ``additional`` (the Additional Medicare Tax part of ``medicare``) and ``state``."""
-        from ..people.tax_unit import TaxUnit
-        from ..tax.payments import federal_withholding, state_withholding_monthly, supplemental_withholding, w4_status
+    def withhold(self, regular: float, supplemental: float, payroll_wages: float, prior_payroll_wages: float) -> tuple:
+        """What the tax systems withhold from a payment by this employer: ``regular`` and ``supplemental``
+        taxable wages, ``payroll_wages`` of payroll wages with the year's payroll wages paid before it
+        ``prior_payroll_wages``. The work system gives the payroll contributions
+        (:meth:`TaxSystem.payroll <life_model.tax_system.TaxSystem.payroll>`) and the owner's residence system
+        the income tax (:meth:`TaxSystem.withholding <life_model.tax_system.TaxSystem.withholding>`). Returns the
+        :class:`~life_model.tax_system.PayrollItem` records in posting order: the national income tax, the
+        contributions, the regional income tax."""
+        from ..tax_system import Pay
 
-        policy = self.withholding
-        config = self.model.year_config
-        owner = self.owner
-        status = owner.filing_status
-        if status.name == "SINGLE":
-            status = TaxUnit._unmarried_status(owner) or status
+        work, home = self._tax_systems()
         book = self._withholding_year()
-        federal = federal_withholding(regular, policy, w4_status(status), config)
-        federal += supplemental_withholding(supplemental, book["supplemental"], config)
-        fica = config.tax.fica
-        base = fica.social_security_max_income
-        ss = (min(base, prior_fica_wages + fica_wages) - min(base, prior_fica_wages)) * fica.social_security_rate / 100
-        threshold = (
-            config.tax.federal.withholding.additional_medicare_threshold if config.tax.federal.withholding else 200000
-        )
-        over = max(0.0, prior_fica_wages + fica_wages - threshold) - max(0.0, prior_fica_wages - threshold)
-        additional = over * fica.medicare_additional_rate / 100
-        medicare = fica_wages * fica.medicare_rate / 100 + additional
-        state = state_withholding_monthly(regular, supplemental, status, owner.state, config)
-        return {"federal": federal, "ss": ss, "medicare": medicare, "additional": additional, "state": state}
+        pay = Pay(regular, supplemental, payroll_wages, prior_payroll_wages, book["supplemental"], self.currency)
+        taxes = home.withholding(self, pay) if home is not None and home.withholds_from(self) else None
+        items = []
+        if taxes is not None and taxes.national is not None:
+            items.append(taxes.national)
+        if work is not None and work.withholds_from(self):
+            items.extend(work.payroll(self, pay))
+        if taxes is not None and taxes.regional is not None:
+            items.append(taxes.regional)
+        return tuple(items)
 
     def _with_withholding(self, payroll: "Payroll", booked: "Payroll") -> "Payroll":
         """Add this paycheck's withholding: the bonus is supplemental wages, the rest regular."""
-        from dataclasses import replace
-
-        taxable = payroll.gross - payroll.pretax - payroll.wage_exclusions
+        taxable = payroll.taxable_wages
         supplemental = max(0.0, min(payroll.bonus, taxable))
         regular = max(0.0, taxable - supplemental)
         prior = self._ytd - booked
-        prior_fica = prior.gross - prior.wage_exclusions + self._withholding_year()["fica_wages"]
-        taxes = self.withhold(regular, supplemental, payroll.gross - payroll.wage_exclusions, prior_fica)
-        return replace(
-            payroll,
-            federal_withheld=taxes["federal"],
-            ss_withheld=taxes["ss"],
-            medicare_withheld=taxes["medicare"],
-            additional_medicare_withheld=taxes["additional"],
-            state_withheld=taxes["state"],
-        )
+        prior_wages = prior.payroll_wages + self._withholding_year()["payroll_wages"]
+        items = self.withhold(regular, supplemental, payroll.payroll_wages, prior_wages)
+        return replace(payroll, withheld_items=items)
 
     def post_withholding(
-        self, taxes: dict, pay_to, cause: str, *, supplemental: float = 0.0, fica_wages: float = 0.0
+        self, items: tuple, pay_to, cause: str, *, supplemental: float = 0.0, payroll_wages: float = 0.0
     ) -> float:
-        """Post withheld ``taxes`` (from :meth:`withhold` or a paycheck delta) out of ``pay_to`` and record them
-        on the owner's payments for the year. Returns the total withheld."""
-        from ..tax.payments import payments_for
+        """Post the withheld ``items`` (from :meth:`withhold` or a paycheck delta) out of ``pay_to`` and record them
+        with the systems they were withheld for. Returns the total withheld."""
+        from ..countries import get_country
 
         ledger = self.model.ledger
         owner = self.owner
-        state = owner.state
-        for amount, sink, what in (
-            (taxes["federal"], "IRS: federal income tax", "federal income tax withheld"),
-            (taxes["ss"], "IRS: social security tax", "social security tax withheld"),
-            (taxes["medicare"], "IRS: medicare tax", "medicare tax withheld"),
-            (taxes["state"], f"state income tax ({state})", "state income tax withheld"),
-        ):
-            ledger.post(amount, FlowKind.TAX, from_account=pay_to, sink=sink, cause=f"{what} ({cause})", agent=owner)
-        payments_for(owner, self.model.year).add_withholding(
-            self.company,
-            federal=taxes["federal"],
-            ss=taxes["ss"],
-            medicare=taxes["medicare"] - taxes["additional"],
-            additional=taxes["additional"],
-            state=taxes["state"],
-        )
+        for item in items:
+            ledger.post(
+                item.employee,
+                FlowKind.TAX,
+                from_account=pay_to,
+                sink=item.paid_to,
+                cause=f"{item.cause} ({cause})",
+                agent=owner,
+            )
+        by_system: dict = {}
+        for item in items:
+            by_system.setdefault(item.system, []).append(item)
+        for code, mine in by_system.items():
+            system = get_country(code).tax_system if code is not None else None
+            if system is not None:
+                system.record_withholding(self, tuple(mine))
+                if not getattr(system, "payroll_on_return", False):
+                    self._book_payroll_contributions(system, mine)
         book = self._withholding_year()
         book["supplemental"] += supplemental
-        book["fica_wages"] += fica_wages
-        return taxes["federal"] + taxes["ss"] + taxes["medicare"] + taxes["state"]
+        book["payroll_wages"] += payroll_wages
+        return sum(item.employee for item in items)
 
-    def _with_benefits(self, payroll: "Payroll", booked: "Payroll") -> "Payroll":
-        """Add this month's pre-tax benefits (premiums, health FSA, HSA, commuter) to ``payroll``."""
-        from dataclasses import replace
-
-        deductions = self.payroll
-        params = self.model.tax_params_for_year(self.model.year)
-        cash = max(0.0, payroll.gross - payroll.elective - payroll.after_tax)
-        premiums = health_fsa = commuter = hsa_employer = 0.0
-        hsa_employee_target = 0.0
-        if deductions is not None:
-            premiums = min(deductions.premiums_monthly, cash)
-            fsa_limit = params.limit_health_fsa if params.limit_health_fsa is not None else float("inf")
-            health_fsa = min(deductions.fsa_annual, fsa_limit) / 12
-            commuter_limit = params.limit_commuter_monthly
-            commuter = min(deductions.commuter_monthly, commuter_limit if commuter_limit is not None else float("inf"))
-            hsa_employee_target = deductions.hsa_employee_annual / 12
-            hsa_employer = deductions.hsa_employer_annual / 12
-        hsa = 0.0
-        account = self.owner.hsas[0] if self.owner.hsas else None
-        if account is not None:
-            for plan in self.owner.payroll_contribution_plans(self):
-                if plan.account is account:
-                    hsa_employee_target += plan.payroll_amount(self, booked.hsa + booked.hsa_employer)
-            room = account.remaining_contribution_room() + booked.hsa + booked.hsa_employer
-            hsa = max(0.0, min(hsa_employee_target, room, cash - premiums))
-            hsa_employer = max(0.0, min(hsa_employer, room - hsa))
-        else:
-            hsa_employer = 0.0
-        return replace(
-            payroll,
-            premiums=premiums,
-            health_fsa=health_fsa,
-            commuter=commuter,
-            hsa=hsa,
-            hsa_employer=hsa_employer,
-        )
+    def _book_payroll_contributions(self, system, items) -> None:
+        """Add the payroll contributions in ``items`` (those naming a program) to the year's neutral ``Payroll
+        Contributions`` column, in the reporting currency at this month's rate. The items are in the pay's currency
+        (the job's), whatever the system's."""
+        amount = sum(item.employee for item in items if item.program is not None)
+        if not amount:
+            return
+        model = self.model
+        currency = self.currency
+        if currency != model.reporting_currency:
+            amount = model.fx.convert(amount, currency, model.reporting_currency)
+        model.payroll_withheld[model.year] = model.payroll_withheld.get(model.year, 0.0) + amount
 
     def _signon_this_month(self) -> float:
         """The sign-on bonus, paid with the job's first paycheck."""
@@ -467,217 +727,126 @@ class Job(LifeModelAgent):
         bonus = self.salary.bonus if self.model.month == self.salary.bonus_month else 0.0
         return (self.salary.base - self._expenses_now()) / 12 + bonus
 
-    def _year_w2_social_security_wages(self) -> float:
-        """The person's W-2 Social Security wages for the year from their other jobs (what they paid so far
-        plus this month's paycheck if not booked yet), for the wage base Schedule SE shares."""
-        total = 0.0
-        for job in self.owner.jobs:
-            if job is self or job.kind != "w2":
-                continue
-            ytd = job._ytd if job._ytd_year == self.model.year else Payroll()
-            if not job.retired and job._booked_this_month() is None:
-                ytd = ytd + job._compute_payroll()
-            total += ytd.gross - ytd.fsa
-        return total
-
     def _compute_self_employed_payroll(self) -> "Payroll":
         """A self-employed month: the month's net profit as ``gross`` (paid to the bank like wages, no
-        withholding). The owner's own plan contributions are made with the December payment, figured on the
-        year's profit (Pub. 560: SEP / profit-sharing contributions are figured on the year's net earnings
-        and may be deposited up to the filing deadline; solo 401(k) deferrals are elected by year end):
-        ``match`` is the employer (SEP / profit-sharing) part, ``pretax`` / ``roth`` the solo 401(k)
-        deferrals. Half of SE tax uses the year's W-2 Social Security wages (Pub. 560 worksheet steps 1-3).
-        The contribution is limited to the cash on hand (bank plus the December profit)."""
-        from ..tax.self_employment import self_employed_plan_contribution, self_employment_tax
-
+        withholding), then the owner's own plans' items (their employer plans; the U.S. self-employment plans
+        contribute with the December payment, on the year's profit)."""
         self._start_year_to_date()
         booked = self._booked_this_month() or Payroll()
-        profit = self._month_profit()
-        account = self.retirement_account
-        if self.model.month != 12 or (account is None and self.sep_account is None):
-            return Payroll(gross=profit)
-        config = self.owner.model.year_config
-        year_profit = (self._ytd - booked).gross + profit
-        base = config.tax.fica.social_security_max_income
-        se = self_employment_tax(year_profit, min(self._year_w2_social_security_wages(), base), config)
-        if year_profit <= 0:
-            return Payroll(gross=profit)
-        compensation = max(0.0, year_profit - se.deduction)
-        plan = self_employed_plan_contribution(
-            year_profit,
-            se.deduction,
-            self.plan_contribution_percent,
-            config,
-            elective_pretax_wanted=account.pretax_contrib(compensation) if account is not None else 0.0,
-            elective_roth_wanted=account.roth_contrib(compensation) if account is not None else 0.0,
-            elective_room=self.owner.remaining_401k_elective_room() + booked.elective if account is not None else 0.0,
-        )
-        pretax, roth, employer = plan.elective_pretax, plan.elective_roth, plan.employer
-        cash = (
-            sum(a.balance for a in self.owner.usable_bank_accounts)
-            + booked.elective
-            + booked.match
-            + profit
-            - booked.gross
-        )
-        total = pretax + roth + employer
-        if total > cash > 0:
-            scale = cash / total
-            pretax, roth, employer = pretax * scale, roth * scale, employer * scale
-        elif cash <= 0:
-            pretax = roth = employer = 0.0
-        return Payroll(gross=profit, pretax=pretax, roth=roth, match=employer)
+        payroll = Payroll(gross=self._month_profit())
+        for part in self.pay_parts():
+            payroll = part.on_paycheck(self, payroll, booked)
+        return payroll
 
     def _apply_self_employed(self, delta: "Payroll") -> None:
-        """Move ``delta`` of a self-employed month: the net profit to the bank as business income, the
-        owner's plan contributions (December) on to the SEP IRA / solo 401(k), Schedule C income and the
-        plan deduction to the income ledger, and the net earnings to the Social Security record."""
+        """Move ``delta`` of a self-employed month: the net profit to the bank as business income, the owner's own
+        plan contributions on to the plans' accounts (:meth:`PayPart.apply
+        <life_model.work.employer_plan.PayPart.apply>`), the business income (and the plans' records) to the
+        income ledger, and the profit to the public pension coverage records."""
         from ..tax.income import IncomeType
 
         owner = self.owner
         ledger = self.model.ledger
-        pay_to = owner.cash_destination
+        bank = owner.cash_destination
+        pay_to = self._pay_account(bank)
         true_up = self._booked_this_month() is not None
         when = f"{self.model.year}-{self.model.month:02d}"
         cause = f"{when} business profit true-up" if true_up else f"{when} business profit"
         ledger.post(
             delta.gross, FlowKind.BUSINESS_INCOME, to_account=pay_to, source=self.company, cause=cause, agent=owner
         )
-        contributed = delta.elective + delta.match
-        account = self.retirement_account
-        if account is not None:
-            owner.record_401k_elective_deferral(delta.elective)
-            account.pretax_balance = snap_money(account.pretax_balance + delta.pretax + delta.match)
-            account.receive_roth(delta.roth)
-            ledger.post(
-                delta.pretax,
-                FlowKind.CONTRIBUTION,
-                from_account=pay_to,
-                to_account=account,
-                cause="solo 401k pre-tax deferral",
-                agent=owner,
-            )
-            ledger.post(
-                delta.roth,
-                FlowKind.CONTRIBUTION,
-                from_account=pay_to,
-                to_account=account,
-                cause="solo 401k Roth deferral",
-                agent=owner,
-            )
-            target = account
-        else:
-            target = self.sep_account
-            if target is not None:
-                target.balance = snap_money(target.balance + delta.match)
-        if target is not None:
-            ledger.post(
-                delta.match,
-                FlowKind.CONTRIBUTION,
-                from_account=pay_to,
-                to_account=target,
-                cause=SELF_EMPLOYED_EMPLOYER_CAUSE,
-                agent=owner,
-            )
-        take_home = delta.gross - contributed
-        if take_home >= 0:
+        for part in delta.parts:
+            part.apply(self, delta, pay_to)
+        take_home = delta.cash_left()
+        if pay_to is not bank:
+            self._remit(take_home, pay_to, cause)
+        elif take_home >= 0:
             owner.deposit_into_bank_account(take_home, post=False)
         else:
             owner.add_debt(owner.deduct_from_bank_accounts(-take_home), to_account=pay_to, cause=cause)
-        owner.income.add(IncomeType.SELF_EMPLOYMENT, delta.gross, source="schedule_c")
-        deductible = delta.match + delta.pretax
-        if deductible:
-            owner.income.add(IncomeType.ORDINARY, -deductible, source="self_employed_plan")
-        if owner.social_security is not None:
-            se = self.model.year_config.tax.self_employment
-            owner.social_security.add_income_for_year(max(0.0, delta.gross) * se.net_earnings_percent / 100)
+        owner.income.add(IncomeType.SELF_EMPLOYMENT, delta.gross, source="schedule_c", origin=self)
+        for part in delta.parts:
+            part.book(self, delta)
+        self.record_coverage(delta.gross, kind="self_employment")
         self._ytd = self._ytd + delta
+        self._add_stats(delta)
+
+    def _add_stats(self, delta: "Payroll") -> None:
+        """Add ``delta``'s gross pay and plan contributions to the job's columns."""
+        employee, employer = delta.contributions()
         self.stat_gross_income = snap_money(self.stat_gross_income + delta.gross)
-        self.stat_retirement_contrib = snap_money(self.stat_retirement_contrib + delta.elective)
-        self.stat_retirement_match = snap_money(self.stat_retirement_match + delta.match)
+        self.stat_retirement_contrib = snap_money(self.stat_retirement_contrib + employee)
+        self.stat_retirement_match = snap_money(self.stat_retirement_match + employer)
+
+    def _pay_account(self, bank):
+        """Where a paycheck is booked: the payee's bank (``bank``, the owner's ``cash_destination``), or, when it holds
+        another currency than the job's pay (a remote job), this job's payroll clearing account
+        ``Payroll:<id>`` in the job's currency, from which :meth:`_remit` converts the take-home into the bank."""
+        ledger = self.model.ledger
+        if not ledger.converts(self, bank):
+            return bank
+        label = f"Payroll:{self.unique_id}"
+        ledger.name_label(label, f"{self.company} payroll", currency=self.currency)
+        return label
+
+    def _remit(self, take_home: float, clearing: str, cause: str) -> None:
+        """Move ``take_home`` (in the job's currency) from the payroll clearing account into the owner's bank,
+        converted; a negative take-home (a clawback) is drawn back from the banks, any shortfall carried as debt."""
+        owner = self.owner
+        if take_home >= 0:
+            owner.receive_cash(take_home, self.company, kind=FlowKind.TRANSFER, from_account=clearing, cause=cause)
+            return
+        short = owner.deduct_from_bank_accounts(
+            -take_home, kind=FlowKind.TRANSFER, to_account=clearing, cause=cause, currency=self.currency
+        )
+        if short > 0:
+            # The shortfall is in the job's currency; the owner's debt is in theirs.
+            ledger = self.model.ledger
+            owner.add_debt(
+                ledger.source_amount_for(short, debt_label(owner), clearing), to_account=clearing, cause=cause
+            )
 
     def _apply_payroll(self, delta: "Payroll") -> None:
-        """Move ``delta`` of payroll: take-home pay to the bank, deferrals and match to the 401k,
-        wages to the income ledger and the Social Security earnings record.
+        """Move ``delta`` of payroll: each pay part's money (:meth:`PayPart.apply
+        <life_model.work.employer_plan.PayPart.apply>`), the taxes withheld, the take-home pay to the bank, the
+        wages to the income ledger (with the paycheck's parts in the entry's attributes) and the public pension
+        coverage records.
 
         ``delta`` is a whole paycheck the first time, or the difference between a re-computed and
         the already-booked paycheck after a mid-month change (components may be negative).
         """
+        from ..tax.income import IncomeType
+
         if self.kind == "self_employed":
             self._apply_self_employed(delta)
             return
         owner = self.owner
         ledger = self.model.ledger
-        pay_to = owner.cash_destination
+        bank = owner.cash_destination
+        pay_to = self._pay_account(bank)
         true_up = self._booked_this_month() is not None
         when = f"{self.model.year}-{self.model.month:02d}"
         cause = f"{when} payroll true-up" if true_up else f"{when} payroll"
-        # Gross pay arrives in the bank; the deferrals move on to the 401k (amounts are negative
-        # when a mid-month change claws pay back).
+        # Gross pay arrives in the bank; the parts move their money on (amounts are negative when a mid-month change
+        # claws pay back).
         ledger.post(
             delta.gross - delta.bonus, FlowKind.WAGE, to_account=pay_to, source=self.company, cause=cause, agent=owner
         )
         ledger.post(delta.bonus, FlowKind.BONUS, to_account=pay_to, source=self.company, cause=cause, agent=owner)
-        if self.retirement_account is not None:
-            account = self.retirement_account
-            owner.record_401k_elective_deferral(delta.elective)
-            account.pretax_balance = snap_money(account.pretax_balance + delta.pretax)
-            account.receive_match(delta.match)
-            account.pretax_balance = snap_money(account.pretax_balance)
-            account.receive_roth(delta.roth)
-            ledger.post(
-                delta.pretax,
-                FlowKind.CONTRIBUTION,
-                from_account=pay_to,
-                to_account=account,
-                cause="pre-tax 401k deferral",
-                agent=owner,
-            )
-            ledger.post(
-                delta.roth,
-                FlowKind.CONTRIBUTION,
-                from_account=pay_to,
-                to_account=account,
-                cause="Roth 401k deferral",
-                agent=owner,
-            )
-            ledger.post(
-                delta.match,
-                FlowKind.MATCH,
-                to_account=account,
-                source=self.company,
-                cause="employer match",
-                agent=owner,
-            )
-
-        if delta.after_tax and self.retirement_account is not None:
-            account = self.retirement_account
-            account.receive_after_tax(delta.after_tax)
-            ledger.post(
-                delta.after_tax,
-                FlowKind.CONTRIBUTION,
-                from_account=pay_to,
-                to_account=account,
-                cause=AFTER_TAX_401K_CAUSE,
-                agent=owner,
-            )
-        self._apply_benefits(delta, pay_to)
-        if delta.withheld or delta.federal_withheld:
+        for part in delta.parts:
+            part.apply(self, delta, pay_to)
+        if delta.withheld or any(item.employee for item in delta.withheld_items):
             self.post_withholding(
-                {
-                    "federal": delta.federal_withheld,
-                    "ss": delta.ss_withheld,
-                    "medicare": delta.medicare_withheld,
-                    "additional": delta.additional_medicare_withheld,
-                    "state": delta.state_withheld,
-                },
+                delta.withheld_items,
                 pay_to,
                 cause,
-                supplemental=max(0.0, min(delta.bonus, delta.gross - delta.pretax - delta.wage_exclusions)),
+                supplemental=max(0.0, min(delta.bonus, delta.taxable_wages)),
             )
 
-        take_home = delta.gross - delta.elective - delta.after_tax - delta.premiums - delta.hsa - delta.withheld
-        if take_home >= 0:
+        take_home = delta.cash_left() - delta.withheld
+        if pay_to is not bank:
+            self._remit(take_home, pay_to, cause)
+        elif take_home >= 0:
             # Deposit take-home pay into bank account
             owner.deposit_into_bank_account(take_home, post=False)
         else:
@@ -685,68 +854,28 @@ class Job(LifeModelAgent):
             # can't return is owed (the unit settles it with the month's bills).
             owner.add_debt(owner.deduct_from_bank_accounts(-take_home), to_account=pay_to, cause=cause)
 
-        # Add to taxable income for the person
-        # - Income tax is settled by the tax unit at year end
-        # - Elective pre-tax 401k deferrals reduce ordinary income but are still FICA wages, so
-        #   the full gross (less the exclusions below) is recorded as the FICA base.
-        # A dependent-care FSA election is excluded from wages for income tax and FICA (W-2 box 10). The
-        # cash is unchanged: the FSA pays the care bill the household's spending already carries.
-        # Cafeteria-plan items (premiums, the health FSA, HSA deferrals) and the commuter benefit are
-        # excluded from both wages and FICA wages.
-        excluded = delta.wage_exclusions
-        self.owner.income.add_wages(
-            ordinary_amount=delta.gross - delta.pretax - excluded, fica_wages=delta.gross - excluded
+        # The wages: taxable wages are the gross pay less the parts' deferrals and exclusions, payroll wages the gross
+        # less the exclusions (a pre-tax deferral stays payroll wages), and the attributes carry the gross pay and each
+        # part's pre-tax items, so another system can characterize the pay by its own rules. Income tax is settled at
+        # the year end.
+        owner.income.add(
+            IncomeType.WAGES,
+            delta.taxable_wages,
+            delta.payroll_wages,
+            source="wages",
+            origin=self,
+            attributes=delta.breakdown(),
         )
-        self.owner.income.dependent_care_benefits += delta.fsa
-        if self.owner.social_security is not None:
-            self.owner.social_security.add_income_for_year(delta.gross - excluded)
+        for part in delta.parts:
+            part.book(self, delta)
+        self.record_coverage(delta.payroll_wages, items=delta.withheld_items)
         self._ytd = self._ytd + delta
-        self.stat_gross_income = snap_money(self.stat_gross_income + delta.gross)
-        self.stat_retirement_contrib = snap_money(self.stat_retirement_contrib + delta.elective)
-        self.stat_retirement_match = snap_money(self.stat_retirement_match + delta.match)
-
-    def _apply_benefits(self, delta: "Payroll", pay_to) -> None:
-        """Move ``delta``'s premiums out to the health plan and its HSA money into the owner's HSA."""
-        owner = self.owner
-        ledger = self.model.ledger
-        ledger.post(
-            delta.premiums,
-            FlowKind.PREMIUM,
-            from_account=pay_to,
-            sink=f"{self.company} health plan",
-            cause="pre-tax health premiums (payroll)",
-            agent=owner,
-        )
-        if not (delta.hsa or delta.hsa_employer):
-            return
-        account = owner.hsas[0] if owner.hsas else None
-        if account is None:  # pragma: no cover - _with_benefits books no HSA money without an HSA
-            return
-        account.credit_payroll(delta.hsa + delta.hsa_employer)
-        ledger.post(
-            delta.hsa,
-            FlowKind.CONTRIBUTION,
-            from_account=pay_to,
-            to_account=account,
-            cause="HSA payroll deferral",
-            agent=owner,
-        )
-        ledger.post(
-            delta.hsa_employer,
-            FlowKind.CONTRIBUTION,
-            to_account=account,
-            source=self.company,
-            cause="employer HSA contribution",
-            agent=owner,
-        )
+        self._add_stats(delta)
 
     def _book_payroll(self) -> None:
         """Book this month's paycheck, or true it up against what was already booked this month."""
         payroll = self._compute_payroll()
-        account = self.retirement_account
-        compensation = (
-            account.plan_compensation(self.salary.base / 12, payroll.bonus) if account is not None else payroll.gross
-        )
+        compensation = self._plan_pay(payroll)
         booked = self._booked_this_month()
         if booked is None:
             if self._booked_year != self.model.year:
@@ -765,8 +894,8 @@ class Job(LifeModelAgent):
         self._booked_month_compensation = compensation
         self._booked_period = self.model.period
         self._booked_year = self.model.year
-        if self.retirement_account is not None:
-            self.retirement_account.vest_match()
+        for plan in self._plans:
+            plan.after_paycheck(self)
 
     # Wages are booked in pre_step so taxable income and cash are in place before the events and
     # step stages (premiums, donations and the month's bills read them).
@@ -784,7 +913,7 @@ class Job(LifeModelAgent):
         """Payroll true-up (priority -30: after the events stage, before growth and the month's bills).
 
         A job started by a life event this month (built after ``pre_step`` ran) books its first
-        paycheck here, and a salary or 401k-election change made by a life event this month is trued
+        paycheck here, and a salary or plan-election change made by a life event this month is trued
         up against what ``pre_step`` booked, so both apply from this month. A job that retires
         mid-month keeps the month's booked pay (it stops from the next month).
         """
@@ -792,20 +921,22 @@ class Job(LifeModelAgent):
             return
         self._book_payroll()
 
-    def retire(self, *, message: str | None = None):
-        """Leave the job for good (unvested employer 401k money is forfeited). ``message`` words the
-        logged event (default: the owner retired from the company)."""
+    def retire(self, *, message: str | None = None, kind: EventKind = EventKind.RETIRED, **details):
+        """Leave the job for good (each plan's unvested employer money is forfeited). ``message`` words the
+        logged event (default: the owner retired from the company), of ``kind`` (``job_ended_by_move`` for a move,
+        with ``details``)."""
         if self.retired:
             return
         self.retired = True
-        if self.retirement_account is not None:
-            self.retirement_account.forfeit_unvested_match()
+        for plan in self._plans:
+            plan.on_job_end(self)
         self.model.event_log.add(
             Event(
-                EventKind.RETIRED,
+                kind,
                 person=self.owner,
                 cause=self.company,
                 message=message or f"{self.owner.name} retired from {self.company}",
+                **details,
             )
         )
 
@@ -873,7 +1004,7 @@ class Salary(LifeModelAgent):
         self._yearly_increase_override = raise_pct
         self.yearly_bonus = bonus_pct
         if bonus_month is None:
-            bonus_month = model.config.payroll.bonus_month
+            bonus_month = model.base_config.payroll.bonus_month
         if not 1 <= int(bonus_month) <= 12:
             raise ValueError(f"bonus_month must be 1-12, got {bonus_month}")
         self.bonus_month = int(bonus_month)
@@ -938,3 +1069,7 @@ def _month(value: "int | str | None", *, first: bool) -> "tuple[int, int] | None
 
         return parse_year_month(value)
     return int(value), 1 if first else 12
+
+
+# A pack's frame columns that a job reports (the U.S. ``401k Contrib`` and ``401k Match``).
+reports_country_stats(Job)

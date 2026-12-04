@@ -37,18 +37,18 @@ class Child(LifeModelAgent):
             name: The name of the child
             birth_year: The year the child was born
             care_expenses_annual: Dependent care (after-school care, day camp, ...) paid for the child
-                while under 13, on top of the age-band cost, in start-year dollars (grown by inflation like
-                the bands). The childcare band's cost (under 6) already counts as care expenses for the
-                child and dependent care credit and a dependent-care FSA.
+                while under 13, on top of the age-band cost, in the parent's currency (start-year terms,
+                grown by inflation like the bands). The childcare band's cost (under 6) already counts as care
+                expenses for the child and dependent care credit and a dependent-care FSA.
             interest_annual: The child's own interest income (e.g. a custodial account outside the
                 household's balances) each year, for the kiddie tax (the parents report it on Form 8814).
             dividends_annual: The child's own qualified dividends each year (same).
             cost_annual: This child's yearly cost while a dependent (birth to ``adult_age``), in
-                start-year dollars, instead of the configured childcare and school-age bands.
+                the parent's currency (start-year terms), instead of the configured childcare and school-age bands.
                 Unlike the childcare band it is not counted as dependent care for the credit: enter care
                 in ``care_expenses_annual``.
-            college_cost_annual: This child's yearly college cost, in start-year dollars, instead of the
-                configured college band.
+            college_cost_annual: This child's yearly college cost, in the parent's currency (start-year
+                terms), instead of the configured college band.
             birth_month: The month (1-12) the child was born. The age bands, the college years and the end
                 of ``care_expenses_annual`` follow the child's exact age: they change in the month of the
                 birthday (care stops at the 13th birthday). None assumes January, so they change in January
@@ -98,28 +98,34 @@ class Child(LifeModelAgent):
         return ((self.model.year * 12 + month) - (self.birth_year * 12 + born)) // 12
 
     @property
+    def bands(self):
+        """The child cost bands this month: the parent's residence country's
+        (:class:`~life_model.config.models.ChildCostLevels`, in that country's currency)."""
+        return self.model.cost_level(self.person, "children")
+
+    @property
     def in_college_band(self) -> bool:
         """Whether the child is in the college-cost band this year (by the age reached this year; tax rules
         such as the student dependent test read it)."""
-        cfg = self.model.config.dependents
+        cfg = self.bands
         return cfg.college_start_age <= self.age < cfg.college_start_age + cfg.college_years
 
     @property
     def in_college_band_now(self) -> bool:
         """Whether this month is one of the child's college months (by exact age: from the month of the
         ``college_start_age`` birthday for ``college_years`` years)."""
-        cfg = self.model.config.dependents
+        cfg = self.bands
         return cfg.college_start_age <= self.age_now < cfg.college_start_age + cfg.college_years
 
     def nominal_cost_for_age(self, age: int) -> float:
         """Start-year-dollar cost of the child at ``age`` (before inflation indexing).
 
-        Age bands (from config): childcare (0 .. CHILDCARE_END_AGE-1), school-age
+        Age bands (:attr:`bands`, the residence country's): childcare (0 .. CHILDCARE_END_AGE-1), school-age
         (CHILDCARE_END_AGE .. adult_age-1), and college (college_start_age .. +college_years).
         Costs are zero for a not-yet-born child (negative age) and for an adult past the college
         band.
         """
-        cfg = self.model.config.dependents
+        cfg = self.bands
         if age < 0:
             return 0.0
         if age < cfg.adult_age and self.cost_annual is not None:
@@ -204,10 +210,9 @@ class Child(LifeModelAgent):
             # actually reduces other assets. This keeps bank+529 money conserved while paying
             # college from the 529 first.
             #
-            # Expenses paid with tax-free 529 money cannot also earn the American opportunity credit
-            # (Pub. 970 ch. 7), so while AOTC years remain and the parents' last AGI was not past the
-            # phase-out, the first $4,000 of the year's expenses is left for other money.
-            reserve = self._aotc_reserve(cost)
+            # Expenses paid with tax-free 529 money cannot also earn an education credit, so the plan
+            # says how much of them to leave for other money (``Plan529.education_credit_reserve``).
+            reserve = self._education_credit_reserve(cost)
             shortfall = self._draw_college_from_529s(cost - reserve)
             self.education_expenses_this_year += cost
             self.education_paid_by_529 += cost - reserve - shortfall
@@ -218,25 +223,13 @@ class Child(LifeModelAgent):
     #: from the 13th birthday on does not count, Form 2441), so ``care_expenses_annual`` stops then.
     CARE_CREDIT_AGE = 13
 
-    def _aotc_reserve(self, cost: float) -> float:
-        """This month's expenses kept out of the 529 draw so they can earn the AOTC: the year's first
-        $4,000 (0 once its years are used, when the parents' prior-year AGI was past the phase-out, or
-        without a 529 to draw)."""
-        if not any(plan.beneficiary is self for plan in self.person.plan_529s):
-            return 0.0
-        federal = self.model.year_config.tax.federal
-        edu = federal.credits.education
-        if edu is None or self.aotc_years_claimed >= edu.aotc_max_years:
-            return 0.0
-        last_agi = self.person.agi_history.get(self.model.year - 1)
-        joint = getattr(self.person.filing_status, "name", "") == "MARRIED_FILING_JOINTLY"
-        phaseout = edu.phaseout_joint if joint else edu.phaseout_single
-        if last_agi is not None and last_agi >= phaseout.end:
-            return 0.0
-        room = edu.aotc_full_expenses + edu.aotc_partial_expenses - self._aotc_reserved_this_year
-        reserve = max(0.0, min(cost, room))
-        self._aotc_reserved_this_year += reserve
-        return reserve
+    def _education_credit_reserve(self, cost: float) -> float:
+        """This month's expenses kept out of the 529 draw so they can earn an education credit: the first plan's
+        answer whose beneficiary is this child (``Plan529.education_credit_reserve``), 0 without one."""
+        for plan in self.person.plan_529s:
+            if plan.beneficiary is self:
+                return plan.education_credit_reserve(self, cost)
+        return 0.0
 
     def _draw_college_from_529s(self, amount: float) -> float:
         """Draw ``amount`` of qualified education expenses from the owner's 529 plans whose

@@ -5,9 +5,11 @@
 from enum import Enum
 from typing import ClassVar, cast
 
+from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..model import Event, EventKind, LifeModel, LifeModelAgent, compound_interest
 from ..people.person import Person
+from ..situs import assign_situs
 from ..tax.income import IncomeType
 
 
@@ -61,6 +63,8 @@ class LifeInsurance(LifeModelAgent):
         cash_value: float = 0.0,
         loan_balance: float = 0.0,
         premiums_paid: float | None = None,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         """Models life insurance policy for a person
 
@@ -99,8 +103,9 @@ class LifeInsurance(LifeModelAgent):
         person, monthly_premium = owner, premium_monthly
         cash_value_growth_rate, loan_interest_rate = cash_value_growth_pct, loan_interest_pct
         super().__init__(cast(LifeModel, person.model))
+        assign_situs(self, person, jurisdiction=jurisdiction, currency=currency)
         self.model: LifeModel = cast("LifeModel", self.model)  # Type override for better intellisense
-        life_config = self.model.config.insurance.life
+        life_config = self.model.base_config.insurance.life
         if cash_value_growth_rate is None:
             cash_value_growth_rate = life_config.default_cash_value_growth_rate
         if loan_interest_rate is None:
@@ -134,7 +139,7 @@ class LifeInsurance(LifeModelAgent):
         elif premium_increase_rate is PremiumIncreaseType.AGE_BANDED:
             # Configured age-band multipliers (annually renewable term pricing)
             self.premium_increase_type = PremiumIncreaseType.AGE_BANDED
-            self.age_multipliers = dict(self.model.config.insurance.life.term_age_multipliers)
+            self.age_multipliers = dict(self.model.base_config.insurance.life.term_age_multipliers)
         elif premium_increase_rate is PremiumIncreaseType.YEARLY:
             raise ValueError("PremiumIncreaseType.YEARLY needs a rate: pass the yearly percentage instead")
         elif premium_increase_rate is None or premium_increase_rate is PremiumIncreaseType.LEVEL:
@@ -266,7 +271,7 @@ class LifeInsurance(LifeModelAgent):
             household.append(self.person.spouse)
         amount_paid = 0.0
         if sum(member.spendable_resources for member in household) >= yearly_cost:
-            self.person.spending.add_expense(yearly_cost, category="life_insurance_premium")
+            self.person.spending.add_expense(yearly_cost, category="life_insurance_premium", currency=self.currency)
             amount_paid = yearly_cost
 
         if amount_paid >= yearly_cost:
@@ -359,9 +364,12 @@ class LifeInsurance(LifeModelAgent):
                 # Gains over the premiums paid (basis) are taxable ordinary income.
                 taxable_gain = max(0.0, surrender_value - self.total_premiums_paid)
                 if taxable_gain > 0:
-                    self.person.income.add(IncomeType.ORDINARY, taxable_gain, source="life_insurance")
+                    self.person.income.add(IncomeType.ORDINARY, taxable_gain, source="life_insurance", origin=self)
                 self.model.event_log.add(
-                    Event(f"{self.person.name} surrendered life insurance policy for ${surrender_value:,.0f}")
+                    Event(
+                        f"{self.person.name} surrendered life insurance policy for "
+                        f"{self.model.format_money(surrender_value)}"
+                    )
                 )
                 self.cash_value -= surrender_value
         self.close("life insurance policy dropped (surrender charge)")
@@ -384,7 +392,9 @@ class LifeInsurance(LifeModelAgent):
             self.person.deposit_into_bank_account(
                 actual_loan, kind=FlowKind.BORROW, from_account=self, cause="loan against life insurance cash value"
             )
-            self.model.event_log.add(Event(f"{self.person.name} took ${actual_loan:,.0f} loan against life insurance"))
+            self.model.event_log.add(
+                Event(f"{self.person.name} took {self.model.format_money(actual_loan)} loan against life insurance")
+            )
 
         return actual_loan
 
@@ -434,7 +444,7 @@ class LifeInsurance(LifeModelAgent):
 
             self.stat_death_benefit_paid = benefit_amount
             self.model.event_log.add(
-                Event(f"Life insurance death benefit of ${benefit_amount:,.0f} paid to {recipient}")
+                Event(f"Life insurance death benefit of {self.model.format_money(benefit_amount)} paid to {recipient}")
             )
 
         return benefit_amount
@@ -505,7 +515,7 @@ class LifeInsurance(LifeModelAgent):
             if self.outstanding_loan_balance > self.cash_value:
                 taxable_gain = max(0.0, self.outstanding_loan_balance - self.total_premiums_paid)
                 if taxable_gain > 0:
-                    self.person.income.add(IncomeType.ORDINARY, taxable_gain, source="life_insurance")
+                    self.person.income.add(IncomeType.ORDINARY, taxable_gain, source="life_insurance", origin=self)
                 self.model.event_log.add(
                     Event(
                         EventKind.POLICY_LAPSED,
@@ -514,7 +524,8 @@ class LifeInsurance(LifeModelAgent):
                         account=self,
                         cause="policy loan exceeded the cash value",
                         message=f"{self.person.name}'s life insurance lapsed: loan balance "
-                        f"${self.outstanding_loan_balance:,.0f} exceeded cash value ${self.cash_value:,.0f}",
+                        f"{self.model.format_money(self.outstanding_loan_balance)} exceeded cash value "
+                        f"{self.model.format_money(self.cash_value)}",
                     )
                 )
                 self.lapse_policy()

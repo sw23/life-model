@@ -16,6 +16,7 @@ from typing import Any, Literal
 
 import yaml
 
+from .fragments import close_registration
 from .schema import SPEC_VERSION, HouseholdSpec, json_schema
 
 Format = Literal["yaml", "json"]
@@ -52,6 +53,7 @@ def loads(text: str, fmt: Format | None = None) -> HouseholdSpec:
     if fmt is None:
         fmt = "json" if text.lstrip().startswith("{") else "yaml"
     data = json.loads(text) if fmt == "json" else yaml.safe_load(text)
+    close_registration()  # the schema a spec is read with no longer changes (tests may still add stubs)
     return HouseholdSpec.model_validate(data)
 
 

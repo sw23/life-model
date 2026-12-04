@@ -1,0 +1,99 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""The U.S. property rules and the U.S. tax rules for a home.
+
+:data:`US_PROPERTY_RULES` is the U.S. pack's ``Country.property_rules``:
+
+* **mortgage default insurance** is private mortgage insurance (PMI): a year's premium (a twelfth paid each month)
+  while ``Home.pmi_active()`` (the Homeowners Protection Act cancellation and termination loan-to-value percents,
+  ``mortgage_insurance_ltv``), the statement's ``pmi_monthly`` or the configured ``housing.pmi_rate`` of the balance;
+* there is **no transfer tax** at closing (state and local transfer taxes are left in the closing costs) and **no
+  probate fee** modeled.
+
+The tax side is the U.S. system's :meth:`~life_model.countries.us.tax_system.USTaxSystem.housing_items`
+(:func:`us_housing_items`): the qualified residence interest of IRC §163(h)(3)
+(:func:`~life_model.housing.home.qualified_residence_interest`) and the §121 exclusion (:func:`section_121_exclusion`).
+"""
+
+from typing import Any
+
+from ...property_rules import HousingItems, PropertyRulesDefaults
+from .profile import us_profile
+
+__all__ = [
+    "US_PROPERTY_RULES",
+    "USPropertyRules",
+    "mortgage_grandfathered_cap",
+    "section_121_exclusion",
+    "set_mortgage_grandfathered_cap",
+    "us_housing_items",
+]
+
+
+class USPropertyRules(PropertyRulesDefaults):
+    """The U.S. property rules (see the module docstring)."""
+
+    country = "US"
+    currency = "USD"
+
+    def mortgage_insurance(self, home: Any, year: int) -> float:
+        """The year's PMI premium on ``home`` (0 once it is cancelled or terminated)."""
+        if not home.pmi_active():
+            return 0.0
+        if home.pmi_monthly is not None:
+            return home.pmi_monthly * 12
+        return home.mortgage.principal * (home.model.config.housing.pmi_rate / 100)
+
+    def mortgage_insurance_ltv(self, home: Any) -> "tuple[float, float]":
+        """The Homeowners Protection Act's (12 U.S.C. 4901-4902) cancellation and automatic-termination
+        loan-to-value percents: ``housing.pmi_ltv_threshold`` (80) and ``housing.pmi_termination_ltv`` (78)."""
+        housing = home.model.config.housing
+        return housing.pmi_ltv_threshold, housing.pmi_termination_ltv
+
+
+#: The U.S. pack's property rules.
+US_PROPERTY_RULES = USPropertyRules()
+
+
+def mortgage_grandfathered_cap(mortgage: Any) -> float:
+    """The most of ``mortgage``'s balance the U.S. grandfathers under the $1,000,000 limit
+    (``Mortgage.grandfathered_cap_for("US")``; ``mortgage.grandfathered_cap`` is this function)."""
+    return mortgage.grandfathered_cap_for("US")
+
+
+def set_mortgage_grandfathered_cap(mortgage: Any, value: float) -> None:
+    mortgage.set_grandfathered_cap("US", value)
+
+
+def section_121_exclusion(home: Any, person: Any) -> float:
+    """The §121 exclusion available on a sale of ``home`` now: the filing status's maximum, or 0 when the home was
+    bought less than two years ago (the ownership test, IRC §121(a); the use test is assumed met, and the reduced
+    exclusion of §121(c) is not modeled). A home owned before the run with no purchase year passes."""
+    from .tax.federal import FilingStatus
+
+    model = home.model
+    housing = model.config.housing
+    if us_profile(person).filing_status == FilingStatus.MARRIED_FILING_JOINTLY:
+        exclusion = housing.section_121_exclusion.married_filing_jointly
+    else:
+        exclusion = housing.section_121_exclusion.single
+    if home.purchase_period is not None:
+        from ...debt.terms import months_between
+
+        if months_between(home.purchase_period, (model.year, model.month)) < 24:
+            return 0.0
+    return exclusion
+
+
+def us_housing_items(home: Any, person: Any, year: int) -> HousingItems:
+    """The U.S. items for ``home`` (None: every home ``person`` owns): its qualified residence interest this year
+    (IRC §163(h)(3), within the acquisition-debt limits figured over all the person's debts) and, for a home, the
+    §121 exclusion on a sale now."""
+    from .person_rules import qualified_residence_interest
+
+    interest = qualified_residence_interest(person, home=home)
+    exclusion = 0.0 if home is None else section_121_exclusion(home, person)
+    return HousingItems(deductible_interest=interest, sale_exclusion=exclusion)

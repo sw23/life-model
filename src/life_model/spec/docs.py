@@ -17,6 +17,8 @@ from typing import Any, Literal, get_args, get_origin
 from pydantic import BaseModel
 from pydantic_core import PydanticUndefined
 
+from ..countries import get_country
+from . import fragments
 from . import schema as s
 
 _INTRO = """# Household spec reference
@@ -33,8 +35,10 @@ in `my-models/`, which git ignores.
 
 **Conventions.** Every rate ends in `_pct` and is a percentage (4.5 = 4.5%); a value in (0, 1) on
 a field marked *typically > 1* warns "did you mean 4.5?". Every flow states its period
-(`_annual` or `_monthly`); balances and prices are dollars at the as-of date and never negative
-(debts are positive balances). `"economy"` in a growth field follows the simulation economy, so it
+(`_annual` or `_monthly`); balances and prices are amounts at the as-of date and never negative
+(debts are positive balances). A `money` unit is an amount in its holder's currency (the reporting
+currency unless the item names another); a field of a model a country owns (see Countries) shows that
+country's currency instead (`USD/year`). `"economy"` in a growth field follows the simulation economy, so it
 varies under stochastic and path economies. Unknown keys are errors.
 
 **Not yet supported.** Fields and kinds marked *not yet supported* are declared so statements can
@@ -128,62 +132,247 @@ def _models_in_order() -> list[type[BaseModel]]:
             visit(arg)
 
     visit(s.HouseholdSpec)
+    for fragment in fragments.fragments():  # models no spec field holds
+        for model in (fragment.residence, *fragment.elections):
+            if model is not None:
+                visit(model)
+    visit(s.RegisteredAccount)  # an account kind only while a country registers one
     return seen
+
+
+def _direct_models(annotation: Any) -> list[type[BaseModel]]:
+    """The spec models ``annotation`` names (``list[Job]`` -> ``[Job]``), not their fields' models."""
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        return [annotation]
+    return [model for arg in get_args(annotation) for model in _direct_models(arg)]
+
+
+def _reachable(roots: list[type[BaseModel]], stop: frozenset = frozenset()) -> set[type[BaseModel]]:
+    """The spec models reachable from ``roots`` through field annotations, not entering a model in ``stop``."""
+    found: set[type[BaseModel]] = set()
+
+    def visit(annotation: Any) -> None:
+        if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+            if annotation not in found and annotation not in stop:
+                found.add(annotation)
+                for info in annotation.model_fields.values():
+                    visit(info.annotation)
+            return
+        for arg in get_args(annotation):
+            visit(arg)
+
+    for root in roots:
+        visit(root)
+    return found
+
+
+def _legacy_field(path: str) -> tuple[type[BaseModel], str]:
+    """The model and field name a legacy-placement path names (``people[].jobs[].payroll`` -> ``(Job, "payroll")``)."""
+    *parents, name = path.replace("[]", "").split(".")
+    model: type[BaseModel] = s.HouseholdSpec
+    for parent in parents:
+        (model,) = _direct_models(model.model_fields[parent].annotation)
+    return model, name
+
+
+def _owned_currencies() -> tuple[dict[type[BaseModel], str], dict[tuple[type[BaseModel], str], str]]:
+    """The currency the docs show for the money units of what a country owns: ``({model: currency}, {(model, field
+    name): currency})``.
+
+    A country's fragment owns the models it registers (its residence entry, person and item blocks, events, accounts
+    and elections), the models under its legacy-placement fields, and every model only those reach. A model the
+    household spec reaches without passing through one of them is neutral, and so is a model two countries reach: its
+    money units stay ``money`` (the holder's currency). A legacy-placement field is shown in its country's currency on
+    the neutral model that holds it.
+    """
+    countries = [fragment for fragment in fragments.fragments() if fragment.country is not None]
+    registered: dict[type[BaseModel], str] = {}
+    for fragment in countries:
+        own = [fragment.residence, fragment.person_block, *fragment.item_blocks.values()]
+        own += [*fragment.events, *fragment.accounts, *fragment.elections]
+        registered.update((model, fragment.country) for model in own if model is not None)
+    roots: dict[str, list[type[BaseModel]]] = {}
+    fields: dict[tuple[type[BaseModel], str], str] = {}
+    for fragment in countries:
+        own = [model for model, country in registered.items() if country == fragment.country]
+        for path in fragment.legacy_fields:
+            model, name = _legacy_field(path)
+            fields[(model, name)] = fragment.country
+            # the field's own models, not another country's (people[].residency holds every residence entry)
+            own += [m for m in _direct_models(model.model_fields[name].annotation) if m not in registered]
+        roots[fragment.country] = own
+    every_root = frozenset(model for models in roots.values() for model in models)
+    neutral = _reachable([s.HouseholdSpec, s.RegisteredAccount], stop=every_root)
+    owners: dict[type[BaseModel], set[str]] = {}
+    for country, models in roots.items():
+        for model in _reachable(models, stop=every_root - set(models)):
+            owners.setdefault(model, set()).add(country)
+    currency = {country: get_country(country).currency.code for country in roots}
+    owned = {model: currency[min(by)] for model, by in owners.items() if model not in neutral and len(by) == 1}
+    return owned, {key: currency[country] for key, country in fields.items()}
+
+
+def _unit_label(unit: str, currency: str | None) -> str:
+    """A field's unit as the docs show it: a money unit in ``currency`` (``money/year`` -> ``USD/year``), or as
+    ``money`` when the field is neutral (``currency`` None)."""
+    head, sep, period = unit.partition("/")
+    return f"{currency}{sep}{period}" if head == "money" and currency is not None else unit
 
 
 def _cell(text: str) -> str:
     return " ".join(text.replace("|", "\\|").split())
 
 
-def child_cost_bands() -> list[tuple[str, str, float, str]]:
-    """``(band, ages, start-year dollars a year, note)`` rows of the packaged config's child cost bands (the
-    costs a child gets unless ``cost_override_annual`` / ``college_cost_annual`` say otherwise)."""
+def child_band_countries() -> list[tuple[Any, Any]]:
+    """``(country, child bands)`` of every registered country (stub countries excluded), in registry order: its
+    :class:`~life_model.config.models.ChildCostLevels`, or for a country that publishes none the reason (a string)."""
+    from ..config.config_set import ConfigSet
     from ..config.financial_config import FinancialConfig
+    from ..countries import CountryRuleMissing, is_test_only, known_countries
+
+    configs = ConfigSet(FinancialConfig())
+    found = []
+    for country in known_countries():
+        if is_test_only(country.code):
+            continue
+        try:
+            levels = configs.cost_levels(country.code)
+        except CountryRuleMissing as missing:
+            feature = getattr(missing, "feature", None)
+            found.append((country, f"not filled in yet (its `{feature}` feature)" if feature else "not filled in yet"))
+            continue
+        bands = None if levels is None else levels.children
+        found.append((country, bands if bands is not None else "publishes none"))
+    return found
+
+
+def child_cost_bands(bands: Any) -> list[tuple[str, str, float, str]]:
+    """``(band, ages, start-year money a year, note)`` rows of a country's child cost bands (``bands``, a
+    :class:`~life_model.config.models.ChildCostLevels`): the costs a child gets unless ``cost_override_annual`` /
+    ``college_cost_annual`` say otherwise."""
     from ..dependents.child import Child
 
-    dep = FinancialConfig().dependents
     childcare_end = Child.CHILDCARE_END_AGE
-    college_end = dep.college_start_age + dep.college_years - 1
+    college_end = bands.college_start_age + bands.college_years - 1
     return [
         (
             "childcare",
             f"0-{childcare_end - 1}",
-            float(dep.childcare_annual_cost),
+            float(bands.childcare_annual_cost),
             "counts as dependent care expenses (credit, dependent-care FSA); replaced by cost_override_annual",
         ),
         (
             "school age",
-            f"{childcare_end}-{dep.adult_age - 1}",
-            float(dep.school_age_annual_cost),
+            f"{childcare_end}-{bands.adult_age - 1}",
+            float(bands.school_age_annual_cost),
             "replaced by cost_override_annual",
         ),
         (
             "college",
-            f"{dep.college_start_age}-{college_end}",
-            float(dep.college_annual_cost),
+            f"{bands.college_start_age}-{college_end}",
+            float(bands.college_annual_cost),
             "paid from the child's 529 plans first; replaced by college_cost_annual (0: no college)",
         ),
     ]
 
 
 def _child_bands_section() -> list[str]:
+    from ..currency import format_money
+
     lines = [
         "### Child cost bands\n",
-        "<!-- Generated from the packaged config (dependents in financial_defaults.yaml). -->\n",
+        "<!-- Generated from each country pack's cost levels (CountryConfigModel.cost_levels). -->\n",
         (
-            "What a child costs unless the spec says otherwise, in start-year dollars a year, grown with inflation "
-            "and charged a twelfth a month by the child's exact age (`birth_month`; January when unset). These "
-            "costs come **on top of** the person's `spending.amount_annual`, which excludes modeled child costs: "
-            "when the household budget already includes the child, set `cost_override_annual: 0` (and "
-            "`college_cost_annual` to the planned amount, 0 for none). The validator warns about every band a "
-            "child gets by default.\n"
+            "What a child costs unless the spec says otherwise: the cost levels of the parent's residence country, in "
+            "start-year money of its currency a year, grown with inflation and charged a twelfth a month by the "
+            "child's exact age (`birth_month`; January when unset). These costs come **on top of** the person's "
+            "`spending.amount_annual`, which excludes modeled child costs: when the household budget already "
+            "includes the child, set `cost_override_annual: 0` (and `college_cost_annual` to the planned amount, 0 "
+            "for none). The validator warns about every band a child gets by default, and a child in a country that "
+            "publishes no bands is an error (`missing_cost_levels`): the band ages apply even to entered costs.\n"
         ),
-        "| Band | Ages | Default cost (USD/year) | Note |",
-        "|---|---|---|---|",
     ]
-    for band, ages, amount, note in child_cost_bands():
-        lines.append(f"| {band} | {ages} | ${amount:,.0f} | {_cell(note)} |")
-    lines.append("")
+    for country, bands in child_band_countries():
+        if isinstance(bands, str):
+            lines.append(f"**{country.name}**: {bands}.\n")
+            continue
+        currency = country.currency.code
+        lines += [
+            f"**{country.name}** ({currency}):\n",
+            f"| Band | Ages | Default cost ({currency}/year) | Note |",
+            "|---|---|---|---|",
+        ]
+        for band, ages, amount, note in child_cost_bands(bands):
+            lines.append(f"| {band} | {ages} | {format_money(amount, currency)} | {_cell(note)} |")
+        lines.append("")
+    return lines
+
+
+def _literals(models: tuple[type[BaseModel], ...], key: str) -> str:
+    return ", ".join(f"`{value}`" for model in models for value in fragments.discriminator_values(model, key))
+
+
+def _countries_section() -> list[str]:
+    """One section per registered country fragment (``life_model.spec.fragments``)."""
+    lines = [
+        "## Countries\n",
+        (
+            "Each country pack contributes its part of the spec as a fragment (`life_model.spec.fragments`): its "
+            "residence entry, person block, account kinds, events and elections. Fields in a country's *legacy "
+            "placement* stay at the top level of the spec instead of in its block.\n"
+        ),
+        (
+            "A country's *registered account kinds* (an RRSP, a TFSA) have no model of their own: each is written "
+            f"with the generic {_model_link(s.RegisteredAccount)} entry, `{{kind: <code>, country: <country>}}`, "
+            "and its rules are the kind's.\n"
+        ),
+    ]
+    core = fragments.fragment_for(None)
+    if core is not None:
+        lines.append(
+            "The account kinds and events every country shares come from the core fragment "
+            f"(`life_model.spec.core_fragment`): account kinds {_literals(core.accounts, 'kind')}; events "
+            f"{_literals(core.events, 'action')}.\n"
+        )
+    for fragment in fragments.fragments():
+        if fragment.country is None:
+            continue
+        country = get_country(fragment.country)
+        lines.append(f"### {country.name} ({country.code})\n")
+        region = f"`{country.region_field}`" if country.region_field else "none"
+        lines.append(f"Region field: {region}. Currency: {country.currency.code}.\n")
+        items = []
+        if fragment.residence is not None:
+            items.append(f"Residence entry: {_model_link(fragment.residence)}.")
+        if fragment.person_block is not None:
+            items.append(f"Person block: `people[].{fragment.block_field}` ({_model_link(fragment.person_block)}).")
+        own = _own_block_aliases(fragment)
+        if own:
+            spelled = ", ".join(f"`people[].{fragment.block_field}.{name}`" for name in own)
+            items.append(
+                f"Person fields: {spelled}. Each may also be written at the top level of the person "
+                f"(`people[].{own[0]}`), its legacy placement: the same field, given one way."
+            )
+        held = [name for name in fragment.block_aliases if name not in own]
+        if held:
+            spelled = ", ".join(f"`people[].{fragment.block_field}.{name}` for `people[].{name}`" for name in held)
+            items.append(
+                f"Also accepted: {spelled}, a neutral field holding some of this country's legacy-placement fields: "
+                "the same field, given one way."
+            )
+        if fragment.legacy_fields:
+            items.append("Legacy placement: " + ", ".join(f"`{path}`" for path in fragment.legacy_fields) + ".")
+        for label, models, key in (
+            ("Account kinds", fragment.accounts, "kind"),
+            ("Events", fragment.events, "action"),
+            ("Elections", fragment.elections, "election"),
+        ):
+            if models:
+                items.append(f"{label}: {_literals(models, key)}.")
+        if fragment.account_kinds:
+            codes = ", ".join(f"`{code}`" for code in fragment.account_kinds)
+            items.append(f"Registered account kinds ({_model_link(s.RegisteredAccount)}): {codes}.")
+        lines += [f"- {item}" for item in items] + [""]
     return lines
 
 
@@ -191,13 +380,35 @@ def _child_bands_section() -> list[str]:
 _EXTRA_SECTIONS = {"Child": _child_bands_section}
 
 
+def _own_block_aliases(fragment: Any) -> list[str]:
+    """``fragment``'s block aliases that are its own legacy fields (not a neutral field holding some of them)."""
+    return [name for name in fragment.block_aliases if f"people[].{name}" in fragment.legacy_fields]
+
+
+def _block_alias_notes() -> dict[str, str]:
+    """The note on each ``Person`` field a country's person block also takes as its own: the block's spelling is
+    canonical."""
+    notes = {}
+    for fragment in fragments.fragments():
+        for name in _own_block_aliases(fragment):
+            notes[name] = (
+                f"Legacy placement of `{fragment.block_field}.{name}` ({_model_link(fragment.person_block)}), the "
+                "canonical spelling: the same field, given one way."
+            )
+    return notes
+
+
 def render_markdown() -> str:
     """The full ``docs/household-spec.md`` text."""
+    currencies, field_currencies = _owned_currencies()
+    alias_notes = _block_alias_notes()
     lines = [_INTRO]
     lines.append("## Event actions\n")
     lines.append(", ".join(f"`{a}`" for a in s.EVENT_ACTIONS) + ".\n")
+    lines += _countries_section()
     for model in _models_in_order():
         lines.append(f"## {model.__name__}\n")
+        currency = currencies.get(model)
         doc = " ".join((model.__doc__ or "").split())
         if doc:
             lines.append(doc + "\n")
@@ -211,13 +422,15 @@ def render_markdown() -> str:
         lines.append("|---|---|---|---|---|---|")
         for name, info in model.model_fields.items():
             extra = info.json_schema_extra if isinstance(info.json_schema_extra, dict) else {}
-            unit = str(extra.get(s.UNIT_KEY, ""))
+            unit = _unit_label(str(extra.get(s.UNIT_KEY, "")), field_currencies.get((model, name), currency))
             if extra.get(s.ABOVE_ONE_KEY):
                 unit = f"{unit} (typically > 1)"
             core_arg = str(extra.get(s.CORE_KEY, ""))
             description = info.description or ""
+            if model is s.Person and name in alias_notes:
+                description = f"{alias_notes[name]} {description}"
             row = [
-                f"`{name}`",
+                f"`{info.alias or name}`",
                 _type_name(info.annotation),
                 unit,
                 _default(info),

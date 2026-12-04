@@ -69,16 +69,16 @@ the results with explicit assumptions. You do not need to read `src/`. Reference
    warning either fix it or keep it deliberately: list its code in `meta.accepted_warnings` and
    report it as an assumption. Exit code 2 means errors remain.
 6. **Run.** `life-model run my-models/<name>.yaml --out my-models/out` (add `--seed N` for
-   reproducibility, `--real-dollars` to compare years in today's money). Check the summary:
+   reproducibility, `--real-terms` to compare years in today's money). Check the summary:
    `shortfall_years` (bills the household could not pay) and `conservation_failures` (always
-   checked in nominal dollars, so the same with `--real-dollars`; it must be empty, and if not,
+   checked in nominal dollars, so the same with `--real-terms`; it must be empty, and if not,
    report it as a model bug rather than explaining it away). The summary also gives the net-worth
    peak and the lowest cash (overall and after everyone retires), in nominal and start-year dollars.
 7. **Explain and compare.** `life-model explain <spec> --year Y` for the years that matter
    (retirement, a purchase, the first RMD year). For a decision, `life-model compare <spec> --set
    'people[<id>].retirement_age=62'` or `--change my-models/change.yaml` (a merge patch; `events+:`
    appends events; `compare --json` has both runs' yearly rows, peaks and lowest cash). For risk,
-   `life-model montecarlo <spec> --scenario stochastic --n 1000 --seed 1 [--real-dollars]` or
+   `life-model montecarlo <spec> --scenario stochastic --n 1000 --seed 1 [--real-terms]` or
    `compare ... --montecarlo 500 --scenario stochastic`.
 8. **Reconcile against actuals when you have them.** Put the filed return's lines (by that year's
    Form 1040 line numbers), W-2/1099 boxes and December 31 balances under `actuals: {<year>: ...}`

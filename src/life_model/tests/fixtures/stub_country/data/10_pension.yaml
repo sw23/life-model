@@ -1,0 +1,5 @@
+# Packaged defaults of the test-only Stubland (ZZ) config (tests/test_config_set.py). Synthetic values.
+pension_age: 65
+max_pension_by_year:
+  2025: 10000
+  2026: 10400

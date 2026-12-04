@@ -33,7 +33,7 @@ def medical_inflation_factor(model: "LifeModel", year: int) -> float:
         setattr(model, _CACHE_ATTR, cache)
     factor = cache.get(year)
     if factor is None:
-        premium = model.config.healthcare.medical_inflation_premium
+        premium = model.base_config.healthcare.medical_inflation_premium
         # Build up from the nearest cached earlier year to keep the fill linear overall.
         base_year = model.start_year
         factor = 1.0

@@ -1,0 +1,373 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""The Canadian pack's features: what is filled in, and what each part of the pack still needs.
+
+The pack's *structure* is complete: Canada is registered, its spec fragment, config model, tax system, account
+kinds, public pensions and hooks exist, and the structural rules are real (individual returns, the April 30
+settlement, residence by month, the CAD currency, the July-to-June benefit year). Every rule that needs Canadian
+law or published numbers belongs to one :class:`Feature` below. Until a feature is filled in:
+
+* the code that needs it raises :class:`CountryFeatureMissing` naming it (each such method says so in its
+  docstring, and :func:`missing` is the one place the exception is made);
+* the validator refuses a household that uses it, with the error ``country_data_incomplete`` naming the feature
+  and what in the spec needs it (:mod:`life_model.countries.ca.validate`), so the error normally comes before a
+  run starts;
+* ``docs/countries.md`` lists it with its status (the table is generated from :data:`FEATURES` by
+  ``scripts/generate_country_status.py``, so it cannot drift from this file).
+
+**Filling in a feature** (see "Filling in a country pack" in ``CONTRIBUTING.md``): implement the methods it lists
+in :attr:`Feature.methods`, add its values to the config sections in :attr:`Feature.config_keys` (each from a
+primary source, with a ``# vintage:`` comment), write its tests and goldens, then set its :attr:`Feature.status`
+to :data:`DONE` (or :data:`PARTIAL` with a :attr:`Feature.note` saying what is left) and regenerate the docs.
+
+There are no placeholder numbers anywhere in the pack: a value that looks real but is not is worse than an error.
+"""
+
+from dataclasses import dataclass
+
+from .. import CountryRuleMissing
+
+__all__ = [
+    "DONE",
+    "FEATURES",
+    "MISSING",
+    "PARTIAL",
+    "STATUSES",
+    "CountryFeatureMissing",
+    "Feature",
+    "feature",
+    "missing",
+    "status_table",
+]
+
+#: Nothing is filled in: the validator refuses a household that needs the feature.
+MISSING = "missing"
+#: Filled in with known gaps (:attr:`Feature.note`): the validator warns ``country_data_partial``.
+PARTIAL = "partial"
+#: Filled in, tested and matched by its goldens.
+DONE = "done"
+STATUSES = (MISSING, PARTIAL, DONE)
+
+#: Where a contributor reads how to fill a feature in.
+GUIDE = "'Filling in a country pack' in CONTRIBUTING.md"
+
+
+@dataclass(frozen=True)
+class Feature:
+    """One part of Canadian law or data the pack needs.
+
+    * ``code``: the feature's name in errors, the docs and :class:`CountryFeatureMissing` (``"tfsa"``);
+    * ``title``: a short human name (``"Tax-Free Savings Account"``);
+    * ``covers``: what filling it in implements, in a sentence or two;
+    * ``needed_by``: what in a household spec makes the validator require it;
+    * ``config_keys``: the :class:`~life_model.countries.ca.config.CAConfigModel` sections or fields it fills
+      (``<year>`` is each ``tax_years`` year; a last part with ``*`` is the section's fields of that pattern);
+    * ``methods``: the protocol methods and parts that raise :class:`CountryFeatureMissing` until it is filled in;
+    * ``status``: :data:`MISSING`, :data:`PARTIAL` or :data:`DONE`, and ``note`` for a partial one.
+    """
+
+    code: str
+    title: str
+    covers: str
+    needed_by: str
+    config_keys: tuple[str, ...]
+    methods: tuple[str, ...]
+    status: str = MISSING
+    note: str = ""
+
+    def __post_init__(self) -> None:
+        if self.status not in STATUSES:
+            raise ValueError(f"feature {self.code}: status must be one of {STATUSES}, got {self.status!r}")
+        if self.status == PARTIAL and not self.note:
+            raise ValueError(f"feature {self.code}: a partial feature needs a note saying what is left")
+
+
+#: Every feature of the Canadian pack, in the order the docs list them.
+FEATURES: tuple[Feature, ...] = (
+    Feature(
+        "federal_tax",
+        "Federal income tax (T1)",
+        "Net and taxable income, the federal brackets, the non-refundable credits at the lowest rate (basic personal "
+        "amount and its phase-down, age, spouse, pension income, Canada employment, CPP and EI, medical expenses, "
+        "charitable gifts), the dividend gross-up and credit, the capital-gain inclusion rate, the household pass "
+        "(credit transfers, pension splitting, spousal RRSP attribution) and the federal AMT trigger test.",
+        "Every Canadian resident.",
+        ("tax_years.<year>.federal",),
+        ("CATaxSystem.federal_tax", "CATaxSystem.household_pass"),
+    ),
+    Feature(
+        "ontario_tax",
+        "Ontario income tax (ON428)",
+        "The Ontario brackets and credits on federal taxable income, the surtax, the Ontario dividend credit, the "
+        "Ontario Health Premium and the Ontario tax reduction.",
+        "Every Ontario resident.",
+        ("tax_years.<year>.ontario",),
+        ("CATaxSystem.ontario_tax",),
+    ),
+    Feature(
+        "payroll",
+        "Payroll contributions and withholding",
+        "CPP (base and first additional), CPP2 and EI on each paycheque with the employer's share, the refund of "
+        "over-contributions across employers on the return, self-employed CPP, income tax withholding (a flat "
+        "rate, then the T4127 formulas), the payer's withholding on a pension, and instalments.",
+        "A Canadian resident with a job, self-employment or a pension paid in Canada.",
+        ("tax_years.<year>.payroll",),
+        (
+            "CATaxSystem.withholds_from",
+            "CATaxSystem.payroll",
+            "CATaxSystem.withholding",
+            "CATaxSystem.covered_earnings",
+            "CATaxSystem.payroll_settlement",
+            "CATaxSystem.payroll_checks",
+            "CATaxSystem.pays_instalments",
+            "CATaxSystem.instalments",
+            "CATaxSystem.payment_withholding (a pension's payment)",
+        ),
+    ),
+    Feature(
+        "rrsp",
+        "Registered Retirement Savings Plan",
+        "RRSP and spousal RRSP room (earned income, the pension adjustment, carry-forward, the over-contribution "
+        "allowance and its monthly tax), the deduction, withholding on withdrawals, spousal attribution, and "
+        "defined-contribution registered pension plans.",
+        "An rrsp, spousal_rrsp or rpp_dc account; people[].canada.rrsp_room; jobs[].canada.pension_adjustment.",
+        ("tax_years.<year>.accounts.rrsp",),
+        (
+            "accounts: rrsp, spousal_rrsp, rpp_dc rules",
+            "the rrsp room: EarnedIncomeRoom with accrues_without_account",
+            "the rrsp room's adjustment: the pension adjustment (jobs[].canada.pension_adjustment)",
+            "spousal_rrsp: its contributors (the spouse's room, s.146(5.1)) and attribution (s.146(8.3)) rules",
+            "the monthly over-contribution tax on RoomState.highest_excess",
+            "CAGroupPlan.on_paycheck and apply (a group RRSP or DC RPP on a job: its contributions within the room)",
+            "CATaxSystem.treatment",
+            "CATaxSystem.withdrawal_withholding",
+        ),
+    ),
+    Feature(
+        "rrif",
+        "Registered Retirement Income Fund",
+        "The conversion of an RRSP by the end of the year the owner reaches the conversion age, the minimum "
+        "withdrawal by age (with the younger-spouse election), withholding above the minimum, and the locked-in "
+        "LIRA and its conversion to a LIF.",
+        "An rrif or lira account; an RRSP (which must convert); a convert_rrsp_to_rrif event.",
+        ("tax_years.<year>.accounts.rrif",),
+        (
+            "accounts: rrif, lira rules",
+            "CATaxSystem.treatment",
+            "CATaxSystem.withdrawal_withholding",
+            "events.convert_to_rrif (convert_rrsp_to_rrif)",
+        ),
+    ),
+    Feature(
+        "tfsa",
+        "Tax-Free Savings Account",
+        "TFSA room accrual from the age of majority or arrival, a withdrawal restored on the next January 1, the "
+        "over-contribution tax, and the successor holder at death.",
+        "A tfsa account; people[].canada.tfsa_room.",
+        ("tax_years.<year>.accounts.tfsa",),
+        (
+            "accounts: tfsa rules",
+            "the tfsa room: CumulativeRoom with withdrawals_reduce_excess and accrues_without_account",
+            "the monthly excess tax on RoomState.highest_excess",
+            "CATaxSystem.treatment",
+            "CATaxSystem.withdrawal_withholding",
+        ),
+    ),
+    Feature(
+        "fhsa",
+        "First Home Savings Account",
+        "The annual and lifetime limits with carry-forward, deductible contributions, the tax-free qualifying "
+        "withdrawal for a first home, the transfer to an RRSP, and closure at the plan's time limit.",
+        "An fhsa account.",
+        ("tax_years.<year>.accounts.fhsa",),
+        (
+            "accounts: fhsa rules",
+            "the transfers to an RRSP or RRIF and from an RRSP (their allowed conditions)",
+            "the monthly excess tax on RoomState.highest_excess",
+            "CATaxSystem.treatment",
+            "CATaxSystem.withdrawal_withholding",
+        ),
+    ),
+    Feature(
+        "hbp",
+        "Home Buyers' Plan",
+        "RRSP withdrawals for a first home up to the limit, repayment over the repayment period, and a shortfall "
+        "added to income.",
+        "An hbp_withdrawal event.",
+        ("tax_years.<year>.accounts.hbp",),
+        ("events.hbp_withdraw (hbp_withdrawal)",),
+    ),
+    Feature(
+        "non_registered_acb",
+        "Non-registered accounts (adjusted cost base)",
+        "Gains on the average cost of identical properties across all of a taxpayer's accounts (the ACB pool), the "
+        "superficial-loss rule, and foreign-currency holdings at each transaction's rate.",
+        "A brokerage account of a Canadian resident.",
+        ("tax_years.<year>.federal.capital_gain_inclusion_pct",),
+        (
+            "ACBPools.record (CATaxSystem.record_basis)",
+            "ACBPools.gain (CATaxSystem.capital_gain)",
+        ),
+    ),
+    Feature(
+        "cpp",
+        "Canada Pension Plan",
+        "The retirement pension from a statement estimate or the contributory record, the early and late "
+        "adjustments, the post-retirement benefit, survivor rules, the death benefit and indexation.",
+        "people[].canada.cpp; a claim on ca_cpp (by a non-resident too, with cross_border).",
+        ("tax_years.<year>.pensions.cpp_*",),
+        ("CanadaPensionPlan (ca_cpp)", "CanadaPensionPlan.claim_range", "CanadaPensionPlan.claim_ages"),
+    ),
+    Feature(
+        "oas",
+        "Old Age Security",
+        "The OAS pension by years of residence, deferral, the increase at the later age, the recovery tax on the "
+        "return, and the residence rule for payment abroad.",
+        "people[].canada.oas; a claim on ca_oas (by a non-resident too, with cross_border).",
+        ("tax_years.<year>.pensions.oas_*",),
+        (
+            "OldAgeSecurity (ca_oas)",
+            "OldAgeSecurity.claim_range",
+            "OldAgeSecurity.claim_ages",
+            "the OAS recovery tax in CATaxSystem.federal_tax",
+            "CATaxSystem.payment_withholding (the recovery tax withheld from OAS)",
+        ),
+    ),
+    Feature(
+        "ccb",
+        "Canada Child Benefit",
+        "The benefit per child by age band, phased out on adjusted family net income, paid monthly over the "
+        "July-to-June benefit year.",
+        "A Canadian resident household with a child.",
+        ("tax_years.<year>.benefits.ccb_*",),
+        ("CATaxSystem.ccb", "CATaxSystem.benefit_recipient (after a recipient's death)"),
+    ),
+    Feature(
+        "gst_credit",
+        "GST/HST credit",
+        "The credit on adjusted family net income, paid quarterly over the July-to-June benefit year.",
+        "Every Canadian resident household (a warning: a credit the household may receive is left out).",
+        ("tax_years.<year>.benefits.gst_*",),
+        ("CATaxSystem.gst_credit", "CATaxSystem.benefit_recipient (after a recipient's death)"),
+    ),
+    Feature(
+        "housing",
+        "Housing",
+        "CMHC mortgage-default insurance added to the principal, Ontario land transfer tax with Toronto's municipal "
+        "tax and the first-time-buyer refunds, no mortgage-interest deduction, and the principal residence "
+        "exemption on a sale.",
+        "A home a Canadian resident owns or buys; housing[].canada.",
+        ("tax_years.<year>.housing",),
+        (
+            "CAPropertyRules.mortgage_insurance",
+            "CAPropertyRules.financed_premium",
+            "CAPropertyRules.transfer_tax (reads housing[].canada)",
+            "CATaxSystem.housing_items",
+        ),
+    ),
+    Feature(
+        "death",
+        "Death and estates",
+        "The deemed disposition of capital property at death with the spousal rollover, registered accounts on "
+        "the final return unless they roll over, the TFSA successor holder, and the Ontario Estate Administration "
+        "Tax.",
+        "A death in the run: a death_age it reaches, a die event, or stochastic mortality.",
+        ("tax_years.<year>.death",),
+        ("CATaxSystem.on_death", "CATaxSystem.basis_at_death", "CAPropertyRules.probate"),
+    ),
+    Feature(
+        "health",
+        "Health",
+        "OHIP, the Ontario Drug Benefit, out-of-pocket cost bands, long-term care co-payments and the medical "
+        "expense credit's inputs.",
+        "Health costs for a Canadian resident (people[].healthcare).",
+        ("tax_years.<year>.health",),
+        ("CAHealthSystem", "CALongTermCare.eligible, patient_pay and after_month (Ontario long-term care)"),
+    ),
+    Feature(
+        "cost_levels",
+        "Cost levels",
+        "What a household in Canada costs unless the spec enters its own, in CAD: the child cost bands and their "
+        "ages, the long-term care costs and hazards, and the funeral cost and final-year medical multiplier.",
+        "A Canadian resident's child; long-term care (people[].healthcare.long_term_care); healthcare costs charged "
+        "at a death (people[].healthcare).",
+        (),
+        ("CAConfigModel.cost_levels",),
+    ),
+    Feature(
+        "life_table",
+        "Life table",
+        "The Statistics Canada period life table, for stochastic mortality and annuity pricing while living in Canada.",
+        "Stochastic mortality, an annuity, or a pension's computed lump sum or actuarial survivor reduction for a "
+        "Canadian resident.",
+        (),
+        ("CAMortalityTable.annual_probability",),
+    ),
+    Feature(
+        "indexation",
+        "Indexation",
+        "Projecting the year table past its last published year by the CAD CPI, each amount rounded as its "
+        "statute says.",
+        "A run past the last year in tax_years (once the table has a year).",
+        ("tax_years",),
+        ("CAConfigModel.for_year",),
+    ),
+    Feature(
+        "cross_border",
+        "Cross-border",
+        "Part-year and non-resident returns, the departure and arrival rules, Canada's view of foreign registered "
+        "plans, and the foreign tax credit.",
+        "A Canadian connection in a month the person does not live in Canada (an account there, a citizenship, or a "
+        "move); a Canadian resident's U.S. account, U.S. job or Social Security; a non-resident's claim on ca_cpp or "
+        "ca_oas.",
+        (),
+        (
+            "CATaxSystem.connections (non-resident months)",
+            "CATaxSystem.on_emigrate",
+            "CATaxSystem.on_immigrate",
+            "CATaxSystem.treatment (foreign kinds)",
+            "CATaxSystem.payment_withholding (a non-resident's tax)",
+        ),
+    ),
+)
+
+
+class CountryFeatureMissing(CountryRuleMissing):
+    """A Canadian rule that is not filled in yet: ``feature`` is the :class:`Feature` code.
+
+    A :class:`~life_model.countries.CountryRuleMissing`, deliberately not a ``NotImplementedError``, which some
+    neutral code reads as "this system has no view": a missing Canadian rule must stop the run, never be skipped.
+    """
+
+    def __init__(self, feature_code: str):
+        found = feature(feature_code)
+        self.feature = found.code
+        super().__init__(
+            f"Canada's {found.code!r} feature ({found.title}) is not filled in yet, so the pack cannot compute it. "
+            f"See {GUIDE}; docs/countries.md lists each feature's status."
+        )
+
+
+def feature(code: str) -> Feature:
+    """The feature ``code``; raises ``KeyError`` naming the known codes otherwise."""
+    for found in FEATURES:
+        if found.code == code:
+            return found
+    raise KeyError(f"no Canadian feature {code!r} (known: {', '.join(f.code for f in FEATURES)})")
+
+
+def missing(code: str) -> CountryFeatureMissing:
+    """The :class:`CountryFeatureMissing` error for feature ``code``, for a method to raise: ``raise missing("tfsa")``."""
+    return CountryFeatureMissing(code)
+
+
+def status_table() -> str:
+    """The Markdown status table ``docs/countries.md`` shows (``scripts/generate_country_status.py`` writes it)."""
+    rows = ["| Feature | Status | What it covers | Needed by |", "|---|---|---|---|"]
+    for found in FEATURES:
+        status = found.status if not found.note else f"{found.status}: {found.note}"
+        rows.append(f"| `{found.code}` ({found.title}) | {status} | {found.covers} | {found.needed_by} |")
+    return "\n".join(rows) + "\n"

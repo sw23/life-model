@@ -310,7 +310,7 @@ class StockPlan(LifeModelAgent):
         self._growth_rate_override = growth_rate
         self.brokerage_account = brokerage_account
 
-        equity_config = self.model.config.equity_comp
+        equity_config = self.model.base_config.equity_comp
         if schedule is None:
             schedule = VestingSchedule.from_name(equity_config.default_schedule, equity_config.default_vesting_years)
         self.schedule = schedule
@@ -428,12 +428,11 @@ class StockPlan(LifeModelAgent):
         vested = self._vest_current_year()
 
         if vested > 0:
-            # A vest is W-2 compensation: ordinary income and FICA wages alike. Social Security
-            # accumulates it into the year's record and re-clamps the total to the wage base, so
-            # adding it on top of salary is safe.
-            self.owner.income.add_wages(ordinary_amount=vested, fica_wages=vested, source="rsu_vest")
-            if self.owner.social_security is not None:
-                self.owner.social_security.add_income_for_year(vested)
+            # A vest is W-2 compensation: ordinary income and FICA wages alike. The coverage record (Social
+            # Security) accumulates it into the year and re-clamps the total to the wage base, so adding it
+            # on top of salary is safe.
+            self.owner.income.add_wages(ordinary_amount=vested, fica_wages=vested, source="rsu_vest", origin=self.job)
+            self.job.record_coverage(vested)
             self._dispose(vested, self._vest_withholding(vested))
 
         self.stat_stock_vested = vested
@@ -442,7 +441,7 @@ class StockPlan(LifeModelAgent):
 
     def _exercise_options(self) -> None:
         """Exercise the options planned for this year (see :class:`StockOption`)."""
-        from ..people.tax_unit import TaxUnit
+        from ..people.payment_unit import PaymentUnit
 
         owner = self.owner
         company = self.job.company
@@ -457,12 +456,15 @@ class StockPlan(LifeModelAgent):
                 account = owner.brokerage_accounts[0]
             cashless = option.sell_at_exercise or account is None
             if option.kind == "nso":
-                owner.income.add_wages(ordinary_amount=spread, fica_wages=spread, source="nso_exercise")
-                if owner.social_security is not None:
-                    owner.social_security.add_income_for_year(spread)
+                owner.income.add_wages(
+                    ordinary_amount=spread, fica_wages=spread, source="nso_exercise", origin=self.job
+                )
+                self.job.record_coverage(spread)
             elif cashless:
                 # Disqualifying disposition: compensation income on the W-2, not FICA wages.
-                owner.income.add_wages(ordinary_amount=spread, fica_wages=0.0, source="iso_disqualifying")
+                owner.income.add_wages(
+                    ordinary_amount=spread, fica_wages=0.0, source="iso_disqualifying", origin=self.job
+                )
             else:
                 owner.income.add_amt_adjustment(spread, source="iso")
             if cashless:
@@ -470,7 +472,7 @@ class StockPlan(LifeModelAgent):
                     spread, source=company, kind=FlowKind.VEST, cause=f"{option.kind.upper()} exercise and sale"
                 )
                 continue
-            unit = TaxUnit.for_member(owner)
+            unit = PaymentUnit.for_member(owner)
             shortfall = unit.pay_bills(
                 option.exercise_cost,
                 kind=FlowKind.TRANSFER,
@@ -515,22 +517,22 @@ class StockPlan(LifeModelAgent):
             grant.vested_fraction += fraction
         return total
 
-    def _vest_withholding(self, vested: float) -> "dict | None":
+    def _vest_withholding(self, vested: float) -> "tuple | None":
         """Taxes withheld from a vest of ``vested`` under the job's withholding policy (None without one)."""
         job = self.job
-        if job.withholding is None:
+        if not job.withholds():
             return None
         ytd = job._ytd if job._ytd_year == self.model.year else None
-        prior_fica = (ytd.gross - ytd.wage_exclusions) if ytd is not None else 0.0
-        prior_fica += job._withholding_year()["fica_wages"]
-        return job.withhold(0.0, vested, vested, prior_fica)
+        prior_wages = (ytd.gross - ytd.wage_exclusions) if ytd is not None else 0.0
+        prior_wages += job._withholding_year()["payroll_wages"]
+        return job.withhold(0.0, vested, vested, prior_wages)
 
-    def _post_vest_withholding(self, taxes: "dict | None", account, vested: float) -> float:
+    def _post_vest_withholding(self, taxes: "tuple | None", account, vested: float) -> float:
         if taxes is None:
             return 0.0
-        return self.job.post_withholding(taxes, account, "RSU vest", supplemental=vested, fica_wages=vested)
+        return self.job.post_withholding(taxes, account, "RSU vest", supplemental=vested, payroll_wages=vested)
 
-    def _withhold_from_cash(self, taxes: "dict | None", vested: float, withheld: float) -> None:
+    def _withhold_from_cash(self, taxes: "tuple | None", vested: float, withheld: float) -> None:
         """Take a cash-settled vest's withholding back out of where the vest was paid."""
         if taxes is None:
             return
@@ -541,7 +543,7 @@ class StockPlan(LifeModelAgent):
         else:
             destination.balance -= withheld
 
-    def _dispose(self, vested: float, taxes: "dict | None" = None) -> None:
+    def _dispose(self, vested: float, taxes: "tuple | None" = None) -> None:
         """Sell the vested shares for cash, or hold them in a taxable brokerage account.
 
         Selling at vest realizes exactly zero capital gain: basis is fair market value at vest, so
@@ -549,7 +551,7 @@ class StockPlan(LifeModelAgent):
         with a holding period starting now, so only post-vest appreciation is ever taxed as a gain.
         """
         company = self.job.company
-        withheld = 0.0 if taxes is None else taxes["federal"] + taxes["ss"] + taxes["medicare"] + taxes["state"]
+        withheld = 0.0 if taxes is None else sum(item.employee for item in taxes)
         if self.disposition == "sell":
             self.owner.receive_cash(vested, source=company, kind=FlowKind.VEST, cause="RSU vest (sold at vest)")
             self._withhold_from_cash(taxes, vested, withheld)
@@ -619,7 +621,7 @@ class StockPlan(LifeModelAgent):
         discount = market_value - contributions
         company = self.job.company
         # A disqualifying disposition: the discount is compensation on the W-2, not FICA wages (§3121(a)(22)).
-        owner.income.add_wages(ordinary_amount=discount, fica_wages=0.0, source="espp")
+        owner.income.add_wages(ordinary_amount=discount, fica_wages=0.0, source="espp", origin=self.job)
         self.espp_discount_total += discount
         self.stat_gross_income += discount
         account = self.brokerage_account

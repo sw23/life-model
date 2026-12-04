@@ -1,12 +1,15 @@
 ---
 name: refresh-financial-data
-description: Annual refresh of tax/retirement/Social Security constants (brackets, standard deduction, contribution limits, wage base, credits, AMT/QBI, withholding tables, ACA, Medicare, state packs, bend points, COLA, RMD rules). Use when asked to update tax data, add a new tax year, or when values in config/financial_defaults.yaml are stale.
+description: Annual refresh of tax/retirement/Social Security constants (brackets, standard deduction, contribution limits, wage base, credits, AMT/QBI, withholding tables, ACA, Medicare, state packs, bend points, COLA, RMD rules), and the Canadian pack's data (CRA, ESDC, Ontario). Use when asked to update tax data, add a new tax year, or when values in countries/us/data/financial_defaults.yaml are stale.
 ---
 
 # Refreshing financial data
 
-All simulation constants live in `src/life_model/config/data/financial_defaults.yaml`, validated
-by `config/models.py` (`extra='forbid'` everywhere, so a misspelled key fails at load). The point of
+The U.S. constants live in `src/life_model/countries/us/data/financial_defaults.yaml` and the neutral sections
+(economy, insurance products, credit cards, medical inflation) in `src/life_model/config/data/base_defaults.yaml`,
+validated by `countries/us/config.py` and `config/models.py` (`extra='forbid'` everywhere, so a misspelled key fails
+at load). A test compares every leaf of the merged U.S. tree with `src/life_model/tests/fixtures/us_config_leaves.txt`:
+regenerate it after a refresh (`test_config_data.write_snapshot()`) and review its diff. The point of
 this skill is that refreshes are complete, sourced, and don't silently break.
 `docs/configuration.md` describes every key, its source and its projection rule — read its
 "Year-indexed tax parameters" and "Withholding, estimated tax and the premium tax credit" sections
@@ -32,7 +35,7 @@ there — don't add live values to it.
 |---|---|---|
 | `tax_years.<year>` core | standard deduction and brackets per status (separate = joint halved unless set), §63(f) `additional_standard_deduction`, `capital_gains` breakpoints, SS wage base, `gift_exclusion`, `ctc_per_child` / `ctc_refundable_max`, `salt` cap and phase-out threshold, `kiddie_tax`, `ltc_premium_limits`, `student_loan_phaseout`, `amt`, `qbi`, `eitc` | IRS Rev. Proc. inflation adjustments (Oct; e.g. Rev. Proc. 2025-32 for 2026); SSA COLA fact sheet (Oct) for the wage base |
 | `tax_years.<year>` retirement | `limit_401k_base`, `limit_401k_catch_up`, `limit_401k_catch_up_60_63`, `limit_415c`, `limit_ira`, `limit_ira_catch_up`, `ira_phaseouts`, `savers_credit`, `qcd_limit`, `compensation_limit`, `rmd_start_age` | IRS retirement-limits notice (Nov; e.g. Notice 2025-67) |
-| `tax_years.<year>` health & payroll | `limit_hsa_self` / `limit_hsa_family` (May Rev. Proc.), `limit_health_fsa`, `limit_commuter_monthly`, `dependent_care` | IRS Rev. Procs.; IRC §21/§129 as amended by OBBBA |
+| `tax_years.<year>` health & payroll | `limit_hsa_self` / `limit_hsa_family` (May Rev. Proc.), `limit_health_fsa`, `limit_commuter_monthly`, `dependent_care`, `foreign_earned_income_exclusion` (§911, Form 2555) | IRS Rev. Procs.; IRC §21/§129 as amended by OBBBA |
 | `tax_years.<year>.withholding` | Pub. 15-T Worksheet 1A amounts and annual percentage-method tables; supplemental rates | IRS Pub. 15-T (Dec), Pub. 15 |
 | `tax_years.<year>.premium_tax_credit`, `qualifying_relative_income_limit` | Form 8962 applicable-percentage bands, the poverty guideline the return uses, 400% cap, repayment limits; §152(d)(1)(B) amount | IRS Rev. Proc. (applicable percentage, ~Jul); HHS poverty guidelines; Form 8962 instructions |
 | `tax.federal.estimated_tax.underpayment_rates` | IRS individual underpayment rate per quarter (append quarters) | IRS quarterly interest-rate news releases (IRC §6621(a)(2)) |
@@ -44,7 +47,7 @@ there — don't add live values to it.
 | `tax.state.packs.<STATE>.years.<year>` | brackets or flat rate per status, state standard deduction, exemptions/credits, retirement-income and Social Security treatment, capital gains | each state's department of revenue (every pack is stamped with its sources); clear `TODO(verify)` items once the state publishes |
 | `dependents` | child-cost bands | Child Care Aware, USDA/Brookings, College Board |
 | `accounts.plan_529` | annual contribution limit (gift exclusion) | IRS Rev. Proc. |
-| `people/mortality.py` | SSA period life table (male / female death probabilities, ages 0-119) | SSA OACT period life table, refreshed with each Trustees Report (`table4c6.html`) |
+| `countries/us/mortality.py` | SSA period life table (male / female death probabilities, ages 0-119) | SSA OACT period life table, refreshed with each Trustees Report (`table4c6.html`) |
 
 ### Fixed by statute or rule — re-check only when the law changes
 
@@ -56,9 +59,46 @@ there — don't add live values to it.
 | `tax.federal.charitable`, `credits.education`, `credits.savers_credit_last_year` | 60% cash / 30% appreciated-property limits, carryover, non-itemizer deduction, 0.5% floor, §68 limit; §25A phase-outs; saver's credit sunset | IRC §170, §68, §25A; OBBBA; SECURE 2.0 §103 |
 | `tax.federal.niit`, `capital_loss_ordinary_offset`, `mortgage_interest_*`, `tax.fica.medicare_additional_rate_threshold`, `social_security.benefit_taxation` | unindexed statutory thresholds (never projected) | IRC §1411, §1211(b), §163(h)(3), §3101(b)(2), §86 |
 | `tax.federal.estimated_tax` (except the rates) | Form 2210 safe-harbor rules and the $1,000 threshold | IRC §6654 |
-| `tax.self_employment` (defaults in `config/models.py`, `SelfEmploymentTaxConfig`; not in the YAML), `dependents.odc_per_dependent`, `actc_earned_income_threshold` | SE tax rules; ODC and the ACTC formula | IRC §1401-1402, §24 |
+| `tax.self_employment` (defaults in `countries/us/config.py`, `SelfEmploymentTaxConfig`; not in the YAML), `dependents.odc_per_dependent`, `actc_earned_income_threshold` | SE tax rules; ODC and the ACTC formula | IRC §1401-1402, §24 |
 | `retirement.early_withdrawal_penalty_rate`, `accounts.hsa.non_medical_penalty_*` | 10% / 20% additional taxes and ages | IRC §72(t), §223(f)(4) |
 | `debt.student_loan` | interest deduction cap; Repayment Assistance Plan tiers, credits, match, horizon, forgiveness taxability | IRC §221; OBBBA / studentaid.gov |
+
+## Canada (the CA pack)
+
+The Canadian data lives in `src/life_model/countries/ca/data/financial_defaults.yaml`, validated by
+`CAConfigModel` (`countries/ca/config.py`, `extra='forbid'`), one `tax_years.<year>` entry per published year with a
+section per area. Each section belongs to one feature of `countries/ca/features.py`; a feature's values arrive with
+the feature, and the refresh below keeps the filled ones current. Leave a section out rather than guess: the
+validator then names the feature (`country_data_incomplete`), which is the intended failure. The same rules apply as
+for the U.S.: primary sources only, a `# vintage:` stamp per section, years appended.
+
+| YAML key (`tax_years.<year>.`) | Feature | Values | Primary source (typical release) |
+|---|---|---|---|
+| `federal` | `federal_tax` | brackets, the lowest rate credits use, the basic personal amount and its phase-down, age, pension, Canada employment amounts, the medical and charitable parameters, dividend gross-ups and credits, the capital-gain inclusion rate, the AMT exemption and rate | CRA indexation release (each November, for the next year); the T1 General and Schedule 1 (January); Finance Canada budget documents for enacted rate changes |
+| `ontario` | `ontario_tax` | Ontario brackets and basic personal amount, surtax tiers, the Ontario Health Premium schedule, the tax reduction, the Ontario dividend credits | CRA ON428 and its worksheet (January); Ontario Ministry of Finance (the indexed amounts each fall, the budget each spring) |
+| `payroll` | `payroll` | the CPP basic exemption, YMPE and rates, CPP2's YAMPE and rate, EI's maximum insurable earnings, rate and employer multiple, the instalment threshold | CRA "CPP contribution rates, maximums and exemptions" and "EI premium rates and maximums" (each November); T4127 Payroll Deductions Formulas (January and July editions) |
+| `accounts.rrsp`, `accounts.tfsa` | `rrsp`, `tfsa` | the RRSP percent of earned income and dollar limit, the over-contribution allowance and tax; the TFSA annual limit, eligibility age and over-contribution tax | CRA "MP, DB, RRSP, DPSP, ALDA, TFSA limits, YMPE and the YAMPE" (updated each fall) |
+| `accounts.rrif` | `rrif` | the conversion age and the minimum withdrawal percent by age | CRA RRIF minimum amount factors (changes only with the law) |
+| `accounts.fhsa`, `accounts.hbp` | `fhsa`, `hbp` | FHSA annual and lifetime limits, carry-forward, participation period; the HBP withdrawal limit and repayment period | CRA FHSA guide; Guide RC4135 (change with budgets) |
+| `pensions` | `cpp`, `oas` | the CPP maximum at 65, the early and late adjustments, the death benefit; the full OAS pension by quarter, deferral and later-age increases, the recovery threshold and rate | ESDC / Service Canada CPP payment amounts (each January); OAS payment amounts (each quarter: January, April, July, October); the OAS recovery threshold (CRA, each November) |
+| `benefits` | `ccb`, `gst_credit` | CCB maximums by age band and phase-out; GST/HST credit amounts and phase-out | CRA CCB and GST/HST credit calculation sheets (each July, for the July-to-June benefit year) |
+| `housing` | `housing` | CMHC premiums by loan-to-value and the insured price cap; Ontario land transfer tax brackets and first-time-buyer refund; Toronto's municipal land transfer tax and rebate | CMHC mortgage loan insurance premiums; Ontario Ministry of Finance land transfer tax; City of Toronto (as changed) |
+| `death` | `death` | the Ontario Estate Administration Tax exemption and rate | Ontario Ministry of Finance (as changed) |
+| `health` | `health` | the Ontario Drug Benefit deductible and co-payment, long-term care co-payments, out-of-pocket bands | Ontario Ministry of Health; Ontario Ministry of Long-Term Care (co-payments each July) |
+
+**The benefit-year key.** A July release's CCB and GST/HST credit amounts are for the benefit year July of year
+`Y + 1` to June of `Y + 2`, which the `Y` return (adjusted family net income for `Y`) determines: put them under
+`tax_years.<Y>.benefits`, the year of the return, not the year of the release or of the payments (the release of
+July 2027 goes under `tax_years.2026`). The tax system reads them when it settles year `Y`
+(`CATaxSystem.household_benefits`).
+
+Outside the YAML: the Statistics Canada period life table (Table 13-10-0114-01, feature `life_table`, a module like
+`countries/us/mortality.py`); the CAD CPI (Table 18-10-0005-01) for the CAD economy series and the projection past
+the table (feature `indexation`); Bank of Canada annual average exchange rates for `config/data/realized_fx.yaml`.
+
+**After a refresh:** run `pytest src/life_model/tests/test_ca_pack.py` and the Canadian goldens
+(`test_household_goldens.py -k Canadian`), regenerate the status table if a feature's status changed
+(`python scripts/generate_country_status.py`), and add a golden year for the new tax year from the same sources.
 
 ## Procedure
 

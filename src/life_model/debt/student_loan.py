@@ -6,6 +6,7 @@ import html
 from enum import Enum
 
 from ..base_classes import Loan
+from ..jurisdiction import Jurisdiction
 from ..model import Event
 from ..people.person import Person
 from ..tax.income import IncomeType
@@ -54,6 +55,8 @@ class StudentLoan(Loan):
         schedule: str = "contract",
         deferment_until: int | None = None,
         qualifying_payments: int = 0,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         """Models a student loan for a person
 
@@ -97,6 +100,8 @@ class StudentLoan(Loan):
             remaining_months=remaining_months,
             extra_principal_monthly=extra_principal_monthly,
             schedule=schedule,
+            jurisdiction=jurisdiction,
+            currency=currency,
         )
         self.loan_type = loan_type
         self.school_name = school_name
@@ -196,9 +201,14 @@ class StudentLoan(Loan):
             self.forgiven_amount = self.principal
             self.principal = 0.0
             if cfg.forgiveness_taxable:
-                self.person.income.add(IncomeType.ORDINARY, self.forgiven_amount, source="debt_forgiveness")
+                self.person.income.add(
+                    IncomeType.ORDINARY, self.forgiven_amount, source="debt_forgiveness", origin=self
+                )
             self.model.event_log.add(
-                Event(f"{self.person.name}'s student loan forgiven: ${self.forgiven_amount:,.0f} after RAP payments")
+                Event(
+                    f"{self.person.name}'s student loan forgiven: "
+                    f"{self.model.format_money(self.forgiven_amount)} after RAP payments"
+                )
             )
         return payment
 
@@ -206,11 +216,20 @@ class StudentLoan(Loan):
         return self.model.config.debt.student_loan.repayment_assistance_plan
 
     def _borrower_agi(self) -> float:
-        """AGI from the borrower's most recent filed return, else this year's AGI so far."""
-        history = {year: agi for year, agi in self.person.agi_history.items() if year < self.model.year}
-        if history:
-            return history[max(history)]
-        return self.person.agi()
+        """The borrower's income the plan measures, in the loan's currency: the adjusted income
+        (``TaxSystem.adjusted_income``, in the system's currency, converted at this month's rate when the loan's
+        differs) the loan's country's tax system reports, from the most recent filed return, else this year's so
+        far."""
+        from ..countries import get_country
+
+        system = get_country(self.jurisdiction.country).tax_system
+        income = None if system is None else system.adjusted_income(self.person, self.model.year)
+        if income is None:
+            raise ValueError(
+                f"{self.person.name}'s Repayment Assistance Plan needs the adjusted income of "
+                f"{self.jurisdiction.country}'s tax system, which reports none"
+            )
+        return self.model.fx.convert(income, system.currency, self.currency)
 
     def rap_annual_payment(self, agi: float | None = None) -> float:
         """Required yearly payment under the Repayment Assistance Plan."""

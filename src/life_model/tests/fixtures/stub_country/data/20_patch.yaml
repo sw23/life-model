@@ -1,0 +1,4 @@
+# Merged after 10_pension.yaml (files load in name order): adds a year and overrides one value.
+max_pension_by_year:
+  2027: 10800
+pension_age: 67

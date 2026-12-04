@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 from ..base_classes import FinancialAccount
 from ..economy import annual_to_monthly
+from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..model import Event, month_index, parse_year_month
 from ..tax.income import IncomeType
@@ -90,6 +91,8 @@ class FixedIncomeHolding(FinancialAccount):
         accrued_interest: float = 0.0,
         cost_basis: float | None = None,
         growth_pct: float | None = None,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         """A fixed-income holding.
 
@@ -128,7 +131,9 @@ class FixedIncomeHolding(FinancialAccount):
         if accrued_interest < 0:
             raise ValueError("accrued_interest must be non-negative")
         # A CD's interest accrued before the start is not in the statement's face: it is part of the value.
-        super().__init__(owner, face + (accrued_interest if kind == "cd" else 0.0))
+        super().__init__(
+            owner, face + (accrued_interest if kind == "cd" else 0.0), jurisdiction=jurisdiction, currency=currency
+        )
         self.kind = kind
         self.rate_pct = float(rate_pct)
         self.name = name or {"cd": "CD", "treasury": "Treasury", "i_bond": "I bond", "bond_fund": "Bond fund"}[kind]
@@ -180,7 +185,7 @@ class FixedIncomeHolding(FinancialAccount):
         self.model.ledger.post(
             amount, FlowKind.INTEREST, to_account=to_account or self, source=self.name, agent=self.person
         )
-        self.person.income.add(self.income_type, amount, source=f"{self.kind}_interest")
+        self.person.income.add(self.income_type, amount, source=f"{self.kind}_interest", origin=self)
 
     def i_bond_composite_rate(self) -> float:
         """The I bond's composite rate (percent a year) for the current six-month period."""
@@ -260,7 +265,7 @@ class FixedIncomeHolding(FinancialAccount):
         """Pay the holding out to the owner's bank at maturity (an I bond's deferred interest is taxed)."""
         amount = self.balance
         if self.kind in ("i_bond", "cd") and self.accrued_interest > 0:
-            self.person.income.add(self.income_type, self.accrued_interest, source=f"{self.kind}_interest")
+            self.person.income.add(self.income_type, self.accrued_interest, source=f"{self.kind}_interest", origin=self)
             self.accrued_interest = 0.0
         self.balance = 0.0
         self.matured = True
@@ -268,7 +273,9 @@ class FixedIncomeHolding(FinancialAccount):
             self.person.receive_cash(
                 amount, kind=FlowKind.TRANSFER, from_account=self, cause=f"{self.name} matured", source=self.name
             )
-            self.model.event_log.add(Event(f"{self.person.name}'s {self.name} matured: ${amount:,.0f} to the bank"))
+            self.model.event_log.add(
+                Event(f"{self.person.name}'s {self.name} matured: {self.model.format_money(amount)} to the bank")
+            )
 
     # --- redemption ---
 
@@ -294,18 +301,21 @@ class FixedIncomeHolding(FinancialAccount):
         if self.kind == "cd" and self.accrued_interest > 0:
             interest = self.accrued_interest * fraction
             self.accrued_interest -= interest
-            self.person.income.add(self.income_type, interest, source="cd_interest")
+            self.person.income.add(self.income_type, interest, source="cd_interest", origin=self)
         if self.kind == "cd" and not self.is_mature_now and self.early_withdrawal_penalty_months:
             lost = min(take, take * self.rate_pct / 12 / 100 * self.early_withdrawal_penalty_months)
             if lost > 0:
-                self.person.income.add_deduction(lost, source="early_withdrawal_penalty")
+                # The forfeited interest is deductible: negative ordinary income in the holding's currency.
+                self.person.income.add(
+                    IncomeType.ORDINARY, -lost, source="early_withdrawal_penalty", currency=self.currency
+                )
         elif self.kind == "i_bond":
             interest = self.accrued_interest * fraction
             if self.months_held < I_BOND_PENALTY_YEARS * 12:
                 lost = min(take, sum(self._recent_interest) * fraction)
             self.accrued_interest -= interest
             if interest - lost > 0:
-                self.person.income.add(self.income_type, interest - lost, source="i_bond_interest")
+                self.person.income.add(self.income_type, interest - lost, source="i_bond_interest", origin=self)
         elif self.kind == "bond_fund":
             basis = self.cost_basis * fraction
             self.cost_basis -= basis
@@ -313,7 +323,7 @@ class FixedIncomeHolding(FinancialAccount):
             if gain != 0:
                 long_term = self.months_held >= 12
                 income_type = IncomeType.LONG_TERM_CAPITAL_GAIN if long_term else IncomeType.SHORT_TERM_CAPITAL_GAIN
-                self.person.income.add(income_type, gain, source="bond_fund_sale")
+                self.person.income.add(income_type, gain, source="bond_fund_sale", origin=self)
         if lost > 0:
             self.model.ledger.post(
                 lost,

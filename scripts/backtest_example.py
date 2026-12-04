@@ -34,11 +34,17 @@ REPORT = ROOT / "docs" / "backtest-2020-2025.md"
 YEARS = range(2020, 2026)
 
 
+def _realized_usd() -> dict:
+    """The USD block of the realized series (the file is one block per currency)."""
+    data = yaml.safe_load(REALIZED.read_text(encoding="utf-8"))
+    return data.get("USD", data)
+
+
 def _k401(year_end_deposit: bool = False) -> dict[int, float]:
     """The 401(k)'s December 31 balances: each month's deposit (a twelfth of 13% of the year's pay)
     arrives at the start of the month and earns that month's return, or with ``year_end_deposit`` at
     the end of the month (earning the month after it)."""
-    data = yaml.safe_load(REALIZED.read_text(encoding="utf-8"))
+    data = _realized_usd()
     awi, equity = data["avg_wage_index"], data["sp500_total_return_pct"]
     salary, balance = 90000.0, 150000.0
     out = {}
@@ -54,7 +60,7 @@ def _k401(year_end_deposit: bool = False) -> dict[int, float]:
 
 
 def statements() -> dict[int, dict[str, float]]:
-    data = yaml.safe_load(REALIZED.read_text(encoding="utf-8"))
+    data = _realized_usd()
     equity = data["sp500_total_return_pct"]
     roth, brokerage = 30000.0, 50000.0
     k401_by_year = _k401()

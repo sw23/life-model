@@ -17,11 +17,14 @@ from mesa.visualization import Slider, SolaraViz, make_plot_component
 from mesa.visualization.utils import update_counter
 
 from life_model.config.financial_config import FinancialConfig
-from life_model.config.models import DEFAULT_STATE_KEY
 from life_model.config.scenarios import list_scenarios
+from life_model.countries import DEFAULT_COUNTRY, get_country
+from life_model.countries.us.config import DEFAULT_STATE_KEY
+from life_model.currency import get_currency
 from life_model.model import LifeModel
 from life_model.people.family import Family
 from life_model.spec import HouseholdSpec, populate_model
+from life_model.tools import require_tool
 
 # Label used in the scenario dropdown for "use the packaged defaults" (scenario=None).
 SCENARIO_DEFAULT_LABEL = "(default)"
@@ -304,6 +307,7 @@ class DashboardLifeModel(LifeModel):
         # The sliders bound every value, and a retirement age below the current age is allowed (the
         # person retires in the first year), so the build skips the validator's errors.
         populate_model(self, self.household_spec, check=False)
+        require_tool("dashboard", self)  # a household in a country that does not declare the dashboard is refused
 
     def step(self):
         """Simulate one year: the engine's months through the next year end."""
@@ -348,10 +352,14 @@ model_params = {
 }
 
 
+#: The unit of the money axes: the symbol of the currency the dashboard's households report in.
+MONEY_UNIT = f"({get_country(DEFAULT_COUNTRY).currency.symbol})"
+
+
 def post_process_financial(ax):
     """Post-process financial plots to enhance readability."""
     ax.set_xlabel("Year")
-    ax.set_ylabel("Amount ($)")
+    ax.set_ylabel(f"Amount {MONEY_UNIT}")
     ax.grid(True)
     return ax
 
@@ -359,7 +367,7 @@ def post_process_financial(ax):
 def post_process_balance_comparison(ax):
     """Post-process balance comparison plots."""
     ax.set_xlabel("Year")
-    ax.set_ylabel("Bank Balance ($)")
+    ax.set_ylabel(f"Bank Balance {MONEY_UNIT}")
     ax.grid(True)
     return ax
 
@@ -367,7 +375,7 @@ def post_process_balance_comparison(ax):
 def post_process_retirement_savings(ax):
     """Post-process retirement savings plots."""
     ax.set_xlabel("Year")
-    ax.set_ylabel("401k Balance ($)")
+    ax.set_ylabel(f"401k Balance {MONEY_UNIT}")
     ax.grid(True)
     return ax
 
@@ -375,7 +383,7 @@ def post_process_retirement_savings(ax):
 def post_process_taxes_and_income(ax):
     """Post-process taxes and income plots."""
     ax.set_xlabel("Year")
-    ax.set_ylabel("Amount ($)")
+    ax.set_ylabel(f"Amount {MONEY_UNIT}")
     ax.grid(True)
     return ax
 
@@ -415,7 +423,7 @@ def LiquidityChart(model):
         ax.plot(when, -rows["Debt"].where(rows["Debt"] > 0, 0), label="-Debt", color="tab:red", alpha=0.5)
         ax.legend(loc="best")
     ax.set_xlabel("Year")
-    ax.set_ylabel("Month-end cash ($)")
+    ax.set_ylabel(f"Month-end cash ({get_currency(model.reporting_currency).symbol})")
     ax.set_title("Liquidity (monthly)")
     ax.grid(True)
     solara.FigureMatplotlib(fig)

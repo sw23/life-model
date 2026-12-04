@@ -6,6 +6,7 @@ import html
 from typing import TYPE_CHECKING, cast
 
 from ..base_classes import Investment
+from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..model import Event, LifeModel
 
@@ -25,6 +26,9 @@ class DonorAdvisedFund(Investment):
         growth_rate: float = 7.0,
         management_fee: float = 0.6,
         distribution_rate: float = 5.0,
+        *,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         """Models a donor advised fund for a person
 
@@ -36,7 +40,7 @@ class DonorAdvisedFund(Investment):
             management_fee: Annual management fee percentage (default 0.6%)
             distribution_rate: Percentage of balance to distribute to charity annually (default 5%)
         """
-        super().__init__(person, balance, growth_rate)
+        super().__init__(person, balance, growth_rate, jurisdiction=jurisdiction, currency=currency)
         self.fund_name = fund_name
         self.management_fee = management_fee
         self.distribution_rate = distribution_rate
@@ -115,7 +119,7 @@ class DonorAdvisedFund(Investment):
             self.stat_contributions_this_year += amount_withdrawn
             self.stat_total_contributions += amount_withdrawn
             model = cast(LifeModel, self.person.model)
-            event = f"{self.person.name} contributed ${amount_withdrawn:,.0f} to {self.fund_name} DAF"
+            event = f"{self.person.name} contributed {model.format_money(amount_withdrawn)} to {self.fund_name} DAF"
             model.event_log.add(Event(event))
 
         return amount_withdrawn
@@ -139,7 +143,9 @@ class DonorAdvisedFund(Investment):
 
         # Log distribution event
         model = cast(LifeModel, self.person.model)
-        model.event_log.add(Event(f"{self.fund_name} DAF distributed ${actual_distribution:,.0f} to charity"))
+        model.event_log.add(
+            Event(f"{self.fund_name} DAF distributed {model.format_money(actual_distribution)} to charity")
+        )
 
         return actual_distribution
 

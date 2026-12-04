@@ -7,9 +7,12 @@ import math
 from enum import Enum
 from typing import cast
 
+from ..health_system import health_system_for
+from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..model import Event, LifeModel, LifeModelAgent, month_index, snap_money
 from ..people.person import Person
+from ..situs import assign_situs
 from ..tax.income import IncomeType
 
 
@@ -75,6 +78,8 @@ class Insurance(LifeModelAgent):
         benefit_growth_pct: float = 0.0,
         lifetime_benefit_max: float | None = None,
         waive_premium_in_claim: bool = True,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
     ):
         """Models insurance coverage for a person
 
@@ -103,10 +108,12 @@ class Insurance(LifeModelAgent):
             benefits_taxable: DISABILITY: True when the premiums were paid by the employer or pre-tax
                 (benefits are then taxable income, IRC §104(a)(3), §105(a)); False (default): an
                 individually paid policy, whose benefits are tax-free.
-            marketplace: HEALTH bought on the ACA marketplace
-                (:class:`~life_model.tax.ptc.MarketplaceCoverage`; keyword-only): the premium
-                is paid a twelfth a month while coverage is active, net of any advance premium tax credit,
-                and the year's premium tax credit is figured on the return (Form 8962).
+            marketplace: HEALTH bought with a subsidy from the health system of the country the policy is in
+                (keyword-only), such as the U.S. ACA marketplace's
+                :class:`~life_model.countries.us.tax.ptc.MarketplaceCoverage`: the premium is paid a twelfth a month while
+                coverage is active, net of the system's advance subsidy
+                (:meth:`~life_model.health_system.HealthSystem.advance_premium_credit`; the U.S. figures the
+                year's premium tax credit on the return, Form 8962).
             benefit_growth_pct: LONG_TERM_CARE: an inflation rider (keyword-only): the annual benefit
                 (``coverage_amount``) and the lifetime maximum grow by this percent a year, compounded
                 from the policy's first year.
@@ -116,8 +123,9 @@ class Insurance(LifeModelAgent):
         """
         person, annual_premium, premium_increase_rate = owner, premium_annual, premium_increase_pct
         super().__init__(cast(LifeModel, person.model))
+        assign_situs(self, person, jurisdiction=jurisdiction, currency=currency)
         self.model: LifeModel = cast("LifeModel", self.model)
-        general_config = self.model.config.insurance.general
+        general_config = self.model.base_config.insurance.general
         if premium_increase_rate is None:
             premium_increase_rate = general_config.default_premium_increase_rate
         if max_claims_per_year is None:
@@ -162,8 +170,10 @@ class Insurance(LifeModelAgent):
         if marketplace is not None and insurance_type != InsuranceType.HEALTH:
             raise ValueError("marketplace coverage is a HEALTH policy")
         self.marketplace = marketplace
-        #: This year's covered months: ``(enrollment premium, SLCSP premium, advance credit)`` (Form 1095-A).
+        #: This year's covered months as the subsidy's health system records them (the U.S.: ``(enrollment premium,
+        #: SLCSP premium, advance credit)``, Form 1095-A).
         self.ptc_months: list[tuple[float, float, float]] = []
+        #: The subsidy's yearly estimate ``(year, monthly amount)``, kept by its health system.
         self._advance_estimate: tuple[int, float] | None = None
 
         # Register with model
@@ -242,7 +252,8 @@ class Insurance(LifeModelAgent):
         self.disability_claim = (month_index(self.model.year, self.model.month) + self.elimination_months, benefit)
         self.model.event_log.add(
             Event(
-                f"{self.person.name} filed a disability claim with {self.company}: ${benefit:,.0f}/month after "
+                f"{self.person.name} filed a disability claim with {self.company}: "
+                f"{self.model.format_money(benefit)}/month after "
                 f"{self.elimination_months} months"
             )
         )
@@ -256,9 +267,13 @@ class Insurance(LifeModelAgent):
         if month_index(self.model.year, self.model.month) < start or self.person.age_years_fractional >= end_age:
             return
         if self.benefits_taxable:
-            self.person.income.add(IncomeType.ORDINARY, benefit, source="disability_benefits")
+            self.person.income.add(IncomeType.ORDINARY, benefit, source="disability_benefits", origin=self)
         self.person.receive_cash(
-            benefit, source=f"{self.company} (disability insurance)", kind=FlowKind.BENEFIT, cause="disability benefit"
+            benefit,
+            source=f"{self.company} (disability insurance)",
+            kind=FlowKind.BENEFIT,
+            cause="disability benefit",
+            currency=self.currency,
         )
         self.stat_disability_benefits = snap_money(self.stat_disability_benefits + benefit)
 
@@ -279,7 +294,7 @@ class Insurance(LifeModelAgent):
         if not self.is_coverage_active:
             return False
 
-        self.person.spending.add_expense(self.annual_premium, category="insurance_premium")
+        self.person.spending.add_expense(self.annual_premium, category="insurance_premium", currency=self.currency)
         self.stat_premiums_paid += self.annual_premium
         self.premium_paid_year = (self.model.year, self.annual_premium)
         return True
@@ -322,7 +337,10 @@ class Insurance(LifeModelAgent):
         self.process_claim(claim, charge_loss=charge_loss)
 
         self.model.event_log.add(
-            Event(f"{self.person.name} filed {self.insurance_type.value} claim for ${claim_amount:,.0f}")
+            Event(
+                f"{self.person.name} filed {self.insurance_type.value} claim for "
+                f"{self.model.format_money(claim_amount)}"
+            )
         )
         return claim
 
@@ -360,11 +378,14 @@ class Insurance(LifeModelAgent):
                 source=f"{self.company} ({self.insurance_type.value} insurance)",
                 kind=FlowKind.BENEFIT,
                 cause=f"{self.insurance_type.value} claim payout",
+                currency=self.currency,
             )
             self.stat_deductibles_paid += claim.deductible
             self.stat_claims_paid_out += claim.payout_amount
 
-            self.model.event_log.add(Event(f"{self.person.name} received ${claim.payout_amount:,.0f} insurance payout"))
+            self.model.event_log.add(
+                Event(f"{self.person.name} received {self.model.format_money(claim.payout_amount)} insurance payout")
+            )
             return True
         else:
             claim.status = ClaimStatus.DENIED
@@ -392,7 +413,10 @@ class Insurance(LifeModelAgent):
         self.base_annual_premium *= coverage_ratio
 
         self.model.event_log.add(
-            Event(f"{self.person.name} updated {self.insurance_type.value} coverage to ${new_coverage_amount:,.0f}")
+            Event(
+                f"{self.person.name} updated {self.insurance_type.value} coverage to "
+                f"{self.model.format_money(new_coverage_amount)}"
+            )
         )
 
     def get_claim_history(self, year: int | None = None) -> list[InsuranceClaim]:
@@ -425,8 +449,8 @@ class Insurance(LifeModelAgent):
 
     def pre_step(self):
         """Pay the annual premium in the first month of each year (January, or the start month); a
-        disability claim's monthly benefit (premiums are waived while it is open). Marketplace coverage pays
-        a twelfth of the premium each covered month, net of the advance premium tax credit."""
+        disability claim's monthly benefit (premiums are waived while it is open). Subsidized coverage pays
+        a twelfth of the premium each covered month, net of the advance subsidy."""
         if self.marketplace is not None:
             self._marketplace_month()
             return
@@ -440,45 +464,17 @@ class Insurance(LifeModelAgent):
         self._pay_disability_benefit()
 
     def _marketplace_month(self) -> None:
+        """A covered month of a subsidized policy: the policy's health system pays its advance subsidy toward the
+        month's premium (:meth:`~life_model.health_system.HealthSystem.advance_premium_credit`) and the person pays
+        the rest."""
         if self.model.is_year_start:
             self.ptc_months = []
         if self.person.is_deceased or not self.is_coverage_active:
             return
         premium = self.annual_premium / 12
-        growth = self.annual_premium / self.base_annual_premium if self.base_annual_premium else 1.0
-        slcsp = self.marketplace.slcsp_monthly * growth
-        advance = self._advance_monthly(premium, slcsp)
-        self.ptc_months.append((premium, slcsp, advance))
-        self.person.spending.add_expense(premium - advance, category="insurance_premium")
+        advance = health_system_for(self.jurisdiction.country).advance_premium_credit(self, premium)
+        self.person.spending.add_expense(premium - advance, category="insurance_premium", currency=self.currency)
         self.stat_premiums_paid += premium - advance
-
-    def _advance_monthly(self, premium: float, slcsp: float) -> float:
-        """This month's advance premium tax credit (1095-A column C)."""
-        advance = self.marketplace.advance_monthly
-        if advance is None:
-            return 0.0
-        if advance != "estimate":
-            return min(float(advance), premium)
-        year = self.model.year
-        if self._advance_estimate is None or self._advance_estimate[0] != year:
-            self._advance_estimate = (year, self._estimate_advance(premium, slcsp))
-        return self._advance_estimate[1]
-
-    def _estimate_advance(self, premium: float, slcsp: float) -> float:
-        """The marketplace's estimate: the monthly credit last year's household income would earn (no
-        estimate without a prior return)."""
-        from ..people.tax_unit import TaxUnit
-        from ..tax.household import dependent_counts
-        from ..tax.ptc import estimated_advance_monthly
-
-        params = self.model.year_config.tax.federal.premium_tax_credit
-        income = self.person.agi_history.get(self.model.year - 1)
-        if params is None or income is None:
-            return 0.0
-        unit = TaxUnit.for_member(self.person)
-        counts = dependent_counts(unit)
-        size = (2 if unit.filing_status.name == "MARRIED_FILING_JOINTLY" else 1) + counts["ctc"] + counts["other"]
-        return estimated_advance_monthly(income, size, premium, slcsp, unit.filing_status, params)
 
     def _repr_html_(self):
         desc = "<ul>"

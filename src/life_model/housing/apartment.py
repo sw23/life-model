@@ -6,8 +6,10 @@
 import html
 from typing import ClassVar
 
+from ..jurisdiction import Jurisdiction
 from ..model import LifeModelAgent
 from ..people.person import Person
+from ..situs import assign_situs
 
 
 class Apartment(LifeModelAgent):
@@ -16,7 +18,16 @@ class Apartment(LifeModelAgent):
     # The rent escalator runs at year end, after the year's taxes (0).
     STEP_PRIORITY: ClassVar[dict[str, int]] = {"on_year_end": 10}
 
-    def __init__(self, owner: Person, name: str, rent_monthly: float, rent_growth_pct: float | None = 5):
+    def __init__(
+        self,
+        owner: Person,
+        name: str,
+        rent_monthly: float,
+        rent_growth_pct: float | None = 5,
+        *,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
+    ):
         """Apartment
 
         Args:
@@ -27,6 +38,7 @@ class Apartment(LifeModelAgent):
                 increase with the economy's inflation each year. Defaults to 5.
         """
         super().__init__(owner.model)
+        assign_situs(self, owner, jurisdiction=jurisdiction, currency=currency)
         self.name = name
         self.monthly_rent = rent_monthly
         self._yearly_increase_override = rent_growth_pct

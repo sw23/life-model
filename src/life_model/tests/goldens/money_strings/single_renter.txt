@@ -1,0 +1,268 @@
+## life-model run --example single_renter --seed 1
+Year    Income    Taxes  Spending  Housing  Bank Balance      Debt   Net Worth
+2026   $89,250  $19,064   $30,880  $25,200       $15,465   $21,608     $82,549
+2027   $91,928  $19,835   $31,815  $26,082       $18,660   $18,553    $105,909
+2028   $94,685  $20,628   $32,784  $26,995       $21,747   $15,325    $130,857
+2029   $97,526  $21,456   $33,783  $27,940       $24,704   $11,915    $157,498
+2030  $100,452  $22,299   $34,813  $28,918       $27,532    $8,314    $185,968
+2031  $103,465  $22,320   $35,874  $32,192            $0  $271,345    $223,537
+2032  $106,569  $22,798   $36,968  $32,545        $2,076  $263,957    $270,918
+2033  $109,766  $23,784   $38,096  $32,909        $8,326  $259,885    $321,817
+2034  $113,059  $24,763   $39,259  $33,286       $15,629  $256,070    $376,354
+2035  $116,451  $25,773   $40,457  $33,675       $23,511  $252,011    $434,750
+2036  $119,945  $26,804   $56,964  $34,077       $16,699  $247,690    $481,959
+2037  $123,543  $27,959   $43,650  $34,492       $24,950  $243,091    $547,977
+2038  $127,249  $29,173   $44,997  $34,522       $34,081  $238,196    $618,875
+2039  $131,067  $30,430   $46,387  $34,185       $44,483  $232,986    $695,320
+2040  $134,999  $31,724   $47,820  $34,669       $55,364  $227,442    $776,811
+2041  $139,049  $32,834   $49,298  $35,170       $66,956  $221,541    $863,892
+2042  $143,220  $33,963   $50,823  $35,689       $79,295  $215,260    $956,932
+2043  $147,517  $35,138   $52,396  $36,226       $92,385  $208,575  $1,056,293
+2044  $151,942  $36,341   $54,018  $36,782      $106,256  $201,460  $1,162,383
+2045  $156,500  $37,571   $55,691  $37,357      $120,935  $193,888  $1,275,637
+2046  $161,195  $38,848   $57,418  $37,952      $136,433  $185,828  $1,396,501
+2047  $166,031  $40,173   $59,198  $38,567      $152,761  $177,250  $1,525,451
+2048  $171,012  $41,530   $61,036  $39,204      $169,949  $168,120  $1,663,010
+2049  $176,143  $42,933   $62,931  $39,864      $188,011  $158,403  $1,809,726
+2050  $181,427  $44,361   $64,887  $40,546      $206,987  $148,062  $1,966,203
+2051  $186,870  $45,850   $66,904  $41,253      $226,882  $137,054  $2,133,052
+2052  $192,476  $47,382   $68,986  $41,984      $247,718  $125,339  $2,310,943
+2053  $198,250  $48,957   $71,134  $42,741      $269,522  $112,871  $2,500,593
+2054  $204,198  $50,613   $73,350  $43,524      $292,282   $99,600  $2,702,730
+2055  $210,323  $52,343   $75,637  $44,335      $315,997   $85,476  $2,918,142
+2056  $216,633  $54,186   $77,996  $45,174      $340,627   $70,443  $3,147,632
+2057  $223,132  $56,032   $80,431  $46,043      $366,243   $54,443  $3,392,175
+2058  $229,826  $57,925   $82,944  $46,942      $392,876   $37,414  $3,652,765
+2059  $236,721  $59,874   $85,537  $47,873      $420,549   $19,290  $3,930,453
+2060  $243,823  $61,881   $88,213  $48,837      $449,283        $0  $4,226,364
+2061  $171,411  $36,076   $98,672  $29,885      $445,843        $0  $4,478,204
+2062        $0       $0  $113,221  $30,918      $303,606        $0  $4,587,874
+2063        $0       $0  $117,133  $31,987      $200,830        $0  $4,753,425
+2064        $0       $0  $121,189  $33,094      $159,013        $0  $4,997,453
+2065        $0       $0  $125,392  $34,240      $114,977        $0  $5,257,960
+2066        $0       $0  $129,751  $35,426       $68,617        $0  $5,536,094
+2067        $0       $0  $123,129  $33,600            $0        $0          $0
+2068        $0       $0        $0       $0            $0        $0          $0
+2069        $0       $0        $0       $0            $0        $0          $0
+2070        $0       $0        $0       $0            $0        $0          $0
+2071        $0       $0        $0       $0            $0        $0          $0
+2072        $0       $0        $0       $0            $0        $0          $0
+2073        $0       $0        $0       $0            $0        $0          $0
+2074        $0       $0        $0       $0            $0        $0          $0
+2075        $0       $0        $0       $0            $0        $0          $0
+2076        $0       $0        $0       $0            $0        $0          $0
+2077        $0       $0        $0       $0            $0        $0          $0
+2078        $0       $0        $0       $0            $0        $0          $0
+2079        $0       $0        $0       $0            $0        $0          $0
+2080        $0       $0        $0       $0            $0        $0          $0
+2081        $0       $0        $0       $0            $0        $0          $0
+2082        $0       $0        $0       $0            $0        $0          $0
+2083        $0       $0        $0       $0            $0        $0          $0
+2084        $0       $0        $0       $0            $0        $0          $0
+2085        $0       $0        $0       $0            $0        $0          $0
+2086        $0       $0        $0       $0            $0        $0          $0
+
+Single renter: 2026-2086, seed 1, nominal dollars
+final net worth (2086): $0
+totals: income $5,567,652, taxes $1,323,620, spending $2,761,863, housing $1,526,898, interest paid $333,667
+net worth peak: $5,536,094 in 2066 (nominal); $1,697,127 in 2066 (start-year dollars)
+lowest cash (year-end bank balance): $0 in 2067 (nominal); $0 in 2067 (start-year dollars)
+lowest cash after everyone retires: $0 in 2067 (nominal); $0 in 2067 (start-year dollars)
+shortfall years (bills carried as debt): none
+conservation check: passed in every year (checked in nominal dollars)
+
+## explain 2026
+# 2026
+
+All amounts in nominal dollars.
+
+## Income
+- wage from Example Analytics (Sam): $85,000
+- match from Example Analytics (Sam): $3,400
+- interest from Neighborhood Credit Union (Sam): $153
+- bonus from Example Analytics (Sam): $4,250
+
+## Growth and other inflows
+- growth (market): $5,493
+
+## Bills
+- spending: living expenses: $30,000
+- premium: insurance premium: $180
+- spending: medical: $700
+- housing: rent: Downtown apartment: $25,200
+- debt service: interest: Everyday Card: $27
+- debt service: interest: State University: $1,275
+- debt service: principal: Everyday Card: $1,800
+- debt service: principal: State University: $2,892
+- taxes: $19,064 (see the returns below)
+
+## How they were paid
+- from cash on hand (income and bank balances): $81,138
+
+## Savings moves
+- contribution: pre-tax 401k deferral → Sam's Job401kAccount: $6,800
+
+## Tax returns
+### Sam (single, CA)
+- total income $82,603, adjustments $1,275, AGI $81,328
+- standard deduction $16,100 → taxable income $65,228
+- federal: ordinary $9,062 + preferential $0 + NIIT $0 − credits (none) + penalties (none) = $9,062
+- state $3,174, Social Security $5,534, Medicare $1,294; total $19,064
+- marginal rate 22%, effective federal rate 11.1%
+
+## Net worth
+- $60,700 → $82,549 ($21,849): inflows $98,296, outflows $76,446
+
+## Events
+- none
+
+## explain 2030
+# 2030
+
+All amounts in nominal dollars.
+
+## Income
+- wage from Example Analytics (Sam): $95,668
+- match from Example Analytics (Sam): $3,827
+- interest from Neighborhood Credit Union (Sam): $226
+- bonus from Example Analytics (Sam): $4,783
+
+## Growth and other inflows
+- growth (market): $10,560
+
+## Bills
+- spending: living expenses: $33,765
+- premium: insurance premium: $197
+- spending: medical: $851
+- housing: rent: Downtown apartment: $28,918
+- debt service: interest: State University: $565
+- debt service: principal: State University: $3,602
+- taxes: $22,299 (see the returns below)
+
+## How they were paid
+- from cash on hand (income and bank balances): $90,197
+
+## Savings moves
+- contribution: pre-tax 401k deferral → Sam's Job401kAccount: $7,653
+
+## Tax returns
+### Sam (single, CA)
+- total income $93,024, adjustments $565, AGI $92,459
+- standard deduction $18,100 → taxable income $74,359
+- federal: ordinary $10,405 + preferential $0 + NIIT $0 − credits (none) + penalties (none) = $10,405
+- state $4,210, Social Security $6,228, Medicare $1,457; total $22,299
+- marginal rate 22%, effective federal rate 11.3%
+
+## Net worth
+- $157,498 → $185,968 ($28,470): inflows $115,065, outflows $86,595
+
+## Events
+- none
+
+## explain 2040
+# 2040
+
+All amounts in nominal dollars.
+
+## Income
+- wage from Example Analytics (Sam): $128,570
+- match from Example Analytics (Sam): $5,143
+- interest from Neighborhood Credit Union (Sam): $381
+- bonus from Example Analytics (Sam): $6,429
+
+## Growth and other inflows
+- growth (market): $32,557
+- growth (housing market): $17,080
+
+## Bills
+- spending: living expenses: $45,378
+- premium: insurance premium: $264
+- spending: medical: $2,178
+- housing: property tax: Condo: $4,697
+- housing: home insurance: Condo: $1,281
+- housing: maintenance: Condo: $3,262
+- housing: hoa: Condo: $5,480
+- housing: interest: mortgage on Condo: $14,405
+- housing: principal: mortgage on Condo: $5,545
+- taxes: $31,724 (see the returns below)
+
+## How they were paid
+- from cash on hand (income and bank balances): $114,213
+
+## Savings moves
+- contribution: pre-tax 401k deferral → Sam's Job401kAccount: $10,286
+
+## Tax returns
+### Sam (single, CA)
+- total income $125,094, adjustments $0, AGI $125,094
+- itemized deduction $24,405 → taxable income $100,689
+- federal: ordinary $14,152 + preferential $0 + NIIT $0 − credits (none) + penalties (none) = $14,152
+- state $7,245, Social Security $8,370, Medicare $1,957; total $31,724
+- marginal rate 22%, effective federal rate 11.3%
+
+## Net worth
+- $695,320 → $776,811 ($81,491): inflows $190,159, outflows $108,668
+
+## Events
+- none
+
+## explain 2050
+# 2050
+
+All amounts in nominal dollars.
+
+## Income
+- wage from Example Analytics (Sam): $172,787
+- match from Example Analytics (Sam): $6,911
+- interest from Neighborhood Credit Union (Sam): $1,167
+- bonus from Example Analytics (Sam): $8,639
+
+## Growth and other inflows
+- growth (market): $81,142
+- growth (housing market): $25,282
+
+## Bills
+- spending: living expenses: $60,984
+- premium: insurance premium: $355
+- spending: medical: $3,548
+- housing: property tax: Condo: $6,953
+- housing: home insurance: Condo: $1,896
+- housing: maintenance: Condo: $4,384
+- housing: hoa: Condo: $7,365
+- housing: interest: mortgage on Condo: $9,607
+- housing: principal: mortgage on Condo: $10,342
+- taxes: $44,361 (see the returns below)
+
+## How they were paid
+- from cash on hand (income and bank balances): $149,794
+
+## Savings moves
+- contribution: pre-tax 401k deferral → Sam's Job401kAccount: $13,823
+
+## Tax returns
+### Sam (single, CA)
+- total income $168,771, adjustments $0, AGI $168,771
+- standard deduction $32,750 → taxable income $136,021
+- federal: ordinary $19,176 + preferential $0 + NIIT $0 − credits (none) + penalties (none) = $19,176
+- state $11,307, Social Security $11,248, Medicare $2,631; total $44,361
+- marginal rate 22%, effective federal rate 11.4%
+
+## Net worth
+- $1,809,726 → $1,966,203 ($156,477): inflows $295,930, outflows $139,452
+
+## Events
+- none
+
+## events
+2031-01 Sam sold $914 of Sam's BrokerageAccount (Example Brokerage) to raise cash for purchase of Condo
+2031-01 Sam bought Condo for $300,000 (down + closing $36,000)
+2031-01 Life event: Sam leaves the apartment and buys a condo
+2031-01 Sam sold $6,206 of Sam's BrokerageAccount (Example Brokerage) to pay 2031-01 bills
+2031-12 Sam sold $229 of Sam's BrokerageAccount (Example Brokerage) to fund 2031 taxes
+2036-08 Life event: Sabbatical travel
+2056-02 Sam reached retirement age (age 59.5)
+2061-08 Sam enrolled in Medicare at age 65
+2061-08 Sam retired from Example Analytics
+2067-12 Sam died at age 71
+2067-12 Sam's estate paid $34,003 in end-of-life costs (funeral + final medical)
+2067-12 Sam's estate had no beneficiary; assets dissolved

@@ -9,7 +9,7 @@ from decimal import ROUND_DOWN, Decimal
 from typing import TYPE_CHECKING
 
 from ..model import snap_money
-from ..people.tax_unit import TaxUnit
+from ..people.payment_unit import PaymentUnit
 
 if TYPE_CHECKING:
     from ..people.person import Person
@@ -40,7 +40,7 @@ def _money(value: Decimal | float, name: str) -> Decimal:
 
 
 def _bank_cash(owner: "Person") -> Decimal:
-    balance = snap_money(TaxUnit.for_member(owner).bank_account_balance)
+    balance = snap_money(PaymentUnit.for_member(owner).bank_account_balance)
     return Decimal(str(balance)).quantize(_CENT, rounding=ROUND_DOWN)
 
 
@@ -48,7 +48,7 @@ def _bank_cash_after_tax(owner: "Person") -> Decimal:
     """The household's bank cash less the tax it still owes this year and from last year's return."""
     from ..policies import unit_tax_holdback
 
-    unit = TaxUnit.for_member(owner)
+    unit = PaymentUnit.for_member(owner)
     balance = snap_money(max(0.0, unit.bank_account_balance - unit_tax_holdback(unit)))
     return Decimal(str(balance)).quantize(_CENT, rounding=ROUND_DOWN)
 
@@ -61,14 +61,18 @@ def check_cash_purchase(
     principal: float,
     closing_costs: float,
     current_value: float | None,
+    transfer_tax: float = 0.0,
 ) -> None:
-    """Check purchase funding before registering a home or a mortgage."""
+    """Check purchase funding before registering a home or a mortgage (``transfer_tax``: the home's country's tax
+    at closing, :func:`closing_transfer_tax`)."""
     price_amount = _money(price, "price")
     down = _money(down_payment, "down_payment")
     mortgage = _money(principal, "principal")
     if price_amount <= 0 or down + mortgage != price_amount or current_value not in (None, price):
         raise ValueError("A cash-funded purchase needs a positive price covered by the down payment and mortgage")
     shortfall = down + _money(closing_costs, "closing_costs") - _bank_cash(owner)
+    if transfer_tax:
+        shortfall += _money(transfer_tax, "transfer_tax")
     if shortfall > 0:
         raise ClosingShortfall(shortfall)
 
@@ -83,16 +87,20 @@ def cash_funded_down_payment(
     mortgage_limit: Decimal | float,
     down_payment_fraction: Decimal | float = Decimal(1),
     extra_down_payment: Decimal | float = Decimal(0),
+    transfer_tax: Decimal | float = Decimal(0),
 ) -> Decimal:
     """Calculate a closing down payment from bank cash without moving balances or creating a loan.
 
     The required down payment (the minimum, or what the mortgage limit leaves) may use all bank cash
     above the closing costs and floor. The optional share above it (``down_payment_fraction`` and
     ``extra_down_payment``) comes only from cash left after the year's unpaid tax, so an optional
-    payment doesn't leave that tax to forced sales.
+    payment doesn't leave that tax to forced sales. ``transfer_tax`` (the home's country's tax at closing,
+    :func:`closing_transfer_tax`) is paid with the closing costs.
     """
     price = _money(price, "price")
     costs = _money(closing_costs, "closing_costs")
+    if transfer_tax:
+        costs += _money(transfer_tax, "transfer_tax")
     retained = _money(cash_floor, "cash_floor")
     minimum = _money(minimum_down_payment, "minimum_down_payment")
     limit = _money(mortgage_limit, "mortgage_limit")
@@ -110,3 +118,23 @@ def cash_funded_down_payment(
     optional = max(Decimal(0), min(available, _bank_cash_after_tax(owner) - costs - retained))
     preferred = min(optional, (optional * fraction + extra).quantize(_CENT, rounding=ROUND_DOWN))
     return min(price, max(required, preferred))
+
+
+def closing_transfer_tax(owner: "Person", price: float, *, jurisdiction=None) -> float:
+    """The transfer tax at closing on a home bought by ``owner`` for ``price``, in whole cents of the owner's payment
+    currency: the :meth:`~life_model.property_rules.PropertyRules.transfer_tax` of the home's country (its
+    ``jurisdiction``, by default the owner's residence). 0.0 for a country without one (the U.S.)."""
+    from ..countries import get_country
+    from ..model import round_money
+    from ..situs import resolve_situs
+
+    place, _ = resolve_situs(owner, jurisdiction=jurisdiction)
+    rules = get_country(place.country).property_rules
+    charge = None if rules is None else rules.transfer_tax(None, price)
+    if charge is None or charge.amount <= 0:
+        return 0.0
+    amount = charge.amount
+    currency = PaymentUnit.for_member(owner).currency
+    if charge.currency != currency:
+        amount = owner.model.fx.convert(amount, charge.currency, currency)
+    return round_money(amount)

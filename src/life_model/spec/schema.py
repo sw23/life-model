@@ -16,7 +16,7 @@ Conventions (enforced by the field types and :mod:`life_model.spec.validate`):
 * **Units.** Every rate field ends in ``_pct`` and is a percentage: ``4.5`` means 4.5%. A value in
   ``(0, 1)`` on a field whose typical magnitude is above 1 produces a "did you mean 4.5?" warning.
 * **Periods.** Every flow states its period: ``*_annual`` (per year) or ``*_monthly`` (per month).
-  Balances, prices and one-time amounts are plain dollars at the as-of date.
+  Balances, prices and one-time amounts are plain amounts in the holder's currency at the as-of date.
 * **Signs.** Money is never negative: debts are entered as positive balances.
 * **Growth.** Fields typed ``GrowthPct`` take a percentage or the string ``"economy"``, which
   follows the simulation economy (inflation, wage growth, the account's asset-class return or home
@@ -31,9 +31,22 @@ Conventions (enforced by the field types and :mod:`life_model.spec.validate`):
 from calendar import monthrange
 from datetime import date
 from decimal import Decimal
+from functools import reduce
+from operator import or_
 from typing import Annotated, Any, ClassVar, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
+from pydantic.fields import FieldInfo
+from pydantic_core import PydanticCustomError
 
 #: Version of the spec format written by :func:`life_model.spec.io.dump`.
 SPEC_VERSION = 1
@@ -60,7 +73,10 @@ def spec_field(
     Args:
         default: Field default (``...`` for required).
         description: Human/LLM-facing description; should state unit and period.
-        unit: Unit label (``percent``, ``USD``, ``USD/year``, ``USD/month``, ``year``, ``age``...).
+        unit: Unit label (``percent``, ``money``, ``money/year``, ``money/month``, ``year``, ``age``...).
+            Money units are currency-neutral: the amount is in its holder's currency. The docs generator
+            shows ``money`` on a neutral model and the owning country's currency (``USD/year``) on a model a
+            country's fragment owns.
         core: The core constructor argument the field maps to (``Class.argument``).
         not_yet_supported: When set, a short reason the engine cannot simulate the field yet (e.g.
             ``"employer group life is not modeled"``). The validator rejects any non-default value
@@ -90,6 +106,29 @@ class SpecModel(BaseModel):
     NOT_YET_SUPPORTED: ClassVar[str | None] = None
     #: The core class this model is built into (documentation only).
     CORE_CLASS: ClassVar[str | None] = None
+    #: Fields serialized only when set (the output-shape rule: an unset field is not written, so a spec that does not
+    #: use a field dumps the same whether or not the schema has it, and so does ``RunResult.to_json``).
+    _OMIT_WHEN_NONE: ClassVar[tuple[str, ...]] = ()
+    #: Field name -> its spec key, for a key that is not a Python name (``from_`` is written ``from``). The
+    #: field declares the key as its ``alias``; a dump writes the key even without ``by_alias``.
+    _KEYS: ClassVar[dict[str, str]] = {}
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_fields(self, handler: SerializerFunctionWrapHandler) -> Any:
+        data = handler(self)
+        if isinstance(data, dict):
+            data = self._spelled_as_given(data)
+        if self._OMIT_WHEN_NONE and isinstance(data, dict):
+            for name in self._OMIT_WHEN_NONE:
+                if data.get(name, "") is None:
+                    del data[name]
+        if self._KEYS and isinstance(data, dict):
+            data = {self._KEYS.get(name, name): value for name, value in data.items()}
+        return data
+
+    def _spelled_as_given(self, data: dict[str, Any]) -> dict[str, Any]:
+        """The serialized fields, each written where the spec gave it (a model with two spellings rearranges them)."""
+        return data
 
 
 # --- Unit types ---------------------------------------------------------------------------------
@@ -121,6 +160,48 @@ def _id_field(what: str) -> Any:
         description=f"Optional identifier for this {what}, unique across the spec. Required when another entry "
         "references it (a 401k's job, an event's target, a relative event's anchor).",
     )
+
+
+#: Spec models that take the optional ``country`` / ``currency`` pair, by class name.
+SITUS_MODELS: list[str] = []
+
+
+def situs_fields(what: str, *, foreign_currency_ok: bool = False):
+    """Class decorator: append the optional ``country`` and ``currency`` fields to an item model.
+
+    Both are omitted from the dump when unset (the output-shape rule). ``foreign_currency_ok`` marks a kind
+    whose currency may differ from its country's (the validator's ``currency_mismatch`` rule).
+    """
+
+    def decorate(model: type[BaseModel]) -> type[BaseModel]:
+        model.FOREIGN_CURRENCY_OK = foreign_currency_ok  # type: ignore[attr-defined]
+        currency_rule = (
+            "may be another currency than the country's (an account held abroad or in a foreign-currency deposit)"
+            if foreign_currency_ok
+            else "must be the country's currency (only bank, brokerage and fixed-income accounts may hold another)"
+        )
+        model.__pydantic_fields__["country"] = FieldInfo.from_annotated_attribute(
+            str | None,
+            spec_field(
+                None,
+                description=f"Country (ISO 3166-1 alpha-2) whose rules govern this {what}; default: the owner's "
+                "country of residence when it is created. Fixed after.",
+            ),
+        )
+        model.__pydantic_fields__["currency"] = FieldInfo.from_annotated_attribute(
+            str | None,
+            spec_field(
+                None,
+                description=f"Currency (ISO 4217) of the {what}'s amounts; default: the country's currency. It "
+                f"{currency_rule}.",
+            ),
+        )
+        model._OMIT_WHEN_NONE = (*model._OMIT_WHEN_NONE, "country", "currency")
+        model.model_rebuild(force=True)
+        SITUS_MODELS.append(model.__name__)
+        return model
+
+    return decorate
 
 
 # --- Meta and economy ---------------------------------------------------------------------------
@@ -166,6 +247,18 @@ class Meta(SpecModel):
         "tax pack (unknown codes are errors, never a silent flat 6%).",
         core="config.tax.state.default_state",
     )
+    default_country: str | None = spec_field(
+        None,
+        description="ISO 3166-1 alpha-2 code of the country that supplies the household's defaults: the "
+        "reporting currency and the country of a residence given without one. Defaults to US. An unknown code is an "
+        "error. 'state' keeps meaning a U.S. state whatever the default.",
+    )
+    reporting_currency: str | None = spec_field(
+        None,
+        description="ISO 4217 code of the currency the results are reported in. Defaults to the default "
+        "country's currency (USD). An unknown code is an error.",
+        core="LifeModel.reporting_currency",
+    )
     accepted_warnings: list[Annotated[str, Field(pattern=r"^[a-z_.]+$")]] | None = spec_field(
         None,
         description="Validator warning codes the household keeps on purpose (e.g. [default_child_costs, "
@@ -177,6 +270,8 @@ class Meta(SpecModel):
     @classmethod
     def _sorted_codes(cls, value: list[str] | None) -> list[str] | None:
         return None if value is None else sorted(set(value))
+
+    _OMIT_WHEN_NONE = ("default_country", "reporting_currency")
 
 
 class StochasticEconomy(SpecModel):
@@ -223,13 +318,8 @@ EconomyRate = Literal[
 ]
 
 
-class Economy(SpecModel):
-    """Overrides of the packaged economy (config ``economy``); unset fields keep the defaults.
-
-    Same shape as the config block, with ``_pct`` names for the rates.
-    """
-
-    CORE_CLASS = "config.economy"
+class _EconomySeries(SpecModel):
+    """One currency's economic series (the fields :class:`Economy` and :class:`CurrencyEconomy` share)."""
 
     mode: Literal["fixed", "path", "stochastic"] | None = spec_field(
         None,
@@ -256,6 +346,76 @@ class Economy(SpecModel):
         description="Path mode: per-rate, per-year percentages, e.g. {equity_return_pct: {2027: -10}}.",
     )
     stochastic: StochasticEconomy | None = spec_field(None, description="Stochastic-mode distribution overrides.")
+
+
+class CurrencyEconomy(_EconomySeries):
+    """Overrides of another currency's economic series (config ``economy.currencies.<CODE>``): the
+    inflation that grows a budget in that currency and the returns of its home market. Same fields as
+    :class:`Economy`'s series; unset fields keep the config's (or the packaged defaults)."""
+
+    CORE_CLASS = "config.economy.currencies"
+
+
+class FxPair(SpecModel):
+    """One exchange-rate series ``BASE/QUOTE`` (config ``economy.fx.pairs``): units of the quote currency per unit of
+    the base (``USD/CAD: {rate: 1.37}``: one U.S. dollar buys 1.37 Canadian dollars). The inverse pair is derived
+    as 1/rate, so list each pair once."""
+
+    CORE_CLASS = "config.economy.fx.pairs"
+
+    mode: Literal["fixed", "path", "realized", "stochastic"] | None = spec_field(
+        None,
+        description="'fixed' (the core default) every month at rate, 'path' listed years or months, 'realized' the "
+        "packaged FX history, 'stochastic' a monthly random walk from rate.",
+    )
+    rate: Annotated[float, Field(gt=0)] = spec_field(
+        description="Units of the quote currency per unit of the base (the fixed level, or where a path, history or "
+        "walk starts).",
+        unit="rate",
+    )
+    paths: dict[int | str, Annotated[float, Field(gt=0)]] | None = spec_field(
+        None, description="Path mode: the level of listed years (2027) or months ('2027-03')."
+    )
+    volatility_pct: NonNegativePercent | None = spec_field(
+        None, description="Stochastic mode: annual volatility of the log rate.", unit="percent"
+    )
+    equity_correlation: dict[str, Annotated[float, Field(ge=-1, le=1)]] | None = spec_field(
+        None,
+        description="Stochastic mode: the correlation of the rate's shock with each currency's equity shock "
+        "(-1..1, unitless), by currency code.",
+    )
+
+
+class Fx(SpecModel):
+    """Exchange rates between the model's currencies (config ``economy.fx``); unset fields keep the config's."""
+
+    CORE_CLASS = "config.economy.fx"
+
+    cost_pct: Annotated[float, Field(ge=0, lt=100)] | None = spec_field(
+        None, description="The spread a currency conversion costs, percent of the amount converted.", unit="percent"
+    )
+    pairs: dict[str, FxPair] | None = spec_field(
+        None, description="'BASE/QUOTE' -> its series, e.g. {USD/CAD: {rate: 1.37}}."
+    )
+
+
+class Economy(_EconomySeries):
+    """Overrides of the packaged economy (config ``economy``); unset fields keep the defaults.
+
+    Same shape as the config block, with ``_pct`` names for the rates. The top-level series are the reporting
+    currency's; ``currencies`` overrides another currency's series and ``fx`` the exchange rates.
+    """
+
+    CORE_CLASS = "config.economy"
+
+    currencies: dict[str, CurrencyEconomy] | None = spec_field(
+        None,
+        description="Another currency's series, by currency code (e.g. {CAD: {inflation_pct: 2}}): what a budget in "
+        "that currency grows with and its home market returns.",
+    )
+    fx: Fx | None = spec_field(None, description="Exchange rates between the model's currencies.")
+
+    _OMIT_WHEN_NONE = ("currencies", "fx")
 
 
 # --- Timing -------------------------------------------------------------------------------------
@@ -337,14 +497,14 @@ class At(SpecModel):
 
 
 class SpendingCategory(SpecModel):
-    """A categorized spending line: a yearly or monthly amount in start-year dollars, grown
+    """A categorized spending line: a yearly or monthly amount in the person's currency (start-year terms), grown
     every year, paid in the years ``start_year`` through ``end_year`` (a multi-year expense)."""
 
     amount_annual: NonNegativeMoney | None = spec_field(
-        None, description="Amount per year (or amount_monthly).", unit="USD/year", core="SpendingLine.amount"
+        None, description="Amount per year (or amount_monthly).", unit="money/year", core="SpendingLine.amount"
     )
     amount_monthly: NonNegativeMoney | None = spec_field(
-        None, description="Amount per month (or amount_annual).", unit="USD/month", core="SpendingLine.amount"
+        None, description="Amount per month (or amount_annual).", unit="money/month", core="SpendingLine.amount"
     )
     growth_pct: GrowthPct = spec_field(
         "economy",
@@ -381,7 +541,7 @@ class Spending(SpecModel):
     amount_annual: NonNegativeMoney = spec_field(
         description="Base living spending per year (this person's share of the household budget: the amounts of "
         "all people add up). Excludes modeled child costs (see Child).",
-        unit="USD/year",
+        unit="money/year",
         core="Spending.base",
     )
     growth_pct: GrowthPct = spec_field(
@@ -424,21 +584,21 @@ class W4Spec(SpecModel):
         core="W4.multiple_jobs",
     )
     dependents_annual: NonNegativeMoney = spec_field(
-        0.0, description="Step 3: credits for dependents.", unit="USD/year", core="W4.dependents_annual"
+        0.0, description="Step 3: credits for dependents.", unit="money/year", core="W4.dependents_annual"
     )
     other_income_annual: NonNegativeMoney = spec_field(
-        0.0, description="Step 4(a): other income.", unit="USD/year", core="W4.other_income_annual"
+        0.0, description="Step 4(a): other income.", unit="money/year", core="W4.other_income_annual"
     )
     deductions_annual: NonNegativeMoney = spec_field(
         0.0,
         description="Step 4(b): deductions beyond the standard deduction.",
-        unit="USD/year",
+        unit="money/year",
         core="W4.deductions_annual",
     )
     extra_monthly: NonNegativeMoney = spec_field(
         0.0,
         description="Step 4(c): extra withholding each (monthly) paycheck.",
-        unit="USD/month",
+        unit="money/month",
         core="W4.extra_monthly",
     )
 
@@ -458,7 +618,7 @@ class Withholding(SpecModel):
     amount_monthly: NonNegativeMoney | None = spec_field(
         None,
         description="Federal withholding in dollars each month.",
-        unit="USD/month",
+        unit="money/month",
         core="FlatWithholding.amount_monthly",
     )
 
@@ -470,7 +630,7 @@ class Withholding(SpecModel):
 
 
 class Payroll(SpecModel):
-    """Pre-tax payroll deductions from the pay stub (see :mod:`life_model.work.payroll`)."""
+    """Pre-tax payroll deductions from the pay stub (see :mod:`life_model.countries.us.payroll_deductions`)."""
 
     CORE_CLASS = "PayrollDeductions"
 
@@ -478,34 +638,34 @@ class Payroll(SpecModel):
         0.0,
         description="Employee share of the health premium out of each paycheck (pre-tax §125: excluded from "
         "wages and FICA).",
-        unit="USD/month",
+        unit="money/month",
         core="PayrollDeductions.health_premium_monthly",
     )
     dental_vision_monthly: NonNegativeMoney = spec_field(
         0.0,
         description="Dental and vision premiums out of each paycheck (pre-tax §125).",
-        unit="USD/month",
+        unit="money/month",
         core="PayrollDeductions.dental_vision_monthly",
     )
     fsa_annual: NonNegativeMoney = spec_field(
         0.0,
         description="Health FSA election (pre-tax, up to the year's §125(i) limit; it pays medical bills the "
         "spending already carries, so take-home cash is unchanged).",
-        unit="USD/year",
+        unit="money/year",
         core="PayrollDeductions.fsa_annual",
     )
     dependent_care_fsa_annual: NonNegativeMoney = spec_field(
         0.0,
         description="Dependent-care FSA election (W-2 box 10): excluded from wages and FICA up to the Form 2441 "
         "limit ($5,000; $7,500 from 2026), and it reduces the expenses the dependent care credit can use.",
-        unit="USD/year",
+        unit="money/year",
         core="PayrollDeductions.dependent_care_fsa_annual",
     )
     hsa_employee_annual: NonNegativeMoney = spec_field(
         0.0,
         description="Employee HSA contributions through payroll (pre-tax §125, W-2 box 12 W) into the person's "
         "first HSA, within the HSA limit.",
-        unit="USD/year",
+        unit="money/year",
         core="PayrollDeductions.hsa_employee_annual",
     )
     hsa_employer_annual: NonNegativeMoney = spec_field(
@@ -513,14 +673,14 @@ class Payroll(SpecModel):
         description="Employer HSA contributions (never wages), paid a twelfth a month while the job pays. The "
         "preferred place for employer HSA money: leave the HSA account's employer_contribution_annual unset (both "
         "set is a validation error).",
-        unit="USD/year",
+        unit="money/year",
         core="PayrollDeductions.hsa_employer_annual",
     )
     commuter_monthly: NonNegativeMoney = spec_field(
         0.0,
         description="Transit / parking through payroll, excluded from wages and FICA up to the year's §132(f) "
         "monthly limit.",
-        unit="USD/month",
+        unit="money/month",
         core="PayrollDeductions.commuter_monthly",
     )
     withholding: Literal["w4_default"] | Withholding | None = spec_field(
@@ -541,7 +701,9 @@ class StockGrant(SpecModel):
 
     grant_year: Year = spec_field(description="Year granted.", unit="year", core="StockGrant.grant_year")
     value: NonNegativeMoney = spec_field(
-        description="Grant value at grant (the award's dollar value).", unit="USD", core="StockGrant.value_at_grant"
+        description="Grant value at grant (the award's value, in the job's currency).",
+        unit="money",
+        core="StockGrant.value_at_grant",
     )
     vesting_schedule_pct: list[NonNegativePercent] = spec_field(
         description="Percent vesting 1, 2, ... years after the grant year (must sum to 100).",
@@ -552,7 +714,7 @@ class StockGrant(SpecModel):
         None,
         description="Current market value of the still-unvested shares, from the equity statement (revalues the "
         "grant); unset keeps it at its grant value.",
-        unit="USD",
+        unit="money",
         core="StockGrant.unvested_value",
     )
 
@@ -573,12 +735,12 @@ class StockOption(SpecModel):
     kind: Literal["iso", "nso"] = spec_field(description="Incentive (ISO) or nonqualified (NSO) option.")
     exercise_year: Year = spec_field(description="Year the option is exercised.", unit="year")
     exercise_cost: NonNegativeMoney = spec_field(
-        description="Strike price times shares (cash paid at exercise).", unit="USD", core="StockOption.exercise_cost"
+        description="Strike price times shares (cash paid at exercise).", unit="money", core="StockOption.exercise_cost"
     )
     value: NonNegativeMoney = spec_field(
         description="Market value of the shares at the start year; revalued by the plan's stock growth to the "
         "exercise year (set growth_pct 0 to exercise at exactly this value).",
-        unit="USD",
+        unit="money",
         core="StockOption.value",
     )
     sell_at_exercise: bool = spec_field(
@@ -595,10 +757,10 @@ class StockPlan(SpecModel):
     CORE_CLASS = "StockPlan"
 
     signon_value: NonNegativeMoney = spec_field(
-        0.0, description="Sign-on grant issued in the plan's first year.", unit="USD", core="StockPlan.signon_value"
+        0.0, description="Sign-on grant issued in the plan's first year.", unit="money", core="StockPlan.signon_value"
     )
     refresher_value: NonNegativeMoney = spec_field(
-        0.0, description="Each annual refresher grant.", unit="USD", core="StockPlan.refresher_value"
+        0.0, description="Each annual refresher grant.", unit="money", core="StockPlan.refresher_value"
     )
     refresher_start_year: int = spec_field(
         1,
@@ -684,15 +846,17 @@ class StockPlan(SpecModel):
         return value
 
 
+@situs_fields("job")
 class Job(SpecModel):
     """A W-2 job: base salary, raises and bonus. A 401k is a separate ``kind: 401k`` account."""
 
     CORE_CLASS = "Job + Salary"
+    _OMIT_WHEN_NONE = ("remote_from", "detached")
 
     id: Identifier | None = _id_field("job")
     company: str = spec_field(description="Employer name.", core="Job.company")
     role: str = spec_field("Employee", description="Job title.", core="Job.role")
-    salary_annual: NonNegativeMoney = spec_field(description="Base salary.", unit="USD/year", core="Salary.base")
+    salary_annual: NonNegativeMoney = spec_field(description="Base salary.", unit="money/year", core="Salary.base")
     raise_pct: GrowthPct = spec_field(
         0.0,
         description="Yearly raise; 'economy' follows wage growth. The core default 0 means the salary never "
@@ -720,8 +884,8 @@ class Job(SpecModel):
     )
     bonus_fixed_annual: NonNegativeMoney | None = spec_field(
         None,
-        description="Fixed-dollar yearly bonus (added to any bonus_pct target).",
-        unit="USD/year",
+        description="Fixed yearly bonus in the job's currency (added to any bonus_pct target).",
+        unit="money/year",
         core="Bonus.fixed_annual",
     )
     bonus_range_pct: tuple[NonNegativePercent, NonNegativePercent] | None = spec_field(
@@ -732,7 +896,7 @@ class Job(SpecModel):
         core="Bonus.range_pct",
     )
     signon_bonus: NonNegativeMoney = spec_field(
-        0.0, description="One-time sign-on bonus with the first paycheck.", unit="USD", core="Bonus.signon"
+        0.0, description="One-time sign-on bonus with the first paycheck.", unit="money", core="Bonus.signon"
     )
     raises: list[tuple[int, float]] | None = spec_field(
         None,
@@ -741,13 +905,37 @@ class Job(SpecModel):
         core="Salary.raises",
     )
     payroll: Payroll | None = spec_field(None, description="Pre-tax payroll deductions.", core="Job.payroll")
+    remote_from: list[str] | None = spec_field(
+        None,
+        description="Countries (ISO 3166-1 alpha-2) the job can be worked from remotely: a move to one keeps the job, "
+        "a move to any other country ends it. Its pay is converted into the bank's currency. The work is done where "
+        "the person lives when that is one of them, else in the job's country.",
+        core="Job.remote_from",
+    )
+    detached: bool | None = spec_field(
+        None,
+        description="The employer sent the person to work in another country for a while (a detached worker): a "
+        "totalization agreement keeps the employer's country's social security for its period.",
+        core="Job.detached",
+    )
 
 
 # --- Accounts ------------------------------------------------------------------------------------
 
+#: An asset class in a named country's market: "equity:US", "bond:CA".
+MarketAssetClass = Annotated[str, Field(pattern=r"^(equity|bond|cash):[A-Z]{2}$")]
+#: An asset class: "equity", "bond" or "cash" in the home market of the account's currency, or
+#: "<class>:<country>" for that class in a country's market.
+AssetClass = Literal["equity", "bond", "cash"] | MarketAssetClass
+
+_MARKET_DESC = (
+    "A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is "
+    "that country's market, which earns its currency's economy return plus the month's exchange-rate move."
+)
 _ALLOCATION_DESC = (
     "Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: "
-    "the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it."
+    "the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. "
+    + _MARKET_DESC
 )
 _EXPENSE_DESC = "Fund expense ratio (percent a year), netted out of the return."
 
@@ -759,6 +947,7 @@ class MatchTier(SpecModel):
     up_to_pay_pct: NonNegativePercent = spec_field(description="Width of the tier, percent of pay.", unit="percent")
 
 
+@situs_fields("account", foreign_currency_ok=True)
 class BankAccount(SpecModel):
     """A checking or savings account. Income is deposited into the person's primary bank account."""
 
@@ -771,7 +960,7 @@ class BankAccount(SpecModel):
         "Checking", description="Account type label (Checking, Savings, ...).", core="BankAccount.type"
     )
     balance: NonNegativeMoney = spec_field(
-        0.0, description="Balance at the as-of date.", unit="USD", core="BankAccount.balance"
+        0.0, description="Balance at the as-of date.", unit="money", core="BankAccount.balance"
     )
     interest_pct: Annotated[float, Field(ge=0, le=1000)] | Literal["economy"] = spec_field(
         "economy",
@@ -809,6 +998,7 @@ class BankAccount(SpecModel):
     )
 
 
+@situs_fields("account")
 class CashReserveAccount(SpecModel):
     """Cash already earmarked at the start, held outside the payment waterfall until release."""
 
@@ -818,7 +1008,7 @@ class CashReserveAccount(SpecModel):
     id: Identifier | None = _id_field("account")
     name: str = spec_field("Earmarked cash", description="Label used on the ledger.")
     balance: NonNegativeMoney = spec_field(
-        description="Starting earmarked balance.", unit="USD", gt=0, allow_inf_nan=False
+        description="Starting earmarked balance.", unit="money", gt=0, allow_inf_nan=False
     )
     release_on: date = spec_field(description="Calendar date when the balance becomes available.")
     interest_pct: NonNegativePercent = spec_field(
@@ -832,6 +1022,7 @@ class CashReserveAccount(SpecModel):
     )
 
 
+@situs_fields("holding", foreign_currency_ok=True)
 class FixedIncomeAccount(SpecModel):
     """A CD, Treasury, I bond or bond fund holding (see :mod:`life_model.account.fixed_income`).
 
@@ -849,7 +1040,7 @@ class FixedIncomeAccount(SpecModel):
     )
     name: str | None = spec_field(None, description="Issuer or fund name.", core="FixedIncomeHolding.name")
     face: NonNegativeMoney = spec_field(
-        description="Current value on the statement (a Treasury's face).", unit="USD", core="FixedIncomeHolding.face"
+        description="Current value on the statement (a Treasury's face).", unit="money", core="FixedIncomeHolding.face"
     )
     rate_pct: Percent = spec_field(
         description="A CD's APR, a Treasury's coupon, an I bond's fixed rate, or a fund's distribution yield.",
@@ -893,13 +1084,13 @@ class FixedIncomeAccount(SpecModel):
         description="An I bond's interest included in face (taxed at redemption). A CD's interest earned before the "
         "start that face (the statement's principal) leaves out, e.g. from the purchase month to the start: added "
         "to the value and taxed when paid (at maturity).",
-        unit="USD",
+        unit="money",
         core="FixedIncomeHolding.accrued_interest",
     )
     cost_basis: NonNegativeMoney | None = spec_field(
         None,
         description="A bond fund's cost basis (defaults to face).",
-        unit="USD",
+        unit="money",
         core="FixedIncomeHolding.cost_basis",
     )
 
@@ -907,8 +1098,8 @@ class FixedIncomeAccount(SpecModel):
 class TaxLot(SpecModel):
     """One brokerage tax lot."""
 
-    value: NonNegativeMoney = spec_field(description="Market value at the as-of date.", unit="USD")
-    cost_basis: NonNegativeMoney = spec_field(description="Cost basis.", unit="USD")
+    value: NonNegativeMoney = spec_field(description="Market value at the as-of date.", unit="money")
+    cost_basis: NonNegativeMoney = spec_field(description="Cost basis.", unit="money")
     acquired_year: Year | None = spec_field(
         None, description="Year acquired (long-term once held a year). Defaults to the start year.", unit="year"
     )
@@ -917,6 +1108,7 @@ class TaxLot(SpecModel):
     )
 
 
+@situs_fields("account", foreign_currency_ok=True)
 class BrokerageAccount(SpecModel):
     """A taxable brokerage account.
 
@@ -925,6 +1117,7 @@ class BrokerageAccount(SpecModel):
     """
 
     CORE_CLASS = "BrokerageAccount"
+    _OMIT_WHEN_NONE = ("security",)
 
     kind: Literal["brokerage"]
     id: Identifier | None = _id_field("account")
@@ -933,13 +1126,20 @@ class BrokerageAccount(SpecModel):
         None,
         description="Balance, seeded as one lot with basis equal to the balance (no embedded gain). Mutually "
         "exclusive with lots.",
-        unit="USD",
+        unit="money",
         core="BrokerageAccount.balance",
     )
     lots: list[TaxLot] | None = spec_field(
         None,
         description="Opening tax lots (value, cost basis, acquired year and month).",
         core="BrokerageAccount.lots",
+    )
+    security: str | None = spec_field(
+        None,
+        description="The security the account holds (a fund's ticker), carried by its lots: a tax system that pools "
+        "identical property (Canada's adjusted cost base) pools the person's accounts that name the same security. "
+        "Unset: the account is its own fund.",
+        core="BrokerageAccount.security",
     )
     growth_pct: GrowthPct = spec_field(
         "economy",
@@ -956,7 +1156,7 @@ class BrokerageAccount(SpecModel):
         unit="percent",
         core="BrokerageAccount.dividend_yield_pct",
     )
-    allocation_pct: dict[Literal["equity", "bond", "cash"], float] | None = spec_field(
+    allocation_pct: dict[AssetClass, float] | None = spec_field(
         None, description=_ALLOCATION_DESC, unit="percent", core="Investment.allocation"
     )
     expense_ratio_pct: NonNegativePercent | None = spec_field(
@@ -981,6 +1181,7 @@ class BrokerageAccount(SpecModel):
         return self
 
 
+@situs_fields("plan")
 class Job401k(SpecModel):
     """A 401(k) at one of the person's jobs (pre-tax and Roth buckets)."""
 
@@ -995,10 +1196,10 @@ class Job401k(SpecModel):
         core="Job401kAccount.job",
     )
     pretax_balance: NonNegativeMoney = spec_field(
-        0.0, description="Pre-tax balance.", unit="USD", core="Job401kAccount.pretax_balance"
+        0.0, description="Pre-tax balance.", unit="money", core="Job401kAccount.pretax_balance"
     )
     roth_balance: NonNegativeMoney = spec_field(
-        0.0, description="Roth balance.", unit="USD", core="Job401kAccount.roth_balance"
+        0.0, description="Roth balance.", unit="money", core="Job401kAccount.roth_balance"
     )
     pretax_contrib_pct: NonNegativePercent = spec_field(
         0.0,
@@ -1057,13 +1258,13 @@ class Job401k(SpecModel):
     after_tax_balance: NonNegativeMoney | None = spec_field(
         None,
         description="After-tax (non-Roth) bucket: contributions plus their earnings (pre-tax money).",
-        unit="USD",
+        unit="money",
         core="Job401kAccount.after_tax_balance",
     )
     after_tax_basis: NonNegativeMoney | None = spec_field(
         None,
         description="After-tax contributions in after_tax_balance (defaults to all of it).",
-        unit="USD",
+        unit="money",
         core="Job401kAccount.after_tax_basis",
     )
     after_tax_contrib_pct: NonNegativePercent = spec_field(
@@ -1081,10 +1282,10 @@ class Job401k(SpecModel):
         None,
         description="Roth contributions in roth_balance: a Roth distribution before 59.5 is taxed and penalized on "
         "its earnings share. Unset treats the whole Roth balance as basis.",
-        unit="USD",
+        unit="money",
         core="Job401kAccount.roth_basis",
     )
-    allocation_pct: dict[Literal["equity", "bond", "cash"], float] | None = spec_field(
+    allocation_pct: dict[AssetClass, float] | None = spec_field(
         None, description=_ALLOCATION_DESC, unit="percent", core="Investment.allocation"
     )
     expense_ratio_pct: NonNegativePercent | None = spec_field(
@@ -1116,6 +1317,7 @@ class Job401k(SpecModel):
         return self
 
 
+@situs_fields("account")
 class TraditionalIRA(SpecModel):
     """A traditional IRA (pre-tax; RMDs apply)."""
 
@@ -1123,7 +1325,7 @@ class TraditionalIRA(SpecModel):
 
     kind: Literal["traditional_ira"]
     id: Identifier | None = _id_field("account")
-    balance: NonNegativeMoney = spec_field(0.0, description="Balance.", unit="USD", core="TraditionalIRA.balance")
+    balance: NonNegativeMoney = spec_field(0.0, description="Balance.", unit="money", core="TraditionalIRA.balance")
     growth_pct: GrowthPct = spec_field(
         "economy",
         description="Annual return; 'economy' follows the equity return.",
@@ -1134,17 +1336,17 @@ class TraditionalIRA(SpecModel):
     contribution_limit_annual: NonNegativeMoney | None = spec_field(
         None,
         description="Override of the annual contribution limit (shared across IRAs).",
-        unit="USD/year",
+        unit="money/year",
         core="TraditionalIRA.contribution_limit",
     )
     nondeductible_basis: NonNegativeMoney | None = spec_field(
         None,
         description="Form 8606 basis (line 14 of the last filed 8606): distributions and conversions recover it pro "
         "rata across the person's traditional IRAs.",
-        unit="USD",
+        unit="money",
         core="TraditionalIRA.nondeductible_basis",
     )
-    allocation_pct: dict[Literal["equity", "bond", "cash"], float] | None = spec_field(
+    allocation_pct: dict[AssetClass, float] | None = spec_field(
         None, description=_ALLOCATION_DESC, unit="percent", core="Investment.allocation"
     )
     expense_ratio_pct: NonNegativePercent | None = spec_field(
@@ -1152,6 +1354,7 @@ class TraditionalIRA(SpecModel):
     )
 
 
+@situs_fields("account")
 class RothIRA(SpecModel):
     """A Roth IRA. Withdrawals follow the Roth ordering: contributions, then conversions, then earnings."""
 
@@ -1159,7 +1362,7 @@ class RothIRA(SpecModel):
 
     kind: Literal["roth_ira"]
     id: Identifier | None = _id_field("account")
-    balance: NonNegativeMoney = spec_field(0.0, description="Balance.", unit="USD", core="RothIRA.balance")
+    balance: NonNegativeMoney = spec_field(0.0, description="Balance.", unit="money", core="RothIRA.balance")
     growth_pct: GrowthPct = spec_field(
         "economy",
         description="Annual return; 'economy' follows the equity return.",
@@ -1170,23 +1373,23 @@ class RothIRA(SpecModel):
     contribution_limit_annual: NonNegativeMoney | None = spec_field(
         None,
         description="Override of the annual contribution limit (shared across IRAs).",
-        unit="USD/year",
+        unit="money/year",
         core="RothIRA.contribution_limit",
     )
     contribution_basis: NonNegativeMoney | None = spec_field(
         None,
         description="Regular contributions in the balance (withdrawable tax- and penalty-free any time). Unset: the "
         "whole balance less conversion_basis (no earnings).",
-        unit="USD",
+        unit="money",
         core="RothIRA.contribution_basis",
     )
     conversion_basis: NonNegativeMoney | None = spec_field(
         None,
         description="Converted amounts in the balance (assumed more than five years old: tax- and penalty-free).",
-        unit="USD",
+        unit="money",
         core="RothIRA.conversion_basis",
     )
-    allocation_pct: dict[Literal["equity", "bond", "cash"], float] | None = spec_field(
+    allocation_pct: dict[AssetClass, float] | None = spec_field(
         None, description=_ALLOCATION_DESC, unit="percent", core="Investment.allocation"
     )
     expense_ratio_pct: NonNegativePercent | None = spec_field(
@@ -1194,6 +1397,7 @@ class RothIRA(SpecModel):
     )
 
 
+@situs_fields("account")
 class HealthSavingsAccount(SpecModel):
     """A health savings account."""
 
@@ -1204,7 +1408,9 @@ class HealthSavingsAccount(SpecModel):
     coverage: Literal["individual", "family"] = spec_field(
         "individual", description="HDHP coverage tier (sets the limit).", core="HealthSavingsAccount.hsa_type"
     )
-    balance: NonNegativeMoney = spec_field(0.0, description="Balance.", unit="USD", core="HealthSavingsAccount.balance")
+    balance: NonNegativeMoney = spec_field(
+        0.0, description="Balance.", unit="money", core="HealthSavingsAccount.balance"
+    )
     growth_pct: GrowthPct = spec_field(
         "economy",
         description="Annual return; 'economy' follows the equity return.",
@@ -1218,22 +1424,22 @@ class HealthSavingsAccount(SpecModel):
         "job. Prefer the job's payroll.hsa_employer_annual (paid per paycheck, as on the pay stub) and leave this "
         "unset: unset adds only the configured accounts.hsa.default_employer_contribution, which is 0 in the "
         "packaged defaults, so nothing is counted twice. Giving both is a validation error (hsa_employer_twice).",
-        unit="USD/year",
+        unit="money/year",
         core="HealthSavingsAccount.employer_contribution",
     )
     contribution_limit_annual: NonNegativeMoney | None = spec_field(
         None,
         description="Override of the annual contribution limit.",
-        unit="USD/year",
+        unit="money/year",
         core="HealthSavingsAccount.contribution_limit",
     )
     basis: NonNegativeMoney | None = spec_field(
         None,
         description="Contribution basis (informational: HSA distributions are tax-free for medical costs).",
-        unit="USD",
+        unit="money",
         core="HealthSavingsAccount.basis",
     )
-    allocation_pct: dict[Literal["equity", "bond", "cash"], float] | None = spec_field(
+    allocation_pct: dict[AssetClass, float] | None = spec_field(
         None, description=_ALLOCATION_DESC, unit="percent", core="Investment.allocation"
     )
     expense_ratio_pct: NonNegativePercent | None = spec_field(
@@ -1241,6 +1447,7 @@ class HealthSavingsAccount(SpecModel):
     )
 
 
+@situs_fields("plan")
 class Plan529(SpecModel):
     """A 529 education savings plan."""
 
@@ -1251,7 +1458,7 @@ class Plan529(SpecModel):
     beneficiary: Identifier | None = spec_field(
         None, description="Id of one of the owner's children.", core="Plan529.beneficiary"
     )
-    balance: NonNegativeMoney = spec_field(0.0, description="Balance.", unit="USD", core="Plan529.balance")
+    balance: NonNegativeMoney = spec_field(0.0, description="Balance.", unit="money", core="Plan529.balance")
     plan_state: str = spec_field("NY", description="Sponsoring state (informational in core).", core="Plan529.state")
     growth_pct: GrowthPct = spec_field(
         "economy",
@@ -1261,19 +1468,19 @@ class Plan529(SpecModel):
         typical_above_one=True,
     )
     contribution_limit_annual: NonNegativeMoney | None = spec_field(
-        None, description="Annual limit override.", unit="USD/year", core="Plan529.annual_contribution_limit"
+        None, description="Annual limit override.", unit="money/year", core="Plan529.annual_contribution_limit"
     )
     lifetime_contribution_limit: NonNegativeMoney | None = spec_field(
-        None, description="Lifetime limit override.", unit="USD", core="Plan529.lifetime_contribution_limit"
+        None, description="Lifetime limit override.", unit="money", core="Plan529.lifetime_contribution_limit"
     )
     basis: NonNegativeMoney | None = spec_field(
         None,
         description="Contributions in the balance; the rest is earnings, taxed and penalized pro rata on a "
         "non-qualified withdrawal. Unset: the whole balance.",
-        unit="USD",
+        unit="money",
         core="Plan529.basis",
     )
-    allocation_pct: dict[Literal["equity", "bond", "cash"], float] | None = spec_field(
+    allocation_pct: dict[AssetClass, float] | None = spec_field(
         None, description=_ALLOCATION_DESC, unit="percent", core="Investment.allocation"
     )
     expense_ratio_pct: NonNegativePercent | None = spec_field(
@@ -1281,6 +1488,7 @@ class Plan529(SpecModel):
     )
 
 
+@situs_fields("account")
 class InheritedPretaxAccount(SpecModel):
     """An inherited pre-tax account drawn down under the SECURE Act 10-year rule."""
 
@@ -1288,13 +1496,14 @@ class InheritedPretaxAccount(SpecModel):
 
     kind: Literal["inherited_pretax"]
     id: Identifier | None = _id_field("account")
-    balance: NonNegativeMoney = spec_field(description="Balance.", unit="USD", core="InheritedPretaxAccount.balance")
+    balance: NonNegativeMoney = spec_field(description="Balance.", unit="money", core="InheritedPretaxAccount.balance")
     decedent_name: str = spec_field(description="Name of the decedent.", core="InheritedPretaxAccount.decedent_name")
     years: int = spec_field(
         10, description="Distribution window.", unit="years", core="InheritedPretaxAccount.years", ge=1
     )
 
 
+@situs_fields("pension")
 class Pension(SpecModel):
     """A defined-benefit pension: a flat benefit, or the accrual formula (multiplier x service x salary)."""
 
@@ -1309,7 +1518,7 @@ class Pension(SpecModel):
     benefit_annual: NonNegativeMoney = spec_field(
         0.0,
         description="Flat annual benefit (ignored when the formula is given).",
-        unit="USD/year",
+        unit="money/year",
         core="Pension.benefit_amount",
     )
     start_age: AgeFloat | None = spec_field(
@@ -1340,7 +1549,7 @@ class Pension(SpecModel):
         core="Pension.benefit_multiplier",
     )
     final_salary_annual: NonNegativeMoney | None = spec_field(
-        None, description="Final(-average) salary for the formula.", unit="USD/year", core="Pension.final_salary"
+        None, description="Final(-average) salary for the formula.", unit="money/year", core="Pension.final_salary"
     )
     job: Identifier | None = spec_field(
         None,
@@ -1358,7 +1567,7 @@ class Pension(SpecModel):
         None,
         description="Covered pay by year from the plan statement (the formula's final salary comes from it when "
         "final_salary_annual is unset; the sponsoring job's pay is added as service accrues).",
-        unit="USD/year",
+        unit="money/year",
         core="Pension.salary_history",
     )
     final_average_years: int | None = spec_field(
@@ -1377,19 +1586,18 @@ class Pension(SpecModel):
         unit="percent",
         core="Pension.early_reduction_pct_per_year",
     )
-    survivor_reduction_pct: NonNegativePercent | Literal["actuarial"] | None = spec_field(
+    survivor_reduction_pct: Annotated[float, Field(ge=0, le=100)] | Literal["actuarial"] | None = spec_field(
         None,
         description="How the survivor election reduces the retiree's own benefit: the plan's percent (10 = a 90% "
         "joint-and-survivor factor) or 'actuarial' (equal present value with the spouse's age). Unset: no "
         "reduction.",
         unit="percent",
         core="Pension.survivor_reduction",
-        le=100,
     )
     employee_basis: NonNegativeMoney = spec_field(
         0.0,
         description="After-tax employee contributions, recovered tax-free over the Simplified Method's payments.",
-        unit="USD",
+        unit="money",
         core="Pension.employee_basis",
     )
     lump_sum_option: bool = spec_field(
@@ -1398,7 +1606,7 @@ class Pension(SpecModel):
     lump_sum_amount: NonNegativeMoney | None = spec_field(
         None,
         description="The plan's stated lump sum (else the present value of the life annuity at lump_sum_rate_pct).",
-        unit="USD",
+        unit="money",
         core="Pension.lump_sum_amount",
     )
     lump_sum_rate_pct: NonNegativePercent | None = spec_field(
@@ -1426,6 +1634,7 @@ class Pension(SpecModel):
         return self
 
 
+@situs_fields("annuity")
 class Annuity(SpecModel):
     """An annuity contract."""
 
@@ -1437,7 +1646,7 @@ class Annuity(SpecModel):
         description="Contract type.", core="Annuity.annuity_type"
     )
     balance: NonNegativeMoney = spec_field(
-        0.0, description="Contract value.", unit="USD", core="Annuity.initial_balance"
+        0.0, description="Contract value.", unit="money", core="Annuity.initial_balance"
     )
     interest_pct: Percent | None = spec_field(
         None,
@@ -1457,7 +1666,10 @@ class Annuity(SpecModel):
         core="Annuity.payout_start_age",
     )
     payout_monthly: NonNegativeMoney | None = spec_field(
-        None, description="Fixed monthly payout (computed when unset).", unit="USD/month", core="Annuity.monthly_payout"
+        None,
+        description="Fixed monthly payout (computed when unset).",
+        unit="money/month",
+        core="Annuity.monthly_payout",
     )
     period_certain_years: int | None = spec_field(
         None,
@@ -1485,7 +1697,7 @@ class Annuity(SpecModel):
     basis: NonNegativeMoney | None = spec_field(
         None,
         description="Cost basis of an existing contract (after-tax money paid in; defaults to balance).",
-        unit="USD",
+        unit="money",
         core="Annuity.basis",
     )
     purchase_year: Year | None = spec_field(
@@ -1510,6 +1722,7 @@ class Annuity(SpecModel):
     )
 
 
+@situs_fields("fund")
 class DonorAdvisedFund(SpecModel):
     """A donor-advised fund."""
 
@@ -1518,7 +1731,7 @@ class DonorAdvisedFund(SpecModel):
     kind: Literal["daf"]
     id: Identifier | None = _id_field("account")
     name: str = spec_field("DAF", description="Fund name.", core="DonorAdvisedFund.fund_name")
-    balance: NonNegativeMoney = spec_field(0.0, description="Balance.", unit="USD", core="DonorAdvisedFund.balance")
+    balance: NonNegativeMoney = spec_field(0.0, description="Balance.", unit="money", core="DonorAdvisedFund.balance")
     growth_pct: Percent = spec_field(
         7.0, description="Annual return.", unit="percent", core="DonorAdvisedFund.growth_rate", typical_above_one=True
     )
@@ -1534,6 +1747,7 @@ class DonorAdvisedFund(SpecModel):
     )
 
 
+@situs_fields("trust")
 class Trust(SpecModel):
     """A revocable or irrevocable trust; the owning person is the grantor."""
 
@@ -1547,7 +1761,7 @@ class Trust(SpecModel):
     )
     name: str = spec_field("Trust", description="Display name.", core="Trust.name")
     balance: NonNegativeMoney = spec_field(
-        0.0, description="Initial corpus (not a gift).", unit="USD", core="Trust.balance"
+        0.0, description="Initial corpus (not a gift).", unit="money", core="Trust.balance"
     )
     growth_pct: GrowthPct = spec_field(
         "economy",
@@ -1556,28 +1770,69 @@ class Trust(SpecModel):
         core="Trust.growth_rate",
         typical_above_one=True,
     )
-    asset_class: Literal["equity", "bond", "cash"] = spec_field(
-        "equity", description="Asset class.", core="Trust.asset_class"
+    asset_class: AssetClass = spec_field("equity", description="Asset class. " + _MARKET_DESC, core="Trust.asset_class")
+
+
+class RegisteredAccount(SpecModel):
+    """An account of a country's registered kind, such as a Canadian RRSP or TFSA, written `{kind: <code>, country:
+    <country>}`. Its contribution room, eligibility, required withdrawals and successor rules are the kind's, and how
+    it is taxed is each tax system's. A country lists its registered kinds in its fragment (see Countries); this
+    entry is one of the account kinds only while some registered country has one. Amounts are in the account's
+    currency."""
+
+    CORE_CLASS = "RegisteredAccount"
+    #: The kind's own currencies are checked by the validator (``currency_not_allowed``), not ``currency_mismatch``.
+    FOREIGN_CURRENCY_OK: ClassVar[bool] = True
+    _OMIT_WHEN_NONE = ("currency",)
+
+    kind: str = spec_field(description="The kind's code: one of `country`'s registered account kinds.")
+    country: str = spec_field(
+        description="Country (ISO 3166-1 alpha-2) of the kind: the account's situs, wherever the owner lives."
+    )
+    id: Identifier | None = _id_field("account")
+    balance: NonNegativeMoney = spec_field(
+        0.0, description="Balance, in the account's currency.", unit="money", core="RegisteredAccount.balance"
+    )
+    basis: NonNegativeMoney | None = spec_field(
+        None,
+        description="Contributions in the balance. Unset: the whole balance.",
+        unit="money",
+        core="RegisteredAccount.contribution_basis",
+    )
+    opening_room: float | None = spec_field(
+        None,
+        description="The owner's contribution room under the kind in the first simulated year, as the country "
+        "reports it (negative for an over-contribution). Unset: figured from the kind's rules. Shared by the owner's "
+        "accounts of the kind; give it on one of them.",
+        unit="money",
+        core="RegisteredAccount.opening_room",
+    )
+    growth_pct: GrowthPct = spec_field(
+        "economy",
+        description="Annual return; 'economy' follows the asset class's return in the account currency's market.",
+        unit="percent",
+        core="RegisteredAccount.growth_rate",
+        typical_above_one=True,
+    )
+    allocation_pct: dict[AssetClass, float] | None = spec_field(
+        None, description=_ALLOCATION_DESC, unit="percent", core="Investment.allocation"
+    )
+    expense_ratio_pct: NonNegativePercent | None = spec_field(
+        None, description=_EXPENSE_DESC, unit="percent", core="Investment.expense_ratio_pct"
+    )
+    currency: str | None = spec_field(
+        None,
+        description="Currency (ISO 4217) of the account's amounts: one the kind may hold. Default: the country's "
+        "currency.",
     )
 
 
-Account = Annotated[
-    BankAccount
-    | CashReserveAccount
-    | FixedIncomeAccount
-    | BrokerageAccount
-    | Job401k
-    | TraditionalIRA
-    | RothIRA
-    | HealthSavingsAccount
-    | Plan529
-    | InheritedPretaxAccount
-    | Pension
-    | Annuity
-    | DonorAdvisedFund
-    | Trust,
-    Field(discriminator="kind"),
-]
+# Its ``country`` and ``currency`` are checked with the other items' (``check_situs``).
+SITUS_MODELS.append("RegisteredAccount")
+
+
+# ``Account``, the union of every account kind discriminated by ``kind``, is assembled from the country
+# fragments at the end of this module (``_assemble``).
 
 
 def _string_kind(item: Any) -> Any:
@@ -1606,13 +1861,13 @@ class _LoanTerms(SpecModel):
     original_amount: NonNegativeMoney | None = spec_field(
         None,
         description="Amount originally borrowed (may be omitted with balance and remaining_months).",
-        unit="USD",
+        unit="money",
         core="Loan.loan_amount",
     )
     balance: NonNegativeMoney | None = spec_field(
         None,
         description="Current principal (defaults to the original schedule's balance: original_amount for a new loan).",
-        unit="USD",
+        unit="money",
         core="Loan.principal",
     )
     rate_pct: NonNegativePercent = spec_field(
@@ -1631,7 +1886,7 @@ class _LoanTerms(SpecModel):
     payment_monthly: NonNegativeMoney | None = spec_field(
         None,
         description="Principal and interest per month (computed when unset).",
-        unit="USD/month",
+        unit="money/month",
         core="Loan.monthly_payment",
     )
     origination: YearMonth | None = spec_field(
@@ -1653,7 +1908,7 @@ class _LoanTerms(SpecModel):
     extra_principal_monthly: NonNegativeMoney = spec_field(
         0.0,
         description="Extra principal paid with every payment (paid with the month's bills).",
-        unit="USD/month",
+        unit="money/month",
         core="Loan.extra_principal_monthly",
     )
     schedule: Literal["contract", "statement"] = spec_field(
@@ -1676,6 +1931,7 @@ class _LoanTerms(SpecModel):
         return self
 
 
+@situs_fields("loan")
 class CarLoan(_LoanTerms):
     __doc__ = f"An auto loan. {_LOAN_STATEMENT}"
 
@@ -1686,6 +1942,7 @@ class CarLoan(_LoanTerms):
     name: str = spec_field("Car", description="Vehicle (make/model).", core="CarLoan.name")
 
 
+@situs_fields("loan")
 class StudentLoan(_LoanTerms):
     __doc__ = f"A student loan. {_LOAN_STATEMENT}"
 
@@ -1723,6 +1980,7 @@ class StudentLoan(_LoanTerms):
     )
 
 
+@situs_fields("card")
 class CreditCard(SpecModel):
     """A credit card (revolving debt). ``spending_charged_pct`` routes part of the owner's monthly living
     spending through the card."""
@@ -1732,9 +1990,11 @@ class CreditCard(SpecModel):
     kind: Literal["credit_card"]
     id: Identifier | None = _id_field("debt")
     name: str = spec_field("Card", description="Card issuer.", core="CreditCard.card_name")
-    credit_limit: NonNegativeMoney = spec_field(description="Credit limit.", unit="USD", core="CreditCard.credit_limit")
+    credit_limit: NonNegativeMoney = spec_field(
+        description="Credit limit.", unit="money", core="CreditCard.credit_limit"
+    )
     balance: NonNegativeMoney = spec_field(
-        0.0, description="Current balance owed.", unit="USD", core="CreditCard.current_balance"
+        0.0, description="Current balance owed.", unit="money", core="CreditCard.current_balance"
     )
     rate_pct: NonNegativePercent | None = spec_field(
         None,
@@ -1756,7 +2016,10 @@ class CreditCard(SpecModel):
         "minimum", description="How the balance is paid down each month.", core="CreditCard.payment_strategy"
     )
     payment_monthly: NonNegativeMoney = spec_field(
-        0.0, description="Monthly payment for the 'fixed' strategy.", unit="USD/month", core="CreditCard.fixed_payment"
+        0.0,
+        description="Monthly payment for the 'fixed' strategy.",
+        unit="money/month",
+        core="CreditCard.fixed_payment",
     )
     spending_charged_pct: NonNegativePercent = spec_field(
         0.0,
@@ -1779,10 +2042,10 @@ class HomeEquityLine(SpecModel):
     home: Identifier = spec_field(description="Id of the home securing the line.", core="HomeEquityLine.home")
     name: str | None = spec_field(None, description="Display name.", core="HomeEquityLine.name")
     credit_limit: NonNegativeMoney = spec_field(
-        description="Credit limit.", unit="USD", core="HomeEquityLine.credit_limit"
+        description="Credit limit.", unit="money", core="HomeEquityLine.credit_limit"
     )
     balance: NonNegativeMoney = spec_field(
-        0.0, description="Current balance.", unit="USD", core="HomeEquityLine.balance"
+        0.0, description="Current balance.", unit="money", core="HomeEquityLine.balance"
     )
     rate_pct: NonNegativePercent = spec_field(
         description="APR.", unit="percent", core="HomeEquityLine.yearly_interest_rate", typical_above_one=True
@@ -1790,7 +2053,7 @@ class HomeEquityLine(SpecModel):
     improvement_balance: NonNegativeMoney = spec_field(
         0.0,
         description="Part of the balance that paid for improvements to the home.",
-        unit="USD",
+        unit="money",
         core="HomeEquityLine.improvement_balance",
     )
     payment_strategy: Literal["interest_only", "minimum", "full_balance", "fixed"] = spec_field(
@@ -1799,7 +2062,7 @@ class HomeEquityLine(SpecModel):
     payment_monthly: NonNegativeMoney = spec_field(
         0.0,
         description="Monthly payment for the 'fixed' strategy.",
-        unit="USD/month",
+        unit="money/month",
         core="HomeEquityLine.fixed_payment",
     )
 
@@ -1831,7 +2094,7 @@ class BridgeLine(SpecModel):
     name: str | None = spec_field(None, description="Display name.")
     credit_limit: NonNegativeMoney = spec_field(
         description="Maximum drawn principal plus capitalized interest in whole cents.",
-        unit="USD",
+        unit="money",
         multiple_of=0.01,
         allow_inf_nan=False,
     )
@@ -1846,7 +2109,7 @@ class BridgeLine(SpecModel):
         ),
     )
     drawn_principal: NonNegativeMoney = spec_field(
-        0.0, description="Opening drawn principal in whole cents.", unit="USD", multiple_of=0.01, allow_inf_nan=False
+        0.0, description="Opening drawn principal in whole cents.", unit="money", multiple_of=0.01, allow_inf_nan=False
     )
     capitalized_interest: NonNegativeMoney = spec_field(
         0.0,
@@ -1854,14 +2117,14 @@ class BridgeLine(SpecModel):
             "Opening interest already capitalized into the interest-bearing balance in whole cents "
             "(only valid for 'compound_monthly' with drawn principal)."
         ),
-        unit="USD",
+        unit="money",
         multiple_of=0.01,
         allow_inf_nan=False,
     )
     accrued_interest: NonNegativeMoney = spec_field(
         0.0,
         description="Opening unpaid interest, which can include fractional cents.",
-        unit="USD",
+        unit="money",
         allow_inf_nan=False,
     )
     accrued_through: date | None = spec_field(None, description="Date through which opening interest was calculated.")
@@ -1897,17 +2160,19 @@ class MortgageRenewalState(SpecModel):
     CORE_CLASS = "MortgageRenewalState"
 
     original_amount: NonNegativeMoney = spec_field(
-        description="Principal at the start of the PMI schedule.", unit="USD"
+        description="Principal at the start of the PMI schedule.", unit="money"
     )
     rate_pct: NonNegativePercent = spec_field(description="Annual rate on a monthly compounding basis.", unit="percent")
-    payment_monthly: NonNegativeMoney = spec_field(description="Scheduled principal and interest.", unit="USD/month")
+    payment_monthly: NonNegativeMoney = spec_field(description="Scheduled principal and interest.", unit="money/month")
     term_months: int = spec_field(description="Full term of the PMI schedule.", unit="month", ge=0)
     payments_made: int = spec_field(description="Payments made across all renewal terms.", unit="month", ge=0)
     origination: YearMonth | None = spec_field(None, description="Origination month of the PMI schedule, when known.")
     acquisition_cap: NonNegativeMoney | None = spec_field(
-        None, description="Maximum acquisition debt balance (omit if all debt qualifies).", unit="USD"
+        None, description="Maximum acquisition debt balance (omit if all debt qualifies).", unit="money"
     )
-    grandfathered_cap: NonNegativeMoney = spec_field(0.0, description="Maximum grandfathered debt balance.", unit="USD")
+    grandfathered_cap: NonNegativeMoney = spec_field(
+        0.0, description="Maximum grandfathered debt balance.", unit="money"
+    )
 
 
 class MortgagePrepaymentPrivilege(SpecModel):
@@ -1920,12 +2185,12 @@ class MortgagePrepaymentPrivilege(SpecModel):
     basis_amount: NonNegativeMoney | None = spec_field(
         None,
         description="Fixed contract amount. Defaults to the original mortgage or the balance at renewal.",
-        unit="USD",
+        unit="money",
         gt=0,
         allow_inf_nan=False,
     )
     used: NonNegativeMoney = spec_field(
-        0.0, description="Amount already used in the opening contract year.", unit="USD", allow_inf_nan=False
+        0.0, description="Amount already used in the opening contract year.", unit="money", allow_inf_nan=False
     )
 
 
@@ -1964,7 +2229,7 @@ class Mortgage(_LoanTerms):
     escrow_monthly: NonNegativeMoney | None = spec_field(
         None,
         description="Escrow included in payment_monthly (subtracted: the home's expenses pay tax and insurance).",
-        unit="USD/month",
+        unit="money/month",
         core="Mortgage.escrow_monthly",
     )
 
@@ -1976,9 +2241,9 @@ class Mortgage(_LoanTerms):
 
 
 class HomeExpenses(SpecModel):
-    """Recurring costs of owning a home. Property tax is a dollar bill (property_tax_annual), a percent of an
-    assessed value, or a percent of the market value; insurance a dollar premium or a percent of the market
-    value."""
+    """Recurring costs of owning a home, in the home's currency. Property tax is a fixed bill (property_tax_annual),
+    a percent of an assessed value, or a percent of the market value; insurance a fixed premium or a percent of the
+    market value."""
 
     CORE_CLASS = "HomeExpenses"
 
@@ -1997,7 +2262,7 @@ class HomeExpenses(SpecModel):
     property_tax_annual: NonNegativeMoney | None = spec_field(
         None,
         description="The property tax bill (replaces property_tax_pct).",
-        unit="USD/year",
+        unit="money/year",
         core="HomeExpenses.property_tax_annual",
     )
     property_tax_growth_pct: GrowthPct = spec_field(
@@ -2009,7 +2274,7 @@ class HomeExpenses(SpecModel):
     assessed_value: NonNegativeMoney | None = spec_field(
         None,
         description="Assessed value property_tax_pct applies to (grows with the home, up to the cap).",
-        unit="USD",
+        unit="money",
         core="HomeExpenses.assessed_value",
     )
     assessment_growth_cap_pct: NonNegativePercent | None = spec_field(
@@ -2021,7 +2286,7 @@ class HomeExpenses(SpecModel):
     insurance_annual: NonNegativeMoney | None = spec_field(
         None,
         description="Homeowner's insurance premium (replaces insurance_pct).",
-        unit="USD/year",
+        unit="money/year",
         core="HomeExpenses.insurance_annual",
     )
     insurance_growth_pct: GrowthPct = spec_field(
@@ -2031,7 +2296,7 @@ class HomeExpenses(SpecModel):
         core="HomeExpenses.insurance_growth_pct",
     )
     maintenance_annual: NonNegativeMoney = spec_field(
-        0.0, description="Maintenance.", unit="USD/year", core="HomeExpenses.maintenance_amount"
+        0.0, description="Maintenance.", unit="money/year", core="HomeExpenses.maintenance_amount"
     )
     maintenance_growth_pct: GrowthPct = spec_field(
         0.0,
@@ -2040,7 +2305,10 @@ class HomeExpenses(SpecModel):
         core="HomeExpenses.maintenance_increase",
     )
     improvement_annual: NonNegativeMoney = spec_field(
-        0.0, description="Improvements (added to cost basis).", unit="USD/year", core="HomeExpenses.improvement_amount"
+        0.0,
+        description="Improvements (added to cost basis).",
+        unit="money/year",
+        core="HomeExpenses.improvement_amount",
     )
     improvement_growth_pct: GrowthPct = spec_field(
         0.0,
@@ -2051,7 +2319,7 @@ class HomeExpenses(SpecModel):
     hoa_monthly: NonNegativeMoney = spec_field(
         0.0,
         description="HOA dues per month (core stores the annual amount).",
-        unit="USD/month",
+        unit="money/month",
         core="HomeExpenses.hoa_amount",
     )
     hoa_growth_pct: GrowthPct = spec_field(
@@ -2062,6 +2330,7 @@ class HomeExpenses(SpecModel):
     )
 
 
+@situs_fields("home")
 class Home(SpecModel):
     """An owned home (optionally with a mortgage)."""
 
@@ -2073,7 +2342,7 @@ class Home(SpecModel):
     purchase_price: NonNegativeMoney = spec_field(
         description="Purchase price (the original value PMI is measured against; the market value and cost basis "
         "unless current_value / cost_basis are given).",
-        unit="USD",
+        unit="money",
         core="Home.purchase_price",
     )
     value_growth_pct: GrowthPct = spec_field(
@@ -2083,7 +2352,9 @@ class Home(SpecModel):
         core="Home.value_yearly_increase",
         typical_above_one=True,
     )
-    down_payment: NonNegativeMoney = spec_field(0.0, description="Down payment.", unit="USD", core="Home.down_payment")
+    down_payment: NonNegativeMoney = spec_field(
+        0.0, description="Down payment.", unit="money", core="Home.down_payment"
+    )
     purchase: bool = spec_field(
         False,
         description="True: bought at the start (down payment and closing costs are paid from the owner's accounts). "
@@ -2095,13 +2366,13 @@ class Home(SpecModel):
     current_value: NonNegativeMoney | None = spec_field(
         None,
         description="Market value today (defaults to purchase_price).",
-        unit="USD",
+        unit="money",
         core="Home.current_value",
     )
     cost_basis: NonNegativeMoney | None = spec_field(
         None,
         description="Section 121 cost basis: price plus improvements so far (defaults to purchase_price).",
-        unit="USD",
+        unit="money",
         core="Home.cost_basis",
     )
     purchase_year: Year | None = spec_field(
@@ -2120,7 +2391,7 @@ class Home(SpecModel):
         None,
         description="The statement's PMI premium (instead of the configured rate times the balance). PMI ends at "
         "80% of the original value (by request), 78% by the original schedule, or the term's midpoint.",
-        unit="USD/month",
+        unit="money/month",
         core="Home.pmi_monthly",
     )
     closing_cost_pct: NonNegativePercent | None = spec_field(
@@ -2131,6 +2402,7 @@ class Home(SpecModel):
     )
 
 
+@situs_fields("rental")
 class Rental(SpecModel):
     """A rented apartment."""
 
@@ -2140,7 +2412,7 @@ class Rental(SpecModel):
     id: Identifier | None = _id_field("rental")
     name: str = spec_field("Apartment", description="Name of the rental.", core="Apartment.name")
     rent_monthly: NonNegativeMoney = spec_field(
-        description="Monthly rent.", unit="USD/month", core="Apartment.monthly_rent"
+        description="Monthly rent.", unit="money/month", core="Apartment.monthly_rent"
     )
     rent_growth_pct: GrowthPct = spec_field(
         5.0,
@@ -2158,6 +2430,7 @@ Housing = Annotated[Home | Rental, Field(discriminator="kind")]
 # --- Insurance -----------------------------------------------------------------------------------
 
 
+@situs_fields("policy")
 class LifeInsurance(SpecModel):
     """A term or whole life policy (``premium_schedule`` maps to ``PremiumIncreaseType``)."""
 
@@ -2167,10 +2440,10 @@ class LifeInsurance(SpecModel):
     id: Identifier | None = _id_field("policy")
     policy: Literal["term", "whole"] = spec_field(description="Policy type.", core="LifeInsurance.policy_type")
     death_benefit: NonNegativeMoney = spec_field(
-        description="Death benefit.", unit="USD", core="LifeInsurance.death_benefit"
+        description="Death benefit.", unit="money", core="LifeInsurance.death_benefit"
     )
     premium_monthly: NonNegativeMoney = spec_field(
-        description="Monthly premium.", unit="USD/month", core="LifeInsurance.monthly_premium"
+        description="Monthly premium.", unit="money/month", core="LifeInsurance.monthly_premium"
     )
     term_years: int | None = spec_field(
         None, description="Term length (term policies).", unit="years", core="LifeInsurance.term_years", ge=1
@@ -2214,15 +2487,15 @@ class LifeInsurance(SpecModel):
         core="LifeInsurance.issue_month",
     )
     cash_value: NonNegativeMoney | None = spec_field(
-        None, description="Existing whole-life cash value.", unit="USD", core="LifeInsurance.cash_value"
+        None, description="Existing whole-life cash value.", unit="money", core="LifeInsurance.cash_value"
     )
     loan_balance: NonNegativeMoney | None = spec_field(
-        None, description="Existing policy loan.", unit="USD", core="LifeInsurance.loan_balance"
+        None, description="Existing policy loan.", unit="money", core="LifeInsurance.loan_balance"
     )
     premiums_paid: NonNegativeMoney | None = spec_field(
         None,
         description="Premiums paid so far: the policy's cost basis on a surrender (defaults to cash_value).",
-        unit="USD",
+        unit="money",
         core="LifeInsurance.premiums_paid",
     )
     group: bool = spec_field(
@@ -2246,18 +2519,19 @@ class Marketplace(SpecModel):
     slcsp_monthly: NonNegativeMoney = spec_field(
         description="Second-lowest-cost silver plan premium for the people covered (1095-A column B), start-year "
         "dollars (grows with the premium).",
-        unit="USD/month",
+        unit="money/month",
         core="MarketplaceCoverage.slcsp_monthly",
     )
     advance_monthly: NonNegativeMoney | Literal["estimate"] | None = spec_field(
         None,
         description="Advance premium tax credit paid to the insurer (1095-A column C): dollars a month, 'estimate' "
         "(from the last return's income), or unset (none: the whole credit on the return).",
-        unit="USD/month",
+        unit="money/month",
         core="MarketplaceCoverage.advance_monthly",
     )
 
 
+@situs_fields("policy")
 class GeneralInsurance(SpecModel):
     """A general insurance policy (premium-only in core except for claims)."""
 
@@ -2267,12 +2541,12 @@ class GeneralInsurance(SpecModel):
     id: Identifier | None = _id_field("policy")
     company: str = spec_field("Insurer", description="Insurer.", core="Insurance.company")
     premium_annual: NonNegativeMoney = spec_field(
-        description="Annual premium.", unit="USD/year", core="Insurance.annual_premium"
+        description="Annual premium.", unit="money/year", core="Insurance.annual_premium"
     )
     coverage_amount: NonNegativeMoney = spec_field(
-        description="Coverage limit (ltc: the yearly benefit).", unit="USD", core="Insurance.coverage_amount"
+        description="Coverage limit (ltc: the yearly benefit).", unit="money", core="Insurance.coverage_amount"
     )
-    deductible: NonNegativeMoney = spec_field(0.0, description="Deductible.", unit="USD", core="Insurance.deductible")
+    deductible: NonNegativeMoney = spec_field(0.0, description="Deductible.", unit="money", core="Insurance.deductible")
     coverage_start_age: Age | None = spec_field(
         None, description="Coverage start age (immediate when unset).", unit="age", core="Insurance.coverage_start_age"
     )
@@ -2292,7 +2566,7 @@ class GeneralInsurance(SpecModel):
         None,
         description="Health: out-of-pocket maximum. With it or coinsurance_pct the policy caps the person's "
         "medical costs (healthcare.medical_costs): the deductible, then coinsurance, at most this a year.",
-        unit="USD/year",
+        unit="money/year",
         core="Insurance.oop_max_annual",
     )
     coinsurance_pct: NonNegativePercent | None = spec_field(
@@ -2310,7 +2584,7 @@ class GeneralInsurance(SpecModel):
         le=100,
     )
     benefit_max_monthly: NonNegativeMoney | None = spec_field(
-        None, description="Disability: monthly benefit cap.", unit="USD/month", core="Insurance.benefit_max_monthly"
+        None, description="Disability: monthly benefit cap.", unit="money/month", core="Insurance.benefit_max_monthly"
     )
     elimination_months: int = spec_field(
         3,
@@ -2346,7 +2620,7 @@ class GeneralInsurance(SpecModel):
     lifetime_benefit_max: NonNegativeMoney | None = spec_field(
         None,
         description="ltc: the policy's lifetime benefit pool (unlimited when unset).",
-        unit="USD",
+        unit="money",
         core="Insurance.lifetime_benefit_max",
     )
     waive_premium_in_claim: bool = spec_field(
@@ -2376,7 +2650,7 @@ class SocialSecurity(SpecModel):
     earnings_history: dict[int, NonNegativeMoney] | None = spec_field(
         None,
         description="Covered earnings by year from the SSA statement, e.g. {2019: 47000, 2020: 48000}.",
-        unit="USD/year",
+        unit="money/year",
         core="SocialSecurity.income_history",
     )
     assumed_career_start_age: Age | None = spec_field(
@@ -2395,7 +2669,7 @@ class SocialSecurity(SpecModel):
         "record plus the simulated wages (zeros after retiring) over the PIA of the statement's assumption. "
         "Without earnings_history the override is used as is, which overstates the benefit of someone retiring "
         "before full retirement age (the validator warns).",
-        unit="USD/month",
+        unit="money/month",
         core="SocialSecurity.pia_override",
     )
     spousal_benefit: bool = spec_field(
@@ -2441,9 +2715,9 @@ class Healthcare(SpecModel):
     medical_costs: bool = spec_field(False, description="Age-banded out-of-pocket medical costs.", core="MedicalCosts")
     medical_costs_annual: NonNegativeMoney | None = spec_field(
         None,
-        description="The person's own yearly medical cost (start-year dollars, medical inflation) instead of the "
-        "configured age bands; implies medical_costs.",
-        unit="USD/year",
+        description="The person's own yearly medical cost (in the person's currency, start-year terms, medical "
+        "inflation) instead of the configured age bands; implies medical_costs.",
+        unit="money/year",
         core="MedicalCosts.annual_cost",
     )
     medicare: bool = spec_field(
@@ -2491,7 +2765,7 @@ class Donation(SpecModel):
     id: Identifier | None = _id_field("donation")
     charity: str = spec_field(description="Charity name.", core="Donation.charity_name")
     amount_annual: NonNegativeMoney = spec_field(
-        description="Amount given each time (every frequency_years).", unit="USD/year", core="Donation.annual_amount"
+        description="Amount given each time (every frequency_years).", unit="money/year", core="Donation.annual_amount"
     )
     donation_type: Literal["cash", "stock", "property", "other", "qcd"] = spec_field(
         "cash",
@@ -2532,14 +2806,16 @@ class Dependent(SpecModel):
     birth_year: Year | None = spec_field(None, description="Birth year.", unit="year", core="Dependent.birth_year")
     gross_income_annual: NonNegativeMoney = spec_field(
         0.0,
-        description="The dependent's own gross income (Social Security does not count), in start-year dollars.",
-        unit="USD/year",
+        description="The dependent's own gross income (Social Security does not count), in the person's currency "
+        "(start-year terms).",
+        unit="money/year",
         core="Dependent.gross_income_annual",
     )
     support_annual: NonNegativeMoney = spec_field(
         0.0,
-        description="What the person spends supporting the dependent, in start-year dollars (paid monthly).",
-        unit="USD/year",
+        description="What the person spends supporting the dependent, in the person's currency (start-year "
+        "terms; paid monthly).",
+        unit="money/year",
         core="Dependent.support_annual",
     )
     lives_with: bool = spec_field(
@@ -2557,7 +2833,7 @@ class EstimatedPayments(SpecModel):
     quarterly: list[NonNegativeMoney] | NonNegativeMoney | None = spec_field(
         None,
         description="The four installments (April, June, September, January of the next year), or one amount each.",
-        unit="USD",
+        unit="money",
         core="EstimatedPayments.quarterly",
     )
     policy: Literal["safe_harbor", "current_year"] | None = spec_field(
@@ -2569,11 +2845,11 @@ class EstimatedPayments(SpecModel):
     prior_year_tax: NonNegativeMoney | None = spec_field(
         None,
         description="Last year's tax (Form 2210 line 8 base) for the first simulated year.",
-        unit="USD",
+        unit="money",
         core="EstimatedPayments.prior_year_tax",
     )
     prior_year_agi: NonNegativeMoney | None = spec_field(
-        None, description="Last year's AGI (the 110% test).", unit="USD", core="EstimatedPayments.prior_year_agi"
+        None, description="Last year's AGI (the 110% test).", unit="money", core="EstimatedPayments.prior_year_agi"
     )
 
     @model_validator(mode="after")
@@ -2610,40 +2886,42 @@ class Child(SpecModel):
     )
     cost_override_annual: NonNegativeMoney | None = spec_field(
         None,
-        description="This child's yearly cost while a dependent (birth to 18), in start-year dollars, instead of "
-        "the configured childcare and school-age bands (see 'Child cost bands' below for their amounts). These "
-        "costs are added on top of spending.amount_annual, which excludes modeled child costs: if the household "
-        "budget already includes the child, set 0. Not counted as dependent care: use care_expenses_annual.",
-        unit="USD/year",
+        description="This child's yearly cost while a dependent (birth to 18), in the parent's currency "
+        "(start-year terms), instead of the configured childcare and school-age bands (see 'Child cost bands' "
+        "below for their amounts). These costs are added on top of spending.amount_annual, which excludes modeled "
+        "child costs: if the household budget already includes the child, set 0. Not counted as dependent care: "
+        "use care_expenses_annual.",
+        unit="money/year",
         core="Child.cost_annual",
     )
     college_cost_annual: NonNegativeMoney | None = spec_field(
         None,
-        description="This child's yearly college cost (start-year dollars) instead of the configured college band "
-        "(see 'Child cost bands' below), paid from the child's 529 plans first. 0: no college costs.",
-        unit="USD/year",
+        description="This child's yearly college cost (in the parent's currency, start-year terms) instead of the "
+        "configured college band (see 'Child cost bands' below), paid from the child's 529 plans first. 0: no "
+        "college costs.",
+        unit="money/year",
         core="Child.college_cost_annual",
     )
     care_expenses_annual: NonNegativeMoney = spec_field(
         0.0,
         description="Dependent care (after-school care, day camp) paid until the child's 13th birthday (the month "
-        "of it with birth_month; January of that year without), on top of the age-band cost, in start-year "
-        "dollars. The childcare band's cost (under 6) already counts as care expenses for the dependent care "
-        "credit.",
-        unit="USD/year",
+        "of it with birth_month; January of that year without), on top of the age-band cost, in the parent's "
+        "currency (start-year terms). The childcare band's cost (under 6) already counts as care expenses for the "
+        "dependent care credit.",
+        unit="money/year",
         core="Child.care_expenses_annual",
     )
     interest_annual: NonNegativeMoney = spec_field(
         0.0,
         description="The child's own interest income (a custodial account, not part of the household's "
         "balances), reported by the parents on Form 8814 (kiddie tax).",
-        unit="USD/year",
+        unit="money/year",
         core="Child.interest_annual",
     )
     dividends_annual: NonNegativeMoney = spec_field(
         0.0,
         description="The child's own qualified dividends (same as interest_annual).",
-        unit="USD/year",
+        unit="money/year",
         core="Child.dividends_annual",
     )
 
@@ -2661,8 +2939,8 @@ class ContributionPlan(SpecModel):
     )
     amount_annual: NonNegativeMoney | None = spec_field(
         None,
-        description="Dollars per year, spread over the months.",
-        unit="USD/year",
+        description="Amount per year in the account's currency, spread over the months.",
+        unit="money/year",
         core="ContributionPlan.amount_annual",
     )
     max_out: bool = spec_field(
@@ -2727,7 +3005,7 @@ class SavingsPolicy(SpecModel):
 
     cash_floor: NonNegativeMoney = spec_field(
         description="Cash kept in the named source bank, or across the person's non-reserve bank accounts.",
-        unit="USD",
+        unit="money",
         core="SavingsPolicy.cash_floor",
     )
     sweep_to: Identifier = spec_field(
@@ -2771,7 +3049,7 @@ class RothConversion(SpecModel):
     amount_annual: NonNegativeMoney | None = spec_field(
         None,
         description="Or convert this many dollars a year.",
-        unit="USD/year",
+        unit="money/year",
         core="RothConversionPolicy.amount_annual",
     )
     source: Identifier | None = spec_field(
@@ -2805,16 +3083,16 @@ class SelfEmployment(SpecModel):
     net_profit_annual: NonNegativeMoney | None = spec_field(
         None,
         description="Schedule C net profit (line 31). Give it, or gross_receipts_annual and expenses_annual.",
-        unit="USD/year",
+        unit="money/year",
         core="Salary.base",
     )
     gross_receipts_annual: NonNegativeMoney | None = spec_field(
-        None, description="Gross receipts (Schedule C line 1).", unit="USD/year", core="Salary.base"
+        None, description="Gross receipts (Schedule C line 1).", unit="money/year", core="Salary.base"
     )
     expenses_annual: NonNegativeMoney = spec_field(
         0.0,
         description="Business expenses (Schedule C line 28); they grow with the receipts.",
-        unit="USD/year",
+        unit="money/year",
         core="Job.expenses_annual",
     )
     growth_pct: GrowthPct = spec_field(
@@ -2852,10 +3130,38 @@ class SelfEmployment(SpecModel):
 # --- People --------------------------------------------------------------------------------------
 
 
+class ResidenceEntry(SpecModel):
+    """Base of every country's residence entry (the object form of people[].residency): the month it starts.
+    Each country's entry adds ``country`` and that country's region field."""
+
+    _KEYS = {"from_": "from"}
+
+    from_: YearMonth = spec_field(alias="from", description="The month the residence starts (YYYY-MM).", unit="YYYY-MM")
+
+
+class Citizenship(SpecModel):
+    """A citizenship, or a permanent residence (a U.S. green card), held from a month on."""
+
+    _KEYS = {"from_": "from"}
+
+    country: str = spec_field(description="ISO 3166-1 alpha-2 country code (uppercase).", core="Citizenship.country")
+    kind: Literal["citizen", "permanent_resident"] = spec_field(
+        "citizen", description="A citizenship, or a permanent residence.", core="Citizenship.kind"
+    )
+    from_: YearMonth | None = spec_field(
+        None,
+        alias="from",
+        description="The month it is acquired (naturalization); unset: held from before the run.",
+        unit="YYYY-MM",
+        core="Citizenship.start",
+    )
+
+
 class Person(SpecModel):
     """A person and everything they own."""
 
     CORE_CLASS = "Person"
+    _OMIT_WHEN_NONE = ("country", "citizenship")
 
     id: Identifier = spec_field(description="Unique person id (referenced by relationships, events, trusts).")
     name: str = spec_field(description="Display name.", core="Person.name")
@@ -2886,12 +3192,27 @@ class Person(SpecModel):
         "deliberately); defaults to meta.default_state. A state without a pack is an error.",
         core="Person.state",
     )
-    residency: list[tuple[YearMonth, str]] | None = spec_field(
+    country: str | None = spec_field(
         None,
-        description="Moves: [[YYYY-MM, state], ...], the state from each month on (before the first, 'state'). A year "
-        "with a move files part-year state returns: wages by the months worked in each state, other income by "
-        "residence when received.",
+        description="Country of residence in the first month (ISO 3166-1 alpha-2); unset is meta.default_country "
+        "(the United States unless set), and unset with 'state' is the United States, whose region field is 'state'. "
+        "Another country's region is given in its own field (see Countries), and a U.S. state with another country is "
+        "an error.",
+        core="Person.country",
+    )
+    residency: list["ResidencyEntry"] | None = spec_field(
+        None,
+        description="Moves: [[YYYY-MM, state], ...] (a U.S. state) or {from: YYYY-MM, country: XX, <region field>: "
+        "...} entries (any country's residence entry; see Countries), the residence from each month on (before "
+        "the first, 'country' and 'state'). A year with a move files part-year state returns: wages by the months "
+        "worked in each state, other income by residence when received.",
         core="Person.residency",
+    )
+    citizenship: list[str | Citizenship] | None = spec_field(
+        None,
+        description="Citizenships: country codes, or {country, kind, from} entries. Unset: a citizen of the first "
+        "residence country only (the validator warns when the household involves more than one country).",
+        core="Person.citizenships",
     )
     widowed_year: Year | None = spec_field(
         None,
@@ -2918,11 +3239,11 @@ class Person(SpecModel):
         "the budget; a spouse who leaves it out spends nothing of their own.",
     )
     jobs: list[Job] = spec_field(default_factory=list, description="Jobs (W-2).")
-    accounts: list[Account] = spec_field(default_factory=list, description="Accounts, discriminated by 'kind'.")
+    accounts: list["Account"] = spec_field(default_factory=list, description="Accounts, discriminated by 'kind'.")
     unpaid_bills_debt: NonNegativeMoney = spec_field(
         0.0,
         description="Opening balance of unpaid bills carried into the first month's settlement.",
-        unit="USD",
+        unit="money",
         core="Person.unpaid_bills_debt",
         allow_inf_nan=False,
     )
@@ -2963,6 +3284,50 @@ class Person(SpecModel):
         if self.mortality == "fixed_age" and self.death_age is None:
             raise ValueError("mortality 'fixed_age' needs death_age")
         return self
+
+    #: The fields given in a country's person block (``people[].us.social_security``), by field: the block's name.
+    _in_block: dict[str, str] = PrivateAttr(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _block_aliases(self) -> "Person":
+        """Move each field given in a country's person block (``SpecFragment.block_aliases``) to the person's own
+        field, remembering the spelling; a field given both ways is an error."""
+        for block_field, (_, names) in _BLOCK_ALIASES.items():
+            block = self.__dict__.get(block_field)
+            given = [name for name in names if block is not None and name in block.model_fields_set]
+            if not given:
+                continue
+            twice = [name for name in given if name in self.model_fields_set]
+            if twice:
+                raise PydanticCustomError(
+                    "duplicate_country_field",
+                    "{field} is given twice, as people[].{field} and as people[].{block}.{field}: give it once",
+                    {"field": twice[0], "block": block_field},
+                )
+            rest = block.model_copy(update=dict.fromkeys(given))
+            rest.__pydantic_fields_set__.difference_update(given)
+            self.__dict__[block_field] = rest if rest.model_fields_set else None
+            if not rest.model_fields_set:
+                self.__pydantic_fields_set__.discard(block_field)
+            for name in given:
+                self.__dict__[name] = getattr(block, name)
+                self.__pydantic_fields_set__.add(name)
+            self._in_block = {**self._in_block, **dict.fromkeys(given, block_field)}
+        return self
+
+    def _spelled_as_given(self, data: dict[str, Any]) -> dict[str, Any]:
+        if not self._in_block:
+            return data
+        for name, block_field in self._in_block.items():
+            if name in data:
+                value = data.pop(name)
+                data[block_field] = {**(data.get(block_field) or {}), name: value}
+        fields = list(type(self).model_fields)
+        for block_field in set(self._in_block.values()):
+            if isinstance(data.get(block_field), dict):
+                inner = list(_BLOCK_ALIASES[block_field][0].model_fields)
+                data[block_field] = dict(sorted(data[block_field].items(), key=lambda item: inner.index(item[0])))
+        return dict(sorted(data.items(), key=lambda item: fields.index(item[0])))
 
 
 # --- Relationships -------------------------------------------------------------------------------
@@ -3028,19 +3393,36 @@ class ChangeJobEvent(EventBase):
 
     action: Literal["change_job"]
     job: Identifier | None = spec_field(None, description="Id of the existing job to change or stop.")
-    salary_annual: NonNegativeMoney | None = spec_field(None, description="New base salary.", unit="USD/year")
+    salary_annual: NonNegativeMoney | None = spec_field(None, description="New base salary.", unit="money/year")
     stop: bool = spec_field(False, description="Stop the job (quit or layoff).")
     severance: NonNegativeMoney = spec_field(
-        0.0, description="One-time severance paid as wages on stopping.", unit="USD"
+        0.0, description="One-time severance paid as wages on stopping.", unit="money"
     )
     new_job: Job | None = spec_field(None, description="A job that starts at this time.")
 
 
 class MoveEvent(EventBase):
-    """Move: change state of residence, end a rental, and/or buy or sell a home."""
+    """Move: change state (or country) of residence, end a rental, and/or buy or sell a home. A move to another
+    country also runs the move's country rules (departure and arrival, account eligibility, the health system, the
+    spending budget's currency, jobs that end or stay remote; see Countries)."""
+
+    _OMIT_WHEN_NONE = ("country", "new_spending")
 
     action: Literal["move"]
     state: str | None = spec_field(None, description="New two-letter state (applies to the person and their spouse).")
+    country: str | None = spec_field(
+        None,
+        description="New country of residence (ISO 3166-1 alpha-2; applies to the person and their spouse); unset "
+        "with 'state' is the United States, unset with another region field meta.default_country. Its region goes in "
+        "its own field (see Countries).",
+    )
+    new_spending: Spending | None = spec_field(
+        None,
+        description="On a move to another country: the mover's new living spending, in the new country's currency "
+        "(replacing their budget; the spouse's is converted). Unset, the budget is converted at that month's "
+        "exchange rate (the validator warns) and grows with the new currency's inflation after the move.",
+        core="Person.move",
+    )
     end_rental: Identifier | None = spec_field(None, description="Id of a rental that ends.")
     sell_home: Identifier | None = spec_field(None, description="Id of a home that is sold.")
     buy_home: Home | None = spec_field(None, description="A home bought now (always paid from accounts).")
@@ -3053,10 +3435,10 @@ ClosingMoney = Annotated[NonNegativeMoney, Field(multiple_of=0.01, allow_inf_nan
 class HomeCashFunding(SpecModel):
     """Size a purchase from available bank cash after protecting cash and paying costs."""
 
-    closing_costs: ClosingMoney = spec_field(description="Total cash cost of closing.", unit="USD")
-    cash_floor: ClosingMoney = spec_field(description="Bank cash to retain at closing.", unit="USD")
-    minimum_down_payment: ClosingMoney = spec_field(description="Minimum cash down payment.", unit="USD")
-    mortgage_limit: ClosingMoney = spec_field(description="Maximum financing available at closing.", unit="USD")
+    closing_costs: ClosingMoney = spec_field(description="Total cash cost of closing.", unit="money")
+    cash_floor: ClosingMoney = spec_field(description="Bank cash to retain at closing.", unit="money")
+    minimum_down_payment: ClosingMoney = spec_field(description="Minimum cash down payment.", unit="money")
+    mortgage_limit: ClosingMoney = spec_field(description="Maximum financing available at closing.", unit="money")
     rate_pct: NonNegativePercent = spec_field(description="Mortgage APR for the new loan.", unit="percent")
     rate_compounding: MortgageRateCompounding = spec_field(
         "monthly", description="Compounding of the quoted rate (semiannual quotes convert to the monthly equivalent)."
@@ -3066,7 +3448,7 @@ class HomeCashFunding(SpecModel):
         1.0, description="Share of available cash to put down after costs and retained cash (0 to 1).", ge=0, le=1
     )
     extra_down_payment: ClosingMoney = spec_field(
-        0.0, description="Cash to add to the chosen share, subject to available funds.", unit="USD"
+        0.0, description="Cash to add to the chosen share, subject to available funds.", unit="money"
     )
 
 
@@ -3110,7 +3492,7 @@ class OneTimeExpenseEvent(EventBase):
     """A one-time expense added to that year's spending."""
 
     action: Literal["one_time_expense"]
-    amount: NonNegativeMoney = spec_field(description="Amount (one time).", unit="USD")
+    amount: NonNegativeMoney = spec_field(description="Amount (one time).", unit="money")
 
 
 class RecurringExpenseEvent(EventBase):
@@ -3121,7 +3503,7 @@ class RecurringExpenseEvent(EventBase):
     """
 
     action: Literal["recurring_expense"]
-    amount_annual: NonNegativeMoney = spec_field(description="Amount per year.", unit="USD/year")
+    amount_annual: NonNegativeMoney = spec_field(description="Amount per year.", unit="money/year")
     until: At | None = spec_field(None, description="Last year (inclusive); the end of the simulation when unset.")
 
 
@@ -3129,7 +3511,7 @@ class ChangeSpendingEvent(EventBase):
     """Change base spending: a new annual amount, or a percent change."""
 
     action: Literal["change_spending"]
-    amount_annual: NonNegativeMoney | None = spec_field(None, description="New base spending.", unit="USD/year")
+    amount_annual: NonNegativeMoney | None = spec_field(None, description="New base spending.", unit="money/year")
     change_pct: Percent | None = spec_field(None, description="Percent change (-20 = cut by a fifth).", unit="percent")
 
     @model_validator(mode="after")
@@ -3143,7 +3525,7 @@ class AddAccountEvent(EventBase):
     """Open an account."""
 
     action: Literal["add_account"]
-    account: Account = spec_field(description="The account opened.")
+    account: "Account" = spec_field(description="The account opened.")
 
     @model_validator(mode="before")
     @classmethod
@@ -3160,7 +3542,7 @@ class ReserveCashEvent(EventBase):
     bank: Identifier = spec_field(description="Id of the owner's funding bank.")
     amount: NonNegativeMoney = spec_field(
         description="Cash to earmark (less when the bank's cash after the year's unpaid tax falls short).",
-        unit="USD",
+        unit="money",
         gt=0,
         allow_inf_nan=False,
     )
@@ -3194,7 +3576,7 @@ class ContributeEvent(EventBase):
 
     action: Literal["contribute"]
     account: Identifier = spec_field(description="Target account id.")
-    amount: NonNegativeMoney = spec_field(description="Amount (one time).", unit="USD")
+    amount: NonNegativeMoney = spec_field(description="Amount (one time).", unit="money")
 
 
 class StopContributionEvent(EventBase):
@@ -3219,7 +3601,9 @@ class ChangeContributionEvent(EventBase):
     bucket: Literal["pretax", "roth", "after_tax"] | None = spec_field(
         None, description="For a 401k: which bucket (default pretax)."
     )
-    amount_annual: NonNegativeMoney | None = spec_field(None, description="New dollars per year.", unit="USD/year")
+    amount_annual: NonNegativeMoney | None = spec_field(
+        None, description="New amount per year, in the account's currency.", unit="money/year"
+    )
     pay_pct: NonNegativePercent | None = spec_field(
         None, description="New percent of gross pay.", unit="percent", le=100
     )
@@ -3238,7 +3622,7 @@ class ConvertToRothEvent(EventBase):
     ``fill_bracket_pct`` conversion happens in December of the event's year (it needs the year's income)."""
 
     action: Literal["convert_to_roth"]
-    amount: NonNegativeMoney | None = spec_field(None, description="Amount converted.", unit="USD")
+    amount: NonNegativeMoney | None = spec_field(None, description="Amount converted.", unit="money")
     fill_bracket_pct: Percent | None = spec_field(
         None,
         description="Or convert enough to fill ordinary taxable income to the top of this bracket.",
@@ -3272,9 +3656,9 @@ class RefinanceEvent(EventBase):
     )
     term_years: int | None = spec_field(None, description="New term in years.", unit="years", ge=1)
     term_months: int | None = spec_field(None, description="New term in months.", unit="months", ge=1)
-    costs: NonNegativeMoney = spec_field(0.0, description="Closing costs.", unit="USD")
+    costs: NonNegativeMoney = spec_field(0.0, description="Closing costs.", unit="money")
     finance_costs: bool = spec_field(False, description="Roll the costs into the new loan (else paid in cash).")
-    cash_out: NonNegativeMoney = spec_field(0.0, description="Cash taken out above the balance.", unit="USD")
+    cash_out: NonNegativeMoney = spec_field(0.0, description="Cash taken out above the balance.", unit="money")
     cash_out_for_improvements: bool = spec_field(
         False,
         description="The cash-out pays for improvements to the home (acquisition debt: its interest is deductible).",
@@ -3331,10 +3715,10 @@ class MortgageMaturityEvent(EventBase):
     action: Literal["pay_mortgage_at_maturity"]
     home: Identifier = spec_field(description="Id of the borrower's home with the mortgage.")
     interest_due: NonNegativeMoney = spec_field(
-        description="Lender's quoted interest due at payoff.", unit="USD", allow_inf_nan=False
+        description="Lender's quoted interest due at payoff.", unit="money", allow_inf_nan=False
     )
     cash_floor: NonNegativeMoney = spec_field(
-        0.0, description="Spendable bank cash protected from payoff withdrawals.", unit="USD", allow_inf_nan=False
+        0.0, description="Spendable bank cash protected from payoff withdrawals.", unit="money", allow_inf_nan=False
     )
     bridge: Identifier | None = spec_field(
         None, description="Borrower's approved bridge line. Draw up to its headroom to fund the payoff and cash floor."
@@ -3356,7 +3740,7 @@ class MortgagePrepaymentEvent(EventBase):
         1.0, description="Fraction of cash above the tax holdback and floor to pay, from zero to one.", ge=0, le=1
     )
     cash_floor: NonNegativeMoney = spec_field(
-        0.0, description="Spendable cash to retain in addition to the tax holdback.", unit="USD", allow_inf_nan=False
+        0.0, description="Spendable cash to retain in addition to the tax holdback.", unit="money", allow_inf_nan=False
     )
 
     @model_validator(mode="after")
@@ -3372,7 +3756,7 @@ class HelocDrawEvent(EventBase):
 
     action: Literal["heloc_draw"]
     heloc: Identifier = spec_field(description="Id of the home equity line (a 'heloc' debt).")
-    amount: NonNegativeMoney = spec_field(description="Amount drawn (up to the available credit).", unit="USD")
+    amount: NonNegativeMoney = spec_field(description="Amount drawn (up to the available credit).", unit="money")
     for_improvements: bool = spec_field(
         False, description="Spent on improvements (cost basis; deductible interest) instead of paid to the bank."
     )
@@ -3393,7 +3777,7 @@ class DrawBridgeEvent(BridgeEvent):
 
     action: Literal["draw_bridge"]
     amount: NonNegativeMoney = spec_field(
-        description="Required draw in whole cents.", unit="USD", gt=0, multiple_of=0.01, allow_inf_nan=False
+        description="Required draw in whole cents.", unit="money", gt=0, multiple_of=0.01, allow_inf_nan=False
     )
 
 
@@ -3402,7 +3786,7 @@ class RepayBridgeEvent(BridgeEvent):
 
     action: Literal["repay_bridge"]
     cash_floor: NonNegativeMoney = spec_field(
-        0.0, description="Spendable cash protected from repayment.", unit="USD", multiple_of=0.01, allow_inf_nan=False
+        0.0, description="Spendable cash protected from repayment.", unit="money", multiple_of=0.01, allow_inf_nan=False
     )
 
 
@@ -3418,6 +3802,28 @@ class ClaimSocialSecurityEvent(EventBase):
 
     action: Literal["claim_social_security"]
 
+    @property
+    def claimed_program(self) -> str:
+        """The public pension program claimed."""
+        return "social_security"
+
+
+class ClaimPublicPensionEvent(EventBase):
+    """Claim a public pension program from the event's age. The neutral spelling of claim_social_security: program
+    social_security is the same event (the person needs social_security); any other registered program gives the
+    person a claim on it."""
+
+    action: Literal["claim_public_pension"]
+    program: Identifier = spec_field(
+        description="The program claimed: social_security (U.S. Social Security; the person needs social_security), "
+        "or another country's registered program (ca_cpp, ca_oas)."
+    )
+
+    @property
+    def claimed_program(self) -> str:
+        """The public pension program claimed."""
+        return self.program
+
 
 class DieEvent(EventBase):
     """Death at a given time (sets fixed-age mortality)."""
@@ -3425,77 +3831,36 @@ class DieEvent(EventBase):
     action: Literal["die"]
 
 
-Event = Annotated[
-    MarryEvent
-    | DivorceEvent
-    | RetireEvent
-    | ChangeJobEvent
-    | MoveEvent
-    | BuyHomeEvent
-    | SellHomeEvent
-    | OneTimeExpenseEvent
-    | RecurringExpenseEvent
-    | ChangeSpendingEvent
-    | AddAccountEvent
-    | ReserveCashEvent
-    | ContributeEvent
-    | StopContributionEvent
-    | ChangeContributionEvent
-    | ConvertToRothEvent
-    | ClaimSocialSecurityEvent
-    | DieEvent
-    | RefinanceEvent
-    | MortgageRenewalEvent
-    | MortgageMaturityEvent
-    | MortgagePrepaymentEvent
-    | HelocDrawEvent
-    | DrawBridgeEvent
-    | RepayBridgeEvent
-    | DisabilityEvent,
-    Field(discriminator="action"),
+# ``Event``, the union of every event discriminated by ``action``, and ``EVENT_ACTIONS`` are assembled from
+# the country fragments at the end of this module (``_assemble``).
+
+
+#: Payment sources of the household waterfall: the treatment classes (``people.payment_unit.DEFAULT_WITHDRAWAL_ORDER``)
+#: and their legacy names (``account.classes.SOURCE_ALIASES``).
+WithdrawalSource = Literal[
+    "cash",
+    "fixed_income",
+    "taxable",
+    "tax_free_basis",
+    "tax_deferred",
+    "tax_free_earnings",
+    "reserve",
+    "bank",
+    "brokerage",
+    "roth_basis",
+    "pretax",
+    "roth_earnings",
 ]
 
-#: Every event action name, in schema order.
-EVENT_ACTIONS: tuple[str, ...] = (
-    "marry",
-    "divorce",
-    "retire",
-    "change_job",
-    "move",
-    "buy_home",
-    "sell_home",
-    "one_time_expense",
-    "recurring_expense",
-    "change_spending",
-    "add_account",
-    "reserve_cash",
-    "contribute",
-    "stop_contribution",
-    "change_contribution",
-    "convert_to_roth",
-    "claim_social_security",
-    "die",
-    "refinance",
-    "renew_mortgage",
-    "pay_mortgage_at_maturity",
-    "prepay_mortgage",
-    "heloc_draw",
-    "draw_bridge",
-    "repay_bridge",
-    "disability",
-)
-
-
-#: Payment sources of the household waterfall (``people.tax_unit.DEFAULT_WITHDRAWAL_ORDER``).
-WithdrawalSource = Literal["bank", "fixed_income", "brokerage", "roth_basis", "pretax", "roth_earnings", "reserve"]
-
-#: Non-bank waterfall sources that accept a balance floor (``people.tax_unit.WITHDRAWAL_FLOOR_SOURCES``).
-WithdrawalFloorSource = Literal["fixed_income", "brokerage", "pretax", "roth", "reserve"]
+#: Non-bank waterfall sources that accept a balance floor (``people.payment_unit.WITHDRAWAL_FLOOR_SOURCES``).
+WithdrawalFloorSource = Literal[
+    "fixed_income", "taxable", "tax_deferred", "tax_free", "reserve", "brokerage", "pretax", "roth"
+]
 
 
 # --- Top level -----------------------------------------------------------------------------------
 
-from .actuals import ActualsByYear  # (imported here: actuals reads the unit types defined above)
+from .actuals import ActualsByYear  # (imported here: the records read the unit types above)
 
 
 class HouseholdSpec(SpecModel):
@@ -3508,23 +3873,25 @@ class HouseholdSpec(SpecModel):
     relationships: Relationships = spec_field(default_factory=Relationships, description="Marriages.")
     withdrawal_order: list[WithdrawalSource] | None = spec_field(
         None,
-        description="Household payment waterfall: the order sources are drawn to pay bills and taxes, across "
-        "every member. Each source exactly once, starting with 'bank'. Defaults to bank, fixed_income, brokerage, "
-        "roth_basis, pretax, roth_earnings, reserve (fixed_income and reserve may be left out: they then take those "
-        "places).",
+        description="Household payment waterfall: the order the treatment classes are drawn to pay bills and taxes, "
+        "across every member. Each source exactly once, starting with 'cash'. Defaults to cash, fixed_income, taxable, "
+        "tax_free_basis, tax_deferred, tax_free_earnings, reserve (fixed_income and reserve may be left out: they then "
+        "take those places). The legacy names bank, brokerage, roth_basis, pretax and roth_earnings are aliases of "
+        "cash, taxable, tax_free_basis, tax_deferred and tax_free_earnings.",
         core="Family.withdrawal_order",
     )
     withdrawal_floors: dict[WithdrawalFloorSource, NonNegativeMoney] | None = spec_field(
         None,
         description="Household-wide minimum combined balance to keep in each named non-bank waterfall source "
-        "('roth' covers both 'roth_basis' and 'roth_earnings' against the combined Roth balance). Waterfall draws "
+        "('tax_free', or 'roth', covers both tax-free classes against the combined Roth balance; 'brokerage' and "
+        "'pretax' are aliases of 'taxable' and 'tax_deferred'). Waterfall draws "
         "for bills and taxes stop at each floor and spill to the next source; statutory RMDs, HSA medical "
         "reimbursements, Roth conversions, contribution plans and explicit events still run. For cash floors, "
         "use a reserve bank account or SavingsPolicy.cash_floor.",
-        unit="USD",
+        unit="money",
         core="Family.withdrawal_floors",
     )
-    events: list[Event] = spec_field(default_factory=list, description="Dated life events.")
+    events: list["Event"] = spec_field(default_factory=list, description="Dated life events.")
     actuals: ActualsByYear | None = spec_field(
         None,
         description="What the household's real documents say, by tax year (filed 1040 lines, W-2s, 1099s, "
@@ -3536,7 +3903,7 @@ class HouseholdSpec(SpecModel):
     @classmethod
     def _valid_order(cls, value: list[str] | None) -> list[str] | None:
         if value is not None:
-            from ..people.tax_unit import validate_withdrawal_order
+            from ..people.payment_unit import validate_withdrawal_order
 
             validate_withdrawal_order(value)
         return value
@@ -3545,7 +3912,7 @@ class HouseholdSpec(SpecModel):
     @classmethod
     def _valid_floors(cls, value: Any) -> dict[str, float] | None:
         if value is not None:
-            from ..people.tax_unit import validate_withdrawal_floors
+            from ..people.payment_unit import validate_withdrawal_floors
 
             return validate_withdrawal_floors(value) or None
         return value
@@ -3561,3 +3928,210 @@ class HouseholdSpec(SpecModel):
 def json_schema() -> dict[str, Any]:
     """The JSON Schema of :class:`HouseholdSpec` (for tool-use definitions)."""
     return HouseholdSpec.model_json_schema()
+
+
+# --- Country fragments ---------------------------------------------------------------------------
+#
+# The unions below are built from the registered fragments (``spec.fragments``): the core fragment's neutral
+# account kinds and events first, then each country's in registration order of the known countries, placed among
+# them where the country's fragment says (``SpecFragment.after``). Registering a test fragment later reassembles
+# them and rebuilds the models that hold them.
+
+from . import fragments as _fragments
+
+#: Every account kind (``Person.accounts``, ``AddAccountEvent.account``), discriminated by ``kind``.
+Account: Any = None
+#: Every event (``HouseholdSpec.events``), discriminated by ``action``.
+Event: Any = None
+#: Every country's residence entry, discriminated by ``country`` (None until a fragment registers one).
+Residence: Any = None
+#: An item of ``people[].residency``: the U.S. ``[YYYY-MM, state]`` pair, or a :data:`Residence` entry.
+ResidencyEntry: Any = None
+#: Every country's election, discriminated by ``election`` (None until a fragment registers one).
+Election: Any = None
+#: Every event action name, in schema order.
+EVENT_ACTIONS: tuple[str, ...] = ()
+#: The person block fields ``_assemble`` added to ``Person``.
+_PERSON_BLOCKS: tuple[str, ...] = ()
+#: The country blocks the schema added to neutral item models: ``(model, field name)``.
+_ITEM_BLOCKS: tuple[tuple[type, str], ...] = ()
+#: Every model a country block was ever added to (rebuilt at each assembly, so a removed block is gone too).
+_ITEM_BLOCK_MODELS: dict[type, None] = {}
+#: The region fields ``_assemble`` added to ``Person`` and ``MoveEvent`` (a country's region field that is not
+#: already one of their fields, such as a stub country's ``district``).
+_REGION_FIELDS: tuple[str, ...] = ()
+#: The person fields a country's person block also takes (``SpecFragment.block_aliases``): ``{block field: (block
+#: model, names)}``.
+_BLOCK_ALIASES: dict[str, tuple[type[BaseModel], tuple[str, ...]]] = {}
+
+
+def _union(models: list[type[BaseModel]], key: str) -> Any:
+    if not models:
+        return None
+    if len(models) == 1:
+        return models[0]
+    return Annotated[reduce(or_, models), Field(discriminator=key)]
+
+
+def _set_annotation(model: type[BaseModel], name: str, annotation: Any) -> None:
+    # The first build resolves the class's own forward reference ("Account"); a rebuild re-reads the field the
+    # way Pydantic reads a class annotation (an ``Annotated`` union's discriminator moves into the field).
+    if model.__pydantic_complete__:
+        model.__pydantic_fields__[name] = FieldInfo.from_annotated_attribute(
+            annotation, model.__pydantic_fields__[name]
+        )
+
+
+def _region_fields(found: tuple) -> dict[str, list[str]]:
+    """Region field name -> the countries using it, for the fields ``_assemble`` adds to Person and MoveEvent.
+
+    A field a fragment lists in its legacy placement (the U.S. ``people[].state``) is already a field of both.
+    """
+    native = {path.removeprefix("people[].") for fragment in found for path in fragment.legacy_fields}
+    out: dict[str, list[str]] = {}
+    for fragment in found:
+        name = None if fragment.country is None else _fragments.region_field(fragment.country)
+        if name is None or name in native:
+            continue
+        for model in (Person, MoveEvent):
+            if name in model.__pydantic_fields__:
+                raise _fragments.FragmentRegistrationError(
+                    f"fragment {fragment.country}: region field {name!r} is already a {model.__name__} field"
+                )
+        out.setdefault(name, []).append(fragment.country)
+    return out
+
+
+def _region_field_info(name: str, countries: list[str], what: str) -> FieldInfo:
+    codes = ", ".join(countries)
+    return FieldInfo.from_annotated_attribute(
+        str | None, spec_field(None, description=f"{what} with country {codes}: the {name} code (see Countries).")
+    )
+
+
+def _set_registered_kinds(codes: tuple[str, ...]) -> None:
+    """Type ``RegisteredAccount.kind`` as the registered codes (``str`` while there are none) and rebuild it."""
+    annotation = Literal[codes] if codes else str  # type: ignore[valid-type]
+    info = RegisteredAccount.__pydantic_fields__["kind"]
+    RegisteredAccount.__pydantic_fields__["kind"] = FieldInfo.from_annotated_attribute(annotation, info)
+    RegisteredAccount.model_rebuild(force=True)
+
+
+def _assemble() -> None:
+    """Build the fragment unions, region fields and person blocks, and rebuild the models that hold them."""
+    global Account, Event, Residence, ResidencyEntry, Election, EVENT_ACTIONS, _PERSON_BLOCKS, _REGION_FIELDS
+    global _BLOCK_ALIASES
+    found = _fragments.fragments()
+    events = _fragments.union_members("events", "action")
+    accounts = _fragments.union_members("accounts", "kind")
+    registered = tuple(code for fragment in found for code in fragment.account_kinds)
+    # The generic registered-account entry, with the registered kinds' codes as its ``kind`` literal.
+    _set_registered_kinds(registered)
+    if registered:
+        accounts.append(RegisteredAccount)
+    Account = _union(accounts, "kind")
+    Event = _union(events, "action")
+    Residence = _union([fragment.residence for fragment in found if fragment.residence is not None], "country")
+    ResidencyEntry = tuple[YearMonth, str] if Residence is None else tuple[YearMonth, str] | Residence
+    Election = _union([model for fragment in found for model in fragment.elections], "election")
+    EVENT_ACTIONS = tuple(action for model in events for action in _fragments.discriminator_values(model, "action"))
+    _set_annotation(Person, "accounts", list[Account])
+    _set_annotation(Person, "residency", list[ResidencyEntry] | None)
+    _set_annotation(AddAccountEvent, "account", Account)
+    _set_annotation(HouseholdSpec, "events", list[Event])
+    for name in _PERSON_BLOCKS + _REGION_FIELDS:
+        Person.__pydantic_fields__.pop(name, None)
+    for name in _REGION_FIELDS:
+        del MoveEvent.__pydantic_fields__[name]
+    own = tuple(name for name in Person._OMIT_WHEN_NONE if name not in _PERSON_BLOCKS + _REGION_FIELDS)
+    move_own = tuple(name for name in MoveEvent._OMIT_WHEN_NONE if name not in _REGION_FIELDS)
+    _PERSON_BLOCKS = ()
+    _REGION_FIELDS = ()
+    for name, countries in _region_fields(found).items():
+        Person.__pydantic_fields__[name] = _region_field_info(name, countries, "Region of residence in the first month")
+        MoveEvent.__pydantic_fields__[name] = _region_field_info(name, countries, "New region of residence")
+        _REGION_FIELDS += (name,)
+    MoveEvent._OMIT_WHEN_NONE = move_own + _REGION_FIELDS
+    blocks = {fragment.block_field: fragment for fragment in found if fragment.block_field is not None}
+    for name, fragment in blocks.items():
+        if name in Person.__pydantic_fields__:
+            raise _fragments.FragmentRegistrationError(
+                f"fragment {fragment.country}: person block {name!r} is already a Person field"
+            )
+        Person.__pydantic_fields__[name] = FieldInfo.from_annotated_attribute(
+            fragment.person_block | None, spec_field(None, description=_fragments.block_description(fragment))
+        )
+        _PERSON_BLOCKS += (name,)
+    aliased: dict[str, str] = {}
+    for name, fragment in blocks.items():
+        for alias in fragment.block_aliases:
+            own_field = Person.__pydantic_fields__.get(alias)
+            if own_field is None or alias in _PERSON_BLOCKS + _REGION_FIELDS:
+                raise _fragments.FragmentRegistrationError(
+                    f"fragment {fragment.country}: block alias {alias!r} is not a Person field"
+                )
+            if fragment.person_block.model_fields[alias].annotation != own_field.annotation:
+                raise _fragments.FragmentRegistrationError(
+                    f"fragment {fragment.country}: block alias {alias!r} has another type than the Person field"
+                )
+            if alias in aliased:
+                raise _fragments.FragmentRegistrationError(
+                    f"fragment {fragment.country}: block alias {alias!r} is already people[].{aliased[alias]}'s"
+                )
+            aliased[alias] = name
+    _BLOCK_ALIASES = {
+        name: (fragment.person_block, fragment.block_aliases)
+        for name, fragment in blocks.items()
+        if fragment.block_aliases
+    }
+    # Person's own optional fields, then the region fields, then the blocks
+    Person._OMIT_WHEN_NONE = own + _REGION_FIELDS + _PERSON_BLOCKS
+    _assemble_item_blocks(found)
+    containers = (ChangeJobEvent, BuyHomeEvent, Person, MoveEvent, AddAccountEvent, HouseholdSpec)
+    for model in (*_ITEM_BLOCK_MODELS, *containers):
+        model.model_rebuild(force=True)
+
+
+def _assemble_item_blocks(found) -> None:
+    """Add each fragment's blocks on neutral items (``SpecFragment.item_blocks``) to their models, after removing the
+    previous assembly's."""
+    global _ITEM_BLOCKS
+    for model, name in _ITEM_BLOCKS:
+        model.__pydantic_fields__.pop(name, None)
+        model._OMIT_WHEN_NONE = tuple(field for field in model._OMIT_WHEN_NONE if field != name)
+    _ITEM_BLOCKS = ()
+    for fragment in found:
+        for model_name, block in fragment.item_blocks.items():
+            target = globals().get(model_name)
+            if not (isinstance(target, type) and issubclass(target, SpecModel)):
+                raise _fragments.FragmentRegistrationError(
+                    f"fragment {fragment.country}: no spec model {model_name!r} to add its block to"
+                )
+            name = fragment.block_field
+            if name in target.__pydantic_fields__:
+                raise _fragments.FragmentRegistrationError(
+                    f"fragment {fragment.country}: {name!r} is already a field of {model_name}"
+                )
+            target.__pydantic_fields__[name] = FieldInfo.from_annotated_attribute(
+                block | None, spec_field(None, description=_fragments.item_block_description(fragment, model_name))
+            )
+            target._OMIT_WHEN_NONE = (*target._OMIT_WHEN_NONE, name)
+            _ITEM_BLOCKS += ((target, name),)
+            _ITEM_BLOCK_MODELS[target] = None
+
+
+def __getattr__(name: str) -> Any:
+    """A registered country's residence entry model by its class name (``USResidence``): each is defined in its
+    country's pack."""
+    for fragment in _fragments.fragments():
+        if fragment.residence is not None and fragment.residence.__name__ == name:
+            return fragment.residence
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+from . import core_fragment as _core_fragment  # (imported here: its fragment holds the models defined above)
+
+_fragments.register_fragment(_core_fragment.fragment())
+_fragments.load_pack_fragments()
+_assemble()
+_fragments.on_change(_assemble)

@@ -14,7 +14,8 @@ the builder then constructs, for all people at each step:
 1. model (:func:`create_model`: seed, scenario, economy overrides) and the one ``Family`` (with the
    spec's household ``withdrawal_order`` and ``withdrawal_floors``);
 2. people (``Spending`` then ``Person``), in :func:`people_order` (marriage heads first, in
-   ``relationships`` order, each followed by their spouse; then everyone else by id);
+   ``relationships`` order, each followed by their spouse; then everyone else by id), each country block a
+   person sets going to their profile for that country (``CountryProfile.spec_block``);
 3. bank accounts (the ``primary`` one first), then jobs (``Salary``, ``Job``), then 401ks, then
    stock plans;
 4. other accounts in kind order: brokerage, traditional_ira, roth_ira, hsa, inherited_pretax,
@@ -22,8 +23,16 @@ the builder then constructs, for all people at each step:
 5. debts (car, student, credit_card), housing (homes, then rentals), home equity lines (they need
    their home), insurance (life, then general policies);
 6. children, then 529 plans (which reference children);
-7. healthcare agents (medical costs, Medicare, long-term care), then Social Security;
+7. healthcare agents (medical costs, Medicare, long-term care), then Social Security, then the claims on other
+   public pension programs (``claim_public_pension`` events, in event order);
 8. giving; marriages already in effect at the start; events (a ``LifeEvents`` agent, last).
+
+A country's own parts are built at fixed points of this order (``SpecFragment.person_builders``, by build stage:
+:data:`~life_model.spec.fragments.BUILD_STAGES`), and its account kinds by their builders
+(``SpecFragment.account_builders``): the U.S. payroll deductions with the job, the self-employment business after the
+jobs, its SEP IRA after the insurance, Medicare between medical costs and long-term care, Social Security before the
+other public pension claims, the standing Roth conversion after the savings policies, and the filing status with a
+marriage.
 
 Within one step, items are ordered by ``(id, canonical JSON)``, so two items without ids still have
 a deterministic order. Shuffling any list in a spec therefore yields an identical model.
@@ -50,9 +59,14 @@ from datetime import date
 from typing import Any, cast
 
 from ..config.financial_config import FinancialConfig
+from ..countries import default_country, get_country, parse_jurisdiction, require_supported
+from ..currency import get_currency
+from ..jurisdiction import Citizenship, Jurisdiction
 from ..model import LifeModel, LifeModelAgent
 from ..people.family import Family
+from . import fragments
 from . import schema as s
+from .residence import default_region_country, pair_country, residence_country
 
 
 class SpecValidationError(ValueError):
@@ -89,6 +103,71 @@ class BuiltHousehold:
     def item(self, key: str) -> Any:
         """The agent built for ``key`` (``KeyError`` when absent)."""
         return self.items[key]
+
+
+@dataclass
+class PersonBuild:
+    """What a fragment's person builder is called with (``SpecFragment.person_builders``), at one build stage
+    (:data:`~life_model.spec.fragments.BUILD_STAGES`) for one person."""
+
+    #: The household builder: its ``model``, ``spec``, ``built`` items, ``job_agent()`` and ``event_schedule()``.
+    builder: "_Builder"
+    #: The spec person.
+    spec: Any
+    #: The built ``Person`` (None at the ``person`` stage, before it is made).
+    person: Any = None
+    #: The stage's spec item: the job (``job``), the policy (``insurance``), the marriage (``marriage``: the
+    #: ``relationships.marriages`` entry or the ``marry`` event); None at the other stages.
+    item: Any = None
+    #: The spouse (``marriage``).
+    spouse: Any = None
+    #: The build-time claim ages by ``(person id, program)`` (``public_pensions``); a builder removes the claims it
+    #: builds.
+    claims: "dict[tuple[str, str], float] | None" = None
+
+    @property
+    def model(self) -> LifeModel:
+        return self.builder.model
+
+    def register(self, collection: str, index: int, item: Any, agent: Any) -> None:
+        """Record ``agent`` as built from the person's spec ``item`` (``<person>.<collection>[<index>]`` without an
+        id), as the builder does for its own items."""
+        self.builder._register(self.spec, collection, index, item, agent)
+
+    @staticmethod
+    def growth(value: float | str) -> float | None:
+        """A spec growth rate as the core takes it (``"economy"``: None)."""
+        return _growth(value)
+
+
+@dataclass
+class AccountBuild:
+    """What a fragment's account builder is called with (``SpecFragment.account_builders``)."""
+
+    #: The household builder (see :class:`PersonBuild`).
+    builder: "_Builder"
+    #: The spec person who owns the account.
+    spec: Any
+    #: Their built ``Person``.
+    person: Any
+    #: The spec account.
+    account: Any
+    #: The account's investment keyword arguments (``allocation``, ``expense_ratio_pct``), when the spec sets them.
+    investment: dict[str, Any]
+
+    @property
+    def model(self) -> LifeModel:
+        return self.builder.model
+
+    @staticmethod
+    def growth(value: float | str) -> float | None:
+        """A spec growth rate as the core takes it (``"economy"``: None)."""
+        return _growth(value)
+
+    @staticmethod
+    def situs(item: Any) -> dict[str, Any]:
+        """The ``country=`` / ``currency=`` keyword arguments of a spec item that sets them."""
+        return _situs(item)
 
 
 # --- Canonical order -----------------------------------------------------------------------------
@@ -221,9 +300,40 @@ _ECONOMY_FIELDS = {
 
 
 def economy_overrides(economy: s.Economy | None) -> dict[str, Any]:
-    """Translate a spec ``economy`` block into config ``economy`` overrides (``_pct`` names dropped)."""
+    """Translate a spec ``economy`` block into config ``economy`` overrides (``_pct`` names dropped): the reporting
+    currency's series, each ``currencies.<CODE>`` block's and the ``fx`` rates."""
     if economy is None:
         return {}
+    out = _series_overrides(economy)
+    if economy.currencies:
+        out["currencies"] = {code: _series_overrides(block) for code, block in economy.currencies.items()}
+    if economy.fx is not None:
+        fx: dict[str, Any] = {}
+        if economy.fx.cost_pct is not None:
+            fx["cost_pct"] = economy.fx.cost_pct
+        if economy.fx.pairs:
+            fx["pairs"] = {key: _fx_pair_overrides(pair) for key, pair in economy.fx.pairs.items()}
+        if fx:
+            out["fx"] = fx
+    return out
+
+
+def _fx_pair_overrides(pair: s.FxPair) -> dict[str, Any]:
+    """A spec FX pair as config ``economy.fx.pairs`` entry (``volatility_pct`` is the config's ``volatility``)."""
+    out: dict[str, Any] = {"rate": pair.rate}
+    if pair.mode is not None:
+        out["mode"] = pair.mode
+    if pair.paths is not None:
+        out["paths"] = dict(pair.paths)
+    if pair.volatility_pct is not None:
+        out["volatility"] = pair.volatility_pct
+    if pair.equity_correlation is not None:
+        out["equity_correlation"] = dict(pair.equity_correlation)
+    return out
+
+
+def _series_overrides(economy: "s.Economy | s.CurrencyEconomy") -> dict[str, Any]:
+    """One currency's spec series as config overrides."""
     out: dict[str, Any] = {}
     if economy.mode is not None:
         out["mode"] = economy.mode
@@ -292,10 +402,23 @@ def create_model(
         collect_data=collect_data,
         start_month=start_month,
         collect=collect,
+        reporting_currency=reporting_currency_of(meta),
+        default_country=meta.default_country,
     )
     if collect_positions:
         model.collect_positions = True
     return model
+
+
+def reporting_currency_of(meta: s.Meta) -> str:
+    """The ISO 4217 code ``meta`` reports in: ``meta.reporting_currency``, else the default country's currency.
+
+    Raises :class:`~life_model.countries.UnknownCountryError` or
+    :class:`~life_model.currency.UnknownCurrencyError` for an unknown code.
+    """
+    if meta.reporting_currency is not None:
+        return get_currency(meta.reporting_currency).code
+    return get_country(meta.default_country or default_country()).currency.code
 
 
 def build_household(
@@ -371,6 +494,26 @@ def _check(spec: s.HouseholdSpec, config: FinancialConfig | None, check: bool) -
 # --- Population ----------------------------------------------------------------------------------
 
 
+def _citizenships(entries: "list[str | s.Citizenship] | None") -> "list[Citizenship] | None":
+    if entries is None:
+        return None
+    return [
+        Citizenship(entry) if isinstance(entry, str) else Citizenship(entry.country, entry.from_, entry.kind)
+        for entry in entries
+    ]
+
+
+def _situs(item: Any) -> dict[str, Any]:
+    """The ``jurisdiction=`` / ``currency=`` keywords for an item's optional ``country`` / ``currency``:
+    only those set, so an item without them constructs with the constructor's defaults."""
+    out: dict[str, Any] = {}
+    if getattr(item, "country", None) is not None:
+        out["jurisdiction"] = item.country
+    if getattr(item, "currency", None) is not None:
+        out["currency"] = item.currency
+    return out
+
+
 def _growth(value: float | str) -> float | None:
     """Spec growth (percent or "economy") to the core convention (None follows the economy)."""
     return None if value == "economy" else float(value)
@@ -394,12 +537,15 @@ class _Builder:
             withdrawal_floors=spec.withdrawal_floors,
         )
         self.built = BuiltHousehold(model=model, family=self.family, spec=spec)
+        #: The country of a residence the spec gives without one: ``meta.default_country``, else the model's.
+        self.default_country: str = spec.meta.default_country or model.default_country
 
     # --- helpers ---
 
     def _register(self, person_spec: s.Person, collection: str, index: int, item: Any, agent: Any) -> None:
         key = getattr(item, "id", None) or f"{person_spec.id}.{collection}[{index}]"
         self.built.items[key] = agent
+        self.deliver_item_blocks(item, agent)
         if getattr(item, "id", None) is not None:
             agent.spec_id = item.id
         if getattr(item, "primary", False):
@@ -407,6 +553,19 @@ class _Builder:
 
     def person(self, pid: str):
         return self.built.people[pid]
+
+    def build_stage(self, stage: str, p: s.Person, person: Any = None, **context: Any) -> dict[str, Any]:
+        """Call every fragment's person builder for ``stage`` (``SpecFragment.person_builders``) with this person;
+        returns the keyword arguments they give (the ``person``, ``job`` and ``insurance`` stages)."""
+        arguments: dict[str, Any] = {}
+        for build in fragments.person_builder_functions(stage):
+            arguments.update(build(PersonBuild(self, p, person, **context)) or {})
+        return arguments
+
+    def build_stage_for_all(self, stage: str, **context: Any) -> None:
+        """:meth:`build_stage` for every person, in people order."""
+        for p in self.spec.people:
+            self.build_stage(stage, p, self.person(p.id), **context)
 
     def start_spouse(self, person_spec: s.Person):
         """The person's spouse by a marriage in effect at the start (a joint account's co-owner)."""
@@ -423,9 +582,6 @@ class _Builder:
         for index, job in enumerate(person_spec.jobs):
             if job.id == job_id:
                 return self.built.items[job.id or f"{person_spec.id}.jobs[{index}]"]
-        se = person_spec.self_employment
-        if se is not None and se.id == job_id:
-            return self.built.items[job_id]
         agent = self.built.items.get(job_id) if job_id is not None else None
         if agent is None:
             raise ValueError(f"{person_spec.id}: unknown job {job_id!r}")
@@ -458,16 +614,95 @@ class _Builder:
             gender=GenderAtBirth(p.gender),
             mortality_mode=MortalityMode(p.mortality),
             death_age=p.death_age,
-            state=p.state if p.state is not None else self.spec.meta.default_state,
+            **self.initial_residence(p),
             birth=p.birth,
-            residency=[tuple(entry) for entry in p.residency] if p.residency else None,
-            widowed_year=p.widowed_year,
-            estimated_payments=_estimated_payments(p.estimated_payments),
+            residency=[self.residency_entry(entry) for entry in p.residency] if p.residency else None,
+            citizenships=_citizenships(p.citizenship),
+            **self.build_stage("person", p),
             unpaid_bills_debt=p.unpaid_bills_debt,
         )
         person.spec_id = p.id
         self.built.people[p.id] = person
+        self.deliver_country_blocks(person, p)
         return person
+
+    @staticmethod
+    def deliver_country_blocks(person, p: s.Person) -> None:
+        """Give each country block the spec person sets (``people[].<block_field>``) to the person's profile for that
+        country (``CountryProfile.spec_block``), connecting the country to them."""
+        for fragment in fragments.fragments():
+            block = getattr(p, fragment.block_field, None) if fragment.block_field is not None else None
+            if block is not None:
+                person.connect_country(fragment.country).spec_block = block
+
+    @staticmethod
+    def deliver_item_blocks(item: Any, agent: Any) -> None:
+        """Give each country block the spec item sets (``SpecFragment.item_blocks``: ``jobs[].canada``) to the agent
+        built from it, as ``agent.country_blocks[<country>]`` (:func:`life_model.countries.item_block`)."""
+        for fragment in fragments.fragments():
+            if not fragment.item_blocks or agent is None:
+                continue
+            block = getattr(item, fragment.block_field, None)
+            if block is not None:
+                agent.__dict__.setdefault("country_blocks", {})[fragment.country] = block
+
+    # --- residence ---
+
+    def initial_residence(self, p: s.Person) -> dict[str, Any]:
+        """``Person``'s residence keywords: ``state=`` (``meta.default_state`` when unset) and ``country=`` for a
+        residence in the country whose fragment keeps ``meta.default_state`` (the U.S.), else ``jurisdiction=`` (the
+        region given in the country's own field). Without ``country`` the person lives in the household's default
+        country, or in the country of a region field in its legacy placement (``state``: the U.S.)."""
+        regions = fragments.region_values(p)
+        country = residence_country(p.country, regions, self.default_country)
+        if country == default_region_country() and set(regions) <= {fragments.region_field(country)}:
+            region = regions.get(fragments.region_field(country))
+            return {"state": region if region is not None else self.spec.meta.default_state, "country": country}
+        return {"jurisdiction": self.jurisdiction(country, regions)}
+
+    def residency_entry(self, entry: Any) -> tuple:
+        """A ``Person`` residency entry: the bare pair as it is (a U.S. state), an object entry parsed by its
+        country."""
+        if not isinstance(entry, s.ResidenceEntry):
+            return tuple(entry)
+        country = getattr(entry, "country", None)
+        return (entry.from_, self.jurisdiction(country, fragments.region_values(entry)))
+
+    def jurisdiction(self, country: str | None, regions: dict[str, str]):
+        """The jurisdiction for ``country`` (unset: :func:`~life_model.spec.residence.residence_country`'s) and its
+        region field (a residence without a region in the country whose fragment keeps ``meta.default_state`` is in
+        that state). A real country the engine cannot simulate raises ``UnsupportedCountryError``."""
+        place = parse_jurisdiction(residence_country(country, regions, self.default_country), **regions)
+        if place.country == default_region_country():
+            return Jurisdiction(
+                place.country, place.region if place.region is not None else self.spec.meta.default_state
+            )
+        require_supported(place.country)
+        return place
+
+    def move_destination(self, event: s.MoveEvent):
+        """A move's new residence: None when it names none, a bare region of the country whose fragment keeps the bare
+        residency pairs (a U.S. state) as its code, else a jurisdiction."""
+        regions = fragments.region_values(event)
+        if event.country is None:
+            if not regions:
+                return None
+            country = residence_country(None, regions, self.default_country)
+            field = fragments.region_field(country)
+            if country == pair_country(self.default_country) and set(regions) <= {field}:
+                return regions[field]
+        return self.jurisdiction(event.country, regions)
+
+    def spending_budget(self, spending: s.Spending):
+        """A spec spending block as the core ``SpendingBudget`` a move's ``new_spending`` replaces a budget with."""
+        from ..people.person import SpendingBudget
+
+        return SpendingBudget(
+            base_annual=spending.amount_annual,
+            growth_pct=_growth(spending.growth_pct),
+            categories=_spending_lines(spending.categories),
+            schedule=[tuple(step) for step in spending.schedule] if spending.schedule else None,
+        )
 
     # --- jobs ---
 
@@ -490,54 +725,18 @@ class _Builder:
             else None,
             raises=job.raises,
         )
-        payroll = None
-        if job.payroll is not None and any(job.payroll.model_dump().values()):
-            from ..work.payroll import PayrollDeductions
-
-            values = job.payroll.model_dump()
-            values["withholding"] = _withholding(job.payroll.withholding)
-            payroll = PayrollDeductions(**values)
         return Job(
             person,
             company=job.company,
             role=job.role,
             salary=salary,
-            payroll=payroll,
+            **self.build_stage("job", self.spec.person(person.spec_id), person, item=job),
             start_year=job.start_year,
             end_year=job.end_year,
+            remote_from=job.remote_from,
+            **({"detached": True} if job.detached else {}),
+            **_situs(job),
         )
-
-    def build_self_employment(self, person, se: s.SelfEmployment):
-        """A sole proprietorship: ``Job(kind="self_employed")`` whose salary is the gross receipts (the
-        SEP account is attached once the traditional IRAs exist, :meth:`attach_sep_account`)."""
-        from ..work.job import Job, Salary
-
-        salary = Salary(self.model, base_annual=se.receipts, raise_pct=_growth(se.growth_pct))
-        return Job(
-            person,
-            company=se.business,
-            role="Owner",
-            salary=salary,
-            kind="self_employed",
-            expenses_annual=se.expenses_annual,
-            plan_contribution_percent=se.sep_ira_contrib_pct,
-            sstb=se.sstb,
-        )
-
-    def attach_sep_account(self, person, person_spec: s.Person, job) -> None:
-        """Give a self-employed job with a plan rate and no solo 401(k) its SEP IRA: the named
-        ``sep_account``, else the person's first traditional IRA, else a new empty one."""
-        from ..account.traditional_IRA import TraditionalIRA
-
-        se = person_spec.self_employment
-        if se is None or not se.sep_ira_contrib_pct or job.retirement_account is not None:
-            return
-        if se.sep_account is not None:
-            job.sep_account = self.built.items[se.sep_account]
-        elif person.traditional_iras:
-            job.sep_account = person.traditional_iras[0]
-        else:
-            job.sep_account = TraditionalIRA(person, balance=0.0)
 
     def build_stock_plan(self, job_agent, plan: s.StockPlan):
         from ..work.stock import ESPP, StockGrant, StockOption, StockPlan
@@ -614,6 +813,7 @@ class _Builder:
                 reserve=account.reserve,
                 joint_owner=joint_owner,
                 joint_primary=account.primary and joint_owner is not None,
+                **_situs(account),
             )
         if kind == "fixed_income":
             from ..account.fixed_income import FixedIncomeHolding
@@ -632,6 +832,7 @@ class _Builder:
                 name=account.name,
                 accrued_interest=account.accrued_interest,
                 cost_basis=account.cost_basis,
+                **_situs(account),
             )
         if kind == "cash_reserve":
             from ..account.cash_reserve import CashReserve
@@ -643,31 +844,7 @@ class _Builder:
                 schedule=self.event_schedule(),
                 release_on=account.release_on,
                 interest_pct=account.interest_pct,
-            )
-        if kind == "401k":
-            from ..account.job401k import Job401kAccount
-
-            job = self.job_agent(person_spec, account.job)
-            return Job401kAccount(
-                job,
-                owner=person,
-                pretax_balance=account.pretax_balance,
-                pretax_contrib_pct=account.pretax_contrib_pct,
-                roth_balance=account.roth_balance,
-                roth_contrib_pct=account.roth_contrib_pct,
-                after_tax_balance=account.after_tax_balance or 0.0,
-                after_tax_basis=account.after_tax_basis,
-                after_tax_contrib_pct=account.after_tax_contrib_pct,
-                in_plan_roth_conversion=account.in_plan_roth_conversion,
-                roth_basis=account.roth_basis,
-                growth_pct=_growth(account.growth_pct),
-                company_match_percent=account.company_match_pct,  # deprecated; the validator warns
-                match_tiers=None
-                if account.match_tiers is None
-                else [(tier.match_pct, tier.up_to_pay_pct) for tier in account.match_tiers],
-                bonus_is_plan_pay=account.bonus_is_plan_pay,
-                match_vesting_years=account.match_vesting_years,
-                **invest,
+                **_situs(account),
             )
         if kind == "brokerage":
             from ..account.brokerage import BrokerageAccount, Lot
@@ -697,64 +874,9 @@ class _Builder:
                 dividend_yield_pct=account.dividend_yield_pct,
                 reinvest_dividends=account.reinvest_dividends,
                 joint_owner=joint_owner,
+                security=account.security,
                 **invest,
-            )
-        if kind == "traditional_ira":
-            from ..account.traditional_IRA import TraditionalIRA
-
-            return TraditionalIRA(
-                person,
-                balance=account.balance,
-                growth_pct=_growth(account.growth_pct),
-                contribution_limit_annual=account.contribution_limit_annual,
-                nondeductible_basis=account.nondeductible_basis or 0.0,
-                **invest,
-            )
-        if kind == "roth_ira":
-            from ..account.roth_IRA import RothIRA
-
-            return RothIRA(
-                person,
-                balance=account.balance,
-                growth_pct=_growth(account.growth_pct),
-                contribution_limit_annual=account.contribution_limit_annual,
-                contribution_basis=account.contribution_basis,
-                conversion_basis=account.conversion_basis or 0.0,
-                **invest,
-            )
-        if kind == "hsa":
-            from ..account.hsa import HealthSavingsAccount, HSAType
-
-            return HealthSavingsAccount(
-                person,
-                hsa_type=HSAType.FAMILY if account.coverage == "family" else HSAType.INDIVIDUAL,
-                balance=account.balance,
-                contribution_limit_annual=account.contribution_limit_annual,
-                employer_contribution_annual=account.employer_contribution_annual,
-                growth_pct=_growth(account.growth_pct),
-                basis=account.basis,
-                **invest,
-            )
-        if kind == "529":
-            from ..dependents.plan529 import Plan529
-
-            beneficiary = self.built.items[account.beneficiary] if account.beneficiary is not None else None
-            return Plan529(
-                person,
-                beneficiary=beneficiary,
-                balance=account.balance,
-                state=account.plan_state,
-                growth_pct=_growth(account.growth_pct),
-                contribution_limit_annual=account.contribution_limit_annual,
-                lifetime_contribution_limit=account.lifetime_contribution_limit,
-                basis=account.basis,
-                **invest,
-            )
-        if kind == "inherited_pretax":
-            from ..account.inherited import InheritedPretaxAccount
-
-            return InheritedPretaxAccount(
-                beneficiary=person, balance=account.balance, decedent_name=account.decedent_name, years=account.years
+                **_situs(account),
             )
         if kind == "pension":
             from ..account.pension import Pension
@@ -783,6 +905,7 @@ class _Builder:
                 rollover_account=self.built.items[account.rollover_account]
                 if account.rollover_account is not None
                 else None,
+                **_situs(account),
             )
             pension.accrues_service = account.accrues_service
             return pension
@@ -808,6 +931,7 @@ class _Builder:
                 qualified=account.qualified,
                 in_payout=account.in_payout,
                 cola_pct=account.cola_pct,
+                **_situs(account),
             )
         if kind == "daf":
             from ..charity.daf import DonorAdvisedFund
@@ -819,6 +943,7 @@ class _Builder:
                 growth_rate=account.growth_pct,
                 management_fee=account.management_fee_pct,
                 distribution_rate=account.distribution_pct,
+                **_situs(account),
             )
         if kind == "trust":
             from ..estate.trust import Trust, TrustType
@@ -831,6 +956,24 @@ class _Builder:
                 balance=account.balance,
                 growth_rate=_growth(account.growth_pct),
                 asset_class=account.asset_class,
+                **_situs(account),
+            )
+        build = fragments.account_builder(kind)
+        if build is not None:
+            return build(AccountBuild(self, person_spec, person, account, invest))
+        if isinstance(account, s.RegisteredAccount):
+            from ..account.registered import RegisteredAccount
+
+            return RegisteredAccount(
+                person,
+                kind=account.kind,
+                country=account.country,
+                balance=account.balance,
+                basis=account.basis,
+                growth_pct=_growth(account.growth_pct),
+                opening_room=account.opening_room,
+                **invest,
+                **_situs(account),
             )
         raise NotImplementedError(f"account kind {kind!r} is not supported by the builder")
 
@@ -863,7 +1006,9 @@ class _Builder:
         if debt.kind == "car":
             from ..debt.car_loan import CarLoan
 
-            return self._remember_loan(CarLoan(owner=person, name=debt.name, **self._loan_terms(debt)), debt)
+            return self._remember_loan(
+                CarLoan(owner=person, name=debt.name, **self._loan_terms(debt), **_situs(debt)), debt
+            )
         if debt.kind == "student":
             from ..debt.student_loan import StudentLoan, StudentLoanRepaymentPlan, StudentLoanType
 
@@ -876,6 +1021,7 @@ class _Builder:
                 deferment_until=debt.deferment_until,
                 qualifying_payments=debt.qualifying_payments,
                 **self._loan_terms(debt),
+                **_situs(debt),
             )
             return self._remember_loan(loan, debt)
         if debt.kind == "credit_card":
@@ -892,6 +1038,7 @@ class _Builder:
                 payment_strategy=PaymentStrategy(debt.payment_strategy),
                 payment_monthly=debt.payment_monthly,
                 spending_charge_pct=debt.spending_charged_pct,
+                **_situs(debt),
             )
         if debt.kind == "heloc":
             from ..debt.credit_card import PaymentStrategy
@@ -984,6 +1131,7 @@ class _Builder:
             pmi_monthly=home.pmi_monthly,
             closing_cost_percent=home.closing_cost_pct,
             cash_only=cash_only,
+            **_situs(home),
         )
 
     def build_rental(self, person, rental: s.Rental):
@@ -994,6 +1142,7 @@ class _Builder:
             name=rental.name,
             rent_monthly=rental.rent_monthly,
             rent_growth_pct=_growth(rental.rent_growth_pct),
+            **_situs(rental),
         )
 
     def build_housing(self, person, item: Any):
@@ -1027,6 +1176,7 @@ class _Builder:
                 cash_value=policy.cash_value or 0.0,
                 loan_balance=policy.loan_balance or 0.0,
                 premiums_paid=policy.premiums_paid,
+                **_situs(policy),
             )
         from ..insurance.general_insurance import Insurance, InsuranceType
 
@@ -1049,55 +1199,22 @@ class _Builder:
             elimination_months=policy.elimination_months,
             benefit_end_age=policy.benefit_end_age,
             benefits_taxable=policy.benefits_taxable,
-            marketplace=_marketplace(policy.marketplace),
+            **self.build_stage("insurance", self.spec.person(person.spec_id), person, item=policy),
             benefit_growth_pct=policy.benefit_growth_pct,
             lifetime_benefit_max=policy.lifetime_benefit_max,
             waive_premium_in_claim=policy.waive_premium_in_claim,
+            **_situs(policy),
         )
 
     # --- SS, healthcare, giving ---
 
-    def synthetic_earnings(self, person_spec: s.Person, career_start_age: int) -> list[tuple[int, float]]:
-        """A flat real career at the first job's salary (see ``SocialSecurity.assumed_career_start_age``)."""
-        from ..insurance.social_security import get_avg_wage_index
+    @staticmethod
+    def build_public_pension_claim(person, program: str, claim_age: float):
+        """The person's claim on a registered public pension ``program`` other than Social Security (a
+        ``claim_public_pension`` event), from ``claim_age``."""
+        from ..insurance.public_pension import PublicPensionClaim
 
-        start_year = self.model.start_year
-        years_worked = max(0, int(person_spec.age) - int(career_start_age))
-        salary = float(person_spec.jobs[0].salary_annual) if person_spec.jobs else 0.0
-        config, economy = self.model.config, self.model.economy
-        awi_now = get_avg_wage_index(start_year, config, economy=economy)
-        # SSA's wage index and quarter-of-coverage tables start in 1951 / 1978; earlier working
-        # years are dropped (only very old start ages reach them).
-        first_year = max(start_year - years_worked, FIRST_EARNINGS_YEAR)
-        history: list[tuple[int, float]] = []
-        for year in range(first_year, start_year):
-            wage = salary * get_avg_wage_index(year, config, economy=economy) / awi_now
-            cap = self.model.config_for_year(year).tax.fica.social_security_max_income
-            history.append((year, round(min(wage, cap), 2)))
-        return history
-
-    def build_social_security(self, person, person_spec: s.Person, claim_age: float | None):
-        from ..insurance.social_security import SocialSecurity
-
-        ss = person_spec.social_security
-        assert ss is not None
-        if ss.assumed_career_start_age is not None:
-            history = self.synthetic_earnings(person_spec, ss.assumed_career_start_age)
-        else:
-            history = sorted((ss.earnings_history or {}).items())
-        agent = SocialSecurity(
-            person,
-            claim_age=claim_age,
-            earnings_history=history,
-            pia_override_monthly=ss.pia_override_monthly,
-            fra_from_birth_year=ss.fra_from_birth_year,
-            spousal_benefit=ss.spousal_benefit,
-            earnings_test=ss.earnings_test,
-        )
-        if ss.assumed_career_start_age is not None:
-            # Provenance for the extractor: the record was synthesized, not entered.
-            agent.spec_synthesized_history = (ss.assumed_career_start_age, len(history))
-        return agent
+        return PublicPensionClaim(person, program, claim_age=claim_age)
 
     def build_donation(self, person, donation: s.Donation):
         from ..charity.donation import Donation, DonationType
@@ -1116,8 +1233,9 @@ class _Builder:
     # --- standing savings policies ---
 
     def attach_policies(self, person, p: s.Person) -> None:
-        """Attach the person's contribution plans, savings sweep and standing Roth conversion."""
-        from ..policies import MAX, ContributionPlan, RothConversionPolicy, SavingsPolicy
+        """Attach the person's contribution plans and savings sweep, then each country's policies (the ``policies``
+        build stage)."""
+        from ..policies import MAX, ContributionPlan, SavingsPolicy
 
         for plan in p.contribution_plans or ():
             account = self.built.items[plan.account]
@@ -1151,30 +1269,21 @@ class _Builder:
                 start_year=savings.start_year,
                 end_year=savings.end_year,
             )
-        if p.roth_conversion is not None:
-            rc = p.roth_conversion
-            person.roth_conversion_policy = RothConversionPolicy(
-                fill_bracket_pct=rc.fill_bracket_pct,
-                amount_annual=rc.amount_annual,
-                source=self.built.items[rc.source] if rc.source is not None else None,
-                target=self.built.items[rc.target] if rc.target is not None else None,
-                until_age=rc.until_age,
-            )
+        self.build_stage("policies", p, person)
 
     # --- marriages ---
 
-    def marry(self, head, spouse, filing_status: str, *, log_event: bool = True) -> None:
-        from ..tax.federal import FilingStatus
-
+    def marry(self, head, spouse, marriage: Any, *, log_event: bool = True) -> None:
+        """Marry ``head`` and ``spouse``, then each country's part of the marriage (the ``marriage`` build stage, with
+        the spec's marriage: its ``relationships.marriages`` entry or its ``marry`` event)."""
         head.get_married(spouse, log_event=log_event)
-        if filing_status == "separate":
-            head.filing_status = spouse.filing_status = FilingStatus.MARRIED_FILING_SEPARATELY
+        self.build_stage("marriage", self.spec.person(head.spec_id), head, item=marriage, spouse=spouse)
 
     # --- driver ---
 
     def run(self) -> BuiltHousehold:
         from ..dependents.child import Child
-        from ..healthcare import LongTermCare, MedicalCosts, Medicare
+        from ..healthcare import LongTermCare, MedicalCosts
         from . import events as ev
 
         spec = self.spec
@@ -1192,15 +1301,7 @@ class _Builder:
             self._register(p, "accounts", i, item, self.build_account(self.person(p.id), p, item))
         for p, i, job in each("jobs"):
             self._register(p, "jobs", i, job, self.build_job(self.person(p.id), job))
-        for p in people:
-            if p.self_employment is not None:
-                self._register(
-                    p,
-                    "self_employment",
-                    0,
-                    p.self_employment,
-                    self.build_self_employment(self.person(p.id), p.self_employment),
-                )
+        self.build_stage_for_all("work")
         for p, i, item in each("accounts", lambda a: a.kind == "401k"):
             self._register(p, "accounts", i, item, self.build_account(self.person(p.id), p, item))
         for p, i, job in each("jobs", lambda j: j.stock_plan is not None):
@@ -1218,10 +1319,7 @@ class _Builder:
             self._register(p, "debts", i, item, self.build_debt(self.person(p.id), item))
         for p, i, item in each("insurance"):
             self._register(p, "insurance", i, item, self.build_insurance(self.person(p.id), item))
-        for p in people:
-            if p.self_employment is not None:
-                key = p.self_employment.id or f"{p.id}.self_employment[0]"
-                self.attach_sep_account(self.person(p.id), p, self.built.items[key])
+        self.build_stage_for_all("plans")
         for p, i, child in each("children"):
             self._register(
                 p,
@@ -1261,28 +1359,26 @@ class _Builder:
         for p, i, item in each("accounts", lambda a: a.kind in LATE_ACCOUNT_KINDS):
             self._register(p, "accounts", i, item, self.build_account(self.person(p.id), p, item))
         for p in people:
-            if p.healthcare is not None:
-                person = self.person(p.id)
-                if p.healthcare.medical_costs or p.healthcare.medical_costs_annual is not None:
-                    MedicalCosts(person, annual_cost=p.healthcare.medical_costs_annual)
-                if p.healthcare.medicare:
-                    Medicare(person)
-                if p.healthcare.long_term_care:
-                    LongTermCare(
-                        person,
-                        medicaid=p.healthcare.medicaid,
-                        facility_spending_offset_pct=p.healthcare.facility_spending_offset_pct,
-                    )
+            person = self.person(p.id)
+            care = p.healthcare
+            if care is not None and (care.medical_costs or care.medical_costs_annual is not None):
+                MedicalCosts(person, annual_cost=care.medical_costs_annual)
+            self.build_stage("healthcare", p, person)
+            if care is not None and care.long_term_care:
+                LongTermCare(
+                    person,
+                    medicaid=care.medicaid,
+                    facility_spending_offset_pct=care.facility_spending_offset_pct,
+                )
 
         # Build-time events (claiming age, fixed death age) adjust constructor inputs; resolve
         # them now that every Person exists (their ages anchor get_year_at_age).
         timing = ev.EventTiming(self)
         claim_ages = ev.apply_build_time_events(self, timing)
-        for p in people:
-            if p.social_security is not None:
-                person = self.person(p.id)
-                claim = claim_ages.get(p.id, p.social_security.claim_age)
-                self._register(p, "social_security", 0, p.social_security, self.build_social_security(person, p, claim))
+        # Each country builds its own programs' claims and takes them; a claim left is a PublicPensionClaim.
+        self.build_stage_for_all("public_pensions", claims=claim_ages)
+        for (pid, program), age in claim_ages.items():
+            self.build_public_pension_claim(self.person(pid), program, age)
         for p, i, item in each("giving"):
             self._register(p, "giving", i, item, self.build_donation(self.person(p.id), item))
         for p in people:
@@ -1293,7 +1389,7 @@ class _Builder:
                 head, spouse = (self.person(pid) for pid in marriage.spouses)
                 # A marriage before the first simulated year (or undated) is starting state, not an event of
                 # the run; one dated in the start year is logged as that year's event.
-                self.marry(head, spouse, marriage.filing_status, log_event=marriage.year == self.model.start_year)
+                self.marry(head, spouse, marriage, log_event=marriage.year == self.model.start_year)
 
         life_events = ev.compile_events(self, timing)
         if life_events:
@@ -1326,22 +1422,19 @@ def _spending_lines(categories: "dict[str, s.SpendingCategory] | None"):
 
 
 def _college_end(account) -> "tuple[int, int] | None":
-    """The default last contribution month of a 529 plan for a child beneficiary: the month before the
-    child's college months start (``college_start_age`` birthday; January of that year without a birth
-    month). None for other accounts."""
+    """The default last contribution month of an education plan (a kind of the ``education`` account class: the U.S.
+    529) for a child beneficiary: the month before the child's college months start (``college_start_age`` birthday;
+    January of that year without a birth month). None for other accounts."""
+    from ..account.rules import KindedAccount
     from ..dependents.child import Child
-    from ..dependents.plan529 import Plan529
 
-    if not isinstance(account, Plan529) or not isinstance(account.beneficiary, Child):
+    kind = account.kind if isinstance(account, KindedAccount) else None
+    if getattr(kind, "account_class", None) != "education" or not isinstance(account.beneficiary, Child):
         return None
     child = account.beneficiary
-    year = child.birth_year + child.model.config.dependents.college_start_age
+    year = child.birth_year + child.bands.college_start_age
     month = child.birth_month or 1
     return (year, month - 1) if month > 1 else (year - 1, 12)
-
-
-#: Earliest year a synthesized earnings record may start (SSA quarter-of-coverage table start).
-FIRST_EARNINGS_YEAR = 1978
 
 
 def populate_model(model: LifeModel, spec: s.HouseholdSpec, *, check: bool = True) -> BuiltHousehold:
@@ -1355,7 +1448,7 @@ def populate_model(model: LifeModel, spec: s.HouseholdSpec, *, check: bool = Tru
     Returns:
         The agent handles; also stored as ``model.household``.
     """
-    _check(spec, model.config, check)
+    _check(spec, model.financial_config, check)
     return _populate(model, spec)
 
 
@@ -1368,39 +1461,6 @@ def _populate(model: LifeModel, spec: s.HouseholdSpec) -> BuiltHousehold:
 def is_spec_agent(agent: LifeModelAgent) -> bool:
     """Whether ``agent`` was built from a spec entry that carried an explicit id."""
     return getattr(agent, "spec_id", None) is not None
-
-
-def _withholding(value):
-    """The core withholding policy of a spec ``payroll.withholding``."""
-    from ..tax.payments import W4, FlatWithholding
-
-    if value is None or value == "w4_default":
-        return value
-    if value.w4 is not None:
-        return W4(**value.w4.model_dump())
-    return FlatWithholding(pct=value.wages_pct, amount_monthly=value.amount_monthly)
-
-
-def _estimated_payments(value):
-    from ..tax.payments import EstimatedPayments
-
-    if value is None:
-        return None
-    quarterly = tuple(value.quarterly) if isinstance(value.quarterly, list) else value.quarterly
-    return EstimatedPayments(
-        quarterly=quarterly,
-        policy=value.policy,
-        prior_year_tax=value.prior_year_tax,
-        prior_year_agi=value.prior_year_agi,
-    )
-
-
-def _marketplace(value):
-    from ..tax.ptc import MarketplaceCoverage
-
-    if value is None:
-        return None
-    return MarketplaceCoverage(slcsp_monthly=value.slcsp_monthly, advance_monthly=value.advance_monthly)
 
 
 def prepayment_privilege(terms: s.MortgagePrepaymentPrivilege, *, as_of: date, default_basis: float | None):

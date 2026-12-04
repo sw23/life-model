@@ -32,6 +32,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from life_model.currency import format_money
+
 from .schema import SCHEMA_VERSION, HouseholdProfile
 
 #: Prefix of the one-line JSON channel embedded in prompt text (see :func:`household_json_line`).
@@ -80,8 +82,8 @@ def _facts(profile: HouseholdProfile) -> _Facts:
 
 
 def _fmt_money(value: float) -> str:
-    """Whole-dollar money with thousands separators (deterministic)."""
-    return f"${round(value):,}"
+    """Whole-dollar money with thousands separators (deterministic). Always USD: the parser reads ``$``."""
+    return format_money(value, "USD")
 
 
 def _fmt_pct(fraction: float) -> str:

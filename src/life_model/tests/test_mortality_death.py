@@ -416,6 +416,56 @@ class TestPerAccountBeneficiary(unittest.TestCase):
         self.assertAlmostEqual(spouse.bank_account_balance, 0, delta=1.0)
 
 
+class TestMaritalDeductionForANonCitizenSpouse(unittest.TestCase):
+    """IRC §2056(d)(1) in a U.S.-only household: the marital deduction needs a surviving spouse who is a U.S. citizen.
+
+    Bread, a U.S. citizen in Texas, dies in January 2026 leaving a $3,000,000 bank account to his wife, who lives with
+    him. The exemption is $1,000,000 and the rate 40%.
+
+    * She holds a green card (a U.S. permanent resident, not a citizen): no marital deduction (a qualified domestic
+      trust is not modeled), so (3,000,000 - 1,000,000) x 40% = **800,000**, charged to her as the residual
+      inheritor: she keeps 3,000,000 - 800,000 = **2,200,000**.
+    * She is a U.S. citizen: the whole estate passes free of tax, **0**, and she keeps **3,000,000**.
+    """
+
+    def _run(self, citizenships):
+        from ..config.financial_config import FinancialConfig
+
+        cfg = FinancialConfig()
+        cfg.model.tax.federal.estate_tax_exemption = 1000000
+        cfg.model.tax.federal.estate_tax_rate = 40.0
+        model = LifeModel(start_year=2026, end_year=2026, config=cfg)
+        family = Family(model)
+        bread = Person(
+            family, "Bread", age=76, retirement_age=50, spending=Spending(model, 0), state="TX",
+            mortality_mode=MortalityMode.FIXED_AGE, death_age=76,
+        )  # fmt: skip
+        spouse = Person(
+            family, "Spouse", age=75, retirement_age=50, spending=Spending(model, 0), state="TX",
+            citizenships=citizenships,
+        )  # fmt: skip
+        bread.get_married(spouse)
+        BankAccount(bread, company="B1", balance=3000000, interest_pct=0)
+        BankAccount(spouse, company="B2", balance=0, interest_pct=0)
+        model.run()
+        self.assertFalse(model.multi_country)
+        self.assertTrue(bread.is_deceased)
+        paid = model.ledger.to_frame()
+        return paid[paid.sink == "IRS: estate tax"].amount.sum(), spouse.bank_account_balance
+
+    def test_a_green_card_spouse_gets_no_marital_deduction(self):
+        from ..jurisdiction import Citizenship
+
+        tax, kept = self._run([Citizenship("US", kind="permanent_resident")])
+        self.assertAlmostEqual(tax, 800_000.0, places=4)
+        self.assertAlmostEqual(kept, 2_200_000.0, delta=1.0)
+
+    def test_a_citizen_spouse_gets_the_marital_deduction(self):
+        tax, kept = self._run(["US"])
+        self.assertEqual(tax, 0.0)
+        self.assertAlmostEqual(kept, 3_000_000.0, delta=1.0)
+
+
 class TestPensionSurvivorAtDeath(unittest.TestCase):
     def _couple(self, *, survivor_percent, death_age=76):
         model = LifeModel(start_year=2026, end_year=2030)

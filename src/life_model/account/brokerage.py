@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from ..base_classes import Investment
+from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..people.person import Person
 from ..tax.income import IncomeType
@@ -29,6 +30,9 @@ class TaxLot:
     acquired_year: int
     #: Month (1-12) the lot was acquired. A lot held 12 months or more is long-term.
     acquired_month: int = 1
+    #: The security the lot is a holding of (its account's ``security``; None: the account's own fund). A tax system
+    #: that pools identical property across a person's accounts keys its pools by it.
+    security: str | None = None
 
     @property
     def gain(self) -> float:
@@ -53,6 +57,32 @@ class Lot:
     def __post_init__(self):
         if self.value < 0 or self.cost_basis < 0:
             raise ValueError("Lot value and cost_basis must be non-negative")
+
+
+def basis_keepers(model) -> tuple:
+    """The tax systems of the countries ``model`` involves that keep their own basis record (``keeps_basis``;
+    :func:`~life_model.tax_coordinator.involved_tax_systems`), found again only when the model involves another
+    country."""
+    involved = len(model.countries)
+    cached = model.__dict__.get("_basis_keepers")
+    if cached is None or cached[0] != involved:
+        from ..tax_coordinator import involved_tax_systems
+
+        keepers = tuple(system for system in involved_tax_systems(model) if getattr(system, "keeps_basis", False))
+        cached = model.__dict__["_basis_keepers"] = (involved, keepers)
+    return cached[1]
+
+
+def keepers_taxing(account) -> tuple:
+    """The :func:`basis_keepers` connected this year to ``account``'s owner or joint owner (``connections``): the
+    systems told of a change to the account. A system that taxes neither is never asked, so its pack does not
+    connect its country to a household it does not tax."""
+    keepers = basis_keepers(account.model)
+    if not keepers:
+        return keepers
+    year = account.model.year
+    owners = [account.person] + ([account.joint_owner] if getattr(account, "joint_owner", None) is not None else [])
+    return tuple(system for system in keepers if any(system.connections(owner, year) for owner in owners))
 
 
 def _acquired(acquired: "int | str | None") -> "tuple[int | None, int | None]":
@@ -99,6 +129,9 @@ class BrokerageAccount(Investment):
         allocation: "dict[str, float] | None" = None,
         expense_ratio_pct: float = 0.0,
         joint_owner: Person | None = None,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
+        security: str | None = None,
     ):
         """Models a brokerage/investment account
 
@@ -122,6 +155,9 @@ class BrokerageAccount(Investment):
                 are split half and half between their returns, and at a death the account passes to the
                 survivor outside the estate with half the basis stepped up (IRC §1014(b)(9), §2040(b)). The
                 titled ``owner``'s waterfall sells it.
+            security: The security the account holds (a fund's ticker), carried by each of its lots, so a tax
+                system that pools identical property can pool it across the owner's accounts (None: the account
+                is its own fund).
         """
         if lots is not None and balance:
             raise ValueError("pass either balance or lots, not both")
@@ -132,10 +168,14 @@ class BrokerageAccount(Investment):
             growth_pct,
             allocation=allocation,
             expense_ratio_pct=expense_ratio_pct,
+            jurisdiction=jurisdiction,
+            currency=currency,
         )
         self.company = company
         self._dividend_yield_override = dividend_yield_pct
         self.reinvest_dividends = reinvest_dividends
+        #: The security the account holds (None: the account is its own fund); every lot carries it.
+        self.security = security
         # Basis is tracked per lot; an opening balance is treated as freshly purchased at cost.
         self.lots: list[TaxLot] = []
         if lots is not None:
@@ -165,7 +205,49 @@ class BrokerageAccount(Investment):
             acquired_year = self.model.year
         if acquired_month is None:
             acquired_month = self.model.month if acquired_year == self.model.year else 1
-        return TaxLot(value=value, cost_basis=cost_basis, acquired_year=acquired_year, acquired_month=acquired_month)
+        return TaxLot(
+            value=value,
+            cost_basis=cost_basis,
+            acquired_year=acquired_year,
+            acquired_month=acquired_month,
+            security=getattr(self, "security", None),
+        )
+
+    def _report_basis(self, kind: str, amount: float, cost_basis: float, lots: tuple = (), fraction: float = 0.0):
+        """Tell every tax system that keeps its own basis record and taxes the account's owner of a change about to
+        be made (a :class:`~life_model.tax_system.BasisChange`; :func:`keepers_taxing`)."""
+        keepers = keepers_taxing(self)
+        if not keepers:
+            return
+        from ..tax_system import BasisChange
+
+        change = BasisChange(
+            kind,
+            self,
+            amount,
+            cost_basis,
+            self.currency,
+            self.balance,
+            self.cost_basis,
+            (self.model.year, self.model.month),
+            lots=lots,
+            fraction=fraction,
+        )
+        for system in keepers:
+            system.record_basis(change)
+
+    def _lots_taken(self, amount: float, lots: "list[TaxLot]") -> tuple:
+        """``(lot, value taken, lot value, lot basis)`` for each of ``lots`` that taking ``amount`` in order would
+        draw on, without changing them."""
+        taken = []
+        remaining = amount
+        for lot in lots:
+            if remaining <= 0:
+                break
+            take = min(remaining, lot.value)
+            taken.append((lot, take, lot.value, lot.cost_basis))
+            remaining -= take
+        return tuple(taken)
 
     def _is_long_term(self, lot: TaxLot) -> bool:
         return lot.months_held(self.model.year, self.model.month) >= 12
@@ -175,7 +257,7 @@ class BrokerageAccount(Investment):
         """Annual qualified-dividend yield (percent): the explicit override, else the config default."""
         if self._dividend_yield_override is not None:
             return self._dividend_yield_override
-        return self.model.config.accounts.brokerage.dividend_yield
+        return self.model.base_config.accounts.brokerage.dividend_yield
 
     @dividend_yield.setter
     def dividend_yield(self, value: float | None) -> None:
@@ -194,7 +276,7 @@ class BrokerageAccount(Investment):
     @property
     def is_dividend_month(self) -> bool:
         """Whether dividends are paid this month (every month, or quarter ends)."""
-        if self.model.config.accounts.brokerage.dividend_frequency == "monthly":
+        if self.model.base_config.accounts.brokerage.dividend_frequency == "monthly":
             return True
         return self.model.month % 3 == 0
 
@@ -208,7 +290,7 @@ class BrokerageAccount(Investment):
         a twelfth, of the yield on the balance) is posted as qualified-dividend income and
         reinvested as a new full-basis lot, the reinvestment default.
         """
-        payments = 12 if self.model.config.accounts.brokerage.dividend_frequency == "monthly" else 4
+        payments = 12 if self.model.base_config.accounts.brokerage.dividend_frequency == "monthly" else 4
         dividend_rate = self.dividend_yield / payments if self.lots and self.is_dividend_month else 0.0
         dividend = self.balance * (dividend_rate / 100)
         appreciation = self.balance * ((self.monthly_growth_rate - dividend_rate) / 100)
@@ -225,7 +307,9 @@ class BrokerageAccount(Investment):
                     dividend, FlowKind.DIVIDEND, to_account=self, source="dividends (reinvested)", agent=self.person
                 )
             else:
-                self.person.receive_cash(dividend, source=f"{self.company} dividends", kind=FlowKind.DIVIDEND)
+                self.person.receive_cash(
+                    dividend, source=f"{self.company} dividends", kind=FlowKind.DIVIDEND, currency=self.currency
+                )
 
         growth = appreciation + (dividend if self.reinvest_dividends else 0.0)
         self.stat_growth_history.append(growth)
@@ -250,6 +334,7 @@ class BrokerageAccount(Investment):
             raise ValueError("Deposit amount cannot be negative")
         if amount == 0:
             return True
+        self._report_basis("acquired", amount, amount)
         self.balance += amount
         self.lots.append(self._lot(amount, amount))
         return True
@@ -269,6 +354,7 @@ class BrokerageAccount(Investment):
         """
         if amount <= 0:
             return
+        self._report_basis("acquired", amount, cost_basis)
         self.balance += amount
         self.lots.append(self._lot(amount, cost_basis, acquired_year, acquired_month))
 
@@ -299,6 +385,10 @@ class BrokerageAccount(Investment):
         if amount < 0:
             return 0.0, 0.0, 0.0  # Cannot withdraw negative amounts
         actual_withdrawal = min(amount, self.balance)
+        if actual_withdrawal > 0 and keepers_taxing(self):
+            lots = self._lots_taken(actual_withdrawal, self.lots)
+            used = sum(basis * (take / value) if value > 0 else basis for _, take, value, basis in lots)
+            self._report_basis("disposed", actual_withdrawal, used, lots)
         self.balance -= actual_withdrawal
 
         remaining = actual_withdrawal
@@ -334,6 +424,12 @@ class BrokerageAccount(Investment):
             (lot for lot in self.lots if self._is_long_term(lot) and lot.value > 0),
             key=lambda lot: -(lot.gain / lot.value),
         )
+        if keepers_taxing(self):
+            lots = self._lots_taken(amount, candidates)
+            if lots:
+                given = sum(take for _, take, _, _ in lots)
+                used = sum(basis * (take / value) for _, take, value, basis in lots)
+                self._report_basis("given", given, used, lots)
         remaining = amount
         for lot in candidates:
             if remaining <= 0:
@@ -384,6 +480,7 @@ class BrokerageAccount(Investment):
         ``fraction`` < 1 steps up only the decedent's share of a joint account (half for spouses,
         §2040(b)): each lot's basis moves that fraction of the way to its value and keeps its date.
         """
+        self._report_basis("stepped_up", 0.0, 0.0, fraction=fraction)
         if fraction < 1.0:
             for lot in self.lots:
                 lot.cost_basis += (lot.value - lot.cost_basis) * fraction

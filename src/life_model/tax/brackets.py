@@ -7,7 +7,7 @@
 
 Both federal and state income taxes are computed as a sum over half-open marginal segments. This
 single helper is the one place that logic lives so federal and state can never silently drift.
-:func:`~life_model.tax.federal.federal_income_tax` and the state pack engine both
+:func:`~life_model.countries.us.tax.federal.federal_income_tax` and the state pack engine both
 call it; they are property-tested against each other.
 """
 

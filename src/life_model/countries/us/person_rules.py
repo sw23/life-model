@@ -1,0 +1,831 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""The U.S. rules about one person and one household: return helpers, the waterfall's U.S. draws and successors.
+
+Each function takes the person (or payment unit, or family) it is about. The U.S. alias table
+(:mod:`life_model.countries.us.aliases`) installs them on ``Person``, ``Family`` and ``PaymentUnit`` under their
+legacy names (``person.itemized_deductions(...)``, ``person.withdraw_from_pretax_401ks(...)``,
+``family.filing_status``, ...); U.S. code calls them here.
+
+* **Return helpers** (Schedule A and the standard deduction for one person's share of a return): charity, medical
+  expenses above the AGI floor, SALT, mortgage interest (:func:`qualified_residence_interest`, IRC §163(h)(3)), the
+  itemized and federal deductions and the person's AGI.
+* **Contribution room**: the 401(k) elective-deferral room shared across plans (IRC §402(g)) and the year's IRA
+  contributions.
+* **The waterfall's U.S. draws**: the named draws from 401(k) buckets, IRAs and HSAs, the pre-tax sources the
+  return sizes a draw with (:func:`_pretax_draw_sources`) and the early-withdrawal penalty (IRC §72(t)).
+* **HSA medical reimbursement** (:func:`reimburse_medical`, the U.S. health system's ``reimburse_medical``): this
+  year's medical costs paid tax-free from HSAs before the waterfall draws anything.
+* **Inherited pre-tax money** (:func:`inherit_deferred`, the U.S. tax system's ``inherit_deferred``): a 401(k)'s
+  pre-tax money and a traditional IRA passing to someone other than the spouse, under
+  ``estate.inherited_pretax_mode`` (the SECURE Act ten-year account or a lump sum).
+* **The retirement-age event** (:func:`retirement_event_age`, ``Country.retirement_event_age``): the federal
+  retirement age, 59.5.
+"""
+
+from typing import TYPE_CHECKING, Any
+
+from ...ledger import FlowKind
+from ...tax.income import IncomeType
+from ...tax_system import EXEMPT
+from .accounts import US_401K, federal_retirement_age
+from .income_rules import US_TAX_CURRENCY, ledger_fica_wages, ledger_ordinary_taxable, ledger_preferential_income
+from .profile import us_profile
+from .tax.deductions import deductible_charity, deductible_insurance_premiums, salt_cap, senior_deduction
+from .tax.federal import FilingStatus, get_federal_standard_deduction
+
+if TYPE_CHECKING:
+    from ...housing.home import Home
+    from ...people.family import Family
+    from ...people.payment_unit import PaymentUnit
+    from ...people.person import Person
+    from .tax.tax import TaxesDue
+
+
+def charitable_deductions(person: "Person") -> float:
+    """Calculate total charitable deductions for the year
+
+    Includes:
+    - Direct donations (deductible at time of donation)
+    - DAF contributions (deductible at time of contribution, not distribution)
+    """
+    # Sum deductions from direct donations
+    donation_deductions = sum(d.get_tax_deduction_amount() for d in person.donations)
+
+    # Sum deductions from DAF contributions (tracked in stat_contributions_this_year)
+    # DAF contributions are deductible when contributed, not when distributed
+    daf_contribution_deductions = sum(daf.stat_contributions_this_year for daf in person.donor_advised_funds)
+
+    return donation_deductions + daf_contribution_deductions
+
+
+def unreimbursed_medical_expenses(person: "Person") -> float:
+    """This year's unreimbursed medical spend from the healthcare agents.
+
+    Sums the ``stat_medical_costs`` stamped in ``pre_step`` by the person's opt-in healthcare
+    agents: age-curve costs (MedicalCosts), Medicare premiums (deductible per IRS Pub. 502),
+    and net-of-insurance long-term-care costs, plus long-term care insurance premiums up to the
+    §213(d)(10) age limit.
+    """
+    agents = [*person.medical_costs, *person.medicare, *person.long_term_care]
+    # Costs reimbursed tax-free from an HSA can't also be deducted (IRC §213 / §223(f)(1)).
+    costs = sum(agent.stat_medical_costs for agent in agents) + deductible_insurance_premiums(person)
+    return max(0.0, costs - person.hsa_medical_reimbursed)
+
+
+def reimburse_medical_from_hsas(person: "Person", amount: float) -> float:
+    """Reimburse up to ``amount`` of this year's medical costs tax-free from HSAs into the bank.
+
+    Limited to the year's not-yet-reimbursed medical costs. Returns the amount reimbursed.
+    """
+    amount = min(amount, unreimbursed_medical_expenses(person))
+    if amount <= 0:
+        return 0.0
+    withdrawn = person._draw_to_bank(
+        [(hsa, hsa.withdraw_medical) for hsa in person.hsas],
+        amount,
+        FlowKind.WITHDRAWAL,
+        "qualified medical reimbursement (tax-free)",
+    )
+    person.hsa_medical_reimbursed += withdrawn
+    return withdrawn
+
+
+def medical_expense_deduction_with(person: "Person", additional_income: float = 0.0) -> float:
+    """Itemizable unreimbursed medical: the excess over the AGI floor (IRC §213(a)).
+
+    The floor uses ordinary income *before* deductions: this model computes AGI as
+    ``ordinary - deductions`` (tax.py), so using post-deduction income here would be circular.
+    For a joint unit the floor is applied per member on their own income (approximation).
+
+    Args:
+        additional_income: Prospective ordinary income not yet in the ledger (e.g. a 401k
+            withdrawal being sized by ``PaymentUnit``). Raising the floor by it keeps sized taxes
+            equal to settled taxes — otherwise the floor would rise once the withdrawal lands
+            in the ledger, shrinking the deduction and leaving settlement short of taxes
+            (phantom year-end debt).
+    """
+    medical = unreimbursed_medical_expenses(person)
+    if medical <= 0:
+        return 0.0
+    floor_pct = person.model.config.healthcare.medical_deduction_agi_floor
+    floor = (ledger_ordinary_taxable(person.income) + additional_income) * floor_pct / 100
+    return max(0.0, medical - floor)
+
+
+def medical_expense_deduction(person: "Person") -> float:
+    """Itemizable unreimbursed medical with no prospective income (see the ``_with`` method)."""
+    return medical_expense_deduction_with(person, 0.0)
+
+
+def salt_paid(person: "Person", state_income_tax_paid: float = 0.0) -> float:
+    """State and local taxes paid this year before the cap: property tax on the person's homes
+    (:func:`_property_tax_in_dollars`) plus ``state_income_tax_paid``."""
+    return state_income_tax_paid + sum(_property_tax_in_dollars(home) for home in person.homes)
+
+
+def _property_tax_in_dollars(home: "Home") -> float:
+    """``home``'s property tax for the year in dollars: a home in another currency has it converted at the year's
+    average rate (the rate the qualified residence interest converts a debt's interest at)."""
+    tax = home.property_tax_for_year
+    currency = getattr(home, "currency", US_TAX_CURRENCY)
+    if currency == US_TAX_CURRENCY:
+        return tax
+    model = home.model
+    return tax * model.fx.annual_average(currency, US_TAX_CURRENCY, model.year)
+
+
+def itemized_deductions(
+    person: "Person",
+    state_income_tax_paid: float = 0.0,
+    additional_income: float = 0.0,
+    *,
+    include_charitable: bool = True,
+    include_salt: bool = True,
+) -> float:
+    """Calculate total itemized deductions.
+
+    Includes:
+
+    - Charitable contributions
+    - Mortgage interest (capped to the first $750k of acquisition debt, TCJA)
+    - State and local taxes: property tax (in dollars) plus ``state_income_tax_paid``, capped at the SALT
+      limit. ``state_income_tax_paid`` defaults to 0 (property tax only) for callers that do
+      not thread state income tax.
+    - Unreimbursed medical expenses above the 7.5%-of-income floor;
+      ``additional_income`` (a prospective 401k withdrawal being sized) raises that floor so
+      sized taxes equal settled taxes.
+
+    ``include_charitable=False`` leaves charity out so a return can add it back capped at its AGI
+    limit (see :mod:`life_model.countries.us.tax.deductions`); ``include_salt=False`` leaves SALT out so a joint
+    return can cap the members' combined SALT once (the cap is per return, not per person).
+    """
+    itemized = charitable_deductions(person) if include_charitable else 0.0
+    itemized += medical_expense_deduction_with(person, additional_income)
+
+    # Mortgage (and home-improvement HELOC) interest actually paid this year, within the
+    # acquisition-debt limits (IRC §163(h)(3); a separate return gets half of the limits).
+    itemized += qualified_residence_interest(person)
+    salt_paid = state_income_tax_paid
+    for home in person.homes:
+        salt_paid += _property_tax_in_dollars(home)
+
+    if include_salt:
+        # SALT deduction (property tax + state income tax) is capped (the year's cap and phase-down).
+        cap = salt_cap(us_profile(person).filing_status, agi(person, additional_income), person.model.year_config)
+        itemized += min(salt_paid, cap)
+
+    return itemized
+
+
+def itemized_deduction_components(
+    person: "Person", state_income_tax_paid: float = 0.0, additional_income: float = 0.0
+) -> dict[str, float]:
+    """The non-charity parts of :func:`itemized_deductions` by line, for the tax return record:
+    ``mortgage_interest`` (limited to the acquisition-debt cap), ``salt`` (after the cap) and
+    ``medical`` (above the floor). Charity is added per return (it is capped at the return's AGI)."""
+    mortgage_interest = qualified_residence_interest(person)
+    salt_paid = state_income_tax_paid
+    for home in person.homes:
+        salt_paid += _property_tax_in_dollars(home)
+    cap = salt_cap(us_profile(person).filing_status, agi(person, additional_income), person.model.year_config)
+    return {
+        "mortgage_interest": mortgage_interest,
+        "salt": min(salt_paid, cap),
+        "medical": medical_expense_deduction_with(person, additional_income),
+    }
+
+
+def total_itemized_deductions_with(person: "Person", additional_income: float = 0.0) -> float:
+    """Total itemized deductions with ``additional_income`` raising the medical floor.
+
+    Property-only SALT (no state income tax threaded); see ``itemized_deductions``.
+    """
+    return itemized_deductions(person, additional_income=additional_income)
+
+
+def total_itemized_deductions(person: "Person") -> float:
+    """Itemized deductions with no prospective income and property-only SALT."""
+    return itemized_deductions(person)
+
+
+def federal_deductions_with_state_tax(
+    person: "Person", state_income_tax_paid: float, additional_income: float = 0.0
+) -> float:
+    """Greater of the standard deduction or itemized deductions including state income tax in SALT.
+
+    ``additional_income`` (a prospective 401k withdrawal being sized) raises the medical-expense
+    floor so sized taxes equal settled taxes.
+    """
+    income = agi(person, additional_income)
+    itemized = itemized_deductions(person, state_income_tax_paid, additional_income, include_charitable=False)
+    itemized += deductible_charity([person], income, person.model.year_config)
+    senior = senior_deduction(
+        [person], us_profile(person).filing_status, income, person.model.year, person.model.year_config
+    )
+    return max(standard_deduction(person), itemized) + senior
+
+
+def agi(person: "Person", additional_income: float = 0.0) -> float:
+    """Adjusted gross income on this person's own return (ordinary income is already net of
+    above-the-line deductions), with an optional prospective ordinary amount."""
+    return max(taxable_income(person) + preferential_income(person) + additional_income, 0.0)
+
+
+def get_income_taxes_due(person: "Person", additional_income: float = 0) -> "TaxesDue":
+    """Income taxes due this year on this person's own return, at their filing status.
+
+    A thin view over the one tax path: it is the U.S. filing unit's ``get_income_taxes_due`` for a one-person payment
+    unit (state pack, SALT, Child Tax Credit, Social Security provisional income, early-withdrawal penalties), so it
+    can never disagree with settlement for a one-person unit. FICA is on the person's own wages;
+    ``additional_income`` (e.g. a prospective pre-tax 401k withdrawal) is ordinary income but not FICA wages. A married
+    person's joint liability comes from their actual unit, ``PaymentUnit.for_member(person)``.
+    """
+    from ...people.payment_unit import PaymentUnit
+
+    return PaymentUnit([person]).coordinator.filing_unit("US").state.get_income_taxes_due(additional_income)
+
+
+def federal_deductions(person: "Person") -> float:
+    """Get federal deductions - use greater of standard or itemized (property-only SALT)"""
+    return federal_deductions_with_state_tax(person, 0.0)
+
+
+def standard_deduction(person: "Person") -> float:
+    """This year's standard deduction for the person's filing status.
+
+    Zero for a separate filer whose spouse itemizes: if one spouse itemizes on a separate
+    return, the other must too (IRC §63(c)(6)(A)).
+    """
+    if us_profile(person).filing_status == FilingStatus.MARRIED_FILING_SEPARATELY and _spouse_itemizes_separately(
+        person
+    ):
+        return 0.0
+    return get_federal_standard_deduction(us_profile(person).filing_status, person.model.year_config)
+
+
+def _spouse_itemizes_separately(person: "Person") -> bool:
+    """Whether this person's living spouse files separately and itemizes (property-only SALT)."""
+    spouse = person.spouse
+    if (
+        spouse is None
+        or spouse.is_deceased
+        or us_profile(spouse).filing_status != FilingStatus.MARRIED_FILING_SEPARATELY
+    ):
+        return False
+    own_standard = get_federal_standard_deduction(us_profile(spouse).filing_status, spouse.model.year_config)
+    return total_itemized_deductions(spouse) > own_standard
+
+
+def remaining_401k_elective_room(person: "Person") -> float:
+    """Remaining 402(g) elective-deferral room this year, aggregated across all jobs (the 401(k) kind's
+    ``rules.room``, a limit shared across plans)."""
+    # Catch-up eligibility is by the age reached by the end of the year (IRC §414(v)).
+    limit = US_401K.rules.room.limit(person, person.model.year)
+    return max(0.0, limit - person._elective_deferrals_ytd)
+
+
+def elective_deferrals_ytd(person: "Person") -> float:
+    """Elective 401k deferrals recorded so far this year (all jobs, pre-tax + Roth)."""
+    return person._elective_deferrals_ytd
+
+
+def record_401k_elective_deferral(person: "Person", amount: float) -> None:
+    """Record an elective 401k deferral against this year's aggregated 402(g) room."""
+    person._elective_deferrals_ytd += amount
+
+
+def ira_contributions_ytd(person: "Person") -> float:
+    """Total contributions made to all of this person's IRAs (Roth + Traditional) this year.
+
+    Used to enforce the single IRA contribution limit shared across account types.
+    """
+    return sum(a.contributions_ytd for a in (*person.roth_iras, *person.traditional_iras))
+
+
+def taxable_income(person: "Person") -> float:
+    """Ordinary taxable income accumulated this year (income tax base)."""
+    return ledger_ordinary_taxable(person.income)
+
+
+def preferential_income(person: "Person") -> float:
+    """Long-term capital gains and qualified dividends accumulated this year."""
+    return ledger_preferential_income(person.income)
+
+
+def fica_wages(person: "Person") -> float:
+    """Earned income subject to FICA this year (payroll tax base)."""
+    return ledger_fica_wages(person.income)
+
+
+def deduct_from_pretax_401ks(person: "Person", amount: float) -> float:
+    """Deducts money from pre-tax 401ks.
+
+    Args:
+        amount (float): Amount to deduct.
+
+    Returns:
+        float: Amount that could not be deducted.
+    """
+    return person._withdraw_sequence((account.deduct_pretax for account in person.all_retirement_accounts), amount)
+
+
+def deduct_from_roth_401ks(person: "Person", amount: float) -> float:
+    """Deducts money from roth 401ks.
+
+    Args:
+        amount (float): Amount to deduct.
+
+    Returns:
+        float: Amount that could not be deducted.
+    """
+    return person._withdraw_sequence((account.deduct_roth for account in person.all_retirement_accounts), amount)
+
+
+def deduct_from_roth_iras(person: "Person", amount: float) -> float:
+    """Deducts money from Roth IRAs, taking only what can come out tax-free.
+
+    This runs on the bill-payment path, after the year's taxes are computed, so it must not
+    create taxable income: before 59.5 only contribution basis is drawn; from 59.5 the whole
+    balance is a qualified, tax-free distribution.
+
+    Args:
+        amount (float): Amount to deduct.
+
+    Returns:
+        float: Amount that could not be deducted.
+    """
+    withdrawers = (
+        (lambda remaining, a=account: a.withdraw(min(remaining, a.tax_free_withdrawable())))
+        for account in person.roth_iras
+    )
+    return person._withdraw_sequence(withdrawers, amount)
+
+
+def withdraw_tax_free_from_roth_iras(person: "Person", amount: float) -> float:
+    """Withdraw up to ``amount`` of tax-free Roth IRA money (basis before 59.5, everything from
+    59.5) into the bank. Returns the amount withdrawn."""
+    draws = [
+        (account, lambda remaining, a=account: a.withdraw(min(remaining, a.tax_free_withdrawable())))
+        for account in person.roth_iras
+    ]
+    return person._draw_to_bank(draws, amount, FlowKind.WITHDRAWAL, "tax-free Roth IRA withdrawal")
+
+
+def withdraw_from_pretax_401ks(person: "Person", amount: float) -> float:
+    """Withdraws money from pre-tax 401ks into the bank account.
+
+    The amount actually withdrawn is added to taxable income and deposited into the bank.
+
+    Args:
+        amount (float): Amount to withdraw.
+
+    Returns:
+        float: Amount actually withdrawn (may be less than requested if funds are short).
+    """
+    withdrawn = person._draw_to_bank(
+        [(account, account.deduct_pretax) for account in person.all_retirement_accounts],
+        amount,
+        FlowKind.WITHDRAWAL,
+        "pre-tax 401k withdrawal",
+    )
+    # Pre-tax 401k distributions are ordinary income but are NOT FICA wages.
+    person.income.add(IncomeType.PRETAX_DISTRIBUTION, withdrawn, source="401k", currency=person.currency)
+    _charge_early_withdrawal_penalty(person, withdrawn)
+    return withdrawn
+
+
+def pretax_account_balance(person: "Person") -> float:
+    """Combined balance of the taxable-on-withdrawal sources settlement draws: 401k pre-tax
+    sub-balances (and after-tax buckets), Traditional IRAs, and HSAs (non-medical use)."""
+    return sum(balance for balance, _fraction, _penalty in _pretax_draw_sources(person))
+
+
+def pretax_taxable_capacity(person: "Person") -> float:
+    """The taxable income draining every pre-tax source would produce (balances less basis)."""
+    return sum(balance * fraction for balance, fraction, _penalty in _pretax_draw_sources(person))
+
+
+def prospective_taxable(person: "Person", amount: float) -> float:
+    """The taxable income a pre-tax draw of ``amount`` would produce, walking the sources in the
+    order :func:`withdraw_from_pretax_accounts` drains them (side-effect free). Equal to ``amount``
+    unless a source holds basis (after-tax 401(k) money, nondeductible IRA contributions)."""
+    taxable = 0.0
+    remaining = amount
+    for balance, fraction, _penalty in _pretax_draw_sources(person):
+        if remaining <= 0:
+            break
+        take = min(remaining, balance)
+        taxable += take * fraction
+        remaining -= take
+    return taxable + max(0.0, remaining)
+
+
+def _pretax_sources(person: "Person") -> list[tuple[float, float]]:
+    """``(taxable capacity, penalty_rate)`` for each taxable source, in draw order (see
+    :func:`_pretax_draw_sources`)."""
+    return [(balance * fraction, penalty) for balance, fraction, penalty in _pretax_draw_sources(person)]
+
+
+def _pretax_draw_sources(person: "Person") -> list[tuple[float, float, float]]:
+    """``(balance, taxable_fraction, penalty_rate)`` for each pre-tax source, in draw order: pre-tax
+    401ks, after-tax 401k buckets (the earnings share is taxable), Traditional IRAs (pro rata to
+    basis; 10% before 59.5), then HSAs as non-medical distributions (20% before 65)."""
+    from .agents.traditional_ira import ira_basis_ratio
+
+    # Each source's penalty rate is its kind's treatment's (the U.S.: §72(t) before 59.5, §223(f)(4) before 65).
+    retirement_penalty = person._kind_penalty_rate(US_401K)
+    accounts = person.all_retirement_accounts
+    iras = person.traditional_iras
+    hsas = person.hsas
+    ira_penalty = person._kind_penalty_rate(type(iras[0]).kind) if iras else retirement_penalty
+    hsa_penalty = person._kind_penalty_rate(type(hsas[0]).kind) if hsas else 0.0
+    after_tax = sum(a.after_tax_balance for a in accounts)
+    after_tax_earnings = sum(a.after_tax_balance * a.after_tax_earnings_fraction for a in accounts)
+    sources = [
+        (sum(a.pretax_balance for a in accounts), 1.0, retirement_penalty),
+        (after_tax, after_tax_earnings / after_tax if after_tax > 0 else 0.0, retirement_penalty),
+        (sum(a.balance for a in iras), 1.0 - ira_basis_ratio(person), ira_penalty),
+        (sum(a.balance for a in hsas), 1.0, hsa_penalty),
+    ]
+    # Then each registered account the waterfall draws as tax-deferred, by its own country's treatment.
+    for account in person.registered_in("tax_deferred"):
+        sources.append(_registered_source(account, person, person.model.year))
+    return sources
+
+
+def prospective_penalty(person: "Person", amount: float) -> float:
+    """Additional tax a settlement draw producing ``amount`` of taxable income would incur, walking
+    the sources' taxable capacity in the order :func:`withdraw_from_pretax_accounts` drains them
+    (side-effect free)."""
+    penalty = 0.0
+    remaining = amount
+    for balance, rate in _pretax_sources(person):
+        if remaining <= 0:
+            break
+        take = min(remaining, balance)
+        penalty += take * rate / 100
+        remaining -= take
+    return penalty
+
+
+def withdraw_from_pretax_accounts(person: "Person", amount: float) -> float:
+    """Withdraw from pre-tax 401ks, then Traditional IRAs, then HSAs (non-medical), into the bank.
+
+    This is the order the tax unit's settlement solver assumes when it sizes a pre-tax draw.
+
+    Returns:
+        float: Amount actually withdrawn.
+    """
+    withdrawn = withdraw_from_pretax_401ks(person, amount)
+    if amount - withdrawn > 0:
+        withdrawn += withdraw_from_after_tax_401ks(person, amount - withdrawn)
+    if amount - withdrawn > 0:
+        withdrawn += withdraw_from_traditional_iras(person, amount - withdrawn)
+    if amount - withdrawn > 0:
+        withdrawn += withdraw_from_hsas(person, amount - withdrawn)
+    if amount - withdrawn > 0 and person.registered_accounts:
+        withdrawn += person.withdraw_from_registered("tax_deferred", amount - withdrawn)
+    return withdrawn
+
+
+def early_withdrawal_penalty(person: "Person", amount: float) -> float:
+    """Additional tax a pre-tax distribution of ``amount`` would incur at this person's age.
+
+    The pre-tax 401(k) kind's treatment's penalty (the U.S.: IRC §72(t), the configured additional
+    tax before the federal retirement age, 59.5, ``countries.us.treatment.early_distribution_penalty``).
+    """
+    treatment = person._kind_treatment(US_401K)
+    return 0.0 if treatment is None else treatment.penalty(amount, person, person.model.year)
+
+
+def _charge_early_withdrawal_penalty(person: "Person", amount: float) -> None:
+    """Record the early-withdrawal additional tax for a pre-tax distribution on the ledger."""
+    person.income.add_penalty(early_withdrawal_penalty(person, amount))
+
+
+def withdraw_from_roth_401ks(person: "Person", amount: float) -> float:
+    """Withdraws money from Roth 401ks into the bank account.
+
+    Qualified distributions (age 59.5 and over) are tax-free. Before 59.5, an account that tracks
+    its contribution basis (``roth_basis``) posts the earnings share as ordinary income plus the
+    10% additional tax; an account without a tracked basis is treated as all basis (tax-free).
+
+    Returns:
+        float: Amount actually withdrawn.
+    """
+    return person._draw_to_bank(
+        [(account, account.distribute_roth) for account in person.all_retirement_accounts],
+        amount,
+        FlowKind.WITHDRAWAL,
+        "Roth 401k withdrawal",
+    )
+
+
+def withdraw_from_traditional_iras(person: "Person", amount: float) -> float:
+    """Withdraws money from Traditional IRAs into the bank account.
+
+    Traditional IRA distributions are ordinary income (no FICA), exactly like pre-tax 401k
+    distributions; the ledger entry is settled by the tax unit at year end.
+
+    Returns:
+        float: Amount actually withdrawn.
+    """
+    # Each account posts the taxable share (pro rata to Form 8606 basis) and the penalty itself.
+    return person._draw_to_bank(
+        [(acct, acct.distribute) for acct in person.traditional_iras],
+        amount,
+        FlowKind.WITHDRAWAL,
+        "Traditional IRA withdrawal",
+    )
+
+
+def withdraw_from_after_tax_401ks(person: "Person", amount: float) -> float:
+    """Withdraw from 401(k) after-tax buckets into the bank: the contributions come back tax-free,
+    the earnings share is ordinary income (plus the 10% additional tax before 59.5). Returns the
+    amount withdrawn."""
+    return person._draw_to_bank(
+        [(acct, acct.distribute_after_tax) for acct in person.all_retirement_accounts if acct.after_tax_balance > 0],
+        amount,
+        FlowKind.WITHDRAWAL,
+        "after-tax 401k withdrawal",
+    )
+
+
+def withdraw_from_roth_iras(person: "Person", amount: float) -> float:
+    """Withdraws money from Roth IRAs into the bank account.
+
+    Basis comes out first, tax-free; earnings withdrawn before 59.5 are taxed and penalized by
+    the account itself (see :meth:`~life_model.countries.us.agents.roth_ira.RothIRA.withdraw`).
+
+    Returns:
+        float: Amount actually withdrawn.
+    """
+    return person._draw_to_bank(
+        [(acct, acct.withdraw) for acct in person.roth_iras], amount, FlowKind.WITHDRAWAL, "Roth IRA withdrawal"
+    )
+
+
+def withdraw_from_hsas(person: "Person", amount: float) -> float:
+    """Withdraws money from HSAs into the bank account as a non-medical distribution.
+
+    Cash moved to the bank is not tied to a medical bill (the simulation pays medical costs
+    through spending), so it is ordinary income plus the 20% additional tax before 65.
+
+    Returns:
+        float: Amount actually withdrawn.
+    """
+    return person._draw_to_bank(
+        [(acct, acct.withdraw_non_medical) for acct in person.hsas],
+        amount,
+        FlowKind.WITHDRAWAL,
+        "non-medical HSA withdrawal",
+    )
+
+
+def _registered_source(account, person: "Person", year: int) -> tuple[float, float, float]:
+    """A registered account as a tax-deferred draw source: ``(balance, taxable fraction, penalty rate)`` by its own
+    country's treatment (the whole balance taxable when the basis is; else the earnings share)."""
+    balance = account.balance
+    treatment = account.treatment(year)
+    if treatment is None:
+        return balance, 1.0, 0.0
+    if treatment.withdrawal.basis == EXEMPT:
+        fraction = account.earnings / balance if balance > 0 else 0.0
+    else:
+        fraction = 1.0
+    return balance, fraction, treatment.penalty_rate_pct(person, year)
+
+
+def qualified_residence_interest(person: "Person", home: "Home | None" = None) -> float:
+    """The person's deductible home mortgage interest this year (IRC §163(h)(3), IRS Pub. 936).
+
+    Interest on acquisition debt (mortgages, refinanced up to the old balance, and the part of a home
+    equity line or cash-out used to improve the home) is deductible within the debt limit: $750,000
+    ($375,000 married filing separately), reduced by any debt incurred on or before 2017-12-15, which
+    has its own $1,000,000 ($500,000) limit. When the year's average acquisition balance is over the
+    limit, the interest is scaled by limit / balance (Pub. 936's worksheet with average balances).
+    Interest on home-equity debt not used for the home is not deductible.
+
+    With ``home``, the part of it on that home's mortgage and lines (the limit is still figured over every debt).
+    This is the U.S. rule behind ``USTaxSystem.housing_items``. The result is in dollars: a debt in another
+    currency has its interest and balances converted at the year's average rate before the dollar limits apply.
+    """
+    from ...debt.bridge import DatedBridgeLine
+
+    model = person.model
+    federal = model.year_config.tax.federal
+    share = 0.5 if us_profile(person).filing_status == FilingStatus.MARRIED_FILING_SEPARATELY else 1.0
+    debts = [home.mortgage for home in person.homes if getattr(home, "mortgage", None) is not None]
+    debts += [line for line in person.home_equity_lines if not isinstance(line, DatedBridgeLine)]
+    interest = acquisition = grandfathered = 0.0
+    own = 0.0
+    for debt in debts:
+        debt_interest = debt.interest_paid_this_year
+        if not debt_interest:
+            continue
+        average = debt.average_balance_this_year
+        acq, old = debt.acquisition_split("US")
+        part = debt_interest * (acq / average if average > 0 else 1.0)
+        currency = getattr(debt, "currency", US_TAX_CURRENCY)
+        if currency != US_TAX_CURRENCY:
+            rate = model.fx.annual_average(currency, US_TAX_CURRENCY, model.year)
+            part, acq, old = part * rate, acq * rate, old * rate
+        interest += part
+        if home is not None and getattr(debt, "home", None) is home:
+            own += part
+        acquisition += acq
+        grandfathered += old
+    if home is not None:
+        interest = own
+    if acquisition <= 0:
+        return interest
+    old_allowed = min(grandfathered, federal.mortgage_interest_grandfathered_debt_limit * share)
+    new_limit = max(0.0, federal.mortgage_interest_debt_limit * share - old_allowed)
+    allowed = old_allowed + min(acquisition - grandfathered, new_limit)
+    if allowed < acquisition:
+        interest *= allowed / acquisition
+    return interest
+
+
+def retirement_event_age(person: "Person") -> float:
+    """The age the U.S. marks with the retirement-age event: the federal retirement age (59.5,
+    ``retirement.federal_retirement_age``)."""
+    return federal_retirement_age(person.model.config)
+
+
+# --------------------------------------------------------------------------------------------------
+# HSA medical reimbursement
+# --------------------------------------------------------------------------------------------------
+
+
+def reimburse_medical(unit: "PaymentUnit", shortfall: float) -> float:
+    """When bills exceed the bank by ``shortfall``, first reimburse this year's medical costs from the members' HSAs;
+    returns the amount raised.
+
+    A qualified medical distribution is entirely tax-free, so it is the cheapest money to spend:
+    it comes before brokerage sales and pre-tax withdrawals. Bounded by the shortfall, each
+    member's medical costs, and their HSA balances. (With enough cash the HSA is left to grow.)
+    """
+    from ...people.payment_unit import members_in_draw_order
+
+    remaining = shortfall
+    for member in members_in_draw_order(unit.members, "hsa"):
+        if remaining <= 0:
+            break
+        remaining -= reimburse_medical_from_hsas(member, remaining)
+    return shortfall - remaining
+
+
+# --------------------------------------------------------------------------------------------------
+# Inherited pre-tax money
+# --------------------------------------------------------------------------------------------------
+
+
+def inherit_deferred(decedent: "Person", beneficiary: "Person", accounts: "list[Any]") -> None:
+    """Pass the pre-tax money of ``accounts`` (the decedent's U.S. accounts going to ``beneficiary``, who is not the
+    surviving spouse) under ``estate.inherited_pretax_mode``.
+
+    Under ``"ten_year"`` (default) the balance moves into an
+    :class:`~life_model.countries.us.agents.inherited.InheritedPretaxAccount` that spreads the distribution (and its
+    tax) over ten years per the SECURE Act. Under ``"lump_sum"`` the whole balance is distributed and taxed to the
+    beneficiary in the death year (a simplification, kept as an option to compare against). A 401(k)'s pre-tax
+    bucket and a traditional IRA's balance pass this way; the other money (a Roth or after-tax bucket, an HSA) passes
+    with the account.
+    """
+    from .agents.job401k import Job401kAccount
+    from .agents.traditional_ira import TraditionalIRA
+
+    total_pretax = 0.0
+    sources = []
+    for acct in accounts:
+        if isinstance(acct, Job401kAccount):
+            sources.append((acct, acct.pretax_balance))
+            total_pretax += acct.pretax_balance
+            acct.pretax_balance = 0.0
+        elif isinstance(acct, TraditionalIRA):
+            sources.append((acct, acct.balance))
+            total_pretax += acct.balance
+            acct.balance = 0.0
+    distribute_inherited_pretax(decedent, total_pretax, beneficiary, sources)
+
+
+def distribute_inherited_pretax(
+    decedent: "Person", amount: float, beneficiary: "Person", sources: "list[tuple[object, float]] | None" = None
+) -> None:
+    """Pass ``amount`` of the decedent's pre-tax money to a non-spouse ``beneficiary`` per the configured
+    ``estate.inherited_pretax_mode`` (see :func:`inherit_deferred`). ``sources`` are the ``(account, amount)`` pairs it
+    was taken from (posted as the inheritance's origin)."""
+    if amount <= 0:
+        return
+    sources = [(account, taken) for account, taken in (sources or []) if taken > 0]
+    cause = f"estate of {decedent.name}"
+    mode = decedent.model.config.estate.inherited_pretax_mode
+    if decedent.model.multi_currency and sources:
+        _distribute_inherited_pretax_converting(decedent, sources, beneficiary, mode, cause)
+        return
+    if mode == "lump_sum":
+        beneficiary.income.add(IncomeType.PRETAX_DISTRIBUTION, amount, source="inherited", currency=decedent.currency)
+        destination = beneficiary.cash_destination
+        beneficiary.receive_cash(amount, source=f"inherited retirement from {decedent.name}", post=False)
+    else:  # "ten_year"
+        from .agents.inherited import InheritedPretaxAccount
+
+        with decedent.model.ledger.moving_balances():
+            destination = InheritedPretaxAccount(beneficiary, balance=amount, decedent_name=decedent.name)
+    for account, taken in sources:
+        decedent.model.ledger.post_transfer(
+            taken, account, destination, FlowKind.INHERITANCE, cause=cause, agent=beneficiary
+        )
+
+
+def _distribute_inherited_pretax_converting(
+    decedent: "Person", sources, beneficiary: "Person", mode: str, cause: str
+) -> None:
+    """:func:`distribute_inherited_pretax` in a model with more than one currency: a lump sum lands in the
+    beneficiary's bank converted (the income is the decedent's accounts' amounts, in their currency); the ten-year
+    accounts are one per source currency, so the money stays in the currency it was held in."""
+    ledger = decedent.model.ledger
+    if mode == "lump_sum":
+        destination = beneficiary.cash_destination
+        arrived = 0.0
+        for account, taken in sources:
+            beneficiary.income.add(IncomeType.PRETAX_DISTRIBUTION, taken, source="inherited", origin=account)
+            arrived += ledger.post_transfer(
+                taken, account, destination, FlowKind.INHERITANCE, cause=cause, agent=beneficiary
+            )
+        beneficiary.receive_cash(arrived, source=f"inherited retirement from {decedent.name}", post=False)
+        return
+    from .agents.inherited import InheritedPretaxAccount
+
+    by_currency: dict[str, list] = {}
+    for account, taken in sources:
+        by_currency.setdefault(ledger.currency_of(account) or decedent.currency, []).append((account, taken))
+    for currency, parts in by_currency.items():
+        with ledger.moving_balances():
+            destination = InheritedPretaxAccount(
+                beneficiary,
+                balance=sum(taken for _, taken in parts),
+                decedent_name=decedent.name,
+                jurisdiction=getattr(parts[0][0], "jurisdiction", None),
+                currency=currency,
+            )
+        for account, taken in parts:
+            ledger.post_transfer(taken, account, destination, FlowKind.INHERITANCE, cause=cause, agent=beneficiary)
+
+
+# --------------------------------------------------------------------------------------------------
+# The household's U.S. spellings
+# --------------------------------------------------------------------------------------------------
+
+
+def unit_withdraw_from_pretax_401ks(unit: "PaymentUnit", amount: float) -> float:
+    """Withdraw ``amount`` from members' pre-tax 401ks. Returns the amount not withdrawn."""
+    for member in unit._members_for("tax_deferred"):
+        if amount <= 0:
+            break
+        amount -= withdraw_from_pretax_401ks(member, amount)
+    return amount
+
+
+def unit_withdraw_from_pretax_accounts(unit: "PaymentUnit", amount: float) -> float:
+    """``withdraw_from_class("tax_deferred", amount)``: the members' pre-tax 401(k)s, then after-tax 401(k)
+    buckets, traditional IRAs, HSAs and any other tax-deferred money. Returns the amount not withdrawn."""
+    return unit.withdraw_from_class("tax_deferred", amount)
+
+
+def family_filing_status(family: "Family") -> FilingStatus:
+    """The first member's U.S. filing status (single for a family with no members)."""
+    if not family.members:
+        return FilingStatus.SINGLE
+    return us_profile(family.members[0]).filing_status
+
+
+def family_total_itemized_deductions(family: "Family") -> float:
+    """The members' itemized deductions added together (property-only SALT)."""
+    return sum(total_itemized_deductions(member) for member in family.members)
+
+
+def family_federal_deductions(family: "Family") -> float:
+    """The greater of the family's standard deduction (by :func:`family_filing_status`) and its itemized
+    deductions."""
+    standard = get_federal_standard_deduction(family_filing_status(family), family.model.year_config)
+    itemized = family_total_itemized_deductions(family)
+    return max(standard, itemized)
+
+
+def family_combined_taxable_income(family: "Family") -> float:
+    """The members' taxable incomes added together (:func:`taxable_income`)."""
+    return sum(taxable_income(member) for member in family.members)
+
+
+def family_withdraw_from_pretax_401ks(family: "Family", amount: float) -> float:
+    """Withdraw ``amount`` from the members' pre-tax 401ks in member order. Returns the amount not withdrawn."""
+    for member in family.members:
+        if amount <= 0:
+            break
+        amount -= withdraw_from_pretax_401ks(member, amount)
+    return amount

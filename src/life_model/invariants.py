@@ -21,18 +21,24 @@ produces those results. They run once a year, at the year end (after December's 
   waterfall runs monthly, so a draw in a lean month is legitimate even when later months' pay refills
   the bank, and money that reached the bank after the month's last draw (a year-end insurance payout,
   a tax refund) does not count;
-* ``contribution_limits``: 401(k) elective deferrals (402(g) + catch-up), 415(c) annual additions per
-  plan, IRA and HSA contributions stay within the year's limits;
 * ``no_income_after_job_end``: no wages, bonus or vests from an employer after the job ended;
-* ``fica_wage_base``: Social Security tax is 6.2% of wages up to the year's wage base, per worker,
-  and no payroll tax is charged on a member without wages;
-* ``rmd_minimum``: from the start age, each pre-tax IRA/401(k) paid out at least the prior year-end
-  pre-tax balance over the Uniform Lifetime Table divisor;
-* ``taxes_non_negative``: no tax line is negative, and federal tax is negative only by refundable
-  credits;
-* ``deduction_choice``: an itemized return itemizes at least the standard deduction, and every
-  return deducts the larger of the two (plus the senior deduction);
-* ``return_identities``: the Form 1040 identities of each :class:`~life_model.tax.return_record.TaxReturn`.
+* ``payroll_maximums``: each payroll item is its rate on the wages up to its yearly maximum, per worker and
+  as each tax system parameterizes it (the U.S.: Social Security tax is 6.2% of wages up to the year's wage
+  base, Medicare at least 1.45%, reported as ``fica_wage_base``, which ``only=`` still accepts), and no payroll
+  tax is charged on a member without wages;
+* ``currency_consistency``: in a model with more than one currency, no ledger entry joins accounts in two
+  currencies or is in another currency than its accounts (``fx_revaluation`` is the reporting currency's), and
+  no income entry lacks a currency (read from the year-end snapshot of a model run with checks on).
+
+A country pack adds its own rules with ``Country.invariants``, ``(name, check, after)`` triples run for a model that
+involves the country, each after the invariant ``after`` names (:func:`invariants_for`). The U.S. pack's
+(:mod:`life_model.countries.us.invariants`) are ``contribution_limits`` (after ``no_draw_above_cash_floor``), then
+``rmd_minimum``, ``taxes_non_negative``, ``deduction_choice`` and ``return_identities`` (after
+``payroll_maximums``). A check that needs the state of the year's start is marked with
+:func:`snapshots_at_year_start`.
+
+In a model with more than one currency, ``conservation``, ``monthly_conservation`` and ``continuity`` hold in
+the reporting currency (with ``fx_revaluation``) and in each currency on its own.
 
 Run them per year with ``LifeModel(checks="strict" | "warn" | "off")`` (``strict`` raises
 :class:`InvariantError` at the end of the first year with a violation, ``warn`` emits an
@@ -46,14 +52,15 @@ from dataclasses import asdict, dataclass, field
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
-from .checks import CONSERVATION_TOLERANCE
+from .checks import CONSERVATION_TOLERANCE, entry_value
 from .ledger import FlowKind
+from .people.country_profile import accepts_aliases
 
 if TYPE_CHECKING:
     from .checks import MonthBalances, YearBalances
     from .ledger import BalanceSheet, LedgerEntry
     from .model import LifeModel
-    from .tax.return_record import TaxReturn
+    from .tax_returns import ReturnUnit
 
 #: ``LifeModel(checks=...)`` modes.
 CHECK_MODES = ("strict", "warn", "off")
@@ -121,13 +128,15 @@ def validate_mode(mode: str) -> str:
 
 @dataclass
 class YearContext:
-    """Everything an invariant reads about one simulated year (all results, no engine internals)."""
+    """Everything an invariant reads about one simulated year (all results, no engine internals). A country's year
+    config is ``ctx.model.year_config_for(code, ctx.year)``."""
 
     model: "LifeModel"
     year: int
     balances: "YearBalances"
     entries: "list[LedgerEntry]"
-    returns: "list[TaxReturn]"
+    #: The year's returns of the system with the two-part return keys (the U.S. ``TaxReturn`` records).
+    returns: list
     events: list
     #: The previous year's balances (None in the first simulated year).
     previous: "YearBalances | None" = None
@@ -137,6 +146,8 @@ class YearContext:
     snapshot: "dict[str, Any] | None" = None
     #: The year's monthly balance sheets by month (empty on a model that recorded none).
     months: "dict[int, MonthBalances]" = field(default_factory=dict)
+    #: Who each of the year's returns, in every system, was filed for (``TaxReturns.units_for_year``).
+    units: "list[ReturnUnit]" = field(default_factory=list)
 
     def month_closing(self, month: int) -> "BalanceSheet":
         """The balance sheet at the end of ``month`` (the year's closing sheet when months were not
@@ -149,10 +160,6 @@ class YearContext:
         if not self.months:
             return [(None, self.balances.closing)]
         return [(month, self.months[month].closing) for month in sorted(self.months)]
-
-    @property
-    def config(self):
-        return self.model.config_for_year(self.year)
 
     def agents_by_label(self) -> dict[str, Any]:
         from .ledger import account_label
@@ -169,6 +176,8 @@ class YearContext:
         return {agent.unique_id: agent for agent in self.model.agents if isinstance(agent, Person)}
 
 
+accepts_aliases(YearContext)
+
 Invariant = Callable[[YearContext], "list[Violation]"]
 
 
@@ -177,69 +186,96 @@ Invariant = Callable[[YearContext], "list[Violation]"]
 # --------------------------------------------------------------------------------------------------
 
 
+def _net_flow(ctx: YearContext, entries, currency: str | None) -> float:
+    """The net external flow of ``entries`` in the reporting currency (None) or in one ``currency``."""
+    if currency is None and not ctx.model.multi_currency:
+        return sum(e.net_worth_effect for e in entries)
+    from .checks import flows
+
+    inflows, outflows = flows(ctx.model, entries, currency)
+    return inflows - outflows
+
+
+def _in(currency: str | None) -> str:
+    return "" if currency is None else f" (in {currency})"
+
+
 def conservation(ctx: YearContext) -> list[Violation]:
-    """Net worth changed by exactly the ledger's net external flow during the year."""
-    net_flow = sum(e.net_worth_effect for e in ctx.entries)
-    change = ctx.balances.closing.net_worth - ctx.balances.opening.net_worth
-    residual = change - net_flow
-    if abs(residual) <= CONSERVATION_TOLERANCE:
-        return []
-    from .checks import account_residuals
-
-    accounts = ", ".join(
-        f"{ctx.model.ledger.describe(label)} {value:+,.2f}"
-        for label, value in list(account_residuals(ctx.model, ctx.year).items())[:6]
-    )
-    return [
-        Violation(
-            ctx.year,
-            "conservation",
-            f"net worth changed {change:,.2f} but the ledger's net flow is {net_flow:,.2f} "
-            f"(residual {residual:,.2f}; by account: {accounts or 'n/a'})",
-            amount=residual,
-        )
-    ]
-
-
-def monthly_conservation(ctx: YearContext) -> list[Violation]:
-    """Each month of the year: net worth changed by exactly the ledger's net flow posted in that month
-    (catches money that appears in one month and leaves in another, which the yearly check nets)."""
-    from .checks import account_residuals
+    """Net worth changed by exactly the ledger's net external flow during the year (in the reporting currency
+    and, with more than one currency, in each currency)."""
+    from .checks import currencies_checked, net_worth_in
 
     violations = []
-    for month, balances in sorted(ctx.months.items()):
-        entries = ctx.model.ledger.between(balances.ledger_start, balances.ledger_end)
-        net_flow = sum(e.net_worth_effect for e in entries)
-        change = balances.closing.net_worth - balances.opening.net_worth
+    for currency in currencies_checked(ctx.model):
+        net_flow = _net_flow(ctx, ctx.entries, currency)
+        change = net_worth_in(ctx.balances.closing, currency) - net_worth_in(ctx.balances.opening, currency)
         residual = change - net_flow
         if abs(residual) <= CONSERVATION_TOLERANCE:
             continue
+        from .checks import account_residuals
+
         accounts = ", ".join(
             f"{ctx.model.ledger.describe(label)} {value:+,.2f}"
-            for label, value in list(account_residuals(ctx.model, ctx.year, month=month).items())[:6]
+            for label, value in list(account_residuals(ctx.model, ctx.year).items())[:6]
         )
         violations.append(
             Violation(
                 ctx.year,
-                "monthly_conservation",
-                f"net worth changed {change:,.2f} in the month but the ledger's net flow is {net_flow:,.2f} "
+                "conservation",
+                f"net worth changed {change:,.2f}{_in(currency)} but the ledger's net flow is {net_flow:,.2f} "
                 f"(residual {residual:,.2f}; by account: {accounts or 'n/a'})",
                 amount=residual,
-                month=month,
             )
         )
     return violations
 
 
-def _unposted_move(ctx: YearContext, before, after, between) -> "tuple[float, float, list[str]] | None":
-    """``(change, posted net flow, unposted lines)`` when net worth moved from ``before`` to ``after``
-    by more than the ``between`` entries explain, else None."""
-    net_flow = sum(e.net_worth_effect for e in between)
-    change = after.net_worth - before.net_worth
+def monthly_conservation(ctx: YearContext) -> list[Violation]:
+    """Each month of the year: net worth changed by exactly the ledger's net flow posted in that month
+    (catches money that appears in one month and leaves in another, which the yearly check nets)."""
+    from .checks import account_residuals, currencies_checked, net_worth_in
+
+    violations = []
+    for month, balances in sorted(ctx.months.items()):
+        entries = ctx.model.ledger.between(balances.ledger_start, balances.ledger_end)
+        for currency in currencies_checked(ctx.model):
+            net_flow = _net_flow(ctx, entries, currency)
+            change = net_worth_in(balances.closing, currency) - net_worth_in(balances.opening, currency)
+            residual = change - net_flow
+            if abs(residual) <= CONSERVATION_TOLERANCE:
+                continue
+            accounts = ", ".join(
+                f"{ctx.model.ledger.describe(label)} {value:+,.2f}"
+                for label, value in list(account_residuals(ctx.model, ctx.year, month=month).items())[:6]
+            )
+            violations.append(
+                Violation(
+                    ctx.year,
+                    "monthly_conservation",
+                    f"net worth changed {change:,.2f}{_in(currency)} in the month but the ledger's net flow is "
+                    f"{net_flow:,.2f} (residual {residual:,.2f}; by account: {accounts or 'n/a'})",
+                    amount=residual,
+                    month=month,
+                )
+            )
+    return violations
+
+
+def _unposted_move(
+    ctx: YearContext, before, after, between, currency: str | None = None
+) -> "tuple[float, float, list[str]] | None":
+    """``(change, posted net flow, unposted lines)`` when net worth (in the reporting currency, or in one
+    ``currency``) moved from ``before`` to ``after`` by more than the ``between`` entries explain, else None."""
+    from .checks import net_worth_in
+
+    net_flow = _net_flow(ctx, between, currency)
+    change = net_worth_in(after, currency) - net_worth_in(before, currency)
     if abs(change - net_flow) <= CONSERVATION_TOLERANCE:
         return None
     posted: dict[str, float] = {}
     for entry in between:
+        if entry.kind == FlowKind.FX_REVALUATION.value:
+            continue
         if entry.from_account is not None:
             posted[entry.from_account] = posted.get(entry.from_account, 0.0) - entry.amount
         if entry.to_account is not None:
@@ -264,21 +300,79 @@ def continuity(ctx: YearContext) -> list[Violation]:
         before, after = ctx.months[prior], ctx.months[month]
         between = ctx.model.ledger.between(before.ledger_end, after.ledger_start)
         gaps.append((month, before.closing, after.opening, between, f"{ctx.year}-{prior:02d}'s close"))
+    from .checks import currencies_checked
+
     violations = []
     for month, before, after, between, since in gaps:
-        moved = _unposted_move(ctx, before, after, between)
-        if moved is None:
+        for currency in currencies_checked(ctx.model):
+            moved = _unposted_move(ctx, before, after, between, currency)
+            if moved is None:
+                continue
+            change, net_flow, lines = moved
+            until = f"{ctx.year}'s open" if month is None else f"{ctx.year}-{month:02d}'s open"
+            violations.append(
+                Violation(
+                    ctx.year,
+                    "continuity",
+                    f"net worth moved {change:,.2f}{_in(currency)} between {since} and {until} but only "
+                    f"{net_flow:,.2f} was posted (residual {change - net_flow:,.2f}; unposted: "
+                    f"{', '.join(lines[:6]) or 'n/a'})",
+                    amount=change - net_flow,
+                    month=month,
+                )
+            )
+    return violations
+
+
+def currency_consistency(ctx: YearContext) -> list[Violation]:
+    """In a model with more than one currency: no ledger entry joins two accounts in different currencies or
+    is in another currency than its accounts (an ``fx_revaluation`` entry is in the reporting currency), and
+    every income entry has a currency (from the year-end snapshot ``income_without_currency``)."""
+    model = ctx.model
+    if not model.multi_currency:
+        return []
+    ledger = model.ledger
+    reporting = model.reporting_currency
+    violations = []
+    for entry in (*ctx.between, *ctx.entries):
+        if entry.kind == FlowKind.FX_REVALUATION.value:
+            if entry.currency != reporting:
+                violations.append(
+                    Violation(
+                        ctx.year,
+                        "currency_consistency",
+                        f"ledger entry {entry.seq} revalues in {entry.currency}, not the reporting currency "
+                        f"{reporting}",
+                        amount=entry.amount,
+                        person_id=entry.agent_id,
+                        account=entry.to_account,
+                        month=entry.month,
+                    )
+                )
             continue
-        change, net_flow, lines = moved
-        until = f"{ctx.year}'s open" if month is None else f"{ctx.year}-{month:02d}'s open"
+        ends = [(label, ledger.currency_of(label)) for label in (entry.from_account, entry.to_account) if label]
+        codes = {code for _, code in ends if code is not None}
+        if len(codes) > 1 or (codes and entry.currency not in codes):
+            where = " and ".join(f"{ledger.describe(label)} ({code})" for label, code in ends)
+            violations.append(
+                Violation(
+                    ctx.year,
+                    "currency_consistency",
+                    f"ledger entry {entry.seq} ({entry.kind}, {entry.amount:,.2f} {entry.currency}) joins {where}: "
+                    "a movement between currencies must go through ledger.post_transfer",
+                    amount=entry.amount,
+                    person_id=entry.agent_id,
+                    account=entry.from_account or entry.to_account,
+                    month=entry.month,
+                )
+            )
+    for person_id, source in (ctx.snapshot or {}).get("income_without_currency", ()):
         violations.append(
             Violation(
                 ctx.year,
-                "continuity",
-                f"net worth moved {change:,.2f} between {since} and {until} but only {net_flow:,.2f} was posted "
-                f"(residual {change - net_flow:,.2f}; unposted: {', '.join(lines[:6]) or 'n/a'})",
-                amount=change - net_flow,
-                month=month,
+                "currency_consistency",
+                f"an income entry ({source or 'unlabeled'}) has no currency in a model with more than one",
+                person_id=person_id,
             )
         )
     return violations
@@ -338,7 +432,7 @@ def _bank_labels(ctx: YearContext, member_ids: "set[int]", sheet: "BalanceSheet 
     return labels
 
 
-#: Ledger causes of the payment waterfall's draws (``TaxUnit``: monthly bills, December's taxes, a
+#: Ledger causes of the payment waterfall's draws (``PaymentUnit``: monthly bills, December's taxes, a
 #: purchase raised in cash).
 _WATERFALL_CAUSES = ("pay ", "fund ", "raise cash for ")
 
@@ -362,11 +456,14 @@ def _inflows_after_last_draw(ctx: YearContext, month: int | None, banks: "set[st
     if last is None:
         return 0.0
     inflows = 0.0
+    model = ctx.model
     for entry in entries[last + 1 :]:
+        # In the reporting currency (a bank in another currency counts at the entry's month's rate).
         if entry.to_account in banks and entry.from_account not in banks and entry.amount > 0:
-            inflows += entry.amount
+            inflows += entry_value(model, entry) if model.multi_currency else entry.amount
         elif entry.from_account in banks and entry.to_account not in banks and entry.amount < 0:
-            inflows -= entry.amount  # a negative payment out of the bank: a tax refund
+            # a negative payment out of the bank: a tax refund
+            inflows -= entry_value(model, entry) if model.multi_currency else entry.amount
     return inflows
 
 
@@ -377,7 +474,8 @@ def no_draw_above_cash_floor(ctx: YearContext) -> list[Violation]:
     month's bills (December's also funds the year's taxes), so the rule looks at the draw's month: a
     draw in a lean month is fine when a later month's pay refills the bank, and money that reached the
     banks after the month's last draw does not count. Reported once per unit and year, at the first
-    offending month."""
+    offending month. The units are the year's filing units in every system (``ctx.units``); each person is checked in
+    the first unit that holds them."""
     floor = getattr(ctx.model, "cash_floor", DEFAULT_CASH_FLOOR)
     draws: dict[tuple[int, int | None], float] = {}
     for event in ctx.events:
@@ -387,8 +485,12 @@ def no_draw_above_cash_floor(ctx: YearContext) -> list[Violation]:
     if not draws:
         return []
     violations = []
-    for tax_return in ctx.returns:
-        members = set(tax_return.member_ids)
+    checked: set[int] = set()
+    for unit in ctx.units:
+        members = set(unit.member_ids)
+        if members & checked:
+            continue
+        checked |= members
         months = sorted({month for person, month in draws if person in members}, key=lambda m: m or 0)
         for month in months:
             drawn = sum(amount for (person, m), amount in draws.items() if person in members and m == month)
@@ -396,9 +498,12 @@ def no_draw_above_cash_floor(ctx: YearContext) -> list[Violation]:
                 continue
             sheet = ctx.balances.closing if month is None else ctx.month_closing(month)
             banks = _bank_labels(ctx, members, sheet)
-            cash = sum(sheet.lines[label] for label in banks) - _inflows_after_last_draw(ctx, month, set(banks))
+            # The banks in the reporting currency (each line at the sheet's rate when it holds another currency).
+            cash = sum(sheet._value(label, sheet.lines[label]) for label in banks) - _inflows_after_last_draw(
+                ctx, month, set(banks)
+            )
             if cash > floor + CASH_FLOOR_TOLERANCE:
-                names = ", ".join(tax_return.member_names)
+                names = ", ".join(unit.member_names)
                 when = "year" if month is None else f"month ({ctx.year}-{month:02d})"
                 violations.append(
                     Violation(
@@ -407,110 +512,11 @@ def no_draw_above_cash_floor(ctx: YearContext) -> list[Violation]:
                         f"{names}: the waterfall sold or withdrew {drawn:,.2f} of taxable money while the unit ended "
                         f"the {when} with {cash:,.2f} in its banks (floor {floor:,.2f})",
                         amount=cash - floor,
-                        person_id=tax_return.unit_id,
+                        person_id=unit.unit_id,
                         month=month,
                     )
                 )
                 break
-    return violations
-
-
-def _contributions_by(ctx: YearContext) -> dict[str, dict[int, float]]:
-    """``{account label: {person_id: dollars}}`` of contributions (employee and employer) this year."""
-    from .work.job import AFTER_TAX_401K_CAUSE, SELF_EMPLOYED_EMPLOYER_CAUSE
-
-    out: dict[str, dict[int, float]] = {}
-    for entry in ctx.entries:
-        if entry.kind != FlowKind.CONTRIBUTION.value or entry.to_account is None:
-            continue
-        if entry.cause in (SELF_EMPLOYED_EMPLOYER_CAUSE, AFTER_TAX_401K_CAUSE):
-            continue  # employer money (SEP / profit sharing) or after-tax 401k money: 415(c) only, below
-        by_person = out.setdefault(entry.to_account, {})
-        by_person[entry.agent_id] = by_person.get(entry.agent_id, 0.0) + entry.amount
-    return out
-
-
-def contribution_limits(ctx: YearContext) -> list[Violation]:
-    """Contributions stay within the year's limits: 402(g) elective deferrals (plus the age-50
-    catch-up) across a person's 401(k)s, 415(c) annual additions per plan, the shared IRA limit (plus
-    the age-50 catch-up) and the HSA limit for the coverage (plus the age-55 catch-up)."""
-    from .account.hsa import HealthSavingsAccount, HSAType
-    from .account.job401k import Job401kAccount
-    from .account.roth_IRA import RothIRA
-    from .account.traditional_IRA import TraditionalIRA
-
-    config = ctx.config
-    params = ctx.model.tax_params_for_year(ctx.year)
-    agents = ctx.agents_by_label()
-    people = ctx.people()
-    deferrals: dict[int, float] = {}
-    ira: dict[int, float] = {}
-    hsa: dict[int, tuple[float, float]] = {}
-    additions: dict[str, float] = {}
-    for label, by_person in _contributions_by(ctx).items():
-        account = agents.get(label)
-        total = sum(by_person.values())
-        if isinstance(account, Job401kAccount):
-            additions[label] = additions.get(label, 0.0) + total
-            for person_id, amount in by_person.items():
-                deferrals[person_id] = deferrals.get(person_id, 0.0) + amount
-        elif isinstance(account, (TraditionalIRA, RothIRA)):
-            owner = account.person.unique_id
-            ira[owner] = ira.get(owner, 0.0) + total
-        elif isinstance(account, HealthSavingsAccount):
-            owner = account.person.unique_id
-            base = config.accounts.hsa.contribution_limit_family
-            if account.hsa_type != HSAType.FAMILY:
-                base = config.accounts.hsa.contribution_limit
-            paid, limit = hsa.get(owner, (0.0, 0.0))
-            hsa[owner] = (paid + total, max(limit, base))
-    from .work.job import AFTER_TAX_401K_CAUSE, SELF_EMPLOYED_EMPLOYER_CAUSE
-
-    for entry in ctx.entries:
-        employer = entry.kind == FlowKind.MATCH.value or (
-            entry.kind == FlowKind.CONTRIBUTION.value
-            and entry.cause in (SELF_EMPLOYED_EMPLOYER_CAUSE, AFTER_TAX_401K_CAUSE)
-        )
-        if employer and entry.to_account is not None:
-            additions[entry.to_account] = additions.get(entry.to_account, 0.0) + entry.amount
-
-    violations = []
-
-    def age_of(person_id: int) -> int | None:
-        person = people.get(person_id)
-        return None if person is None else person.age_in(ctx.year)
-
-    def over(person_id, paid, limit, what, account=None):
-        if paid > limit + MONEY_TOLERANCE:
-            violations.append(
-                Violation(
-                    ctx.year,
-                    "contribution_limits",
-                    f"{what}: {paid:,.2f} contributed, limit {limit:,.2f}",
-                    amount=paid - limit,
-                    person_id=person_id,
-                    account=account,
-                )
-            )
-
-    for person_id, paid in deferrals.items():
-        age = age_of(person_id)
-        limit = config.get_job_401k_contrib_limit(age if age is not None else 0)
-        over(person_id, paid, limit, "401(k) elective deferrals (402(g))")
-    annual_additions = config.get_job_401k_annual_additions_limit()
-    for label, paid in additions.items():
-        account = agents.get(label)
-        owner = getattr(getattr(account, "person", None), "unique_id", None)
-        over(owner, paid, annual_additions, f"{ctx.model.ledger.describe(label)} annual additions (415(c))", label)
-    for person_id, paid in ira.items():
-        age = age_of(person_id)
-        limit = config.retirement.ira.contribution_limit + (params.limit_ira_catch_up if age and age >= 50 else 0)
-        over(person_id, paid, limit, "IRA contributions")
-    hsa_config = config.accounts.hsa
-    for person_id, (paid, base) in hsa.items():
-        age = age_of(person_id)
-        limit = base + (hsa_config.catch_up_amount if age is not None and age >= hsa_config.catch_up_age else 0)
-        over(person_id, paid, limit, "HSA contributions")
     return violations
 
 
@@ -549,230 +555,137 @@ def no_income_after_job_end(ctx: YearContext) -> list[Violation]:
     return violations
 
 
-def fica_wage_base(ctx: YearContext) -> list[Violation]:
-    """Per worker: Social Security tax = rate x min(wages, wage base); Medicare tax at least the base
-    rate on all wages; no payroll tax on a member without wages."""
-    fica = ctx.config.tax.fica
+def payroll_maximums(ctx: YearContext) -> list[Violation]:
+    """Per worker and payroll item, as the tax system of each country the model involves parameterizes it
+    (:meth:`~life_model.tax_system.TaxSystem.payroll_checks`): an item with a yearly maximum is exactly its rate
+    on the wages up to the maximum; an item without one at least its rate on all wages (a surtax may add to it),
+    and no payroll tax is charged on a member without wages. The U.S. checks Social Security (the wage base)
+    and Medicare, and reports them as ``fica_wage_base``."""
     violations = []
-    for tax_return in ctx.returns:
-        for line in tax_return.fica:
-            expected_ss = min(max(line.wages, 0.0), fica.social_security_max_income) * fica.social_security_rate / 100
-            if abs(line.social_security - expected_ss) > MONEY_TOLERANCE:
-                violations.append(
-                    Violation(
-                        ctx.year,
-                        "fica_wage_base",
-                        f"{line.name}: Social Security tax {line.social_security:,.2f} on wages {line.wages:,.2f}; "
-                        f"expected {expected_ss:,.2f} (wage base {fica.social_security_max_income:,})",
-                        amount=line.social_security - expected_ss,
-                        person_id=line.person_id,
-                    )
-                )
-            base_medicare = max(line.wages, 0.0) * fica.medicare_rate / 100
-            if line.medicare < base_medicare - MONEY_TOLERANCE or (line.wages <= 0 and line.medicare > MONEY_TOLERANCE):
-                violations.append(
-                    Violation(
-                        ctx.year,
-                        "fica_wage_base",
-                        f"{line.name}: Medicare tax {line.medicare:,.2f} on wages {line.wages:,.2f}",
-                        amount=line.medicare - base_medicare,
-                        person_id=line.person_id,
-                    )
-                )
-    return violations
-
-
-def rmd_minimum(ctx: YearContext) -> list[Violation]:
-    """From the RMD start age, each pre-tax IRA / 401(k) paid out at least its prior year-end pre-tax
-    balance divided by the Uniform Lifetime Table period for the owner's age this year (needs the
-    year-start snapshot; skipped on a finished run without one)."""
-    if not ctx.snapshot:
-        return []
-    from .limits import required_min_distrib, rmd_start_age
-
-    paid: dict[str, float] = {}
-    for entry in ctx.entries:
-        # A qualified charitable distribution (a gift straight from the IRA) counts toward the RMD.
-        if entry.from_account is not None and entry.kind in (
-            FlowKind.RMD.value,
-            FlowKind.WITHDRAWAL.value,
-            FlowKind.GIFT.value,
-        ):
-            paid[entry.from_account] = paid.get(entry.from_account, 0.0) + entry.amount
-    people = ctx.people()
-    violations = []
-    for label, (owner_id, pretax_balance) in ctx.snapshot.get("pretax", {}).items():
-        person = people.get(owner_id)
-        if person is None or person.is_deceased or pretax_balance <= 0:
+    for country in _involved_countries(ctx.model):
+        if country.tax_system is None:
             continue
-        age = person.age_in(ctx.year)
-        start = rmd_start_age(ctx.year - age, config=ctx.model.config, year=ctx.year)
-        required = required_min_distrib(age, pretax_balance, config=ctx.model.config, start_age=start)
-        taken = paid.get(label, 0.0)
-        if required > 0 and taken < required - MONEY_TOLERANCE:
-            violations.append(
-                Violation(
-                    ctx.year,
-                    "rmd_minimum",
-                    f"{ctx.model.ledger.describe(label)}: distributed {taken:,.2f}, required {required:,.2f} "
-                    f"(prior year-end pre-tax balance {pretax_balance:,.2f}, age {age})",
-                    amount=required - taken,
-                    person_id=owner_id,
-                    account=label,
-                )
-            )
-    return violations
-
-
-def taxes_non_negative(ctx: YearContext) -> list[Violation]:
-    """No tax line is negative; federal tax is negative only by refundable credits; nonrefundable
-    credits never exceed the income tax they offset."""
-    violations = []
-    for r in ctx.returns:
-        names = ", ".join(r.member_names)
-        for name in (
-            "ordinary_tax",
-            "preferential_tax",
-            "niit",
-            "amt",
-            "state_tax",
-            "social_security_tax",
-            "medicare_tax",
-            "total_penalties",
-        ):
-            value = getattr(r, name)
-            if value < -MONEY_TOLERANCE:
-                violations.append(Violation(ctx.year, "taxes_non_negative", f"{names}: {name} {value:,.2f}", value))
-        if r.federal_tax < -r.refundable_credits - MONEY_TOLERANCE:
-            violations.append(
-                Violation(
-                    ctx.year,
-                    "taxes_non_negative",
-                    f"{names}: federal tax {r.federal_tax:,.2f} is below minus the refundable credits "
-                    f"({r.refundable_credits:,.2f})",
-                    r.federal_tax,
-                )
-            )
-        liability = r.ordinary_tax + r.preferential_tax + r.kiddie_tax + r.amt + r.excess_advance_ptc_repayment
-        if r.nonrefundable_credits > liability + MONEY_TOLERANCE:
-            violations.append(
-                Violation(
-                    ctx.year,
-                    "taxes_non_negative",
-                    f"{names}: nonrefundable credits {r.nonrefundable_credits:,.2f} exceed the income tax {liability:,.2f}",
-                    r.nonrefundable_credits - liability,
-                )
-            )
-    return violations
-
-
-def deduction_choice(ctx: YearContext) -> list[Violation]:
-    """An itemizing return's itemized deductions are at least its standard deduction, and every return
-    deducts ``max(standard, itemized) + senior``."""
-    violations = []
-    for r in ctx.returns:
-        names = ", ".join(r.member_names)
-        if r.deduction_taken == "itemized" and r.itemized_deductions < r.standard_deduction - MONEY_TOLERANCE:
-            violations.append(
-                Violation(
-                    ctx.year,
-                    "deduction_choice",
-                    f"{names}: itemized {r.itemized_deductions:,.2f} below the standard deduction "
-                    f"{r.standard_deduction:,.2f}",
-                    r.itemized_deductions - r.standard_deduction,
-                )
-            )
-        standard = r.standard_deduction + r.charitable_deduction_non_itemizer
-        base = r.itemized_deductions if r.deduction_taken == "itemized" else standard
-        if base < max(standard, r.itemized_deductions) - MONEY_TOLERANCE:
-            violations.append(
-                Violation(
-                    ctx.year,
-                    "deduction_choice",
-                    f"{names}: took the smaller deduction ({r.deduction_taken} {base:,.2f})",
-                    base - max(standard, r.itemized_deductions),
-                )
-            )
-        expected = base + r.senior_deduction + r.qbi_deduction
-        if abs(r.deduction - expected) > MONEY_TOLERANCE:
-            violations.append(
-                Violation(
-                    ctx.year,
-                    "deduction_choice",
-                    f"{names}: deducted {r.deduction:,.2f}, expected the larger of standard (+ non-itemizer charity) "
-                    f"and itemized, + senior + QBI = {expected:,.2f}",
-                    r.deduction - expected,
-                )
-            )
-    return violations
-
-
-def return_identities(ctx: YearContext) -> list[Violation]:
-    """The Form 1040 identities of each return (see :mod:`life_model.tax.return_record`)."""
-    violations = []
-    for r in ctx.returns:
-        names = ", ".join(r.member_names)
-        checks = {
-            "agi = max(total income - adjustments, 0)": (r.agi, max(r.total_income - r.total_adjustments, 0.0)),
-            "taxable income = max(agi - deduction, 0)": (r.taxable_income, max(r.agi - r.deduction, 0.0)),
-            "federal tax = taxes - credits + penalties": (
-                r.federal_tax,
-                r.ordinary_tax
-                + r.preferential_tax
-                + r.kiddie_tax
-                + r.niit
-                + r.amt
-                + r.excess_advance_ptc_repayment
-                - r.total_credits
-                + r.total_penalties,
-            ),
-            # Form 1040 lines 33-37: the balance due or overpayment, with the Form 2210 penalty.
-            "amount owed - overpaid = total tax - payments + penalty": (
-                r.amount_owed - r.overpayment,
-                r.federal_tax
-                + r.refundable_credits
-                + r.self_employment_tax
-                + r.additional_medicare_tax
-                - r.total_payments
-                + r.estimated_tax_penalty,
-            ),
-            "total tax = federal + state + payroll + self-employment": (
-                r.total_tax,
-                r.federal_tax + r.state_tax + r.social_security_tax + r.medicare_tax + r.self_employment_tax,
-            ),
-            "credits = nonrefundable + refundable": (
-                r.total_credits,
-                r.nonrefundable_credits + r.refundable_credits,
-            ),
-        }
-        for what, (value, expected) in checks.items():
-            if abs(value - expected) > MONEY_TOLERANCE:
+        for check in country.tax_system.payroll_checks(ctx.model, ctx.year):
+            wages = max(check.wages, 0.0)
+            if check.exact:
+                expected = (min(wages, check.maximum) if check.maximum is not None else wages) * check.rate_pct / 100
+                if abs(check.contribution - expected) > MONEY_TOLERANCE:
+                    limit = f" (wage base {check.maximum:,})" if check.maximum is not None else ""
+                    violations.append(
+                        Violation(
+                            ctx.year,
+                            check.rule,
+                            f"{check.name}: {check.label} {check.contribution:,.2f} on wages {check.wages:,.2f}; "
+                            f"expected {expected:,.2f}{limit}",
+                            amount=check.contribution - expected,
+                            person_id=check.person_id,
+                        )
+                    )
+                continue
+            floor = wages * check.rate_pct / 100
+            if check.contribution < floor - MONEY_TOLERANCE or (
+                check.wages <= 0 and check.contribution > MONEY_TOLERANCE
+            ):
                 violations.append(
                     Violation(
                         ctx.year,
-                        "return_identities",
-                        f"{names}: {what}: {value:,.2f} vs {expected:,.2f}",
-                        value - expected,
+                        check.rule,
+                        f"{check.name}: {check.label} {check.contribution:,.2f} on wages {check.wages:,.2f}",
+                        amount=check.contribution - floor,
+                        person_id=check.person_id,
                     )
                 )
     return violations
 
 
-#: Every invariant, in report order. Add a rule by appending ``name: function(YearContext)``.
+#: The neutral invariants, in report order. A country pack adds its own with ``Country.invariants``
+#: (:func:`invariants_for`); a rule added here runs for every model.
 INVARIANTS: dict[str, Invariant] = {
     "conservation": conservation,
     "monthly_conservation": monthly_conservation,
     "continuity": continuity,
     "no_negative_balances": no_negative_balances,
     "no_draw_above_cash_floor": no_draw_above_cash_floor,
-    "contribution_limits": contribution_limits,
     "no_income_after_job_end": no_income_after_job_end,
-    "fica_wage_base": fica_wage_base,
-    "rmd_minimum": rmd_minimum,
-    "taxes_non_negative": taxes_non_negative,
-    "deduction_choice": deduction_choice,
-    "return_identities": return_identities,
+    "payroll_maximums": payroll_maximums,
+    "currency_consistency": currency_consistency,
 }
+
+
+def snapshots_at_year_start(take: "Callable[[LifeModel], dict[str, Any]]") -> "Callable[[Invariant], Invariant]":
+    """Mark a pack's invariant as reading a year-start snapshot: with checks on, :func:`year_start` calls
+    ``take(model)`` at the start of each year, before the stages run, and adds its items to the year's
+    ``ctx.snapshot``."""
+
+    def mark(check: Invariant) -> Invariant:
+        setattr(check, "year_start_snapshot", take)  # noqa: B010 (a function attribute)
+        return check
+
+    return mark
+
+
+def _involved_countries(model: "LifeModel") -> list:
+    """The registered countries ``model`` involves, in registry order."""
+    from .countries import known_countries
+
+    involved = getattr(model, "countries", {})
+    return [country for country in known_countries() if country.code in involved]
+
+
+def invariants_for(model: "LifeModel") -> dict[str, Invariant]:
+    """The invariants a year of ``model`` runs, in report order: :data:`INVARIANTS`, then each involved country's
+    ``Country.invariants`` (registry order). A pack's invariant runs right after the one its ``after`` names, and
+    after the pack invariants already placed below that one; with ``after=None``, last."""
+    names = list(INVARIANTS)
+    checks = dict(INVARIANTS)
+    anchors: dict[str, str | None] = {}  # a pack invariant -> the invariant it runs after
+
+    def below(name: str, anchor: str) -> bool:
+        while name in anchors:
+            name = anchors[name]
+            if name == anchor:
+                return True
+        return False
+
+    for country in _involved_countries(model):
+        for name, check, after in country.invariants or ():
+            if name in checks or name in INVARIANT_ALIASES:
+                raise ValueError(f"Country {country.code}: invariant {name!r} is already defined")
+            if after is None:
+                position = len(names)
+            elif after not in checks:
+                raise ValueError(f"Country {country.code}: invariant {name!r} runs after unknown invariant {after!r}")
+            else:
+                position = names.index(after) + 1
+                while position < len(names) and below(names[position], after):
+                    position += 1
+            names.insert(position, name)
+            checks[name] = check
+            anchors[name] = after
+    return {name: checks[name] for name in names}
+
+
+def __getattr__(name: str) -> Invariant:
+    """A country pack's invariant by its name (``life_model.invariants.rmd_minimum``)."""
+    if name.startswith("__"):  # the import system's probes (``__path__``) never name an invariant
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    from .countries import known_countries
+
+    for country in known_countries():
+        for entry, check, _ in country.invariants or ():
+            if entry == name:
+                return check
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+#: Legacy invariant names ``only=`` accepts, and the invariant each one runs.
+INVARIANT_ALIASES: dict[str, str] = {"fica_wage_base": "payroll_maximums"}
+
+
+def _selected(only: "list[str] | None") -> "set[str] | None":
+    if only is None:
+        return None
+    return {INVARIANT_ALIASES.get(name, name) for name in only}
 
 
 # --------------------------------------------------------------------------------------------------
@@ -781,24 +694,16 @@ INVARIANTS: dict[str, Invariant] = {
 
 
 def year_start(model: "LifeModel") -> None:
-    """Snapshot what the year-end checks need from before the stages run (the prior year-end pre-tax
-    balances of RMD-eligible accounts). Called by ``LifeModel.step`` when checks are on."""
-    from .account.job401k import Job401kAccount
-    from .account.traditional_IRA import TraditionalIRA
-    from .ledger import account_label
-
-    pretax = {}
-    for agent in model.agents:
-        if isinstance(agent, Job401kAccount):
-            balance = agent.pretax_balance
-        elif isinstance(agent, TraditionalIRA):
-            balance = agent.balance
-        else:
-            continue
-        person = getattr(agent, "person", None)
-        if person is not None and not person.is_deceased:
-            pretax[account_label(agent)] = (person.unique_id, balance)
-    model._invariant_snapshots[model.year] = {"pretax": pretax}
+    """Snapshot what the year-end checks need from before the stages run: each involved country's invariants marked
+    with :func:`snapshots_at_year_start` take theirs (the U.S.: the prior year-end pre-tax balances of RMD-eligible
+    accounts). Called by ``LifeModel.step`` when checks are on."""
+    snapshot: dict[str, Any] = {}
+    for country in _involved_countries(model):
+        for _, check, _ in country.invariants or ():
+            take = getattr(check, "year_start_snapshot", None)
+            if take is not None:
+                snapshot.update(take(model))
+    model._invariant_snapshots[model.year] = snapshot
 
 
 def _context(model: "LifeModel", year: int) -> YearContext:
@@ -811,6 +716,7 @@ def _context(model: "LifeModel", year: int) -> YearContext:
         balances=balances,
         entries=model.ledger.between(balances.ledger_start, balances.ledger_end),
         returns=model.tax_returns.for_year(year),
+        units=model.tax_returns.units_for_year(year),
         events=model.event_log.for_year(year),
         previous=previous,
         between=between,
@@ -820,13 +726,16 @@ def _context(model: "LifeModel", year: int) -> YearContext:
 
 
 def check_year(model: "LifeModel", year: int, *, only: "list[str] | None" = None) -> list[Violation]:
-    """Every invariant's violations for one simulated ``year`` (needs its balance sheets)."""
+    """Every invariant's violations for one simulated ``year`` (needs its balance sheets); ``only`` names the
+    invariants to run (a legacy name in :data:`INVARIANT_ALIASES` runs the invariant it maps to), from
+    :func:`invariants_for`."""
     if year not in model.balance_sheets:
         raise ValueError(f"No balance sheets were recorded for {year} (run with collect_data=True or checks on)")
     ctx = _context(model, year)
     violations: list[Violation] = []
-    for name, invariant in INVARIANTS.items():
-        if only is None or name in only:
+    selected = _selected(only)
+    for name, invariant in invariants_for(model).items():
+        if selected is None or name in selected:
             violations.extend(invariant(ctx))
     return violations
 

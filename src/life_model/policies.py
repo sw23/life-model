@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""Standing savings policies: recurring contributions, a surplus sweep, Roth conversions.
+"""Standing savings policies: recurring contributions, a surplus sweep, a standing conversion.
 
 Each policy is a plain object attached to a person; the engine carries it out every period until it is
 changed or removed, so a running model can change it between months (the RL environment's standing
@@ -14,22 +14,20 @@ policies are these objects):
   (``bucket`` pre-tax, Roth or after-tax); into an HSA it is a §125 payroll deferral (excluded from wages
   and FICA). Otherwise (``source="bank"``) it moves money from the owner's bank after the month's bills,
   using spendable cash after the monthly tax holdback, and a tax-advantaged
-  account takes at most its remaining room. ``amount_annual`` (dollars a year, or ``"max"``: the account's
-  limit) is spread evenly over the plan's ``months``; ``pct_of_pay`` takes that percent of the month's
+  account takes at most its remaining room. ``amount_annual`` (a year's amount in the account's currency, or
+  ``"max"``: the account's limit) is spread evenly over the plan's ``months``; ``pct_of_pay`` takes that percent of the month's
   gross W-2 pay. ``start`` / ``end`` bound the months a plan contributes in. Change it with :meth:`ContributionPlan.set_rate` / :meth:`ContributionPlan.set_amount`, or
   replace it (``person.add_contribution_plan`` replaces the plan for the same account and bucket).
 * :class:`SavingsPolicy` (``person.savings_policy = SavingsPolicy(cash_floor=, sweep_to=)``; None holds
   cash): once a year, after the year's taxes are paid, cash in the owner's banks above ``cash_floor``
   moves to ``sweep_to`` (a brokerage account, a fixed-income holding, a savings account or a
   tax-advantaged account within its room).
-* :class:`RothConversionPolicy` (``person.roth_conversion_policy = RothConversionPolicy(
-  fill_bracket_pct=12)``): every December before the year's taxes, convert traditional IRA money to a Roth
-  IRA, either a fixed ``amount_annual`` or enough to fill the return's ordinary income to the top of the
-  ``fill_bracket_pct`` bracket. :func:`convert_to_roth` is the one-off conversion it (and the spec's
-  ``convert_to_roth`` event) uses.
+* A standing conversion policy (``person.roth_conversion_policy``): every December before the year's taxes the
+  runner calls its ``on_year_end(person)``. The U.S. pack's :class:`~life_model.countries.us.policies.RothConversionPolicy`
+  converts traditional IRA money to a Roth IRA. This module answers ``RothConversionPolicy``, ``convert_to_roth``,
+  ``bracket_top`` and ``conversion_room`` from the U.S. pack (their legacy import path).
 """
 
-import math
 from typing import TYPE_CHECKING, ClassVar
 
 from .ledger import FlowKind
@@ -37,9 +35,8 @@ from .model import Event, LifeModelAgent
 
 if TYPE_CHECKING:
     from .account.bank import BankAccount
+    from .people.payment_unit import PaymentUnit
     from .people.person import Person
-    from .people.tax_unit import TaxUnit
-    from .work.job import Job
 
 #: ``ContributionPlan`` sources.
 CONTRIBUTION_SOURCES = ("bank", "payroll")
@@ -47,6 +44,18 @@ CONTRIBUTION_SOURCES = ("bank", "payroll")
 BUCKETS_401K = ("pretax", "roth", "after_tax")
 #: ``ContributionPlan(amount_annual=MAX)``: the account's annual limit.
 MAX = "max"
+
+#: The U.S. pack's names this module answers (their legacy import path).
+_US_POLICIES = frozenset({"RothConversionPolicy", "bracket_top", "conversion_room", "convert_to_roth"})
+
+
+def __getattr__(name: str):
+    """The U.S. Roth conversion names, from the U.S. pack (:mod:`life_model.countries.us.policies`)."""
+    if name in _US_POLICIES:
+        from .countries.us import policies
+
+        return getattr(policies, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _period(value, *, end: bool) -> "tuple[int, int] | None":
@@ -102,8 +111,8 @@ class ContributionPlan:
         Args:
             account: The account receiving the money (a 401(k), IRA, HSA, brokerage, 529, fixed-income
                 holding or bank account).
-            amount_annual: Dollars a year, or ``"max"`` (the account's annual limit; 401(k): the 402(g)
-                limit). Give this or ``pct_of_pay``.
+            amount_annual: A year's amount in the account's currency (dollars for a U.S. account), or ``"max"``
+                (the account's annual limit; 401(k): the 402(g) limit). Give this or ``pct_of_pay``.
             pct_of_pay: Percent of gross pay (a 401(k)'s deferral percent; for other accounts, of each
                 month's gross W-2 pay).
             source: ``"bank"`` (moved from the owner's bank after the month's bills) or ``"payroll"`` (a
@@ -116,10 +125,6 @@ class ContributionPlan:
                 December). None: until changed or removed. A 401(k) plan with a window sets the deferral
                 percent to 0 outside it.
         """
-        from .account.hsa import HealthSavingsAccount
-        from .account.job401k import Job401kAccount
-        from .base_classes import TaxAdvantagedAccount
-
         if source not in CONTRIBUTION_SOURCES:
             raise ValueError(f"source must be one of {CONTRIBUTION_SOURCES}, got {source!r}")
         if (amount_annual is None) == (pct_of_pay is None):
@@ -130,20 +135,25 @@ class ContributionPlan:
             raise ValueError("amount_annual must be non-negative")
         if pct_of_pay is not None and not 0 <= pct_of_pay <= 100:
             raise ValueError("pct_of_pay must be 0-100")
-        is_401k = isinstance(account, Job401kAccount)
-        if is_401k:
+        kind = getattr(account, "kind", None)
+        payroll = getattr(kind, "payroll", None)
+        elects = payroll is not None and payroll.elective
+        if elects:
             if source != "payroll":
-                raise ValueError("401(k) contributions come from payroll (source='payroll')")
-            bucket = bucket or "pretax"
-            if bucket not in BUCKETS_401K:
-                raise ValueError(f"bucket must be one of {BUCKETS_401K}")
+                raise ValueError(f"{kind.name} contributions come from payroll (source='payroll')")
+            bucket = bucket or payroll.buckets[0]
+            if bucket not in payroll.buckets:
+                raise ValueError(f"bucket must be one of {payroll.buckets}")
             if account.job is None:
-                raise ValueError("a standalone (old-employer) 401(k) takes no contributions")
+                raise ValueError(f"a standalone (old-employer) {kind.name} takes no contributions")
         elif bucket is not None:
-            raise ValueError("bucket is for 401(k) plans")
-        if source == "payroll" and not is_401k and not isinstance(account, HealthSavingsAccount):
-            raise ValueError("payroll contributions go to a 401(k) or an HSA; use source='bank' for other accounts")
-        if amount_annual == MAX and not (is_401k or isinstance(account, TaxAdvantagedAccount) or _is_529(account)):
+            raise ValueError("bucket is for a plan that sets a payroll election (a 401(k) plan)")
+        if source == "payroll" and payroll is None:
+            raise ValueError(
+                "payroll contributions go to an account whose kind takes them (a 401(k) or an HSA); use source='bank' "
+                "for other accounts"
+            )
+        if amount_annual == MAX and not (elects or _contributes_within_room(account)):
             raise ValueError("amount_annual='max' needs an account with an annual limit")
         self.account = account
         self.amount_annual = amount_annual
@@ -187,10 +197,16 @@ class ContributionPlan:
     # --- changing it ---
 
     @property
-    def is_401k(self) -> bool:
-        from .account.job401k import Job401kAccount
+    def elects(self) -> bool:
+        """Whether the plan sets the account's payroll deferral election (its kind's ``PayrollContribution`` is
+        elective: a 401(k)) rather than moving an amount."""
+        payroll = getattr(getattr(self.account, "kind", None), "payroll", None)
+        return payroll is not None and payroll.elective
 
-        return isinstance(self.account, Job401kAccount)
+    @property
+    def is_401k(self) -> bool:
+        """The U.S. spelling of :attr:`elects` (a 401(k) is the elective kind)."""
+        return self.elects
 
     def set_rate(self, pct_of_pay: float) -> None:
         """Contribute ``pct_of_pay`` percent of pay from now on."""
@@ -207,25 +223,16 @@ class ContributionPlan:
         self.apply_401k_election()
 
     def apply_401k_election(self) -> None:
-        """Write a 401(k) plan's percent onto the account (``"max"``/dollars become the percent of this
-        year's plan pay that reaches them; the job's 402(g) room check stops the deferral at the limit)."""
-        if not self.is_401k:
+        """Write an elective plan's percent onto the account (:attr:`elects`; ``"max"`` and an amount become the
+        percent of this year's plan pay that reaches them, ``account.election_percent``)."""
+        if not self.elects:
             return
         account = self.account
         if self.pct_of_pay is not None:
             pct = self.pct_of_pay
         else:
-            job = account.job
-            pay = account.plan_compensation(job.salary.base, job.salary.bonus) if job is not None else 0.0
-            if self.amount_annual == MAX:
-                owner = account.person
-                target = owner.model.year_config.get_job_401k_contrib_limit(owner.age_in(owner.model.year))
-                if self.bucket == "after_tax":
-                    target = owner.model.year_config.get_job_401k_annual_additions_limit()
-            else:
-                target = float(self.amount_annual or 0.0)
-            pct = min(100.0, math.ceil(target / pay * 10000) / 100) if pay > 0 else 0.0
-        setattr(account, f"{self.bucket}_contrib_percent", pct)
+            pct = account.election_percent(self.bucket, self.amount_annual)
+        account.set_election(self.bucket, pct)
 
     # --- amounts ---
 
@@ -239,9 +246,9 @@ class ContributionPlan:
         """This year's dollar target (``"max"``: the account's annual limit). With ``year``, a dollar amount
         is prorated to the plan's months inside its start/end window that year."""
         if self.amount_annual == MAX:
-            if _is_529(self.account):
-                return self.account.annual_contribution_limit
-            return self.account.annual_contribution_limit()
+            # A method on most accounts; the U.S. 529 plan's is the figure it was given.
+            limit = self.account.annual_contribution_limit
+            return limit() if callable(limit) else limit
         amount = float(self.amount_annual or 0.0)
         if year is not None and self.has_window:
             amount *= sum(1 for m in self.months if self.active(year, m)) / len(self.months)
@@ -261,32 +268,23 @@ class ContributionPlan:
         remaining_months = self._remaining_months(year, month)
         return max(0.0, self.annual_target(year) - self.contributed_ytd(year)) / max(1, remaining_months)
 
-    def payroll_amount(self, job: "Job", booked: float) -> float:
-        """This month's payroll HSA deferral through ``job``. ``booked`` is the HSA money (employee and
-        employer) this month's paycheck already booked, so a true-up recomputes the same amount. A
-        ``"max"`` plan spreads what the year's limit leaves, after the employer's remaining payroll
-        contributions, over the plan's remaining months."""
-        model = job.model
-        month = model.month
-        if month not in self.months or not self.active(model.year, month):
-            return 0.0
-        if self.pct_of_pay is not None:
-            gross = job.salary.base / 12 + (job.salary.bonus if month == job.salary.bonus_month else 0.0)
-            return gross * self.pct_of_pay / 100
-        remaining_months = self._remaining_months(model.year, month)
-        if self.amount_annual != MAX:
-            return float(self.amount_annual or 0.0) / len(self.months)
-        account = self.account
-        employer = job.payroll.hsa_employer_annual / 12 if job.payroll is not None else 0.0
-        employer_left = employer * (13 - month)
-        room = account.annual_contribution_limit() - (account.contributions_ytd - booked) - employer_left
-        return max(0.0, room) / max(1, remaining_months)
+
+def _contributes_within_room(account) -> bool:
+    """Whether ``account`` takes a contribution through its own ``contribute``, charged to its kind's room: a country's
+    registered kind, or a kind that takes cash contributions (``account.rules.takes_cash_contributions``: an IRA, an
+    HSA, a 529)."""
+    from .account.rules import KindedAccount, takes_cash_contributions
+
+    if _is_registered(account):
+        return True
+    return isinstance(account, KindedAccount) and account.kind is not None and takes_cash_contributions(account.kind)
 
 
-def _is_529(account) -> bool:
-    from .dependents.plan529 import Plan529
+def _is_registered(account) -> bool:
+    """A country's registered kind (``RegisteredAccount``): contributions go through its room."""
+    from .account.registered import RegisteredAccount
 
-    return isinstance(account, Plan529)
+    return isinstance(account, RegisteredAccount)
 
 
 class SavingsPolicy:
@@ -331,163 +329,6 @@ class SavingsPolicy:
     def __repr__(self) -> str:
         target = type(self.sweep_to).__name__ if self.sweep_to is not None else None
         return f"SavingsPolicy(cash_floor={self.cash_floor:g}, sweep_to={target})"
-
-
-class RothConversionPolicy:
-    """Convert traditional IRA money to a Roth IRA every December before the year's taxes."""
-
-    def __init__(
-        self,
-        *,
-        fill_bracket_pct: float | None = None,
-        amount_annual: float | None = None,
-        source=None,
-        target=None,
-        until_age: int | None = None,
-    ):
-        """A standing Roth conversion.
-
-        Args:
-            fill_bracket_pct: Convert enough to fill the return's ordinary taxable income to the top of the
-                bracket with this rate (12, 22, ...).
-            amount_annual: Or convert this many dollars a year.
-            source: The account converted from (a traditional IRA or a 401(k)'s pre-tax money, in plan);
-                default every traditional IRA of the owner.
-            target: The Roth IRA receiving it (default the owner's first, opened if needed).
-            until_age: Stop once the owner reaches this age (by the end of the year); None: every year.
-        """
-        if (fill_bracket_pct is None) == (amount_annual is None):
-            raise ValueError("give exactly one of fill_bracket_pct or amount_annual")
-        self.fill_bracket_pct = fill_bracket_pct
-        self.amount_annual = amount_annual
-        self.source = source
-        self.target = target
-        self.until_age = until_age
-
-    def __repr__(self) -> str:
-        what = (
-            f"fill_bracket_pct={self.fill_bracket_pct:g}"
-            if self.fill_bracket_pct is not None
-            else f"amount_annual={self.amount_annual:g}"
-        )
-        return f"RothConversionPolicy({what})"
-
-
-# ----------------------------------------------------------------------
-# Roth conversions
-# ----------------------------------------------------------------------
-
-
-def bracket_top(person: "Person", rate_pct: float) -> float:
-    """The top of the ordinary bracket taxed at ``rate_pct`` for ``person``'s return this year (taxable
-    income dollars)."""
-    from .people.tax_unit import TaxUnit
-    from .tax.federal import get_federal_tax_brackets
-
-    unit = TaxUnit.for_member(person)
-    for low, high, rate in get_federal_tax_brackets(unit.filing_status, unit.config):
-        if abs(rate - rate_pct) < 1e-9:
-            return float(high)
-    raise ValueError(f"no {rate_pct:g}% bracket for this return")
-
-
-def conversion_room(person: "Person", rate_pct: float) -> float:
-    """Taxable conversion income that brings the return's ordinary taxable income to the top of the
-    ``rate_pct`` bracket (0 when it is already there). Uses the year's income booked so far."""
-    from .people.tax_unit import TaxUnit
-
-    unit = TaxUnit.for_member(person)
-    top = bracket_top(person, rate_pct)
-
-    def ordinary(extra: float) -> float:
-        return unit.get_income_taxes_due(extra).taxable_ordinary
-
-    if ordinary(0.0) >= top:
-        return 0.0
-    low, high = 0.0, max(top, 1.0) * 2 + unit.agi()
-    for _ in range(60):
-        mid = (low + high) / 2
-        if ordinary(mid) > top:
-            high = mid
-        else:
-            low = mid
-        if high - low < 0.5:
-            break
-    # Re-post the taxable Social Security share for the year's income without the prospective amount.
-    unit.get_income_taxes_due()
-    return low
-
-
-def convert_to_roth(
-    person: "Person",
-    amount: float | None = None,
-    *,
-    fill_bracket_pct: float | None = None,
-    source=None,
-    target=None,
-) -> float:
-    """Convert pre-tax money to Roth now (IRC §408A(d)(3)); returns the amount converted.
-
-    From a traditional IRA (``source``, default all of the owner's) the conversion is pro rata to Form 8606
-    basis: the basis share is tax-free and the rest is ordinary income this year (no 10% additional tax);
-    it lands in ``target`` (default the owner's first Roth IRA, opened if needed) as conversion basis. From a
-    :class:`~life_model.account.job401k.Job401kAccount` it is an in-plan Roth rollover of pre-tax money.
-    Give ``amount`` (dollars) or ``fill_bracket_pct`` (convert enough to fill the return's ordinary income to
-    the top of that bracket, from the year's income so far: call it in December for the whole year).
-    """
-    from .account.job401k import Job401kAccount
-    from .account.roth_IRA import RothIRA
-    from .account.traditional_IRA import _reduce_ira_basis, ira_basis_ratio
-
-    if (amount is None) == (fill_bracket_pct is None):
-        raise ValueError("give exactly one of amount or fill_bracket_pct")
-    model = person.model
-    if isinstance(source, Job401kAccount):
-        taxable_fraction = 1.0
-        available = source.pretax_balance
-    else:
-        sources = [source] if source is not None else [ira for ira in person.traditional_iras if ira.balance > 0]
-        available = sum(ira.balance for ira in sources)
-        taxable_fraction = 1.0 - ira_basis_ratio(person)
-    if available <= 0:
-        return 0.0
-    if fill_bracket_pct is not None:
-        room = conversion_room(person, fill_bracket_pct)
-        gross = room / taxable_fraction if taxable_fraction > 0 else available
-    else:
-        gross = float(amount or 0.0)
-    gross = min(gross, available)
-    if gross < 0.005:
-        return 0.0
-    cause = f"{model.year} Roth conversion"
-    if isinstance(source, Job401kAccount):
-        # Pre-tax to Roth inside the same account: no ledger entry (no money moves between accounts).
-        converted = source.convert_pretax_to_roth(gross)
-    else:
-        if target is None:
-            target = person.roth_iras[0] if person.roth_iras else RothIRA(person)
-        converted = 0.0
-        for ira in sources:
-            if converted >= gross:
-                break
-            taken = ira.withdraw(gross - converted)
-            if taken > 0:
-                model.ledger.post(
-                    taken, FlowKind.TRANSFER, from_account=ira, to_account=target, cause=cause, agent=person
-                )
-            converted += taken
-        nontaxable = converted * (1 - taxable_fraction)
-        if nontaxable > 0:
-            _reduce_ira_basis(person, nontaxable)
-        taxable = converted - nontaxable
-        if taxable > 0:
-            from .tax.income import IncomeType
-
-            person.income.add(IncomeType.PRETAX_DISTRIBUTION, taxable, source="roth_conversion")
-        target.receive_conversion(converted, taxable)
-    person.roth_conversions_ytd = getattr(person, "roth_conversions_ytd", 0.0) + converted
-    model.event_log.add(Event(f"{person.name} converted ${converted:,.0f} to Roth"))
-    return converted
 
 
 # ----------------------------------------------------------------------
@@ -537,7 +378,7 @@ class PolicyRunner(LifeModelAgent):
     def on_year_start(self):
         for person in self._living():
             for plan in person.contribution_plans:
-                if plan.is_401k and plan.pct_of_pay is None:
+                if plan.elects and plan.pct_of_pay is None:
                     plan.apply_401k_election()
 
     def pre_step(self):
@@ -546,12 +387,12 @@ class PolicyRunner(LifeModelAgent):
         year, month = self.model.year, self.model.month
         for person in self._living():
             for plan in person.contribution_plans:
-                if not (plan.is_401k and plan.has_window):
+                if not (plan.elects and plan.has_window):
                     continue
                 if plan.active(year, month):
                     plan.apply_401k_election()
                 else:
-                    setattr(plan.account, f"{plan.bucket}_contrib_percent", 0.0)
+                    plan.account.set_election(plan.bucket, 0.0)
 
     def post_step(self):
         for person in self._living():
@@ -560,19 +401,12 @@ class PolicyRunner(LifeModelAgent):
                     _contribute_from_bank(person, plan)
 
     def on_year_end(self):
+        """Each living person's standing conversion policy, carried out by the policy itself
+        (``policy.on_year_end(person)``)."""
         for person in self._living():
             policy = person.roth_conversion_policy
-            if policy is None:
-                continue
-            if policy.until_age is not None and person.age_in(self.model.year) >= policy.until_age:
-                continue
-            convert_to_roth(
-                person,
-                policy.amount_annual,
-                fill_bracket_pct=policy.fill_bracket_pct,
-                source=policy.source,
-                target=policy.target,
-            )
+            if policy is not None:
+                policy.on_year_end(person)
 
 
 class SweepRunner(LifeModelAgent):
@@ -596,9 +430,7 @@ class SweepRunner(LifeModelAgent):
     def sweeps_at_year_start(account) -> bool:
         """Whether a sweep into ``account`` is made at the start of the year (a contribution with a
         yearly limit) rather than at the year end."""
-        from .base_classes import TaxAdvantagedAccount
-
-        return isinstance(account, TaxAdvantagedAccount) or _is_529(account)
+        return _contributes_within_room(account)
 
     def _sweep(self, *, year_start: bool) -> None:
         for person in self.runner._living():
@@ -629,11 +461,19 @@ def available_cash_after_tax(person: "Person") -> float:
     accounts they hold with a spouse) less their share of the tax the unit still owes. That is the balance
     due on last year's return until April, plus the month's share of this year's tax not yet paid: the
     projected year's tax times the share of the year elapsed, less the withholding and estimated payments so
-    far (:meth:`TaxUnit.expected_unpaid_tax`)."""
-    from .people.tax_unit import TaxUnit
+    far (:meth:`PaymentUnit.expected_unpaid_tax`)."""
+    from .people.payment_unit import PaymentUnit
 
-    cash = person.usable_bank_balance
-    unit = TaxUnit.for_member(person)
+    unit = PaymentUnit.for_member(person)
+    if person.model.multi_currency:
+        # In the payment currency, like the unit's bank balance and its holdback.
+        cash = sum(
+            unit._to_unit(a.balance, getattr(a, "currency", None))
+            for a in person.usable_bank_accounts
+            if not getattr(a, "reserve", False)
+        )
+    else:
+        cash = person.usable_bank_balance
     reserve = unit_tax_holdback(unit)
     if reserve > 0:
         bank = unit.bank_account_balance
@@ -642,22 +482,79 @@ def available_cash_after_tax(person: "Person") -> float:
     return max(0.0, cash)
 
 
-def unit_tax_holdback(unit: "TaxUnit") -> float:
-    """Tax the unit still owes from its bank cash: last year's balance due until April plus this year's
-    tax accrued so far and not yet withheld or paid (:meth:`TaxUnit.expected_unpaid_tax`)."""
-    owed = sum(getattr(m, "taxes_owed", 0.0) for m in unit.living_members)
+def unit_tax_holdback(unit: "PaymentUnit") -> float:
+    """Tax the unit still owes from its bank cash: last year's balance due on every system's return until it is
+    paid (the U.S. return's ``taxes_owed`` on ``TaxDue:<id>``, plus each other system's ``TaxDue:<id>:<cc>`` balance
+    in ``Person.tax_balances``, each converted from its label's currency to the payment currency) plus this year's
+    tax accrued so far and not yet withheld or paid (:meth:`PaymentUnit.expected_unpaid_tax`)."""
+    members = unit.living_members
+    model = unit.members[0].model
+    from .people.payment_unit import tax_balance, tax_due_label
+
+    if model.multi_currency:
+        # The two-part label's balance is kept in its label's currency, not the member's.
+        owed = sum(
+            unit._to_unit(tax_balance(m, tax_due_label(m)), model.ledger.currency_of(tax_due_label(m))) for m in members
+        )
+    else:
+        owed = sum(tax_balance(m, tax_due_label(m)) for m in members)
+    for member in members:
+        for label, amount in getattr(member, "tax_balances", {}).items():
+            if label.startswith("TaxDue:") and amount > 0:
+                owed += unit._to_unit(amount, member.model.ledger.currency_of(label))
     return owed + unit.expected_unpaid_tax()
 
 
 def _contribute_from_bank(person: "Person", plan: ContributionPlan) -> float:
     model = person.model
     wanted = plan.month_amount(model.year, model.month, _gross_pay_this_month(person))
+    if model.multi_currency:
+        with model.ledger.caused_by("contribution plan"):
+            credited = _contribute_converting(person, plan.account, wanted)
+        plan._record(model.year, credited)
+        return credited
     amount = min(wanted, available_cash_after_tax(person))
     if amount < 0.005:
         return 0.0
     moved = move_from_bank(person, plan.account, amount, cause="contribution plan")
     plan._record(model.year, moved)
     return moved
+
+
+def _contribute_converting(person: "Person", account, wanted: float) -> float:
+    """A planned contribution in a multi-currency model: ``wanted`` is in ``account``'s currency. Each of the
+    person's non-reserve banks pays what converts into the rest of it (grossed up for the spread), within the cash
+    left after tax (:func:`available_cash_after_tax`, in the payment currency). Returns the amount credited, in
+    ``account``'s currency."""
+    from .account.cash_reserve import CashReserve
+    from .people.payment_unit import PaymentUnit
+
+    if isinstance(account, CashReserve):
+        raise TypeError("Cash reserves are funded at creation")
+    model = person.model
+    ledger = model.ledger
+    unit = PaymentUnit.for_member(person)
+    cash = available_cash_after_tax(person)
+    credited = 0.0
+    for bank in person.usable_bank_accounts:
+        if bank.reserve or bank is account or bank.balance <= 0:
+            continue
+        if wanted - credited < 0.005 or cash < 0.005:
+            break
+        currency = getattr(bank, "currency", None) or unit.currency
+        want = min(
+            ledger.source_amount_for(wanted - credited, bank, account),
+            bank.balance,
+            model.fx.convert(cash, unit.currency, currency),
+        )
+        if want <= 0.005:
+            continue
+        taken, arrived = _pay_into(person, bank, account, want, cause="contribution plan")
+        if taken <= 0:
+            break
+        credited += arrived
+        cash -= unit._to_unit(taken, currency)
+    return credited
 
 
 def move_from_bank(
@@ -674,11 +571,7 @@ def move_from_bank(
 def _move_from_bank(
     person: "Person", account, amount: float, *, cause: str, source_bank: "BankAccount | None" = None
 ) -> float:
-    from .account.bank import BankAccount
-    from .account.brokerage import BrokerageAccount
     from .account.cash_reserve import CashReserve
-    from .account.fixed_income import FixedIncomeHolding
-    from .base_classes import TaxAdvantagedAccount
 
     if isinstance(account, CashReserve):
         raise TypeError("Cash reserves are funded at creation")
@@ -692,29 +585,36 @@ def _move_from_bank(
         want = min(amount - moved, bank.balance)
         if want <= 0.005:
             break
-        if isinstance(account, TaxAdvantagedAccount) or _is_529(account):
-            accepted = account.contribute(want, from_account=bank)
-            if accepted <= 0:
-                break
-            bank.withdraw(accepted)
-            moved += accepted
-            continue
-        bank.withdraw(want)
-        if isinstance(account, BrokerageAccount):
-            account.deposit(want)
-            kind = FlowKind.CONTRIBUTION
-        elif isinstance(account, FixedIncomeHolding):
-            account.buy(want)
-            kind = FlowKind.TRANSFER
-        elif isinstance(account, BankAccount):
-            account.deposit(want)
-            kind = FlowKind.TRANSFER
-        else:
-            account.deposit(want)
-            kind = FlowKind.TRANSFER
-        person.model.ledger.post(want, kind, from_account=bank, to_account=account, cause=cause, agent=person)
-        moved += want
+        taken, _ = _pay_into(person, bank, account, want, cause=cause)
+        if taken <= 0:
+            break
+        moved += taken
     return moved
+
+
+def _pay_into(person: "Person", bank: "BankAccount", account, want: float, *, cause: str) -> "tuple[float, float]":
+    """Move ``want`` (in ``bank``'s currency) from ``bank`` into ``account`` and post it: a contribution within the
+    account's room, or a deposit or purchase. Returns ``(taken from the bank, credited in the account's currency)``;
+    ``(0.0, 0.0)`` when the account takes nothing."""
+    from .account.brokerage import BrokerageAccount
+    from .account.fixed_income import FixedIncomeHolding
+
+    ledger = person.model.ledger
+    if _contributes_within_room(account):
+        accepted = account.contribute(want, from_account=bank)
+        if accepted <= 0:
+            return 0.0, 0.0
+        bank.withdraw(accepted)
+        return accepted, ledger.received_for(accepted, bank, account)
+    bank.withdraw(want)
+    kind = FlowKind.CONTRIBUTION if isinstance(account, BrokerageAccount) else FlowKind.TRANSFER
+    # What reaches the account, in its currency (the amount itself unless the currencies differ).
+    credited = ledger.post_transfer(want, bank, account, kind, cause=cause, agent=person)
+    if isinstance(account, FixedIncomeHolding):
+        account.buy(credited)
+    else:
+        account.deposit(credited)
+    return want, credited
 
 
 def sweep(person: "Person", policy: SavingsPolicy) -> float:
@@ -733,5 +633,5 @@ def sweep(person: "Person", policy: SavingsPolicy) -> float:
         return 0.0
     moved = move_from_bank(person, policy.sweep_to, surplus, cause="savings sweep", source_bank=bank)
     if moved > 0:
-        person.model.event_log.add(Event(f"{person.name} swept ${moved:,.0f} of surplus cash"))
+        person.model.event_log.add(Event(f"{person.name} swept {person.model.format_money(moved)} of surplus cash"))
     return moved

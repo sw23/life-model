@@ -59,7 +59,7 @@ The household is run from its first simulated month through the year's December 
 January 1 of that year for the cleanest comparison; a spec whose `meta.start` falls inside the year
 reconciles a part year: its return and flows cover only the simulated months, and the report's notes
 say so), each `TaxReturn` is mapped onto that year's lines
-(`life_model.reconciliation.form_1040_lines` / `schedule_lines`), W-2 boxes are rebuilt from the
+(`life_model.countries.us.reconcile.reconciliation.form_1040_lines` / `schedule_lines`), W-2 boxes are rebuilt from the
 ledger per employer, 1099 boxes from the account's flows, balances from the December 31 balance
 sheet. Every line the records carry gets a status:
 
@@ -84,7 +84,7 @@ and anything not green gets a likely cause:
 | `propagated` | a total off only because a line it adds up is off | fix the line it names (`follows 1040 line 2b`) |
 | `unexplained` | none of the above | investigate |
 
-The tolerance table is `life_model.reconciliation.TOLERANCES` (override per call with
+The tolerance table is `life_model.countries.us.reconcile.reconciliation.TOLERANCES` (override per call with
 `tolerances=`). Calibration lines (`spending`) show the model's assumed amount next to the actual one
 and name the setting that drives it (medical cost bands, child cost bands, Medicare).
 
@@ -155,11 +155,16 @@ events, tax returns), not engine internals, and run at each year end, after Dece
 | `no_draw_above_cash_floor` | No waterfall brokerage sale or pre-tax withdrawal in a month the tax unit ends with cash above its floor, not counting money that arrived after the month's last draw (a year-end insurance payout, a refund) (the floor is $0: the waterfall spends all bank cash, and `SavingsPolicy.cash_floor` only limits the yearly sweep). The waterfall pays each month's bills, so a sale in a lean month is fine when later pay refills the bank. |
 | `contribution_limits` | 402(g) deferrals (+ catch-up), 415(c) additions per plan, IRA and HSA contributions within the year's limits. |
 | `no_income_after_job_end` | No wages, bonus or vests from an employer after the job ended. |
-| `fica_wage_base` | Social Security tax = 6.2% of wages up to the wage base, per worker; no payroll tax without wages. |
+| `payroll_maximums` | Each payroll item is its rate on the wages up to its yearly maximum, per worker, as each country's tax system sets it; no payroll tax without wages. The U.S.: Social Security tax = 6.2% of wages up to the wage base and Medicare at least 1.45%, reported as `fica_wage_base` (the old name, which `check_model(only=[...])` still accepts). |
 | `rmd_minimum` | From the start age, each pre-tax IRA/401(k) pays out at least the prior year-end pre-tax balance over the Uniform Lifetime Table period. |
 | `taxes_non_negative` | No tax line negative; federal tax negative only by refundable credits. |
 | `deduction_choice` | Itemizers itemize at least the standard deduction; every return deducts the larger one (plus the senior deduction). |
 | `return_identities` | The Form 1040 identities of each `TaxReturn`. |
+| `currency_consistency` | With more than one currency: no ledger entry joins accounts in two currencies (a movement between currencies goes through `ledger.post_transfer`), and every income entry has a currency. With more than one currency, the three conservation rules also hold in each currency on its own, and in the reporting currency with the `fx_revaluation` entries. |
+
+`contribution_limits`, `rmd_minimum`, `taxes_non_negative`, `deduction_choice` and `return_identities` are the U.S.
+pack's (`countries/us/invariants.py`): they run, in the order above, for a model that involves the U.S. Any country
+pack adds its own rules the same way, with `Country.invariants` (see [Countries](countries.md#outputs)).
 
 Run them every year with `LifeModel(checks="strict" | "warn" | "off")` (library default `off`;
 `strict` raises `InvariantError` at the end of the first bad year, `warn` emits `InvariantWarning`),
@@ -177,8 +182,8 @@ households for 50 years under `strict`.
 with statement balances in `actuals`, feeding the realized economy as a `path`: the S&P 500 total
 return as the equity return of each year, the CPI-U annual-average change as the escalator from each
 year to the next, and the SSA average wage index change as the next year's raise
-(`config/data/realized_economy.yaml`, each series stamped with its source). It scores every December
-31 statement balance against the simulated one:
+(the `USD` block of `config/data/realized_economy.yaml`, which has one block per currency, each series
+stamped with its source). It scores every December 31 statement balance against the simulated one:
 
 ```python
 from life_model.backtest import backtest

@@ -15,7 +15,9 @@ change applies from that month (and to the year's return).
 
 An event can opt into a different stage with ``stage=``: ``"pre_step"`` fires before the month's
 income arrives, ``"post_step"`` after the month's bills have been paid (so its effect starts next
-month).
+month). A ``"pre_step"`` event with ``before_year_start=True`` fires, in a month that opens a year,
+before the year-start stage (so the year's sweeps, minimums and the like see its effect), and
+otherwise in ``pre_step``.
 
 Events in the same schedule and stage fire by calendar day. An unspecified day sorts as day 1.
 Events on the same day keep their scheduled order.
@@ -51,8 +53,8 @@ class LifeEventRecord(Event):
 
 class LifeEvents(LifeModelAgent):
     # Fire pre_step events before RMDs (-10) and income (0); post_step events after the rest of the
-    # month's post_step.
-    STEP_PRIORITY: ClassVar[dict[str, int]] = {"pre_step": -15, "post_step": 10}
+    # month's post_step; events due before the year start ahead of every other agent's year start.
+    STEP_PRIORITY: ClassVar[dict[str, int]] = {"pre_step": -15, "post_step": 10, "on_year_start": -100}
 
     def __init__(self, model, life_events: list["LifeEvent"] | None = None, *, allow_past: bool = False):
         """List of life events
@@ -117,15 +119,26 @@ class LifeEvents(LifeModelAgent):
         life_event.event(*life_event.event_args)
         self.model.event_log.add(LifeEventRecord(life_event, stage))
 
-    def _fire_stage(self, stage: str) -> None:
-        """Fire this month's events scheduled for ``stage`` and drop them from the schedule."""
+    def _fire_stage(self, stage: str, *, before_year_start: bool = False) -> None:
+        """Fire this month's events scheduled for ``stage`` (only those marked ``before_year_start`` when it is
+        set) and drop them from the schedule."""
         year, month = self.model.year, self.model.month
-        due = [x for x in self.life_events if x.year == year and x.stage == stage and self.due_month(x) == month]
+        due = [
+            x
+            for x in self.life_events
+            if x.year == year
+            and x.stage == stage
+            and self.due_month(x) == month
+            and (not before_year_start or x.before_year_start)
+        ]
         if not due:
             return
         self.life_events = [x for x in self.life_events if x not in due]
         for life_event in sorted(due, key=lambda event: event.day or 1):
             self._fire_one(life_event, stage)
+
+    def on_year_start(self):
+        self._fire_stage("pre_step", before_year_start=True)
 
     def pre_step(self):
         self._fire_stage("pre_step")
@@ -147,6 +160,7 @@ class LifeEvent:
         stage: str = "events",
         month: int | None = None,
         day: int | None = None,
+        before_year_start: bool = False,
     ):
         """Life Event.
 
@@ -163,15 +177,20 @@ class LifeEvent:
                 Keyword-only.
             day (int, optional): Calendar day within an explicit month. Determines firing order
                 within the same stage. Defaults to day 1 for ordering. Keyword-only.
+            before_year_start (bool, optional): For a ``"pre_step"`` event: in a month that opens a
+                year, fire before the year-start stage instead. Keyword-only.
         """
         if stage not in LIFE_EVENT_STAGES:
             raise ValueError(f"Unknown life event stage {stage!r}; expected one of {LIFE_EVENT_STAGES}")
+        if before_year_start and stage != "pre_step":
+            raise ValueError("before_year_start applies to a pre_step life event")
         self.year = year
         self.set_date(month, day)
         self.name = name
         self.event = event
         self.event_args = event_args
         self.stage = stage
+        self.before_year_start = before_year_start
 
     def set_date(self, month: int | None, day: int | None) -> None:
         """Set the month and day the event fires in, within its ``year``.

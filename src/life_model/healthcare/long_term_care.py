@@ -21,48 +21,33 @@ nothing), see :meth:`Spending.offset_month`. A spouse at home keeps their own sp
 Active ``InsuranceType.LONG_TERM_CARE`` policies reimburse the year's care cost at the year end (or at
 death): the care months after the policy's elimination period (met once, counted over every episode),
 up to the year's benefit (the issued benefit grown by any inflation rider) and the policy's remaining
-lifetime maximum. With ``medicaid=True``, Medicaid pays a care month once the person's countable assets
-(with a spouse at home: the couple's, less the community spouse resource allowance) are at most the asset
-limit; the person then pays only their income above the personal needs allowance (and above what a spouse
-at home keeps up to the minimum monthly maintenance needs allowance). A facility resident on Medicaid pays
-none of their living spending on top of that (the personal needs allowance is what they keep).
+lifetime maximum. With ``medicaid=True`` (the switch's legacy name), the means-tested long-term-care program of
+the person's residence country (:meth:`~life_model.health_system.HealthSystem.long_term_care_program`, a
+:class:`~life_model.health_system.MeansTestedCare`) is asked each care month whether it pays and what share the
+person pays; it pays the rest. A facility resident whose care the program pays pays none of their living spending on
+top of their share (the program's allowance is what they keep). A country without a program pays nothing, and the
+unpaid cost becomes debt. The U.S. program is Medicaid (:mod:`life_model.countries.us.medicaid`).
 
 Documented simplifications:
 
 * At most one episode is active at a time; the setting is fixed for the episode (no move from home care
   to a facility).
 * Housing (a home's costs and mortgage, rent), debts and one-time bills continue unchanged while in care;
-  the facility offset cuts only the ``Spending`` base and essential lines. Home care cuts nothing, on
-  Medicaid too.
-* Medicaid: every financial account and cash counts (the home, cars and pensions do not); the
-  community spouse keeps the full resource allowance; no look-back period, home-equity limit or estate
-  recovery. Income for the patient's share is last month's Social Security, pension, annuity and
-  interest income.
+  the facility offset cuts only the ``Spending`` base and essential lines. Home care cuts nothing, with a
+  program paying too.
 """
 
 import math
 import random
-from typing import ClassVar, cast
+from typing import Any, ClassVar, cast
 
+from ..health_system import active_health_system
 from ..insurance.general_insurance import InsuranceType
 from ..model import Event, LifeModel, LifeModelAgent, snap_money
-from ..people.mortality import monthly_hazard
+from ..mortality_table import monthly_hazard
+from ..people.country_profile import accepts_aliases
 from ..people.person import Person
-from ..tax.income import IncomeType
 from .inflation import medical_inflation_factor
-
-#: Income counted toward a Medicaid patient's share of the cost (benefits and investment income; not
-#: withdrawals, which spend countable assets).
-_PATIENT_INCOME_TYPES = frozenset(
-    {
-        IncomeType.PENSION,
-        IncomeType.ORDINARY,
-        IncomeType.INTEREST,
-        IncomeType.TREASURY_INTEREST,
-        IncomeType.TAX_EXEMPT_INTEREST,
-        IncomeType.QUALIFIED_DIVIDEND,
-    }
-)
 
 
 class LongTermCare(LifeModelAgent):
@@ -79,8 +64,8 @@ class LongTermCare(LifeModelAgent):
 
         Args:
             person: The person at risk of needing long-term care.
-            medicaid: Medicaid pays care once countable assets are spent down to the configured limit
-                (keyword-only; off by default: an unpaid care cost becomes debt).
+            medicaid: The residence country's means-tested long-term-care program (U.S. Medicaid) pays care once
+                the person passes its means test (keyword-only; off by default: an unpaid care cost becomes debt).
             facility_spending_offset_pct: Percent of the person's living spending a facility's fee replaces,
                 instead of each facility setting's configured ``spending_offset_pct`` (keyword-only; None: the
                 configured offsets). Home care (a setting configured with no offset) is never cut.
@@ -88,7 +73,8 @@ class LongTermCare(LifeModelAgent):
         super().__init__(cast(LifeModel, person.model))
         self.model: LifeModel = cast(LifeModel, self.model)
         self.person = person
-        self.config = self.model.config.healthcare.long_term_care
+        # The residence country's long-term care costs and hazards when the agent is created.
+        self.config = self.model.cost_level(person, "long_term_care")
         self.medicaid = medicaid
         if facility_spending_offset_pct is not None and not 0 <= facility_spending_offset_pct <= 100:
             raise ValueError(f"facility_spending_offset_pct must be 0-100, got {facility_spending_offset_pct}")
@@ -106,11 +92,11 @@ class LongTermCare(LifeModelAgent):
         self._months_this_year: list[tuple[int, float]] = []
         self._charged_period = None
         self._gross_charged_total = 0.0
-        # Last month's income counted toward a Medicaid patient's share.
-        self._last_month_income = 0.0
-        self._last_spouse_income = 0.0
-        #: Care cost Medicaid paid this year.
-        self.medicaid_paid_this_year = 0.0
+        #: What the means-tested programs keep about this agent between months, each under its name
+        #: (:class:`~life_model.health_system.MeansTestedCare`).
+        self.program_state: dict[str, Any] = {}
+        #: Care cost the means-tested program paid this year.
+        self.program_paid_this_year = 0.0
         # Net (after insurance) care cost the person incurred this year; feeds the "Medical Costs"
         # stat and the unreimbursed-medical itemized deduction.
         self.stat_medical_costs = 0.0
@@ -233,93 +219,50 @@ class LongTermCare(LifeModelAgent):
             )
         )
 
-    # --- Medicaid ---
+    # --- the means-tested program ---
 
-    def _countable_assets(self, person: Person) -> float:
-        """Financial accounts, annuity balances and cash the person owns (the home is exempt)."""
-        from ..base_classes import FinancialAccount
-        from ..insurance.annuity import Annuity
+    def means_tested_program(self):
+        """The means-tested long-term-care program of the person's active health system, or None."""
+        return active_health_system(self.person).long_term_care_program(self.person)
 
-        total = person.cash
-        for registry in self.model.registries.iter_registries():
-            for item in registry.get_items(person):
-                if (isinstance(item, FinancialAccount) and item.IN_NET_WORTH) or (
-                    isinstance(item, Annuity) and item.is_active
-                ):
-                    total += item.balance
-        return total
+    def program_eligible(self) -> bool:
+        """Whether the residence country's means-tested program would pay this month (its
+        :meth:`~life_model.health_system.MeansTestedCare.eligible`); False without a program."""
+        program = self.means_tested_program()
+        return program is not None and program.eligible(self)
 
-    def _community_spouse(self) -> Person | None:
-        """A living spouse who is not in care themselves."""
-        spouse = self.person.spouse
-        if spouse is None or spouse.is_deceased:
-            return None
-        if any(agent.in_care for agent in spouse.long_term_care):
-            return None
-        return spouse
-
-    def medicaid_eligible(self) -> bool:
-        """Whether countable assets are within Medicaid's limit: the person's own, or with a spouse at
-        home the couple's less the (CPI-indexed) community spouse resource allowance."""
-        rules = self.config.medicaid
-        assets = self._countable_assets(self.person)
-        spouse = self._community_spouse()
-        if spouse is not None:
-            cpi = self.model.economy.cumulative_inflation(self.model.year)
-            assets += self._countable_assets(spouse) - rules.community_spouse_resource_allowance * cpi
-        return assets <= rules.asset_limit
-
-    def _monthly_income(self, person: Person) -> float:
-        """The person's income this month counted toward the patient's share."""
-        month = self.model.month
-        total = 0.0
-        for entry in person.income.entries:
-            if entry.month != month:
-                continue
-            if entry.income_type == IncomeType.SS_BENEFIT:
-                total += entry.gross
-            elif entry.income_type in _PATIENT_INCOME_TYPES:
-                total += entry.amount
-        return total
-
-    def patient_pay(self, cost: float, *, monthly_income: float, spouse_monthly_income: float | None) -> float:
-        """The patient's share of a Medicaid care month: income above the personal needs allowance and
-        above what a spouse at home keeps (topping their income up to the CPI-indexed minimum monthly
-        maintenance needs allowance), at most the month's cost."""
-        rules = self.config.medicaid
-        share = monthly_income - rules.personal_needs_allowance_monthly
-        if spouse_monthly_income is not None:
-            cpi = self.model.economy.cumulative_inflation(self.model.year)
-            share -= max(0.0, rules.minimum_monthly_maintenance_needs_allowance * cpi - spouse_monthly_income)
-        return min(cost, max(0.0, share))
+    def patient_pay(self, cost: float, **inputs: Any) -> float:
+        """The person's share of a care month's ``cost`` under the residence country's means-tested program
+        (:meth:`~life_model.health_system.MeansTestedCare.patient_pay`), with the program's own ``inputs`` in place of
+        what it recorded (U.S. Medicaid's are ``monthly_income`` and ``spouse_monthly_income``); the whole cost
+        without a program."""
+        program = self.means_tested_program()
+        return cost if program is None else program.patient_pay(self, cost, **inputs)
 
     # --- charging and claiming ---
 
     def _charge_care_month(self):
         """Charge this month's care cost (a twelfth of the setting's year) through the bill path, less
-        what Medicaid pays."""
+        what the means-tested program pays."""
         setting = self.setting
         annual = self.config.annual_cost if setting.annual_cost is None else setting.annual_cost
         gross = annual * self._medical_inflation_factor() / 12
         charged = gross
         paid = 0.0
         offset_pct = self.spending_offset_pct
-        if self.medicaid and self.medicaid_eligible():
-            spouse = self._community_spouse()
-            spouse_income = self._last_spouse_income if spouse is not None else None
-            charged = self.patient_pay(
-                gross, monthly_income=self._last_month_income, spouse_monthly_income=spouse_income
-            )
+        program = self.means_tested_program() if self.medicaid else None
+        if program is not None and program.eligible(self):
+            charged = program.patient_pay(self, gross)
             paid = gross - charged
-            if paid > 0 and self.medicaid_paid_this_year == 0:
-                self.model.event_log.add(Event(f"Medicaid began paying {self.person.name}'s long-term care"))
-            self.medicaid_paid_this_year = snap_money(self.medicaid_paid_this_year + paid)
+            if paid > 0 and self.program_paid_this_year == 0:
+                self.model.event_log.add(Event(f"{program.name} began paying {self.person.name}'s long-term care"))
+            self.program_paid_this_year = snap_money(self.program_paid_this_year + paid)
         # The facility's fee replaces the resident's living spending this month (charged with this month's
-        # bills, after this stage). A Medicaid resident of a facility keeps only the personal needs
-        # allowance, so none of their living spending is paid on top of patient pay.
-        on_medicaid = paid > 0 and setting.spending_offset_pct > 0
-        if on_medicaid or offset_pct > 0:
-            self.person.spending.offset_month(100.0 if on_medicaid else offset_pct, all_lines=on_medicaid)
+        # bills, after this stage). A facility resident whose care the program pays keeps only the program's
+        # allowance, so none of their living spending is paid on top of their share.
+        program_pays = paid > 0 and setting.spending_offset_pct > 0
+        if program_pays or offset_pct > 0:
+            self.person.spending.offset_month(100.0 if program_pays else offset_pct, all_lines=program_pays)
         self.care_months_total += 1
         self._charged_period = self.model.period
         self._months_this_year.append((self.care_months_total, charged))
@@ -370,7 +313,7 @@ class LongTermCare(LifeModelAgent):
 
     def on_year_start(self):
         self._months_this_year = []
-        self.medicaid_paid_this_year = 0.0
+        self.program_paid_this_year = 0.0
 
     def pre_step(self):
         if self.person.is_deceased:
@@ -386,9 +329,9 @@ class LongTermCare(LifeModelAgent):
     def post_step(self):
         if self.person.is_deceased or not self.medicaid:
             return
-        self._last_month_income = self._monthly_income(self.person)
-        spouse = self.person.spouse
-        self._last_spouse_income = self._monthly_income(spouse) if spouse is not None else 0.0
+        program = self.means_tested_program()
+        if program is not None:
+            program.after_month(self)
 
     def on_year_end(self):
         if self.person.is_deceased:
@@ -404,3 +347,8 @@ class LongTermCare(LifeModelAgent):
             f"<li>This year's net cost: ${self.stat_medical_costs:,.0f}</li>"
             "</ul>"
         )
+
+
+# A pack's legacy spellings on LongTermCare (the U.S. ``medicaid_eligible()``, ``medicaid_paid_this_year``): its alias
+# table.
+accepts_aliases(LongTermCare)

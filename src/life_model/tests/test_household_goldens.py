@@ -10,6 +10,10 @@ test is the reconciliation itself: every line the golden states must match the e
 golden's tolerance (a cent, except where its JSON says otherwise), and lines marked ``xfail`` (an input
 or feature the engine lacks) must still differ, so they are noticed when the feature lands.
 
+Canadian goldens (``ca_<case>_<year>/``) run through the same discovery with their own comparison
+(:func:`run_ca_golden`): each one's ``expected.json`` states the Canadian return's form lines per person, worked by
+hand on the CAD worksheet template (``goldens/households/ca_worksheet_template.md``).
+
 See ``goldens/households/README.md`` for the format and how to add a golden.
 """
 
@@ -59,8 +63,50 @@ FOLLOW_ON = (
 )
 
 
+#: The prefix of a Canadian golden's directory.
+CA_PREFIX = "ca_"
+
+
 def goldens() -> list[Path]:
-    return sorted(path for path in GOLDENS.iterdir() if (path / "expected.json").is_file())
+    """The U.S. goldens (every directory with an ``expected.json`` that is not a Canadian one)."""
+    return sorted(
+        path for path in GOLDENS.iterdir() if (path / "expected.json").is_file() and not path.name.startswith(CA_PREFIX)
+    )
+
+
+def ca_goldens(root: Path = GOLDENS) -> list[Path]:
+    """The Canadian goldens under ``root``: ``ca_<case>_<year>/`` directories with an ``expected.json``."""
+    return sorted(
+        path for path in root.iterdir() if path.name.startswith(CA_PREFIX) and (path / "expected.json").is_file()
+    )
+
+
+def run_ca_golden(directory: Path) -> "list[tuple[str, float | None, float, float, str | None]]":
+    """Run a Canadian golden under strict checks and compare its lines.
+
+    ``expected.json`` holds ``year``, ``lines`` (``{person id: {"<form>:<line>": amount}}``, CAD), ``tolerance``
+    (``default`` and per-line overrides keyed ``<person id>/<form>:<line>``) and ``xfail`` (``{key: reason}``). Returns
+    ``(key, engine value or None, golden value, tolerance, xfail reason or None)`` for every stated line; the engine's
+    value is that line of the person's Canadian return for the year (``CAReturn.lines``)."""
+    from ..api import build
+    from ..people.person import Person
+
+    expected = json.loads((directory / "expected.json").read_text(encoding="utf-8"))
+    year = expected["year"]
+    model = build(load(directory / "spec.yaml"), seed=1, checks="strict")
+    result = model.run()
+    people = {agent.spec_id: agent for agent in model.agents if isinstance(agent, Person)}
+    tolerances = expected.get("tolerance", {})
+    xfail = expected.get("xfail", {})
+    rows = []
+    for person_id, lines in expected["lines"].items():
+        tax = result.tax_returns.results.get(("CA", year, people[person_id].unique_id))
+        engine = tax.detail.lines if tax is not None else {}
+        for line, value in lines.items():
+            key = f"{person_id}/{line}"
+            tolerance = tolerances.get(key, tolerances.get("default", 0.01))
+            rows.append((key, engine.get(line), value, tolerance, xfail.get(key)))
+    return rows
 
 
 def run_golden(directory: Path, actuals: dict | None = None):
@@ -162,6 +208,58 @@ class TestHouseholdGoldens(unittest.TestCase):
         source = SCRIPT.read_text(encoding="utf-8")
         self.assertNotRegex(source, r"^\s*(from|import)\s+life_model", "the golden worksheets must not use the library")
         self.assertNotIn("from life_model", source)
+
+
+class TestCanadianHouseholdGoldens(unittest.TestCase):
+    """The ``ca_*`` goldens, compared line by line (:func:`run_ca_golden`)."""
+
+    def check(self, directory: Path) -> int:
+        compared = 0
+        for key, engine, golden, tolerance, reason in run_ca_golden(directory):
+            with self.subTest(golden=directory.name, line=key):
+                if reason is not None:
+                    self.assertTrue(
+                        engine is None or abs(engine - golden) > tolerance, f"{key} now matches: remove its xfail"
+                    )
+                else:
+                    self.assertIsNotNone(engine, f"{key}: the engine's return has no such line")
+                    self.assertLessEqual(abs(engine - golden), tolerance, f"{key}: engine {engine}, golden {golden}")
+            compared += 1
+        return compared
+
+    def test_every_canadian_golden_matches_the_engine(self):
+        for directory in ca_goldens():
+            self.assertGreater(self.check(directory), 0, directory.name)
+
+    def test_the_harness_runs_a_canadian_golden(self):
+        """A golden written for the stub fill (``tests/ca_fill.py``: 10% federal and 5% Ontario on 24,000 CAD)
+        passes, and a wrong line is reported with both values."""
+        import tempfile
+
+        from .ca_fill import MINIMAL_FEATURES, MINIMAL_SPEC, fill
+
+        fill(self, *MINIMAL_FEATURES)
+        with tempfile.TemporaryDirectory() as root:
+            directory = Path(root) / "ca_stub_fill_2026"
+            directory.mkdir()
+            (directory / "spec.yaml").write_text(MINIMAL_SPEC, encoding="utf-8")
+            expected = {
+                "year": 2026,
+                "lines": {"rae": {"T1:26000": 24000.0, "T1:42000": 2400.0, "ON428:ontario_tax": 1200.0}},
+                "tolerance": {"default": 0.01},
+                "xfail": {},
+            }
+            (directory / "expected.json").write_text(json.dumps(expected), encoding="utf-8")
+            self.assertEqual([path.name for path in ca_goldens(Path(root))], ["ca_stub_fill_2026"])
+            self.assertEqual(self.check(directory), 3)
+            expected["lines"]["rae"]["T1:42000"] = 2500.0
+            (directory / "expected.json").write_text(json.dumps(expected), encoding="utf-8")
+            rows = {key: (engine, golden) for key, engine, golden, _, _ in run_ca_golden(directory)}
+            self.assertEqual(rows["rae/T1:42000"], (2400.0, 2500.0))
+
+    def test_the_us_goldens_leave_the_canadian_ones_out(self):
+        self.assertFalse(any(path.name.startswith(CA_PREFIX) for path in goldens()))
+        self.assertTrue((GOLDENS / "ca_worksheet_template.md").is_file())
 
 
 if __name__ == "__main__":

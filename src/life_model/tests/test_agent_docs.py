@@ -7,7 +7,8 @@
 
 * every scenario name used in docs, the README and docstrings resolves via ``list_scenarios()``;
 * the README lists every packaged scenario;
-* the generated constructor cheat sheet is current;
+* the generated constructor cheat sheet is current, and so are the support matrix and feature tables in
+  docs/countries.md;
 * AGENTS.md, llms.txt and the docs link only to files that exist;
 * docs/cli.md documents every subcommand and flag;
 * the model-household skill has valid front matter, and every project skill in .github/skills (which
@@ -16,7 +17,10 @@
 
 import argparse
 import importlib.util
+import os
 import re
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -103,6 +107,24 @@ class TestGeneratedCheatsheet(unittest.TestCase):
             "docs/constructor-cheatsheet.md is stale: run python scripts/generate_cheatsheet.py",
         )
         self.assertEqual(module.main(["--check"]), 0)
+
+
+class TestGeneratedCountryStatus(unittest.TestCase):
+    def test_support_matrix_is_current(self):
+        """docs/countries.md's support matrix and feature tables are what the script writes for the packaged
+        countries. It runs in a fresh interpreter, where no test-only pack (whose tools would add rows) is
+        registered."""
+        env = dict(os.environ)
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(PACKAGE.parent), env.get("PYTHONPATH")]))
+        done = subprocess.run(
+            [sys.executable, str(REPO_ROOT / "scripts" / "generate_country_status.py"), "--check"],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=300,
+            check=False,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr[-2000:])
 
 
 _LINK = re.compile(r"\]\(([^)\s#]+)(?:#[^)]*)?\)")

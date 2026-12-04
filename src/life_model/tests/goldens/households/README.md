@@ -113,7 +113,27 @@ lines it reaches (19, 20, 21, 28 and the credit's schedule lines) get line 16's 
    `test_privacy.py`'s allowlists).
 2. Run `python scripts/household_goldens.py <name>`; review `worksheet.md` line by line against the
    form and its instructions.
-3. Map any new line in `life_model/reconciliation.py` (`form_1040_lines` / `schedule_lines`; a credit
+3. Map any new line in `life_model/countries/us/reconcile/reconciliation.py` (`form_1040_lines` / `schedule_lines`; a credit
    goes to line 19/20 or 27-31 and its Schedule 3 line, by its name in `TaxReturn.credits_nonrefundable`
    / `credits_refundable`) and run `test_household_goldens.py`.
 4. When a feature lands, delete its `xfail` entries (the test tells you which now match).
+
+## Canadian goldens (`ca_<case>_<year>/`)
+
+A directory whose name starts with `ca_` is a Canadian golden. `test_household_goldens.py` finds it with the same
+discovery and compares it with `run_ca_golden` instead of the U.S. reconciliation: it runs `spec.yaml` under strict
+checks and compares each line of `expected.json` with the line of the person's Canadian return for the year
+(`CAReturn.lines`, which the Canadian features fill).
+
+* `spec.yaml`: the household as of January 1, an Ontario residence (`country: CA, province: ON`), one simulated year.
+* `expected.json`: `year`; `lines`, `{person id: {"<form>:<line>": amount}}` in CAD (`"T1:26000"`, `"ON428:<line>"`);
+  `tolerance` (`default`, and per-line overrides keyed `<person id>/<form>:<line>`); `xfail` (lines that must still
+  differ, with the reason).
+* `worksheet.md`: every line's arithmetic, from [`ca_worksheet_template.md`](ca_worksheet_template.md), with each
+  figure's form, line and primary source.
+
+There is no second implementation of the Canadian forms yet (the U.S. one is `scripts/household_goldens.py`), so a
+person reviews each worksheet against the forms before it is committed. A golden runs only once every feature its
+household needs is filled in (the validator refuses it otherwise). To add one: copy the template, work the forms by
+hand, write `spec.yaml` and `expected.json`, then run
+`python -m pytest src/life_model/tests/test_household_goldens.py -k Canadian`.

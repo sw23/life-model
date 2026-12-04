@@ -10,6 +10,7 @@ import unittest
 
 from ..account.bank import BankAccount
 from ..housing.apartment import Apartment
+from ..jurisdiction import Jurisdiction
 from ..lifeevents import LifeEvent, LifeEvents
 from ..model import LifeModel
 from ..people.family import Family
@@ -340,7 +341,8 @@ class TestModelValidation(unittest.TestCase):
         with self.assertRaises(UnknownStateError):
             Person(family, "Solo", age=70, retirement_age=65, spending=Spending(model, base_annual=1), state="ZZ")
         person = Person(family, "Solo", age=70, retirement_age=65, spending=Spending(model, base_annual=1), state="CA")
-        person._residency = [(person._residency[0][0], "ZZ")]  # a timeline edited past the constructor's check
+        # a timeline edited past the constructor's check
+        person._residency = [(person._residency[0][0], Jurisdiction("US", "ZZ"))]
         Job(person, company="Co", role="Dev", salary=Salary(model, base_annual=1, raise_pct=0.03))
         Apartment(person, "Flat", 1000)
         found = codes(model.validate())
