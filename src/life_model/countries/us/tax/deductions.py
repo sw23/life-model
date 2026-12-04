@@ -7,17 +7,41 @@
 deduction, the SALT cap, the charitable deduction (cash at 60% of AGI, appreciated long-term property
 at fair market value up to 30%, and from 2026 the 0.5% floor and the non-itemizer deduction), and the
 §68 2/37 limit on itemized deductions (2026+). Shared by the tax unit (the live settlement path) and
-the single-person tax path."""
+the single-person tax path.
+
+The return's medical and charity inputs are in the currency each agent booked them in (``costs_by_currency``,
+``cash_currency``, ...); :func:`in_dollars` and :func:`booked_in_dollars` convert them at the year's average rate, the
+rate a foreign home's property tax and mortgage interest convert at."""
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from ..income_rules import US_TAX_CURRENCY
 from ..profile import us_profile
 from .federal import FilingStatus
 
 if TYPE_CHECKING:
     from ....config.financial_config import FinancialConfig
+    from ....model import LifeModel
     from ....people.person import Person
+
+
+def in_dollars(model: "LifeModel", amount: float, currency: str | None) -> float:
+    """``amount``, booked this year in ``currency``, in dollars at the year's average rate (None: dollars)."""
+    if currency is None or currency == US_TAX_CURRENCY or not amount:
+        return amount
+    return amount * model.fx.annual_average(currency, US_TAX_CURRENCY, model.year)
+
+
+def booked_in_dollars(model: "LifeModel", amount: float, by_currency: "dict[str, float] | None") -> float:
+    """An agent's year total ``amount`` in dollars, from ``by_currency``, the same total by the currency each part was
+    booked in: one currency converts ``amount`` itself (a dollar total is returned as it is), several convert each
+    part. Without a record the amount is taken to be in dollars."""
+    if not by_currency:
+        return amount
+    if len(by_currency) == 1:
+        return in_dollars(model, amount, next(iter(by_currency)))
+    return sum(in_dollars(model, part, currency) for currency, part in by_currency.items())
 
 
 def senior_deduction(
@@ -84,7 +108,7 @@ def deductible_insurance_premiums(person: "Person") -> float:
             # §213(d)(10): the attained age before the close of the tax year.
             attained = person.age_in(year)
             cap = next((row.limit for row in limits if attained <= row.max_age), limits[-1].limit)
-            total += min(premium, cap)
+            total += min(in_dollars(person.model, premium, getattr(policy, "currency", None)), cap)
     return total
 
 
@@ -166,14 +190,16 @@ def _property_carryforwards(member: "Person") -> list:
 
 
 def _gifts(members: "list[Person]") -> tuple[float, float, float]:
-    """``(cash, cash to public charities, long-term property at FMV)`` given this year."""
+    """``(cash, cash to public charities, long-term property at FMV)`` given this year, in dollars."""
     cash = sum(_charitable_deductions(member) for member in members)
     public = 0.0
     prop = 0.0
     for member in members:
+        model = member.model
         for donation in member.donations:
-            public += donation.get_tax_deduction_amount()
-            prop += getattr(donation, "get_property_deduction_amount", lambda: 0.0)()
+            public += in_dollars(model, donation.get_tax_deduction_amount(), getattr(donation, "cash_currency", None))
+            given = getattr(donation, "get_property_deduction_amount", lambda: 0.0)()
+            prop += booked_in_dollars(model, given, getattr(donation, "property_by_currency", None))
     return cash, public, prop
 
 

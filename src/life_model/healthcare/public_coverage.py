@@ -43,6 +43,12 @@ class PublicHealthCoverage(LifeModelAgent):
         self.model: LifeModel = cast(LifeModel, self.model)
         self.person = person
         self.stat_medical_costs = 0.0
+        #: This year's premiums (``stat_medical_costs``) by the currency each was booked in, for a tax system that
+        #: deducts them in its own currency (a move can change the currency within a year).
+        self.costs_by_currency: dict[str, float] = {}
+
+    def on_year_start(self):
+        self.costs_by_currency = {}
 
     def pre_step(self):
         person = self.person
@@ -63,6 +69,7 @@ class PublicHealthCoverage(LifeModelAgent):
         if system.currency != currency:
             premium = model.fx.convert(premium, system.currency, currency)
         self.stat_medical_costs = snap_money(self.stat_medical_costs + premium)
+        self.costs_by_currency[currency] = self.costs_by_currency.get(currency, 0.0) + premium
         person.spending.add_expense(premium, category=coverage.premium_category)
 
 
