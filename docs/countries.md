@@ -1157,8 +1157,6 @@ records field (`actuals`, the U.S. fragment's legacy field) and returns its repo
   donor-advised fund contributions and long-term-care premiums by the currency each agent booked them in (a move can
   split a year's costs between currencies). A long-term-care policy's payout comes off the care costs in the
   spending's currency, and HSA reimbursements are taken to be in dollars.
-- **The validator's default child-cost warning** still describes the configured child costs as "start-year
-  dollars", whatever the household's currency.
 - **A renewed mortgage** carries one grandfathered balance in its renewal state (the largest of the caps of the
   systems taxing the borrower), and a loan resumed from it gives that balance to every system with a grandfather
   month.
