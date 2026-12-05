@@ -616,7 +616,7 @@ class _SpecChecker:
                 if parts:
                     self.warn(
                         path,
-                        f"{child.name} gets the configured child costs by default, in start-year dollars and on top "
+                        f"{child.name} gets the configured child costs by default, at start-year prices and on top "
                         f"of {person.name}'s spending (spending excludes modeled child costs): "
                         + "; ".join(parts)
                         + ".",

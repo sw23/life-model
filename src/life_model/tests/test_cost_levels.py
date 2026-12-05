@@ -156,6 +156,26 @@ class TestACountryWithoutCostLevels(unittest.TestCase):
         self.assertEqual((raised.exception.country, raised.exception.part), ("ZY", "children"))
 
 
+class TestTheChildCostWarning(unittest.TestCase):
+    """The default child-cost warning names the bands in the residence country's currency, at start-year prices,
+    without assuming dollars."""
+
+    def setUp(self):
+        from .stub_countries.zz import register_zz
+
+        register_zz(self, fragment=True)
+
+    def test_a_zz_child_is_warned_in_zzd_at_start_year_prices(self):
+        data = household("ZZ")
+        del data["people"][0]["children"][0]["cost_override_annual"]
+        findings = validate_spec(s.HouseholdSpec.model_validate(data), include_assumptions=True)
+        (child,) = [f for f in findings if f.code == "default_child_costs"]
+        self.assertEqual(child.path, "people[0].children[0]")
+        self.assertIn("at start-year prices", child.message)
+        self.assertNotIn("dollars", child.message)
+        self.assertIn("childcare Z$12,000/yr (ages 0-5, 2026-2027)", child.message)
+
+
 class TestCanada(unittest.TestCase):
     def test_canadas_cost_levels_are_a_missing_feature(self):
         from ..countries.ca.config import CAConfigModel
