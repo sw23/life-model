@@ -78,6 +78,10 @@ class Donation(LifeModelAgent):
         #: at fair market value (30% limit), and a QCD (excluded from income instead).
         self.cash_given_this_year = 0.0
         self.property_given_this_year = 0.0
+        #: The currency of the cash gift (the donor's, which their banks pay it in) and the property gift by the
+        #: currency of the account each share came from, for a tax system that deducts them in its own currency.
+        self.cash_currency: str | None = None
+        self.property_by_currency: dict[str, float] = {}
         self.qcd_this_year = 0.0
         self._qcd_year: int | None = None
 
@@ -107,6 +111,7 @@ class Donation(LifeModelAgent):
 
         wanted = self.annual_amount
         given_in_kind = 0.0
+        self.property_by_currency = {}
         if self.donation_type == DonationType.STOCK:
             given_in_kind = self._give_shares(wanted)
             self.property_given_this_year = given_in_kind
@@ -116,6 +121,7 @@ class Donation(LifeModelAgent):
         )
         cash = wanted - given_in_kind - remaining_balance
         self.cash_given_this_year = cash
+        self.cash_currency = self.person.currency
         amount_withdrawn = cash + given_in_kind
 
         if amount_withdrawn > 0:
@@ -148,6 +154,8 @@ class Donation(LifeModelAgent):
                     agent=self.person,
                 )
                 given += value
+                currency = account.currency
+                self.property_by_currency[currency] = self.property_by_currency.get(currency, 0.0) + value
         return given
 
     def make_qcd(self, ira, room: float) -> float:
@@ -229,6 +237,7 @@ class Donation(LifeModelAgent):
         year = self.person.model.year
         self.cash_given_this_year = 0.0
         self.property_given_this_year = 0.0
+        self.property_by_currency = {}
         if self._qcd_year != year:
             self.qcd_this_year = 0.0
             self.stat_charitable_donations = 0

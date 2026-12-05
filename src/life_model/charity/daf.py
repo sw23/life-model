@@ -49,6 +49,9 @@ class DonorAdvisedFund(Investment):
         self.stat_charitable_donations = 0  # Distributions to charity this year
         self.stat_total_donated = 0  # Total distributed to charity over lifetime
         self.stat_contributions_this_year = 0  # Contributions made this year (for tax deductions)
+        #: This year's contributions by the currency each left the donor's banks in (the donor's), for a tax system
+        #: that deducts them in its own currency.
+        self.contributions_by_currency: dict[str, float] = {}
         self.stat_total_contributions = 0  # Total contributed to DAF over lifetime
         self.stat_management_fees_paid = 0  # Total management fees paid over lifetime
 
@@ -117,6 +120,10 @@ class DonorAdvisedFund(Investment):
             # The deduction keys off cash actually leaving the person's accounts.
             self.balance += amount_withdrawn
             self.stat_contributions_this_year += amount_withdrawn
+            currency = self.person.currency
+            self.contributions_by_currency[currency] = (
+                self.contributions_by_currency.get(currency, 0.0) + amount_withdrawn
+            )
             self.stat_total_contributions += amount_withdrawn
             model = cast(LifeModel, self.person.model)
             event = f"{self.person.name} contributed {model.format_money(amount_withdrawn)} to {self.fund_name} DAF"
@@ -186,6 +193,7 @@ class DonorAdvisedFund(Investment):
         # Reset this year's stats
         self.stat_charitable_donations = 0
         self.stat_contributions_this_year = 0
+        self.contributions_by_currency = {}
 
     def step(self):
         """No monthly work: the fund is not the household's money, so it is grown once a year."""

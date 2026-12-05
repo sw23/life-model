@@ -48,6 +48,9 @@ class MedicalCosts(LifeModelAgent):
         self.person = person
         self.annual_cost_override = annual_cost
         self.stat_medical_costs = 0.0
+        #: This year's charges (``stat_medical_costs``) by the currency each was booked in, for a tax system that
+        #: deducts them in its own currency (a move can change the currency within a year).
+        self.costs_by_currency: dict[str, float] = {}
         #: This year's costs before cost sharing, and the share charged under a health policy.
         self.gross_costs_ytd = 0.0
         self.oop_ytd = 0.0
@@ -120,6 +123,7 @@ class MedicalCosts(LifeModelAgent):
     def on_year_start(self):
         self.gross_costs_ytd = 0.0
         self.oop_ytd = 0.0
+        self.costs_by_currency = {}
 
     def pre_step(self):
         if self.person.is_deceased:
@@ -134,6 +138,8 @@ class MedicalCosts(LifeModelAgent):
         currency = None
         if self.annual_cost_override is None:
             currency = getattr(active_health_system(self.person), "currency", None)
+        booked = currency or self.person.spending.currency or self.person.currency
+        self.costs_by_currency[booked] = self.costs_by_currency.get(booked, 0.0) + cost
         self.person.spending.add_expense(cost, category="medical", currency=currency)
 
     def _repr_html_(self):

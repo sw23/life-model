@@ -1152,9 +1152,11 @@ records field (`actuals`, the U.S. fragment's legacy field) and returns its repo
 - **The tax year is the calendar year** for every system (the coordinator refuses another `tax_year_end_month`).
 - **Paying as you go is decided for the whole payment unit**: if any system is paid during the year, every system's
   balance is accrued to its settlement month.
-- **Itemized deductions in other currencies.** The U.S. return converts a foreign home's mortgage interest and
-  property tax into dollars at the year's average rate, but sums its medical, cash charity, donor-advised fund and
-  long-term-care premium inputs without conversion: those agents do not record their amounts' currency.
+- **Itemized deductions in other currencies.** The U.S. return converts its inputs into dollars at the year's
+  average rate: a foreign home's mortgage interest and property tax, and the medical costs, cash and property gifts,
+  donor-advised fund contributions and long-term-care premiums by the currency each agent booked them in (a move can
+  split a year's costs between currencies). A long-term-care policy's payout comes off the care costs in the
+  spending's currency, and HSA reimbursements are taken to be in dollars.
 - **The validator's default child-cost warning** still describes the configured child costs as "start-year
   dollars", whatever the household's currency.
 - **A renewed mortgage** carries one grandfathered balance in its renewal state (the largest of the caps of the

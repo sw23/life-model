@@ -34,7 +34,14 @@ from ...tax_system import EXEMPT
 from .accounts import US_401K, federal_retirement_age
 from .income_rules import US_TAX_CURRENCY, ledger_fica_wages, ledger_ordinary_taxable, ledger_preferential_income
 from .profile import us_profile
-from .tax.deductions import deductible_charity, deductible_insurance_premiums, salt_cap, senior_deduction
+from .tax.deductions import (
+    booked_in_dollars,
+    deductible_charity,
+    deductible_insurance_premiums,
+    in_dollars,
+    salt_cap,
+    senior_deduction,
+)
 from .tax.federal import FilingStatus, get_federal_standard_deduction
 
 if TYPE_CHECKING:
@@ -46,33 +53,46 @@ if TYPE_CHECKING:
 
 
 def charitable_deductions(person: "Person") -> float:
-    """Calculate total charitable deductions for the year
+    """Calculate total charitable deductions for the year, in dollars
 
     Includes:
     - Direct donations (deductible at time of donation)
     - DAF contributions (deductible at time of contribution, not distribution)
+
+    Each is converted from the currency it was given in at the year's average rate.
     """
+    model = person.model
     # Sum deductions from direct donations
-    donation_deductions = sum(d.get_tax_deduction_amount() for d in person.donations)
+    donation_deductions = sum(
+        in_dollars(model, d.get_tax_deduction_amount(), getattr(d, "cash_currency", None)) for d in person.donations
+    )
 
     # Sum deductions from DAF contributions (tracked in stat_contributions_this_year)
     # DAF contributions are deductible when contributed, not when distributed
-    daf_contribution_deductions = sum(daf.stat_contributions_this_year for daf in person.donor_advised_funds)
+    daf_contribution_deductions = sum(
+        booked_in_dollars(model, daf.stat_contributions_this_year, getattr(daf, "contributions_by_currency", None))
+        for daf in person.donor_advised_funds
+    )
 
     return donation_deductions + daf_contribution_deductions
 
 
 def unreimbursed_medical_expenses(person: "Person") -> float:
-    """This year's unreimbursed medical spend from the healthcare agents.
+    """This year's unreimbursed medical spend from the healthcare agents, in dollars.
 
     Sums the ``stat_medical_costs`` stamped in ``pre_step`` by the person's opt-in healthcare
     agents: age-curve costs (MedicalCosts), Medicare premiums (deductible per IRS Pub. 502),
     and net-of-insurance long-term-care costs, plus long-term care insurance premiums up to the
-    §213(d)(10) age limit.
+    §213(d)(10) age limit. Each agent's costs are converted from the currencies they were booked in
+    (``costs_by_currency``) at the year's average rate.
     """
+    model = person.model
     agents = [*person.medical_costs, *person.medicare, *person.long_term_care]
     # Costs reimbursed tax-free from an HSA can't also be deducted (IRC §213 / §223(f)(1)).
-    costs = sum(agent.stat_medical_costs for agent in agents) + deductible_insurance_premiums(person)
+    costs = sum(
+        booked_in_dollars(model, agent.stat_medical_costs, getattr(agent, "costs_by_currency", None))
+        for agent in agents
+    ) + deductible_insurance_premiums(person)
     return max(0.0, costs - person.hsa_medical_reimbursed)
 
 

@@ -100,6 +100,9 @@ class LongTermCare(LifeModelAgent):
         # Net (after insurance) care cost the person incurred this year; feeds the "Medical Costs"
         # stat and the unreimbursed-medical itemized deduction.
         self.stat_medical_costs = 0.0
+        #: ``stat_medical_costs`` by the currency each charge was booked in (the spending's), for a tax system that
+        #: deducts it in its own currency (a move can change the currency within a year).
+        self.costs_by_currency: dict[str, float] = {}
         self.model.registries.long_term_care.register(person, self)
 
     # --- state ---
@@ -268,6 +271,7 @@ class LongTermCare(LifeModelAgent):
         self._months_this_year.append((self.care_months_total, charged))
         self._gross_charged_total += charged
         self.stat_medical_costs = snap_money(self.stat_medical_costs + charged)
+        self._book(charged)
         if charged > 0:
             self.person.spending.add_expense(charged, category="long_term_care")
         self.care_months_remaining -= 1
@@ -298,6 +302,7 @@ class LongTermCare(LifeModelAgent):
             if claim is not None:
                 payout += claim.payout_amount
         self.stat_medical_costs = max(0.0, self.stat_medical_costs - payout)
+        self._book(-payout)
 
     def settle_at_death(self) -> None:
         """Claim the year's care months before the estate is valued (the agent is then retired). A death in
@@ -307,13 +312,22 @@ class LongTermCare(LifeModelAgent):
             _, charged = self._months_this_year.pop()
             self._gross_charged_total -= charged
             self.stat_medical_costs = max(0.0, self.stat_medical_costs - charged)
+            self._book(-charged)
         self._claim_care_year()
 
     # --- stages ---
 
+    def _book(self, amount: float) -> None:
+        """Add ``amount`` (a charge, or less a payout) to this year's costs in the spending's currency."""
+        if amount == 0:
+            return
+        currency = self.person.spending.currency or self.person.currency
+        self.costs_by_currency[currency] = max(0.0, self.costs_by_currency.get(currency, 0.0) + amount)
+
     def on_year_start(self):
         self._months_this_year = []
         self.program_paid_this_year = 0.0
+        self.costs_by_currency = {}
 
     def pre_step(self):
         if self.person.is_deceased:
