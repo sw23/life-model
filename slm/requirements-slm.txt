@@ -11,19 +11,19 @@
 gymnasium==1.4.0
 
 # --- schema / config ---
-pydantic>=2.0
+pydantic>=2.14.4
 pyyaml>=6.0.4
 
 # --- training backend (HF canonical path) ---
 # Pin ranges, not exact versions, so the same file works across the wide hardware matrix the plan
 # targets (laptop GPU → cluster). Required only for training runs (`slm.train`) and for running a
 # real local model; the schema/serializer/scoring/eval/tool-loop paths and CI never need them.
-transformers>=5.26.0
+transformers>=5.27.0
 peft>=0.22.0
 trl>=1.19.0
 datasets>=5.2.0
 accelerate>=1.16.0
-torch>=2.14.1
+torch>=2.15.0
 
 # --- optional Apple-silicon backend (nice-to-have) ---
 # mlx>=0.15
