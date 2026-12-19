@@ -1,4 +1,12 @@
-# life-model (beta)
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/sw23/life-model/main/.github/assets/logo-dark.svg">
+    <img alt="life-model" src="https://raw.githubusercontent.com/sw23/life-model/main/.github/assets/logo-light.svg" width="390">
+  </picture>
+</h1>
+
+<p align="center"><em>Simulate and visualize how life events impact financial growth</em> (beta)</p>
+
 Python package for performing time step-based simulations of personal finances. Note that this package is still early in development and likely contains bugs. Use at your own risk!
 
 ## Overview
