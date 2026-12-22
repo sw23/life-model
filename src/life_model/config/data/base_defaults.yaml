@@ -101,6 +101,16 @@ economy:
     equity_bond_correlation: 0.1
     equity_inflation_correlation: -0.1
     bond_inflation_correlation: -0.2
+  # The market mortgage rate (series mortgage_rate), derived from the bond series in every mode: the long rate is
+  # the bond series' level moved by its return surprises through a duration, reverting with a monthly persistence;
+  # the mortgage rate is that plus the spread, at least the floor. Modeling assumptions, not published figures
+  # (the spread is about the long-run average of the 30-year fixed rate over the 10-year Treasury yield), so no
+  # vintage stamp.
+  mortgage:
+    spread: 1.7           # percentage points over the long rate
+    floor: 2.5            # percent
+    bond_duration: 6.0    # years
+    persistence: 0.98     # monthly
 
 healthcare:
   # Percentage points medical inflation runs above CPI.

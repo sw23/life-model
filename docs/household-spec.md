@@ -35,6 +35,13 @@ year, so their effects apply to the year they are dated. An event dated before `
 error: put what already happened into the starting state (for example a marriage in
 `relationships`).
 
+**Events in a running model.** `life_model.spec.live.apply_event(model, event)` applies one event (the data
+of an `events[]` entry; `at` defaults to the month about to be simulated) to a model built from a spec,
+between two months, and `schedule_event(model, event)` schedules one for a later month. The event is checked
+by the schema and the validator against the spec with the events applied so far, and gives the same run as
+the event dated that month in the spec. `die` and `divorce` cannot be applied live; a public pension claim is
+refused once the claim has started or when it would start before that month.
+
 ## Event actions
 
 `marry`, `divorce`, `retire`, `change_job`, `move`, `buy_home`, `sell_home`, `one_time_expense`, `recurring_expense`, `change_spending`, `add_account`, `reserve_cash`, `contribute`, `stop_contribution`, `change_contribution`, `convert_to_roth`, `claim_social_security`, `claim_public_pension`, `die`, `refinance`, `renew_mortgage`, `pay_mortgage_at_maturity`, `prepay_mortgage`, `heloc_draw`, `draw_bridge`, `repay_bridge`, `disability`, `expatriate`, `convert_rrsp_to_rrif`, `hbp_withdrawal`.
@@ -204,6 +211,7 @@ Builds: `Person`.
 | `name` | string |  | **required** | `Person.name` | Display name. |
 | `age` | integer | age | **required** | `Person.age` | Age (completed years) in the first simulated month (meta.start, else January of start_year). Without birth the birth month is taken to be January, so the person is age for the rest of the first year and age + 1 the year after. |
 | `birth` | string (optional) | YYYY-MM | — | `Person.birth` | Birth month (YYYY-MM) for exact ages: 59.5, the retirement month, Social Security and Medicare start in the right month. Must agree with age. When missing, January is assumed (the validator warns). |
+| `birth_day` | integer (optional) |  | — | `Person.birth_day` | Day of the month of birth (needs birth). A person attains an age the day before the birthday: Social Security retirement benefits can start in the first month the person is 62 throughout, the birth month for a birthday on the 1st or 2nd, else the month after (unset: the month after); a birthday on the 1st reaches full retirement age and 70 a month before the birth month, and January 1st takes the previous birth year's full retirement age. |
 | `gender` | `"male"` \\| `"female"` \\| `"other"` |  | `"other"` | `Person.gender` | Gender at birth for the mortality table ('other' blends). |
 | `retirement_age` | number | age | **required** | `Person.retirement_age` | Age at which every job stops. |
 | `state` | string (optional) |  | — | `Person.state` | Two-letter state of residence with a state tax pack, or 'DEFAULT' (the flat default rate, chosen deliberately); defaults to meta.default_state. A state without a pack is an error. |
@@ -289,6 +297,7 @@ Builds: `Spending`.
 | `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `0.0` | `Spending.yearly_increase` | Yearly increase; 'economy' follows inflation. The core default 0 means spending never rises (the validator warns). |
 | `categories` | map[string → [SpendingCategory](#spendingcategory)] (optional) |  | — | `Spending.categories` | Categorized spending lines on top of amount_annual (then the uncategorized remainder), each paid with the month's bills under its name. |
 | `schedule` | list[list[number, number]] (optional) |  | — | `Spending.schedule` | (age, percent of prior spending) steps: in the month the person reaches each age, the base and every category become that percent of what they were, e.g. a retirement spending smile [[75, 80], [85, 87.5]] (80% from 75, 70% of the original from 85). Ages already reached at the start count as applied. |
+| `survivor_pct` | number | percent (typically > 1) | `0.0` | `Spending.survivor_pct` | Percent of this person's living budget that joins the surviving spouse's budget when this person dies (0 to 100; 0 passes nothing; nothing passes without a surviving spouse). What passes is the budget as it stands in the month of death (after growth, the schedule steps reached and change_spending events): that share of amount_annual joins the spouse's, and that share of each category not yet ended is copied to the spouse with its own period, growth, years and essential flag (added to a spouse's category of the same name and terms, else kept as '<name> (<deceased's name>)'). One-time expenses do not pass. The passed share then belongs to the spouse's budget: it grows at the spouse's growth_pct, and the spouse's schedule steps and change_spending events apply to it; the deceased's later schedule steps never apply and their later change_spending events are skipped. A budget in another currency than the spouse's is converted at the month's rate. Two spouses at 40 who spend the same: the survivor spends 70% of what the couple did. |
 
 ## SpendingCategory
 
@@ -624,6 +633,8 @@ Builds: `HealthSavingsAccount`.
 | `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `HealthSavingsAccount.growth_rate` | Annual return; 'economy' follows the equity return. |
 | `employer_contribution_annual` | number (optional) | USD/year | — | `HealthSavingsAccount.employer_contribution` | Employer contribution per year, deposited at each year start while the person has an active job. Prefer the job's payroll.hsa_employer_annual (paid per paycheck, as on the pay stub) and leave this unset: unset adds only the configured accounts.hsa.default_employer_contribution, which is 0 in the packaged defaults, so nothing is counted twice. Giving both is a validation error (hsa_employer_twice). |
 | `contribution_limit_annual` | number (optional) | USD/year | — | `HealthSavingsAccount.contribution_limit` | Override of the annual contribution limit. |
+| `hdhp_start` | string (optional) | YYYY-MM | — | `HealthSavingsAccount.hdhp_start` | First month of HDHP coverage (YYYY-MM). The year's limit and catch-up are a twelfth for each month covered (the last-month rule is not modelled). Unset: covered from before the run. |
+| `hdhp_end` | string (optional) | YYYY-MM | — | `HealthSavingsAccount.hdhp_end` | Last month of HDHP coverage, inclusive (YYYY-MM). Unset: covered from then on. |
 | `basis` | number (optional) | USD | — | `HealthSavingsAccount.basis` | Contribution basis (informational: HSA distributions are tax-free for medical costs). |
 | `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
@@ -1112,7 +1123,7 @@ Builds: `SocialSecurity`.
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `claim_age` | number (optional) | age | — | `SocialSecurity.withdrawal_start_age` | Claiming age (62-70); defaults to the retirement age, which must then be at least 62. |
-| `earnings_history` | map[integer → number] (optional) | USD/year | — | `SocialSecurity.income_history` | Covered earnings by year from the SSA statement, e.g. {2019: 47000, 2020: 48000}. |
+| `earnings_history` | map[integer → number] (optional) | USD/year | — | `SocialSecurity.income_history` | Covered earnings by year from the SSA statement, e.g. {2019: 47000, 2020: 48000}; from 1978 on (the validator refuses earlier years: credits before 1978 were earned per calendar quarter). |
 | `assumed_career_start_age` | integer (optional) | age | — |  | Synthesize the earnings record instead: a flat real career at the first job's salary from this age to the year before start_year, indexed by the average wage index and capped at each year's wage base (years before 1978 dropped). Mutually exclusive with earnings_history. |
 | `pia_override_monthly` | number (optional) | USD/month | — | `SocialSecurity.pia_override` | The benefit at full retirement age from the SSA statement, in today's dollars (wage-indexed to age 62, then COLAs), instead of computing it from the earnings record. SSA's estimate assumes work until full retirement age at the latest earnings: give earnings_history too (the statement's earnings record) and the override is scaled for the years the run does not work, by the PIA recomputed from the record plus the simulated wages (zeros after retiring) over the PIA of the statement's assumption. Without earnings_history the override is used as is, which overstates the benefit of someone retiring before full retirement age (the validator warns). |
 | `spousal_benefit` | boolean |  | `False` | `SocialSecurity.spousal_benefit` | Pay the spousal benefit once both spouses claim: half the spouse's PIA less the person's own, reduced for each month before full retirement age. |
@@ -1571,7 +1582,7 @@ Stop the person's recurring contributions into an account from this month: its c
 
 ## ChangeContributionEvent
 
-Change (or start) the person's recurring contribution into an account from this month: its plan for the account (and 401k bucket) gets the new amount; without one a plan starts (a 401k: payroll deferral; other accounts: from the bank).
+Change (or start) the person's recurring contribution into an account from this month: its plan for the account (and 401k bucket; with ``source``, its plan from that source) gets the new amount; without one a plan starts (a 401k: payroll deferral; other accounts: from the bank, or from payroll with ``source: payroll`` for an HSA).
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
@@ -1585,6 +1596,7 @@ Change (or start) the person's recurring contribution into an account from this 
 | `amount_annual` | number (optional) | money/year | — |  | New amount per year, in the account's currency. |
 | `pay_pct` | number (optional) | percent | — |  | New percent of gross pay. |
 | `max_out` | boolean |  | `False` |  | Contribute the account's annual limit. |
+| `source` | `"bank"` \\| `"payroll"` (optional) |  | — | `ContributionPlan.source` | Which plan the event changes or starts: 'payroll' (an HSA: a pre-tax payroll deferral, as a contribution_plans entry with source: payroll; the person needs a W-2 job) or 'bank'. Unset: the account's plan whatever its source, or a new one from payroll for a 401k and from the bank otherwise. |
 
 ## ConvertToRothEvent
 
@@ -1641,7 +1653,7 @@ Death at a given time (sets fixed-age mortality).
 
 ## RefinanceEvent
 
-Refinance a mortgage (``debt`` is the home's id) or a car or student loan: a new loan for the balance (plus any cash-out, and the costs when financed) at the new rate and term.
+Refinance a mortgage (``debt`` is the home's id) or a car or student loan: a new loan for the balance (plus any cash-out, and the costs when financed) at the new rate and term. A mortgage refinance without ``rate_pct`` takes the economy's market mortgage rate of the event's month (``economy.mortgage_rate``).
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
@@ -1651,7 +1663,7 @@ Refinance a mortgage (``debt`` is the home's id) or a car or student loan: a new
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"refinance"` |  | **required** |  |  |
 | `debt` | string |  | **required** |  | Id of the home (its mortgage) or of the car / student loan. |
-| `rate_pct` | number | percent | **required** |  | New APR. |
+| `rate_pct` | number (optional) | percent | — |  | New APR. Unset for a mortgage: the economy's market mortgage rate in the event's month (rounded to a thousandth of a percent); a car or student loan needs one. |
 | `rate_compounding` | `"monthly"` \\| `"semiannual"` |  | `"monthly"` |  | Compounding of a mortgage's new quoted rate. Semiannual quotes are converted to the monthly equivalent. Car and student loans use monthly. |
 | `term_years` | integer (optional) | years | — |  | New term in years. |
 | `term_months` | integer (optional) | months | — |  | New term in months. |

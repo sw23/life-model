@@ -456,12 +456,17 @@ def _gross_pay_this_month(person: "Person") -> float:
     return total
 
 
-def available_cash_after_tax(person: "Person") -> float:
+def available_cash_after_tax(person: "Person", *, refresh_ledger: bool = False) -> float:
     """Cash available for optional payments: the owner's spendable bank balance (their own and the joint
     accounts they hold with a spouse) less their share of the tax the unit still owes. That is the balance
     due on last year's return until April, plus the month's share of this year's tax not yet paid: the
     projected year's tax times the share of the year elapsed, less the withholding and estimated payments so
-    far (:meth:`PaymentUnit.expected_unpaid_tax`)."""
+    far (:meth:`PaymentUnit.expected_unpaid_tax`).
+
+    A pure read: asked between months it changes nothing that follows. ``refresh_ledger=True`` is the engine's
+    own path (a contribution plan, a prepayment, a purchase paid in cash): the projection then leaves the members'
+    income ledgers as its last tax computation recorded them (:meth:`TaxCoordinator.expected_unpaid_tax
+    <life_model.tax_coordinator.TaxCoordinator.expected_unpaid_tax>`), as those callers always have."""
     from .people.payment_unit import PaymentUnit
 
     unit = PaymentUnit.for_member(person)
@@ -474,7 +479,7 @@ def available_cash_after_tax(person: "Person") -> float:
         )
     else:
         cash = person.usable_bank_balance
-    reserve = unit_tax_holdback(unit)
+    reserve = unit_tax_holdback(unit, refresh_ledger=refresh_ledger)
     if reserve > 0:
         bank = unit.bank_account_balance
         share = cash / bank if bank > 0 else 1.0
@@ -482,11 +487,12 @@ def available_cash_after_tax(person: "Person") -> float:
     return max(0.0, cash)
 
 
-def unit_tax_holdback(unit: "PaymentUnit") -> float:
+def unit_tax_holdback(unit: "PaymentUnit", *, refresh_ledger: bool = False) -> float:
     """Tax the unit still owes from its bank cash: last year's balance due on every system's return until it is
     paid (the U.S. return's ``taxes_owed`` on ``TaxDue:<id>``, plus each other system's ``TaxDue:<id>:<cc>`` balance
     in ``Person.tax_balances``, each converted from its label's currency to the payment currency) plus this year's
-    tax accrued so far and not yet withheld or paid (:meth:`PaymentUnit.expected_unpaid_tax`)."""
+    tax accrued so far and not yet withheld or paid (:meth:`PaymentUnit.expected_unpaid_tax`). A pure read unless
+    ``refresh_ledger`` (see :func:`available_cash_after_tax`)."""
     members = unit.living_members
     model = unit.members[0].model
     from .people.payment_unit import tax_balance, tax_due_label
@@ -502,7 +508,7 @@ def unit_tax_holdback(unit: "PaymentUnit") -> float:
         for label, amount in getattr(member, "tax_balances", {}).items():
             if label.startswith("TaxDue:") and amount > 0:
                 owed += unit._to_unit(amount, member.model.ledger.currency_of(label))
-    return owed + unit.expected_unpaid_tax()
+    return owed + unit.expected_unpaid_tax(refresh_ledger=refresh_ledger)
 
 
 def _contribute_from_bank(person: "Person", plan: ContributionPlan) -> float:
@@ -513,7 +519,7 @@ def _contribute_from_bank(person: "Person", plan: ContributionPlan) -> float:
             credited = _contribute_converting(person, plan.account, wanted)
         plan._record(model.year, credited)
         return credited
-    amount = min(wanted, available_cash_after_tax(person))
+    amount = min(wanted, available_cash_after_tax(person, refresh_ledger=True))
     if amount < 0.005:
         return 0.0
     moved = move_from_bank(person, plan.account, amount, cause="contribution plan")
@@ -534,7 +540,7 @@ def _contribute_converting(person: "Person", account, wanted: float) -> float:
     model = person.model
     ledger = model.ledger
     unit = PaymentUnit.for_member(person)
-    cash = available_cash_after_tax(person)
+    cash = available_cash_after_tax(person, refresh_ledger=True)
     credited = 0.0
     for bank in person.usable_bank_accounts:
         if bank.reserve or bank is account or bank.balance <= 0:

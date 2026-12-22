@@ -566,6 +566,23 @@ class Spending(SpecModel):
         "applied.",
         core="Spending.schedule",
     )
+    survivor_pct: Annotated[float, Field(ge=0, le=100)] = spec_field(
+        0.0,
+        description="Percent of this person's living budget that joins the surviving spouse's budget when this "
+        "person dies (0 to 100; 0 passes nothing; nothing passes without a surviving spouse). What passes is the "
+        "budget as it stands in the month of death (after growth, the schedule steps reached and change_spending "
+        "events): that share of amount_annual joins the spouse's, and that share of each category not yet ended is "
+        "copied to the spouse with its own period, growth, years and essential flag (added to a spouse's category "
+        "of the same name and terms, else kept as '<name> (<deceased's name>)'). One-time expenses do not pass. "
+        "The passed share then belongs to the spouse's budget: it grows at the spouse's growth_pct, and the "
+        "spouse's schedule steps and change_spending events apply to it; the deceased's later schedule steps never "
+        "apply and their later change_spending events are skipped. A budget in another currency than the spouse's "
+        "is converted at the month's rate. Two spouses at 40 who spend the same: the survivor spends 70% of what "
+        "the couple did.",
+        unit="percent",
+        core="Spending.survivor_pct",
+        typical_above_one=True,
+    )
 
 
 class W4Spec(SpecModel):
@@ -1402,6 +1419,7 @@ class HealthSavingsAccount(SpecModel):
     """A health savings account."""
 
     CORE_CLASS = "HealthSavingsAccount"
+    _OMIT_WHEN_NONE = ("hdhp_start", "hdhp_end")
 
     kind: Literal["hsa"]
     id: Identifier | None = _id_field("account")
@@ -1432,6 +1450,19 @@ class HealthSavingsAccount(SpecModel):
         description="Override of the annual contribution limit.",
         unit="money/year",
         core="HealthSavingsAccount.contribution_limit",
+    )
+    hdhp_start: YearMonth | None = spec_field(
+        None,
+        description="First month of HDHP coverage (YYYY-MM). The year's limit and catch-up are a twelfth for each "
+        "month covered (the last-month rule is not modelled). Unset: covered from before the run.",
+        unit="YYYY-MM",
+        core="HealthSavingsAccount.hdhp_start",
+    )
+    hdhp_end: YearMonth | None = spec_field(
+        None,
+        description="Last month of HDHP coverage, inclusive (YYYY-MM). Unset: covered from then on.",
+        unit="YYYY-MM",
+        core="HealthSavingsAccount.hdhp_end",
     )
     basis: NonNegativeMoney | None = spec_field(
         None,
@@ -2649,7 +2680,8 @@ class SocialSecurity(SpecModel):
     )
     earnings_history: dict[int, NonNegativeMoney] | None = spec_field(
         None,
-        description="Covered earnings by year from the SSA statement, e.g. {2019: 47000, 2020: 48000}.",
+        description="Covered earnings by year from the SSA statement, e.g. {2019: 47000, 2020: 48000}; from 1978 "
+        "on (the validator refuses earlier years: credits before 1978 were earned per calendar quarter).",
         unit="money/year",
         core="SocialSecurity.income_history",
     )
@@ -3161,7 +3193,7 @@ class Person(SpecModel):
     """A person and everything they own."""
 
     CORE_CLASS = "Person"
-    _OMIT_WHEN_NONE = ("country", "citizenship")
+    _OMIT_WHEN_NONE = ("country", "citizenship", "birth_day")
 
     id: Identifier = spec_field(description="Unique person id (referenced by relationships, events, trusts).")
     name: str = spec_field(description="Display name.", core="Person.name")
@@ -3179,6 +3211,17 @@ class Person(SpecModel):
         "validator warns).",
         unit="YYYY-MM",
         core="Person.birth",
+    )
+    birth_day: int | None = spec_field(
+        None,
+        description="Day of the month of birth (needs birth). A person attains an age the day before the birthday: "
+        "Social Security retirement benefits can start in the first month the person is 62 throughout, the birth "
+        "month for a birthday on the 1st or 2nd, else the month after (unset: the month after); a birthday on the 1st "
+        "reaches full retirement age and 70 a month before the birth month, and January 1st takes the previous birth "
+        "year's full retirement age.",
+        core="Person.birth_day",
+        ge=1,
+        le=31,
     )
     gender: Literal["male", "female", "other"] = spec_field(
         "other", description="Gender at birth for the mortality table ('other' blends).", core="Person.gender"
@@ -3593,8 +3636,11 @@ class StopContributionEvent(EventBase):
 
 class ChangeContributionEvent(EventBase):
     """Change (or start) the person's recurring contribution into an account from this month: its plan for
-    the account (and 401k bucket) gets the new amount; without one a plan starts (a 401k: payroll deferral;
-    other accounts: from the bank)."""
+    the account (and 401k bucket; with ``source``, its plan from that source) gets the new amount; without one a plan
+    starts (a 401k: payroll deferral; other accounts: from the bank, or from payroll with ``source: payroll`` for an
+    HSA)."""
+
+    _OMIT_WHEN_NONE = ("source",)
 
     action: Literal["change_contribution"]
     account: Identifier = spec_field(description="Account id (one of the person's accounts).")
@@ -3608,6 +3654,13 @@ class ChangeContributionEvent(EventBase):
         None, description="New percent of gross pay.", unit="percent", le=100
     )
     max_out: bool = spec_field(False, description="Contribute the account's annual limit.")
+    source: Literal["bank", "payroll"] | None = spec_field(
+        None,
+        description="Which plan the event changes or starts: 'payroll' (an HSA: a pre-tax payroll deferral, as a "
+        "contribution_plans entry with source: payroll; the person needs a W-2 job) or 'bank'. Unset: the account's "
+        "plan whatever its source, or a new one from payroll for a 401k and from the bank otherwise.",
+        core="ContributionPlan.source",
+    )
 
     @model_validator(mode="after")
     def _one_amount(self) -> "ChangeContributionEvent":
@@ -3644,11 +3697,20 @@ class ConvertToRothEvent(EventBase):
 
 class RefinanceEvent(EventBase):
     """Refinance a mortgage (``debt`` is the home's id) or a car or student loan: a new loan
-    for the balance (plus any cash-out, and the costs when financed) at the new rate and term."""
+    for the balance (plus any cash-out, and the costs when financed) at the new rate and term. A mortgage
+    refinance without ``rate_pct`` takes the economy's market mortgage rate of the event's month
+    (``economy.mortgage_rate``)."""
+
+    _OMIT_WHEN_NONE = ("rate_pct",)
 
     action: Literal["refinance"]
     debt: Identifier = spec_field(description="Id of the home (its mortgage) or of the car / student loan.")
-    rate_pct: NonNegativePercent = spec_field(description="New APR.", unit="percent")
+    rate_pct: NonNegativePercent | None = spec_field(
+        None,
+        description="New APR. Unset for a mortgage: the economy's market mortgage rate in the event's month "
+        "(rounded to a thousandth of a percent); a car or student loan needs one.",
+        unit="percent",
+    )
     rate_compounding: MortgageRateCompounding = spec_field(
         "monthly",
         description="Compounding of a mortgage's new quoted rate. Semiannual quotes are converted to the monthly "

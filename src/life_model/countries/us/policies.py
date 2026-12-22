@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 
 from ...ledger import FlowKind
 from ...model import Event
+from ...tax.income import preserved_income
 
 if TYPE_CHECKING:
     from ...people.person import Person
@@ -94,9 +95,23 @@ def bracket_top(person: "Person", rate_pct: float) -> float:
     raise ValueError(f"no {rate_pct:g}% bracket for this return")
 
 
-def conversion_room(person: "Person", rate_pct: float) -> float:
+def conversion_room(person: "Person", rate_pct: float, *, refresh_ledger: bool = False) -> float:
     """Taxable conversion income that brings the return's ordinary taxable income to the top of the
-    ``rate_pct`` bracket (0 when it is already there). Uses the year's income booked so far."""
+    ``rate_pct`` bracket (0 when it is already there). Uses the year's income booked so far.
+
+    A pure read: the members' income ledgers are put back as they were. ``refresh_ledger=True`` (the conversion's
+    own path, :func:`convert_to_roth`) leaves them as its last computation, without the prospective amount,
+    recorded them."""
+    from ...people.payment_unit import PaymentUnit
+
+    if not refresh_ledger:
+        unit = PaymentUnit.for_member(person)
+        with preserved_income(unit.members):
+            return _conversion_room(person, rate_pct)
+    return _conversion_room(person, rate_pct)
+
+
+def _conversion_room(person: "Person", rate_pct: float) -> float:
     from ...people.payment_unit import PaymentUnit
 
     unit = PaymentUnit.for_member(person)
@@ -132,10 +147,13 @@ def convert_to_roth(
 ) -> float:
     """Convert pre-tax money to Roth now (IRC §408A(d)(3)); returns the amount converted.
 
-    From a traditional IRA (``source``, default all of the owner's) the conversion is pro rata to Form 8606
+    From a traditional IRA (``source``, default all of the owner's) the year's required minimum distribution is taken
+    first, what it still lacks distributed now as the distribution itself (a required distribution cannot be converted:
+    Treas. Reg. §1.408A-4 Q&A-6); the conversion is of the rest. It is pro rata to Form 8606
     basis: the basis share is tax-free and the rest is ordinary income this year (no 10% additional tax);
     it lands in ``target`` (default the owner's first Roth IRA, opened if needed) as conversion basis. From a
-    :class:`~life_model.countries.us.agents.job401k.Job401kAccount` it is an in-plan Roth rollover of pre-tax money.
+    :class:`~life_model.countries.us.agents.job401k.Job401kAccount` it is an in-plan Roth rollover of pre-tax money,
+    after the plan's own remaining required distribution of the year (IRC §402(c)(4)(B)).
     Give ``amount`` (dollars) or ``fill_bracket_pct`` (convert enough to fill the return's ordinary income to
     the top of that bracket, from the year's income so far: call it in December for the whole year).
     """
@@ -147,16 +165,22 @@ def convert_to_roth(
         raise ValueError("give exactly one of amount or fill_bracket_pct")
     model = person.model
     if isinstance(source, Job401kAccount):
+        # The plan's required distribution of the year is not convertible either: what it still lacks goes first.
+        source.take_remaining_rmd()
         taxable_fraction = 1.0
         available = source.pretax_balance
     else:
         sources = [source] if source is not None else [ira for ira in person.traditional_iras if ira.balance > 0]
+        for ira in sources:
+            # The year's required distribution is not convertible: what it still lacks is distributed first.
+            ira.take_remaining_rmd()
+        sources = [ira for ira in sources if ira.balance > 0]
         available = sum(ira.balance for ira in sources)
         taxable_fraction = 1.0 - ira_basis_ratio(person)
     if available <= 0:
         return 0.0
     if fill_bracket_pct is not None:
-        room = conversion_room(person, fill_bracket_pct)
+        room = conversion_room(person, fill_bracket_pct, refresh_ledger=True)
         gross = room / taxable_fraction if taxable_fraction > 0 else available
     else:
         gross = float(amount or 0.0)

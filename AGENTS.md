@@ -236,7 +236,8 @@ fixtures use only synthetic names (a test enforces an allowlist).
   the reporting currency's; `economy.currencies` adds other currencies (every economy accessor takes
   `currency=`) and `economy.fx.pairs` the exchange rates (`model.fx`, `fx.py`). Only the reporting
   currency's series draw from `model.random`; every other stochastic series draws from its own
-  `model.rng_for(name)`, so adding one never changes a U.S. run's draws. An investment's asset class
+  `model.rng_for(name)`, so adding one never changes a U.S. run's draws. The market `mortgage_rate` draws nothing: it
+  is derived from the bond series (`economy.mortgage`, docs/configuration.md). An investment's asset class
   (and each `allocation` key) is in the home market of the account's currency unless it names one
   (`"equity:US"`, `"bond:CA"`); a market in another currency adds the month's exchange-rate move
   (`markets.py`).
@@ -387,7 +388,8 @@ notes go in the git-ignored `CLAUDE.local.md`.
   the spec builder makes it the first spouse in `relationships.marriages`), following the head's
   residency timeline.
 - Silent defaults: `Person` is immortal and files single unless told otherwise; `Spending` and
-  `Salary` growth default to 0%; rent rises 5%; investments grow at 7%; cash earns 0% and surplus
+  `Salary` growth default to 0%; a widowed spouse keeps only their own spending (the deceased's budget ends
+  unless `Spending(survivor_pct=)`, spec `spending.survivor_pct`, passes a share); rent rises 5%; investments grow at 7%; cash earns 0% and surplus
   cash is never invested without a `SavingsPolicy`; every child costs its parent's residence country's bands
   (`model.cost_level(person, "children")`; a country without cost levels is an error, never another country's) on
   top of spending; health costs stop with the job (no coverage before Medicare, no Medicare premiums without

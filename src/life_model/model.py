@@ -216,6 +216,7 @@ class EventKind(str, Enum):
     MORTALITY_TABLE_SWITCHED = "mortality_table_switched"
     SPENDING_CONVERTED = "spending_converted"
     SPENDING_REPLACED = "spending_replaced"
+    SPENDING_INHERITED = "spending_inherited"
     JOB_ENDED_BY_MOVE = "job_ended_by_move"
     JOB_KEPT_REMOTE = "job_kept_remote"
     ACCOUNT_CONVERTED = "account_converted"
@@ -239,8 +240,11 @@ EVENT_KIND_DOCS: dict[str, str] = {
     "policy_lapsed": "A life insurance policy lapsed (cause: non-payment, or a loan above the cash value).",
     "annuitized": "An annuity converted to income payments (amount: reserve; details: monthly_payout).",
     "inheritance": "Assets passed at a death (estate, designated account, trust payout, inherited IRA done).",
-    "forced_sale": "Detail: the payment waterfall sold brokerage holdings (amount, account, cause).",
-    "pretax_withdrawal": "Detail: the waterfall withdrew pre-tax money (amount; details: target = the solver's size).",
+    "forced_sale": "Detail: the payment waterfall sold brokerage holdings (amount, account, cause; details: surplus "
+    "when the sale had to leave cash in the bank, as for pretax_withdrawal).",
+    "pretax_withdrawal": "Detail: the waterfall withdrew pre-tax money (amount; details: target = the solver's size, "
+    "and surplus when the draw had to leave cash in the bank: any smaller draw would have raised the tax by more than "
+    "it saved, as when crossing the income threshold of a credit lost below it).",
     "withdrawal": "Detail: the waterfall drew Roth money.",
     "rmd": "Detail: a required minimum distribution (amount, account).",
     "penalty": "Detail: an additional tax settled with the year's return (amount; cause: its source).",
@@ -273,6 +277,10 @@ EVENT_KIND_DOCS: dict[str, str] = {
     "old_base).",
     "spending_replaced": "The move's new_spending replaced the spending budget (base, growth, lines and schedule), in "
     "the new country's currency (amount: the new base; details: from_currency, to_currency, rate, old_base).",
+    "spending_inherited": "At a death, the deceased's spending.survivor_pct share of their living budget joined the "
+    "surviving spouse's (person: the survivor; amount: the base added a year, in the survivor's spending currency; "
+    "details: survivor_pct, from_base, survivor_base_before, lines: the categorized amounts added by name, and "
+    "from_currency, to_currency, rate when the budgets' currencies differ).",
     "job_ended_by_move": "A job in the old country ended because its owner moved to a country it is not remote_from "
     "(cause: the company; details: country).",
     "job_kept_remote": "A job in the old country continues after the move because it is remote_from the new country; "

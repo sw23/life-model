@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING
 from ...ledger import FlowKind
 from ...model import Event, EventKind
 from ...people.payment_unit import BillLine, members_in_draw_order
-from ...tax.income import IncomeType
+from ...tax.income import IncomeType, preserved_income
 from ...tax_system import FilingUnit, YearEndSettlement
 from . import person_rules, regions
 from .income_rules import (
@@ -787,7 +787,9 @@ class USFilingUnit:
             threshold = rules.high_income_agi / (2 if self.filing_status.name == "MARRIED_FILING_SEPARATELY" else 1)
             pct = rules.required_prior_high_income_pct if (prior_agi or 0.0) > threshold else rules.required_prior_pct
             return prior_tax * pct / 100
-        current = tax_for_estimates(taxes) if taxes is not None else self.projected_tax_for_estimates()
+        current = (
+            tax_for_estimates(taxes) if taxes is not None else self.projected_tax_for_estimates(refresh_ledger=True)
+        )
         return current * rules.required_current_pct / 100
 
     def _prior_year(self, member: "Person") -> "tuple[float | None, float | None]":
@@ -812,10 +814,20 @@ class USFilingUnit:
             for m in self.members
         )
 
-    def projected_taxes(self) -> TaxesDue:
+    def projected_taxes(self, *, refresh_ledger: bool = False) -> TaxesDue:
         """The year's taxes projected from the year so far: every income entry scaled to a full year (12 over
         the months simulated through this one), taxed, and rolled back. A projection for the estimated tax
-        policy and the contribution hold-back; settlement always taxes the real ledger."""
+        policy and the contribution hold-back; settlement always taxes the real ledger.
+
+        A pure read: the members' income ledgers are put back as they were. ``refresh_ledger=True`` leaves them as
+        the last computation, on the year's income so far, recorded them (the taxable share of Social Security,
+        which the year-end adjustments read): the estimated tax policy asks that way."""
+        if not refresh_ledger:
+            with preserved_income(self.members):
+                return self._projected_taxes()
+        return self._projected_taxes()
+
+    def _projected_taxes(self) -> TaxesDue:
         model = self.members[0].model
         elapsed = max(1, model.months_in_year(model.year) - (12 - model.month))
         factor = model.months_in_year(model.year) / elapsed
@@ -840,20 +852,22 @@ class USFilingUnit:
                 member.income.touch()
             self.get_income_taxes_due()
 
-    def projected_tax_for_estimates(self) -> float:
-        return tax_for_estimates(self.projected_taxes())
+    def projected_tax_for_estimates(self, *, refresh_ledger: bool = False) -> float:
+        """Form 2210's tax on :meth:`projected_taxes` (a pure read unless ``refresh_ledger``)."""
+        return tax_for_estimates(self.projected_taxes(refresh_ledger=refresh_ledger))
 
-    def expected_unpaid_tax(self) -> float:
+    def expected_unpaid_tax(self, *, refresh_ledger: bool = False) -> float:
         """The tax this year's income so far still owes beyond what has been paid toward it: the projected
         year's tax (income tax, payroll and state taxes) times the share of the year elapsed, less the year's
-        withholding and estimated payments so far."""
+        withholding and estimated payments so far. A pure read unless ``refresh_ledger`` (see
+        :meth:`projected_taxes`)."""
         from .tax.payments import payments_of
 
         model = self.members[0].model
         year = model.year
         elapsed = max(1, model.months_in_year(year) - (12 - model.month))
         share = elapsed / model.months_in_year(year)
-        accrued = max(0.0, self.projected_taxes().total) * share
+        accrued = max(0.0, self.projected_taxes(refresh_ledger=refresh_ledger).total) * share
         paid = sum(payments_of(m, year).withheld_total + payments_of(m, year).estimated_total for m in self.members)
         return max(0.0, accrued - paid)
 

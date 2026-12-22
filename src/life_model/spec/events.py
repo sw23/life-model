@@ -376,7 +376,8 @@ def _compile_one(builder: "_Builder", timing: EventTiming, event, year: int) -> 
         return [_life_event(year, name, event, _disability, person)]
 
     if action == "refinance":
-        name = _name(event, f"{person.name} refinances at {event.rate_pct:g}%")
+        rate = "the market rate" if event.rate_pct is None else f"{event.rate_pct:g}%"
+        name = _name(event, f"{person.name} refinances at {rate}")
         return [_life_event(year, name, event, _refinance, builder, event)]
 
     if action == "renew_mortgage":
@@ -427,6 +428,8 @@ def _retire(person) -> None:
 
 
 def _change_job(builder: "_Builder", person, event: s.ChangeJobEvent) -> None:
+    if person.is_deceased:
+        return  # their jobs ended with them; a job started now would pay wages nobody receives
     if event.job is not None:
         job = builder.built.items[event.job]
         if event.salary_annual is not None:
@@ -601,6 +604,19 @@ def _sell_home(builder: "_Builder", home_id: str, selling_cost_pct: float | None
 
 
 def _change_spending(person, amount_annual: float | None, change_pct: float | None) -> None:
+    passed_to = getattr(person.spending, "passed_to", None)
+    if passed_to is not None:
+        # The person died and part of the budget became the spouse's (spending.survivor_pct): the event belonged to
+        # the deceased's budget, which nobody spends any more, and never changes the spouse's.
+        from ..model import Event
+
+        person.model.event_log.add(
+            Event(
+                f"change_spending skipped: {person.name} died and the budget's survivor share passed to "
+                f"{passed_to.name}"
+            )
+        )
+        return
     if amount_annual is not None:
         person.spending.base = amount_annual
     else:
@@ -640,7 +656,7 @@ def _reserve_cash(builder: "_Builder", person, event: s.ReserveCashEvent, name: 
     ):
         builder.model.event_log.add(Event(f"cash reserve skipped: {event.bank} has no living owner"))
         return
-    after_tax = available_cash_after_tax(owner)
+    after_tax = available_cash_after_tax(owner, refresh_ledger=True)
     available = snap_money(max(0.0, min(bank.balance, after_tax)))
     amount = float(Decimal(str(min(event.amount, available))).quantize(Decimal("0.01"), rounding=ROUND_DOWN))
     year, month, day = event.at.year, event.at.month, event.at.day
@@ -719,15 +735,21 @@ def _change_contribution(builder: "_Builder", person, event: s.ChangeContributio
     elective = payroll is not None
     bucket = (event.bucket or payroll.buckets[0]) if payroll is not None else None
     amount = MAX if event.max_out else event.amount_annual
+    source = getattr(event, "source", None)
     plan = next(
-        (p for p in person.contribution_plans if p.account is account and (not elective or p.bucket == bucket)), None
+        (
+            p
+            for p in person.contribution_plans
+            if p.account is account and (not elective or p.bucket == bucket) and (source is None or p.source == source)
+        ),
+        None,
     )
     if plan is None:
         plan = ContributionPlan(
             account,
             amount_annual=amount,
             pct_of_pay=event.pay_pct,
-            source="payroll" if elective else "bank",
+            source=source or ("payroll" if elective else "bank"),
             bucket=bucket,
         )
         person.add_contribution_plan(plan)
@@ -758,7 +780,12 @@ def _refinance(builder: "_Builder", event: s.RefinanceEvent) -> None:
     if isinstance(target, Home):
         kwargs["cash_out_for_improvements"] = event.cash_out_for_improvements
         kwargs["rate_compounding"] = event.rate_compounding
-    loan.refinance(event.rate_pct, **kwargs)
+    rate_pct = event.rate_pct
+    if rate_pct is None:
+        # The validator allows no rate only for a mortgage: the market rate in force this month, as quoted.
+        model = builder.model
+        rate_pct = round(model.economy.mortgage_rate(model.year, model.month, currency=target.currency), 3)
+    loan.refinance(rate_pct, **kwargs)
 
 
 def _renew_mortgage(builder: "_Builder", event: s.MortgageRenewalEvent) -> None:

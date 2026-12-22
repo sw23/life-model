@@ -987,7 +987,7 @@ class Mortgage(Loan):
 
         person = self.person
         cash_before = person.usable_bank_balance
-        cash_after_tax = available_cash_after_tax(person)
+        cash_after_tax = available_cash_after_tax(person, refresh_ledger=True)
         surplus = max(0.0, snap_money(cash_after_tax - cash_floor))
         wanted = Decimal(str(surplus)) * Decimal(str(cash_fraction))
         requested = float(wanted.quantize(Decimal("0.01"), rounding=ROUND_DOWN))

@@ -19,7 +19,9 @@ return-level rules it applies live here so they stay with the rest of the tax co
   (minimum tax credit, charitable property carryover, AOTC years, saver's-credit distributions).
 
 MAGI for the IRA, Roth and student-loan phase-outs is the return's AGI at the start of settlement,
-before the year's waterfall draws (a draw sized later in the year does not move these deductions).
+before the year's waterfall draws (a draw sized later in the year does not move these deductions). The IRA and
+Roth MAGIs include the taxable part of the year's Social Security benefits, figured in the order of Pub. 590-A's
+Appendix B worksheets (:func:`_apply_ira_phaseouts`).
 """
 
 from dataclasses import dataclass
@@ -560,7 +562,17 @@ def _ira_contributions(member: "Person", kind: str) -> float:
 
 
 def _apply_ira_phaseouts(unit: "USFilingUnit") -> None:
-    """Traditional IRA deduction (§219(g)) and Roth contribution (§408A(c)(3)) phase-outs."""
+    """Traditional IRA deduction (§219(g)) and Roth contribution (§408A(c)(3)) phase-outs.
+
+    The two MAGIs differ in the taxable Social Security they include (Pub. 590-A, Appendix B, which breaks the
+    circularity between the deduction and the taxable benefits by its order): the traditional IRA deduction's MAGI
+    (Worksheet 1-1, §219(g)(3)(A)) is AGI figured without the IRA deduction, with the benefits taxable before it
+    (Appendix B Worksheet 1); the deduction is then figured for every member, and the Roth MAGI (Worksheet 2-1,
+    §408A(c)(3)(B)) is the return's AGI, with the benefits taxable after the allowed deduction (Worksheet 3), plus the
+    traditional IRA deduction, less the income of the year's conversions to a Roth IRA (§408A(c)(3)(B)(i); Worksheet
+    2-1, line 2: an in-plan 401(k) Roth rollover is not one). Neither includes the student loan interest deduction,
+    posted after these.
+    """
     params = unit.config.tax.federal.ira_phaseouts
     if params is None:
         return
@@ -571,14 +583,18 @@ def _apply_ira_phaseouts(unit: "USFilingUnit") -> None:
         for e in m.income.legacy_entries()
         if e.income_type == IncomeType.ORDINARY and e.source == "ira_deduction"
     )
-    magi = unit.agi() + deducted
+    # AGI before any IRA deduction, without whatever taxable share of the benefits a last computation recorded; the
+    # traditional phase-out's add-backs leave it unchanged.
+    base = unit.agi() - sum(ledger_taxable_social_security(m.income) for m in unit.members) + deducted
     from ..agents.traditional_ira import ira_contribution_limit
 
     abroad = getattr(unit, "abroad", None)
     if abroad is not None and abroad.excluded <= 0:
         abroad = None
     if abroad is not None:
-        magi += abroad.excluded  # §219(g)(3)(A)(ii), and §408A(c)(3)(B)(i) through it
+        base += abroad.excluded  # §219(g)(3)(A)(ii), and §408A(c)(3)(B)(i) through it
+    magi = base + unit.taxable_social_security(additional_income=deducted)  # Worksheet 1
+    roth_contributions = []
     for member in unit.members:
         # The phase-out reduces the member's own limit, the age-50 catch-up included (Pub. 590-A worksheets).
         limit = ira_contribution_limit(member, member.model.year)
@@ -618,17 +634,37 @@ def _apply_ira_phaseouts(unit: "USFilingUnit") -> None:
                     _add_nondeductible_basis(member, nondeductible)
         roth = _ira_contributions(member, "roth")
         if roth > 0:
-            range_ = (
-                params.separate
-                if status == FilingStatus.MARRIED_FILING_SEPARATELY
-                else params.roth_joint
-                if status.joint_rates
-                else params.roth_single
-            )
-            fraction = range_.fraction_allowed(magi)
-            allowed = min(roth, _round_ira_limit(limit * fraction)) if fraction > 0 else 0.0
-            if roth - allowed > 0.005:
-                _return_excess_roth(member, roth - allowed)
+            roth_contributions.append((member, limit, roth))
+    if not roth_contributions:
+        return
+    roth_magi = base + unit.taxable_social_security() - _roth_ira_conversion_income(unit)  # Worksheet 3, then 2-1
+    for member, limit, roth in roth_contributions:
+        range_ = (
+            params.separate
+            if status == FilingStatus.MARRIED_FILING_SEPARATELY
+            else params.roth_joint
+            if status.joint_rates
+            else params.roth_single
+        )
+        fraction = range_.fraction_allowed(roth_magi)
+        allowed = min(roth, _round_ira_limit(limit * fraction)) if fraction > 0 else 0.0
+        if roth - allowed > 0.005:
+            _return_excess_roth(member, roth - allowed)
+
+
+def _roth_ira_conversion_income(unit: "USFilingUnit") -> float:
+    """The year's income from conversions to a Roth IRA on the return (taxable ``roth_conversion`` distributions not
+    made inside a 401(k))."""
+    from ..agents.job401k import Job401kAccount
+
+    return sum(
+        e.amount
+        for m in unit.members
+        for e in m.income.legacy_entries()
+        if e.income_type == IncomeType.PRETAX_DISTRIBUTION
+        and e.source == "roth_conversion"
+        and not isinstance(e.origin, Job401kAccount)
+    )
 
 
 def _add_nondeductible_basis(member: "Person", amount: float) -> None:
@@ -695,7 +731,9 @@ def _return_excess_roth(member: "Person", excess: float) -> None:
 
 def _student_loan_deduction(unit: "USFilingUnit") -> None:
     """§221: student loan interest paid, at most the cap per return, phased out by MAGI; not allowed on a
-    separate return."""
+    separate return. The MAGI (Form 1040 instructions, Student Loan Interest Deduction Worksheet; §221(b)(2)(C)) is
+    the AGI before this deduction, with the taxable Social Security of the return (whose worksheet leaves this
+    deduction out), plus the foreign earned income excluded."""
     if unit.filing_status == FilingStatus.MARRIED_FILING_SEPARATELY:
         return
     interest = {m.unique_id: sum(sl.interest_paid_this_year for sl in m.student_loans) for m in unit.members}
@@ -707,9 +745,14 @@ def _student_loan_deduction(unit: "USFilingUnit") -> None:
     params = unit.config.tax.federal.student_loan_phaseout
     if params is not None:
         range_ = params.joint if unit.filing_status == FilingStatus.MARRIED_FILING_JOINTLY else params.single
+        recorded = sum(ledger_taxable_social_security(m.income) for m in unit.members)
+        magi = unit.agi() - recorded + unit.taxable_social_security()
+        abroad = getattr(unit, "abroad", None)
+        if abroad is not None and abroad.excluded > 0:
+            magi += abroad.excluded
         # Student Loan Interest Deduction Worksheet (Form 1040 instructions): the reduction fraction is
         # rounded to at least three places (three here).
-        reduced = round(1.0 - range_.fraction_allowed(unit.agi()), 3)
+        reduced = round(1.0 - range_.fraction_allowed(magi), 3)
         deduction -= deduction * reduced
     if deduction <= 0:
         return

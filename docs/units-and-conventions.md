@@ -218,7 +218,12 @@ simulated month of the year (January). In a household spec, `at: {year: 2030, mo
 
 A person has a birth month: `Person(birth="1966-07")`, or `Person(age=40)` with the birth month
 taken to be January of the year that makes them 40 now (the validator warns about the assumption
-in a spec).
+in a spec). An optional day of birth (`Person(birth_day=)`, spec `birth_day`) matters only where a
+rule counts the months a person has an age throughout: Social Security retirement benefits start in
+the first month the person is 62 throughout, the birth month for a birthday on the 1st or 2nd and
+the month after otherwise (the month after when the day is not given), and a person born on the 1st
+reaches full retirement age and 70 in the month before the birth month (born on January 1st: the
+previous birth year's full retirement age).
 
 | API | Meaning |
 | --- | --- |

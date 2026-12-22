@@ -96,6 +96,8 @@ class TraditionalIRA(TaxAdvantagedAccount):
         # This year's required minimum taken, and the other distributions (which count toward it).
         self._rmd_taken_ytd = 0.0
         self._other_distributions_ytd = 0.0
+        # Whether the rest of this year's minimum was taken before its twelfths (take_remaining_rmd).
+        self._rmd_taken_early = False
         self.model.registries.traditional_iras.register(person, self)
 
     def employer_plan(self, job):
@@ -119,6 +121,7 @@ class TraditionalIRA(TaxAdvantagedAccount):
         self.basis_at_year_start[self.model.year] = self.nondeductible_basis
         self._rmd_taken_ytd = 0.0
         self._other_distributions_ytd = 0.0
+        self._rmd_taken_early = False
         # The year's RMD from the balance at the start of the year (the prior year-end balance).
         required = self.rules.required_withdrawals.amount(self.person, self.balance, self.model.year)
         # Qualified charitable distributions are made now, with the year's donations, and count toward
@@ -129,15 +132,37 @@ class TraditionalIRA(TaxAdvantagedAccount):
     def pre_step(self):
         """Take this month's share of the year's required minimum distribution (ordinary income, no
         FICA, never penalized). The year's other distributions from the account count toward the minimum: once
-        there are any, a month takes at most what the minimum still lacks."""
+        there are any, or once the rest of the minimum was taken early (:meth:`take_remaining_rmd`), a month takes at
+        most what the minimum still lacks."""
         if self.rmd_for_year <= 0:
             return
         due = self.rmd_for_year / 12
-        if self._other_distributions_ytd > 0:
-            due = min(due, self.rmd_for_year - self._rmd_taken_ytd - self._other_distributions_ytd)
+        if self._other_distributions_ytd > 0 or self._rmd_taken_early:
+            due = min(due, self.rmd_remaining())
             if due < 0.005:
                 return
-        rmd = self.distribute(due, source="rmd", penalize=False)
+        self._pay_rmd(due)
+
+    def rmd_remaining(self) -> float:
+        """What the year's required minimum distribution still lacks (its twelfths so far and the year's other
+        distributions count toward it; 0 when none is due)."""
+        if self.rmd_for_year <= 0:
+            return 0.0
+        return max(0.0, self.rmd_for_year - self._rmd_taken_ytd - self._other_distributions_ytd)
+
+    def take_remaining_rmd(self) -> float:
+        """Distribute now what the year's required minimum distribution still lacks, as the distribution itself
+        (ordinary income to the bank, never penalized), and pay no more twelfths this year. A conversion calls it first:
+        a required distribution cannot be converted, and the year's first distributions are its required one
+        (Treas. Reg. §1.408A-4 Q&A-6, §1.402(c)-2 Q&A-7). Returns the amount distributed."""
+        remaining = self.rmd_remaining()
+        if remaining < 0.005:
+            return 0.0
+        self._rmd_taken_early = True
+        return self._pay_rmd(remaining)
+
+    def _pay_rmd(self, amount: float) -> float:
+        rmd = self.distribute(amount, source="rmd", penalize=False)
         self._rmd_taken_ytd += rmd
         if rmd > 0:
             self.person.deposit_into_bank_account(
@@ -145,6 +170,7 @@ class TraditionalIRA(TaxAdvantagedAccount):
             )
             self.stat_required_min_distrib = snap_money(self.stat_required_min_distrib + rmd)
             self._rmd_by_person[self.person] = self._rmd_by_person.get(self.person, 0.0) + rmd
+        return rmd
 
     def on_year_end(self):
         super().on_year_end()

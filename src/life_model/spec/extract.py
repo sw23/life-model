@@ -453,6 +453,7 @@ class _Extractor:
             birth=None
             if getattr(person, "birth_month_assumed", True)
             else f"{person.birth_year:04d}-{person.birth_month:02d}",
+            birth_day=getattr(person, "birth_day", None),
             gender=person.gender.value,
             retirement_age=person.retirement_age,
             **self.residence(person, self._first_period(), default_state, self.model.default_country),
@@ -539,6 +540,8 @@ class _Extractor:
             growth_pct=_growth(spending._yearly_increase_override),
             categories=categories,
             schedule=schedule,
+            # Written only when set, so a spec without it extracts unchanged.
+            **({"survivor_pct": spending.survivor_pct} if spending.survivor_pct else {}),
         )
 
     # --- standing policies ---

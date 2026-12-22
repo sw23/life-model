@@ -49,7 +49,7 @@ def _bank_cash_after_tax(owner: "Person") -> Decimal:
     from ..policies import unit_tax_holdback
 
     unit = PaymentUnit.for_member(owner)
-    balance = snap_money(max(0.0, unit.bank_account_balance - unit_tax_holdback(unit)))
+    balance = snap_money(max(0.0, unit.bank_account_balance - unit_tax_holdback(unit, refresh_ledger=True)))
     return Decimal(str(balance)).quantize(_CENT, rounding=ROUND_DOWN)
 
 

@@ -68,6 +68,38 @@ DEFAULT_WITHDRAWAL_ORDER: tuple[str, ...] = TREATMENT_CLASSES
 #: ``reserve`` (None) last.
 _OPTIONAL_SOURCES = {"fixed_income": "cash", "reserve": None}
 
+#: How close a sized year-end draw comes to what it needs (the fixed point's stopping distance).
+_SIZING_TOLERANCE = 0.001
+
+#: A fixed-point iteration whose last step still moved more than this did not converge (it cycles).
+_SIZING_CYCLE = 0.01
+
+
+def _smallest_covering_draw(need, iterates: "list[tuple[float, float]]") -> "tuple[float, float] | None":
+    """The smallest draw ``g`` that covers what it needs (``need(g) <= g``), between the draws a fixed-point iteration
+    visited (``iterates``: its ``(g, need(g))`` pairs), found by bisection.
+
+    The fixed point ``g = need(g)`` exists when the tax rises with the draw. Where more income lowers the tax (a credit
+    lost below an income threshold, such as the premium tax credit below the poverty line) it may not: every draw
+    under the threshold needs more than itself, every draw over it needs less, and the iteration cycles between the
+    two sides. The smallest covering draw is then the one that crosses the threshold. Returns it with its surplus
+    ``g - need(g)``, the cash it leaves in the bank because any smaller draw would need more, or None when no
+    visited draw covers its need.
+    """
+    covering = [(g, n) for g, n in iterates if n <= g + _SIZING_TOLERANCE]
+    if not covering:
+        return None
+    high, high_need = min(covering)
+    low = max((g for g, n in iterates if n > g + _SIZING_TOLERANCE and g < high), default=0.0)
+    while high - low > _SIZING_TOLERANCE:
+        middle = (low + high) / 2
+        middle_need = need(middle)
+        if middle_need <= middle + _SIZING_TOLERANCE:
+            high, high_need = middle, middle_need
+        else:
+            low = middle
+    return high, max(0.0, high - high_need)
+
 
 def validate_withdrawal_order(order: "tuple[str, ...] | list[str] | None") -> tuple[str, ...]:
     """Return ``order`` as a tuple of treatment classes, or the default when None.
@@ -709,9 +741,13 @@ class PaymentUnit:
         """Each member's :meth:`_source_value` in ``source`` (the "before" a step's draw events compare against)."""
         return {m.unique_id: self._source_value(m, source) for m in self.members}
 
-    def _log_draws(self, source: str, before: dict[int, float], *, target: float | None = None) -> None:
+    def _log_draws(
+        self, source: str, before: dict[int, float], *, target: float | None = None, surplus: float = 0.0
+    ) -> None:
         """Log a typed event per member for what a waterfall step drew (a forced brokerage sale, a
-        pre-tax withdrawal with the solver's target, or a Roth withdrawal), with the ledger's cause."""
+        pre-tax withdrawal with the solver's target, or a Roth withdrawal), with the ledger's cause. A step whose
+        draw had to leave cash in the bank (``surplus``: any smaller draw raised the tax by more than it saved; see
+        :func:`_smallest_covering_draw`) records it on its first event."""
         model = self.members[0].model
         cause = model.ledger.current_cause or "pay bills"
         for member in self.members:
@@ -719,6 +755,9 @@ class PaymentUnit:
             if drawn < 0.005:
                 continue
             details = {"target": target} if target is not None else {}
+            if surplus > 0:
+                details["surplus"] = surplus
+                surplus = 0.0
             if source == "taxable":
                 kind, accounts = EventKind.FORCED_SALE, member.brokerage_accounts
             elif source == "tax_deferred":
@@ -762,8 +801,8 @@ class PaymentUnit:
                 continue
             if source == "taxable":
                 before = self._source_balances("taxable")
-                self._draw_from_brokerage(bills)
-                self._log_draws("taxable", before)
+                surplus = self._draw_from_brokerage(bills)
+                self._log_draws("taxable", before, surplus=surplus)
                 # Net capital gains and losses once — after the brokerage sale — so brokerage gains
                 # net with RSU vests and any loss carryforward before later steps read the tax bases.
                 coordinator.realize_gains()
@@ -772,11 +811,11 @@ class PaymentUnit:
                 # Size and perform any tax-deferred withdrawal against the tax and penalty it triggers.
                 available = self._available_for("tax_deferred")
                 if available is None or available > 0:
-                    gross = self._size_gross_withdrawal(bills, max_withdrawal=available)
+                    gross, surplus = self._size_tax_deferred_draw(bills, max_withdrawal=available)
                     if gross > 0:
                         before = self._source_balances("tax_deferred")
                         self.withdraw_from_class("tax_deferred", gross)
-                        self._log_draws("tax_deferred", before, target=gross)
+                        self._log_draws("tax_deferred", before, target=gross, surplus=surplus)
             else:
                 # Unsized steps move the remaining gap; a draw that is itself taxable (a fund sale, an I
                 # bond's deferred interest, non-qualified Roth 401(k) earnings) raises the tax, so repeat
@@ -855,14 +894,16 @@ class PaymentUnit:
             if country.code in involved:
                 shortfall -= health_system_for(country.code).reimburse_medical(self, shortfall)
 
-    def _draw_from_brokerage(self, bills: float) -> None:
+    def _draw_from_brokerage(self, bills: float) -> float:
         """Sell taxable brokerage to cover ``bills`` + the tax the sale triggers, before any
-        retirement account is touched.
+        retirement account is touched. Returns the sale's surplus (see :func:`_smallest_covering_draw`; 0 when the
+        fixed point converges).
 
         The gross to sell is fixed-point sized against a *preview* of the capital gains the sale
         would realize, so the account is sold exactly once: ``gross = bills +
         taxes(gains(gross)) - bank``, capped at the available brokerage balance. Because the
-        marginal rate is below 100% the map is a contraction and converges quickly. When the
+        marginal rate is below 100% the map is a contraction and converges quickly. Where more income lowers the
+        tax the iteration can cycle instead, and the sale is the smallest that covers its need. When the
         brokerage can't cover the whole shortfall it is fully drained and the residual is left for
         the pre-tax 401k solve that follows.
 
@@ -873,22 +914,34 @@ class PaymentUnit:
         spare = self._available_for("taxable")
         available = self.brokerage_balance if spare is None else min(spare, self.brokerage_balance)
         if available <= 0:
-            return
+            return 0.0
         bank = self.bank_account_balance
+
+        def need(gross: float) -> float:
+            return min(available, max(0.0, bills + self._taxes_with_sale(gross) - bank))
+
         gross = 0.0
+        surplus = 0.0
+        iterates: list[tuple[float, float]] = []
         for _ in range(100):
-            taxes = self._taxes_with_sale(gross)
-            needed = min(available, max(0.0, bills + taxes - bank))
-            if abs(needed - gross) < 0.001:
+            needed = need(gross)
+            if abs(needed - gross) < _SIZING_TOLERANCE:
                 gross = needed
                 break
+            iterates.append((gross, needed))
             gross = needed
+        else:
+            if abs(iterates[-1][1] - iterates[-1][0]) > _SIZING_CYCLE:
+                found = _smallest_covering_draw(need, iterates)
+                if found is not None:
+                    gross, surplus = found
         if gross > 0:
             # Round the draw up to the cent (capped at the balance) so floating-point residue in
             # the tax fixed point can't leak a sub-cent shortfall into the 401k when the brokerage
             # alone can cover the year. The at-most-one-cent over-draw simply stays in the bank.
             gross = min(available, math.ceil(gross * 100) / 100)
             self.withdraw_from_brokerage_accounts(gross)
+        return surplus
 
     # ------------------------------------------------------------------
     # Monthly bills
@@ -1265,12 +1318,12 @@ class PaymentUnit:
             return amount
         return self.coordinator.in_payment_currency(amount, currency)
 
-    def expected_unpaid_tax(self) -> float:
+    def expected_unpaid_tax(self, *, refresh_ledger: bool = False) -> float:
         """The tax this year's income so far still owes beyond what has been paid toward it, across every tax
         system (:meth:`TaxCoordinator.expected_unpaid_tax
-        <life_model.tax_coordinator.TaxCoordinator.expected_unpaid_tax>`). Optional payments funded from the
-        bank hold this much back (see :mod:`life_model.policies`)."""
-        return self.coordinator.expected_unpaid_tax()
+        <life_model.tax_coordinator.TaxCoordinator.expected_unpaid_tax>`, a pure read unless ``refresh_ledger``).
+        Optional payments funded from the bank hold this much back (see :mod:`life_model.policies`)."""
+        return self.coordinator.expected_unpaid_tax(refresh_ledger=refresh_ledger)
 
     # ------------------------------------------------------------------
     # Year-end settlement
@@ -1416,14 +1469,20 @@ class PaymentUnit:
         return lines
 
     def _size_gross_withdrawal(self, bills: float, *, max_withdrawal: float | None = None) -> float:
-        """Pure fixed-point solve for the pre-tax withdrawal needed to cover bills + taxes.
+        """The pre-tax withdrawal needed to cover bills + taxes (:meth:`_size_tax_deferred_draw`'s draw)."""
+        return self._size_tax_deferred_draw(bills, max_withdrawal=max_withdrawal)[0]
+
+    def _size_tax_deferred_draw(self, bills: float, *, max_withdrawal: float | None = None) -> "tuple[float, float]":
+        """Pure fixed-point solve for the pre-tax withdrawal needed to cover bills + taxes, with its surplus.
 
         Each step asks the coordinator for the year's tax with the entries the draw would book as hypothetical
         additions (:meth:`~life_model.tax_coordinator.TaxCoordinator.tax_with`): each account's kind and country with
         them, so every system taxing a member sizes its own tax, penalty and non-resident tax on them (the U.S. splits
         its early-withdrawal penalty across members in the order the draw takes them). Penalties scale linearly
         with the draw (the treatment's rate), so the map stays a contraction as long as marginal tax plus penalty
-        stays below 100%.
+        stays below 100%. Where more income lowers the tax the iteration can cycle instead; the draw is then the
+        smallest that covers its need, and the surplus the cash it leaves (:func:`_smallest_covering_draw`; 0 when
+        the fixed point converges).
 
         Side-effect-free: computes the gross amount without moving any money.
         """
@@ -1438,8 +1497,8 @@ class PaymentUnit:
         one_return = coordinator.single_return() and all(sizes_as_one_entry(member) for member in self.members)
         # In a model with more than one currency the draw is in the payment currency (what the banks receive).
         currency = self.currency if head.model.multi_currency else None
-        gross = 0.0
-        for _ in range(100):
+
+        def need(gross: float) -> float:
             if one_return:
                 draw = IncomeEntry(IncomeType.PRETAX_DISTRIBUTION, self._prospective_taxable(gross), currency=currency)
                 taxes = coordinator.tax_with(((head, draw),))
@@ -1451,10 +1510,21 @@ class PaymentUnit:
             needed = max(0.0, bills + taxes - bank)
             if max_withdrawal is not None:
                 needed = min(needed, max_withdrawal)
-            if abs(needed - gross) < 0.001:
-                return needed
+            return needed
+
+        gross = 0.0
+        iterates: list[tuple[float, float]] = []
+        for _ in range(100):
+            needed = need(gross)
+            if abs(needed - gross) < _SIZING_TOLERANCE:
+                return needed, 0.0
+            iterates.append((gross, needed))
             gross = needed
-        return gross
+        if abs(iterates[-1][1] - iterates[-1][0]) > _SIZING_CYCLE:
+            found = _smallest_covering_draw(need, iterates)
+            if found is not None:
+                return found
+        return gross, 0.0
 
     def _prospective_entries(self, gross: float) -> "list[tuple[Person, IncomeEntry]]":
         """The entries a tax-deferred draw of ``gross`` would book, as hypothetical additions, member by member in

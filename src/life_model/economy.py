@@ -6,8 +6,8 @@
 """Economy-wide rate provider for a simulation.
 
 A single :class:`EconomyModel` agent exists per :class:`~life_model.model.LifeModel`. It answers
-queries for the rates that drive the rest of the model — inflation, wage growth, and the returns on
-cash, bonds, equities, and homes — per month (:meth:`EconomyModel.monthly_rate`, what monthly flows
+queries for the rates that drive the rest of the model — inflation, wage growth, the returns on
+cash, bonds, equities, and homes, and a market mortgage rate derived from the bond series — per month (:meth:`EconomyModel.monthly_rate`, what monthly flows
 such as account growth use) and per year (:meth:`EconomyModel.rate`, what annual decisions such as
 raises, cost-of-living adjustments and tax indexation use). Accounts, salaries, spending, and housing
 consult the economy instead of owning their own frozen rate constants, so a whole simulation can be
@@ -42,8 +42,9 @@ if TYPE_CHECKING:
     from .config.models import CurrencyEconomyConfig
     from .model import LifeModel
 
-# The rates the economy provides, in the fixed order used to build correlated draws.
-RATE_NAMES = (
+#: The rates the economy resolves from its configuration (fixed constants, a path, or random draws), in the fixed
+#: order used to build correlated draws.
+DRAWN_RATE_NAMES = (
     "inflation",
     "wage_growth",
     "equity_return",
@@ -51,6 +52,11 @@ RATE_NAMES = (
     "cash_yield",
     "home_appreciation",
 )
+#: The market mortgage rate: a spread over the long rate the bond series implies (see
+#: :meth:`CurrencyEconomy.mortgage_rates`). It draws nothing of its own, so the drawn series are unchanged by it.
+MORTGAGE_RATE = "mortgage_rate"
+#: Every rate the economy provides.
+RATE_NAMES = (*DRAWN_RATE_NAMES, MORTGAGE_RATE)
 
 
 def annual_to_monthly(percent: float) -> float:
@@ -88,8 +94,8 @@ class MissingCurrencyEconomyError(ValueError):
 
 
 class CurrencyEconomy:
-    """One currency's six rate series (inflation, wage growth, equity, bond, cash, home), resolved a year
-    at a time and cached.
+    """One currency's rate series (inflation, wage growth, equity, bond, cash, home, and the mortgage rate derived
+    from the bond series), resolved a year at a time and cached.
 
     ``rng`` is None for the reporting currency, which draws from the model's main stream
     (``model.random``); another currency names its child generator (``model.rng_for(rng)``), created
@@ -110,6 +116,8 @@ class CurrencyEconomy:
         self.equity_shocks: dict[int, list[float]] = {}
         # The standardized AR(1) state of each series (stochastic mode).
         self.ar_state: dict[str, float] = {}
+        # The long rate's gap from its level at the end of the last month resolved (see mortgage_rates).
+        self.long_rate_gap = 0.0
         self._cholesky = None
         # Optional ``(year, annual_rates) -> annual_rates`` hook (see EconomyModel.set_year_adjuster).
         self.year_adjuster = None
@@ -140,13 +148,51 @@ class CurrencyEconomy:
         mode = self.config.mode
         if mode == "fixed":
             annual = self._fixed_rates()
-            return {name: [annual_to_monthly(rate)] * 12 for name, rate in annual.items()}, annual
-        if mode == "path":
-            return self._path_rates(year)
-        if mode == "stochastic":
+            monthly = {name: [annual_to_monthly(rate)] * 12 for name, rate in annual.items()}
+        elif mode == "path":
+            monthly, annual = self._path_rates(year)
+        elif mode == "stochastic":
             monthly = self._stochastic_year(year)
-            return monthly, {name: compound_months(months) for name, months in monthly.items()}
-        raise ValueError(f"Unknown economy mode {mode!r}")
+            annual = {name: compound_months(months) for name, months in monthly.items()}
+        else:
+            raise ValueError(f"Unknown economy mode {mode!r}")
+        levels = self.mortgage_rates(year, monthly["bond_return"])
+        monthly[MORTGAGE_RATE] = [annual_to_monthly(level) for level in levels]
+        annual[MORTGAGE_RATE] = levels[0] if len(set(levels)) == 1 else compound_months(monthly[MORTGAGE_RATE])
+        return monthly, annual
+
+    def _bond_level(self) -> float:
+        """The long rate's level: the bond series' long-run return (a bond held at a constant yield returns its
+        yield), ``bond_return`` in fixed and path modes, ``stochastic.bond_mean`` in stochastic mode."""
+        return self.config.stochastic.bond_mean if self.config.mode == "stochastic" else self.config.bond_return
+
+    def mortgage_rates(self, year: int, bond_monthly: list[float]) -> list[float]:
+        """The year's twelve market mortgage rates (annual percent in force each month), from its bond returns.
+
+        The long rate is the yield the bond series implies: its level (:meth:`_bond_level`), moved each month by the
+        bond return's surprise against the level's monthly return through the duration relation (a return of
+        ``r ~ y - D * dy``: a month of high bond returns is a month of falling rates), and reverting to the level
+        with monthly ``persistence``. The mortgage rate is that long rate plus ``spread``, at least ``floor``
+        (``economy.mortgage``). A path's ``mortgage_rate`` entries (an annual rate, for a year or a month) replace
+        it. Called once per year, in order, as the year resolves; it draws nothing."""
+        cfg = self.config.mortgage
+        level = self._bond_level()
+        expected = annual_to_monthly(level)
+        gap = self.long_rate_gap
+        levels = []
+        for bond in bond_monthly:
+            gap = cfg.persistence * gap - (bond - expected) / cfg.bond_duration
+            levels.append(max(cfg.floor, level + gap + cfg.spread))
+        self.long_rate_gap = gap
+        if self.config.mode == "path":
+            series = self.config.paths.get(MORTGAGE_RATE, {})
+            if year in series:
+                levels = [float(series[year])] * 12
+            for month in range(1, 13):
+                key = path_month_key(year, month)
+                if key in series:
+                    levels[month - 1] = float(series[key])
+        return levels
 
     def _fixed_rates(self) -> dict[str, float]:
         c = self.config
@@ -163,7 +209,7 @@ class CurrencyEconomy:
         annual = self._fixed_rates()
         monthly: dict[str, list[float]] = {}
         for name in self.config.paths:
-            if name not in annual:
+            if name not in RATE_NAMES:
                 raise ValueError(f"Unknown economy path rate {name!r}; expected one of {RATE_NAMES}")
         for name, base in annual.items():
             series = self.config.paths.get(name, {})
@@ -184,8 +230,8 @@ class CurrencyEconomy:
         s = self.config.stochastic
         phi = dict(s.autocorrelation)
         for name in phi:
-            if name not in RATE_NAMES:
-                raise ValueError(f"Unknown autocorrelation rate {name!r}; expected one of {RATE_NAMES}")
+            if name not in DRAWN_RATE_NAMES:
+                raise ValueError(f"Unknown autocorrelation rate {name!r}; expected one of {DRAWN_RATE_NAMES}")
         rng = self._random()
         sqrt12 = math.sqrt(12)
         params = {
@@ -196,7 +242,7 @@ class CurrencyEconomy:
             "cash_yield": (s.cash_yield_mean, s.cash_yield_vol),
             "home_appreciation": (s.home_appreciation_mean, s.home_appreciation_vol),
         }
-        monthly: dict[str, list[float]] = {name: [] for name in RATE_NAMES}
+        monthly: dict[str, list[float]] = {name: [] for name in DRAWN_RATE_NAMES}
         equity_shocks: list[float] = []
         for _month in range(12):
             # Correlated equity/bond/inflation shocks via a Cholesky factor of the correlation matrix,
@@ -212,7 +258,7 @@ class CurrencyEconomy:
                 "wage_growth": rng.gauss(0, 1),
                 "home_appreciation": rng.gauss(0, 1),
             }
-            for name in RATE_NAMES:
+            for name in DRAWN_RATE_NAMES:
                 mean, vol = params[name]
                 z = shocks[name]
                 rho = phi.get(name, 0.0)
@@ -402,6 +448,15 @@ class EconomyModel(LifeModelAgent):
 
     def home_appreciation(self, year: int | None = None, *, currency: str | None = None) -> float:
         return self.rate("home_appreciation", year, currency=currency)
+
+    def mortgage_rate(self, year: int | None = None, month: int | None = None, *, currency: str | None = None) -> float:
+        """The market mortgage rate (annual percent): the rate in force in ``month`` of ``year`` when a month is
+        given, else the year's (the compound of its months). Defaults to the current year; read a year once it is
+        being simulated (asking for a later year resolves it early, as for any series)."""
+        if month is None:
+            return self.rate(MORTGAGE_RATE, year, currency=currency)
+        monthly = self.monthly_rate(MORTGAGE_RATE, year, month, currency=currency)
+        return ((1 + monthly / 100) ** 12 - 1) * 100
 
     def cumulative_inflation(self, year: int, month: int | None = None, *, currency: str | None = None) -> float:
         """Cumulative price level (deflator) of ``currency`` (the reporting currency when None) from the

@@ -88,6 +88,23 @@ class TestSpecErrors(unittest.TestCase):
         data["events"] = [{"at": {"age": 61}, "person": "alex", "action": "claim_social_security"}]
         self.assertEqual(codes(validate_spec(data)), ["ss_claim_too_early"])
 
+    def test_social_security_earnings_before_1978(self):
+        # Credits before 1978 were earned per calendar quarter, which a yearly earnings record does not give.
+        ss = {"claim_age": 70, "fra_from_birth_year": True, "earnings_history": {1977: 9000, 1978: 10000}}
+        data = minimal(age=70, jobs=[], social_security=ss)
+        findings = validate_spec(data)
+        self.assertEqual(codes(findings), ["ss_earnings_before_1978"])
+        self.assertEqual(findings[0].level, ERROR)
+        self.assertEqual(findings[0].path, "people[0].social_security.earnings_history")
+        self.assertIn("1977", findings[0].message)
+        self.assertIn("1978", findings[0].fix)
+        data["people"][0]["us"] = {"social_security": data["people"][0].pop("social_security")}
+        self.assertEqual([f.path for f in validate_spec(data)], ["people[0].us.social_security.earnings_history"])
+        # The record from 1978 on is accepted, and the engine runs it.
+        data = minimal(age=70, jobs=[], social_security={**ss, "earnings_history": {1978: 10000}})
+        self.assertEqual(validate_spec(data), [])
+        build_model(spec_of(data), seed=1).run()
+
     def test_not_yet_supported_fields_and_kinds(self):
         data = minimal()
         data["people"][0]["birth"] = "1986-04"

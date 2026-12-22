@@ -20,7 +20,8 @@ produces those results. They run once a year, at the year end (after December's 
   month the tax unit ended with cash above its floor (cash is spent before anything is sold): the
   waterfall runs monthly, so a draw in a lean month is legitimate even when later months' pay refills
   the bank, and money that reached the bank after the month's last draw (a year-end insurance payout,
-  a tax refund) does not count;
+  a tax refund) does not count, nor does a draw's recorded ``surplus`` (cash a draw had to leave because any
+  smaller draw would have raised the tax by more than it saved: one crossing a credit's income threshold);
 * ``no_income_after_job_end``: no wages, bonus or vests from an employer after the job ended;
 * ``payroll_maximums``: each payroll item is its rate on the wages up to its yearly maximum, per worker and
   as each tax system parameterizes it (the U.S.: Social Security tax is 6.2% of wages up to the year's wage
@@ -473,15 +474,22 @@ def no_draw_above_cash_floor(ctx: YearContext) -> list[Violation]:
     should have been spent before anything taxable was sold. The waterfall pays each
     month's bills (December's also funds the year's taxes), so the rule looks at the draw's month: a
     draw in a lean month is fine when a later month's pay refills the bank, and money that reached the
-    banks after the month's last draw does not count. Reported once per unit and year, at the first
-    offending month. The units are the year's filing units in every system (``ctx.units``); each person is checked in
+    banks after the month's last draw does not count. Nor does the ``surplus`` a draw event records: the cash a
+    draw had to leave because any smaller one would have raised the tax by more than it saved (a draw crossing the
+    income threshold of a credit lost below it), which the waterfall sizes to the smallest such draw. Reported once
+    per unit and year, at the first offending month. The units are the year's filing units in every system
+    (``ctx.units``); each person is checked in
     the first unit that holds them."""
     floor = getattr(ctx.model, "cash_floor", DEFAULT_CASH_FLOOR)
     draws: dict[tuple[int, int | None], float] = {}
+    surpluses: dict[tuple[int, int | None], float] = {}
     for event in ctx.events:
         if event.kind.value in _WATERFALL_DRAW_KINDS and event.person_id is not None and event.amount:
             key = (event.person_id, getattr(event, "month", None) if ctx.months else None)
             draws[key] = draws.get(key, 0.0) + event.amount
+            surplus = event.details.get("surplus", 0.0)
+            if surplus:
+                surpluses[key] = surpluses.get(key, 0.0) + surplus
     if not draws:
         return []
     violations = []
@@ -502,6 +510,7 @@ def no_draw_above_cash_floor(ctx: YearContext) -> list[Violation]:
             cash = sum(sheet._value(label, sheet.lines[label]) for label in banks) - _inflows_after_last_draw(
                 ctx, month, set(banks)
             )
+            cash -= sum(amount for (person, m), amount in surpluses.items() if person in members and m == month)
             if cash > floor + CASH_FLOOR_TOLERANCE:
                 names = ", ".join(unit.member_names)
                 when = "year" if month is None else f"month ({ctx.year}-{month:02d})"

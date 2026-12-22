@@ -7,8 +7,9 @@ What to change in your code when a release moves, renames or removes something.
 0.6.0 makes life-model multi-country: every country, the United States included, is a *pack* under
 `life_model/countries/<cc>/` that plugs into a country-neutral engine ([Countries and tax systems](countries.md)).
 Nothing is removed. Household specs, CLI flags, output column titles, `result.json` fields and the Python names you
-used keep working without a warning, and the restructuring changes no U.S. household's results. What changes for
-your code is where the U.S. modules live, and which neutral names you may now meet.
+used keep working without a warning, and the restructuring changes no U.S. household's results; the
+corrected rules listed at the end of this section change some. What changes for your code is where the U.S. modules live,
+and which neutral names you may now meet.
 
 ### Moved import paths
 
@@ -122,6 +123,28 @@ warning. You need to change nothing, but new code, and code for another country,
   them, so a U.S. household is unaffected. A new country's cost levels are an error until its pack fills them in;
   Canada's are the `cost_levels` feature, so a Canadian household with a child, long-term care or healthcare costs
   at a death is refused until that feature is done.
+
+### Corrected rules
+
+These change the results of the U.S. households they apply to. Most households see none of them.
+
+- **Phase-outs** of the IRA deduction, Roth contributions and student loan interest count taxable Social Security, in
+  the worksheets' order; the Roth limit leaves out the income of a Roth conversion.
+- **Roth conversions** (from a traditional IRA or inside a 401(k)) take the year's remaining required distribution
+  first, distributed rather than converted.
+- **A `max` 401(k) election made mid-year** defers the year's remaining room over the remaining paychecks.
+- **HSA limits** stop at Medicare enrollment, and count only covered months when the account states its coverage
+  (`hdhp_start`, `hdhp_end`).
+- **Social Security** starts at the earliest in the first month a person is 62 throughout, and an optional day of
+  birth moves the dates of someone born on the 1st or 2nd.
+- **A year-end draw** near an income threshold where a credit is lost is sized to cover the year's bills.
+- **A scheduled job change** of someone who has died does nothing. It used to hire and pay them.
+- **A job's ranged bonus** draws from its own random stream, so seeded stochastic runs of a household with one change.
+
+New and optional: `economy.mortgage` and a `refinance` event without a rate (the market's is used),
+`spending.survivor_pct` (the share of a deceased spouse's living budget the survivor keeps; 0 as before), payroll HSA
+deferrals in `change_contribution` events, and `life_model.spec.live.apply_event` (a spec event applied to a running
+model).
 
 ## Upgrading to 0.5.0
 

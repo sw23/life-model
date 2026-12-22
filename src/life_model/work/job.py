@@ -331,6 +331,9 @@ class Job(LifeModelAgent):
             raise ValueError("end_year is before start_year")
         if bonus is not None:
             salary.bonus_plan = bonus
+        # The ranged bonus's streams are named for the job, not its place in construction order.
+        born = f"{owner.birth_year}-{owner.birth_month}"
+        salary.bonus_stream = f"bonus:{owner.name}|{born}|{company}|{role}|{self.start}"
         if raises is not None:
             salary.raises = dict(raises)
         self._signon_paid = False
@@ -521,6 +524,18 @@ class Job(LifeModelAgent):
         if self.start is not None and year < self.start[0]:
             return False
         return self.end is None or year <= self.end[0]
+
+    def pay_months_left(self) -> list[int]:
+        """The months of this year, from the current one, in which the job is scheduled to pay (inside its start and
+        end months; none once retired). A retirement by age is not scheduled: the job pays until it happens."""
+        if self.retired:
+            return []
+        year = self.model.year
+        return [
+            month
+            for month in range(self.model.month, 13)
+            if (self.start is None or (year, month) >= self.start) and (self.end is None or (year, month) <= self.end)
+        ]
 
     @property
     def pays_this_month(self) -> bool:
@@ -946,10 +961,10 @@ class Bonus:
     """A job's bonus as the offer letter states it.
 
     The year's bonus is ``target_pct`` of base salary plus ``fixed_annual`` dollars, scaled by a payout
-    multiplier drawn each year (uniformly, from the model's seeded random stream) between the two
-    percentages of ``range_pct`` (e.g. ``(50, 150)``: half to one and a half times target), or exactly the
-    target without a range. ``signon`` is a one-time bonus paid with the job's first paycheck. The yearly
-    bonus is paid in ``Salary.bonus_month``.
+    multiplier drawn each year (uniformly, from the job's own seeded stream for that year:
+    :attr:`Salary.bonus_stream`) between the two percentages of ``range_pct`` (e.g. ``(50, 150)``: half to one
+    and a half times target), or exactly the target without a range. ``signon`` is a one-time bonus paid with the
+    job's first paycheck. The yearly bonus is paid in ``Salary.bonus_month``.
     """
 
     target_pct: float = 0.0
@@ -1013,6 +1028,10 @@ class Salary(LifeModelAgent):
         #: ``{year: percent}`` raises taking effect in those years.
         self.raises: dict[int, float] = dict(raises or {})
         self._multiplier: tuple[int, float] | None = None
+        #: Name of the random streams a ranged bonus draws from, one per year (``model.rng_for(f"{name}:{year}")``):
+        #: the job paying the salary sets it from its owner, company, role and start, so a year's multiplier depends
+        #: only on the model seed, the job and the year.
+        self.bonus_stream = f"bonus:salary:{self.unique_id}"
         #: The person paid this salary (set by ``Job``).
         self.owner = None
 
@@ -1037,13 +1056,18 @@ class Salary(LifeModelAgent):
         return (self.base * plan.target_pct / 100 + plan.fixed_annual) * self._payout_multiplier(plan)
 
     def _payout_multiplier(self, plan: "Bonus") -> float:
-        """The year's payout multiplier (drawn once a year when the bonus has a range)."""
+        """The year's payout multiplier (drawn once a year when the bonus has a range).
+
+        It is drawn from the job's own stream for the year, never the model's main stream (which the stochastic
+        economy and mortality draw from), so when or whether the bonus is read (a maximum 401(k) deferral reads it
+        at the start of the year, a retirement stops reading it) changes no other draw."""
         if plan.range_pct is None:
             return 1.0
         year = self.model.year
         if self._multiplier is None or self._multiplier[0] != year:
             low, high = plan.range_pct
-            self._multiplier = (year, self.model.random.uniform(low, high) / 100)
+            rng = self.model.rng_for(f"{self.bonus_stream}:{year}")
+            self._multiplier = (year, rng.uniform(low, high) / 100)
         return self._multiplier[1]
 
     @property

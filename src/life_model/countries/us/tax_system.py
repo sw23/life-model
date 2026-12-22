@@ -296,8 +296,9 @@ class USTaxSystem(TaxSystemDefaults):
 
     def expected_unpaid(self, unit: FilingUnit, year: int, inputs: "TaxInputs | None" = None) -> float:
         """The projected year's tax accrued so far, less withholding and estimates paid
-        (``USFilingUnit.expected_unpaid_tax``)."""
-        return self._tax_unit(unit, year).expected_unpaid_tax()
+        (``USFilingUnit.expected_unpaid_tax``). It leaves the ledgers as the projection recorded them: the
+        coordinator, which asks, decides whether they are put back."""
+        return self._tax_unit(unit, year).expected_unpaid_tax(refresh_ledger=True)
 
     @staticmethod
     def _check_inputs(inputs: TaxInputs, tax_unit: "USFilingUnit | None" = None) -> None:

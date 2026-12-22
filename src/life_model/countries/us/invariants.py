@@ -46,7 +46,8 @@ def _contributions_by(ctx: YearContext) -> dict[str, dict[int, float]]:
 def contribution_limits(ctx: YearContext) -> list[Violation]:
     """Contributions stay within the year's limits: 402(g) elective deferrals (plus the age-50
     catch-up) across a person's 401(k)s, 415(c) annual additions per plan, the shared IRA limit (plus
-    the age-50 catch-up) and the HSA limit for the coverage (plus the age-55 catch-up)."""
+    the age-50 catch-up) and the HSA limit for the coverage (plus the age-55 catch-up), a twelfth of each for every
+    month of HDHP coverage."""
     from .agents.hsa import HealthSavingsAccount, HSAType
     from .agents.job401k import Job401kAccount
     from .agents.roth_ira import RothIRA
@@ -58,7 +59,7 @@ def contribution_limits(ctx: YearContext) -> list[Violation]:
     people = ctx.people()
     deferrals: dict[int, float] = {}
     ira: dict[int, float] = {}
-    hsa: dict[int, tuple[float, float]] = {}
+    hsa: dict[int, tuple[float, list[tuple[float, int]]]] = {}
     additions: dict[str, float] = {}
     for label, by_person in _contributions_by(ctx).items():
         account = agents.get(label)
@@ -75,8 +76,8 @@ def contribution_limits(ctx: YearContext) -> list[Violation]:
             base = config.accounts.hsa.contribution_limit_family
             if account.hsa_type != HSAType.FAMILY:
                 base = config.accounts.hsa.contribution_limit
-            paid, limit = hsa.get(owner, (0.0, 0.0))
-            hsa[owner] = (paid + total, max(limit, base))
+            paid, coverages = hsa.get(owner, (0.0, []))
+            hsa[owner] = (paid + total, [*coverages, (base, account.eligible_months(ctx.year))])
     from .employer_plans import AFTER_TAX_401K_CAUSE, SELF_EMPLOYED_EMPLOYER_CAUSE
 
     for entry in ctx.entries:
@@ -120,9 +121,10 @@ def contribution_limits(ctx: YearContext) -> list[Violation]:
         limit = config.retirement.ira.contribution_limit + (params.limit_ira_catch_up if age and age >= 50 else 0)
         over(person_id, paid, limit, "IRA contributions")
     hsa_config = config.accounts.hsa
-    for person_id, (paid, base) in hsa.items():
+    for person_id, (paid, coverages) in hsa.items():
         age = age_of(person_id)
-        limit = base + (hsa_config.catch_up_amount if age is not None and age >= hsa_config.catch_up_age else 0)
+        catch_up = hsa_config.catch_up_amount if age is not None and age >= hsa_config.catch_up_age else 0
+        limit = max((base + catch_up) * (1.0 if months == 12 else months / 12) for base, months in coverages)
         over(person_id, paid, limit, "HSA contributions")
     return violations
 

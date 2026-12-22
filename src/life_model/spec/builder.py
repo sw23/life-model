@@ -99,6 +99,8 @@ class BuiltHousehold:
     life_events: Any = None
     #: Ids of homes whose purchase was skipped because the buyer had died; later events on them skip too.
     skipped_homes: set[str] = field(default_factory=set)
+    #: The spec events applied to the running model (:mod:`life_model.spec.live`), validated and dated, in order.
+    live_events: list[Any] = field(default_factory=list)
 
     def item(self, key: str) -> Any:
         """The agent built for ``key`` (``KeyError`` when absent)."""
@@ -540,6 +542,19 @@ class _Builder:
         #: The country of a residence the spec gives without one: ``meta.default_country``, else the model's.
         self.default_country: str = spec.meta.default_country or model.default_country
 
+    @classmethod
+    def resume(cls, built: BuiltHousehold, spec: s.HouseholdSpec) -> "_Builder":
+        """A builder around a household already built (``model.household``), for building an event's agents into
+        the running model (:mod:`life_model.spec.live`): the same model, family and item map, reading ``spec`` (the
+        built spec with the events applied since). Nothing is constructed."""
+        builder = cls.__new__(cls)
+        builder.model = built.model
+        builder.spec = spec
+        builder.family = built.family
+        builder.built = built
+        builder.default_country = spec.meta.default_country or built.model.default_country
+        return builder
+
     # --- helpers ---
 
     def _register(self, person_spec: s.Person, collection: str, index: int, item: Any, agent: Any) -> None:
@@ -604,6 +619,7 @@ class _Builder:
                 growth_pct=_growth(p.spending.growth_pct),
                 categories=_spending_lines(p.spending.categories),
                 schedule=[tuple(step) for step in p.spending.schedule] if p.spending.schedule else None,
+                survivor_pct=p.spending.survivor_pct,
             )
         person = Person(
             family=self.family,
@@ -616,6 +632,7 @@ class _Builder:
             death_age=p.death_age,
             **self.initial_residence(p),
             birth=p.birth,
+            birth_day=p.birth_day,
             residency=[self.residency_entry(entry) for entry in p.residency] if p.residency else None,
             citizenships=_citizenships(p.citizenship),
             **self.build_stage("person", p),
@@ -702,6 +719,8 @@ class _Builder:
             growth_pct=_growth(spending.growth_pct),
             categories=_spending_lines(spending.categories),
             schedule=[tuple(step) for step in spending.schedule] if spending.schedule else None,
+            # A new budget that does not give the percent keeps the current one.
+            survivor_pct=spending.survivor_pct if "survivor_pct" in spending.model_fields_set else None,
         )
 
     # --- jobs ---

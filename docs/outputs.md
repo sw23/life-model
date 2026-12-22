@@ -393,8 +393,8 @@ notebook table (`_repr_html_`) shows the life story; detail kinds are kept but n
 | `policy_lapsed` |  | A life insurance policy lapsed (cause: non-payment, or a loan above the cash value). |
 | `annuitized` |  | An annuity converted to income payments (amount: reserve; details: monthly_payout). |
 | `inheritance` |  | Assets passed at a death (estate, designated account, trust payout, inherited IRA done). |
-| `forced_sale` | yes | Detail: the payment waterfall sold brokerage holdings (amount, account, cause). |
-| `pretax_withdrawal` | yes | Detail: the waterfall withdrew pre-tax money (amount; details: target = the solver's size). |
+| `forced_sale` | yes | Detail: the payment waterfall sold brokerage holdings (amount, account, cause; details: surplus when the sale had to leave cash in the bank, as for pretax_withdrawal). |
+| `pretax_withdrawal` | yes | Detail: the waterfall withdrew pre-tax money (amount; details: target = the solver's size, and surplus when the draw had to leave cash in the bank: any smaller draw would have raised the tax by more than it saved, as when crossing the income threshold of a credit lost below it). |
 | `withdrawal` | yes | Detail: the waterfall drew Roth money. |
 | `rmd` | yes | Detail: a required minimum distribution (amount, account). |
 | `penalty` | yes | Detail: an additional tax settled with the year's return (amount; cause: its source). |
@@ -413,6 +413,7 @@ notebook table (`_repr_html_`) shows the life story; detail kinds are kept but n
 | `mortality_table_switched` |  | The person's mortality table became the new country's (details: from_country, to_country, table: None for a country without one). |
 | `spending_converted` |  | The spending budget was converted into the new country's currency at the month's rate and grows with that currency's inflation (amount: the new base; details: from_currency, to_currency, rate, old_base). |
 | `spending_replaced` |  | The move's new_spending replaced the spending budget (base, growth, lines and schedule), in the new country's currency (amount: the new base; details: from_currency, to_currency, rate, old_base). |
+| `spending_inherited` |  | At a death, the deceased's spending.survivor_pct share of their living budget joined the surviving spouse's (person: the survivor; amount: the base added a year, in the survivor's spending currency; details: survivor_pct, from_base, survivor_base_before, lines: the categorized amounts added by name, and from_currency, to_currency, rate when the budgets' currencies differ). |
 | `job_ended_by_move` |  | A job in the old country ended because its owner moved to a country it is not remote_from (cause: the company; details: country). |
 | `job_kept_remote` |  | A job in the old country continues after the move because it is remote_from the new country; its pay is converted into the payee's bank currency (cause: the company; details: country). |
 | `account_converted` |  | An account became another kind of its country at the age its rules force it to (an RRSP becoming a RRIF; account; details: from_kind, to_kind). |
