@@ -57,6 +57,13 @@ fire in the engine's `events` stage, after the year's income and before the tax 
 year, so their effects apply to the year they are dated. An event dated before `start_year` is an
 error: put what already happened into the starting state (for example a marriage in
 `relationships`).
+
+**Events in a running model.** `life_model.spec.live.apply_event(model, event)` applies one event (the data
+of an `events[]` entry; `at` defaults to the month about to be simulated) to a model built from a spec,
+between two months, and `schedule_event(model, event)` schedules one for a later month. The event is checked
+by the schema and the validator against the spec with the events applied so far, and gives the same run as
+the event dated that month in the spec. `die` and `divorce` cannot be applied live; a public pension claim is
+refused once the claim has started or when it would start before that month.
 """
 
 

@@ -267,6 +267,8 @@ def accounts(context: Any) -> list:
                     account.employer_contribution, cfg.accounts.hsa.default_employer_contribution
                 ),
                 contribution_limit_annual=account._contribution_limit_override,
+                hdhp_start=_coverage_month(account.hdhp_start),
+                hdhp_end=_coverage_month(account.hdhp_end),
                 basis=None if abs(account.contribution_basis - account.balance) < 0.005 else account.contribution_basis,
                 **invest(account),
                 **situs(account),
@@ -354,3 +356,8 @@ EXTRACTORS = {
     "person": person_fields,
     "marriage": marriage_fields,
 }
+
+
+def _coverage_month(month: "tuple[int, int] | None") -> "str | None":
+    """An HSA's HDHP coverage month as the spec writes it (``YYYY-MM``)."""
+    return None if month is None else f"{month[0]:04d}-{month[1]:02d}"

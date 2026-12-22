@@ -120,6 +120,8 @@ def build_hsa(context: Any) -> Any:
         employer_contribution_annual=account.employer_contribution_annual,
         growth_pct=context.growth(account.growth_pct),
         basis=account.basis,
+        hdhp_start=account.hdhp_start,
+        hdhp_end=account.hdhp_end,
         **context.investment,
         **context.situs(account),
     )

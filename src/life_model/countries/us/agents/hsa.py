@@ -42,6 +42,8 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
         expense_ratio_pct: float = 0.0,
         jurisdiction: "Jurisdiction | str | None" = None,
         currency: str | None = None,
+        hdhp_start: "tuple[int, int] | str | None" = None,
+        hdhp_end: "tuple[int, int] | str | None" = None,
     ):
         """Models a Health Savings Account (HSA).
 
@@ -49,6 +51,12 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
         contribution limit (including the age-55 catch-up), and counts employer contributions against
         that limit. Payroll contributions (employee and employer) come through the job's
         :class:`~life_model.countries.us.payroll_deductions.PayrollDeductions`.
+
+        The limit is the year's for the months of HDHP coverage (IRC §223(b)(2)): a twelfth of the self-only or
+        family limit, and of the age-55 catch-up, for each month from ``hdhp_start`` to ``hdhp_end`` (Form 8889,
+        line 3 worksheet and line 7). Unset, the owner is covered every month. A month the owner is entitled to
+        Medicare is not an eligible month (§223(b)(7)): for an owner with Medicare, from the month of the Medicare
+        eligibility age. The last-month rule (§223(b)(8)) is not modelled: the engine has no testing period.
 
         Args:
             owner: The person who owns this HSA.
@@ -65,7 +73,13 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
                 HSA distribution is tax-free for medical costs and fully taxable otherwise.
             allocation: Target allocation in percent by asset class, rebalanced yearly.
             expense_ratio_pct: Fund expense ratio (percent a year).
+            hdhp_start: First month of HDHP coverage, ``(year, month)`` or ``"YYYY-MM"``; None: covered before the
+                run (keyword-only).
+            hdhp_end: Last month of HDHP coverage, inclusive; None: covered from then on (keyword-only).
         """
+        start, end = _month(hdhp_start), _month(hdhp_end)
+        if start is not None and end is not None and end < start:
+            raise ValueError(f"hdhp_end {end} is before hdhp_start {start}")
         person = owner
         contribution_limit = contribution_limit_annual
         employer_contribution = employer_contribution_annual
@@ -83,17 +97,42 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
             currency=currency,
         )
         self.hsa_type = hsa_type
+        #: The first and last month of HDHP coverage (``(year, month)``), None when open.
+        self.hdhp_start, self.hdhp_end = start, end
         self._contribution_limit_override = contribution_limit
         self.employer_contribution = employer_contribution
         self.model.registries.hsa_accounts.register(person, self)
 
     def annual_contribution_limit(self) -> float:
-        """Self-only or family limit for the year, plus the age-55 catch-up.
+        """Self-only or family limit for the year, plus the age-55 catch-up, for the months of HDHP coverage
+        (:meth:`eligible_months`, a twelfth each; the override, when given, as given).
 
         Employer contributions count against this same limit (they are deducted from the room in
         :meth:`step`). The limit is the kind's rule (``countries.us.accounts.US_HSA_LIMIT``).
         """
-        return super().annual_contribution_limit()
+        limit = super().annual_contribution_limit()
+        if self._contribution_limit_override is not None:
+            return limit
+        months = self.eligible_months(self.model.year)
+        return limit if months == 12 else limit * months / 12
+
+    def eligible_months(self, year: int) -> int:
+        """The months of ``year`` the owner is an eligible individual: covered by the HDHP (``hdhp_start`` to
+        ``hdhp_end``) and not entitled to Medicare (IRC §223(b)(7)), which the engine takes to be from the month the
+        owner reaches the Medicare eligibility age when the household gives them Medicare (``Person.medicare``)."""
+        end = self.hdhp_end
+        if self.person.medicare:
+            age = self.model.config.healthcare.medicare.eligibility_age
+            year_of, month_of = self.person.get_period_at_age(age)
+            last = (year_of - 1, 12) if month_of == 1 else (year_of, month_of - 1)
+            end = last if end is None else min(end, last)
+        if self.hdhp_start is None and end is None:
+            return 12
+        return sum(
+            1
+            for month in range(1, 13)
+            if (self.hdhp_start is None or (year, month) >= self.hdhp_start) and (end is None or (year, month) <= end)
+        )
 
     def contribute(self, amount: float, **kwargs) -> float:
         """Contribute up to the remaining limit; the owner's contribution is deductible.
@@ -197,3 +236,17 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
                 lambda: [(a.balance, a.currency) for a in accounts],
             )
         ]
+
+
+def _month(value: "tuple[int, int] | str | None") -> "tuple[int, int] | None":
+    """A coverage month as ``(year, month)``: ``"YYYY-MM"`` or a pair; None passes through."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        from ....model import parse_year_month
+
+        return parse_year_month(value)
+    year, month = int(value[0]), int(value[1])
+    if not 1 <= month <= 12:
+        raise ValueError(f"month must be 1-12, got {month}")
+    return year, month

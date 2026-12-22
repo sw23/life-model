@@ -285,9 +285,23 @@ class TaxCoordinator:
         versions = tuple(getattr(member.income, "version", None) for member in self.unit.members)
         return (self.year, model.month, len(model.ledger.entries), versions)
 
-    def expected_unpaid_tax(self) -> float:
+    def expected_unpaid_tax(self, *, refresh_ledger: bool = False) -> float:
         """The tax the year's income so far owes beyond what has been withheld or paid toward it, across every
-        system, in the payment currency (the hold-back of optional payments funded from the bank)."""
+        system, in the payment currency (the hold-back of optional payments funded from the bank).
+
+        A pure read: the members' income ledgers are put back as they were (:func:`~life_model.tax.income.
+        preserved_income`), so asking between months changes nothing later. ``refresh_ledger=True`` leaves them as
+        the projection's last computation, on the year's income so far, recorded them (the U.S. return's taxable
+        share of public pension benefits, which the year-end adjustments read before anything recomputes it): the
+        engine's own callers ask that way, and their outputs depend on it."""
+        if not refresh_ledger:
+            from .tax.income import preserved_income
+
+            with preserved_income(self.unit.members):
+                return self._expected_unpaid_tax()
+        return self._expected_unpaid_tax()
+
+    def _expected_unpaid_tax(self) -> float:
         year = self.year
         total = None
         for system, units in self._systems_and_units():
@@ -304,7 +318,14 @@ class TaxCoordinator:
 
     def results(self) -> list[TaxResult]:
         """Every system's :class:`~life_model.tax_system.TaxResult` for each of its filing units this year, in
-        order, from the income recorded so far (each system computed in full: heavy)."""
+        order, from the income recorded so far (each system computed in full: heavy). A pure read: the members'
+        income ledgers are put back as they were."""
+        from .tax.income import preserved_income
+
+        with preserved_income(self.unit.members):
+            return self._results()
+
+    def _results(self) -> list[TaxResult]:
         year = self.year
         results = []
         foreign = _Passed()

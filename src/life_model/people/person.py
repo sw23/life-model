@@ -155,6 +155,7 @@ class Person(LifeModelAgent):
         widowed_year: int | None = None,
         estimated_payments: Any = None,
         unpaid_bills_debt: float = 0.0,
+        birth_day: int | None = None,
     ):
         """Person
 
@@ -209,6 +210,9 @@ class Person(LifeModelAgent):
             estimated_payments (optional): Quarterly federal estimated tax payments
                 (:class:`~life_model.countries.us.tax.payments.EstimatedPayments`; keyword-only).
             unpaid_bills_debt (float, optional): Opening balance of unpaid bills due in the first month.
+            birth_day (int, optional): Day of the month of birth (keyword-only; needs ``birth``). A person attains an
+                age the day before the birthday, which a rule counting whole months of an age reads (the first month of
+                Social Security retirement benefits). None: unknown, and such a rule takes its general case.
         """
         if not math.isfinite(unpaid_bills_debt) or unpaid_bills_debt < 0:
             raise ValueError("Opening unpaid-bills debt must be finite and non-negative")
@@ -241,6 +245,15 @@ class Person(LifeModelAgent):
             self.birth_month_assumed = True
         if birth is not None:
             self.birth_month_assumed = False
+        if birth_day is not None:
+            import calendar
+
+            if birth is None:
+                raise ValueError(f"{name}: a birth_day needs the birth month (birth)")
+            if not 1 <= int(birth_day) <= calendar.monthrange(self.birth_year, self.birth_month)[1]:
+                raise ValueError(f"{name}: {self.birth_year}-{self.birth_month:02d} has no day {birth_day}")
+        #: Day of the month of birth (None: unknown).
+        self.birth_day: int | None = None if birth_day is None else int(birth_day)
         self.retirement_age = retirement_age
         self.spending = spending
         if getattr(spending, "person", None) is None:
@@ -1690,6 +1703,8 @@ class Person(LifeModelAgent):
             child lives with them, else single or head of household).
           * Pensions with a survivor election continue a reduced stream to a surviving spouse;
             single-life pensions and life-only annuities simply stop; no state estate taxes.
+          * The deceased's living budget ends with them, except the ``Spending.survivor_pct`` share that joins a
+            surviving spouse's budget (:meth:`_pass_spending_to`).
         """
         if self.is_deceased:
             return
@@ -2302,8 +2317,9 @@ class Person(LifeModelAgent):
                 pay_charge(self, inheritor, charge)
 
     def _apply_survivor_adjustments(self, spouse: "Person"):
-        """Update the surviving spouse: unlink marriage, schedule the filing-status change, and
-        approximate the Social Security survivor benefit."""
+        """Update the surviving spouse: unlink marriage, schedule the filing-status change, approximate the Social
+        Security survivor benefit and pass the ``survivor_pct`` share of the living budget."""
+        self._pass_spending_to(spouse)
         spouse.spouse = None
         spouse._widowed_year = self.model.year
         spouse.spouse_death_year = self.model.year
@@ -2316,6 +2332,73 @@ class Person(LifeModelAgent):
             if survivor is not None:
                 deceased_monthly = claim.pension.survivor(claim)
                 survivor.survivor_floor = max(getattr(survivor, "survivor_floor", 0.0), deceased_monthly)
+
+    def _pass_spending_to(self, spouse: "Person") -> None:
+        """Pass ``spending.survivor_pct`` percent of this person's living budget to the surviving ``spouse``'s.
+
+        What passes is the budget as it stands in the month of death (after its growth, the schedule steps reached
+        by then, this month's included, and any ``change_spending``): that share of the base joins the spouse's base,
+        and that share of each categorized line not yet ended is copied into the spouse's lines with its own period,
+        growth, years and essential flag. A copied line adds to the spouse's line of the same name when every term
+        but the amount matches, else it is kept as ``"<name> (<deceased's name>)"``. One-time expenses (pending or
+        paid) and the year's tallies do not pass. From then on the passed share is the spouse's: it grows with the
+        spouse's budget and the spouse's schedule steps and ``change_spending`` events apply to it; the deceased's
+        own later schedule steps and events never reach it. A budget in another currency than the spouse's is
+        converted at the month's rate. Nothing passes when the percent is 0 or the two share one budget object.
+        """
+        spending, target = self.spending, spouse.spending
+        if spending is None or target is None or spending is target or spending.person is not self:
+            return
+        pct = spending.survivor_pct
+        if not pct:
+            return
+        # The budget as it stands this month: a schedule step reached in the month of death counts.
+        spending._apply_schedule()
+        model = self.model
+        source_cc, target_cc = spending.currency, target.currency
+        converted = source_cc is not None and target_cc is not None and source_cc != target_cc
+        rate = model.fx.rate(source_cc, target_cc) if converted else 1.0
+        share = pct / 100 * rate
+        survivor_base_before = target.base
+        added_base = spending.base * share
+        target.base += added_base
+        added_lines: dict[str, float] = {}
+        year = model.year
+        for name, line in spending.categories.items():
+            if not line.amount or (line.end_year is not None and line.end_year < year):
+                continue
+            amount = line.amount * share
+            terms = _line_terms(line)
+            key, suffix = name, 1
+            while key in target.categories and _line_terms(target.categories[key]) != terms:
+                suffix += 1
+                key = f"{name} ({self.name})" if suffix == 2 else f"{name} ({self.name} {suffix - 1})"
+            if key in target.categories:
+                target.categories[key].amount += amount
+            else:
+                target.add_line(key, SpendingLine(amount, *terms))
+            added_lines[key] = added_lines.get(key, 0.0) + amount
+        spending.passed_to = spouse
+        from ..currency import format_money
+
+        money = format_money(added_base, target_cc or model.reporting_currency)
+        lines_text = f" and {len(added_lines)} spending line(s)" if added_lines else ""
+        fx = {"from_currency": source_cc, "to_currency": target_cc, "rate": rate} if converted else {}
+        model.event_log.add(
+            Event(
+                EventKind.SPENDING_INHERITED,
+                person=spouse,
+                amount=added_base,
+                cause=f"{self.name}'s death",
+                message=f"{spouse.name}'s spending budget took {pct:g}% of {self.name}'s: {money} a year more"
+                f"{lines_text}",
+                survivor_pct=pct,
+                from_base=spending.base,
+                survivor_base_before=survivor_base_before,
+                lines=added_lines,
+                **fx,
+            )
+        )
 
     def _remove_from_simulation(self):
         """Remove the deceased and any now-empty owned agents from the model, and zero the
@@ -2376,6 +2459,11 @@ class Person(LifeModelAgent):
         self.hsa_medical_reimbursed = 0.0
         self._elective_deferrals_ytd = 0.0
         self.roth_conversions_ytd = 0.0
+
+
+def _line_terms(line: "SpendingLine") -> tuple:
+    """A spending line's terms other than its amount (period, growth, years, essential flag)."""
+    return (line.period, line.growth_pct, line.start_year, line.end_year, line.essential)
 
 
 def _region_property(name: str) -> property:
@@ -2508,12 +2596,14 @@ class RecurringExpense(SpendingLine):
 @dataclass(frozen=True)
 class SpendingBudget:
     """A replacement spending budget, in the new country's currency (``Person.move(new_spending=)``):
-    :class:`Spending`'s own arguments. ``growth_pct`` None follows the new currency's inflation."""
+    :class:`Spending`'s own arguments. ``growth_pct`` None follows the new currency's inflation; ``survivor_pct`` None
+    keeps the budget's current percent."""
 
     base_annual: float
     growth_pct: float | None = 0.0
     categories: "dict[str, SpendingLine] | None" = None
     schedule: "list[tuple[float, float]] | None" = None
+    survivor_pct: float | None = None
 
 
 class Spending(LifeModelAgent):
@@ -2534,6 +2624,7 @@ class Spending(LifeModelAgent):
         schedule: "list[tuple[float, float]] | None" = None,
         jurisdiction: "Jurisdiction | str | None" = None,
         currency: str | None = None,
+        survivor_pct: float = 0.0,
     ):
         """Spending
 
@@ -2552,7 +2643,12 @@ class Spending(LifeModelAgent):
             jurisdiction, currency (optional): Where the spending happens and its currency, for the spending
                 and all its lines (keyword-only). Unset, both follow the person's residence when the person
                 is created; fixed after.
+            survivor_pct (float, optional): Percent (0 to 100) of this budget that joins a surviving spouse's budget
+                when the person dies (keyword-only; :meth:`Person._pass_spending_to`). 0, the default, passes
+                nothing.
         """
+        if not math.isfinite(survivor_pct) or not 0 <= survivor_pct <= 100:
+            raise ValueError(f"survivor_pct must be from 0 to 100, got {survivor_pct!r}")
         super().__init__(model)
         #: Set when the person is known (``Person`` calls :func:`~life_model.situs.assign_situs`).
         self.jurisdiction: Jurisdiction | None = None
@@ -2587,6 +2683,10 @@ class Spending(LifeModelAgent):
         #: The currency whose inflation grows a line that follows the economy: None for the reporting currency's
         #: (the top-level series); a move into another currency sets it to the new one (:meth:`restate`).
         self.inflation_currency: str | None = None
+        #: Percent of the budget that joins a surviving spouse's budget at the person's death.
+        self.survivor_pct = float(survivor_pct)
+        #: The spouse this budget's share passed to at the person's death (None until then, and when nothing passed).
+        self.passed_to: Person | None = None
 
     @property
     def yearly_increase(self) -> float:
@@ -2625,6 +2725,10 @@ class Spending(LifeModelAgent):
             self.schedule = sorted((float(a), float(p)) for a, p in (budget.schedule or []))
             self._schedule_applied = None
             self._start_schedule()
+            if budget.survivor_pct is not None:
+                if not math.isfinite(budget.survivor_pct) or not 0 <= budget.survivor_pct <= 100:
+                    raise ValueError(f"survivor_pct must be from 0 to 100, got {budget.survivor_pct!r}")
+                self.survivor_pct = float(budget.survivor_pct)
         self._base_paid *= rate
         self._category_paid = {name: amount * rate for name, amount in self._category_paid.items()}
         self.one_time_expenses *= rate

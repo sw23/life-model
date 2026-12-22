@@ -28,7 +28,8 @@ ledger in its own currency (:attr:`IncomeLedger.legacy_currency`, dollars): :met
 entries converted into it, as that system's view lets it see them.
 """
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Any
@@ -385,6 +386,34 @@ class IncomeLedger:
         self.dependent_care_benefits = 0.0
         self.version += 1
 
+    def snapshot(self) -> "IncomeLedgerSnapshot":
+        """The ledger as it is now, for :meth:`restore`: its entries (and each entry's fields, which a tax
+        computation may rewrite in place: the U.S. return records the taxable share of public pension benefits as
+        their ``amount``), penalties, AMT adjustments, excluded dependent care, the legacy system's recorded shares
+        and :attr:`version`."""
+        return IncomeLedgerSnapshot(
+            entries=tuple((entry, dict(vars(entry))) for entry in self.entries),
+            penalties_by_source=dict(self.penalties_by_source),
+            amt_adjustments=dict(self.amt_adjustments),
+            dependent_care_benefits=self.dependent_care_benefits,
+            us_taxable_shares=dict(self._us_taxable_shares),
+            foreign=self._foreign,
+            version=self.version,
+        )
+
+    def restore(self, snapshot: "IncomeLedgerSnapshot") -> None:
+        """Put the ledger back exactly as :meth:`snapshot` found it: the same entry objects in the same order with
+        their fields, and the same :attr:`version` (so a cache keyed on it stays valid)."""
+        self.entries[:] = [entry for entry, _ in snapshot.entries]
+        for entry, fields in snapshot.entries:
+            vars(entry).update(fields)
+        self.penalties_by_source = dict(snapshot.penalties_by_source)
+        self.amt_adjustments = dict(snapshot.amt_adjustments)
+        self.dependent_care_benefits = snapshot.dependent_care_benefits
+        self._us_taxable_shares = dict(snapshot.us_taxable_shares)
+        self._foreign = snapshot.foreign
+        self.version = snapshot.version
+
     def totals_by_type(self, currency: str | None = None) -> "dict[IncomeType, float]":
         """Taxable amount contributed by each income type, preferential types included: the neutral total every
         tax system can read.
@@ -408,6 +437,37 @@ class IncomeLedger:
         for entry in self.legacy_entries():
             totals[entry.income_type] += entry.amount
         return totals
+
+
+@dataclass(frozen=True)
+class IncomeLedgerSnapshot:
+    """An :class:`IncomeLedger`'s contents at one moment (:meth:`IncomeLedger.snapshot`)."""
+
+    entries: "tuple[tuple[IncomeEntry, dict[str, Any]], ...]"
+    penalties_by_source: dict[str, float]
+    amt_adjustments: dict[str, float]
+    dependent_care_benefits: float
+    us_taxable_shares: "dict[int, tuple[IncomeEntry, float]]"
+    foreign: bool
+    version: int
+
+
+@contextmanager
+def preserved_income(people: "Iterable[Any]") -> Iterator[None]:
+    """Run the block, then put every one of ``people``'s income ledgers back as it was (:meth:`IncomeLedger.restore`),
+    however the block ends. A projection asked between months (the year's unpaid tax, the cash left after it) runs
+    tax computations, which record what they figure on the ledgers; under this the projection is a pure read."""
+    ledgers = {}
+    for person in people:
+        ledger = getattr(person, "income", None)
+        if ledger is not None:
+            ledgers.setdefault(id(ledger), ledger)
+    saved = [(ledger, ledger.snapshot()) for ledger in ledgers.values()]
+    try:
+        yield
+    finally:
+        for ledger, snapshot in saved:
+            ledger.restore(snapshot)
 
 
 #: The U.S. pack's income-rule names importable from here too (read lazily, so this module imports no pack).

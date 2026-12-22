@@ -14,7 +14,8 @@ the U.S. config only when the spec gives it something to check:
 * ``person:policies``: the standing Roth conversion names a traditional IRA or 401(k) and a Roth IRA of the person;
   payroll HSA money needs an HSA, employer HSA money is given once, and a health FSA over the year's limit is cut
   to it;
-* ``person:pensions``: Social Security's birth-year full retirement age and the spousal benefit;
+* ``person:pensions``: Social Security's earnings record (no year before 1978), birth-year full retirement age and
+  the spousal benefit;
 * ``event``: a ``convert_to_roth`` event's day and accounts; a Social Security claim's person and age;
 * ``run:growth``: the filed records (``actuals``: their lines and references, and withholding or estimated payments
   they show but the spec lacks), a dependent-care FSA with no child under 13 and a child's investment income over
@@ -143,10 +144,15 @@ def check_policies(checker: Any, index: int, p: Any, path: str) -> None:
 
 def check_payroll(checker: Any, p: Any, path: str) -> None:
     """Payroll HSA money needs an HSA; a health FSA over the year's limit is cut to it; employer HSA money is
-    entered once."""
+    entered once; an HSA's HDHP coverage ends no earlier than it starts."""
     has_hsa = any(a.kind == "hsa" for a in p.accounts)
     payroll_employer = any(job.payroll is not None and job.payroll.hsa_employer_annual for job in p.jobs)
     for j, account in enumerate(p.accounts):
+        if account.kind == "hsa" and account.hdhp_start and account.hdhp_end and account.hdhp_end < account.hdhp_start:
+            checker.error(
+                f"{path}.accounts[{j}].hdhp_end",
+                f"HDHP coverage ends ({account.hdhp_end}) before it starts ({account.hdhp_start}).",
+            )
         if account.kind == "hsa" and account.employer_contribution_annual and payroll_employer:
             checker.error(
                 f"{path}.accounts[{j}].employer_contribution_annual",
@@ -183,14 +189,27 @@ def check_payroll(checker: Any, p: Any, path: str) -> None:
 
 
 def check_benefits(checker: Any, index: int, p: Any, path: str) -> None:
-    """Social Security: the birth-year full retirement age for an older person, and a spousal benefit needs a
-    spouse with Social Security."""
+    """Social Security: an earnings record from 1978 on, the birth-year full retirement age for an older person, and
+    a spousal benefit needs a spouse with Social Security."""
     from ...spec.validate import spelled_path
+    from .spec_builders import FIRST_EARNINGS_YEAR
 
     ss = p.social_security
     if ss is None:
         return
     ss_path = spelled_path(p, path, "social_security")
+    early = sorted(year for year in ss.earnings_history or {} if year < FIRST_EARNINGS_YEAR)
+    if early:
+        listed = ", ".join(str(year) for year in early)
+        checker.error(
+            f"{ss_path}.earnings_history",
+            f"earnings_history lists {listed}, before {FIRST_EARNINGS_YEAR}: the engine counts Social Security "
+            f"credits from yearly earnings, which SSA's rules do only from {FIRST_EARNINGS_YEAR} (earlier credits "
+            "were earned per calendar quarter, which a yearly record does not give), so the run would fail.",
+            f"remove the years before {FIRST_EARNINGS_YEAR}; with an SSA statement, also give "
+            "pia_override_monthly (the statement's benefit), which counts the earlier earnings.",
+            "ss_earnings_before_1978",
+        )
     birth_year = int(p.birth.split("-")[0]) if p.birth is not None else checker.start - p.age
     if not ss.fra_from_birth_year and birth_year < 1960:
         checker.warn(

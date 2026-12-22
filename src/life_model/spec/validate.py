@@ -649,8 +649,17 @@ class _SpecChecker:
             )
 
     def check_births(self) -> None:
+        import calendar
+
         for i, p in enumerate(self.spec.people):
             path = f"people[{i}]"
+            if p.birth_day is not None:
+                if p.birth is None:
+                    self.error(f"{path}.birth_day", f"{p.name}'s birth_day needs the birth month (birth: YYYY-MM).")
+                else:
+                    year, month = (int(part) for part in p.birth.split("-"))
+                    if p.birth_day > calendar.monthrange(year, month)[1]:
+                        self.error(f"{path}.birth_day", f"{p.birth} has no day {p.birth_day}.")
             if p.birth is None:
                 self.warn(
                     f"{path}.birth",
@@ -2353,6 +2362,12 @@ class _SpecChecker:
                     self.error(f"{path}.debt", f"home {event.debt!r} has no mortgage to refinance", code="invalid")
                 elif not isinstance(target, s.Home) and event.rate_compounding != "monthly":
                     self.error(f"{path}.rate_compounding", "Only a mortgage refinance can use a semiannual quote.")
+                elif not isinstance(target, s.Home) and event.rate_pct is None:
+                    self.error(
+                        f"{path}.rate_pct",
+                        "a car or student loan refinance needs its new rate (only a mortgage takes the economy's "
+                        "market mortgage rate)",
+                    )
             if isinstance(event, s.HelocDrawEvent) and not is_kind(event.heloc, s.HomeEquityLine):
                 self.error(f"{path}.heloc", f"unknown home equity line {event.heloc!r}", code="unknown_reference")
             if isinstance(event, s.BridgeEvent | s.MortgageMaturityEvent) and event.bridge is not None:
@@ -2390,6 +2405,17 @@ class _SpecChecker:
                         self.error(f"{path}.account", f"recurring contributions to a {kind} account are not supported.")
                     if kind == "401k" and target[2].job is None and isinstance(event, s.ChangeContributionEvent):
                         self.error(f"{path}.account", "a 401k without a job takes no contributions.")
+                    source = getattr(event, "source", None)
+                    if source == "bank" and kind == "401k":
+                        self.error(f"{path}.source", "401k contributions come from payroll (source: payroll).")
+                    if source == "payroll" and kind not in ("401k", "hsa"):
+                        self.error(f"{path}.source", "payroll contributions go to a 401k or an HSA; use source: bank.")
+                    if source == "payroll" and kind == "hsa" and not self.spec.person(event.person).jobs:
+                        self.error(
+                            f"{path}.source",
+                            f"{self.spec.person(event.person).name} has no W-2 job to deduct the HSA contribution "
+                            "from.",
+                        )
             if isinstance(event, s.RecurringExpenseEvent):
                 last: int | None = self.end
                 if event.until is not None:

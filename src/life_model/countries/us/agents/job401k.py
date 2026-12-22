@@ -14,7 +14,12 @@ from ....ledger import FlowKind
 from ....model import Event, EventKind, snap_money
 from ....tax.income import IncomeType
 from ..accounts import US_401K
-from ..person_rules import withdraw_from_after_tax_401ks, withdraw_from_pretax_401ks, withdraw_from_roth_401ks
+from ..person_rules import (
+    elective_deferrals_ytd,
+    withdraw_from_after_tax_401ks,
+    withdraw_from_pretax_401ks,
+    withdraw_from_roth_401ks,
+)
 from .base import RetirementAccount
 
 if TYPE_CHECKING:
@@ -174,6 +179,9 @@ class Job401kAccount(RetirementAccount):
         self.rmd_for_year = 0.0
         # The year's RMDs by recipient (an account can change hands mid-year), for the event log.
         self._rmd_by_person: dict = {}
+        # This year's required minimum paid so far, and whether its rest was taken before its twelfths.
+        self._rmd_taken_ytd = 0.0
+        self._rmd_taken_early = False
 
         if job is not None:
             job.retirement_account = self
@@ -231,20 +239,38 @@ class Job401kAccount(RetirementAccount):
         setattr(self, f"{bucket}_contrib_percent", percent)
 
     def election_percent(self, bucket: str, amount_annual: "float | str | None") -> float:
-        """The percent of this year's plan pay that reaches ``amount_annual`` dollars in ``bucket`` (``"max"``: the
-        402(g) limit with the owner's catch-up, or the 415(c) limit for the after-tax bucket), rounded up to a
-        hundredth of a percent and at most 100; 0 without plan pay. The job's 402(g) room check stops the deferral
-        at the limit."""
+        """The percent of plan pay that reaches ``amount_annual`` dollars in ``bucket``, rounded up to a hundredth of a
+        percent and at most 100; 0 without plan pay. The job's 402(g) room check stops the deferral at the limit.
+
+        A dollar amount is a percent of the year's plan pay. ``"max"`` is the year's room left before this month's
+        paycheck (the 402(g) limit with the owner's catch-up less the elective deferrals already made this year, or for
+        the after-tax bucket the 415(c) limit less this plan's annual additions) over the plan pay of the job's
+        paychecks left this year, this month's included (:meth:`~life_model.work.job.Job.pay_months_left`): set in
+        January it is the limit over the year's pay, set later it still reaches the limit by December when pay allows,
+        as a ``max`` IRA or HSA plan spreads its remaining room over the remaining months."""
         job = self.job
-        pay = self.plan_compensation(job.salary.base, job.salary.bonus) if job is not None else 0.0
-        if amount_annual == "max":
-            owner = self.person
-            target = owner.model.year_config.get_job_401k_contrib_limit(owner.age_in(owner.model.year))
-            if bucket == "after_tax":
-                target = owner.model.year_config.get_job_401k_annual_additions_limit()
-        else:
+        if job is None:
+            return 0.0
+        if amount_annual != "max":
+            pay = self.plan_compensation(job.salary.base, job.salary.bonus)
             target = float(amount_annual or 0.0)
-        return min(100.0, math.ceil(target / pay * 10000) / 100) if pay > 0 else 0.0
+            return min(100.0, math.ceil(target / pay * 10000) / 100) if pay > 0 else 0.0
+        owner = self.person
+        year_config = owner.model.year_config
+        # This month's paycheck is re-booked at the new election when it was already booked (a true-up), so what it
+        # deferred is room again.
+        booked = job._booked_this_month()
+        prior = job.year_to_date - booked if booked is not None else job.year_to_date
+        if bucket == "after_tax":
+            made = prior.pretax + prior.roth + prior.match + prior.after_tax
+            room = year_config.get_job_401k_annual_additions_limit() - made
+        else:
+            deferred = elective_deferrals_ytd(owner) - (booked.pretax + booked.roth if booked is not None else 0.0)
+            room = year_config.get_job_401k_contrib_limit(owner.age_in(owner.model.year)) - deferred
+        months = job.pay_months_left()
+        bonus = job.salary.bonus if job.salary.bonus_month in months else 0.0
+        pay = self.plan_compensation(job.salary.base * (len(months) / 12), bonus)
+        return min(100.0, math.ceil(max(0.0, room) / pay * 10000) / 100) if pay > 0 else 0.0
 
     def employer_match(self, elective: float, compensation: float) -> float:
         """The employer match on a year's ``elective`` deferral out of ``compensation`` plan pay.
@@ -398,6 +424,8 @@ class Job401kAccount(RetirementAccount):
     def on_year_start(self):
         # The year's RMD from the balance at the start of the year (the prior year-end balance).
         self.rmd_for_year = self.rules.required_withdrawals.amount(self.person, self.pretax_balance, self.model.year)
+        self._rmd_taken_ytd = 0.0
+        self._rmd_taken_early = False
 
     def pre_step(self):
         # A twelfth of the year's RMD, before Social Security computes provisional income.
@@ -416,10 +444,31 @@ class Job401kAccount(RetirementAccount):
 
     def _take_required_min_distribution(self):
         """Force-withdraw this month's share of the year's required minimum distribution (pre-tax,
-        ordinary income, no FICA)."""
+        ordinary income, no FICA); once the rest was taken early (:meth:`take_remaining_rmd`), at most what the year's
+        minimum still lacks."""
         if self.rmd_for_year <= 0:
             return
-        required_min_dist_amount = self.deduct_pretax(self.rmd_for_year / 12)
+        due = self.rmd_for_year / 12
+        if self._rmd_taken_early:
+            due = min(due, max(0.0, self.rmd_for_year - self._rmd_taken_ytd))
+            if due < 0.005:
+                return
+        self._pay_rmd(due)
+
+    def take_remaining_rmd(self) -> float:
+        """Distribute now what the year's required minimum distribution still lacks (its twelfths so far count), and
+        pay no more twelfths this year. An in-plan Roth conversion calls it first: a required distribution is not an
+        eligible rollover distribution (IRC §402(c)(4)(B)), and the year's first distributions are its required one
+        (Treas. Reg. §1.402(c)-2 Q&A-7). The still-working exception is not modelled. Returns the amount distributed."""
+        remaining = max(0.0, self.rmd_for_year - self._rmd_taken_ytd) if self.rmd_for_year > 0 else 0.0
+        if remaining < 0.005:
+            return 0.0
+        self._rmd_taken_early = True
+        return self._pay_rmd(remaining)
+
+    def _pay_rmd(self, amount: float) -> float:
+        required_min_dist_amount = self.deduct_pretax(amount)
+        self._rmd_taken_ytd += required_min_dist_amount
         self.person.deposit_into_bank_account(
             required_min_dist_amount,
             kind=FlowKind.RMD,
@@ -431,6 +480,7 @@ class Job401kAccount(RetirementAccount):
         self.stat_required_min_distrib = snap_money(self.stat_required_min_distrib + required_min_dist_amount)
         if required_min_dist_amount > 0:
             self._rmd_by_person[self.person] = self._rmd_by_person.get(self.person, 0.0) + required_min_dist_amount
+        return required_min_dist_amount
 
     def deduct_pretax(self, amount: float):
         """Deduct from pre-tax balance

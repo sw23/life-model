@@ -288,6 +288,26 @@ class StochasticEconomyConfig(StrictModel):
         return value
 
 
+class MortgageRateConfig(StrictModel):
+    """The market mortgage rate (``mortgage_rate``), derived from the bond series in every mode (no draw of its own).
+
+    The long rate is the yield the bond series implies: its level is the bond series' long-run return (``bond_return``
+    in fixed and path modes, ``stochastic.bond_mean`` in stochastic mode), and each month the bond return's surprise
+    against that level moves it by ``-surprise / bond_duration`` (a bond's return is about its yield less its duration
+    times the change in yield), while its gap from the level decays by ``persistence``. The mortgage rate is the long
+    rate plus ``spread``, at least ``floor``; a path's ``mortgage_rate`` entries replace it.
+
+    The defaults are modeling assumptions, not published figures: ``spread`` about the long-run average of the 30-year
+    fixed mortgage rate over the 10-year Treasury yield, ``bond_duration`` an aggregate bond index's, ``persistence``
+    a half-life of about three years. All rates are annual percentages.
+    """
+
+    spread: float = 1.7
+    floor: float = Field(default=2.5, ge=0)
+    bond_duration: float = Field(default=6.0, gt=0)
+    persistence: float = Field(default=0.98, ge=0, lt=1)
+
+
 def _normalize_period_keys(series: dict, what: str, owner: str | None = None) -> dict:
     """``series`` with year keys as ints and month keys as ``"YYYY-MM"`` (zero-padded); anything else is an
     error naming ``what`` (and the ``owner`` series)."""
@@ -313,7 +333,8 @@ def _is_currency_code(code: object) -> bool:
 
 class CurrencyEconomyConfig(StrictModel):
     """One currency's economic series: inflation (its CPI), wage growth, and the returns on equities, bonds,
-    cash and homes, with the mode that resolves them.
+    cash and homes, with the mode that resolves them, and the market mortgage rate derived from the bond series
+    (``mortgage``).
 
     The top level of ``economy`` is the reporting currency's block; ``economy.currencies`` holds one of
     these per other currency the model uses. In ``fixed`` mode every year returns these constants; in
@@ -333,6 +354,7 @@ class CurrencyEconomyConfig(StrictModel):
     # Periods absent from a rate's table fall back to the year's entry, then the fixed constant above.
     paths: dict[str, dict[int | str, float]] = Field(default_factory=dict)
     stochastic: StochasticEconomyConfig = Field(default_factory=StochasticEconomyConfig)
+    mortgage: MortgageRateConfig = Field(default_factory=MortgageRateConfig)
 
     @field_validator("paths")
     @classmethod

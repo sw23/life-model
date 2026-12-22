@@ -113,7 +113,16 @@ example_caseB_earnings = (
 class TestSocialSecurity(unittest.TestCase):
     def test_get_aime_caseA(self):
         model = LifeModel(start_year=1983)
-        person = Person(family=Family(model), name="Test A", age=22, retirement_age=62, spending=Spending(model, 10000))
+        # Born on the 2nd: entitled from the month of the 62nd birthday, the month SSA's example reduces from.
+        person = Person(
+            family=Family(model),
+            name="Test A",
+            age=22,
+            retirement_age=62,
+            spending=Spending(model, 10000),
+            birth="1961-01",
+            birth_day=2,
+        )
         self.assertEqual(person.get_year_at_age(62), 2023)
 
         income_history = []
@@ -171,7 +180,16 @@ class TestSocialSecurity(unittest.TestCase):
 
     def test_get_early_delayed_pia(self):
         model = LifeModel(start_year=1983)
-        person = Person(family=Family(model), name="Test C", age=26, retirement_age=62, spending=Spending(model, 10000))
+        # Born on the 2nd, so the table's 62 (the month of the 62nd birthday) is the first month of entitlement.
+        person = Person(
+            family=Family(model),
+            name="Test C",
+            age=26,
+            retirement_age=62,
+            spending=Spending(model, 10000),
+            birth="1957-01",
+            birth_day=2,
+        )
         ss = SocialSecurity(owner=person)
 
         # https://www.ssa.gov/oact/ProgData/ar_drc.html

@@ -537,10 +537,22 @@ class SocialSecurity(LifeModelAgent):
         return self.claim_period[0]
 
     @property
+    def earliest_claim_period(self) -> tuple[int, int]:
+        """``(year, month)`` of the first month benefits can be paid for: the first month the person is 62 throughout
+        (20 CFR 404.311; an age is attained the day before the birthday, 20 CFR 404.2(c)(4)). That is the birth month
+        of the year of 62 for a birthday on the 1st or 2nd, else the month after; without a day of birth
+        (``Person.birth_day``) the month after."""
+        year, month = self.person.get_period_at_age(get_min_early_retirement_age(self.model.config))
+        if getattr(self.person, "birth_day", None) in (1, 2):
+            return year, month
+        return (year + 1, 1) if month == 12 else (year, month + 1)
+
+    @property
     def claim_period(self) -> tuple[int, int]:
         """``(year, month)`` of the first benefit: the month the person's exact age reaches
-        ``withdrawal_start_age`` (January of that year for a whole-year age and a January birth)."""
-        return self.person.get_period_at_age(self.withdrawal_start_age)
+        ``withdrawal_start_age`` (January of that year for a whole-year age and a January birth), and no earlier than
+        :attr:`earliest_claim_period` (a claim "at 62" starts in the first legal month)."""
+        return max(self.person.get_period_at_age(self.withdrawal_start_age), self.earliest_claim_period)
 
     @property
     def is_claiming(self) -> bool:
@@ -619,14 +631,27 @@ class SocialSecurity(LifeModelAgent):
 
     @property
     def normal_retirement_age(self) -> float:
-        """Full retirement age: the birth year's (``fra_from_birth_year``) or the configured one."""
+        """Full retirement age: the birth year's (``fra_from_birth_year``; a person born on January 1st takes the
+        previous year's, having attained every age on December 31st, SSA POMS RS 00615.003) or the configured one."""
         if self.fra_from_birth_year:
-            return full_retirement_age(self.person.birth_year, self.model.config)
+            person = self.person
+            first_of_january = person.birth_month == 1 and getattr(person, "birth_day", None) == 1
+            return full_retirement_age(
+                person.birth_year - 1 if first_of_january else person.birth_year, self.model.config
+            )
         return get_normal_retirement_age(self.model.config)
+
+    def _attained_period(self, age: float) -> tuple[int, int]:
+        """``(year, month)`` the person attains ``age``: the month the exact age reaches it, or the month before for a
+        birthday on the 1st (an age is attained the day before the birthday, 20 CFR 404.2(c)(4))."""
+        year, month = self.person.get_period_at_age(age)
+        if getattr(self.person, "birth_day", None) == 1:
+            return (year - 1, 12) if month == 1 else (year, month - 1)
+        return year, month
 
     def _fra_period(self) -> tuple[int, int]:
         """``(year, month)`` the person reaches full retirement age."""
-        return self.person.get_period_at_age(self.normal_retirement_age)
+        return self._attained_period(self.normal_retirement_age)
 
     def get_early_delayed_pia(self, pia: float) -> float:
         """Computes the early or delayed PIA for a person
@@ -646,23 +671,27 @@ class SocialSecurity(LifeModelAgent):
         # Apply early/delayed retirement credits
         # https://www.ssa.gov/oact/quickcalc/early_late.html
         config = self.model.config
-        normal_ret_age = self.normal_retirement_age
-        if self.withdrawal_start_age < normal_ret_age:
-            # Reduce for early withdrawal
-            months_early = (normal_ret_age - self.withdrawal_start_age) * 12
-            if self.months_withheld and (self.model.year, self.model.month) >= self._fra_period():
+        fra_year, fra_month = self._fra_period()
+        claim_year, claim_month = self.claim_period
+        # Whole months between the first month of entitlement and full retirement age.
+        months = (fra_year - claim_year) * 12 + fra_month - claim_month
+        if months > 0:
+            # Reduce for early withdrawal: the months from the first month of entitlement to full retirement age
+            # (42 U.S.C. 402(q); 20 CFR 404.410).
+            months_early = months
+            if self.months_withheld and (self.model.year, self.model.month) >= (fra_year, fra_month):
                 # Adjustment of the reduction factor at FRA: months whose benefits the earnings test
                 # withheld in full no longer count as early (42 U.S.C. 402(q)(7)).
                 months_early = max(0.0, months_early - self.months_withheld)
             reduction_pct = min(months_early, 36) * 0.01 * (5 / 9)
             reduction_pct += max(0, months_early - 36) * 0.01 * (5 / 12)
             return 1 - reduction_pct
-        elif self.withdrawal_start_age > normal_ret_age:
-            # Increase for delayed withdrawal
-            max_del_age = get_max_delayed_retirement_credit_age(config)
-            max_months_delayed = (max_del_age - normal_ret_age) * 12
-            months_delayed = (self.withdrawal_start_age - normal_ret_age) * 12
-            months_delayed = min(months_delayed, max_months_delayed)
+        elif months < 0:
+            # Increase for delayed withdrawal: a credit for each month from full retirement age to the first month of
+            # entitlement, up to the month the person attains the maximum age (42 U.S.C. 402(w); 20 CFR 404.313).
+            max_year, max_month = self._attained_period(get_max_delayed_retirement_credit_age(config))
+            max_months_delayed = max(0, (max_year - fra_year) * 12 + max_month - fra_month)
+            months_delayed = min(-months, max_months_delayed)
             del_credit = get_delayed_retirement_credit(config)
             increase_pct = months_delayed * (del_credit / (100 * 12))
             return 1 + increase_pct

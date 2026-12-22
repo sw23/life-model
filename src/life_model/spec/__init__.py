@@ -14,7 +14,8 @@ Typical use::
 
 ``python -m life_model.spec schema`` prints the JSON Schema (for LLM tool definitions);
 ``python -m life_model.spec validate FILE`` prints the validator's findings. See
-``docs/household-spec.md`` for every field.
+``docs/household-spec.md`` for every field. :mod:`life_model.spec.live` applies one spec event to a running model
+between months (``apply_event``, ``schedule_event``).
 """
 
 from importlib.resources import files
