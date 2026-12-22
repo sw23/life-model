@@ -1,0 +1,4 @@
+# The language model that reads a household's description (`--extractor model`). Not needed with `--extractor pattern`.
+torch>=2.13
+transformers>=5.14
+peft>=0.19

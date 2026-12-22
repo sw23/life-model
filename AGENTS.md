@@ -8,7 +8,7 @@ household-modeling workflow. Keep it current when you change any of these.
 
 `life-model` is a Python package (src layout, import name `life_model`) for month-step
 personal-finance simulation built on [Mesa 3](https://mesa.readthedocs.io/) agent-based modeling.
-A Solara dashboard (`dashboard/app.py`) lives beside it.
+A Solara dashboard (`dashboard/app.py`) and a local adviser (`planning/`, below) live beside it.
 
 ## Using the model (start here for household questions)
 
@@ -51,7 +51,9 @@ spec, an unknown example/scenario, a year outside the run) or 1 (runtime error).
 **Privacy.** Real household files live in `my-models/` (git-ignored). Never put a real person's
 name, employer or balance in a tracked file, a test, a fixture, a commit message or a PR; refer to
 household files by path. The CLI refuses to write outputs inside `src/`. Example specs and test
-fixtures use only synthetic names (a test enforces an allowlist).
+fixtures use only synthetic names (a test enforces an allowlist). `planning/` is trained and
+evaluated on generated households only; `my-models/` is never an input to training or evaluation.
+A pre-commit hook (`scripts/check_private_leak.py`) refuses a file that holds a value from it.
 
 ## Architecture
 
@@ -239,6 +241,11 @@ fixtures use only synthetic names (a test enforces an allowlist).
   (and each `allocation` key) is in the home market of the account's currency unless it names one
   (`"equity:US"`, `"bond:CA"`); a market in another currency adds the month's exchange-rate move
   (`markets.py`).
+- **The adviser** (`planning/`, outside the package and its wheel). `adviser/` searches and simulates changes to a
+  household, `intake/` turns a description into one, `lab/` holds generated households, datasets and training. A part
+  imports itself and the ones before it in that list, never one after (`planning/tests/test_layers.py`). New
+  uses of the engine go through the spec, `life_model.api` and `life_model.spec.live`. A stored result carries
+  `search.RESULT_VERSION`: bump it when the same household and seeds give other numbers.
 - **Agent interface.** `life_model/api.py` (one-call functions; `life_model.run/compare/validate/
   explain`), `life_model/cli.py` (the `life-model` console script and `python -m life_model`),
   `life_model/mcp.py` (optional stdio MCP server, extra `life-model[mcp]`). Keep these thin: no
@@ -252,14 +259,15 @@ python3.12 -m venv .venv                     # Python 3.12+ (CI runs 3.12, 3.13,
 .venv/bin/python -m pytest src/life_model/tests -m "not notebooks"            # core suite
 .venv/bin/python -m pytest src/life_model/tests -m notebooks                  # example notebook
 .venv/bin/python -m pytest dashboard/tests
-.venv/bin/ruff check src/life_model dashboard && .venv/bin/ruff format --check src/life_model dashboard
+.venv/bin/python -m pytest planning/tests -n auto -m "not slow"
+.venv/bin/ruff check src/life_model dashboard planning && .venv/bin/ruff format --check src/life_model dashboard planning
 .venv/bin/sphinx-build -W -b html docs /tmp/life-model-docs
 ```
 
-Dashboard tests need `-r dashboard/requirements-dash.txt`. Tests live inside the package at
+Dashboard tests need `-r dashboard/requirements-dash.txt`, planning tests `-r planning/requirements.txt`. Tests live inside the package at
 `src/life_model/tests/`; run pytest from the repo root (docs-staleness tests read `docs/`). CI
 (`.github/workflows/python-tox.yml`) runs tox `py312`-`py314`, `lint` (ruff, pinned in `tox.ini`
-and `.pre-commit-config.yaml`), `type` (mypy, non-blocking), `notebooks`, `dashboard`
+and `.pre-commit-config.yaml`), `type` (mypy, non-blocking), `notebooks`, `dashboard`, `planning`
 and **build-and-smoke**, which builds the wheel, installs it in
 a clean venv and runs the `life-model` console script end to end; `docs.yml` builds Sphinx with
 warnings as errors.

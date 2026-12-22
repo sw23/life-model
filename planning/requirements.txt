@@ -1,0 +1,4 @@
+# What planning/ needs beyond the core package. `pip install -r planning/requirements.txt`
+gymnasium>=1.3            # the decision environment, which the trade-off remedies play through
+scipy>=1.13               # the tests check the statistics against it
+pytest-xdist>=3.6         # the tests are simulated lifetimes, run on every core

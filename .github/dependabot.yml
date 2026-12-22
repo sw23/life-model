@@ -27,6 +27,17 @@ updates:
       dash-dependencies:
         patterns:
           - "*"
+  - package-ecosystem: "pip"
+    directory: "/planning" # Location of requirements.txt and requirements-intake.txt
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
+    groups:
+      planning-dependencies:
+        patterns:
+          - "*"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

@@ -85,6 +85,15 @@ Then open your browser to http://localhost:8765
 
 ![Dashboard Overview](https://raw.githubusercontent.com/sw23/life-model/main/img/dashboard.png)
 
+### Adviser
+[`planning/`](planning/README.md) is a local adviser: from a household spec, or a written description, it says where the
+household stands and which changes hold up in simulation. It runs from a clone of this repository and is not in the
+published package. It is educational decision support, not financial advice.
+```bash
+pip install -e . -r requirements.txt -r planning/requirements.txt
+python -m planning.adviser household.yaml
+```
+
 ## Modeling Status
 This package supports a comprehensive range of financial modeling components:
 

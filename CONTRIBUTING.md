@@ -35,10 +35,11 @@ We use [tox](https://tox.wiki) as the local and CI runner. Common targets:
 | Command | What it does |
 | --- | --- |
 | `tox` | Unit tests on the current Python (`py312`–`py314`), excludes notebooks |
-| `tox -e lint` | `ruff check` + `ruff format --check` on `src`, `dashboard` |
+| `tox -e lint` | `ruff check` + `ruff format --check` on `src`, `dashboard`, `planning` |
 | `tox -e type` | `mypy` type check (lenient; non-blocking for now) |
 | `tox -e notebooks` | Executes `ExampleSimulation.ipynb` end-to-end (slow) |
 | `tox -e dashboard` | Solara dashboard tests |
+| `tox -e planning` | The adviser's fast tests |
 | `tox -e docs` | Builds the Sphinx HTML docs with warnings treated as errors |
 
 CI also builds the wheel, installs it into a clean virtual environment and runs

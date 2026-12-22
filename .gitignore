@@ -141,6 +141,13 @@ my-models/
 my-models/*.yaml
 my-models/*.json
 
+# Planning: generated data, checkpoints and scratch reports stay local; only a small sample dataset and its
+# datasheet live in git.
+planning/data/*
+!planning/data/sample_*
+planning/checkpoints/
+planning/reports/
+
 # Personal agent instructions and settings (the shared ones are CLAUDE.md, AGENTS.md and .github/skills)
 CLAUDE.local.md
 .claude/settings.local.json
