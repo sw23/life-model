@@ -509,7 +509,7 @@ class TestSupportedTools(unittest.TestCase):
     def test_another_jurisdiction_is_refused_by_the_us_only_tools(self):
         model, *_ = _household(self, "ZY", zz_pension=48000.0, run=False)
         self.assertEqual(supported_tools(model), frozenset({"run", "explain", "compare", "montecarlo", "validate"}))
-        for tool in ("rl_env", "reconcile", "household_goldens"):
+        for tool in ("reconcile", "household_goldens"):
             with self.subTest(tool):
                 with self.assertRaises(UnsupportedJurisdictionError) as caught:
                     require_tool(tool, model)
@@ -544,9 +544,7 @@ class TestSupportedTools(unittest.TestCase):
         self.assertEqual(TOOL_COUNTRIES, table)
         self.assertEqual([tool for tool, allowed in table.items() if allowed is None], list(EVERY_COUNTRY_TOOLS))
         us_only = {tool: allowed for tool, allowed in table.items() if allowed is not None}
-        self.assertEqual(
-            us_only, dict.fromkeys(("rl_env", "reconcile", "household_goldens", "dashboard"), frozenset({"US"}))
-        )
+        self.assertEqual(us_only, dict.fromkeys(("reconcile", "household_goldens", "dashboard"), frozenset({"US"})))
 
     def test_a_pack_may_declare_a_tool_of_its_own(self):
         from .stub_countries import register_stub_countries

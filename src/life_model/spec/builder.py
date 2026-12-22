@@ -374,8 +374,8 @@ def create_model(
         seed: Overrides ``meta.seed``.
         collect_data: Passed to ``LifeModel(collect_data=)``.
         apply_economy: When False, ``meta.scenario`` and ``economy`` are recorded but not applied:
-            for callers that already applied them to ``config`` themselves (the RL environment
-            applies a scenario as a stochastic overlay).
+            for callers that already applied them to ``config`` themselves (to overlay a
+            scenario on a stochastic economy, say).
         model_cls: The ``LifeModel`` subclass to instantiate.
         collect: Passed to ``LifeModel(collect=)``: ``"month"`` also collects month-end rows
             (``RunResult.monthly_frame``).
@@ -1460,8 +1460,7 @@ def populate_model(model: LifeModel, spec: s.HouseholdSpec, *, check: bool = Tru
     """Construct ``spec``'s household inside an existing (empty) ``model``.
 
     For callers that create the model themselves (a ``LifeModel`` subclass such as the dashboard's,
-    or the RL environment, which installs an economy overlay between creating the model and adding
-    agents). ``meta.start_year``/``end_year``/``seed``/``scenario`` and ``economy`` are *not*
+    or code that changes the economy between creating the model and adding agents). ``meta.start_year``/``end_year``/``seed``/``scenario`` and ``economy`` are *not*
     applied here (see :func:`create_model`).
 
     Returns:

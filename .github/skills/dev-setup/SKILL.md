@@ -31,8 +31,7 @@ $PY -m venv .venv
 If only `life-model` is missing (the venv predates the console script), `.venv/bin/pip install
 -e . --no-deps` adds it; `.venv/bin/python -m life_model` is equivalent.
 
-Dashboard work additionally needs `-r dashboard/requirements-dash.txt`; RL work
-needs `-r deepqlearning/requirements-rl.txt` (heavy — torch; skip unless needed). The MCP server
+Dashboard work additionally needs `-r dashboard/requirements-dash.txt`. The MCP server
 needs the `mcp` extra (`pip install -e '.[mcp]'`), docs the `docs` extra.
 
 Worktrees can share one venv with `PYTHONPATH=<worktree>/src` (the editable install's `.pth` is
@@ -47,15 +46,8 @@ Run from the repo root (docs-staleness tests read `docs/`).
 .venv/bin/python -m pytest src/life_model/tests -m notebooks                 # ExampleSimulation.ipynb, slow
 .venv/bin/python -m pytest src/life_model/tests/test_bank.py -x              # single file
 .venv/bin/python -m pytest src/life_model/tests/test_household_goldens.py    # hand-worked IRS returns
-.venv/bin/python -m pytest dashboard/tests deepqlearning/tests -m "not slow and not notebooks"
+.venv/bin/python -m pytest dashboard/tests
 ```
-
-Don't run `-m slow` tests or RL training casually: they are long and memory-hungry (enough to
-exhaust a laptop's memory). Check with the user first.
-
-`deepqlearning/tests/algos/test_checkpoint.py::test_locally_trained_checkpoint_still_loads` fails
-locally while the git-ignored `deepqlearning/models/financial_basic_dqn.pt` is from an older
-observation version; it skips in a clean checkout.
 
 ## Generated docs
 
@@ -73,14 +65,14 @@ a core constructor:
 
 ```bash
 # ruff is the CI linter (pinned in tox.ini and .pre-commit-config.yaml); line length 120
-.venv/bin/ruff check src/life_model dashboard deepqlearning && .venv/bin/ruff format --check src/life_model dashboard deepqlearning
+.venv/bin/ruff check src/life_model dashboard && .venv/bin/ruff format --check src/life_model dashboard
 .venv/bin/sphinx-build -W -b html docs <scratchpad>/life-model-docs   # needs the docs extra
 ```
 
 ## CI parity
 
 CI = `.github/workflows/python-tox.yml` → tox `py312`/`py313`/`py314` plus `lint` (ruff), `type`
-(mypy, non-blocking), `notebooks`, `dashboard`, `deepqlearning`, `deepqlearning-slow`, `pre-commit`
+(mypy, non-blocking), `notebooks`, `dashboard`, `pre-commit`
 and `build-and-smoke` (builds the wheel, installs it in a clean venv, runs the `life-model` console
 script); `docs.yml` builds Sphinx with `-W`. If tox is unavoidable,
 run it with a fresh interpreter (`.venv/bin/pip install tox && .venv/bin/tox -e py312

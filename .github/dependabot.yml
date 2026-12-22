@@ -27,17 +27,6 @@ updates:
       dash-dependencies:
         patterns:
           - "*"
-  - package-ecosystem: "pip"
-    directory: "/deepqlearning" # Location of requirements-rl.txt
-    schedule:
-      interval: "weekly"
-    cooldown:
-      default-days: 7
-      semver-major-days: 14
-    groups:
-      rl-dependencies:
-        patterns:
-          - "*"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

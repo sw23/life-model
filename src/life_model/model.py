@@ -677,8 +677,8 @@ class LifeModel(mesa.Model):
                 per-year collection entirely (``self.datacollector`` is ``None``). Simulation
                 behavior is unchanged; only the yearly stat frames are unavailable, so the
                 reporting helpers (``get_yearly_stat_df``, ``add_agent_stat``) cannot be used.
-                Intended for high-throughput consumers (e.g. RL rollouts) that never read the
-                collected frames. Defaults to True (keyword-only).
+                Intended for code that simulates many lifetimes and never reads the collected
+                frames. Defaults to True (keyword-only).
             start (str, optional): First simulated month as ``"YYYY-MM"`` (keyword-only); sets
                 ``start_year`` and ``start_month``. A model started in October simulates three months
                 of its first year.

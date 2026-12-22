@@ -13,8 +13,7 @@ produces those results. They run once a year, at the year end (after December's 
 * ``conservation``: net worth changed by exactly the ledger's net external flow (``checks.py``), over
   the year and over each of its months;
 * ``continuity``: between two years, and between two months of a year, nothing moved money without a
-  ledger entry (anything a driver does between ``step()`` calls, such as an RL action, must post what
-  it moves);
+  ledger entry (anything a driver does between ``step()`` calls must post what it moves);
 * ``no_negative_balances``: at no month end is an asset below zero or a liability negative;
 * ``no_draw_above_cash_floor``: no taxable sale or pre-tax withdrawal by the payment waterfall in a
   month the tax unit ended with cash above its floor (cash is spent before anything is sold): the
