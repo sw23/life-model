@@ -31,7 +31,7 @@ $PY -m venv .venv
 If only `life-model` is missing (the venv predates the console script), `.venv/bin/pip install
 -e . --no-deps` adds it; `.venv/bin/python -m life_model` is equivalent.
 
-Dashboard work additionally needs `-r dashboard/requirements-dash.txt`; RL and adviser (`slm/`) work
+Dashboard work additionally needs `-r dashboard/requirements-dash.txt`; RL work
 needs `-r deepqlearning/requirements-rl.txt` (heavy — torch; skip unless needed). The MCP server
 needs the `mcp` extra (`pip install -e '.[mcp]'`), docs the `docs` extra.
 
@@ -47,7 +47,7 @@ Run from the repo root (docs-staleness tests read `docs/`).
 .venv/bin/python -m pytest src/life_model/tests -m notebooks                 # ExampleSimulation.ipynb, slow
 .venv/bin/python -m pytest src/life_model/tests/test_bank.py -x              # single file
 .venv/bin/python -m pytest src/life_model/tests/test_household_goldens.py    # hand-worked IRS returns
-.venv/bin/python -m pytest dashboard/tests deepqlearning/tests slm/tests -m "not slow and not notebooks"
+.venv/bin/python -m pytest dashboard/tests deepqlearning/tests -m "not slow and not notebooks"
 ```
 
 Don't run `-m slow` tests or RL training casually: they are long and memory-hungry (enough to
@@ -82,6 +82,6 @@ a core constructor:
 CI = `.github/workflows/python-tox.yml` → tox `py312`/`py313`/`py314` plus `lint` (ruff), `type`
 (mypy, non-blocking), `notebooks`, `dashboard`, `deepqlearning`, `deepqlearning-slow`, `pre-commit`
 and `build-and-smoke` (builds the wheel, installs it in a clean venv, runs the `life-model` console
-script); `docs.yml` builds Sphinx with `-W`. The `slm` tox env is not in CI. If tox is unavoidable,
+script); `docs.yml` builds Sphinx with `-W`. If tox is unavoidable,
 run it with a fresh interpreter (`.venv/bin/pip install tox && .venv/bin/tox -e py312
 --recreate`) — the cached `.tox/` envs are broken (see above).

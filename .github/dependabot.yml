@@ -38,17 +38,6 @@ updates:
       rl-dependencies:
         patterns:
           - "*"
-  - package-ecosystem: "pip"
-    directory: "/slm" # Location of requirements-slm.txt
-    schedule:
-      interval: "weekly"
-    cooldown:
-      default-days: 7
-      semver-major-days: 14
-    groups:
-      slm-dependencies:
-        patterns:
-          - "*"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

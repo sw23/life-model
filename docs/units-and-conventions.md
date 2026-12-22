@@ -13,7 +13,6 @@ a spec, and say so when you present the assumptions.
 | Config YAML rates (`economy.equity_return`, `tax.state.tax_rate`, ...) | Percent | `equity_return: 7.0` |
 | Output rate columns (`Marginal Rate`) and `TaxReturn.marginal_rate` / `effective_rate` | Percent | `22.0` |
 | Stock vesting schedules in the spec (`vesting_schedule_pct`) | Percent per year (the builder divides by 100 for the core `VestingSchedule`, which takes fractions) | `[25, 25, 25, 25]` |
-| The `slm` adviser's `HouseholdProfile` (`employer_match_rate`, `retirement_spending_ratio`) | **Fractions** | `0.5` is 50% |
 
 The spec validator warns ("did you mean 4.5?") when a field whose real-world values are normally
 above 1 (growth, contribution and interest rates) gets a value between 0 and 1. A genuinely small
