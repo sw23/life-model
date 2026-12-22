@@ -173,8 +173,7 @@ on a finished run with `life_model.invariants.check_model(model)`, or from the c
 
 The brokerage sale that funds a year is sized against the tax on its gains after any prior-year
 capital-loss carryforward, so the sale does not over-sell. The test suite runs every example
-spec, the broad test scenarios and every RL scenario household (with random actions) for 50 years
-under `strict`.
+spec and the broad test scenarios for 50 years under `strict`.
 
 ## Backtests
 

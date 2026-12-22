@@ -141,12 +141,6 @@ my-models/
 my-models/*.yaml
 my-models/*.json
 
-# ML Models/Results/Plots
-deepqlearning/models/
-deepqlearning/plots/
-deepqlearning/results/
-deepqlearning/runs/
-
 # Personal agent instructions and settings (the shared ones are CLAUDE.md, AGENTS.md and .github/skills)
 CLAUDE.local.md
 .claude/settings.local.json

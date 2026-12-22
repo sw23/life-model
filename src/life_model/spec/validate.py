@@ -62,7 +62,7 @@ WARNING: Level = "warning"
 #: Warnings about a costly default the spec leaves in place (an assumption to confirm and report, not a
 #: typing mistake): :func:`validate_spec` returns them only with ``include_assumptions=True``, which the
 #: command line, ``life_model.validate`` / ``run`` / ``build`` and the MCP tools pass. Library callers that
-#: generate specs (the RL environment, the dashboard) get every other warning but not these.
+#: generate specs (such as the dashboard) get every other warning but not these.
 ASSUMPTION_CODES = frozenset(
     {
         "default_child_costs",

@@ -7,11 +7,11 @@
 
 The simulator, ``explain``, ``compare``, Monte Carlo and the validator work for every registered country
 (:data:`EVERY_COUNTRY_TOOLS`). The other tools are built on one country's law or data, and a country pack declares the
-ones that support it (``Country.supported_tools``): the RL environment (``deepqlearning/``),
-``reconcile`` (a year against the filed forms), ``scripts/household_goldens.py`` and the dashboard
-(``dashboard/``) are the U.S. pack's. A tool checks every jurisdiction the household involves (each residence,
-citizenship and item's country), not the spec's default country, so a household with one item in a country the tool
-does not support is refused too, with :class:`UnsupportedJurisdictionError` and a one-line reason.
+ones that support it (``Country.supported_tools``): ``reconcile`` (a year against the filed
+forms), ``scripts/household_goldens.py`` and the dashboard (``dashboard/``) are the U.S. pack's. A tool checks every
+jurisdiction the household involves (each residence, citizenship and item's country), not the spec's default country,
+so a household with one item in a country the tool does not support is refused too, with
+:class:`UnsupportedJurisdictionError` and a one-line reason.
 
 :func:`supported_tools` lists the tools that support a model (or spec), :func:`require_tool` raises for one that does
 not, and :func:`tool_countries` (also ``TOOL_COUNTRIES``) says which countries each tool supports (None: every
@@ -41,7 +41,6 @@ EVERY_COUNTRY_TOOLS = ("run", "explain", "compare", "montecarlo", "validate")
 #: The tools a country pack may declare it supports (``Country.supported_tools``), and how each is named in a refusal.
 #: A pack may also declare a tool of its own, named by its name.
 _TOOL_NAMES = {
-    "rl_env": "the RL environment",
     "reconcile": "reconcile",
     "household_goldens": "the household goldens script",
     "dashboard": "the dashboard",

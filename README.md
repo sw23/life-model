@@ -10,12 +10,11 @@
 Python package for performing time step-based simulations of personal finances. Note that this package is still early in development and likely contains bugs. Use at your own risk!
 
 ## Overview
-The package provides comprehensive models of people, jobs, accounts, insurance, debt, and more within a time step-based simulation framework. Built on the [Mesa](https://github.com/projectmesa/mesa) agent-based modeling framework, it includes an interactive dashboard, an example Jupyter Notebook, deep reinforcement learning capabilities for AI-driven financial planning, and can be used programmatically for in-depth financial studies.
+The package provides comprehensive models of people, jobs, accounts, insurance, debt, and more within a time step-based simulation framework. Built on the [Mesa](https://github.com/projectmesa/mesa) agent-based modeling framework, it includes an interactive dashboard, an example Jupyter Notebook, and can be used programmatically for in-depth financial studies.
 
 ## Key Features
 - **Comprehensive Financial Modeling**: Model families, individuals, jobs, various account types, insurance policies, debt, taxes, and more
 - **Interactive Dashboard**: Web-based interface using Solara for real-time financial simulations and visualizations
-- **Deep Learning Integration**: Train reinforcement-learning agents (DQN, REINFORCE, PPO) to optimize financial decisions
 - **Flexible Configuration**: YAML-based configuration system for different economic scenarios
 
 ## Motivation
@@ -85,16 +84,6 @@ solara run dashboard/app.py
 Then open your browser to http://localhost:8765
 
 ![Dashboard Overview](https://raw.githubusercontent.com/sw23/life-model/main/img/dashboard.png)
-
-### Reinforcement Learning
-Train AI agents to make optimal financial decisions with DQN, REINFORCE, or PPO:
-```bash
-pip install -r deepqlearning/requirements-rl.txt
-python -m deepqlearning.train --env financial:basic --algo dqn --episodes 1000
-python -m deepqlearning.train --env financial:mid_career --algo ppo --total-env-steps 200000
-```
-See [deepqlearning/README.md](deepqlearning/README.md) for the environment registry, the algorithm
-interface, and the evaluation protocol.
 
 ## Modeling Status
 This package supports a comprehensive range of financial modeling components:
@@ -168,7 +157,6 @@ This package supports a comprehensive range of financial modeling components:
 - [x] **Economic Scenarios** - Configurable market conditions (recession, inflation, etc.)
 - [x] **Payment Services** - Intelligent bill payment with account prioritization
 - [x] **Tax Optimization** - Strategic withdrawal and contribution planning
-- [x] **Reinforcement Learning** - DQN / REINFORCE / PPO agents (`deepqlearning/`) that learn an in-episode financial policy, evaluated against planner heuristics with an outcome-based protocol
 
 ## Examples and Documentation
 
@@ -182,13 +170,6 @@ results table and CSV download. Its controls cover:
   interest rate, an optional home (price, mortgage rate and term) and optional healthcare costs
 - Economy: a packaged economic scenario (there is no separate inflation control; pick
   `high_inflation`, `deflation`, `stochastic`, ... to change inflation and returns)
-
-### Reinforcement Learning
-The deep learning module includes:
-- A registry of financial environments (`financial`, plus `basic`, `high_earner`, `low_earner`, `mid_career` households) with domain randomization and a stochastic economy
-- 16 financial action types (contributions, withdrawals, spending, early retirement), flattened into 52 discrete actions with amount buckets
-- Utility-based reward presets for different objectives
-- DQN, REINFORCE and PPO, planner-grade heuristic baselines, a statistical evaluation protocol, and policy-analysis reports
 
 ### Configuration System
 YAML scenario files packaged with life-model (in `src/life_model/config/data/scenarios/`) overlay the

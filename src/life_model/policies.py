@@ -6,8 +6,7 @@
 """Standing savings policies: recurring contributions, a surplus sweep, a standing conversion.
 
 Each policy is a plain object attached to a person; the engine carries it out every period until it is
-changed or removed, so a running model can change it between months (the RL environment's standing
-policies are these objects):
+changed or removed, so a running model can change it between months:
 
 * :class:`ContributionPlan` (``person.add_contribution_plan(plan)``, ``person.contribution_plans``):
   money into an account every month. ``source="payroll"`` into a 401(k) sets the plan's deferral percent

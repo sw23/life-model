@@ -36,9 +36,8 @@ expected values only on purpose.
 - Line length 120 (ruff). The time step is one **month**: `model.step()` runs `pre_step` → `events` →
   `step` → `post_step`, with `on_year_start` before January and `on_year_end` (tax settlement,
   escalators, resets) after December. Within a stage agents run by `STEP_PRIORITY`, then construction
-  order. Keep `step_year()` and a year-interval RL env step bit-identical (a twin-env test checks it).
-- The dashboard (`dashboard/app.py`), RL env (`deepqlearning/envs/financial/environment.py`)
-  and the spec builder (`spec/builder.py`) construct core objects directly — keep
+  order.
+- The dashboard (`dashboard/app.py`) and the spec builder (`spec/builder.py`) construct core objects directly — keep
   constructor signatures backward-compatible (new params keyword-only, canonical `owner=` / `*_pct` /
   `*_annual` / `*_monthly` names; renames go through `deprecated_names.py`, never a silent break).
 - A new household input needs a spec field too: add it to `spec/schema.py` with units and a
