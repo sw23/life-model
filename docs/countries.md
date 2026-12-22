@@ -40,7 +40,6 @@ country, even through one item (see **Tools** under [Outputs](#outputs)).
 | `montecarlo` | yes | yes |
 | `validate` | yes | yes |
 | `rl_env` | yes | no |
-| `slm` | yes | no |
 | `reconcile` | yes | no |
 | `household_goldens` | yes | no |
 | `dashboard` | yes | no |
@@ -1133,7 +1132,7 @@ year's list). A check that needs the state at the year's start is marked with `s
 involves. The simulator, `explain`, `compare`, Monte Carlo and the validator support every country
 (`life_model.tools.EVERY_COUNTRY_TOOLS`); any other tool supports the countries whose pack lists it in
 `Country.supported_tools` (`life_model.tools.tool_countries()`, also `TOOL_COUNTRIES`). The U.S. pack lists the RL
-environment (`rl_env`), the SLM adviser (`slm`), `reconcile`, `scripts/household_goldens.py` (`household_goldens`)
+environment (`rl_env`), `reconcile`, `scripts/household_goldens.py` (`household_goldens`)
 and the dashboard (`dashboard`); each calls `require_tool`, which raises `UnsupportedJurisdictionError` with a
 one-line reason for anything else, including a U.S. household with one foreign item. A pack may also list a tool of
 its own (the stub ZZ's `zz_statement`).
@@ -1324,8 +1323,8 @@ The neutral audit's allowlist (`tests/neutral_audit_allowlist.py`) holds only th
    withdrawal penalty is booked as negative ordinary income in the holding's currency), the FIFO default and step-up
    of `account/brokerage.py`, the ESPP and ISO rules of `work/stock.py`, the U.S.-flavored `IncomeType` members of
    `tax/income.py` and the qualified charitable distributions of `charity/donation.py`.
-6. **Outside the audit's scope**: the tests, and `scripts/`, `dashboard/`, `deepqlearning/` and `slm/`, which are
-   outside the package. The dashboard, the RL environment and the SLM adviser call `require_tool`, and
+6. **Outside the audit's scope**: the tests, and `scripts/`, `dashboard/` and `deepqlearning/`, which are
+   outside the package. The dashboard and the RL environment call `require_tool`, and
    `scripts/household_goldens.py` refuses a non-U.S. golden itself.
 
 The Tier B scan's lists (same file) hold the legacy spellings neutral code may still use:

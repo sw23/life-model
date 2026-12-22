@@ -41,7 +41,6 @@ We use [tox](https://tox.wiki) as the local and CI runner. Common targets:
 | `tox -e dashboard` | Solara dashboard tests |
 | `tox -e deepqlearning` | Reinforcement-learning tests (installs torch) |
 | `tox -e docs` | Builds the Sphinx HTML docs with warnings treated as errors |
-| `tox -e slm` | Language-model adviser tests (stub model; no weights) |
 
 CI also builds the wheel, installs it into a clean virtual environment and runs
 the `life-model` console script end to end (`build-and-smoke`).

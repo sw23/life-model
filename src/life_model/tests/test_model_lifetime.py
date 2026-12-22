@@ -7,7 +7,7 @@
 
 mesa before 3.4.2 kept its agent id counters in a class-level dict keyed by model, so every model
 ever built (and all of its agents) stayed alive. Batch callers build thousands of models per
-process, so the leak grew without bound — it exhausted memory during SLM dataset generation.
+process, so the leak grew without bound — it exhausted memory during dataset generation.
 """
 
 import gc

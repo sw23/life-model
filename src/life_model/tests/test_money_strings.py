@@ -114,7 +114,7 @@ class TestFormatMoney(unittest.TestCase):
     LEGACY_WHOLE = staticmethod(lambda v: f"{'-' if v < 0 else ''}${abs(v):,.0f}")  # cli / results
     LEGACY_CENTS = staticmethod(lambda v: f"{'-' if v < 0 else ''}${abs(v):,.2f}")  # reconciliation
     LEGACY_INLINE = staticmethod(lambda v: f"${v:,.0f}")  # FMT_MONEY and the f"${...}" messages
-    LEGACY_SLM = staticmethod(lambda v: f"${round(v):,}")  # slm/serializer.py
+    LEGACY_ROUNDED = staticmethod(lambda v: f"${round(v):,}")
     VALUES = (0, 0.4, 0.5, 1.5, 2.5, 999.5, 1000, 1234.5678, 99999.99999999999, 1e9 + 0.5, 12345678.9, 7)
 
     def test_matches_the_formatters_it_replaced(self):
@@ -126,7 +126,7 @@ class TestFormatMoney(unittest.TestCase):
                     format_money(value, signed=True), ("+" if value > 0 else "") + self.LEGACY_WHOLE(value)
                 )
             self.assertEqual(format_money(v), self.LEGACY_INLINE(v), v)
-            self.assertEqual(format_money(v), self.LEGACY_SLM(v), v)
+            self.assertEqual(format_money(v), self.LEGACY_ROUNDED(v), v)
 
     def test_examples(self):
         self.assertEqual(format_money(1234.5), "$1,234")

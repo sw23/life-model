@@ -151,7 +151,7 @@ class TestRegistrySlots(unittest.TestCase):
             simulated=True,
             check_region=_region_check,
             invariants=[("zz_room", _check, "conservation"), ["zz_last", _check, None]],
-            supported_tools={"slm"},
+            supported_tools={"reconcile"},
             reconciler=_reconcile,
             frame_replaces_neutral=True,
             legacy_return_keys=True,
@@ -162,7 +162,7 @@ class TestRegistrySlots(unittest.TestCase):
         zz = get_country("ZZ")
         self.assertIs(zz, stub)
         self.assertEqual(zz.invariants, (("zz_room", _check, "conservation"), ("zz_last", _check, None)))
-        self.assertEqual(zz.supported_tools, frozenset({"slm"}))
+        self.assertEqual(zz.supported_tools, frozenset({"reconcile"}))
         self.assertIs(zz.check_region, _region_check)
         self.assertIs(zz.reconciler, _reconcile)
         self.assertIs(zz.aliases, aliases)
@@ -181,7 +181,7 @@ class TestRegistrySlots(unittest.TestCase):
             ("invariants", [("zz_room", 1, None)]),
             ("invariants", [("zz_room", _check)]),
             ("invariants", [("zz_room", _check, 3)]),
-            ("supported_tools", "slm"),
+            ("supported_tools", "reconcile"),
             ("supported_tools", {1}),
             ("aliases", {"Person": {}}),
         ):

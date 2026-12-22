@@ -8,9 +8,8 @@ household-modeling workflow. Keep it current when you change any of these.
 
 `life-model` is a Python package (src layout, import name `life_model`) for month-step
 personal-finance simulation built on [Mesa 3](https://mesa.readthedocs.io/) agent-based modeling.
-Auxiliary products live beside it: a Solara dashboard (`dashboard/app.py`), a reinforcement-learning
-stack (`deepqlearning/`: environment registry, from-scratch DQN/REINFORCE/PPO, training loops) and
-a simulation-grounded language-model adviser (`slm/`).
+Auxiliary products live beside it: a Solara dashboard (`dashboard/app.py`) and a reinforcement-learning
+stack (`deepqlearning/`: environment registry, from-scratch DQN/REINFORCE/PPO, training loops).
 
 ## Using the model (start here for household questions)
 
@@ -175,7 +174,7 @@ fixtures use only synthetic names (a test enforces an allowlist).
   tax system for its section (`TaxSystem.explain_section`; the default is a neutral paragraph, the U.S. writes its
   form-by-form one), with each system's settlement month, and names money by the reporting currency's
   `Currency.unit_name` (or its code). `life_model.supported_tools` (`tools.py`) says which tools support a household's jurisdictions, from each pack's `Country.supported_tools`; the
-  RL env, the SLM, `reconcile`, the goldens script and the dashboard are the U.S. pack's and raise
+  RL env, `reconcile`, the goldens script and the dashboard are the U.S. pack's and raise
   `UnsupportedJurisdictionError` for anything not U.S.
 - **Moves between countries.** `Person.move` (from `MoveEvent`, for the mover and spouse) and a dated
   cross-country `residency` entry (`Person.events`, that person alone) run the same steps in order: departure and
@@ -248,8 +247,7 @@ fixtures use only synthetic names (a test enforces an allowlist).
   claim, with per-slot legal masks. An env step runs 12, 3 or 1 monthly model steps; `"year"` must
   stay bit-identical to `model.step_year()` (a twin-env test). PPO/REINFORCE take `MultiDiscrete`
   natively; DQN goes through `flatten.py:FlattenPolicies`. Baselines exist in both spaces under the
-  same names (`baselines_for`). The SLM candidate generator can emit plans as policy vectors
-  (`candidate_policy(name, action_space="factored")`); the flat path is its default.
+  same names (`baselines_for`).
 - **Agent interface.** `life_model/api.py` (one-call functions; `life_model.run/compare/validate/
   explain`), `life_model/cli.py` (the `life-model` console script and `python -m life_model`),
   `life_model/mcp.py` (optional stdio MCP server, extra `life-model[mcp]`). Keep these thin: no
@@ -262,20 +260,19 @@ python3.12 -m venv .venv                     # Python 3.12+ (CI runs 3.12, 3.13,
 .venv/bin/pip install -e . -r requirements.txt -r requirements-dev.txt
 .venv/bin/python -m pytest src/life_model/tests -m "not notebooks"            # core suite
 .venv/bin/python -m pytest src/life_model/tests -m notebooks                  # example notebook
-.venv/bin/python -m pytest dashboard/tests deepqlearning/tests slm/tests -m "not slow and not notebooks"
+.venv/bin/python -m pytest dashboard/tests deepqlearning/tests -m "not slow and not notebooks"
 .venv/bin/ruff check src/life_model dashboard deepqlearning && .venv/bin/ruff format --check src/life_model dashboard deepqlearning
 .venv/bin/sphinx-build -W -b html docs /tmp/life-model-docs
 ```
 
-Dashboard tests need `-r dashboard/requirements-dash.txt`; RL and adviser tests need
+Dashboard tests need `-r dashboard/requirements-dash.txt`; RL tests need
 `-r deepqlearning/requirements-rl.txt` (torch). Tests live inside the package at
 `src/life_model/tests/`; run pytest from the repo root (docs-staleness tests read `docs/`). CI
 (`.github/workflows/python-tox.yml`) runs tox `py312`-`py314`, `lint` (ruff, pinned in `tox.ini`
 and `.pre-commit-config.yaml`), `type` (mypy, non-blocking), `notebooks`, `dashboard`,
 `deepqlearning`, a slow RL smoke job, and **build-and-smoke**, which builds the wheel, installs it in
 a clean venv and runs the `life-model` console script end to end; `docs.yml` builds Sphinx with
-warnings as errors. The `slm` tox env is not in CI: run `slm/tests` yourself when touching `slm/`. Don't run `-m slow` tests or RL
-training casually: they are long and memory-hungry.
+warnings as errors. Don't run `-m slow` tests or RL training casually: they are long and memory-hungry.
 
 Generated docs (regenerate after changing their sources; tests fail while they are stale):
 `python scripts/generate_household_spec_docs.py`, `python scripts/generate_outputs_doc.py`,
@@ -310,7 +307,7 @@ notes go in the git-ignored `CLAUDE.local.md`.
   (IRS, SSA, CMS, state revenue departments) and carry `# vintage: <year>, source: <doc>` comments.
   Append year-keyed tables, never overwrite history; keep the static mirror of the latest
   `tax_years` entry consistent with the table.
-- Core constructor changes stay keyword-only with defaults (dashboard, RL and adviser code construct
+- Core constructor changes stay keyword-only with defaults (dashboard and RL code construct
   core objects directly).
 - New spec fields: add them to `spec/schema.py` with units and descriptions (a neutral field's money is in its
   holder's currency, written that way: "in the person's currency (start-year terms)", never "dollars"; only a

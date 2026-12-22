@@ -190,7 +190,7 @@ economy:
 
 Married spouses must live in the same country every month (`spouses_in_different_countries` is a known limitation
 of the model, not a mistake in the spec): move them together with a `move` event. The tools built on U.S. law (the RL
-environment, the SLM adviser, `reconcile`, the household goldens) refuse a household with any non-U.S. residence,
+environment, `reconcile`, the household goldens) refuse a household with any non-U.S. residence,
 citizenship or item. [countries.md](countries.md) describes the rules in full.
 
 ## 2. Validate
