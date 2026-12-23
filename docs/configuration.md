@@ -133,10 +133,19 @@ tax:
 LifeModel(scenario="high_tax")
 ```
 
-The packaged scenarios are `aggressive`, `boom`, `conservative`, `deflation`,
-`high_inflation`, `high_tax`, `low_tax`, `recession`, `stochastic` and
-`tax_reform`; `life_model.config.scenarios.list_scenarios()` (or
-`life-model examples`) lists them, user scenarios included.
+The packaged scenarios:
+
+- `conservative` - lower equity returns (5%)
+- `aggressive` - higher equity returns (10%)
+- `boom` - a multi-year run of elevated equity returns and cash yields (path economy)
+- `recession` - a multi-year equity downturn, then recovery (path economy)
+- `high_inflation` - 8% inflation, wages lagging, lower real returns
+- `deflation` - falling prices with depressed returns
+- `stochastic` - random, correlated equity/bond/inflation draws each year (for Monte Carlo)
+- `high_tax`, `low_tax`, `tax_reform` - alternative federal brackets, deductions, state and payroll rates
+
+`life_model.config.scenarios.list_scenarios()` (or `life-model examples`) lists them, user
+scenarios included.
 
 Neutral top-level keys (the base's: `economy`, `debt`, `insurance.life`, ...)
 patch the base, and the U.S. tree's own top-level keys (`tax`, `retirement`, ...)
