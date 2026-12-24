@@ -22,3 +22,14 @@ repos:
     hooks:
       - id: nbstripout
         files: \.ipynb$
+
+  # Fails when a staged file contains a distinctive value from the git-ignored my-models/ directory,
+  # never printing the value. Standard library only; a no-op where my-models/ does not exist.
+  - repo: local
+    hooks:
+      - id: check-private-leak
+        name: check for private household data
+        entry: python scripts/check_private_leak.py
+        language: python
+        types: [text]
+        require_serial: true
