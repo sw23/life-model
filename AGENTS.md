@@ -51,7 +51,8 @@ spec, an unknown example/scenario, a year outside the run) or 1 (runtime error).
 **Privacy.** Real household files live in `my-models/` (git-ignored). Never put a real person's
 name, employer or balance in a tracked file, a test, a fixture, a commit message or a PR; refer to
 household files by path. The CLI refuses to write outputs inside `src/`. Example specs and test
-fixtures use only synthetic names (a test enforces an allowlist).
+fixtures use only synthetic names (a test enforces an allowlist). A pre-commit hook
+(`scripts/check_private_leak.py`) refuses a file that holds a distinctive value from `my-models/`.
 
 ## Architecture
 
@@ -249,7 +250,7 @@ fixtures use only synthetic names (a test enforces an allowlist).
 ```bash
 python3.12 -m venv .venv                     # Python 3.12+ (CI runs 3.12, 3.13, 3.14)
 .venv/bin/pip install -e . -r requirements.txt -r requirements-dev.txt
-.venv/bin/python -m pytest src/life_model/tests -m "not notebooks"            # core suite
+.venv/bin/python -m pytest src/life_model/tests -m "not notebooks" -n auto    # core suite, in parallel
 .venv/bin/python -m pytest src/life_model/tests -m notebooks                  # example notebook
 .venv/bin/python -m pytest dashboard/tests
 .venv/bin/ruff check src/life_model dashboard && .venv/bin/ruff format --check src/life_model dashboard
