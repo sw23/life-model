@@ -1,4 +1,5 @@
 pytest-cov==7.1.0
+pytest-xdist>=3.8.0
 hypothesis>=6.175.0
 nbformat>=5.11.1
 nbconvert>=7.18.0

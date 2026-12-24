@@ -42,7 +42,7 @@ a plain path, so `PYTHONPATH` wins).
 Run from the repo root (docs-staleness tests read `docs/`).
 
 ```bash
-.venv/bin/python -m pytest src/life_model/tests -m "not notebooks"           # core suite (~1,450 tests)
+.venv/bin/python -m pytest src/life_model/tests -m "not notebooks" -n auto   # core suite (~2,700 tests)
 .venv/bin/python -m pytest src/life_model/tests -m notebooks                 # ExampleSimulation.ipynb, slow
 .venv/bin/python -m pytest src/life_model/tests/test_bank.py -x              # single file
 .venv/bin/python -m pytest src/life_model/tests/test_household_goldens.py    # hand-worked IRS returns

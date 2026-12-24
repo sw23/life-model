@@ -250,7 +250,7 @@ fixtures use only synthetic names (a test enforces an allowlist). A pre-commit h
 ```bash
 python3.12 -m venv .venv                     # Python 3.12+ (CI runs 3.12, 3.13, 3.14)
 .venv/bin/pip install -e . -r requirements.txt -r requirements-dev.txt
-.venv/bin/python -m pytest src/life_model/tests -m "not notebooks"            # core suite
+.venv/bin/python -m pytest src/life_model/tests -m "not notebooks" -n auto    # core suite, in parallel
 .venv/bin/python -m pytest src/life_model/tests -m notebooks                  # example notebook
 .venv/bin/python -m pytest dashboard/tests
 .venv/bin/ruff check src/life_model dashboard && .venv/bin/ruff format --check src/life_model dashboard
