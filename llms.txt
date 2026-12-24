@@ -20,6 +20,8 @@ Real household data belongs in the git-ignored `my-models/` directory; never com
 - [Constructor cheat sheet](docs/constructor-cheatsheet.md): silent defaults and core constructor signatures (generated)
 - [Outputs glossary](docs/outputs.md): model and agent frame columns, tax return fields, ledger and event kinds (generated)
 - [Configuration](docs/configuration.md): financial constants, scenarios, the economy, Monte Carlo
+- [What life-model covers](docs/features.md): what is modeled and what isn't yet
+- [Dashboard](docs/dashboard.md): running the web dashboard, and its controls
 - [Upgrading](docs/upgrading.md): removed constructor names and the global config, with their replacements
 
 ## Examples
@@ -30,5 +32,5 @@ Real household data belongs in the git-ignored `my-models/` directory; never com
 ## Optional
 
 - [model-household skill](docs/agent-skills/model-household/SKILL.md): the household workflow as a Claude Code skill
-- [README](README.md): feature overview, dashboard
+- [README](README.md): feature overview, installation, quick start
 - [Contributing](CONTRIBUTING.md): development setup and tox targets
