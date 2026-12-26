@@ -44,6 +44,7 @@ docs = [
 
 [project.urls]
 Homepage = "https://github.com/sw23/life-model"
+Documentation = "https://sw23.github.io/life-model/"
 
 [tool.setuptools]
 # Only ship data explicitly declared below; otherwise setuptools-scm's VCS file
