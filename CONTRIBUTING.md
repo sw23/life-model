@@ -236,3 +236,9 @@ probe simulation and conservation checks, not just a green suite.
 Versions are derived from git tags by `setuptools-scm`. Publishing is triggered
 by manually dispatching the `Publish` workflows from a `vX.Y.Z` tag; the build
 is validated (metadata, wheel contents, smoke install) before upload.
+
+Publishing to PyPI also creates the GitHub release and updates the
+[docs site](https://sw23.github.io/life-model/). To update the site between
+releases, or again after a failed deploy, dispatch the `Docs` workflow from `main`
+or a release tag (v0.6.0 and older tags cannot be used):
+`gh workflow run docs.yml --ref main`.
