@@ -57,6 +57,7 @@ import warnings
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date
+from functools import partial
 from typing import Any, cast
 
 from ..config.financial_config import FinancialConfig
@@ -555,7 +556,7 @@ def _fractions(pcts: list[float] | None):
     return None if pcts is None else VestingSchedule([p / 100 for p in pcts])
 
 
-#: The terms only some kinds of policy have, each the spec field and the ``Insurance`` argument of the same name.
+#: The terms only some kinds of policy have, each the spec field and the policy class's argument of the same name.
 POLICY_TERMS = (
     "oop_max_annual",
     "coinsurance_pct",
@@ -1257,13 +1258,15 @@ class _Builder:
                 premiums_paid=policy.premiums_paid,
                 **_situs(policy),
             )
-        from ..insurance.general_insurance import Insurance, InsuranceType
+        from ..insurance import general_insurance as g
 
-        kind = "LONG_TERM_CARE" if policy.kind == "ltc" else policy.kind.upper()
+        own_classes = {"health": g.HealthInsurance, "disability": g.DisabilityInsurance, "ltc": g.LongTermCareInsurance}
+        make: Any = own_classes.get(policy.kind)
+        if make is None:
+            make = partial(g.Insurance, insurance_type=g.InsuranceType[policy.kind.upper()])
         own = {name: getattr(policy, name) for name in POLICY_TERMS if name in type(policy).model_fields}
-        return Insurance(
+        return make(
             owner=person,
-            insurance_type=InsuranceType[kind],
             company=policy.company,
             premium_annual=policy.premium_annual,
             coverage_amount=policy.coverage_amount,

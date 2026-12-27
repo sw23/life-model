@@ -38,7 +38,7 @@ class MedicalCosts(LifeModelAgent):
             annual_cost: The person's own yearly medical cost in the person's currency (start-year terms) instead of the
                 configured age bands (keyword-only), indexed by medical inflation.
 
-        A HEALTH :class:`~life_model.insurance.general_insurance.Insurance` policy with an out-of-pocket
+        A :class:`~life_model.insurance.general_insurance.HealthInsurance` policy with an out-of-pocket
         maximum or coinsurance caps the charge: the cost is then what the plan covers, and the person
         pays the deductible, the coinsurance share above it and nothing past the out-of-pocket maximum
         (tracked over the calendar year).
@@ -89,9 +89,11 @@ class MedicalCosts(LifeModelAgent):
         return self._band_cost(self.person.age) * self._medical_inflation_factor(year)
 
     def health_policy(self):
-        """The person's active HEALTH policy with cost sharing, if any."""
+        """The person's active health policy with cost sharing, if any."""
+        from ..insurance.general_insurance import HealthInsurance
+
         for policy in self.model.registries.general_insurance_policies.get_items(self.person):
-            if policy.caps_medical_costs and policy.is_coverage_active:
+            if isinstance(policy, HealthInsurance) and policy.caps_medical_costs and policy.is_coverage_active:
                 return policy
         return None
 

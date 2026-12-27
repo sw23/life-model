@@ -878,12 +878,12 @@ def _bridge_transaction(builder: "_Builder", event: s.DrawBridgeEvent | s.RepayB
 
 
 def _disability(person) -> None:
-    from ..insurance.general_insurance import InsuranceType
+    from ..insurance.general_insurance import DisabilityInsurance
 
     policies = [
         policy
         for policy in person.model.registries.general_insurance_policies.get_items(person)
-        if policy.insurance_type == InsuranceType.DISABILITY
+        if isinstance(policy, DisabilityInsurance)
     ]
     monthly_pay = sum(job.salary.base for job in person.jobs if not job.retired) / 12
     for policy in policies:

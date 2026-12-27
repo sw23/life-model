@@ -20,7 +20,7 @@ from ..account.traditional_IRA import TraditionalIRA
 from ..charity.donation import Donation, DonationType
 from ..debt.student_loan import StudentLoan, StudentLoanType
 from ..dependents.child import Child
-from ..insurance.general_insurance import Insurance, InsuranceType
+from ..insurance.general_insurance import LongTermCareInsurance
 from ..invariants import check_model
 from ..model import LifeModel
 from ..people.family import Family
@@ -213,7 +213,7 @@ class TestLongTermCarePremiums(unittest.TestCase):
     def test_premiums_count_up_to_the_age_limit(self):
         model = _model(2024)
         pat = _person(model, "Pat", 72)
-        Insurance(pat, InsuranceType.LONG_TERM_CARE, "Example Mutual", premium_annual=8000, coverage_amount=100000)
+        LongTermCareInsurance(pat, "Example Mutual", premium_annual=8000, coverage_amount=100000)
         model.step_year()
         # Over 70: $5,880 (Rev. Proc. 2023-34 §3.28); no income, so no 7.5% floor.
         self.assertAlmostEqual(model.tax_returns[2024].itemized_components["medical"], 5880)

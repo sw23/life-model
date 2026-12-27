@@ -23,7 +23,7 @@ from ..config.financial_config import FinancialConfig
 from ..dependents.child import Child
 from ..healthcare.medical_costs import MedicalCosts
 from ..insurance.annuity import Annuity, AnnuityType
-from ..insurance.general_insurance import Insurance, InsuranceType
+from ..insurance.general_insurance import DisabilityInsurance, HealthInsurance
 from ..insurance.life_insurance import LifeInsurance, LifeInsuranceType
 from ..insurance.social_security import (
     SocialSecurity,
@@ -302,9 +302,7 @@ class TestHealthAndDisability(unittest.TestCase):
         model = _model(end_year=2026)
         person = _person(model, birth="1966-01")
         costs = MedicalCosts(person, annual_cost=24000)
-        Insurance(
-            person, InsuranceType.HEALTH, "Plan", 6000, 1e7, deductible=2000, oop_max_annual=5000, coinsurance_pct=20
-        )
+        HealthInsurance(person, "Plan", 6000, 1e7, deductible=2000, oop_max_annual=5000, coinsurance_pct=20)
         model.step_year()
         # $24,000 of covered costs: $2,000 deductible + 20% of the rest would be $6,400; the cap is $5,000.
         self.assertAlmostEqual(costs.stat_medical_costs, 5000, places=6)
@@ -314,9 +312,7 @@ class TestHealthAndDisability(unittest.TestCase):
         model = _model(end_year=2026)
         person = _person(model, birth="1966-01")
         costs = MedicalCosts(person, annual_cost=6000)
-        Insurance(
-            person, InsuranceType.HEALTH, "Plan", 6000, 1e7, deductible=1000, oop_max_annual=8000, coinsurance_pct=20
-        )
+        HealthInsurance(person, "Plan", 6000, 1e7, deductible=1000, oop_max_annual=8000, coinsurance_pct=20)
         model.step_year()
         self.assertAlmostEqual(costs.stat_medical_costs, 1000 + 0.2 * 5000, places=6)
 
@@ -324,9 +320,8 @@ class TestHealthAndDisability(unittest.TestCase):
         model = _model(end_year=2027, checks="strict")
         person = _person(model, birth="1981-01")
         Job(person, company="Co", role="Eng", salary=Salary(model, base_annual=120000))
-        policy = Insurance(
+        policy = DisabilityInsurance(
             person,
-            InsuranceType.DISABILITY,
             "Ins",
             1500,
             0,

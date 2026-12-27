@@ -20,7 +20,7 @@ from ..countries.us.person_rules import charitable_deductions, unreimbursed_medi
 from ..countries.us.tax.deductions import deductible_insurance_premiums
 from ..healthcare.long_term_care import LongTermCare
 from ..healthcare.medical_costs import MedicalCosts
-from ..insurance.general_insurance import Insurance, InsuranceType
+from ..insurance.general_insurance import LongTermCareInsurance
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
@@ -80,7 +80,7 @@ class TestMedicalCostsInDollars(unittest.TestCase):
 
     def test_a_zzd_long_term_care_premium_is_capped_in_dollars(self):
         """3,000 ZZD is $750, under the 2026 §213(d)(10) limit at 50 ($930; the ZZD figure is over it)."""
-        policy = Insurance(self.abe, InsuranceType.LONG_TERM_CARE, "Co", 3_000, 100_000, currency="ZZD")
+        policy = LongTermCareInsurance(self.abe, "Co", 3_000, 100_000, currency="ZZD")
         policy.premium_paid_year = (2026, 3_000)
         self.assertAlmostEqual(deductible_insurance_premiums(self.abe), 750, places=6)
 

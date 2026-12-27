@@ -713,15 +713,15 @@ class TestMedicareAbroad(unittest.TestCase):
         self.assertEqual(sorted(set(medicare[medicare.year == 2026].month)), list(range(1, 7)))
 
     def test_aca_coverage_ends_on_leaving(self):
-        from ..insurance.general_insurance import Insurance, InsuranceType
+        from ..insurance.general_insurance import HealthInsurance
         from ..tax.ptc import MarketplaceCoverage
 
         register_stub_countries(self)
         model = _model()
         bo = _person(model, "Bo", 50, state="TX", residency=[("2026-07", Jurisdiction("ZY"))])
         BankAccount(bo, company="US Bank", balance=100_000, interest_pct=0.0)
-        policy = Insurance(
-            bo, InsuranceType.HEALTH, "Marketplace", premium_annual=12_000, coverage_amount=1e6,
+        policy = HealthInsurance(
+            bo, "Marketplace", premium_annual=12_000, coverage_amount=1e6,
             marketplace=MarketplaceCoverage(slcsp_monthly=1_000),
         )  # fmt: skip
         _run(self, model)

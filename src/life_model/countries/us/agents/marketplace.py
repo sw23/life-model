@@ -5,7 +5,7 @@
 
 """The ACA marketplace's side of a marketplace health policy: each covered month's advance premium tax credit.
 
-A HEALTH :class:`~life_model.insurance.general_insurance.Insurance` bought on the marketplace carries
+A :class:`~life_model.insurance.general_insurance.HealthInsurance` policy bought on the marketplace carries
 ``marketplace=MarketplaceCoverage(slcsp_monthly=..., advance_monthly=...)``. Each covered month the policy asks the
 U.S. health system for the month's advance credit (:meth:`~life_model.health_system.HealthSystem
 .advance_premium_credit`), which is :func:`advance_premium_credit` here: it records the month on the policy's

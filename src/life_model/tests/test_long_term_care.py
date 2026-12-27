@@ -10,7 +10,7 @@ from typing import ClassVar
 
 from ..account.bank import BankAccount
 from ..healthcare import LongTermCare
-from ..insurance.general_insurance import Insurance, InsuranceType
+from ..insurance.general_insurance import HealthInsurance, LongTermCareInsurance
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
@@ -98,9 +98,8 @@ class TestLongTermCare(unittest.TestCase):
         """
         model = _flat_model(end_year=2026)
         person = _make_person(model, age=80)
-        Insurance(
+        LongTermCareInsurance(
             owner=person,
-            insurance_type=InsuranceType.LONG_TERM_CARE,
             company="CarePlus",
             premium_annual=3000,
             coverage_amount=60000,
@@ -120,9 +119,8 @@ class TestLongTermCare(unittest.TestCase):
         """The deductible reduces the payout: claim capped at the benefit, payout net of deductible."""
         model = _flat_model(end_year=2026)
         person = _make_person(model, age=80)
-        Insurance(
+        LongTermCareInsurance(
             owner=person,
-            insurance_type=InsuranceType.LONG_TERM_CARE,
             company="CarePlus",
             premium_annual=3000,
             coverage_amount=60000,
@@ -140,9 +138,8 @@ class TestLongTermCare(unittest.TestCase):
         """Only LONG_TERM_CARE policies offset care costs."""
         model = _flat_model(end_year=2026)
         person = _make_person(model, age=80)
-        Insurance(
+        HealthInsurance(
             owner=person,
-            insurance_type=InsuranceType.HEALTH,
             company="Blue Cross",
             premium_annual=5000,
             coverage_amount=1000000,
@@ -197,7 +194,7 @@ SETTINGS = [
 def _ltc_policy(person, **kwargs):
     terms = {"premium_annual": 3000, "coverage_amount": 200000, "deductible": 0, "elimination_months": 0}
     terms.update(kwargs)
-    return Insurance(owner=person, insurance_type=InsuranceType.LONG_TERM_CARE, company="CarePlus", **terms)
+    return LongTermCareInsurance(owner=person, company="CarePlus", **terms)
 
 
 class TestCareEpisodesByMonth(unittest.TestCase):
