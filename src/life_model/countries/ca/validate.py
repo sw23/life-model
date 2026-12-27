@@ -197,8 +197,8 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
                 tax_feature = PROVINCES[province].tax_feature
                 if tax_feature is not None:
                     need(tax_feature, place_path, f"a resident of {PROVINCES[province].name}")
-        if person.jobs or person.self_employment is not None:
-            need("payroll", f"{path}.jobs" if person.jobs else f"{path}.self_employment", "work in Canada")
+        if person.jobs:
+            need("payroll", f"{path}.jobs", "work in Canada")
         for k, job in enumerate(person.jobs):
             block = getattr(job, "canada", None)
             if block is not None and block.pension_adjustment is not None:

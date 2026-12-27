@@ -61,4 +61,3 @@ relationships:
   - spouses:
     - john
     - jane
-    filing_status: joint

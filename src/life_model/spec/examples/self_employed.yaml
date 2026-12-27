@@ -41,11 +41,6 @@ people:
     balance: 9000
   - kind: traditional_ira
     balance: 60000
-  self_employment:
-    business: Example Consulting LLC
-    net_profit_annual: 140000
-    growth_pct: economy
-    sep_ira_contrib_pct: 15
   public_pensions:
     - program: social_security
       claim_age: 67
@@ -66,3 +61,9 @@ people:
         2023: 104000
         2024: 112000
         2025: 120000
+  jobs:
+    - kind: self_employed
+      business: Example Consulting LLC
+      net_profit_annual: 140000
+      growth_pct: economy
+      sep_ira_contrib_pct: 15

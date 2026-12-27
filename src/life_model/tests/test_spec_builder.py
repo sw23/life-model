@@ -216,13 +216,14 @@ class TestFieldMapping(unittest.TestCase):
         data = minimal()
         data["people"].append({**copy.deepcopy(data["people"][0]), "id": "bo", "name": "Bo"})
         data["people"][1]["jobs"][0]["id"] = "bo_job"
-        data["relationships"] = {"marriages": [{"spouses": ["alex", "bo"], "filing_status": "separate"}]}
+        data["relationships"] = {"marriages": [{"spouses": ["alex", "bo"]}]}
+        data["tax_elections"] = [{"election": "married_filing_separately", "person": "bo"}]
         built = build(data)
         a, b = built.people["alex"], built.people["bo"]
         self.assertIs(a.spouse, b)
         self.assertEqual((a.filing_status, b.filing_status), (FilingStatus.MARRIED_FILING_SEPARATELY,) * 2)
         self.assertEqual(len(TaxUnit.build_units(built.family)), 2)
-        data["relationships"]["marriages"][0]["filing_status"] = "joint"
+        del data["tax_elections"]
         self.assertEqual(len(TaxUnit.build_units(build(data).family)), 1)
 
     def test_future_marriage_is_an_event(self):

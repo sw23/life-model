@@ -31,7 +31,6 @@ class CASpecModels(NamedTuple):
     """The Canadian spec models, by name."""
 
     CanadaCPP: Any
-    CanadaOAS: Any
     PensionSplitElection: Any
     CanadaHome: Any
     CanadaJob: Any
@@ -52,17 +51,6 @@ def models() -> CASpecModels:
             description="The CPP retirement pension at 65 on the person's Statement of Contributions (My Service "
             "Canada Account). Read by the cpp feature.",
             unit="money/month",
-        )
-
-    class CanadaOAS(s.SpecModel):
-        """The person's standing in Old Age Security (feature oas)."""
-
-        program: Literal["ca_oas"]
-        residence_years_before_run: float = s.spec_field(
-            description="Years lived in Canada after age 18 before the first simulated month (OAS counts residence "
-            "years). Read by the oas feature.",
-            unit="years",
-            ge=0,
         )
 
     class PensionSplitElection(s.ElectionBase):
@@ -123,7 +111,6 @@ def models() -> CASpecModels:
 
     return CASpecModels(
         CanadaCPP,
-        CanadaOAS,
         PensionSplitElection,
         CanadaHome,
         CanadaJob,

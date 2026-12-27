@@ -7,8 +7,10 @@ What to change in your code when a release moves, renames or removes something.
 ### Household specs are in format 2
 
 Spec files from 0.6.0 and earlier must be migrated: `life-model migrate FILE --write` does it, keeping comments and
-results. A person's public pensions are entries of `people[].public_pensions`, tax elections are in the household's
-`tax_elections` with the years they are in effect, and the `people[].us` and `people[].canada` blocks are gone.
+results. Each field is now on what it describes: public pensions are entries of `people[].public_pensions`, tax
+elections (separate returns included) are in the household's `tax_elections` with the years they are in effect, a
+business is one of the `jobs`, mortgage insurance is on the mortgage, and the `people[].us` and `people[].canada` blocks
+are gone.
 [Migrating household specs](migrating-specs.md) lists every move, with the Python and country-pack changes.
 
 ### One residence entry

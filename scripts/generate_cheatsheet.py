@@ -155,8 +155,10 @@ def silent_defaults() -> list[tuple[str, str, str]]:
             "FilingStatus.SINGLE",
             (
                 "Every person files single until married (`Person.marry` or a spec `relationships.marriages` "
-                "entry, which defaults to `joint`). Head of household needs a qualifying child or a qualifying "
-                "relative (`Dependent`); qualifying surviving spouse needs `widowed_year` (or a death in the run) and a "
+                "entry), then jointly unless a spouse elects separate returns (`married_filing_separately` in "
+                "`tax_elections`). Head of household needs a qualifying child or a qualifying "
+                "relative (`Dependent`); qualifying surviving spouse needs `Person(widowed_year=)` (or a death "
+                "in the run) and a "
                 "dependent child."
             ),
         ),

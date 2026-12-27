@@ -13,8 +13,8 @@ Both are :class:`~life_model.public_pension.PublicPension` programs paid in CAD 
   benefit rules (the statement estimate, the formula, the early and late adjustments, survivors, indexation) are
   the ``cpp`` feature's.
 * **OAS** is a residence pension: its record is a :class:`~life_model.public_pension.ResidenceRecord` of years
-  lived in Canada, with the years before the run as ``prior_years``. Its record and benefit rules are the ``oas``
-  feature's; the recovery tax is figured on the return (the ``federal_tax`` part).
+  lived in Canada, with the years before the run (``Person.prior_residence``) as ``prior_years``. Its record and
+  benefit rules are the ``oas`` feature's; the recovery tax is figured on the return (the ``federal_tax`` part).
 
 Each method that needs a rule raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until its
 feature is filled in.

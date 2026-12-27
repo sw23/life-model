@@ -206,13 +206,6 @@ class TestExamples(unittest.TestCase):
         self.assertEqual([(t.match_pct, t.up_to_pay_pct) for t in john_401k.match_tiers], [(50, 6)])  # tiered
         model = build_model(spec)
         self.assertEqual(model.household.people["john"].all_retirement_accounts[0].match_tiers, ((50, 6),))
-        # The deprecated legacy field still builds, with a validator warning naming the tiers equivalent.
-        data = json.loads(dumps(spec, "json"))
-        data["people"][0]["accounts"][1].pop("match_tiers")
-        data["people"][0]["accounts"][1]["company_match_pct"] = 6
-        findings = validate_spec(data)
-        self.assertEqual([f.code for f in findings], ["deprecated_match"])
-        self.assertIn("up_to_pay_pct: 6", findings[0].fix)
 
     def test_married_homeowners_builds_without_warnings(self):
         with warnings.catch_warnings():
@@ -302,7 +295,7 @@ def _kitchen_sink() -> dict:
             "roth_balance": 2000,
             "pretax_contrib_pct": 6,
             "match_tiers": [{"match_pct": 100, "up_to_pay_pct": 3}, {"match_pct": 50, "up_to_pay_pct": 2}],
-            "match_on_bonus": True,
+            "bonus_is_plan_pay": True,
             "match_vesting_years": 3,
         },
         {"kind": "annuity", "annuity_type": "fixed", "balance": 20000, "interest_pct": 4},
@@ -368,7 +361,6 @@ def _kitchen_sink() -> dict:
                 "balance": 380000,
                 "rate_pct": 6.5,
                 "term_years": 30,
-                "start_year": 2024,
             },
             "expenses": {"property_tax_pct": 1.2, "insurance_pct": 0.4, "hoa_monthly": 200, "hoa_growth_pct": 3},
         },
@@ -435,7 +427,8 @@ def _kitchen_sink() -> dict:
         "accounts": [{"kind": "bank", "balance": 3000}],
     }
     data["people"].append(bo)
-    data["relationships"] = {"marriages": [{"spouses": ["alex", "bo"], "filing_status": "separate"}]}
+    data["relationships"] = {"marriages": [{"spouses": ["alex", "bo"]}]}
+    data["tax_elections"] = [{"election": "married_filing_separately", "person": "alex"}]
     data["withdrawal_order"] = ["bank", "roth_basis", "brokerage", "pretax", "roth_earnings"]
     data["withdrawal_floors"] = {"brokerage": 10000, "roth": 5000}
     data["events"] = [

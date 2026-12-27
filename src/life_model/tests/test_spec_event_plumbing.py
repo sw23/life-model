@@ -106,9 +106,8 @@ def _home_purchase_inputs(dependent: dict, *, buy_at) -> dict:
         "kind": "home",
         "purchase_price": 300000,
         "down_payment": 60000,
-        "pmi": False,
         "expenses": {},
-        "mortgage": {"original_amount": 240000, "rate_pct": 5, "term_years": 30},
+        "mortgage": {"original_amount": 240000, "rate_pct": 5, "term_years": 30, "pmi": False},
     }
     data["events"] = [
         {"id": "m_buy", "action": "buy_home", "person": "alex", "home": home, "at": buy_at},
@@ -177,9 +176,8 @@ class TestEventsBeforeTheirHome(unittest.TestCase):
                     "kind": "home",
                     "id": "home",
                     "purchase_price": 250000,
-                    "pmi": False,
                     "expenses": {},
-                    "mortgage": {"original_amount": 120000, "term_months": 120, "rate_pct": 3},
+                    "mortgage": {"original_amount": 120000, "term_months": 120, "rate_pct": 3, "pmi": False},
                 }
             ]
         )
@@ -237,9 +235,8 @@ def _order_case(start, adder, add_at, action, at, action_id) -> dict:
         "kind": "home",
         "purchase_price": 300000,
         "down_payment": 60000,
-        "pmi": False,
         "expenses": {},
-        "mortgage": {"original_amount": 240000, "rate_pct": 5, "term_years": 30},
+        "mortgage": {"original_amount": 240000, "rate_pct": 5, "term_years": 30, "pmi": False},
     }
     add = {"id": "m_add", "person": "alex", "at": add_at, "action": adder}
     add.update({"home": home} if adder == "buy_home" else {"buy_home": home})

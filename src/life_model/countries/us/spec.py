@@ -5,13 +5,14 @@
 
 """The United States spec fragment.
 
-The U.S. fields of the neutral models sit at the top level (``people[].state``, ``filing_status``, ...;
+The U.S. fields of the neutral models sit outside a country block (``people[].state``, ``estimated_payments``, ...;
 :data:`LEGACY_FIELDS`). It registers the U.S. account kinds (a 401(k), the IRAs, an HSA, a 529, an inherited pre-tax
 account) and events (``convert_to_roth``, ``claim_social_security``, ``expatriate``), and places them among the core
 fragment's where they have always been (:data:`AFTER`), so the assembled unions, the JSON Schema and
 ``docs/household-spec.md`` keep their order. Its public pension entry is Social Security (``program: social_security``)
-and its elections (:func:`elections`) are the foreign earned income exclusion and the treatment of a non-resident
-spouse as a resident, which :func:`~life_model.countries.us.cross_border.us_election` reads.
+and its elections (:func:`elections`) are separate returns for a married couple, the foreign earned income exclusion and
+the treatment of a non-resident spouse as a resident, which the profile and
+:func:`~life_model.countries.us.cross_border.us_election` read.
 
 Its builders are :mod:`~life_model.countries.us.spec_builders` and its extractors, which write the U.S. fields back
 from a model, :mod:`~life_model.countries.us.spec_extract`.
@@ -36,14 +37,14 @@ LEGACY_FIELDS = (
     "meta.default_state",
     "people[].state",
     "people[].residency",
-    "people[].widowed_year",
-    "people[].estimated_payments",
     "people[].healthcare.medicare",
     "people[].healthcare.medicaid",
-    "people[].self_employment",
     "people[].roth_conversion",
     "people[].jobs[].payroll",
-    "relationships.marriages[].filing_status",
+    "people[].jobs[].sep_ira_contrib_pct",
+    "people[].jobs[].sep_account",
+    "people[].jobs[].sstb",
+    "estimated_payments",
     "actuals",
 )
 
@@ -85,7 +86,13 @@ def elections() -> tuple[Any, ...]:
 
         election: Literal["nonresident_spouse_as_resident"]
 
-    return ForeignEarnedIncomeExclusion, NonresidentSpouseAsResident
+    class MarriedFilingSeparately(s.ElectionBase):
+        """File separate returns while married. Made by either spouse, for the couple. Without it a married couple files
+        jointly, which is itself an election (IRC §6013(a)) and usually the lower tax."""
+
+        election: Literal["married_filing_separately"]
+
+    return ForeignEarnedIncomeExclusion, NonresidentSpouseAsResident, MarriedFilingSeparately
 
 
 @cache

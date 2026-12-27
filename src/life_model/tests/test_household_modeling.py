@@ -392,14 +392,11 @@ class TestStartingStateAndInputs(unittest.TestCase):
         self.assertIn("rap_needs_federal_loan", [f.code for f in life_model.validate(data)])
 
     def test_bonus_is_plan_pay(self):
-        """bonus_is_plan_pay decides whether the bonus is plan compensation; match_on_bonus is a deprecated alias."""
+        """bonus_is_plan_pay decides whether the bonus is plan compensation."""
         from ..spec import schema
 
         account = schema.Job401k.model_validate({"kind": "401k", "bonus_is_plan_pay": True})
         self.assertTrue(account.bonus_is_plan_pay)
-        with self.assertWarns(UserWarning):
-            old = schema.Job401k.model_validate({"kind": "401k", "match_on_bonus": True})
-        self.assertEqual(old, account)
         data = minimal()
         data["people"][0]["jobs"][0]["bonus_pct"] = 10
         data["people"][0]["accounts"].append({"kind": "401k", "job": "job", "pretax_contrib_pct": 10})
@@ -414,7 +411,7 @@ class TestStartingStateAndInputs(unittest.TestCase):
         self.assertAlmostEqual(deferrals[1], 8800, places=0)
 
 
-def _joint_couple(*, filing_status: str = "joint", alex_dies_at: int | None = None) -> dict:
+def _joint_couple(*, separate: bool = False, alex_dies_at: int | None = None) -> dict:
     data = minimal()
     data["meta"].update({"end_year": 2034, "accepted_warnings": ["cash_not_invested", "no_end_of_life_costs"]})
     alex = data["people"][0]
@@ -434,7 +431,9 @@ def _joint_couple(*, filing_status: str = "joint", alex_dies_at: int | None = No
     sam["jobs"] = [{**sam["jobs"][0], "id": "sam_job", "salary_annual": 60000}]
     del sam["spending"]  # the household budget is on Alex
     data["people"].append(sam)
-    data["relationships"] = {"marriages": [{"spouses": ["alex", "sam"], "filing_status": filing_status}]}
+    data["relationships"] = {"marriages": [{"spouses": ["alex", "sam"]}]}
+    if separate:
+        data["tax_elections"] = [{"election": "married_filing_separately", "person": "alex"}]
     return data
 
 
@@ -464,7 +463,7 @@ class TestJointAccounts(unittest.TestCase):
         self.assertEqual(api.shortfall_years(result), [])
 
     def test_separate_returns_split_the_joint_income(self):
-        result = life_model.run(_joint_couple(filing_status="separate"), seed=1, checks="strict")
+        result = life_model.run(_joint_couple(separate=True), seed=1, checks="strict")
         rows = [r.summary_row() for r in result.tax_returns.for_year(2027)]
         self.assertEqual(len(rows), 2)
         for key in ("taxable_interest", "qualified_dividends"):

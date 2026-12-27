@@ -148,7 +148,7 @@ def check_payroll(checker: Any, p: Any, path: str) -> None:
     """Payroll HSA money needs an HSA; a health FSA over the year's limit is cut to it; employer HSA money is
     entered once; an HSA's HDHP coverage ends no earlier than it starts."""
     has_hsa = any(a.kind == "hsa" for a in p.accounts)
-    payroll_employer = any(job.payroll is not None and job.payroll.hsa_employer_annual for job in p.jobs)
+    payroll_employer = any(job.payroll is not None and job.payroll.hsa_employer_annual for _, job in p.wage_jobs)
     for j, account in enumerate(p.accounts):
         if account.kind == "hsa" and account.hdhp_start and account.hdhp_end and account.hdhp_end < account.hdhp_start:
             checker.error(
@@ -164,7 +164,7 @@ def check_payroll(checker: Any, p: Any, path: str) -> None:
                 "keep payroll.hsa_employer_annual (preferred) and remove employer_contribution_annual.",
                 "hsa_employer_twice",
             )
-    for j, job in enumerate(p.jobs):
+    for j, job in p.wage_jobs:
         payroll = job.payroll
         if payroll is None:
             continue
@@ -347,9 +347,9 @@ def check_withholding_inputs(checker: Any) -> None:
     if not spec.actuals:
         return
     withholds = any(
-        job.payroll is not None and job.payroll.withholding is not None for p in spec.people for job in p.jobs
+        job.payroll is not None and job.payroll.withholding is not None for p in spec.people for _, job in p.wage_jobs
     )
-    estimates = any(p.estimated_payments is not None for p in spec.people)
+    estimates = bool(spec.estimated_payments)
     for year, records in spec.actuals.items():
         if not withholds and any(w2.boxes.get("2") for w2 in records.w2):
             checker.warn(
@@ -365,7 +365,7 @@ def check_withholding_inputs(checker: Any) -> None:
             checker.warn(
                 f"actuals.{year}",
                 "the return shows estimated tax payments (1040 line 26) but no one pays estimates.",
-                "add estimated_payments (quarterly amounts or a policy) to the person who pays them.",
+                "add an estimated_payments entry (quarterly amounts or a policy) for the person who pays them.",
                 "estimated_payments_suggested",
             )
 
@@ -377,7 +377,7 @@ def check_tax_inputs(checker: Any) -> None:
     children = [child for p in spec.people for child in p.children]
     young = any(0 <= checker.start - child.birth_year < 13 for child in children)
     for p_index, person in enumerate(spec.people):
-        for j_index, job in enumerate(person.jobs):
+        for j_index, job in person.wage_jobs:
             if job.payroll is not None and job.payroll.dependent_care_fsa_annual and not young:
                 checker.warn(
                     f"people[{p_index}].jobs[{j_index}].payroll.dependent_care_fsa_annual",
@@ -421,7 +421,7 @@ def check_retirement_gaps(checker: Any) -> None:
     medicare_age: int | None = None
     for i, p in enumerate(checker.spec.people):
         path = f"people[{i}]"
-        works = bool(p.jobs) or p.self_employment is not None
+        works = bool(p.jobs)
         if works and us_connected(checker, p):
             if medicare_age is None:  # read for a U.S.-connected worker only, so no other spec loads the U.S. config
                 medicare_age = checker.config.healthcare.medicare.eligibility_age

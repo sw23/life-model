@@ -93,8 +93,6 @@ people:
           2020: 50000
         # Nothing after 2020.
       - {program: ca_cpp, statement_at_65_monthly: 900}
-      - program: ca_oas
-        residence_years_before_run: 3
 
     retirement_age: 65
     spending: {amount_annual: 30000}
@@ -112,6 +110,8 @@ people:
       - {kind: rrsp, country: CA, opening_room: 50}  # notice of assessment
     healthcare:
       medicare: true  # at 65
+    prior_residence:
+      - {country: CA, years: 3}
   - id: bo
     name: Bo
     age: 58
@@ -127,6 +127,160 @@ tax_elections:
 # What happens.
 events:
   - {action: retire, person: bo, at: {year: 2027}}
+"""
+
+
+#: What format 1 kept away from what it describes, in block and flow layouts.
+OLD_FIELDS = """\
+# A synthetic couple.
+spec_version: 1
+meta: {name: old, start_year: 2026, end_year: 2028}
+people:
+  - id: alex
+    name: Alex
+    age: 60
+    # The shop.
+    self_employment:  # since 2010
+      id: shop
+      # From the last Schedule C.
+      net_profit_annual: 50000  # line 31
+      business: Alex Shop
+    # Vouchers.
+    estimated_payments: {policy: safe_harbor}  # Form 1040-ES
+    widowed_year: 2020  # in May
+    retirement_age: 65
+    spending: {amount_annual: 30000}
+    jobs:
+      - id: office
+        company: Works
+        salary_annual: 50000
+        stock_plan:
+          refresher_value: 1000
+          # The purchase plan.
+          espp_contribution_pct: 10  # of pay
+          espp_lookback: true
+      - {id: other, company: Other, salary_annual: 9, stock_plan: {espp_contribution_pct: 5}}
+    accounts:
+      - kind: bank
+        balance: 100
+      - kind: 401k
+        job: office
+        company_match_pct: 50  # half of it
+        match_on_bonus: true
+    housing:
+      - kind: home
+        id: house
+        purchase_price: 400000
+        pmi: true  # until 78%
+        pmi_monthly: 120
+        mortgage:
+          original_amount: 390000
+          rate_pct: 6
+          term_years: 30
+          start_year: 2024  # the deed
+        expenses: {property_tax_pct: 1}
+      - pmi: false
+        kind: home
+        purchase_price: 100000
+        expenses: {property_tax_pct: 1}
+    insurance:
+      - {kind: auto, premium_annual: 900, coverage_amount: 1000, oop_max_annual: 5}
+      - kind: ltc
+        premium_annual: 900
+        # Not a benefit of this policy.
+        benefit_pct: 60  # wrong
+        coverage_amount: 1000
+  - id: bo
+    name: Bo
+    age: 58
+    retirement_age: 65
+    spending: {amount_annual: 0}
+    accounts: [{kind: bank, balance: 1}]
+relationships:
+  marriages:
+    # Married in 2022.
+    - spouses: [alex, bo]
+      filing_status: separate  # for the loan plan
+# What happens.
+events:
+  - {action: buy_home, person: alex, at: {year: 2027}, home: {kind: home, purchase_price: 5, pmi: false, mortgage: {original_amount: 4, rate_pct: 6, term_years: 30, start_year: 2027}, expenses: {}}}
+"""
+
+NEW_FIELDS = """\
+# A synthetic couple.
+spec_version: 2
+meta: {name: old, start_year: 2026, end_year: 2028}
+people:
+  - id: alex
+    name: Alex
+    age: 60
+    retirement_age: 65
+    spending: {amount_annual: 30000}
+    jobs:
+      - id: office
+        company: Works
+        salary_annual: 50000
+        stock_plan:
+          refresher_value: 1000
+        # The purchase plan.
+        # of pay
+        espp: {contribution_pct: 10, lookback: true}
+      - {id: other, company: Other, salary_annual: 9, espp: {contribution_pct: 5}}
+      # The shop.
+      - kind: self_employed  # since 2010
+        id: shop
+        # From the last Schedule C.
+        net_profit_annual: 50000  # line 31
+        business: Alex Shop
+    accounts:
+      - kind: bank
+        balance: 100
+      - kind: 401k
+        job: office
+        match_tiers: [{match_pct: 50, up_to_pay_pct: 100}]  # half of it
+        bonus_is_plan_pay: true
+    housing:
+      - kind: home
+        id: house
+        purchase_price: 400000
+        mortgage:
+          original_amount: 390000
+          rate_pct: 6
+          term_years: 30
+          pmi: true  # until 78%
+          pmi_monthly: 120
+          origination: 2024-01  # the deed
+        expenses: {property_tax_pct: 1}
+      - kind: home
+        purchase_price: 100000
+        expenses: {property_tax_pct: 1}
+    insurance:
+      - {kind: auto, premium_annual: 900, coverage_amount: 1000}
+      - kind: ltc
+        premium_annual: 900
+        # Not a benefit of this policy.
+        # wrong
+        coverage_amount: 1000
+  - id: bo
+    name: Bo
+    age: 58
+    retirement_age: 65
+    spending: {amount_annual: 0}
+    accounts: [{kind: bank, balance: 1}]
+relationships:
+  marriages:
+    # Married in 2022.
+    - spouses: [alex, bo]
+  widowed:
+    - {person: alex, year: 2020}  # in May
+estimated_payments:
+  # Vouchers.
+  - {person: alex, policy: safe_harbor}  # Form 1040-ES
+tax_elections:
+  - {election: married_filing_separately, person: alex}  # for the loan plan
+# What happens.
+events:
+  - {action: buy_home, person: alex, at: {year: 2027}, home: {kind: home, purchase_price: 5, mortgage: {original_amount: 4, rate_pct: 6, term_years: 30, pmi: false}, expenses: {}}}
 """
 
 
@@ -152,8 +306,8 @@ class TestTheText(unittest.TestCase):
                 "spec_version: 1 -> spec_version: 2",
                 "people[0].social_security -> people[0].public_pensions[0] (program: social_security)",
                 "people[0].canada.cpp -> people[0].public_pensions[1] (program: ca_cpp)",
-                "people[0].canada.oas -> people[0].public_pensions[2] (program: ca_oas)",
                 "people[0].us.healthcare -> people[0].healthcare",
+                "people[0].canada.oas -> people[0].prior_residence",
                 "people[0].us.feie -> tax_elections[0] (election: foreign_earned_income_exclusion)",
                 "people[0].canada.pension_split -> tax_elections[1] (election: pension_split)",
                 "people[0].canada.tfsa_room -> people[0].accounts[1].opening_room (tfsa)",
@@ -162,6 +316,59 @@ class TestTheText(unittest.TestCase):
                 "people[1].social_security -> people[1].public_pensions[0] (program: social_security)",
             ],
         )
+
+    def test_every_field_moves_to_what_it_describes_with_its_comments(self):
+        result = migrate_text(OLD_FIELDS)
+        self.assertEqual(result.text, NEW_FIELDS)
+        self.assertTrue(result.comments_kept)
+        self.assertEqual(yaml.safe_load(result.text), migrate_data(yaml.safe_load(OLD_FIELDS))[0])
+        self.assertEqual([f for f in validate_spec(yaml.safe_load(result.text)) if f.level == "error"], [])
+        changes = [str(change) for change in result.changes]
+        for expected in (
+            "people[0].self_employment -> people[0].jobs[2] (kind: self_employed)",
+            "people[0].widowed_year -> relationships.widowed[0]",
+            "people[0].housing[1].pmi -> dropped: the home has no mortgage",
+            "people[0].insurance[0].oop_max_annual -> dropped: it sets nothing on auto insurance",
+        ):
+            self.assertIn(expected, changes)
+
+    def test_each_layout_reads_back_as_the_migrated_data(self):
+        """Lists that are missing, empty or on one line, and a field beside its item's dash."""
+        head = "spec_version: 1\nmeta: {name: x, start_year: 2026}\n"
+        person = "people:\n  - id: a\n    age: 40\n"
+        business = "    self_employment:  # mine\n      business: B\n      net_profit_annual: 5\n"
+        for name, text in {
+            "no jobs": head + person + business,
+            "empty jobs": head + person + "    jobs: []\n" + business,
+            "jobs on one line": head + person + "    jobs: [{company: C, salary_annual: 1}]\n" + business,
+            "block fields": head + person + "    us:\n      # when\n      widowed_year: 2020  # May\n" + business,
+            "a marriage on one line": head
+            + person
+            + "    widowed_year: 2020\nrelationships: {marriages: [{spouses: [b, c], filing_status: separate}]}\n",
+            "empty relationships": head + person + "    widowed_year: 2020\nrelationships: {}\n",
+            "elections before": head
+            + person
+            + "tax_elections:\n  - {election: x, person: a}\nevents:\n"
+            + "  - action: marry  # soon\n    person: a\n    spouse: b\n    filing_status: separate\n",
+            "a job event": head
+            + person
+            + "events:\n  - action: change_job\n    person: a\n    new_job:\n      company: C\n"
+            + "      stock_plan:\n        espp_contribution_pct: 5  # all of it\n      salary_annual: 9\n",
+            "an account event": head
+            + person
+            + "events:\n  - {action: add_account, person: a, account: {kind: 401k, company_match_pct: 50}}\n",
+            "beside the dash": head + person + "    housing:\n      - pmi: true  # yes\n        mortgage:\n"
+            "          rate_pct: 6\n",
+        }.items():
+            with self.subTest(layout=name):
+                result = migrate_text(text)
+                migrated = migrate_data(yaml.safe_load(text))[0]
+                self.assertEqual(yaml.safe_load(result.text), migrated)
+                self.assertIsNone(outdated(migrated))
+                if result.comments_kept:
+                    self.assertEqual(result.text.count("#"), text.count("#"))
+                again = migrate_text(result.text)
+                self.assertEqual((again.text, again.changes), (result.text, []))
 
     def test_the_result_is_a_spec(self):
         spec = loads(migrate_text(OLD).text)
@@ -207,7 +414,7 @@ class TestTheData(unittest.TestCase):
         (person,) = spec["people"]
         self.assertNotIn("us", person)
         self.assertEqual(person["public_pensions"], [{"program": "social_security", "claim_age": 67}])
-        self.assertEqual(person["widowed_year"], 2020)
+        self.assertEqual(spec["relationships"], {"widowed": [{"person": "alex", "year": 2020}]})
         self.assertEqual(spec["tax_elections"], [{"election": "nonresident_spouse_as_resident", "person": "alex"}])
 
     def test_what_sets_nothing_is_dropped_and_said(self):
@@ -218,6 +425,27 @@ class TestTheData(unittest.TestCase):
             [str(change) for change in changes[1:]],
             ["people[0].social_security -> dropped: it sets nothing", "people[0].us -> dropped: it sets nothing"],
         )
+
+    def test_a_field_of_the_us_block_goes_straight_to_its_place(self):
+        business = {"business": "B", "net_profit_annual": 5}
+        _, changes = migrate_data(_person(us={"self_employment": business, "estimated_payments": {"quarterly": 1}}))
+        self.assertEqual(
+            [str(change) for change in changes[1:]],
+            [
+                "people[0].us.self_employment -> people[0].jobs[0] (kind: self_employed)",
+                "people[0].us.estimated_payments -> estimated_payments[0]",
+            ],
+        )
+
+    def test_a_mortgages_start_year_is_its_origination_only_where_it_was_read(self):
+        def mortgage(**fields):
+            home = {"kind": "home", "mortgage": {"original_amount": 5, "start_year": 2020, **fields}}
+            return migrate_data(_person(housing=[home]))[0]["people"][0]["housing"][0]["mortgage"]
+
+        self.assertEqual(mortgage(), {"original_amount": 5, "origination": "2020-01"})
+        self.assertEqual(mortgage(balance=4), {"original_amount": 5, "balance": 4})
+        self.assertEqual(mortgage(origination="2020-06"), {"original_amount": 5, "origination": "2020-06"})
+        self.assertEqual(mortgage(start_year=2026), {"original_amount": 5})
 
     def test_affiliates_without_a_job_there_are_reported(self):
         _, changes = migrate_data(_person(us={"section_3121l_affiliates": ["CA"]}))
@@ -230,6 +458,18 @@ class TestTheData(unittest.TestCase):
             (_person(social_security=ss, us={"social_security": ss}), "gives social_security twice"),
             (_person(widowed_year=2020, us={"widowed_year": 2020}), "gives widowed_year twice"),
             (_person(accounts=room, canada={"tfsa_room": 2}), "keep one"),
+            (_person(accounts=[{"kind": "401k", "company_match_pct": 5, "match_tiers": [{}]}]), "match_tiers and comp"),
+            (_person(accounts=[{"match_on_bonus": True, "bonus_is_plan_pay": False}]), "bonus_is_plan_pay and match"),
+            (_person(housing=[{"pmi": True, "mortgage": {"pmi": False}}]), "on the home and on its mortgage"),
+            (_person(self_employment=5), "self_employment is not a mapping"),
+            (
+                {
+                    **_person(),
+                    "relationships": {"marriages": [{"spouses": ["alex", "bo"], "filing_status": "separate"}]},
+                    "events": [{"action": "marry", "person": "alex", "spouse": "cy"}],
+                },
+                "files separately in one marriage and jointly in another",
+            ),
             (_person(us={"nope": 1}), "us.nope is not a field of format 1"),
             ({**_person(), "spec_version": 9}, "spec_version 9 is not a format"),
             ({"people": {"alex": {"social_security": ss}}}, "a change file is migrated by hand"),
@@ -246,7 +486,7 @@ class TestAnOldSpecIsRefused(unittest.TestCase):
         self.assertIn("life-model migrate", finding.message)
 
     def test_a_moved_field_says_where_it_went(self):
-        for name, value in (("social_security", {}), ("us", {}), ("canada", {})):
+        for name, value in (("social_security", {}), ("us", {}), ("canada", {}), ("widowed_year", 2020)):
             data = _person(**{name: value})
             del data["spec_version"]
             with self.subTest(name=name):
@@ -260,6 +500,17 @@ class TestAnOldSpecIsRefused(unittest.TestCase):
             self.skipTest("the docs are not installed")
         guide = (root / "docs" / "migrating-specs.md").read_text(encoding="utf-8")
         for old in ("feie", "us_joint_election", "section_3121l_affiliates", "pension_split", "tfsa_room", "rrsp_room"):
+            self.assertIn(old, guide)
+        for old in (
+            "widowed_year",
+            "self_employment",
+            "estimated_payments",
+            "filing_status",
+            "pmi_monthly",
+            "start_year",
+        ):
+            self.assertIn(old, guide)
+        for old in ("espp_", "company_match_pct", "match_on_bonus", "coinsurance_pct"):
             self.assertIn(old, guide)
 
 

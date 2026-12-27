@@ -365,9 +365,10 @@ class TestHomeFromStatement(unittest.TestCase):
     def test_pmi_opt_out_and_statement_premium(self):
         model = _model()
         person = _person(model)
-        insured = _home(person, Mortgage(original_amount=570000, term_years=30, rate_pct=6.0), pmi_monthly=210)
+        insured = _home(person, Mortgage(original_amount=570000, term_years=30, rate_pct=6.0, pmi_monthly=210))
         self.assertAlmostEqual(insured._pmi_for_year(), 2520.0, places=6)
-        none = _home(_person(model, name="B"), Mortgage(original_amount=570000, term_years=30, rate_pct=6.0), pmi=False)
+        uninsured = Mortgage(original_amount=570000, term_years=30, rate_pct=6.0, pmi=False)
+        none = _home(_person(model, name="B"), uninsured)
         self.assertEqual(none._pmi_for_year(), 0.0)
 
     def test_pmi_ends_at_78_percent_of_the_original_schedule(self):

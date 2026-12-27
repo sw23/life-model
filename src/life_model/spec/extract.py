@@ -45,6 +45,7 @@ from .builder import (
     DEBT_KIND_ORDER,
     HOUSING_KIND_ORDER,
     INSURANCE_KIND_ORDER,
+    POLICY_TERMS,
     _sorted,
     sorted_elections,
     sorted_pensions,
@@ -83,6 +84,8 @@ class PersonExtract:
     pid: str | None = None
     #: The stage's item: the job (``job``), the policy (``insurance``) or the spouse (``marriage``).
     item: Any = None
+    #: The people written, at the ``household`` stage.
+    people: tuple = ()
     #: The spec ids of the person's jobs, by the job's ``unique_id`` (the jobs written so far at the ``job`` stage).
     job_ids: dict[int, str] = field(default_factory=dict)
 
@@ -103,6 +106,10 @@ class PersonExtract:
     def invest(account: Any) -> dict[str, Any]:
         """An investment account's allocation and expense-ratio fields (omitted at their defaults)."""
         return _invest(account)
+
+
+#: The spec model of a kind of policy that has terms of its own.
+_POLICY_MODELS = {"health": s.HealthInsurance, "disability": s.DisabilityInsurance, "ltc": s.LongTermCareInsurance}
 
 
 class _Extractor:
@@ -300,6 +307,7 @@ class _Extractor:
             withdrawal_order=self.withdrawal_order(),
             withdrawal_floors=self.withdrawal_floors(),
             tax_elections=self.tax_elections(people),
+            **self.fragment_fields("household", people=tuple(people)),
             events=self.events(),
         )
 
@@ -461,6 +469,7 @@ class _Extractor:
             retirement_age=person.retirement_age,
             **self.residence(person, self._first_period(), default_state, self.model.default_country),
             residency=self.residency(person),
+            prior_residence=self.prior_residence(person),
             citizenship=self.citizenship(person, self._first_period()),
             mortality=mortality,
             death_age=death_age,
@@ -528,7 +537,7 @@ class _Extractor:
             }
             for person in people if models else ():
                 profile = person.profiles.get(fragment.country)
-                for term in profile.elections if profile is not None else ():
+                for term in profile.elections_in_effect() if profile is not None else ():
                     model = models.get(term.name)
                     if model is None or term.value is False:
                         continue
@@ -640,7 +649,7 @@ class _Extractor:
             if job_id is not None:
                 ids[job.unique_id] = job_id
             if job.kind == "self_employed":
-                continue  # extracted as the person's self_employment
+                continue  # a fragment's "work" extractor writes it
             salary = job.salary
             bonus = salary.bonus_plan
             jobs.append(
@@ -659,7 +668,7 @@ class _Extractor:
                     if job.start is not None and job.start > (self.start, self.model.month)
                     else None,
                     end_year=_job_month(job.end, first=False) if job.end is not None else None,
-                    stock_plan=self.stock_plan(job.stock_plan) if job.stock_plan is not None else None,
+                    **self.stock_compensation(job.stock_plan),
                     remote_from=list(job.remote_from) or None,
                     detached=True if job.detached else None,
                     covered_by_agreement=list(job.covered_by_agreement) or None,
@@ -668,7 +677,25 @@ class _Extractor:
                     **self.fragment_fields("job", person, item=job, job_ids=ids),
                 )
             )
-        return _sorted(jobs), ids
+        return _sorted(jobs) + self.fragment_items("work", person, job_ids=ids), ids
+
+    def stock_compensation(self, plan) -> dict[str, Any]:
+        """A job's ``stock_plan`` and ``espp``: a plan that only carries an ESPP is written as the ESPP alone."""
+        if plan is None:
+            return {}
+        shares, espp = self.stock_plan(plan), plan.espp
+        if espp is None:
+            return {"stock_plan": shares}
+        return {
+            "stock_plan": None if shares == s.StockPlan() else shares,
+            "espp": s.EmployeeStockPurchasePlan(
+                contribution_pct=espp.contribution_pct,
+                discount_pct=espp.discount_pct,
+                purchase_months=list(espp.purchase_months),
+                lookback=espp.lookback,
+                disposition=cast(Any, espp.disposition),
+            ),
+        }
 
     def stock_plan(self, plan) -> s.StockPlan:
         from ..work.stock import VestingSchedule
@@ -705,7 +732,6 @@ class _Extractor:
                     ),
                 )
             )
-        espp = plan.espp
         return s.StockPlan(
             signon_value=signon,
             refresher_value=plan.refresher_value,
@@ -727,11 +753,6 @@ class _Extractor:
                 if not o.exercised and o.exercise_year >= self.model.year
             ],
             existing_grants=existing or None,
-            espp_contribution_pct=espp.contribution_pct if espp is not None else None,
-            espp_discount_pct=espp.discount_pct if espp is not None else None,
-            espp_purchase_months=list(espp.purchase_months) if espp is not None else [6, 12],
-            espp_lookback=espp.lookback if espp is not None else False,
-            espp_disposition=cast(Any, espp.disposition) if espp is not None else "sell",
         )
 
     # --- accounts ---
@@ -1076,7 +1097,6 @@ class _Extractor:
 
     def housing(self, person) -> list:
         out: list = []
-        start = self.start
         for index, home in enumerate(person.homes):
             mortgage = None
             if home.mortgage is not None:
@@ -1084,9 +1104,6 @@ class _Extractor:
                 terms = self.loan_terms(m)
                 if m.rate_compounding == "semiannual":
                     terms["rate_pct"] = m.quoted_rate_pct
-                start_year = getattr(m, "spec_start_year", None) if not self.stepped else None
-                if start_year is None and m.start_date is not None and getattr(m, "spec_loan_inputs", None) is None:
-                    start_year = _none_if(int(m.start_date), start)
                 renewal_state = m.renewal_state
                 privilege = None
                 if m.prepayment_privilege is not None:
@@ -1100,7 +1117,8 @@ class _Extractor:
                         used=float(cap.used_for(as_of)),
                     )
                 mortgage = s.Mortgage(
-                    start_year=start_year,
+                    pmi=m.pmi,
+                    pmi_monthly=m.pmi_monthly,
                     escrow_monthly=m.escrow_monthly if not self.stepped else None,
                     rate_compounding=m.rate_compounding,
                     renewal_state=None if renewal_state is None else s.MortgageRenewalState(**asdict(renewal_state)),
@@ -1140,8 +1158,6 @@ class _Extractor:
                     current_value=_none_if(home.home_value, home.purchase_price),
                     cost_basis=_none_if(basis, home.purchase_price),
                     purchase_year=None if home.purchase_period is None else home.purchase_period[0],
-                    pmi=home.pmi,
-                    pmi_monthly=home.pmi_monthly,
                     closing_cost_pct=home.closing_cost_percent,
                     **self.situs(home),
                     **self.item_blocks(home, "Home"),
@@ -1200,8 +1216,9 @@ class _Extractor:
         general_cfg = self.base.insurance.general
         for policy in self.model.registries.general_insurance_policies.get_items(person):
             kind = "ltc" if policy.insurance_type.name == "LONG_TERM_CARE" else policy.insurance_type.name.lower()
+            model: Any = _POLICY_MODELS.get(kind, s.GeneralInsurance)
             out.append(
-                s.GeneralInsurance(
+                model(
                     kind=cast(Any, kind),
                     id=self.item_id(policy),
                     company=policy.company,
@@ -1214,16 +1231,7 @@ class _Extractor:
                         policy.premium_increase_rate, general_cfg.default_premium_increase_rate
                     ),
                     max_claims_per_year=_none_if(policy.max_claims_per_year, general_cfg.default_max_claims_per_year),
-                    oop_max_annual=policy.oop_max_annual,
-                    coinsurance_pct=policy.coinsurance_pct,
-                    benefit_pct=policy.benefit_pct,
-                    benefit_max_monthly=policy.benefit_max_monthly,
-                    elimination_months=policy.elimination_months,
-                    benefit_end_age=policy.benefit_end_age,
-                    benefits_taxable=policy.benefits_taxable,
-                    benefit_growth_pct=policy.benefit_growth_pct,
-                    lifetime_benefit_max=policy.lifetime_benefit_max,
-                    waive_premium_in_claim=policy.waive_premium_in_claim,
+                    **{name: getattr(policy, name) for name in POLICY_TERMS if name in model.model_fields},
                     **self.situs(policy),
                     **self.fragment_fields("insurance", person, item=policy),
                 )
@@ -1292,7 +1300,22 @@ class _Extractor:
         for source in self.pending_sources():
             if isinstance(source, s.Marriage):
                 marriages.append(source)
-        return s.Relationships(marriages=marriages)
+        widowed = [
+            s.Widowed(person=self.pid(person), year=person.spouse_death_year)
+            for person in people
+            if person.spouse_death_year is not None and person.spouse is None
+        ]
+        return s.Relationships(marriages=marriages, widowed=widowed or None)
+
+    def prior_residence(self, person) -> "list[s.PriorResidence] | None":
+        """Years lived in each country before the spec's start: the ones given, plus the years of the run so far."""
+        return [
+            s.PriorResidence(
+                country=country,
+                years=years + (person.residence_years(country, from_age=18) if self.stepped else 0.0),
+            )
+            for country, years in person.prior_residence.items()
+        ] or None
 
     def pending_sources(self) -> list:
         """The spec entries behind the not-yet-fired ``LifeEvent`` objects.

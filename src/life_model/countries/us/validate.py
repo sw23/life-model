@@ -17,6 +17,7 @@ neutral validator and the builder read it (:mod:`life_model.spec.residence`).
   care abroad and the model charges no premium there (Part B is taken to be dropped); on a return, Part B costs 10%
   more for each full 12 months without it.
 
+* ``election_without_marriage`` (a warning): separate returns elected by someone who is not married in the run;
 * ``election_after_revocation`` (a warning): an election is made again after it ended, when the law no longer allows it
   without the IRS's consent: the foreign earned income exclusion before the sixth tax year after the year it was
   revoked for (IRC §911(e)(2)), the treatment of a spouse as a resident ever again (§6013(g)(6)).
@@ -127,9 +128,28 @@ def _repeated_elections(spec: Any) -> "Iterator[Any]":
         )
 
 
+def _separate_returns_unmarried(spec: Any) -> "Iterator[Any]":
+    """``election_without_marriage`` for an election of separate returns by someone who never has a spouse."""
+    from ...spec.validate import WARNING, Finding
+    from .profile import SEPARATE_RETURNS
+
+    married = {pid for marriage in spec.relationships.marriages for pid in marriage.spouses}
+    married |= {pid for e in spec.events if e.action == "marry" for pid in (e.person, e.spouse)}
+    for i, made in enumerate(spec.tax_elections):
+        if made.election == SEPARATE_RETURNS and made.person not in married:
+            yield Finding(
+                WARNING,
+                f"tax_elections[{i}]",
+                f"{made.person} elects separate returns but is not married in this household, so it changes nothing.",
+                "remove it, or add the marriage (relationships.marriages or a marry event).",
+                "election_without_marriage",
+            )
+
+
 def check_spec(spec: Any, config: Any) -> "Iterator[Any]":
     """The U.S. findings of ``spec`` (see the module docstring)."""
     yield from _repeated_elections(spec)
+    yield from _separate_returns_unmarried(spec)
     from ...model import month_index
     from ...spec.residence import household_default
     from ...spec.validate import WARNING, Finding

@@ -82,4 +82,5 @@ relationships:
   - spouses:
     - morgan
     - casey
-    filing_status: separate
+tax_elections:
+  - {election: married_filing_separately, person: morgan}

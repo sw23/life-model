@@ -466,7 +466,7 @@ def _all_retired_year(spec: Any) -> int | None:
         return None
     years = []
     for person in people:
-        if not person.jobs and person.self_employment is None:
+        if not person.jobs:
             continue
         if person.birth is not None:
             birth_year, birth_month = (int(part) for part in person.birth.split("-"))
@@ -542,10 +542,13 @@ def _find_item(items: list, key: Any, what: str) -> int:
 
 
 def _item_name(item: Mapping) -> Any:
-    """What a change path calls a list item: its ``id``, or the ``program`` of a ``public_pensions`` entry."""
+    """What a change path calls a list item: its ``id``, or the ``program`` of a ``public_pensions`` entry, or the
+    ``person`` of an ``estimated_payments`` or ``relationships.widowed`` one (which have one a person)."""
     if item.get("id"):
         return item["id"]
-    return None if "action" in item else item.get("program")
+    if "action" in item or "election" in item:
+        return None
+    return item.get("program") or item.get("person")
 
 
 def merge_patch(target: Any, patch: Any, *, where: str = "") -> Any:
@@ -608,8 +611,8 @@ def set_path(data: dict, path: str, value: Any) -> dict:
 
     Paths are dotted keys with list selectors: ``meta.end_year``, ``people[0].age``,
     ``people[sam].retirement_age`` or ``people.sam.retirement_age`` (an item by ``id``),
-    ``people[sam].public_pensions[social_security]`` (a public pension entry by ``program``), and
-    ``events[+]`` to append. Missing objects along the way are created.
+    ``people[sam].public_pensions[social_security]`` (a public pension entry by ``program``),
+    ``estimated_payments[sam]`` (an entry by its ``person``), and ``events[+]`` to append. Missing objects along the way are created.
     """
     data = copy.deepcopy(data)
     tokens = _path_tokens(path)

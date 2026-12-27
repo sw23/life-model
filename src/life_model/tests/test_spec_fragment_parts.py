@@ -165,17 +165,20 @@ class TestAStubUsesTheSlots(unittest.TestCase):
             [
                 ("policy_accounts", "rae", None),
                 ("job", "rae", "ZZ Works"),
+                ("work", "rae", None),
                 ("accounts", "rae", None),
                 ("public_pensions", "rae", None),
                 ("healthcare", "rae", None),
                 ("person", "rae", None),
                 ("policy_accounts", "sam", None),
+                ("work", "sam", None),
                 ("accounts", "sam", None),
                 ("public_pensions", "sam", None),
                 ("healthcare", "sam", None),
                 ("person", "sam", None),
                 ("meta", None, None),
                 ("marriage", "rae", "Sam"),
+                ("household", None, None),
             ],
         )
         # Fields no fragment writes keep the spec's values.
@@ -277,7 +280,7 @@ class TestUSPaths(unittest.TestCase):
 
     def test_a_finding_names_the_pension_entry(self):
         entries = [
-            {"program": "ca_oas", "residence_years_before_run": 0},
+            {"program": "ca_cpp", "statement_at_65_monthly": 0},
             {"program": "social_security", "claim_age": 60},
         ]
         self.assertEqual(

@@ -127,6 +127,10 @@ class CountryProfile:
         it."""
         return next((term.value for term in self.elections if term.name == name and term.covers(year)), default)
 
+    def elections_in_effect(self) -> list[ElectionTerm]:
+        """The person's elections as a household spec writes them: a pack's profile adds one its state implies."""
+        return self.elections
+
     def on_marriage(self, spouse: "Person") -> None:
         """The person married ``spouse``: a pack's profile updates the elections that follow a marriage (none here)."""
 

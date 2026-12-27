@@ -141,23 +141,27 @@ BUILD_STAGES = (
 #: * ``policy_accounts``: the accounts the country's standing policies of the person reference, which are given ids
 #:   after the accounts the neutral policies reference;
 #: * ``job``: extra ``Job`` fields of each of the person's jobs written to ``jobs[]`` (``item``: the job);
+#: * ``work``: the person's other work, entries of ``jobs[]`` written after the W-2 jobs;
 #: * ``accounts``: the person's account entries of the country's kinds (sorted with the others by kind);
-#: * ``insurance``: extra ``GeneralInsurance`` fields of each of the person's non-life policies (``item``: the policy);
+#: * ``insurance``: extra fields of each of the person's non-life policies (``item``: the policy);
 #: * ``healthcare``: extra ``Healthcare`` fields (the block is written when any field is set);
 #: * ``public_pensions``: the person's ``public_pensions`` entries for the country's programs (a country without one
 #:   writes back the entries the person's profile holds);
 #: * ``person``: extra ``Person`` fields;
-#: * ``marriage``: extra ``Marriage`` fields of a married couple (``item``: the spouse).
+#: * ``marriage``: extra ``Marriage`` fields of a married couple (``item``: the spouse);
+#: * ``household``: extra fields of the household itself (``person`` is None; ``people``: the people written).
 EXTRACT_STAGES = (
     "meta",
     "policy_accounts",
     "job",
+    "work",
     "accounts",
     "insurance",
     "healthcare",
     "public_pensions",
     "person",
     "marriage",
+    "household",
 )
 
 #: The places in the validator where a fragment's ``check_points`` run, in run order, with what each function is

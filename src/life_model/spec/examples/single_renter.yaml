@@ -99,7 +99,6 @@ events:
       original_amount: 270000
       rate_pct: 6.25
       term_years: 30
-      start_year: 2031
     expenses:
       property_tax_pct: 1.1
       insurance_pct: 0.3

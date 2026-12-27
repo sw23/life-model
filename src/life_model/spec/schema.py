@@ -39,8 +39,10 @@ from typing import Annotated, Any, ClassVar, Literal
 from pydantic import (
     BaseModel,
     ConfigDict,
+    Discriminator,
     Field,
     SerializerFunctionWrapHandler,
+    Tag,
     field_validator,
     model_serializer,
     model_validator,
@@ -816,35 +818,6 @@ class StockPlan(SpecModel):
         description="Grants made before the start year with unvested shares (their real grant years).",
         core="StockPlan.existing_grants",
     )
-    espp_discount_pct: NonNegativePercent | None = spec_field(
-        None,
-        description="ESPP purchase discount (at most 15, IRC §423(b)(6)); with espp_contribution_pct it adds an "
-        "employee stock purchase plan.",
-        unit="percent",
-        core="ESPP.discount_pct",
-        le=15,
-    )
-    espp_contribution_pct: NonNegativePercent | None = spec_field(
-        None,
-        description="ESPP contribution, percent of gross pay (after tax), buying at each purchase month within the "
-        "$25,000-a-year §423(b)(8) limit; the discount is W-2 income (not FICA).",
-        unit="percent",
-        core="ESPP.contribution_pct",
-        le=100,
-    )
-    espp_purchase_months: list[Annotated[int, Field(ge=1, le=12)]] = spec_field(
-        default_factory=lambda: [6, 12], description="Months the ESPP buys in.", core="ESPP.purchase_months"
-    )
-    espp_lookback: bool = spec_field(
-        False,
-        description="The ESPP price uses the lower of the offering-start and purchase prices.",
-        core="ESPP.lookback",
-    )
-    espp_disposition: Literal["sell", "hold"] = spec_field(
-        "sell",
-        description="Sell ESPP shares at purchase, or hold them in the first brokerage account.",
-        core="ESPP.disposition",
-    )
     options: list[StockOption] = spec_field(
         default_factory=list, description="Stock options (ISO / NSO) to exercise.", core="StockPlan.options"
     )
@@ -857,12 +830,47 @@ class StockPlan(SpecModel):
         return value
 
 
+class EmployeeStockPurchasePlan(SpecModel):
+    """An employee stock purchase plan (ESPP) of a job: pay withheld after tax buys the employer's stock at a discount,
+    within the $25,000-a-year limit of IRC §423(b)(8). The discount is W-2 income (not FICA). The stock grows as
+    ``stock_plan.growth_pct`` says (the economy's equity return without a stock plan)."""
+
+    CORE_CLASS = "ESPP"
+
+    contribution_pct: Annotated[Percent, Field(gt=0)] = spec_field(
+        description="Contribution, percent of gross pay (after tax).",
+        unit="percent",
+        core="ESPP.contribution_pct",
+        le=100,
+    )
+    discount_pct: NonNegativePercent = spec_field(
+        15.0,
+        description="Purchase discount (at most 15, IRC §423(b)(6)).",
+        unit="percent",
+        core="ESPP.discount_pct",
+        le=15,
+    )
+    purchase_months: list[Annotated[int, Field(ge=1, le=12)]] = spec_field(
+        default_factory=lambda: [6, 12], description="Months the plan buys in.", core="ESPP.purchase_months"
+    )
+    lookback: bool = spec_field(
+        False,
+        description="The price uses the lower of the offering-start and purchase prices.",
+        core="ESPP.lookback",
+    )
+    disposition: Literal["sell", "hold"] = spec_field(
+        "sell",
+        description="Sell the shares at purchase, or hold them in the first brokerage account.",
+        core="ESPP.disposition",
+    )
+
+
 @situs_fields("job")
 class Job(SpecModel):
     """A W-2 job: base salary, raises and bonus. A 401k is a separate ``kind: 401k`` account."""
 
     CORE_CLASS = "Job + Salary"
-    _OMIT_WHEN_NONE = ("remote_from", "detached", "covered_by_agreement")
+    _OMIT_WHEN_NONE = ("espp", "remote_from", "detached", "covered_by_agreement")
 
     id: Identifier | None = _id_field("job")
     company: str = spec_field(description="Employer name.", core="Job.company")
@@ -880,6 +888,9 @@ class Job(SpecModel):
         0.0, description="Yearly bonus as a percent of base salary.", unit="percent", core="Salary.yearly_bonus"
     )
     stock_plan: StockPlan | None = spec_field(None, description="RSU plan attached to this job.")
+    espp: EmployeeStockPurchasePlan | None = spec_field(
+        None, description="Employee stock purchase plan of this job.", core="StockPlan.espp"
+    )
     start_year: Year | YearMonth | None = spec_field(
         None,
         description="First year (or YYYY-MM month) the job pays; unset: from the start.",
@@ -1252,8 +1263,7 @@ class Job401k(SpecModel):
         description="The plan's compensation (plan pay) includes the bonus. A plan document defines compensation "
         "once, for both the deferral election and the match: true withholds the deferral percentages from the "
         "bonus too and applies the match tiers to salary + bonus; false (default) applies both to base salary "
-        "only. Check the plan's definition of compensation (many include bonuses). 'match_on_bonus' is a "
-        "deprecated alias read as this field.",
+        "only. Check the plan's definition of compensation (many include bonuses).",
         core="Job401kAccount.bonus_is_plan_pay",
     )
     match_vesting_years: int = spec_field(
@@ -1263,15 +1273,6 @@ class Job401k(SpecModel):
         unit="years",
         core="Job401kAccount.match_vesting_years",
         ge=0,
-    )
-    company_match_pct: NonNegativePercent = spec_field(
-        0.0,
-        description="DEPRECATED (the validator warns): core's legacy match, this percent OF THE DEFERRAL capped at "
-        "this percent of pay (6 with a 6% deferral on $100k matches $360). Use match_tiers; a dollar-for-dollar "
-        "match up to 6% of pay is [{match_pct: 100, up_to_pay_pct: 6}]. Mutually exclusive with match_tiers.",
-        unit="percent",
-        core="Job401kAccount.company_match_percent",
-        typical_above_one=True,
     )
     after_tax_balance: NonNegativeMoney | None = spec_field(
         None,
@@ -1309,30 +1310,6 @@ class Job401k(SpecModel):
     expense_ratio_pct: NonNegativePercent | None = spec_field(
         None, description=_EXPENSE_DESC, unit="percent", core="Investment.expense_ratio_pct"
     )
-
-    @model_validator(mode="before")
-    @classmethod
-    def _deprecated_match_on_bonus(cls, data: Any) -> Any:
-        if isinstance(data, dict) and "match_on_bonus" in data:
-            import warnings
-
-            data = dict(data)
-            alias = data.pop("match_on_bonus")
-            if "bonus_is_plan_pay" in data and data["bonus_is_plan_pay"] != alias:
-                raise ValueError("match_on_bonus is the deprecated name of bonus_is_plan_pay: give only one")
-            data["bonus_is_plan_pay"] = alias
-            warnings.warn(
-                "401k match_on_bonus is deprecated: use bonus_is_plan_pay (it also controls the deferral on the bonus)",
-                UserWarning,
-                stacklevel=1,
-            )
-        return data
-
-    @model_validator(mode="after")
-    def _one_match_formula(self) -> "Job401k":
-        if self.match_tiers is not None and self.company_match_pct:
-            raise ValueError("give either match_tiers or the deprecated company_match_pct, not both")
-        return self
 
 
 @situs_fields("account")
@@ -2251,18 +2228,24 @@ class Mortgage(_LoanTerms):
         None, description="Optional contract cap on lump sums.", core="Mortgage.prepayment_privilege"
     )
 
-    start_year: Year | None = spec_field(
-        None,
-        description="Year the loan was originated (prefer origination). Without a balance, a year before the start "
-        "is taken as an origination in January of that year.",
-        unit="year",
-        core="Mortgage.start_date",
-    )
     escrow_monthly: NonNegativeMoney | None = spec_field(
         None,
         description="Escrow included in payment_monthly (subtracted: the home's expenses pay tax and insurance).",
         unit="money/month",
         core="Mortgage.escrow_monthly",
+    )
+
+    pmi: bool = spec_field(
+        True,
+        description="False: the loan carries no private mortgage insurance (already cancelled, lender-paid).",
+        core="Mortgage.pmi",
+    )
+    pmi_monthly: NonNegativeMoney | None = spec_field(
+        None,
+        description="The statement's PMI premium (instead of the configured rate times the balance). PMI ends at "
+        "80% of the home's original value (by request), 78% by the original schedule, or the term's midpoint.",
+        unit="money/month",
+        core="Mortgage.pmi_monthly",
     )
 
     @model_validator(mode="after")
@@ -2414,18 +2397,6 @@ class Home(SpecModel):
         unit="year",
         core="Home.purchase_year",
     )
-    pmi: bool = spec_field(
-        True,
-        description="False: the mortgage carries no private mortgage insurance (already cancelled, lender-paid).",
-        core="Home.pmi",
-    )
-    pmi_monthly: NonNegativeMoney | None = spec_field(
-        None,
-        description="The statement's PMI premium (instead of the configured rate times the balance). PMI ends at "
-        "80% of the original value (by request), 78% by the original schedule, or the term's midpoint.",
-        unit="money/month",
-        core="Home.pmi_monthly",
-    )
     closing_cost_pct: NonNegativePercent | None = spec_field(
         None,
         description="Closing costs of a purchase, percent of the price (configured default when unset).",
@@ -2563,20 +2534,21 @@ class Marketplace(SpecModel):
     )
 
 
-@situs_fields("policy")
-class GeneralInsurance(SpecModel):
-    """A general insurance policy (premium-only in core except for claims)."""
+class InsurancePolicy(SpecModel):
+    """What every policy but life insurance has."""
 
     CORE_CLASS = "Insurance"
 
-    kind: Literal["health", "disability", "umbrella", "ltc", "auto", "home", "renters", "flood", "earthquake"]
+    kind: str
     id: Identifier | None = _id_field("policy")
     company: str = spec_field("Insurer", description="Insurer.", core="Insurance.company")
     premium_annual: NonNegativeMoney = spec_field(
         description="Annual premium.", unit="money/year", core="Insurance.annual_premium"
     )
     coverage_amount: NonNegativeMoney = spec_field(
-        description="Coverage limit (ltc: the yearly benefit).", unit="money", core="Insurance.coverage_amount"
+        description="Coverage limit (long-term care: the yearly benefit).",
+        unit="money",
+        core="Insurance.coverage_amount",
     )
     deductible: NonNegativeMoney = spec_field(0.0, description="Deductible.", unit="money", core="Insurance.deductible")
     coverage_start_age: Age | None = spec_field(
@@ -2594,75 +2566,114 @@ class GeneralInsurance(SpecModel):
     max_claims_per_year: int | None = spec_field(
         None, description="Claims allowed per year.", core="Insurance.max_claims_per_year", ge=0
     )
+
+
+@situs_fields("policy")
+class HealthInsurance(InsurancePolicy):
+    """A health policy the person pays for themselves (a job's premiums are ``jobs[].payroll``)."""
+
+    kind: Literal["health"]
     oop_max_annual: NonNegativeMoney | None = spec_field(
         None,
-        description="Health: out-of-pocket maximum. With it or coinsurance_pct the policy caps the person's "
+        description="Out-of-pocket maximum. With it or coinsurance_pct the policy caps the person's "
         "medical costs (healthcare.medical_costs): the deductible, then coinsurance, at most this a year.",
         unit="money/year",
         core="Insurance.oop_max_annual",
     )
     coinsurance_pct: NonNegativePercent | None = spec_field(
         None,
-        description="Health: the person's share of costs above the deductible (100 when unset).",
+        description="The person's share of costs above the deductible (100 when unset).",
         unit="percent",
         core="Insurance.coinsurance_pct",
         le=100,
     )
+    marketplace: Marketplace | None = spec_field(
+        None,
+        description="Bought on the ACA marketplace (premium paid monthly while covered, net of any advance "
+        "credit; the premium tax credit on the return).",
+        core="Insurance.marketplace",
+    )
+
+
+@situs_fields("policy")
+class DisabilityInsurance(InsurancePolicy):
+    """A disability policy: it replaces pay after a ``disability`` event."""
+
+    kind: Literal["disability"]
     benefit_pct: NonNegativePercent | None = spec_field(
         None,
-        description="Disability: share of pre-disability pay replaced (paid after a 'disability' event).",
+        description="Share of pre-disability pay replaced (paid after a 'disability' event).",
         unit="percent",
         core="Insurance.benefit_pct",
         le=100,
     )
     benefit_max_monthly: NonNegativeMoney | None = spec_field(
-        None, description="Disability: monthly benefit cap.", unit="money/month", core="Insurance.benefit_max_monthly"
+        None, description="Monthly benefit cap.", unit="money/month", core="Insurance.benefit_max_monthly"
     )
     elimination_months: int = spec_field(
         3,
-        description="Disability: months before benefits start; ltc: care months before benefits start (met once).",
+        description="Months before benefits start.",
         unit="months",
         core="Insurance.elimination_months",
         ge=0,
     )
     benefit_end_age: AgeFloat | None = spec_field(
         None,
-        description="Disability: age benefits stop (coverage_end_age, else 65, when unset).",
+        description="Age benefits stop (coverage_end_age, else 65, when unset).",
         unit="age",
         core="Insurance.benefit_end_age",
     )
-    marketplace: Marketplace | None = spec_field(
-        None,
-        description="health: bought on the ACA marketplace (premium paid monthly while covered, net of any advance "
-        "credit; the premium tax credit on the return).",
-        core="Insurance.marketplace",
-    )
     benefits_taxable: bool = spec_field(
         False,
-        description="Disability: premiums paid by the employer or pre-tax, so benefits are taxable (else tax-free).",
+        description="Premiums paid by the employer or pre-tax, so benefits are taxable (else tax-free).",
         core="Insurance.benefits_taxable",
+    )
+
+
+@situs_fields("policy")
+class LongTermCareInsurance(InsurancePolicy):
+    """A long-term care policy: ``coverage_amount`` is the yearly benefit while the person needs care
+    (``healthcare.long_term_care``)."""
+
+    kind: Literal["ltc"]
+    elimination_months: int = spec_field(
+        3,
+        description="Care months before benefits start (met once).",
+        unit="months",
+        core="Insurance.elimination_months",
+        ge=0,
     )
     benefit_growth_pct: NonNegativePercent = spec_field(
         0.0,
-        description="ltc: inflation rider; the annual benefit (coverage_amount) and the lifetime maximum grow by this "
+        description="Inflation rider; the annual benefit (coverage_amount) and the lifetime maximum grow by this "
         "percent a year, compounded.",
         unit="percent",
         core="Insurance.benefit_growth_pct",
     )
     lifetime_benefit_max: NonNegativeMoney | None = spec_field(
         None,
-        description="ltc: the policy's lifetime benefit pool (unlimited when unset).",
+        description="The policy's lifetime benefit pool (unlimited when unset).",
         unit="money",
         core="Insurance.lifetime_benefit_max",
     )
     waive_premium_in_claim: bool = spec_field(
         True,
-        description="ltc: no premium for a year that starts while benefits are being paid.",
+        description="No premium for a year that starts while benefits are being paid.",
         core="Insurance.waive_premium_in_claim",
     )
 
 
-Insurance = Annotated[LifeInsurance | GeneralInsurance, Field(discriminator="kind")]
+@situs_fields("policy")
+class GeneralInsurance(InsurancePolicy):
+    """A property or liability policy (premium-only in core except for claims)."""
+
+    kind: Literal["umbrella", "auto", "home", "renters", "flood", "earthquake"]
+
+
+Insurance = Annotated[
+    LifeInsurance | HealthInsurance | DisabilityInsurance | LongTermCareInsurance | GeneralInsurance,
+    Field(discriminator="kind"),
+]
 
 
 # --- Social Security, healthcare, giving, children ---------------------------------------------
@@ -2891,6 +2902,7 @@ class EstimatedPayments(SpecModel):
 
     CORE_CLASS = "EstimatedPayments"
 
+    person: Identifier = spec_field(description="Who pays them.")
     quarterly: list[NonNegativeMoney] | NonNegativeMoney | None = spec_field(
         None,
         description="The four installments (April, June, September, January of the next year), or one amount each.",
@@ -3127,18 +3139,20 @@ class RothConversion(SpecModel):
 
 
 class SelfEmployment(SpecModel):
-    """Self-employment income: a sole proprietorship built as ``Job(kind="self_employed")``.
+    """A business of the person's own (``kind: self_employed`` in ``jobs``): a sole proprietorship, built as
+    ``Job(kind="self_employed")``. A person has at most one.
 
     The net profit (gross receipts less expenses) is paid to the bank like wages, taxed as Schedule C income
     with self-employment tax (Schedule SE, sharing the Social Security wage base with W-2 wages), half of it
     deducted, the SEP / solo 401(k) contribution deducted, and the qualified business income deduction.
-    Nothing is withheld from the profit: the person's ``estimated_payments`` prepay its tax, and any balance is
+    Nothing is withheld from the profit: the household's ``estimated_payments`` prepay its tax, and any balance is
     paid when the year's tax is settled.
     A ``kind: 401k`` account whose ``job`` is this entry's ``id`` is a solo 401(k).
     """
 
     CORE_CLASS = "Job (kind='self_employed')"
 
+    kind: Literal["self_employed"]
     id: Identifier | None = _id_field("business (a solo 401k account names it as its job)")
     business: str = spec_field(description="Business name.", core="Job.company")
     net_profit_annual: NonNegativeMoney | None = spec_field(
@@ -3188,6 +3202,18 @@ class SelfEmployment(SpecModel):
         return self.net_profit_annual if self.net_profit_annual is not None else float(self.gross_receipts_annual or 0)
 
 
+def _work_kind(item: Any) -> str:
+    """Which model an item of ``jobs`` is: ``self_employed`` by its ``kind``, else a W-2 job."""
+    kind = item.get("kind") if isinstance(item, dict) else getattr(item, "kind", None)
+    return "self_employed" if kind == "self_employed" else "job"
+
+
+#: An item of ``people[].jobs``: a W-2 :class:`Job` (no ``kind``), or a :class:`SelfEmployment`.
+Work = Annotated[
+    Annotated[Job, Tag("job")] | Annotated[SelfEmployment, Tag("self_employed")], Discriminator(_work_kind)
+]
+
+
 # --- People --------------------------------------------------------------------------------------
 
 
@@ -3205,6 +3231,16 @@ class Residence(SpecModel):
 
 #: An item of ``people[].residency``: the U.S. ``[YYYY-MM, state]`` pair, or a :class:`Residence`.
 ResidencyEntry = tuple[YearMonth, str] | Residence
+
+
+class PriorResidence(SpecModel):
+    """How long a person lived in a country before the run. A residence-based pension counts these years (Canada's Old
+    Age Security)."""
+
+    country: str = spec_field(description="ISO 3166-1 alpha-2 country code (uppercase).")
+    years: float = spec_field(
+        description="Years lived there after age 18 and before the first simulated month.", unit="years", ge=0
+    )
 
 
 class Citizenship(SpecModel):
@@ -3229,7 +3265,7 @@ class Person(SpecModel):
     """A person and everything they own."""
 
     CORE_CLASS = "Person"
-    _OMIT_WHEN_NONE = ("country", "citizenship", "birth_day")
+    _OMIT_WHEN_NONE = ("country", "citizenship", "birth_day", "prior_residence")
 
     id: Identifier = spec_field(description="Unique person id (referenced by relationships, events, trusts).")
     name: str = spec_field(description="Display name.", core="Person.name")
@@ -3287,21 +3323,16 @@ class Person(SpecModel):
         "worked in each state, other income by residence when received.",
         core="Person.residency",
     )
+    prior_residence: list[PriorResidence] | None = spec_field(
+        None,
+        description="Years lived in each country before the run, one entry a country.",
+        core="Person.prior_residence",
+    )
     citizenship: list[str | Citizenship] | None = spec_field(
         None,
         description="Citizenships: country codes, or {country, kind, from} entries. Unset: a citizen of the first "
         "residence country only (the validator warns when the household involves more than one country).",
         core="Person.citizenships",
-    )
-    widowed_year: Year | None = spec_field(
-        None,
-        description="The year a spouse died before the run: qualifying surviving spouse for the two following years "
-        "while a dependent child lives with the person.",
-        unit="year",
-        core="Person.widowed_year",
-    )
-    estimated_payments: EstimatedPayments | None = spec_field(
-        None, description="Federal estimated tax payments.", core="Person.estimated_payments"
     )
     mortality: Literal["immortal", "stochastic", "fixed_age"] = spec_field(
         "immortal", description="How death is decided each year.", core="Person.mortality_mode"
@@ -3317,7 +3348,10 @@ class Person(SpecModel):
         "budget on each. Required for a person without a spouse (relationships.marriages) whose spending holds "
         "the budget; a spouse who leaves it out spends nothing of their own.",
     )
-    jobs: list[Job] = spec_field(default_factory=list, description="Jobs (W-2).")
+    jobs: list[Work] = spec_field(
+        default_factory=list,
+        description="The person's work: W-2 jobs, and a business of their own (kind: self_employed).",
+    )
     accounts: list["Account"] = spec_field(default_factory=list, description="Accounts, discriminated by 'kind'.")
     unpaid_bills_debt: NonNegativeMoney = spec_field(
         0.0,
@@ -3342,7 +3376,6 @@ class Person(SpecModel):
     dependents: list[Dependent] = spec_field(
         default_factory=list, description="Dependents other than children (e.g. a supported parent)."
     )
-    self_employment: SelfEmployment | None = spec_field(None, description="Self-employment income (Schedule C).")
     contribution_plans: list[ContributionPlan] | None = spec_field(
         None, description="Recurring contributions (person.add_contribution_plan).", core="ContributionPlan"
     )
@@ -3381,6 +3414,29 @@ class Person(SpecModel):
             seen.add(entry.program)
         return self
 
+    @model_validator(mode="after")
+    def _one_business(self) -> "Person":
+        if sum(isinstance(job, SelfEmployment) for job in self.jobs) > 1:
+            raise ValueError("jobs has two self_employed entries: a person has at most one (add their profits)")
+        return self
+
+    @model_validator(mode="after")
+    def _one_prior_residence_a_country(self) -> "Person":
+        countries = [entry.country for entry in self.prior_residence or ()]
+        if len(countries) != len(set(countries)):
+            raise ValueError("prior_residence has two entries for one country: add their years")
+        return self
+
+    @property
+    def wage_jobs(self) -> "list[tuple[int, Job]]":
+        """The W-2 jobs of ``jobs``, each with its index there."""
+        return [(k, job) for k, job in enumerate(self.jobs) if isinstance(job, Job)]
+
+    @property
+    def business(self) -> "tuple[int, SelfEmployment] | None":
+        """The self-employed entry of ``jobs`` with its index there, or None."""
+        return next(((k, job) for k, job in enumerate(self.jobs) if isinstance(job, SelfEmployment)), None)
+
     def public_pension(self, program: str) -> Any:
         """The person's ``public_pensions`` entry for ``program``, or None."""
         return next((entry for entry in self.public_pensions if entry.program == program), None)
@@ -3398,15 +3454,24 @@ class Marriage(SpecModel):
         description="Year married. Unset or <= start_year: married from the start. Later years become a 'marry' event.",
         unit="year",
     )
-    filing_status: Literal["joint", "separate"] = spec_field(
-        "joint", description="Married filing jointly or separately.", core="Person.filing_status"
-    )
+
+
+class Widowed(SpecModel):
+    """A marriage that ended with a spouse's death before the run (the spouse is not one of ``people``). In the U.S. the
+    survivor files as a qualifying surviving spouse for the two following years while a dependent child lives with
+    them."""
+
+    person: Identifier = spec_field(description="The surviving spouse.")
+    year: Year = spec_field(description="The year the spouse died.", unit="year", core="Person.widowed_year")
 
 
 class Relationships(SpecModel):
     """Relationships between people."""
 
+    _OMIT_WHEN_NONE = ("widowed",)
+
     marriages: list[Marriage] = spec_field(default_factory=list, description="Marriages.")
+    widowed: list[Widowed] | None = spec_field(None, description="Spouses who died before the run.")
 
 
 # --- Events --------------------------------------------------------------------------------------
@@ -3426,7 +3491,6 @@ class MarryEvent(EventBase):
 
     action: Literal["marry"]
     spouse: Identifier = spec_field(description="Person id of the spouse.")
-    filing_status: Literal["joint", "separate"] = spec_field("joint", description="Filing status after marrying.")
 
 
 class DivorceEvent(EventBase):
@@ -3941,6 +4005,8 @@ from .actuals import ActualsByYear  # (imported here: the records read the unit 
 class HouseholdSpec(SpecModel):
     """A complete household: metadata, optional economy overrides, people, relationships, events."""
 
+    _OMIT_WHEN_NONE = ("estimated_payments",)
+
     spec_version: Literal[2] = spec_field(SPEC_VERSION, description="Spec format version.")
     meta: Meta = spec_field(description="Run metadata.")
     economy: Economy | None = spec_field(None, description="Economy overrides.")
@@ -3970,6 +4036,11 @@ class HouseholdSpec(SpecModel):
         default_factory=list,
         description="Choices made on a country's tax return, each by one person for some tax years, discriminated by "
         "'election'.",
+    )
+    estimated_payments: list[EstimatedPayments] | None = spec_field(
+        None,
+        description="Federal estimated tax payments, one entry for each person who pays them.",
+        core="Person.estimated_payments",
     )
     events: list["Event"] = spec_field(default_factory=list, description="Dated life events.")
     actuals: ActualsByYear | None = spec_field(

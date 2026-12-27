@@ -56,9 +56,8 @@ HOUSEHOLD = {
                                 "unvested_value": 50000,
                             }
                         ],
-                        "espp_contribution_pct": 5,
-                        "espp_discount_pct": 15,
                     },
+                    "espp": {"contribution_pct": 5, "discount_pct": 15},
                 }
             ],
             "accounts": [

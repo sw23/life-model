@@ -85,7 +85,7 @@ def _single_homeowner() -> dict:
                 "name": "House",
                 "purchase_price": 300000,
                 "down_payment": 60000,
-                "mortgage": {"original_amount": 240000, "rate_pct": 6.5, "term_years": 30, "start_year": 2020},
+                "mortgage": {"original_amount": 240000, "rate_pct": 6.5, "term_years": 30, "origination": "2020-01"},
                 "expenses": {"property_tax_pct": 1.0, "insurance_pct": 0.4, "maintenance_annual": 1500},
             }
         ],
@@ -107,7 +107,7 @@ _NEW_HOME = {
     "name": "New house",
     "purchase_price": 250000,
     "down_payment": 50000,
-    "mortgage": {"original_amount": 200000, "rate_pct": 6.0, "term_years": 30, "start_year": 2027},
+    "mortgage": {"original_amount": 200000, "rate_pct": 6.0, "term_years": 30},
     "expenses": {"property_tax_pct": 1.0, "insurance_pct": 0.4, "maintenance_annual": 1200},
 }
 #: An event dated on the last day of its month (``_at``).

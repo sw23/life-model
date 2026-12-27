@@ -59,4 +59,3 @@ relationships:
   - spouses:
     - sam
     - ann
-    filing_status: joint

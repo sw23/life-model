@@ -8,8 +8,9 @@ what to update by hand.
 
 In format 1 a person carried a block for each country, `us` and `canada`, holding whatever that country's rules needed.
 Format 2 keeps on a person only what is true of the person, wherever they live, and puts everything else on what it
-describes. A choice on a tax return is a tax election, with the years it is in effect. A contribution limit is on the account it
-limits. A fact about an employer is on the job. Someone who moves from the U.S. to Canada is one person with a residence
+describes. A choice on a tax return is a tax election, with the years it is in effect. Contribution room is on the
+account it limits. A fact about an employer is on the job, a business is one of the jobs, and mortgage insurance is on
+the mortgage. Someone who moves from the U.S. to Canada is one person with a residence
 timeline, an entry in each pension program they paid into, and elections that start and stop.
 
 ## Update your files
@@ -35,19 +36,41 @@ uses one of the moved fields.
 
 ## What moves where
 
-| Format 1, under `people[]` | Format 2 |
+**Country blocks and pensions**, all under `people[]` in format 1:
+
+| Format 1 | Format 2 |
 |---|---|
 | `social_security`, `us.social_security` | `people[].public_pensions[]` with `program: social_security` |
 | `canada.cpp` | `people[].public_pensions[]` with `program: ca_cpp` |
-| `canada.oas` | `people[].public_pensions[]` with `program: ca_oas` |
+| `canada.oas` | `people[].prior_residence[]`: `country: CA` and the `years` |
 | `us.feie: true` | `tax_elections[]` with `election: foreign_earned_income_exclusion` |
 | `us.us_joint_election: true` | `tax_elections[]` with `election: nonresident_spouse_as_resident` |
 | `canada.pension_split` | `tax_elections[]` with `election: pension_split` and `share` |
 | `canada.tfsa_room`, `canada.rrsp_room` | `opening_room` of the person's `tfsa` or `rrsp` account |
 | `us.section_3121l_affiliates` | `covered_by_agreement: [US]` on the jobs in those countries |
-| `us.widowed_year`, `us.estimated_payments`, `us.healthcare`, `us.self_employment`, `us.roth_conversion` | The same field, directly on the person |
+| `us.healthcare`, `us.roth_conversion` | The same field, directly on the person |
+| `us.widowed_year`, `us.estimated_payments`, `us.self_employment` | As in the next table |
 
 `jobs[].canada` and `housing[].canada` are unchanged.
+
+**Everything else:**
+
+| Format 1 | Format 2 |
+|---|---|
+| `people[].self_employment` | An item of `people[].jobs[]` with `kind: self_employed` |
+| `people[].estimated_payments` | `estimated_payments[]` at the top level, with `person` |
+| `people[].widowed_year` | `relationships.widowed[]`: `person` and `year` |
+| `relationships.marriages[].filing_status: separate`, and the same on a `marry` event | `tax_elections[]` with `election: married_filing_separately` |
+| `filing_status: joint` | Nothing: a married couple files jointly without an election |
+| `housing[].pmi`, `housing[].pmi_monthly` | The same field on `housing[].mortgage` |
+| `housing[].mortgage.start_year` | `housing[].mortgage.origination` (`YYYY-MM`), where it had an effect |
+| `jobs[].stock_plan.espp_*` | `jobs[].espp`, without the prefix |
+| `accounts[].company_match_pct: 50` | `accounts[].match_tiers: [{match_pct: 50, up_to_pay_pct: 100}]` |
+| `accounts[].match_on_bonus` | `accounts[].bonus_is_plan_pay` |
+| `insurance[]` fields of another kind of policy | Gone: they set nothing |
+
+The same moves are made inside the events that hold a job, an account or a home (`change_job`, `add_account`, `buy_home`
+and `move`).
 
 ### Public pensions
 
@@ -68,10 +91,12 @@ people:
     public_pensions:
       - {program: social_security, claim_age: 67, pia_override_monthly: 2400}
       - {program: ca_cpp, statement_at_65_monthly: 900}
-      - {program: ca_oas, residence_years_before_run: 12}
+    prior_residence:
+      - {country: CA, years: 12}
 ```
 
-A person has at most one entry for a program. The claim events (`claim_social_security`, `claim_public_pension`) are
+Old Age Security has no entry of its own: it counts the years lived in Canada, which are a fact about the person whatever
+program uses them. A person has at most one entry for a program. The claim events (`claim_social_security`, `claim_public_pension`) are
 unchanged.
 
 ### Tax elections
@@ -103,6 +128,24 @@ The validator refuses two elections of the same kind by one person for the same 
 a U.S. election is made again sooner than the law allows after it ended (`election_after_revocation`).
 
 An election that was switched off (`feie: false`) has no entry: leaving it out means the same.
+
+Separate returns are an election too, made by either spouse for the couple:
+
+```yaml
+# Format 1
+relationships:
+  marriages:
+    - {spouses: [alex, sam], filing_status: separate}
+
+# Format 2
+relationships:
+  marriages:
+    - {spouses: [alex, sam]}
+tax_elections:
+  - {election: married_filing_separately, person: alex}
+```
+
+With `from` and `until`, a couple can now file separately in some years and jointly in the others.
 
 ### Account room
 
@@ -144,6 +187,72 @@ people:
 The script marks the person's `jobs[]` in the listed countries. A job that starts through a `change_job` event is not
 marked: add `covered_by_agreement` to its `new_job` if the agreement covers it.
 
+### A business, its tax payments and a spouse who died
+
+```yaml
+# Format 1
+people:
+  - id: alex
+    jobs: []
+    self_employment: {business: Example Consulting, net_profit_annual: 90000}
+    estimated_payments: {policy: safe_harbor}
+    widowed_year: 2025
+
+# Format 2
+people:
+  - id: alex
+    jobs:
+      - {kind: self_employed, business: Example Consulting, net_profit_annual: 90000}
+estimated_payments:
+  - {person: alex, policy: safe_harbor}
+relationships:
+  widowed:
+    - {person: alex, year: 2025}
+```
+
+An item of `jobs` without a `kind` is employment, as before. A person has at most one business.
+
+### Homes, mortgages and stock purchase plans
+
+```yaml
+# Format 1
+people:
+  - id: alex
+    jobs:
+      - company: Example Co
+        salary_annual: 90000
+        stock_plan: {refresher_value: 20000, espp_contribution_pct: 10, espp_lookback: true}
+    housing:
+      - kind: home
+        purchase_price: 400000
+        pmi_monthly: 120
+        mortgage: {original_amount: 380000, rate_pct: 6, term_years: 30, start_year: 2024}
+
+# Format 2
+people:
+  - id: alex
+    jobs:
+      - company: Example Co
+        salary_annual: 90000
+        stock_plan: {refresher_value: 20000}
+        espp: {contribution_pct: 10, lookback: true}
+    housing:
+      - kind: home
+        purchase_price: 400000
+        mortgage: {original_amount: 380000, rate_pct: 6, term_years: 30, pmi_monthly: 120, origination: 2024-01}
+```
+
+`start_year` was read only when the mortgage gave no balance, no `payments_made` and no `origination`. There the script
+writes January of that year as the `origination`, which is what it meant. Anywhere else it set nothing, and the script
+drops it and says so. If the statement has the origination month, add it.
+
+### Insurance
+
+Each kind of policy now takes only its own fields: `oop_max_annual`, `coinsurance_pct` and `marketplace` are for `health`,
+the benefit percentage and end age for `disability`, the benefit growth and lifetime maximum for `ltc`. Format 1 accepted
+any of them on any policy and ignored the ones that did not apply. The script drops those, and lists each one: check
+that it was not meant for another policy.
+
 ## What to update by hand
 
 **`--set` paths.** A pension entry is named by its program:
@@ -164,6 +273,8 @@ people: {alex: {public_pensions: {social_security: {claim_age: 70}}}}
 
 To add an election in a change file, append it: `tax_elections+: [{election: ..., person: alex}]`.
 
+An estimated payment is named by its person: `--set 'estimated_payments[alex].policy=current_year'`.
+
 **Saved results.** `result.json` holds the spec it was run with, in the format of that release. Saved numbers still load. To
 run the household again, migrate the spec first:
 
@@ -178,7 +289,9 @@ result = life_model.run(spec, seed=1)
 ```
 
 **Conflicts.** The script stops, and changes nothing, when a file gives one value in two places (`social_security` and
-`us.social_security`, or `canada.tfsa_room` and the account's `opening_room`). Delete one and run it again.
+`us.social_security`, `canada.tfsa_room` and the account's `opening_room`, or `company_match_pct` and `match_tiers`).
+Delete one and run it again. It also stops when a person files separately in one marriage and jointly in another: replace
+`filing_status` with an election that has `from` and `until` years.
 
 ## Python code
 
@@ -190,6 +303,12 @@ Code that builds specs as dicts can call `migrate_data(data)`, which returns the
 | `Person(social_security=SocialSecurity(...))` (spec) | `Person(public_pensions=[SocialSecurity(program="social_security", ...)])` |
 | `spec.people[0].social_security` | `spec.people[0].public_pension("social_security")` (None without one) |
 | `spec.people[0].us`, `.canada` | Gone: read `public_pensions`, `spec.tax_elections` and the person's own fields |
+| `spec.people[0].jobs` | Jobs and at most one business. `person.wage_jobs` and `person.business` pick out each, with its index |
+| `spec.people[0].self_employment`, `SelfEmployment(...)` | An item of `jobs`: `SelfEmployment(kind="self_employed", ...)` |
+| `spec.people[0].estimated_payments`, `.widowed_year` | `spec.estimated_payments`, `spec.relationships.widowed` |
+| `Marriage(filing_status="separate")` (spec) | `spec.tax_elections`, an election of `married_filing_separately` |
+| `GeneralInsurance(kind="health")` (spec), `"disability"` or `"ltc"` | `HealthInsurance`, `DisabilityInsurance`, `LongTermCareInsurance` |
+| `Home(pmi=, pmi_monthly=)` (engine) | `Mortgage(pmi=, pmi_monthly=)` |
 | `profile.elections["feie"] = True` | `profile.elect("foreign_earned_income_exclusion", first_year=2031, last_year=2036)` |
 | `profile.elections["us_joint_election"] = True` | `profile.elect("nonresident_spouse_as_resident")` |
 | `profile.elections.get(name)` | `profile.election(name, year)` |
@@ -197,7 +316,8 @@ Code that builds specs as dicts can call `migrate_data(data)`, which returns the
 | `life_model.countries.us.cross_border.us_setting(person, name)` | `us_election(person, name, year)` |
 | `ForeignIncomeExclusion.elected(person, country)` | `ForeignIncomeExclusion.elected(person, country, year)` |
 
-The engine's own names are unchanged: `person.social_security` on a built `Person` is still their Social Security agent.
+The engine's other names are unchanged: `person.social_security` on a built `Person` is still their Social Security agent,
+and `person.filing_status` can still be read and set.
 
 ## Country packs
 

@@ -285,10 +285,10 @@ class TestSpecWarnings(unittest.TestCase):
 
         base = {"original_amount": 300000, "rate_pct": 6, "term_years": 30}
         self.assertEqual(home(base), [])
-        self.assertEqual(home({**base, "start_year": 2018}), ["mortgage_inconsistent"])  # no balance
-        self.assertEqual(home({**base, "start_year": 2018, "balance": 265000}), [])
-        self.assertEqual(home({**base, "start_year": 2018, "balance": 120000}), ["mortgage_inconsistent"])
-        self.assertEqual(home({**base, "start_year": 1990, "balance": 10000}), ["mortgage_inconsistent"])
+        self.assertEqual(home({**base, "origination": "2018-06"}), [])
+        self.assertEqual(home({**base, "origination": "2018-06", "balance": 265000}), [])
+        self.assertEqual(home({**base, "origination": "2018-06", "balance": 120000}), [])  # prepaid
+        self.assertEqual(home({**base, "origination": "2018-06", "balance": 290000}), ["loan_terms"])
         self.assertEqual(home({**base, "payment_monthly": 2600}), ["mortgage_inconsistent"])  # escrow included
 
     def test_rent_left_at_core_default(self):

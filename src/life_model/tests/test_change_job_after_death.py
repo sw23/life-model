@@ -34,7 +34,7 @@ def _household(death_age: int) -> dict:
         "spec_version": 2,
         "meta": {"name": "Synthetic", "start_year": 2026, "end_year": 2030},
         "people": people,
-        "relationships": {"marriages": [{"spouses": ["alex", "sam"], "filing_status": "joint"}]},
+        "relationships": {"marriages": [{"spouses": ["alex", "sam"]}]},
         "events": [
             {"person": "alex", "action": "change_job", "at": {"year": 2028, "month": 1}, "job": "job1", "stop": True,
              "severance": 5000},

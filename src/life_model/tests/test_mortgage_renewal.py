@@ -25,9 +25,8 @@ def renewal_inputs(**overrides):
                 "kind": "home",
                 "id": "home",
                 "purchase_price": 250000,
-                "pmi": False,
                 "expenses": {"property_tax_pct": 0, "insurance_pct": 0},
-                "mortgage": {"original_amount": 120000, "term_months": 120, "rate_pct": 0},
+                "mortgage": {"original_amount": 120000, "term_months": 120, "rate_pct": 0, "pmi": False},
             }
         ],
     )
@@ -149,8 +148,8 @@ class TestMortgageRenewal(unittest.TestCase):
         person = inputs["people"][0]
         person["accounts"][0]["balance"] = 400000
         home = person["housing"][0]
-        home.update(purchase_price=100000, pmi=True, pmi_monthly=100)
-        home["mortgage"].update(original_amount=97000, term_months=360, rate_pct=12)
+        home.update(purchase_price=100000)
+        home["mortgage"].update(original_amount=97000, term_months=360, rate_pct=12, pmi=True, pmi_monthly=100)
         control = build_household(spec_of({**inputs, "events": []}), config=fixture_config(), collect="month")
         built = build_household(spec_of(inputs), config=fixture_config(), collect="month")
         for _ in range(6):
@@ -172,8 +171,8 @@ class TestMortgageRenewal(unittest.TestCase):
     def test_renewal_keeps_the_scheduled_pmi_termination_balance(self):
         inputs = renewal_inputs(at="2027-01", rate_pct=0, rate_compounding="monthly", amortization_months=360)
         home = inputs["people"][0]["housing"][0]
-        home.update(purchase_price=100000, pmi=True, pmi_monthly=100)
-        home["mortgage"].update(original_amount=90000, term_months=120, rate_pct=0)
+        home.update(purchase_price=100000)
+        home["mortgage"].update(original_amount=90000, term_months=120, rate_pct=0, pmi=True, pmi_monthly=100)
         built = build_household(spec_of(inputs), config=fixture_config(), collect="month")
         built.model.step_year()
         house = built.items["home"]

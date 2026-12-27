@@ -64,7 +64,6 @@ people:
       balance: 233873
       rate_pct: 3.5
       term_years: 30
-      start_year: 2019
     expenses:
       property_tax_pct: 0.88
       insurance_pct: 0.5

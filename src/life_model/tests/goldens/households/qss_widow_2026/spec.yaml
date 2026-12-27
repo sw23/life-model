@@ -17,7 +17,6 @@ people:
   spending:
     amount_annual: 30000
     growth_pct: 0
-  widowed_year: 2025
   jobs:
   - id: morgan_job
     company: Example County
@@ -35,3 +34,6 @@ people:
   - id: kit
     name: Kit
     birth_year: 2016
+relationships:
+  widowed:
+    - {person: morgan, year: 2025}

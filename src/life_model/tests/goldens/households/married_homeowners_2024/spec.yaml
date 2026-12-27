@@ -55,7 +55,6 @@ people:
       balance: 480000
       rate_pct: 6.5
       term_years: 30
-      start_year: 2022
       payment_monthly: 3286.75
     expenses:
       property_tax_pct: 2.0
@@ -104,4 +103,3 @@ relationships:
   - spouses:
     - john
     - jane
-    filing_status: joint

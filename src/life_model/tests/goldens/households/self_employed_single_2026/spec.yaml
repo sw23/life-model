@@ -29,8 +29,9 @@ people:
     id: casey_sep
     balance: 0
     growth_pct: 0
-  self_employment:
-    business: Example Consulting LLC
-    net_profit_annual: 150000
-    sep_ira_contrib_pct: 25
-    sep_account: casey_sep
+  jobs:
+    - kind: self_employed
+      business: Example Consulting LLC
+      net_profit_annual: 150000
+      sep_ira_contrib_pct: 25
+      sep_account: casey_sep

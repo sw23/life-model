@@ -226,7 +226,7 @@ FEATURES: tuple[Feature, ...] = (
         "Old Age Security",
         "The OAS pension by years of residence, deferral, the increase at the later age, the recovery tax on the "
         "return, and the residence rule for payment abroad.",
-        "A ca_oas entry in people[].public_pensions; a claim on ca_oas (by a non-resident too, with cross_border).",
+        "A claim on ca_oas (by a non-resident too, with cross_border).",
         ("tax_years.<year>.pensions.oas_*",),
         (
             "OldAgeSecurity (ca_oas)",

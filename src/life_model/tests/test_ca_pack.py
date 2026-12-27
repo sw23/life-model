@@ -148,8 +148,8 @@ class TestTheSpecFragment(unittest.TestCase):
                         accounts=[{"kind": "tfsa", "country": "CA", "opening_room": 7000}],
                         public_pensions=[
                             {"program": "ca_cpp", "statement_at_65_monthly": 900},
-                            {"program": "ca_oas", "residence_years_before_run": 20},
                         ],
+                        prior_residence=[{"country": "CA", "years": 20}],
                     ),
                     "tax_elections": [{"election": "pension_split", "person": "rae", "share": 30, "from": 2028}],
                     "events": [
@@ -166,6 +166,9 @@ class TestTheSpecFragment(unittest.TestCase):
             )
         )
         self.assertEqual(spec.people[0].public_pension("ca_cpp").statement_at_65_monthly, 900)
+        self.assertEqual(
+            (spec.people[0].prior_residence[0].country, spec.people[0].prior_residence[0].years), ("CA", 20)
+        )
         self.assertEqual((spec.tax_elections[0].value, spec.tax_elections[0].from_), (30, 2028))
         self.assertEqual([e.action for e in spec.events], ["convert_rrsp_to_rrif", "hbp_withdrawal"])
         for kind in ("rrsp", "spousal_rrsp", "rrif", "tfsa", "fhsa", "lira", "rpp_dc"):
@@ -211,7 +214,6 @@ class TestCountryDataIncomplete(unittest.TestCase):
             "fhsa": {"accounts": [{"kind": "fhsa", "country": "CA"}]},
             "non_registered_acb": {"accounts": [{"kind": "brokerage", "company": "Broker", "balance": 1000}]},
             "cpp": {"public_pensions": [{"program": "ca_cpp", "statement_at_65_monthly": 900}]},
-            "oas": {"public_pensions": [{"program": "ca_oas", "residence_years_before_run": 20}]},
             "ccb": {"children": [{"id": "kid", "name": "Kid", "birth_year": 2020}]},
             "life_table": {"mortality": "stochastic"},
             "death": {"mortality": "fixed_age", "death_age": 41},
@@ -306,6 +308,12 @@ class TestCountryDataIncomplete(unittest.TestCase):
         self.assertEqual(set(incomplete(validate_spec(data))), {"cpp", "cross_border"})
         data["events"][0]["program"] = "ca_oas"
         self.assertEqual(set(incomplete(validate_spec(data))), {"oas", "cross_border"})
+
+    def test_a_residents_oas_claim_needs_oas_and_earlier_years_in_canada_alone_do_not(self):
+        data = ca_spec(prior_residence=[{"country": "CA", "years": 20}])
+        self.assertNotIn("oas", incomplete(validate_spec(data)))
+        claim = {"action": "claim_public_pension", "person": "rae", "at": {"age": 66}, "program": "ca_oas"}
+        self.assertIn("oas", incomplete(validate_spec({**data, "events": [claim]})))
 
     def test_a_filled_feature_is_let_through_and_a_partial_one_warns(self):
         spec = ca_spec(accounts=[{"kind": "tfsa", "country": "CA"}])

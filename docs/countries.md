@@ -136,13 +136,12 @@ keeping U.S. outputs byte-identical, and the pack then fills it.
    `plans`, `healthcare`, `public_pensions`, `policies` and `marriage` build or attach the rest), each given a
    `PersonBuild` for every person at that point of the builder's fixed order. A stage's `PersonBuild.item` is its
    spec item: the job (`job`), the policy (`insurance`) or the spec's marriage (`marriage`: its
-   `relationships.marriages` entry or its `marry` event, from which the U.S. builder reads `filing_status`); None at
-   the other stages. The U.S. pack builds its account kinds,
-   payroll, self-employment, SEP IRA, marketplace coverage, Medicare, Social Security, standing Roth conversion and
-   filing status this way (`countries/us/spec_builders.py`); Canada can use the same stages (it uses none yet).
+   `relationships.marriages` entry or its `marry` event); None at the other stages. The U.S. pack builds its account
+   kinds, payroll, self-employment, SEP IRA, marketplace coverage, Medicare, Social Security and standing Roth
+   conversion this way (`countries/us/spec_builders.py`); Canada can use the same stages (it uses none yet).
    The inverse are the fragment's `extractors`, by extraction stage (`spec.fragments.EXTRACT_STAGES`: `meta`,
-   `policy_accounts`, `job`, `accounts`, `insurance`, `healthcare`, `public_pensions`, `person`, `marriage`), each given a
-   `PersonExtract` when `spec_from_model` reads a model back into a spec; they return the fields of the country's
+   `policy_accounts`, `job`, `work`, `accounts`, `insurance`, `healthcare`, `public_pensions`, `person`, `marriage`,
+   `household`), each given a `PersonExtract` when `spec_from_model` reads a model back into a spec; they return the fields of the country's
    parts (or its account entries), so the neutral extractor writes none of them. The U.S. pack writes its
    fields and account kinds this way (`countries/us/spec_extract.py`).
    Fragment `checks` add the country's validator checks, run after the neutral ones; `check_points`
@@ -268,7 +267,7 @@ is empty by default.
 | `after` | `{kind or action: the kind or action it follows}`: where the fragment's models go in the assembled unions. Unnamed ones follow everything assembled before them. |
 | `legacy_fields` | Spec paths of the country's fields at the top level or on a neutral model (`people[].state`, `people[].healthcare.medicare`), shown in its docs section. A path another registered fragment keeps refuses the registration, so `spec.residence.legacy_owner(path)` names one country. |
 | `person_builders` | `{stage: (PersonBuild) -> keyword arguments or None}`, by `BUILD_STAGES`: `person`, `job`, `work`, `insurance`, `plans`, `healthcare`, `public_pensions`, `policies`, `marriage` (whose `item` is the spec's marriage entry or `marry` event). |
-| `extractors` | `{stage: (PersonExtract) -> fields, entries or None}`, by `EXTRACT_STAGES`: `meta`, `policy_accounts`, `job`, `accounts`, `insurance`, `healthcare`, `public_pensions` (without one, the entries the profile holds are written back), `person`, `marriage`. |
+| `extractors` | `{stage: (PersonExtract) -> fields, entries or None}`, by `EXTRACT_STAGES`: `meta`, `policy_accounts`, `job`, `work` (a business in `jobs`), `accounts`, `insurance`, `healthcare`, `public_pensions` (without one, the entries the profile holds are written back), `person`, `marriage`, `household` (last: household-level fields such as `estimated_payments`). |
 | `checks` | Validator checks `(spec, config) -> findings`, run after the neutral ones. |
 | `check_points` | `{point: fn}`, by `CHECK_POINTS`: `run:countries`, `person:retirement_age`, `person:policies`, `person:pensions`, `event`, `run:growth`, `run:children`, and for a built model `model_person:start`, `model_person:retirement_age`, `model_job:salary`. |
 
@@ -1235,9 +1234,9 @@ lacks.
   dollar-named spellings stay beside the neutral ones: `RunResult.real_dollars()` and `--real-dollars`.
 - **Spec keys.** The U.S. fields of the neutral models (`legacy_fields`, listed in the spec reference's United States
   section): `meta.default_state`, `people[].state`, `people[].residency` (whose bare `[YYYY-MM, state]` pairs are U.S.
-  residences), `people[].widowed_year`, `people[].estimated_payments`, `people[].healthcare.medicare`,
-  `people[].healthcare.medicaid`, `people[].self_employment`, `people[].roth_conversion`, `people[].jobs[].payroll`,
-  `relationships.marriages[].filing_status` and `actuals`.
+  residences), `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].roth_conversion`,
+  `people[].jobs[].payroll`, a business's `sep_ira_contrib_pct`, `sep_account` and `sstb`, `estimated_payments` and
+  `actuals`.
 - **Attribute names** (permanent, from the alias table `countries/us/aliases.py`): on `Person` the U.S. record's
   attributes (`filing_status`, `agi_history`, the carryforwards, `estate_exemption_used`, ...), the return helpers
   (`agi()`, `itemized_deductions()`, `federal_deductions()`, ...) and the named draws (`withdraw_from_pretax_401ks()`,
@@ -1349,8 +1348,9 @@ What is real today:
   federal part, the province's part and the payroll contributions settled on it (`TaxPart`s), recorded as a
   `TaxResult` whose detail is a `CAReturn` with the form lines the parts report.
 - **The spec.** The region field `province` (`{from: YYYY-MM, country: CA, province: ON}`), the public pension
-  entries `ca_cpp` (the CPP statement) and `ca_oas` (residence before the run), the tax election `pension_split`, the registered
-  account kinds `rrsp`, `spousal_rrsp`, `rrif`, `tfsa`, `fhsa`, `lira` and `rpp_dc` (`{kind: <code>, country: CA}`)
+  entry `ca_cpp` (the CPP statement; Old Age Security has none, its years in Canada before the run are the person's
+  `prior_residence`), the tax election `pension_split`, the registered account kinds
+  `rrsp`, `spousal_rrsp`, `rrif`, `tfsa`, `fhsa`, `lira` and `rpp_dc` (`{kind: <code>, country: CA}`)
   and the events `convert_rrsp_to_rrif` and `hbp_withdrawal`. See "Canada (CA)" under Countries in
   [the spec reference](household-spec.md#countries).
 - **The config** (`CAConfigModel`, `countries/ca/data/financial_defaults.yaml`): the year-keyed `tax_years` table
@@ -1385,7 +1385,7 @@ The features and their status (generated from `features.py` by `scripts/generate
 | `hbp` (Home Buyers' Plan) | missing | RRSP withdrawals for a first home up to the limit, repayment over the repayment period, and a shortfall added to income. | An hbp_withdrawal event. |
 | `non_registered_acb` (Non-registered accounts (adjusted cost base)) | missing | Gains on the average cost of identical properties across all of a taxpayer's accounts (the ACB pool), the superficial-loss rule, and foreign-currency holdings at each transaction's rate. | A brokerage account of a Canadian resident. |
 | `cpp` (Canada Pension Plan) | missing | The retirement pension from a statement estimate or the contributory record, the early and late adjustments, the post-retirement benefit, survivor rules, the death benefit and indexation. | A ca_cpp entry in people[].public_pensions; a claim on ca_cpp (by a non-resident too, with cross_border). |
-| `oas` (Old Age Security) | missing | The OAS pension by years of residence, deferral, the increase at the later age, the recovery tax on the return, and the residence rule for payment abroad. | A ca_oas entry in people[].public_pensions; a claim on ca_oas (by a non-resident too, with cross_border). |
+| `oas` (Old Age Security) | missing | The OAS pension by years of residence, deferral, the increase at the later age, the recovery tax on the return, and the residence rule for payment abroad. | A claim on ca_oas (by a non-resident too, with cross_border). |
 | `ccb` (Canada Child Benefit) | missing | The benefit per child by age band, phased out on adjusted family net income, paid monthly over the July-to-June benefit year. | A Canadian resident household with a child. |
 | `gst_credit` (GST/HST credit) | missing | The credit on adjusted family net income, paid quarterly over the July-to-June benefit year. | Every Canadian resident household (a warning: a credit the household may receive is left out). |
 | `housing` (Housing) | missing | CMHC mortgage-default insurance added to the principal, Ontario land transfer tax with Toronto's municipal tax and the first-time-buyer refunds, no mortgage-interest deduction, and the principal residence exemption on a sale. | A home a Canadian resident owns or buys; housing[].canada. |

@@ -305,8 +305,8 @@ def _owned(fragment) -> tuple[set, set]:
     for path in fragment.legacy_fields:
         *parents, name = path.replace("[]", "").split(".")
         model = s.HouseholdSpec
-        for parent in parents:
-            (model,) = _direct(model.model_fields[parent].annotation)
+        for parent, child in zip(parents, [*parents, name][1:], strict=True):
+            (model,) = (m for m in _direct(model.model_fields[parent].annotation) if child in m.model_fields)
         rows.add((model, name))
         models |= _models(model.model_fields[name].annotation)
     return models, rows

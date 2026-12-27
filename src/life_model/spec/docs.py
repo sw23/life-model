@@ -10,6 +10,7 @@ its default and its description, so the reference cannot drift from the code (a 
 it and compares).
 """
 
+import itertools
 import types
 import typing
 from typing import Any, Literal, get_args, get_origin
@@ -171,11 +172,12 @@ def _reachable(roots: list[type[BaseModel]], stop: frozenset = frozenset()) -> s
 
 def _legacy_field(path: str) -> tuple[type[BaseModel], str]:
     """The model and field name a ``legacy_fields`` path names (``people[].jobs[].payroll`` -> ``(Job, "payroll")``)."""
-    *parents, name = path.replace("[]", "").split(".")
+    names = path.replace("[]", "").split(".")
     model: type[BaseModel] = s.HouseholdSpec
-    for parent in parents:
-        (model,) = _direct_models(model.model_fields[parent].annotation)
-    return model, name
+    for parent, child in itertools.pairwise(names):
+        # an item of several models (jobs[]) is the one with the field
+        (model,) = [m for m in _direct_models(model.model_fields[parent].annotation) if child in m.model_fields]
+    return model, names[-1]
 
 
 def _owned_currencies() -> tuple[dict[type[BaseModel], str], dict[tuple[type[BaseModel], str], str]]:

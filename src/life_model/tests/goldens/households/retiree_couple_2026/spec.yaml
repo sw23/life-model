@@ -152,4 +152,3 @@ relationships:
   - spouses:
     - pat
     - lee
-    filing_status: joint

@@ -10,13 +10,13 @@
 * ``meta``: the default state (``meta.default_state``), as the source spec gave it;
 * ``policy_accounts``: the accounts the standing Roth conversion takes from and puts into;
 * ``job``: a W-2 job's payroll deductions and withholding (``jobs[].payroll``);
+* ``work``: the person's business (``jobs[]``, ``kind: self_employed``);
 * ``accounts``: the 401(k)s, traditional and Roth IRAs, HSAs, inherited pre-tax accounts and 529 plans;
 * ``insurance``: a health policy's ACA marketplace coverage (``marketplace``);
 * ``healthcare``: Medicare (``healthcare.medicare``);
 * ``public_pensions``: the Social Security entry;
-* ``person``: ``widowed_year``, ``estimated_payments``, ``self_employment`` and the standing
-  Roth conversion (``roth_conversion``);
-* ``marriage``: the couple's filing status (``filing_status``).
+* ``person``: the standing Roth conversion (``roth_conversion``);
+* ``household``: the ``estimated_payments`` entries.
 """
 
 from dataclasses import asdict
@@ -38,13 +38,16 @@ def meta_fields(context: Any) -> dict[str, Any]:
     return {"default_state": src.default_state if src is not None else None}
 
 
-def marriage_fields(context: Any) -> dict[str, Any]:
-    """The couple's ``filing_status``: ``separate`` when the person's U.S. record files separately."""
+def household_fields(context: Any) -> dict[str, Any]:
+    """``estimated_payments``: the entry of each person who pays them."""
     from .profile import us_record
 
-    record = us_record(context.person)
-    separate = getattr(getattr(record, "filing_status", None), "name", None) == "MARRIED_FILING_SEPARATELY"
-    return {"filing_status": "separate" if separate else "joint"}
+    paid = []
+    for person in context.people:
+        policy = getattr(us_record(person), "estimated_payments", None)
+        if policy is not None:
+            paid.append(estimated_payments_spec(policy, context.extractor.pid(person)))
+    return {"estimated_payments": sorted(paid, key=lambda entry: entry.person) or None}
 
 
 # --- the person ------------------------------------------------------------------------------------
@@ -59,29 +62,21 @@ def roth_conversion_accounts(context: Any) -> list:
 
 
 def person_fields(context: Any) -> dict[str, Any]:
-    """The person's U.S. fields: ``widowed_year``, ``estimated_payments``, ``self_employment`` and
-    ``roth_conversion``."""
+    """The person's standing Roth conversion (``roth_conversion``)."""
     from ...spec import schema as s
-    from .profile import us_record
 
-    person = context.person
-    out: dict[str, Any] = {
-        "widowed_year": person.spouse_death_year
-        if person.spouse_death_year is not None and person.spouse is None
-        else None,
-        "estimated_payments": estimated_payments_spec(getattr(us_record(person), "estimated_payments", None)),
-        "self_employment": self_employment(context),
-    }
-    rc = person.roth_conversion_policy
-    if rc is not None:
-        out["roth_conversion"] = s.RothConversion(
+    rc = context.person.roth_conversion_policy
+    if rc is None:
+        return {}
+    return {
+        "roth_conversion": s.RothConversion(
             fill_bracket_pct=rc.fill_bracket_pct,
             amount_annual=rc.amount_annual,
             source=context.item_id(rc.source) if rc.source is not None else None,
             target=context.item_id(rc.target) if rc.target is not None else None,
             until_age=rc.until_age,
         )
-    return out
+    }
 
 
 def public_pensions(context: Any) -> list[Any]:
@@ -127,19 +122,20 @@ def social_security(context: Any) -> Any:
     return s.SocialSecurity(claim_age=claim, earnings_history=history or None, **flags)
 
 
-def self_employment(context: Any) -> Any:
-    """The person's (first active) self-employed job as the spec's ``self_employment``."""
+def self_employment(context: Any) -> list[Any]:
+    """The person's (first active) self-employed job, as an entry of ``jobs[]``."""
     from ...spec import schema as s
 
     person, job_ids = context.person, context.job_ids
     job = next((j for j in person.jobs if not j.retired and j.kind == "self_employed"), None)
     if job is None:
-        return None
+        return []
     sep = None
     if job.sep_account is not None:
         sep = context.item_id(job.sep_account)
     receipts_only = job.expenses_annual > 0
-    return s.SelfEmployment(
+    business = s.SelfEmployment(
+        kind="self_employed",
         id=job_ids.get(job.unique_id),
         business=job.company,
         net_profit_annual=None if receipts_only else job.salary.base,
@@ -152,6 +148,7 @@ def self_employment(context: Any) -> Any:
         sep_account=sep,
         sstb=job.sstb,
     )
+    return [business]
 
 
 def healthcare_fields(context: Any) -> dict[str, Any]:
@@ -180,18 +177,26 @@ def insurance_fields(context: Any) -> dict[str, Any]:
     """A health policy's ACA ``marketplace`` coverage."""
     from ...spec import schema as s
 
-    policy = context.item
+    coverage = getattr(context.item, "marketplace", None)
+    if coverage is None:
+        return {}
     return {
-        "marketplace": s.Marketplace(
-            slcsp_monthly=policy.marketplace.slcsp_monthly,
-            advance_monthly=policy.marketplace.advance_monthly,
-        )
-        if getattr(policy, "marketplace", None) is not None
-        else None
+        "marketplace": s.Marketplace(slcsp_monthly=coverage.slcsp_monthly, advance_monthly=coverage.advance_monthly)
     }
 
 
 # --- accounts --------------------------------------------------------------------------------------
+
+
+def match_tiers(account: Any) -> Any:
+    """A 401(k)'s employer match as the spec's tiers; the deprecated ``company_match_percent`` matches that percent of
+    every dollar deferred."""
+    from ...spec import schema as s
+
+    tiers = account.match_tiers
+    if tiers is None and account.company_match_percent:
+        tiers = ((account.company_match_percent, 100),)
+    return None if tiers is None else [s.MatchTier(match_pct=rate, up_to_pay_pct=width) for rate, width in tiers]
 
 
 def accounts(context: Any) -> list:
@@ -216,10 +221,7 @@ def accounts(context: Any) -> list:
                 pretax_contrib_pct=account.pretax_contrib_percent,
                 roth_contrib_pct=account.roth_contrib_percent,
                 growth_pct=growth(account._growth_rate_override),
-                company_match_pct=account.company_match_percent,
-                match_tiers=None
-                if account.match_tiers is None
-                else [s.MatchTier(match_pct=rate, up_to_pay_pct=width) for rate, width in account.match_tiers],
+                match_tiers=match_tiers(account),
                 bonus_is_plan_pay=account.bonus_is_plan_pay,
                 match_vesting_years=account.match_vesting_years,
                 after_tax_balance=account.after_tax_balance or None,
@@ -335,16 +337,15 @@ def withholding_spec(policy: Any) -> Any:
     return s.Withholding(wages_pct=policy.pct, amount_monthly=policy.amount_monthly)
 
 
-def estimated_payments_spec(policy: Any) -> Any:
-    """The spec form of an estimated-payments policy, or None."""
+def estimated_payments_spec(policy: Any, person: str) -> Any:
+    """The ``estimated_payments`` entry of an estimated-payments policy ``person`` (a spec id) pays."""
     from ...spec import schema as s
 
-    if policy is None:
-        return None
     quarterly = list(policy.quarterly) if policy.quarterly is not None else None
     if quarterly is not None and len(set(quarterly)) == 1:
         quarterly = quarterly[0]
     return s.EstimatedPayments(
+        person=person,
         quarterly=quarterly,
         policy=policy.policy,
         prior_year_tax=policy.prior_year_tax,
@@ -357,12 +358,13 @@ EXTRACTORS = {
     "meta": meta_fields,
     "policy_accounts": roth_conversion_accounts,
     "job": job_fields,
+    "work": self_employment,
     "accounts": accounts,
     "insurance": insurance_fields,
     "healthcare": healthcare_fields,
     "public_pensions": public_pensions,
     "person": person_fields,
-    "marriage": marriage_fields,
+    "household": household_fields,
 }
 
 

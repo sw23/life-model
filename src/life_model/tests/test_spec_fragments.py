@@ -77,12 +77,13 @@ def stub_spec() -> dict:
 
 def _resolve(path: str) -> None:
     """Fail unless the dotted spec path (``people[].state``) names a field of the schema."""
-    model = s.HouseholdSpec
-    parts = path.replace("[]", "").split(".")
-    for index, part in enumerate(parts):
-        info = model.model_fields[part]  # KeyError: not a field
-        if index < len(parts) - 1:
-            model = next(_models(info.annotation))
+    models = [s.HouseholdSpec]
+    for part in path.replace("[]", "").split("."):
+        # an item of several models (jobs[]) has the fields of each
+        found = [model.model_fields[part] for model in models if part in model.model_fields]
+        if not found:
+            raise KeyError(part)
+        models = [model for info in found for model in _models(info.annotation)]
 
 
 def _models(annotation):
@@ -156,7 +157,8 @@ class TestUSFragment(unittest.TestCase):
         self.assertEqual(len(s.EVENT_ACTIONS), len(set(s.EVENT_ACTIONS)))
         self.assertEqual(_values(us.public_pensions, "program"), ("social_security",))
         self.assertEqual(
-            _values(us.elections, "election"), ("foreign_earned_income_exclusion", "nonresident_spouse_as_resident")
+            _values(us.elections, "election"),
+            ("foreign_earned_income_exclusion", "nonresident_spouse_as_resident", "married_filing_separately"),
         )
         with self.assertRaises(AttributeError):
             s.NoSuchResidence  # noqa: B018
@@ -236,9 +238,9 @@ class TestResidence(unittest.TestCase):
                 self.assertIs(getattr(s, name), s.Residence)
 
     def test_the_docs_have_one_residence_section(self):
-        docs = render_markdown()
+        headings = [line for line in render_markdown().splitlines() if line.startswith("## ")]
         self.assertEqual(
-            [line for line in docs.splitlines() if line.startswith("## ") and "Residence" in line], ["## Residence"]
+            [line for line in headings if line.endswith("Residence")], ["## Residence", "## PriorResidence"]
         )
 
 
