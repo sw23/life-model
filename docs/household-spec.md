@@ -440,9 +440,9 @@ Canadian fields of a job (jobs[].canada). Read by the feature each names; a spec
 
 ## SelfEmployment
 
-A business of the person's own (``kind: self_employed`` in ``jobs``): a sole proprietorship, built as ``Job(kind="self_employed")``. A person has at most one. The net profit (gross receipts less expenses) is paid to the bank like wages, taxed as Schedule C income with self-employment tax (Schedule SE, sharing the Social Security wage base with W-2 wages), half of it deducted, the SEP / solo 401(k) contribution deducted, and the qualified business income deduction. Nothing is withheld from the profit: the household's ``estimated_payments`` prepay its tax, and any balance is paid when the year's tax is settled. A ``kind: 401k`` account whose ``job`` is this entry's ``id`` is a solo 401(k). What the business contributes to its owner's plan is a ``contribution_plans`` entry with ``profit_pct``.
+A business of the person's own (``kind: self_employed`` in ``jobs``): a sole proprietorship, built as a ``SelfEmployment``. A person has at most one. The net profit (gross receipts less expenses) is paid to the bank like wages, taxed as Schedule C income with self-employment tax (Schedule SE, sharing the Social Security wage base with W-2 wages), half of it deducted, the SEP / solo 401(k) contribution deducted, and the qualified business income deduction. Nothing is withheld from the profit: the household's ``estimated_payments`` prepay its tax, and any balance is paid when the year's tax is settled. A ``kind: 401k`` account whose ``job`` is this entry's ``id`` is a solo 401(k). What the business contributes to its owner's plan is a ``contribution_plans`` entry with ``profit_pct``.
 
-Builds: `Job (kind='self_employed')`.
+Builds: `SelfEmployment`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
@@ -451,9 +451,9 @@ Builds: `Job (kind='self_employed')`.
 | `business` | string |  | **required** | `Job.company` | Business name. |
 | `net_profit_annual` | number (optional) | money/year | — | `Salary.base` | Schedule C net profit (line 31). Give it, or gross_receipts_annual and expenses_annual. |
 | `gross_receipts_annual` | number (optional) | money/year | — | `Salary.base` | Gross receipts (Schedule C line 1). |
-| `expenses_annual` | number | money/year | `0.0` | `Job.expenses_annual` | Business expenses (Schedule C line 28); they grow with the receipts. |
+| `expenses_annual` | number | money/year | `0.0` | `SelfEmployment.expenses_annual` | Business expenses (Schedule C line 28); they grow with the receipts. |
 | `growth_pct` | number \\| `"economy"` | percent | `0.0` |  | Yearly growth of the receipts; 'economy' follows wage growth. |
-| `sstb` | boolean |  | `False` | `Job.sstb` | A specified service trade or business (§199A(d)(2)). |
+| `sstb` | boolean |  | `False` | `SelfEmployment.sstb` | A specified service trade or business (§199A(d)(2)). |
 
 ## BankAccount
 
@@ -1095,7 +1095,7 @@ Builds: `LifeInsurance`.
 
 A health policy the person pays for themselves (a job's premiums are ``jobs[].payroll``).
 
-Builds: `Insurance`.
+Builds: `HealthInsurance`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
@@ -1109,9 +1109,9 @@ Builds: `Insurance`.
 | `coverage_end_age` | integer (optional) | age | — | `Insurance.coverage_end_age` | Coverage end age (lifetime when unset). |
 | `premium_increase_pct` | number (optional) | percent | — | `Insurance.premium_increase_rate` | Yearly premium increase (configured default when unset). |
 | `max_claims_per_year` | integer (optional) |  | — | `Insurance.max_claims_per_year` | Claims allowed per year. |
-| `oop_max_annual` | number (optional) | money/year | — | `Insurance.oop_max_annual` | Out-of-pocket maximum. With it or coinsurance_pct the policy caps the person's medical costs (healthcare.medical_costs): the deductible, then coinsurance, at most this a year. |
-| `coinsurance_pct` | number (optional) | percent | — | `Insurance.coinsurance_pct` | The person's share of costs above the deductible (100 when unset). |
-| `marketplace` | [Marketplace](#marketplace) (optional) |  | — | `Insurance.marketplace` | Bought on the ACA marketplace (premium paid monthly while covered, net of any advance credit; the premium tax credit on the return). |
+| `oop_max_annual` | number (optional) | money/year | — | `HealthInsurance.oop_max_annual` | Out-of-pocket maximum. With it or coinsurance_pct the policy caps the person's medical costs (healthcare.medical_costs): the deductible, then coinsurance, at most this a year. |
+| `coinsurance_pct` | number (optional) | percent | — | `HealthInsurance.coinsurance_pct` | The person's share of costs above the deductible (100 when unset). |
+| `marketplace` | [Marketplace](#marketplace) (optional) |  | — | `HealthInsurance.marketplace` | Bought on the ACA marketplace (premium paid monthly while covered, net of any advance credit; the premium tax credit on the return). |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this policy; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the policy's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
@@ -1130,7 +1130,7 @@ Builds: `MarketplaceCoverage`.
 
 A disability policy: it replaces pay after a ``disability`` event.
 
-Builds: `Insurance`.
+Builds: `DisabilityInsurance`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
@@ -1144,11 +1144,11 @@ Builds: `Insurance`.
 | `coverage_end_age` | integer (optional) | age | — | `Insurance.coverage_end_age` | Coverage end age (lifetime when unset). |
 | `premium_increase_pct` | number (optional) | percent | — | `Insurance.premium_increase_rate` | Yearly premium increase (configured default when unset). |
 | `max_claims_per_year` | integer (optional) |  | — | `Insurance.max_claims_per_year` | Claims allowed per year. |
-| `benefit_pct` | number (optional) | percent | — | `Insurance.benefit_pct` | Share of pre-disability pay replaced (paid after a 'disability' event). |
-| `benefit_max_monthly` | number (optional) | money/month | — | `Insurance.benefit_max_monthly` | Monthly benefit cap. |
-| `elimination_months` | integer | months | `3` | `Insurance.elimination_months` | Months before benefits start. |
-| `benefit_end_age` | number (optional) | age | — | `Insurance.benefit_end_age` | Age benefits stop (coverage_end_age, else 65, when unset). |
-| `premiums_pretax` | boolean |  | `False` | `Insurance.premiums_pretax` | The premiums were paid by the employer or with pre-tax pay, so the benefits are taxable (else tax-free). |
+| `benefit_pct` | number (optional) | percent | — | `DisabilityInsurance.benefit_pct` | Share of pre-disability pay replaced (paid after a 'disability' event). |
+| `benefit_max_monthly` | number (optional) | money/month | — | `DisabilityInsurance.benefit_max_monthly` | Monthly benefit cap. |
+| `elimination_months` | integer | months | `3` | `DisabilityInsurance.elimination_months` | Months before benefits start. |
+| `benefit_end_age` | number (optional) | age | — | `DisabilityInsurance.benefit_end_age` | Age benefits stop (coverage_end_age, else 65, when unset). |
+| `premiums_pretax` | boolean |  | `False` | `DisabilityInsurance.premiums_pretax` | The premiums were paid by the employer or with pre-tax pay, so the benefits are taxable (else tax-free). |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this policy; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the policy's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
@@ -1156,7 +1156,7 @@ Builds: `Insurance`.
 
 A long-term care policy: ``coverage_amount`` is the yearly benefit while the person needs care (``healthcare.long_term_care``).
 
-Builds: `Insurance`.
+Builds: `LongTermCareInsurance`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
@@ -1170,10 +1170,10 @@ Builds: `Insurance`.
 | `coverage_end_age` | integer (optional) | age | — | `Insurance.coverage_end_age` | Coverage end age (lifetime when unset). |
 | `premium_increase_pct` | number (optional) | percent | — | `Insurance.premium_increase_rate` | Yearly premium increase (configured default when unset). |
 | `max_claims_per_year` | integer (optional) |  | — | `Insurance.max_claims_per_year` | Claims allowed per year. |
-| `elimination_months` | integer | months | `3` | `Insurance.elimination_months` | Care months before benefits start (met once). |
-| `benefit_growth_pct` | number | percent | `0.0` | `Insurance.benefit_growth_pct` | Inflation rider; the annual benefit (coverage_amount) and the lifetime maximum grow by this percent a year, compounded. |
-| `lifetime_benefit_max` | number (optional) | money | — | `Insurance.lifetime_benefit_max` | The policy's lifetime benefit pool (unlimited when unset). |
-| `waive_premium_in_claim` | boolean |  | `True` | `Insurance.waive_premium_in_claim` | No premium for a year that starts while benefits are being paid. |
+| `elimination_months` | integer | months | `3` | `LongTermCareInsurance.elimination_months` | Care months before benefits start (met once). |
+| `benefit_growth_pct` | number | percent | `0.0` | `LongTermCareInsurance.benefit_growth_pct` | Inflation rider; the annual benefit (coverage_amount) and the lifetime maximum grow by this percent a year, compounded. |
+| `lifetime_benefit_max` | number (optional) | money | — | `LongTermCareInsurance.lifetime_benefit_max` | The policy's lifetime benefit pool (unlimited when unset). |
+| `waive_premium_in_claim` | boolean |  | `True` | `LongTermCareInsurance.waive_premium_in_claim` | No premium for a year that starts while benefits are being paid. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this policy; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the policy's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
@@ -1317,7 +1317,7 @@ Builds: `ContributionPlan`.
 | `amount_annual` | number (optional) | money/year | — | `ContributionPlan.amount_annual` | Amount per year in the account's currency, spread over the months. |
 | `max_out` | boolean |  | `False` | `ContributionPlan.amount_annual` | Contribute the account's annual limit (instead of amount_annual / pay_pct). |
 | `pay_pct` | number (optional) | percent | — | `ContributionPlan.pct_of_pay` | Percent of gross pay. |
-| `profit_pct` | number (optional) | percent | — | `Job.plan_contribution_percent` | Percent of the net profit of the person's own business, which contributes it as the employer with December's profit. The account is the business's plan: in the U.S. a traditional_ira (a SEP) or the 401k whose job is the business (its profit sharing), at most 25, and the contribution is rate / (1 + rate) of net profit less half of SE tax (Pub. 560), within the year's limits. The contribution events change the person's own contributions, not this. |
+| `profit_pct` | number (optional) | percent | — | `SelfEmployment.plan_contribution_percent` | Percent of the net profit of the person's own business, which contributes it as the employer with December's profit. The account is the business's plan: in the U.S. a traditional_ira (a SEP) or the 401k whose job is the business (its profit sharing), at most 25, and the contribution is rate / (1 + rate) of net profit less half of SE tax (Pub. 560), within the year's limits. The contribution events change the person's own contributions, not this. |
 | `source` | `"bank"` \\| `"payroll"` |  | `"bank"` | `ContributionPlan.source` | 'bank' (moved after the month's bills, never more than the bank holds) or 'payroll' (a 401k deferral, or a pre-tax HSA deferral). |
 | `bucket` | `"pretax"` \\| `"roth"` \\| `"after_tax"` (optional) |  | — | `ContributionPlan.bucket` | For a 401k: which bucket (default pretax). |
 | `months` | integer \\| list[integer] |  | `12` | `ContributionPlan.months` | Contribute in the first n months of each year (12: monthly), or in the listed months. |

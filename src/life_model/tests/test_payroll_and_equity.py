@@ -202,7 +202,7 @@ class TestEquity(unittest.TestCase):
         model = _model()
         alex = _person(model)
         job = _job(alex)
-        StockPlan(job, growth_pct=0, espp=ESPP(contribution_pct=10))
+        ESPP(job, contribution_pct=10, growth_pct=0)
         tax_return = _year(model)
         contributions = 10_000
         discount = contributions / 0.85 - contributions
@@ -217,13 +217,26 @@ class TestEquity(unittest.TestCase):
         alex = _person(model, bank=50_000)
         job = _job(alex, salary=400_000)
         account = BrokerageAccount(alex, growth_pct=0, dividend_yield_pct=0)
-        StockPlan(job, growth_pct=0, espp=ESPP(contribution_pct=15, disposition="hold"))
+        ESPP(job, contribution_pct=15, disposition="hold", growth_pct=0)
         model.step_year()
         # $60,000 of contributions wanted; the stock bought is capped at $25,000 (offering-date value) a year.
         self.assertAlmostEqual(account.balance, 25_000, places=2)
         self.assertAlmostEqual(account.cost_basis, 25_000, places=2)
         with self.assertRaises(ValueError):
-            ESPP(contribution_pct=10, discount_pct=20)
+            ESPP(job, contribution_pct=10, discount_pct=20)
+
+    def test_a_january_purchase_is_at_this_years_price(self):
+        """The index advances with the year before the plan buys, so with a lookback a rising stock is bought at the
+        July price (the offering's start) and its discount counts in January's gross income."""
+        model = _model(end=2027)
+        job = _job(_person(model, bank=50_000))
+        espp = ESPP(job, contribution_pct=12, purchase_months=(1, 7), lookback=True, growth_pct=10)
+        for _ in range(13):
+            model.step()
+        self.assertAlmostEqual(espp.price_index, 1.1**2)
+        # Six months at 1.1 a year since July 2026: contributions / (0.85 x July's price) at January's price.
+        gross = 100_000 / 12 * 6
+        self.assertAlmostEqual(espp.stat_gross_income, 0.12 * gross * (1.1**0.5 / 0.85 - 1), places=4)
 
 
 class TestIncomeTypes(unittest.TestCase):

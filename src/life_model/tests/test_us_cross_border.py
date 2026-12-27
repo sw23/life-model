@@ -149,6 +149,7 @@ country.
 
 import unittest
 import warnings
+from functools import partial
 from math import inf
 
 from ..account.bank import BankAccount
@@ -168,7 +169,7 @@ from ..people.person import Person, Spending
 from ..public_pension import Totalization
 from ..tax.income import IncomeEntry, IncomeType
 from ..tax_system import CITIZEN_ABROAD, NONRESIDENT, RESIDENT
-from ..work.job import Job, Salary
+from ..work.job import Job, Salary, SelfEmployment
 from .stub_countries import register_stub_countries, stub_fx_config
 from .stub_countries.zy import ZYTaxSystem
 
@@ -874,9 +875,12 @@ class TestFicaCoverage(unittest.TestCase):
         BankAccount(alex, company="USD Bank", balance=50_000, interest_pct=0.0)
         salary = {"ZZ": 400_000, "ZY": 800_000}.get(job_country, 100_000)
         remote_from = ["US" if lives == "TX" else lives] if remote else None
-        Job(
+        make = SelfEmployment
+        if kind == "w2":
+            make = partial(Job, detached=detached, covered_by_agreement=by_agreement)
+        make(
             alex, company="Works", salary=Salary(model, base_annual=salary), jurisdiction=job_country,
-            remote_from=remote_from, detached=detached, kind=kind, covered_by_agreement=by_agreement,
+            remote_from=remote_from,
         )  # fmt: skip
         _run(self, model)
         self.alex = alex

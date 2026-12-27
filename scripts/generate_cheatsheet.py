@@ -34,6 +34,7 @@ CORE_CLASSES = (
     ("life_model.people.person", "Person"),
     ("life_model.people.person", "Spending"),
     ("life_model.work.job", "Job"),
+    ("life_model.work.job", "SelfEmployment"),
     ("life_model.work.job", "Salary"),
     ("life_model.work.stock", "StockPlan"),
     ("life_model.work.job", "Bonus"),

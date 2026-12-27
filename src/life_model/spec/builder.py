@@ -813,12 +813,27 @@ class _Builder:
             **_situs(job),
         )
 
-    def build_stock_plan(self, job_agent, job: s.Job):
-        """The job's stock compensation: its ``stock_plan`` and its ``espp`` (either alone is enough)."""
-        from ..work.stock import ESPP, StockGrant, StockOption, StockPlan
-
+    def build_stock_compensation(self, job_agent, job: s.Job) -> None:
+        """The job's stock compensation: its ``stock_plan`` and its ``espp``, whose stock grows alike."""
+        if job.stock_plan is not None:
+            self.build_stock_plan(job_agent, job.stock_plan)
         espp = job.espp
-        plan = job.stock_plan if job.stock_plan is not None else s.StockPlan()
+        if espp is not None:
+            from ..work.stock import ESPP
+
+            ESPP(
+                job_agent,
+                contribution_pct=espp.contribution_pct,
+                discount_pct=espp.discount_pct,
+                purchase_months=espp.purchase_months,
+                lookback=espp.lookback,
+                disposition=espp.disposition,
+                growth_pct=None if job.stock_plan is None else _growth(job.stock_plan.growth_pct),
+            )
+
+    def build_stock_plan(self, job_agent, plan: s.StockPlan):
+        from ..work.stock import StockGrant, StockOption, StockPlan
+
         return StockPlan(
             job_agent,
             options=[
@@ -848,15 +863,6 @@ class _Builder:
                 )
                 for g in plan.existing_grants or ()
             ],
-            espp=None
-            if espp is None
-            else ESPP(
-                contribution_pct=espp.contribution_pct,
-                discount_pct=espp.discount_pct,
-                purchase_months=tuple(espp.purchase_months),
-                lookback=espp.lookback,
-                disposition=espp.disposition,
-            ),
         )
 
     # --- accounts ---
@@ -1381,7 +1387,7 @@ class _Builder:
         for p, i, item in each("accounts", lambda a: a.kind == "401k"):
             self._register(p, "accounts", i, item, self.build_account(self.person(p.id), p, item))
         for p, i, job in each("jobs", lambda j: isinstance(j, s.Job) and bool(j.stock_plan or j.espp)):
-            self.build_stock_plan(self.built.items[job.id or f"{p.id}.jobs[{i}]"], job)
+            self.build_stock_compensation(self.built.items[job.id or f"{p.id}.jobs[{i}]"], job)
         late = ("bank", "401k", "cash_reserve", *LATE_ACCOUNT_KINDS)
         for p, i, item in each("accounts", lambda a: a.kind not in late):
             self._register(p, "accounts", i, item, self.build_account(self.person(p.id), p, item))

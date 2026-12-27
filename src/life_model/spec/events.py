@@ -453,8 +453,7 @@ def _change_job(builder: "_Builder", person, event: s.ChangeJobEvent) -> None:
         if event.new_job.id is not None:
             builder.built.items[event.new_job.id] = agent
             agent.spec_id = event.new_job.id
-        if event.new_job.stock_plan is not None or event.new_job.espp is not None:
-            builder.build_stock_plan(agent, event.new_job)
+        builder.build_stock_compensation(agent, event.new_job)
 
 
 def _spec_involves_countries(spec) -> int:

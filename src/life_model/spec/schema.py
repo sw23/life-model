@@ -3065,7 +3065,7 @@ class ContributionPlan(SpecModel):
         "less half of SE tax (Pub. 560), within the year's limits. The contribution events change the person's own "
         "contributions, not this.",
         unit="percent",
-        core="Job.plan_contribution_percent",
+        core="SelfEmployment.plan_contribution_percent",
     )
     source: Literal["bank", "payroll"] = spec_field(
         "bank",
@@ -3188,7 +3188,7 @@ class RothConversion(SpecModel):
 
 class SelfEmployment(SpecModel):
     """A business of the person's own (``kind: self_employed`` in ``jobs``): a sole proprietorship, built as
-    ``Job(kind="self_employed")``. A person has at most one.
+    a ``SelfEmployment``. A person has at most one.
 
     The net profit (gross receipts less expenses) is paid to the bank like wages, taxed as Schedule C income
     with self-employment tax (Schedule SE, sharing the Social Security wage base with W-2 wages), half of it
@@ -3199,7 +3199,7 @@ class SelfEmployment(SpecModel):
     its owner's plan is a ``contribution_plans`` entry with ``profit_pct``.
     """
 
-    CORE_CLASS = "Job (kind='self_employed')"
+    CORE_CLASS = "SelfEmployment"
 
     kind: Literal["self_employed"]
     id: Identifier | None = _id_field("business (a solo 401k account names it as its job)")
@@ -3217,12 +3217,14 @@ class SelfEmployment(SpecModel):
         0.0,
         description="Business expenses (Schedule C line 28); they grow with the receipts.",
         unit="money/year",
-        core="Job.expenses_annual",
+        core="SelfEmployment.expenses_annual",
     )
     growth_pct: GrowthPct = spec_field(
         0.0, description="Yearly growth of the receipts; 'economy' follows wage growth.", unit="percent"
     )
-    sstb: bool = spec_field(False, description="A specified service trade or business (§199A(d)(2)).", core="Job.sstb")
+    sstb: bool = spec_field(
+        False, description="A specified service trade or business (§199A(d)(2)).", core="SelfEmployment.sstb"
+    )
 
     @model_validator(mode="after")
     def _profit_or_receipts(self) -> "SelfEmployment":

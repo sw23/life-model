@@ -602,7 +602,11 @@ class _Extractor:
     @staticmethod
     def business_plans(person) -> list[tuple[Any, float]]:
         """The account and rate of the plan the person's business contributes to."""
-        active = [job for job in person.jobs if not job.retired and job.plan_contribution_percent]
+        active = [
+            job
+            for job in person.jobs
+            if job.kind == "self_employed" and not job.retired and job.plan_contribution_percent
+        ]
         return [
             (account, job.plan_contribution_percent)
             for job in active
@@ -682,7 +686,8 @@ class _Extractor:
                     if job.start is not None and job.start > (self.start, self.model.month)
                     else None,
                     end_year=_job_month(job.end, first=False) if job.end is not None else None,
-                    **self.stock_compensation(job.stock_plan),
+                    stock_plan=None if job.stock_plan is None else self.stock_plan(job.stock_plan),
+                    espp=self.stock_purchase_plan(job.espp),
                     remote_from=list(job.remote_from) or None,
                     detached=True if job.detached else None,
                     covered_by_agreement=list(job.covered_by_agreement) or None,
@@ -693,23 +698,17 @@ class _Extractor:
             )
         return _sorted(jobs) + self.fragment_items("work", person, job_ids=ids), ids
 
-    def stock_compensation(self, plan) -> dict[str, Any]:
-        """A job's ``stock_plan`` and ``espp``: a plan that only carries an ESPP is written as the ESPP alone."""
-        if plan is None:
-            return {}
-        shares, espp = self.stock_plan(plan), plan.espp
+    @staticmethod
+    def stock_purchase_plan(espp) -> s.EmployeeStockPurchasePlan | None:
         if espp is None:
-            return {"stock_plan": shares}
-        return {
-            "stock_plan": None if shares == s.StockPlan() else shares,
-            "espp": s.EmployeeStockPurchasePlan(
-                contribution_pct=espp.contribution_pct,
-                discount_pct=espp.discount_pct,
-                purchase_months=list(espp.purchase_months),
-                lookback=espp.lookback,
-                disposition=cast(Any, espp.disposition),
-            ),
-        }
+            return None
+        return s.EmployeeStockPurchasePlan(
+            contribution_pct=espp.contribution_pct,
+            discount_pct=espp.discount_pct,
+            purchase_months=list(espp.purchase_months),
+            lookback=espp.lookback,
+            disposition=cast(Any, espp.disposition),
+        )
 
     def stock_plan(self, plan) -> s.StockPlan:
         from ..work.stock import VestingSchedule

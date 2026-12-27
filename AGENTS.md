@@ -133,7 +133,7 @@ fixtures use only synthetic names (a test enforces an allowlist). A pre-commit h
   held in `Person.tax_balances`).
   Filing statuses: head of household for a dependent child or a qualifying relative
   (`Dependent`), qualifying surviving spouse for two years after a spouse's death. Self-employment is
-  `Job(kind="self_employed")` (profit paid monthly; the SEP via `sep_account`, or a solo 401(k) via a
+  `SelfEmployment`, a `Job` (profit paid monthly; the SEP via `sep_account`, or a solo 401(k) via a
   `Job401kAccount` on the job, contributed with December's payment on the year's profit);
   ISO/NSO exercises are `StockPlan(options=[StockOption(...)])`. Every parameter is the year's
   (`tax_years`); a config without one leaves that feature off. Age tests use the age at the end of the

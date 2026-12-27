@@ -28,7 +28,7 @@ from ..people.person import Person, Spending
 from ..tax.deductions import deductible_insurance_premiums
 from ..tax.federal import FilingStatus
 from ..tax.income import IncomeType
-from ..work.job import Job, Salary
+from ..work.job import Job, Salary, SelfEmployment
 from ..work.payroll import PayrollDeductions
 from ..work.stock import StockOption, StockPlan
 
@@ -236,12 +236,11 @@ class TestSelfEmployment(unittest.TestCase):
         model = _model(2024, 2026, checks="strict")
         casey = _person(model, "Casey", 45, bank=50000, spending=60000)
         sep = TraditionalIRA(casey, balance=0, growth_pct=0)
-        Job(
+        SelfEmployment(
             casey,
             company="Example Consulting LLC",
             role="Owner",
             salary=Salary(model, base_annual=150000),
-            kind="self_employed",
             sep_account=sep,
             plan_contribution_percent=25,
         )
@@ -259,12 +258,11 @@ class TestSelfEmployment(unittest.TestCase):
         model = _model(2025)
         sam = _person(model, "Sam")
         _job(sam, 150000)
-        Job(
+        SelfEmployment(
             sam,
             company="Example Consulting LLC",
             role="Owner",
             salary=Salary(model, base_annual=100000),
-            kind="self_employed",
         )
         model.step_year()
         line = model.tax_returns[2025].fica[0]
@@ -273,15 +271,14 @@ class TestSelfEmployment(unittest.TestCase):
     def test_w2_only_options_rejected(self):
         model = _model(2024)
         sam = _person(model, "Sam")
-        with self.assertRaises(ValueError):
+        with self.assertRaises(TypeError):
             Job(sam, company="Co", role="Analyst", salary=Salary(model, base_annual=1), expenses_annual=10)
-        with self.assertRaises(ValueError):
-            Job(
+        with self.assertRaises(TypeError):
+            SelfEmployment(
                 sam,
                 company="Co",
                 role="Owner",
                 salary=Salary(model, base_annual=1),
-                kind="self_employed",
                 payroll=PayrollDeductions(1000),
             )
 
@@ -477,12 +474,11 @@ class TestSolo401k(unittest.TestCase):
 
         model = _model(2024, checks="strict")
         casey = _person(model, "Casey", 45, bank=50000, spending=40000)
-        job = Job(
+        job = SelfEmployment(
             casey,
             company="Example Consulting LLC",
             role="Owner",
             salary=Salary(model, base_annual=200000),
-            kind="self_employed",
             plan_contribution_percent=25,
         )
         account = Job401kAccount(job, pretax_contrib_pct=20, growth_pct=0)
@@ -507,12 +503,11 @@ class TestMonthlyTiming(unittest.TestCase):
         model = _model(2024)
         casey = _person(model, "Casey", 45, bank=50000)
         sep = TraditionalIRA(casey, balance=0, growth_pct=0)
-        Job(
+        SelfEmployment(
             casey,
             company="Example Consulting LLC",
             role="Owner",
             salary=Salary(model, base_annual=120000),
-            kind="self_employed",
             sep_account=sep,
             plan_contribution_percent=25,
         )

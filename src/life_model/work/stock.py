@@ -155,40 +155,6 @@ ESPP_MAX_DISCOUNT_PCT = 15.0
 
 
 @dataclass
-class ESPP:
-    """An employee stock purchase plan (IRC §423) attached to a :class:`StockPlan`.
-
-    ``contribution_pct`` of each month's gross pay is set aside after tax and buys company stock at the
-    end of each offering period (``purchase_months``, default June and December) at ``discount_pct`` off the
-    price then (with ``lookback``, off the lower of the offering-start and purchase prices), within the
-    §423(b)(8) $25,000-a-year limit. The discount (fair market value less the price paid) is ordinary
-    compensation income on the W-2, not FICA wages (§3121(a)(22)): the plan models every sale as a
-    disqualifying disposition. ``disposition="sell"`` sells at purchase (the cash, contributions plus the
-    discount, lands in the bank); ``"hold"`` keeps the shares in the plan's brokerage account at a basis of
-    their market value. Simplification: the contributions leave the bank at the purchase, not out of each
-    paycheck.
-    """
-
-    contribution_pct: float
-    discount_pct: float = ESPP_MAX_DISCOUNT_PCT
-    purchase_months: tuple[int, ...] = (6, 12)
-    lookback: bool = False
-    disposition: str = "sell"
-
-    def __post_init__(self):
-        if not 0 <= self.contribution_pct <= 100:
-            raise ValueError("ESPP contribution_pct must be 0-100")
-        if not 0 <= self.discount_pct <= ESPP_MAX_DISCOUNT_PCT:
-            raise ValueError(f"ESPP discount_pct must be 0-{ESPP_MAX_DISCOUNT_PCT:g} (IRC §423(b)(6))")
-        if self.disposition not in ("sell", "hold"):
-            raise ValueError("ESPP disposition must be 'sell' or 'hold'")
-        months = tuple(sorted({int(m) for m in self.purchase_months}))
-        if not months or any(not 1 <= m <= 12 for m in months):
-            raise ValueError("ESPP purchase_months must be months 1-12")
-        object.__setattr__(self, "purchase_months", months)
-
-
-@dataclass
 class StockOption:
     """A stock option grant the owner exercises in a planned year (in dollars, like grants).
 
@@ -224,7 +190,7 @@ class StockOption:
 
 
 class StockPlan(LifeModelAgent):
-    """The equity component of a job: issues grants, vests them, and recognizes the income.
+    """The equity grants of a job: issues grants, vests them, and recognizes the income.
 
     Attaches to a :class:`~life_model.work.job.Job` and sets the job's ``stock_plan``
     back-reference, the same way a 401k account attaches to a job.
@@ -267,7 +233,6 @@ class StockPlan(LifeModelAgent):
         brokerage_account: "BrokerageAccount | None" = None,
         options: "Sequence[StockOption] | None" = None,
         existing_grants: "Sequence[StockGrant] | None" = None,
-        espp: "ESPP | None" = None,
     ):
         """Stock compensation plan attached to a job.
 
@@ -296,7 +261,6 @@ class StockPlan(LifeModelAgent):
                 (:class:`StockGrant` with its real ``grant_year``). The vests before the start
                 are taken as done, and ``unvested_value`` (the statement's current value of the unvested
                 shares) revalues the grant.
-            espp: An employee stock purchase plan (:class:`ESPP`).
         """
         refresher_growth_percent = refresher_growth_pct
         growth_rate = growth_pct
@@ -333,17 +297,6 @@ class StockPlan(LifeModelAgent):
 
         for grant in existing_grants or ():
             self._add_existing_grant(grant)
-        self.espp = espp
-        if espp is not None and job.kind != "w2":
-            raise ValueError("an ESPP is for W-2 jobs")
-        # ESPP: pay set aside since the last purchase, the offering-start price index, and the year's
-        # §423(b)(8) usage (stock value at the offering date).
-        self._espp_pay = 0.0
-        self._espp_offering_index = self.price_index
-        self._espp_year_usage: tuple[int, float] = (self.model.year, 0.0)
-        #: ESPP discount income recognized so far (all years).
-        self.espp_discount_total = 0.0
-
         if signon_value > 0:
             self.grants.append(
                 StockGrant(
@@ -407,8 +360,6 @@ class StockPlan(LifeModelAgent):
         return new_grant
 
     def pre_step(self):
-        if self.espp is not None:
-            self._espp_month()
         if not self.model.is_year_start:
             return
         if self.job.retired:
@@ -574,47 +525,134 @@ class StockPlan(LifeModelAgent):
         )
         self._post_vest_withholding(taxes, account, vested)
 
-    # --- ESPP ---
+    def _repr_html_(self):
+        desc = "<ul>"
+        desc += f"<li>Company: {html.escape(self.job.company)}</li>"
+        desc += f"<li>Vested this year: ${self.stat_stock_vested:,.2f}</li>"
+        desc += f"<li>Unvested: ${self.unvested_value:,.2f}</li>"
+        desc += f"<li>Disposition: {html.escape(self.disposition)}</li>"
+        desc += "</ul>"
+        return desc
 
-    def _current_price_index(self) -> float:
-        """The stock's price index this month (the index advances at each year start; within the year it
-        is interpolated at the stock's monthly rate)."""
-        months = self.model.month - 1
-        return self.price_index * (1 + self.growth_rate / 100) ** (months / 12)
 
-    def _espp_month(self) -> None:
-        """Set aside this month's ESPP contribution and buy at the end of an offering period."""
-        espp = self.espp
-        job = self.job
-        if job.retired:
-            self._espp_pay = 0.0
+class ESPP(LifeModelAgent):
+    """An employee stock purchase plan of a job (IRC §423): pay set aside after tax buys the employer's stock at a
+    discount in the purchase months.
+
+    The discount is W-2 income in the year of the purchase but not FICA wages (§3121(a)(22)); at most $25,000 of stock,
+    valued at the offering date, is bought in a calendar year (§423(b)(8)). Every sale is modeled as a disqualifying
+    disposition, and the contributions leave the bank at the purchase rather than out of each paycheck. Held shares have
+    their market value as basis. The stock's price is an index that grows
+    each year, interpolated within the year. Attaches to a :class:`~life_model.work.job.Job` as its ``espp``.
+    """
+
+    STATS_OWNED = frozenset({"stat_gross_income"})
+
+    # After Job.pre_step (priority 0), so the month's paycheck is booked.
+    STEP_PRIORITY: ClassVar[dict[str, int]] = {"pre_step": 5}
+
+    def __init__(
+        self,
+        job: "Job",
+        *,
+        contribution_pct: float,
+        discount_pct: float = 15.0,
+        purchase_months: "Sequence[int]" = (6, 12),
+        lookback: bool = False,
+        disposition: str = "sell",
+        growth_pct: float | None = None,
+        brokerage_account: "BrokerageAccount | None" = None,
+    ):
+        """ESPP
+
+        Args:
+            job: The job this plan is part of.
+            contribution_pct: Percent of gross pay set aside each month.
+            discount_pct: The purchase discount (at most 15, §423(b)(6)).
+            purchase_months: The months the plan buys in.
+            lookback: Whether the price uses the lower of the offering-start and purchase prices.
+            disposition: ``"sell"`` sells the shares at purchase; ``"hold"`` keeps them in a brokerage account.
+            growth_pct: Annual percentage growth of the company's stock (the economy's equity return when None).
+            brokerage_account: Where ``disposition="hold"`` keeps the shares. Defaults to the owner's first brokerage
+                account, resolved at the purchase.
+        """
+        if not 0 <= contribution_pct <= 100:
+            raise ValueError("ESPP contribution_pct must be 0-100")
+        if not 0 <= discount_pct <= ESPP_MAX_DISCOUNT_PCT:
+            raise ValueError(f"ESPP discount_pct must be 0-{ESPP_MAX_DISCOUNT_PCT:g} (IRC §423(b)(6))")
+        if disposition not in ("sell", "hold"):
+            raise ValueError("ESPP disposition must be 'sell' or 'hold'")
+        months = tuple(sorted({int(m) for m in purchase_months}))
+        if not months or any(not 1 <= m <= 12 for m in months):
+            raise ValueError("ESPP purchase_months must be months 1-12")
+        if job.kind != "w2":
+            raise ValueError("an ESPP is for an employee's job")
+        super().__init__(job.owner.model)
+        self.job = job
+        self.owner = job.owner
+        self.contribution_pct = contribution_pct
+        self.discount_pct = discount_pct
+        self.purchase_months = months
+        self.lookback = lookback
+        self.disposition = disposition
+        self.growth_pct = growth_pct
+        self.brokerage_account = brokerage_account
+        self.price_index = 1.0
+        # Pay set aside since the last purchase, the offering-start price index, and the year's §423(b)(8) usage
+        # (stock value at the offering date).
+        self._set_aside = 0.0
+        self._offering_index = self.price_index
+        self._year_usage: tuple[int, float] = (self.model.year, 0.0)
+        #: Discount income recognized so far (all years).
+        self.discount_total = 0.0
+        self.stat_gross_income = 0.0
+        job.espp = self
+
+    @property
+    def growth_rate(self) -> float:
+        """Annual growth rate (percent) of the company's stock."""
+        return self.model.economy.equity_return(self.model.year) if self.growth_pct is None else self.growth_pct
+
+    @property
+    def current_price_index(self) -> float:
+        """The stock's price index this month (the index advances at each year start; within the year it is
+        interpolated at the stock's monthly rate)."""
+        return self.price_index * (1 + self.growth_rate / 100) ** ((self.model.month - 1) / 12)
+
+    def pre_step(self):
+        """Set aside this month's contribution and buy at the end of an offering period."""
+        if self.model.is_year_start:
+            self.stat_gross_income = 0.0
+        if self.job.retired:
+            self._set_aside = 0.0
             return
-        booked = job._booked_this_month()
+        if self.model.is_year_start:
+            self.price_index *= 1 + self.growth_rate / 100
+        booked = self.job._booked_this_month()
         if booked is not None:
-            self._espp_pay += booked.gross * espp.contribution_pct / 100
-        if self.model.month in espp.purchase_months and self._espp_pay > 0:
-            self._espp_purchase()
+            self._set_aside += booked.gross * self.contribution_pct / 100
+        if self.model.month in self.purchase_months and self._set_aside > 0:
+            self._purchase()
 
-    def _espp_purchase(self) -> None:
-        espp = self.espp
+    def _purchase(self) -> None:
         owner = self.owner
         year = self.model.year
-        now = self._current_price_index()
-        start = self._espp_offering_index
-        price = (min(start, now) if espp.lookback else now) * (1 - espp.discount_pct / 100)
-        contributions = min(self._espp_pay, owner.spendable_bank_balance)
-        self._espp_pay = 0.0
-        self._espp_offering_index = now
+        now = self.current_price_index
+        start = self._offering_index
+        price = (min(start, now) if self.lookback else now) * (1 - self.discount_pct / 100)
+        contributions = min(self._set_aside, owner.spendable_bank_balance)
+        self._set_aside = 0.0
+        self._offering_index = now
         if price <= 0 or contributions <= 0:
             return
         # §423(b)(8): stock valued at the offering date, at most $25,000 a calendar year.
-        used_year, used = self._espp_year_usage
+        used_year, used = self._year_usage
         used = used if used_year == year else 0.0
         offering_value = contributions * start / price
         if used + offering_value > ESPP_ANNUAL_LIMIT:
             contributions *= max(0.0, ESPP_ANNUAL_LIMIT - used) / offering_value
             offering_value = contributions * start / price
-        self._espp_year_usage = (year, used + offering_value)
+        self._year_usage = (year, used + offering_value)
         if contributions <= 0:
             return
         market_value = contributions * now / price
@@ -622,12 +660,12 @@ class StockPlan(LifeModelAgent):
         company = self.job.company
         # A disqualifying disposition: the discount is compensation on the W-2, not FICA wages (§3121(a)(22)).
         owner.income.add_wages(ordinary_amount=discount, fica_wages=0.0, source="espp", origin=self.job)
-        self.espp_discount_total += discount
+        self.discount_total += discount
         self.stat_gross_income += discount
         account = self.brokerage_account
         if account is None and owner.brokerage_accounts:
             account = owner.brokerage_accounts[0]
-        if espp.disposition == "sell" or account is None:
+        if self.disposition == "sell" or account is None:
             owner.receive_cash(discount, source=company, kind=FlowKind.VEST, cause="ESPP purchase and sale (discount)")
             return
         shortfall = owner.deduct_from_bank_accounts(
@@ -647,8 +685,8 @@ class StockPlan(LifeModelAgent):
     def _repr_html_(self):
         desc = "<ul>"
         desc += f"<li>Company: {html.escape(self.job.company)}</li>"
-        desc += f"<li>Vested this year: ${self.stat_stock_vested:,.2f}</li>"
-        desc += f"<li>Unvested: ${self.unvested_value:,.2f}</li>"
+        desc += f"<li>Contribution: {self.contribution_pct:g}% of pay</li>"
+        desc += f"<li>Discount: {self.discount_pct:g}%</li>"
         desc += f"<li>Disposition: {html.escape(self.disposition)}</li>"
         desc += "</ul>"
         return desc
