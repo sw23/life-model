@@ -547,7 +547,7 @@ class ZYTaxSystem(TaxSystemDefaults):
     def _excluded(self, member, year: int, by_source) -> float:
         """The foreign earned income the elected exclusion leaves out (0 without the election)."""
         exclusion = self.foreign_income_exclusion
-        if exclusion is None or not exclusion.elected(member, self.country):
+        if exclusion is None or not exclusion.elected(member, self.country, year):
             return 0.0
         earned = sum(
             amount

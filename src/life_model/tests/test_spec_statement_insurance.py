@@ -85,7 +85,7 @@ def _rich() -> dict:
     ]
     alex["healthcare"] = {"medical_costs_annual": 9000}
     alex["children"] = [{"name": "Kid", "birth_year": 2018, "cost_override_annual": 14000}]
-    alex["social_security"] = {"claim_age": 67, "pia_override_monthly": 2400}
+    alex["public_pensions"] = [{"program": "social_security", "claim_age": 67, "pia_override_monthly": 2400}]
     return data
 
 
@@ -128,18 +128,24 @@ class TestStatementInsuranceSpec(unittest.TestCase):
         data = minimal(age=68)
         data["people"][0]["jobs"] = []
         data["people"][0]["retirement_age"] = 65
-        data["people"][0]["social_security"] = {"claim_age": 70, "pia_override_monthly": 2000}
+        data["people"][0]["public_pensions"] = [
+            {"program": "social_security", "claim_age": 70, "pia_override_monthly": 2000}
+        ]
         self.assertIn("ss_fra_by_birth_year", [code for code, _ in _codes(validate_spec(data))])
-        data["people"][0]["social_security"]["fra_from_birth_year"] = True
+        data["people"][0]["public_pensions"][0]["fra_from_birth_year"] = True
         self.assertNotIn("ss_fra_by_birth_year", [code for code, _ in _codes(validate_spec(data))])
 
     def test_pia_override_excludes_a_synthesized_record(self):
         # The statement's earnings_history is allowed with the override (it scales the override for the years
         # not worked); a synthesized record is exclusive with it.
         data = minimal()
-        data["people"][0]["social_security"] = {"pia_override_monthly": 2000, "earnings_history": {2020: 1}}
+        data["people"][0]["public_pensions"] = [
+            {"program": "social_security", "pia_override_monthly": 2000, "earnings_history": {2020: 1}}
+        ]
         spec_of(data)
-        data["people"][0]["social_security"] = {"pia_override_monthly": 2000, "assumed_career_start_age": 22}
+        data["people"][0]["public_pensions"] = [
+            {"program": "social_security", "pia_override_monthly": 2000, "assumed_career_start_age": 22}
+        ]
         with self.assertRaises(ValueError):
             spec_of(data)
 

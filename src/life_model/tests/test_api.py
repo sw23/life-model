@@ -37,7 +37,7 @@ class TestLoadSpec(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             api.load_spec("does/not/exist.yaml")
         with self.assertRaises(SpecValidationError) as caught:
-            api.load_spec({"spec_version": 1, "meta": {"name": "x", "start_year": 2026}, "people": [{"id": "a"}]})
+            api.load_spec({"spec_version": 2, "meta": {"name": "x", "start_year": 2026}, "people": [{"id": "a"}]})
         self.assertTrue(all(f.code.startswith("schema.") for f in caught.exception.findings))
         with self.assertRaises(TypeError):
             api.load_spec(42)
@@ -126,7 +126,7 @@ class TestValidateExplain(unittest.TestCase):
         findings = life_model.validate(not_yet_supported())
         self.assertEqual([f.code for f in findings if f.level == "error"], ["not_yet_supported"])
         self.assertEqual(life_model.validate(example_path("self_employed")), [])
-        schema = life_model.validate({"spec_version": 1})
+        schema = life_model.validate({"spec_version": 2})
         self.assertTrue(all(f.level == "error" for f in schema))
         self.assertEqual(life_model.validate(_spec(), scenario="nope")[0].code, "unknown_scenario")
 
@@ -183,6 +183,9 @@ class TestChanges(unittest.TestCase):
         self.assertEqual(api.set_path(data, "people[a].jobs[0].salary", 2)["people"][0]["jobs"][0]["salary"], 2)
         self.assertEqual(api.set_path(data, "people.a.age", 41)["people"][0]["age"], 41)
         self.assertEqual(api.set_path(data, "people[-1].age", 42)["people"][0]["age"], 42)
+        pensions = {"people": [{"id": "a", "public_pensions": [{"program": "p"}, {"program": "q", "claim_age": 67}]}]}
+        changed = api.set_path(pensions, "people[a].public_pensions[q].claim_age", 70)
+        self.assertEqual(changed["people"][0]["public_pensions"], [{"program": "p"}, {"program": "q", "claim_age": 70}])
         self.assertEqual(api.set_path(data, "events[+]", {"id": "e"})["events"], [{"id": "e"}])
         self.assertEqual(api.set_path(data, "events[+].id", "f")["events"], [{"id": "f"}])
         self.assertEqual(api.set_path(data, "economy.inflation_pct", 4)["economy"], {"inflation_pct": 4})

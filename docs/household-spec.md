@@ -48,7 +48,7 @@ refused once the claim has started or when it would start before that month.
 
 ## Countries
 
-Each country pack contributes its part of the spec as a fragment (`life_model.spec.fragments`): its region field, person block, account kinds, events and elections. Every country's residences are written with the one [Residence](#residence) entry. Fields in a country's *legacy placement* stay at the top level of the spec instead of in its block.
+Each country pack contributes its part of the spec as a fragment (`life_model.spec.fragments`): its region field, account kinds, public pension entries, tax elections and events. Every country's residences are written with the one [Residence](#residence) entry.
 
 A country's *registered account kinds* (an RRSP, a TFSA) have no model of their own: each is written with the generic [RegisteredAccount](#registeredaccount) entry, `{kind: <code>, country: <country>}`, and its rules are the kind's.
 
@@ -58,18 +58,19 @@ The account kinds and events every country shares come from the core fragment (`
 
 Region field: `state`. Currency: USD.
 
-- Person block: `people[].us` ([USPerson](#usperson)).
-- Person fields: `people[].us.widowed_year`, `people[].us.estimated_payments`, `people[].us.social_security`, `people[].us.self_employment`, `people[].us.roth_conversion`. Each may also be written at the top level of the person (`people[].widowed_year`), its legacy placement: the same field, given one way.
-- Also accepted: `people[].us.healthcare` for `people[].healthcare`, a neutral field holding some of this country's legacy-placement fields: the same field, given one way.
-- Legacy placement: `meta.default_state`, `people[].state`, `people[].residency`, `people[].widowed_year`, `people[].estimated_payments`, `people[].social_security`, `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].self_employment`, `people[].roth_conversion`, `people[].jobs[].payroll`, `relationships.marriages[].filing_status`, `actuals`.
+- Fields of the neutral models: `meta.default_state`, `people[].state`, `people[].residency`, `people[].widowed_year`, `people[].estimated_payments`, `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].self_employment`, `people[].roth_conversion`, `people[].jobs[].payroll`, `relationships.marriages[].filing_status`, `actuals`.
 - Account kinds: `401k`, `traditional_ira`, `roth_ira`, `hsa`, `529`, `inherited_pretax`.
+- Public pensions (`people[].public_pensions`): `social_security`.
+- Tax elections (`tax_elections`): `foreign_earned_income_exclusion`, `nonresident_spouse_as_resident`.
 - Events: `convert_to_roth`, `claim_social_security`, `expatriate`.
 
 ### Canada (CA)
 
 Region field: `province`. Currency: CAD.
 
-- Person block: `people[].canada` ([CanadaPerson](#canadaperson)).
+- Blocks: `canada` of [Home](#home), `canada` of [Job](#job).
+- Public pensions (`people[].public_pensions`): `ca_cpp`, `ca_oas`.
+- Tax elections (`tax_elections`): `pension_split`.
 - Events: `convert_rrsp_to_rrif`, `hbp_withdrawal`.
 - Registered account kinds ([RegisteredAccount](#registeredaccount)): `rrsp`, `spousal_rrsp`, `rrif`, `tfsa`, `fhsa`, `lira`, `rpp_dc`.
 
@@ -79,13 +80,14 @@ A complete household: metadata, optional economy overrides, people, relationship
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `spec_version` | `1` |  | `1` |  | Spec format version. |
+| `spec_version` | `2` |  | `2` |  | Spec format version. |
 | `meta` | [Meta](#meta) |  | **required** |  | Run metadata. |
 | `economy` | [Economy](#economy) (optional) |  | — |  | Economy overrides. |
 | `people` | list[[Person](#person)] |  | **required** |  | The people in the household (one family). |
 | `relationships` | [Relationships](#relationships) |  | {} |  | Marriages. |
 | `withdrawal_order` | list[`"cash"` \\| `"fixed_income"` \\| `"taxable"` \\| `"tax_free_basis"` \\| `"tax_deferred"` \\| `"tax_free_earnings"` \\| `"reserve"` \\| `"bank"` \\| `"brokerage"` \\| `"roth_basis"` \\| `"pretax"` \\| `"roth_earnings"`] (optional) |  | — | `Family.withdrawal_order` | Household payment waterfall: the order the treatment classes are drawn to pay bills and taxes, across every member. Each source exactly once, starting with 'cash'. Defaults to cash, fixed_income, taxable, tax_free_basis, tax_deferred, tax_free_earnings, reserve (fixed_income and reserve may be left out: they then take those places). The legacy names bank, brokerage, roth_basis, pretax and roth_earnings are aliases of cash, taxable, tax_free_basis, tax_deferred and tax_free_earnings. |
 | `withdrawal_floors` | map[`"fixed_income"` \\| `"taxable"` \\| `"tax_deferred"` \\| `"tax_free"` \\| `"reserve"` \\| `"brokerage"` \\| `"pretax"` \\| `"roth"` → number] (optional) | money | — | `Family.withdrawal_floors` | Household-wide minimum combined balance to keep in each named non-bank waterfall source ('tax_free', or 'roth', covers both tax-free classes against the combined Roth balance; 'brokerage' and 'pretax' are aliases of 'taxable' and 'tax_deferred'). Waterfall draws for bills and taxes stop at each floor and spill to the next source; statutory RMDs, HSA medical reimbursements, Roth conversions, contribution plans and explicit events still run. For cash floors, use a reserve bank account or SavingsPolicy.cash_floor. |
+| `tax_elections` | list[one of: [ForeignEarnedIncomeExclusion](#foreignearnedincomeexclusion), [NonresidentSpouseAsResident](#nonresidentspouseasresident), [PensionSplitElection](#pensionsplitelection)] |  | [] |  | Choices made on a country's tax return, each by one person for some tax years, discriminated by 'election'. |
 | `events` | list[one of: [MarryEvent](#marryevent), [DivorceEvent](#divorceevent), [RetireEvent](#retireevent), [ChangeJobEvent](#changejobevent), [MoveEvent](#moveevent), [BuyHomeEvent](#buyhomeevent), [SellHomeEvent](#sellhomeevent), [OneTimeExpenseEvent](#onetimeexpenseevent), [RecurringExpenseEvent](#recurringexpenseevent), [ChangeSpendingEvent](#changespendingevent), [AddAccountEvent](#addaccountevent), [ReserveCashEvent](#reservecashevent), [ContributeEvent](#contributeevent), [StopContributionEvent](#stopcontributionevent), [ChangeContributionEvent](#changecontributionevent), [ConvertToRothEvent](#converttorothevent), [ClaimSocialSecurityEvent](#claimsocialsecurityevent), [ClaimPublicPensionEvent](#claimpublicpensionevent), [DieEvent](#dieevent), [RefinanceEvent](#refinanceevent), [MortgageRenewalEvent](#mortgagerenewalevent), [MortgageMaturityEvent](#mortgagematurityevent), [MortgagePrepaymentEvent](#mortgageprepaymentevent), [HelocDrawEvent](#helocdrawevent), [DrawBridgeEvent](#drawbridgeevent), [RepayBridgeEvent](#repaybridgeevent), [DisabilityEvent](#disabilityevent), [ExpatriateEvent](#expatriateevent), [ConvertRrspToRrifEvent](#convertrrsptorrifevent), [HbpWithdrawalEvent](#hbpwithdrawalevent)] |  | [] |  | Dated life events. |
 | `actuals` | map[integer → [ActualRecords](#actualrecords)] (optional) |  | — |  | What the household's real documents say, by tax year (filed 1040 lines, W-2s, 1099s, statement balances): read by 'life-model reconcile' and the backtest, ignored by the builder. Keep real documents in my-models/ (git-ignored). |
 
@@ -216,8 +218,8 @@ Builds: `Person`.
 | `country` | string (optional) |  | — | `Person.country` | Country of residence in the first month (ISO 3166-1 alpha-2); unset is meta.default_country (the United States unless set), and unset with 'state' is the United States, whose region field is 'state'. Another country's region is given in its own field (see Countries), and a U.S. state with another country is an error. |
 | `residency` | list[list[string, string] \\| [Residence](#residence)] (optional) |  | — | `Person.residency` | Moves: [[YYYY-MM, state], ...] (a U.S. state) or {from: YYYY-MM, country: XX, <region field>: ...} entries (any country's residence entry; see Countries), the residence from each month on (before the first, 'country' and 'state'). A year with a move files part-year state returns: wages by the months worked in each state, other income by residence when received. |
 | `citizenship` | list[string \\| [Citizenship](#citizenship)] (optional) |  | — | `Person.citizenships` | Citizenships: country codes, or {country, kind, from} entries. Unset: a citizen of the first residence country only (the validator warns when the household involves more than one country). |
-| `widowed_year` | integer (optional) | year | — | `Person.widowed_year` | Legacy placement of `us.widowed_year` ([USPerson](#usperson)), the canonical spelling: the same field, given one way. The year a spouse died before the run: qualifying surviving spouse for the two following years while a dependent child lives with the person. |
-| `estimated_payments` | [EstimatedPayments](#estimatedpayments) (optional) |  | — | `Person.estimated_payments` | Legacy placement of `us.estimated_payments` ([USPerson](#usperson)), the canonical spelling: the same field, given one way. Federal estimated tax payments. |
+| `widowed_year` | integer (optional) | year | — | `Person.widowed_year` | The year a spouse died before the run: qualifying surviving spouse for the two following years while a dependent child lives with the person. |
+| `estimated_payments` | [EstimatedPayments](#estimatedpayments) (optional) |  | — | `Person.estimated_payments` | Federal estimated tax payments. |
 | `mortality` | `"immortal"` \\| `"stochastic"` \\| `"fixed_age"` |  | `"immortal"` | `Person.mortality_mode` | How death is decided each year. |
 | `death_age` | integer (optional) | age | — | `Person.death_age` | Age of death for mortality 'fixed_age'. |
 | `spending` | [Spending](#spending) (optional) |  | — |  | This person's living spending. Spending is per person and adds across the household: the household's budget is the sum of every person's amount_annual, so give the whole household budget on one spouse (and leave the other spouse's spending out, or 0) or split it between them, never the full budget on each. Required for a person without a spouse (relationships.marriages) whose spending holds the budget; a spouse who leaves it out spends nothing of their own. |
@@ -227,18 +229,16 @@ Builds: `Person`.
 | `debts` | list[one of: [CarLoan](#carloan), [StudentLoan](#studentloan), [CreditCard](#creditcard), [HomeEquityLine](#homeequityline), [BridgeLine](#bridgeline)] |  | [] |  | Debts (car, student, credit_card, heloc, bridge_line). |
 | `housing` | list[one of: [Home](#home), [Rental](#rental)] |  | [] |  | Homes and rentals. |
 | `insurance` | list[one of: [LifeInsurance](#lifeinsurance), [GeneralInsurance](#generalinsurance)] |  | [] |  | Insurance policies. |
-| `social_security` | [SocialSecurity](#socialsecurity) (optional) |  | — |  | Legacy placement of `us.social_security` ([USPerson](#usperson)), the canonical spelling: the same field, given one way. Social Security benefits. |
+| `public_pensions` | list[one of: [SocialSecurity](#socialsecurity), [CanadaCPP](#canadacpp), [CanadaOAS](#canadaoas)] |  | [] |  | The person's standing in each public pension program they have contributed to or lived under, discriminated by 'program'; one entry a program, kept wherever they live. |
 | `healthcare` | [Healthcare](#healthcare) (optional) |  | — |  | Opt-in healthcare cost agents. |
 | `giving` | list[[Donation](#donation)] |  | [] |  | Charitable giving. |
 | `children` | list[[Child](#child)] |  | [] |  | Child dependents. |
 | `dependents` | list[[Dependent](#dependent)] |  | [] |  | Dependents other than children (e.g. a supported parent). |
-| `self_employment` | [SelfEmployment](#selfemployment) (optional) |  | — |  | Legacy placement of `us.self_employment` ([USPerson](#usperson)), the canonical spelling: the same field, given one way. Self-employment income (Schedule C). |
+| `self_employment` | [SelfEmployment](#selfemployment) (optional) |  | — |  | Self-employment income (Schedule C). |
 | `contribution_plans` | list[[ContributionPlan](#contributionplan)] (optional) |  | — | `ContributionPlan` | Recurring contributions (person.add_contribution_plan). |
 | `savings_policy` | [SavingsPolicy](#savingspolicy) (optional) |  | — | `SavingsPolicy` | Surplus sweep above a cash floor (person.savings_policy). |
-| `roth_conversion` | [RothConversion](#rothconversion) (optional) |  | — | `RothConversionPolicy` | Legacy placement of `us.roth_conversion` ([USPerson](#usperson)), the canonical spelling: the same field, given one way. A standing yearly Roth conversion (person.roth_conversion_policy). |
+| `roth_conversion` | [RothConversion](#rothconversion) (optional) |  | — | `RothConversionPolicy` | A standing yearly Roth conversion (person.roth_conversion_policy). |
 | `province` | string (optional) |  | — |  | Region of residence in the first month with country CA: the province code (see Countries). Any of the 13 province and territory codes validates, but a Canadian residence needs a province with a tax pack: Ontario (ON). |
-| `us` | [USPerson](#usperson) (optional) |  | — |  | United States (US) fields of this person. |
-| `canada` | [CanadaPerson](#canadaperson) (optional) |  | — |  | Canada (CA) fields of this person. |
 
 ## Residence
 
@@ -325,6 +325,7 @@ Builds: `Job + Salary`.
 | `payroll` | [Payroll](#payroll) (optional) |  | — | `Job.payroll` | Pre-tax payroll deductions. |
 | `remote_from` | list[string] (optional) |  | — | `Job.remote_from` | Countries (ISO 3166-1 alpha-2) the job can be worked from remotely: a move to one keeps the job, a move to any other country ends it. Its pay is converted into the bank's currency. The work is done where the person lives when that is one of them, else in the job's country. |
 | `detached` | boolean (optional) |  | — | `Job.detached` | The employer sent the person to work in another country for a while (a detached worker): a totalization agreement keeps the employer's country's social security for its period. |
+| `covered_by_agreement` | list[string] (optional) |  | — | `Job.covered_by_agreement` | Countries (ISO 3166-1 alpha-2) whose social security covers this job because the employer agreed to it with them, though the job is in another country. For the U.S.: a foreign affiliate of an American employer with a section 3121(l) agreement, whose U.S. citizens and residents pay FICA. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this job; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the job's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 | `canada` | [CanadaJob](#canadajob) (optional) |  | — |  | Canada (CA) fields of this job. |
@@ -1105,12 +1106,13 @@ Builds: `MarketplaceCoverage`.
 
 ## SocialSecurity
 
-Social Security retirement benefits from an earnings record.
+A person's U.S. Social Security retirement benefits, from an earnings record.
 
 Builds: `SocialSecurity`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
+| `program` | `"social_security"` |  | **required** |  |  |
 | `claim_age` | number (optional) | age | — | `SocialSecurity.withdrawal_start_age` | Claiming age (62-70); defaults to the retirement age, which must then be at least 62. |
 | `earnings_history` | map[integer → number] (optional) | USD/year | — | `SocialSecurity.income_history` | Covered earnings by year from the SSA statement, e.g. {2019: 47000, 2020: 48000}; from 1978 on (the validator refuses earlier years: credits before 1978 were earned per calendar quarter). |
 | `assumed_career_start_age` | integer (optional) | age | — |  | Synthesize the earnings record instead: a flat real career at the first job's salary from this age to the year before start_year, indexed by the average wage index and capped at each year's wage base (years before 1978 dropped). Mutually exclusive with earnings_history. |
@@ -1118,6 +1120,24 @@ Builds: `SocialSecurity`.
 | `spousal_benefit` | boolean |  | `False` | `SocialSecurity.spousal_benefit` | Pay the spousal benefit once both spouses claim: half the spouse's PIA less the person's own, reduced for each month before full retirement age. |
 | `fra_from_birth_year` | boolean |  | `False` | `SocialSecurity.fra_from_birth_year` | Full retirement age by birth year (66 and 6 months for 1957, ...) instead of the configured 67 (the validator warns for births before 1960). |
 | `earnings_test` | boolean |  | `True` | `SocialSecurity.earnings_test` | Withhold benefits claimed before full retirement age while earnings exceed the year's exempt amount ($1 per $2; $1 per $3 in the year of FRA), recomputing the reduction at FRA. |
+
+## CanadaCPP
+
+The person's standing in the Canada Pension Plan (feature cpp).
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `program` | `"ca_cpp"` |  | **required** |  |  |
+| `statement_at_65_monthly` | number | CAD/month | **required** |  | The CPP retirement pension at 65 on the person's Statement of Contributions (My Service Canada Account). Read by the cpp feature. |
+
+## CanadaOAS
+
+The person's standing in Old Age Security (feature oas).
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `program` | `"ca_oas"` |  | **required** |  |  |
+| `residence_years_before_run` | number | years | **required** |  | Years lived in Canada after age 18 before the first simulated month (OAS counts residence years). Read by the oas feature. |
 
 ## Healthcare
 
@@ -1265,50 +1285,6 @@ Builds: `RothConversionPolicy`.
 | `target` | string (optional) |  | — |  | Roth IRA id (default the first, opened if needed). |
 | `until_age` | integer (optional) |  | — |  | Stop converting once the person reaches this age. |
 
-## USPerson
-
-The U.S. fields of a person (people[].us): the U.S. person fields, which may also be written at the top level of the person (their legacy placement; give each one way), and the U.S. elections of a person whose life crosses the U.S. border.
-
-| Field | Type | Unit | Default | Maps to | Description |
-|---|---|---|---|---|---|
-| `widowed_year` | integer (optional) | year | — | `Person.widowed_year` | The year a spouse died before the run: qualifying surviving spouse for the two following years while a dependent child lives with the person. |
-| `estimated_payments` | [EstimatedPayments](#estimatedpayments) (optional) |  | — | `Person.estimated_payments` | Federal estimated tax payments. |
-| `social_security` | [SocialSecurity](#socialsecurity) (optional) |  | — |  | Social Security benefits. |
-| `healthcare` | [Healthcare](#healthcare) (optional) |  | — |  | Opt-in healthcare cost agents. |
-| `self_employment` | [SelfEmployment](#selfemployment) (optional) |  | — |  | Self-employment income (Schedule C). |
-| `roth_conversion` | [RothConversion](#rothconversion) (optional) |  | — | `RothConversionPolicy` | A standing yearly Roth conversion (person.roth_conversion_policy). |
-| `us_joint_election` | boolean |  | `False` |  | The election to treat a non-resident alien spouse as a U.S. resident for the whole year (IRC §6013(g), or §6013(h) in the year of arrival), so the couple files a joint return on their worldwide income. Made by either spouse. Without it a U.S. person married to a non-resident alien files separately. |
-| `feie` | boolean |  | `False` |  | Elect the foreign earned income exclusion (Form 2555): foreign-source wages and self-employment income of the months abroad, up to the year's limit prorated by those months, are left out of U.S. taxable income and the rest is taxed at the rates it would bear on top of them; the foreign tax on the excluded part is not creditable. Without it the foreign tax credit (Form 1116) applies. |
-| `section_3121l_affiliates` | list[string] |  | [] |  | Countries (ISO 3166-1 alpha-2) of the foreign employers, affiliates of an American employer, whose §3121(l) agreement brings this U.S. person's wages under FICA. Unset: FICA applies only to U.S. jobs. |
-
-## CanadaPerson
-
-Canadian fields of a person (people[].canada). Each is read by the feature it names; a spec that sets one is refused (country_data_incomplete) until that feature is filled in.
-
-| Field | Type | Unit | Default | Maps to | Description |
-|---|---|---|---|---|---|
-| `cpp` | [CanadaCPP](#canadacpp) (optional) |  | — |  | The CPP statement. Read by the cpp feature. |
-| `oas` | [CanadaOAS](#canadaoas) (optional) |  | — |  | OAS residence before the run. Read by the oas feature. |
-| `tfsa_room` | number (optional) | CAD | — |  | Unused TFSA contribution room at January 1 of the first simulated year, from CRA My Account (negative for an over-contribution). Unset: figured from the person's history. Read by the tfsa feature. |
-| `rrsp_room` | number (optional) | CAD | — |  | The RRSP deduction limit for the first simulated year, from the latest Notice of Assessment (negative for an over-contribution). Unset: figured from the person's history. Read by the rrsp feature. |
-| `pension_split` | `"auto"` \\| `"none"` \\| number (optional) |  | — |  | The pension income splitting election with a spouse: auto (the split, in whole percent, that gives the couple the lowest tax), none, or the percent of eligible pension income to split (0 to 50). Unset: auto. Read by the federal_tax feature. |
-
-## CanadaCPP
-
-The person's Canada Pension Plan statement (feature cpp).
-
-| Field | Type | Unit | Default | Maps to | Description |
-|---|---|---|---|---|---|
-| `statement_at_65_monthly` | number | CAD/month | **required** |  | The CPP retirement pension at 65 on the person's Statement of Contributions (My Service Canada Account). Read by the cpp feature. |
-
-## CanadaOAS
-
-The person's Old Age Security residence before the run (feature oas).
-
-| Field | Type | Unit | Default | Maps to | Description |
-|---|---|---|---|---|---|
-| `residence_years_before_run` | number | years | **required** |  | Years lived in Canada after age 18 before the first simulated month (OAS counts residence years). Read by the oas feature. |
-
 ## Relationships
 
 Relationships between people.
@@ -1326,6 +1302,40 @@ A marriage. The first spouse listed is the head of the joint tax unit.
 | `spouses` | list[string, string] |  | **required** |  | The two person ids; the first is the head. |
 | `year` | integer (optional) | year | — |  | Year married. Unset or <= start_year: married from the start. Later years become a 'marry' event. |
 | `filing_status` | `"joint"` \\| `"separate"` |  | `"joint"` | `Person.filing_status` | Married filing jointly or separately. |
+
+## ForeignEarnedIncomeExclusion
+
+Exclude foreign earned income from U.S. tax (Form 2555, IRC §911): foreign-source wages and self-employment income of the months abroad, up to the year's limit prorated by those months, are left out of taxable income and the rest is taxed at the rates it would bear on top of them. The foreign tax on the excluded part is not creditable. Without the election the foreign tax credit (Form 1116) applies.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `person` | string |  | **required** |  | Who makes the election. |
+| `from` | integer (optional) |  | — |  | First tax year it is in effect (default: from the start of the run). |
+| `until` | integer (optional) |  | — |  | Last tax year it is in effect (default: to the end of the run). |
+| `election` | `"foreign_earned_income_exclusion"` |  | **required** |  |  |
+
+## NonresidentSpouseAsResident
+
+Treat a non-resident alien spouse as a U.S. resident for the whole year (IRC §6013(g), or §6013(h) in the year of arrival), so the couple files a joint return on their worldwide income. Made by either spouse. Without it a U.S. person married to a non-resident alien files separately.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `person` | string |  | **required** |  | Who makes the election. |
+| `from` | integer (optional) |  | — |  | First tax year it is in effect (default: from the start of the run). |
+| `until` | integer (optional) |  | — |  | Last tax year it is in effect (default: to the end of the run). |
+| `election` | `"nonresident_spouse_as_resident"` |  | **required** |  |  |
+
+## PensionSplitElection
+
+Split eligible pension income with a spouse (Form T1032). Made by the spouse who received the pension. Without it the split is auto. Read by the federal_tax feature.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `person` | string |  | **required** |  | Who makes the election. |
+| `from` | integer (optional) |  | — |  | First tax year it is in effect (default: from the start of the run). |
+| `until` | integer (optional) |  | — |  | Last tax year it is in effect (default: to the end of the run). |
+| `election` | `"pension_split"` |  | **required** |  |  |
+| `share` | `"auto"` \\| `"none"` \\| number |  | **required** |  | auto (the split, in whole percent, that gives the couple the lowest tax), none, or the percent of eligible pension income to split (0 to 50). |
 
 ## MarryEvent
 
@@ -1605,7 +1615,7 @@ Convert pre-tax money to a Roth IRA (``life_model.policies.convert_to_roth``): p
 
 ## ClaimSocialSecurityEvent
 
-Claim Social Security (sets the claiming age; the person needs social_security).
+Claim Social Security (sets the claiming age; the person needs a social_security entry in public_pensions).
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
@@ -1617,7 +1627,7 @@ Claim Social Security (sets the claiming age; the person needs social_security).
 
 ## ClaimPublicPensionEvent
 
-Claim a public pension program from the event's age. The neutral spelling of claim_social_security: program social_security is the same event (the person needs social_security); any other registered program gives the person a claim on it.
+Claim a public pension program from the event's age. The neutral spelling of claim_social_security: program social_security is the same event (the person needs its public_pensions entry); any other registered program gives the person a claim on it.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
@@ -1626,7 +1636,7 @@ Claim a public pension program from the event's age. The neutral spelling of cla
 | `person` | string |  | **required** |  | Person the event applies to. |
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"claim_public_pension"` |  | **required** |  |  |
-| `program` | string |  | **required** |  | The program claimed: social_security (U.S. Social Security; the person needs social_security), or another country's registered program (ca_cpp, ca_oas). |
+| `program` | string |  | **required** |  | The program claimed: social_security (U.S. Social Security; the person needs its public_pensions entry), or another country's registered program (ca_cpp, ca_oas). |
 
 ## DieEvent
 

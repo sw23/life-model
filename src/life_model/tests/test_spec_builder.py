@@ -239,7 +239,9 @@ class TestFieldMapping(unittest.TestCase):
 
     def test_social_security_synthesized_history(self):
         data = minimal()
-        data["people"][0]["social_security"] = {"claim_age": 67, "assumed_career_start_age": 22}
+        data["people"][0]["public_pensions"] = [
+            {"program": "social_security", "claim_age": 67, "assumed_career_start_age": 22}
+        ]
         built = build(data)
         ss = built.people["alex"].social_security
         years = [income.year for income in ss.income_history]
@@ -609,7 +611,9 @@ class TestEventActions(unittest.TestCase):
 
     def test_claim_and_die_are_build_time(self):
         data = minimal()
-        data["people"][0]["social_security"] = {"claim_age": 67, "earnings_history": {2020: 50000}}
+        data["people"][0]["public_pensions"] = [
+            {"program": "social_security", "claim_age": 67, "earnings_history": {2020: 50000}}
+        ]
         data["meta"]["end_year"] = 2080
         data["events"] = [
             {"at": {"age": 70}, "person": "alex", "action": "claim_social_security"},
@@ -691,10 +695,13 @@ class TestEventActions(unittest.TestCase):
     def test_claim_by_year_starts_benefits_that_year(self):
         data = minimal(retirement_age=62, jobs=[])
         data["people"][0].update(age=60, birth="1966-01")
-        data["people"][0]["social_security"] = {
-            "claim_age": 67,
-            "earnings_history": {y: 60000 for y in range(1990, 2026)},
-        }
+        data["people"][0]["public_pensions"] = [
+            {
+                "program": "social_security",
+                "claim_age": 67,
+                "earnings_history": {y: 60000 for y in range(1990, 2026)},
+            }
+        ]
         data["events"] = [{"at": 2029, "person": "alex", "action": "claim_social_security"}]
         model = build(data).model
         incomes = {}

@@ -24,9 +24,6 @@ the U.S. config only when the spec gives it something to check:
   SSA statement estimate that assumes work until full retirement age;
 * ``model_person:start``, ``model_person:retirement_age``, ``model_job:salary``: a built model's state packs, claim
   ages and 401(k) match and percents.
-
-Paths of the U.S. person fields name the spelling the spec used (``people[0].us.social_security`` for a field given
-in the ``us`` block; :func:`~life_model.spec.validate.spelled_path`).
 """
 
 from typing import Any
@@ -36,11 +33,19 @@ from .config import DEFAULT_STATE_KEY
 __all__ = ["CHECK_POINTS"]
 
 US = "US"
+SOCIAL_SECURITY = "social_security"
 
 
 def _min_claim_age(checker: Any) -> int:
     """The earliest Social Security claim age (read when a claim is checked)."""
     return checker.config.social_security.min_early_retirement_age
+
+
+def _ss_path(p: Any, path: str) -> str:
+    """The path of the Social Security entry of the spec person ``p`` at ``path``."""
+    from ...spec.validate import pension_path
+
+    return pension_path(p, path, SOCIAL_SECURITY)
 
 
 def _claims_social_security(event: Any) -> bool:
@@ -90,14 +95,13 @@ def check_states(checker: Any) -> None:
 
 
 def check_claim_age(checker: Any, index: int, p: Any, path: str) -> None:
-    """The ``social_security`` claim age (or the retirement age it defaults to) is not below the earliest; a claim
+    """The Social Security claim age (or the retirement age it defaults to) is not below the earliest; a claim
     by event is checked with the event."""
-    from ...spec.validate import spelled_path
-
-    if p.social_security is None:
+    ss = p.public_pension(SOCIAL_SECURITY)
+    if ss is None:
         return
-    claim = p.social_security.claim_age
-    source = f"{spelled_path(p, path, 'social_security')}.claim_age"
+    claim = ss.claim_age
+    source = f"{_ss_path(p, path)}.claim_age"
     if any(_claims_social_security(e) and e.person == p.id for e in checker.spec.events):
         claim = None  # the event's age is checked with the event
     elif claim is None:
@@ -107,7 +111,7 @@ def check_claim_age(checker: Any, index: int, p: Any, path: str) -> None:
         checker.error(
             source,
             f"Social Security claim age {claim:g} is below {earliest} (core raises).",
-            f"set social_security.claim_age to {earliest} or later.",
+            f"set its claim_age to {earliest} or later.",
             "ss_claim_too_early",
         )
 
@@ -133,12 +137,10 @@ def check_conversion_refs(checker: Any, accounts: dict, source: Any, target: Any
 
 def check_policies(checker: Any, index: int, p: Any, path: str) -> None:
     """The standing Roth conversion's accounts, then the payroll checks (:func:`check_payroll`)."""
-    from ...spec.validate import spelled_path
-
     rc = p.roth_conversion
     if rc is not None:
         accounts = checker._person_accounts(p)
-        check_conversion_refs(checker, accounts, rc.source, rc.target, spelled_path(p, path, "roth_conversion"))
+        check_conversion_refs(checker, accounts, rc.source, rc.target, f"{path}.roth_conversion")
     check_payroll(checker, p, path)
 
 
@@ -191,13 +193,12 @@ def check_payroll(checker: Any, p: Any, path: str) -> None:
 def check_benefits(checker: Any, index: int, p: Any, path: str) -> None:
     """Social Security: an earnings record from 1978 on, the birth-year full retirement age for an older person, and
     a spousal benefit needs a spouse with Social Security."""
-    from ...spec.validate import spelled_path
     from .spec_builders import FIRST_EARNINGS_YEAR
 
-    ss = p.social_security
+    ss = p.public_pension(SOCIAL_SECURITY)
     if ss is None:
         return
-    ss_path = spelled_path(p, path, "social_security")
+    ss_path = _ss_path(p, path)
     early = sorted(year for year in ss.earnings_history or {} if year < FIRST_EARNINGS_YEAR)
     if early:
         listed = ", ".join(str(year) for year in early)
@@ -224,10 +225,10 @@ def check_benefits(checker: Any, index: int, p: Any, path: str) -> None:
             p.id
         }
         spouses = [q for q in checker.spec.people if q.id in spouse_ids]
-        if not spouses or all(q.social_security is None for q in spouses):
+        if not spouses or all(q.public_pension(SOCIAL_SECURITY) is None for q in spouses):
             checker.warn(
                 f"{ss_path}.spousal_benefit",
-                f"{p.name} has no spouse with social_security, so there is no spousal benefit.",
+                f"{p.name} has no spouse with Social Security, so there is no spousal benefit.",
                 code="unused_field",
             )
 
@@ -237,7 +238,7 @@ def check_benefits(checker: Any, index: int, p: Any, path: str) -> None:
 
 def check_event(checker: Any, index: int, event: Any, path: str, year: int | None) -> None:
     """A ``convert_to_roth`` event: a bracket fill with a day is in December, and its accounts are the person's. A
-    Social Security claim: the person has ``social_security``, and the claim age is not below the earliest."""
+    Social Security claim: the person has an entry for it in ``public_pensions``, and the claim age is not below the earliest."""
     from ...spec import schema as s
 
     if isinstance(event, s.ConvertToRothEvent):
@@ -249,8 +250,13 @@ def check_event(checker: Any, index: int, event: Any, path: str, year: int | Non
             )
     if _claims_social_security(event):
         person = checker.people.get(event.person)
-        if person is not None and person.social_security is None:
-            checker.error(path, f"{person.name} has no social_security to claim.", code="unknown_reference")
+        if person is not None and person.public_pension(SOCIAL_SECURITY) is None:
+            checker.error(
+                path,
+                f"{person.name} has no Social Security to claim.",
+                "add a {program: social_security} entry to the person's public_pensions.",
+                "unknown_reference",
+            )
         own_age = event.at.person is None or event.at.person == event.person
         age = event.at.age if own_age else None
         if age is None and year is not None and person is not None:
@@ -410,7 +416,6 @@ def check_retirement_gaps(checker: Any) -> None:
     """Warn when a U.S.-connected worker retiring before Medicare has no health coverage cost before 65 and no
     Medicare after, and when an SSA statement's PIA override (which assumes work until full retirement age) meets
     an earlier retirement without the earnings record that would scale it."""
-    from ...spec.validate import spelled_path
     from .agents.social_security import full_retirement_age
 
     medicare_age: int | None = None
@@ -436,7 +441,7 @@ def check_retirement_gaps(checker: Any) -> None:
                     gaps.append(f"no Medicare premiums from {medicare_age}")
                 if gaps:
                     checker.warn(
-                        spelled_path(p, path, "healthcare"),
+                        f"{path}.healthcare",
                         f"{p.name} retires before Medicare and the spec has " + " and ".join(gaps) + ".",
                         f"add insurance {{kind: health, premium_annual: <quote>, coverage_start_age: "
                         f"{int(p.retirement_age)}, coverage_end_age: {medicare_age - 1}}} for the years before "
@@ -447,7 +452,7 @@ def check_retirement_gaps(checker: Any) -> None:
                         "it (meta.accepted_warnings: [no_health_coverage]).",
                         "no_health_coverage",
                     )
-        ss = p.social_security
+        ss = p.public_pension(SOCIAL_SECURITY)
         if ss is not None and ss.pia_override_monthly is not None and ss.earnings_history is None and works:
             birth_year = checker._birth(p)[0]
             fra = (
@@ -457,7 +462,7 @@ def check_retirement_gaps(checker: Any) -> None:
             )
             if p.retirement_age < fra:
                 checker.warn(
-                    f"{spelled_path(p, path, 'social_security')}.pia_override_monthly",
+                    f"{_ss_path(p, path)}.pia_override_monthly",
                     f"the SSA statement's estimate assumes {p.name} keeps working at the latest earnings until "
                     f"full retirement age ({fra:g}), but they retire at {p.retirement_age:g}: the override "
                     "overstates the benefit (a retirement-age change does not move it).",

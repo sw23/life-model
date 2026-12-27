@@ -140,22 +140,18 @@ def warnings_of(findings: list[Finding]) -> list[Finding]:
 # --- Generic walks ---------------------------------------------------------------------------------
 
 
-def spelled_path(model: Any, path: str, name: str) -> str:
-    """The path of field ``name`` of the spec model at ``path`` as the spec wrote it: a person field given in a
-    country's person block (``SpecFragment.block_aliases``) is ``people[0].us.social_security``, else
-    ``people[0].social_security``."""
-    block = (getattr(model, "_in_block", None) or {}).get(name)
-    where = f"{block}.{name}" if block is not None else name
-    return f"{path}.{where}" if path else where
+def pension_path(person: s.Person, path: str, program: str) -> str:
+    """The path of the ``public_pensions`` entry for ``program`` of the spec person at ``path``."""
+    index = next(k for k, entry in enumerate(person.public_pensions) if entry.program == program)
+    return f"{path}.public_pensions[{index}]"
 
 
 def _walk(obj: Any, path: str):
-    """Yield ``(path, model)`` for every spec model nested in ``obj`` (a field given in a country's person block is
-    reached at the path the spec wrote, :func:`spelled_path`)."""
+    """Yield ``(path, model)`` for every spec model nested in ``obj``."""
     if isinstance(obj, BaseModel):
         yield path, obj
         for name in type(obj).model_fields:
-            yield from _walk(getattr(obj, name), spelled_path(obj, path, name))
+            yield from _walk(getattr(obj, name), f"{path}.{name}" if path else name)
     elif isinstance(obj, (list, tuple)):
         for index, item in enumerate(obj):
             yield from _walk(item, f"{path}[{index}]")
@@ -352,6 +348,7 @@ class _SpecChecker:
         self.check_births()
         self.check_people()
         self.check_marriages()
+        self.check_tax_elections()
         self.check_events()
         self.check_unmarried_adults()
         self.check_growth()
@@ -437,9 +434,7 @@ class _SpecChecker:
             if p.children:
                 needs.append(("children", f"{path}.children", "children"))
             if care is not None and care.long_term_care:
-                needs.append(
-                    ("long_term_care", f"{spelled_path(p, path, 'healthcare')}.long_term_care", "long-term care")
-                )
+                needs.append(("long_term_care", f"{path}.healthcare.long_term_care", "long-term care"))
             dies = (
                 p.id in dies_by_event
                 or p.mortality == "stochastic"
@@ -454,7 +449,7 @@ class _SpecChecker:
                     care.medical_costs or care.medical_costs_annual is not None or care.medicare or care.long_term_care
                 )
             ):
-                needs.append(("end_of_life", spelled_path(p, path, "healthcare"), "a death with healthcare costs"))
+                needs.append(("end_of_life", f"{path}.healthcare", "a death with healthcare costs"))
             for country in self.lived_in(p):
                 try:
                     levels = self.config_set.cost_levels(country)
@@ -480,7 +475,7 @@ class _SpecChecker:
             care = p.healthcare
             if any(policy.kind == "ltc" for policy in p.insurance) and (care is None or not care.long_term_care):
                 self.warn(
-                    f"{spelled_path(p, path, 'healthcare')}.long_term_care",
+                    f"{path}.healthcare.long_term_care",
                     f"{p.name} has a long-term-care policy but no long-term-care need is modeled, so the policy "
                     "only pays premiums and never a benefit.",
                     "add healthcare: {long_term_care: true} (the care hazard and costs the policy reimburses), or "
@@ -495,7 +490,7 @@ class _SpecChecker:
             )
             if dies and not has_care:
                 self.warn(
-                    spelled_path(p, path, "healthcare"),
+                    f"{path}.healthcare",
                     f"{p.name} can die during the run but has no healthcare block, so no funeral or final-year "
                     "medical costs are charged at death.",
                     "add healthcare: {medical_costs: true, medicare: true} (the funeral and a final-year medical "
@@ -1323,6 +1318,28 @@ class _SpecChecker:
         self.check_spouse_countries()
         self.check_moves()
 
+    def check_tax_elections(self) -> None:
+        """Each election is a person's of the household, and a person makes one at most once for a tax year."""
+        for i, made in enumerate(self.spec.tax_elections):
+            path = f"tax_elections[{i}]"
+            if made.person not in self.people:
+                self.error(f"{path}.person", f"unknown person {made.person!r}", code="unknown_reference")
+                continue
+            for k, other in enumerate(self.spec.tax_elections[:i]):
+                if (
+                    (other.person, other.election) == (made.person, made.election)
+                    and (other.until is None or made.from_ is None or made.from_ <= other.until)
+                    and (made.until is None or other.from_ is None or other.from_ <= made.until)
+                ):
+                    self.error(
+                        path,
+                        f"{made.person} already makes the {made.election} election for some of these years "
+                        f"(tax_elections[{k}]).",
+                        "end the earlier one with 'until', or start this one after it.",
+                        "duplicate_election",
+                    )
+                    break
+
     def check_moves(self) -> None:
         """A move between countries: warn ``spending_converted_on_move`` for each budget converted into
         the new currency, error when nothing converts it (``missing_fx_pair``) or grows it after the move
@@ -1337,14 +1354,15 @@ class _SpecChecker:
             if isinstance(event, s.ChangeJobEvent) and event.new_job is not None
         ]
         for path, job in jobs:
-            for k, code in enumerate(job.remote_from or ()):
-                if code not in known:
-                    self.error(
-                        f"{path}.remote_from[{k}]",
-                        f"unknown country {code!r} in remote_from",
-                        f"use one of {sorted(known)} (ISO 3166-1 alpha-2).",
-                        "unknown_country",
-                    )
+            for field in ("remote_from", "covered_by_agreement"):
+                for k, code in enumerate(getattr(job, field) or ()):
+                    if code not in known:
+                        self.error(
+                            f"{path}.{field}[{k}]",
+                            f"unknown country {code!r} in {field}",
+                            f"use one of {sorted(known)} (ISO 3166-1 alpha-2).",
+                            "unknown_country",
+                        )
         by_id = {e.id: e for e in self.spec.events if e.id is not None}
         people = {p.id: p for p in self.spec.people}
         # Each person's country, as moves and dated residency entries change it (an entry that changes the country

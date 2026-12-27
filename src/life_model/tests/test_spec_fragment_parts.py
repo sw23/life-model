@@ -166,10 +166,12 @@ class TestAStubUsesTheSlots(unittest.TestCase):
                 ("policy_accounts", "rae", None),
                 ("job", "rae", "ZZ Works"),
                 ("accounts", "rae", None),
+                ("public_pensions", "rae", None),
                 ("healthcare", "rae", None),
                 ("person", "rae", None),
                 ("policy_accounts", "sam", None),
                 ("accounts", "sam", None),
+                ("public_pensions", "sam", None),
                 ("healthcare", "sam", None),
                 ("person", "sam", None),
                 ("meta", None, None),
@@ -273,10 +275,14 @@ class TestUSPaths(unittest.TestCase):
         spec = s.HouseholdSpec.model_validate({"meta": {"name": "x", "start_year": 2026}, "people": [person]})
         return [f.path for f in validate_spec(spec) if f.code == "ss_claim_too_early"]
 
-    def test_a_finding_names_the_spelling_the_spec_used(self):
-        ss = {"social_security": {"claim_age": 60}}
-        self.assertEqual(self.paths({**self.PERSON, **ss}), ["people[0].social_security.claim_age"])
-        self.assertEqual(self.paths({**self.PERSON, "us": ss}), ["people[0].us.social_security.claim_age"])
+    def test_a_finding_names_the_pension_entry(self):
+        entries = [
+            {"program": "ca_oas", "residence_years_before_run": 0},
+            {"program": "social_security", "claim_age": 60},
+        ]
+        self.assertEqual(
+            self.paths({**self.PERSON, "public_pensions": entries}), ["people[0].public_pensions[1].claim_age"]
+        )
 
 
 class TestUSPackParts(unittest.TestCase):

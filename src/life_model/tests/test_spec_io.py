@@ -132,7 +132,7 @@ class TestIO(unittest.TestCase):
         text = dumps(spec_of(minimal()))
         self.assertIn("balance: 20000\n", text)
         self.assertNotIn("primary", text)
-        self.assertTrue(text.startswith("spec_version: 1\n"))
+        self.assertTrue(text.startswith("spec_version: 2\n"))
 
 
 class TestExamples(unittest.TestCase):
@@ -200,7 +200,7 @@ class TestExamples(unittest.TestCase):
         self.assertTrue(any(lot.value > lot.cost_basis for lot in brokerage.lots))  # embedded gains
         self.assertEqual(jane.debts[0].kind, "car")
         self.assertEqual(john.insurance[0].policy, "term")
-        self.assertTrue(john.social_security.earnings_history and jane.social_security.earnings_history)
+        self.assertTrue(all(p.public_pension("social_security").earnings_history for p in (john, jane)))
         self.assertEqual(len(spec.events), 5)
         john_401k = next(a for a in john.accounts if a.kind == "401k")
         self.assertEqual([(t.match_pct, t.up_to_pay_pct) for t in john_401k.match_tiers], [(50, 6)])  # tiered
@@ -413,7 +413,9 @@ def _kitchen_sink() -> dict:
         },
         {"kind": "umbrella", "premium_annual": 300, "coverage_amount": 1e6, "premium_increase_pct": 1},
     ]
-    alex["social_security"] = {"claim_age": 68, "earnings_history": {2018: 50000, 2019: 52000}}
+    alex["public_pensions"] = [
+        {"program": "social_security", "claim_age": 68, "earnings_history": {2018: 50000, 2019: 52000}}
+    ]
     alex["healthcare"] = {
         "medical_costs": True,
         "long_term_care": True,

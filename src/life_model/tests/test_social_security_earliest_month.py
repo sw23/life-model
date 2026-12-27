@@ -81,7 +81,7 @@ class TestEarliestMonth(unittest.TestCase):
 class TestSpecBirthDay(unittest.TestCase):
     def _data(self, **person):
         data = minimal(age=61, birth="1964-09", **person)
-        data["people"][0]["social_security"] = {"claim_age": 62}
+        data["people"][0]["public_pensions"] = [{"program": "social_security", "claim_age": 62}]
         return data
 
     def test_builds_and_round_trips(self):

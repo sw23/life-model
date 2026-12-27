@@ -168,9 +168,8 @@ def apply_build_time_events(builder: "_Builder", timing: EventTiming) -> dict[tu
     Returns the claiming age by ``(person id, program)``, in event order (a later claim of the same program replaces
     an earlier one): the person builder of the country owning a program takes its claim (the U.S. Social Security),
     and the builder gives the person a ``PublicPensionClaim`` on each program left. Each applied event is recorded in
-    ``model.household_build_time_events`` with the values it replaced (for a program whose block the spec person
-    keeps in a field of the program's name, ``people[].social_security``: that block's claim age), so the extractor
-    can reproduce the spec.
+    ``model.household_build_time_events`` with the values it replaced (for a claim: the claim age of the person's
+    ``public_pensions`` entry for the program), so the extractor can reproduce the spec.
     """
     from ..people.types import MortalityMode
 
@@ -189,11 +188,8 @@ def apply_build_time_events(builder: "_Builder", timing: EventTiming) -> dict[tu
             person.death_age = age
         else:
             program = event.claimed_program
-            previous = {}
-            if program in s.Person.model_fields:
-                block = getattr(builder.spec.person(event.person), program)
-                previous = {"claim_age": block.claim_age if block is not None else None}
-            records.append({"event": event, "previous": previous})
+            entry = builder.spec.person(event.person).public_pension(program)
+            records.append({"event": event, "previous": {"claim_age": getattr(entry, "claim_age", None)}})
             claims[(event.person, program)] = age
     builder.model.household_build_time_events = records
     return claims

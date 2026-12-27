@@ -25,7 +25,7 @@ are the U.S. fragment's), each called with a :class:`PersonExtract`.
 Lossy cases (documented, not errors): a value equal to the core/config default extracts as
 "unset"; an age-banded term policy with custom multipliers extracts as ``age_banded``; a home
 bought with ``purchase: true`` extracts as already owned; a fired event is gone (its effect is in
-the state); retired jobs are omitted; a country block (``people[].canada``) is the one the spec gave; after a step,
+the state); retired jobs are omitted; a public pension's entry is the one the spec gave; after a step,
 a claim on a public pension other than Social Security is dropped (no spec field holds a claim already made).
 """
 
@@ -46,6 +46,8 @@ from .builder import (
     HOUSING_KIND_ORDER,
     INSURANCE_KIND_ORDER,
     _sorted,
+    sorted_elections,
+    sorted_pensions,
 )
 from .residence import default_region_country, pair_country
 
@@ -297,6 +299,7 @@ class _Extractor:
             relationships=self.relationships(people),
             withdrawal_order=self.withdrawal_order(),
             withdrawal_floors=self.withdrawal_floors(),
+            tax_elections=self.tax_elections(people),
             events=self.events(),
         )
 
@@ -468,6 +471,7 @@ class _Extractor:
             debts=_sorted(self.debts(person, housing), DEBT_KIND_ORDER),
             housing=_sorted(housing, HOUSING_KIND_ORDER),
             insurance=_sorted(self.insurance(person), INSURANCE_KIND_ORDER),
+            public_pensions=self.public_pensions(person),
             healthcare=self.healthcare(person),
             giving=_sorted(self.giving(person)),
             children=_sorted(children),
@@ -486,7 +490,6 @@ class _Extractor:
                 ]
             ),
             **self.policies(person),
-            **self.country_blocks(person),
             **self.fragment_fields("person", person, job_ids=job_ids),
         )
 
@@ -503,15 +506,45 @@ class _Extractor:
             if model_name in fragment.item_blocks and fragment.country in held
         }
 
-    @staticmethod
-    def country_blocks(person) -> dict[str, Any]:
-        """Each country block the person's profiles hold (``CountryProfile.spec_block``), by its spec field."""
-        blocks = {}
+    def public_pensions(self, person) -> list:
+        """The person's ``public_pensions`` entries: what each country's extractor writes (the ``public_pensions``
+        stage), else the entries their profile for it holds (``CountryProfile.pension_inputs``)."""
+        entries = self.fragment_items("public_pensions", person)
         for fragment in fragments.fragments():
-            profile = person.profiles.get(fragment.country) if fragment.block_field is not None else None
-            if profile is not None and profile.spec_block is not None:
-                blocks[fragment.block_field] = profile.spec_block
-        return blocks
+            profile = person.profiles.get(fragment.country)
+            if profile is not None and "public_pensions" not in fragment.extractors:
+                entries += profile.pension_inputs.values()
+        return sorted_pensions(entries)
+
+    def tax_elections(self, people) -> list:
+        """The household's ``tax_elections``: each election the people's profiles hold that the country's fragment
+        has a model for."""
+        found = []
+        for fragment in fragments.fragments():
+            models = {
+                name: model
+                for model in fragment.elections
+                for name in fragments.discriminator_values(model, "election")
+            }
+            for person in people if models else ():
+                profile = person.profiles.get(fragment.country)
+                for term in profile.elections if profile is not None else ():
+                    model = models.get(term.name)
+                    if model is None or term.value is False:
+                        continue
+                    chosen = {} if model.VALUE_FIELD is None else {model.VALUE_FIELD: term.value}
+                    found.append(
+                        model.model_validate(
+                            {
+                                "election": term.name,
+                                "person": self.pid(person),
+                                "from": term.first_year,
+                                "until": term.last_year,
+                                **chosen,
+                            }
+                        )
+                    )
+        return sorted_elections(found)
 
     def spending(self, spending) -> s.Spending | None:
         if getattr(spending, "spec_omitted", False) and spending.base == 0 and not spending.categories:
@@ -629,6 +662,7 @@ class _Extractor:
                     stock_plan=self.stock_plan(job.stock_plan) if job.stock_plan is not None else None,
                     remote_from=list(job.remote_from) or None,
                     detached=True if job.detached else None,
+                    covered_by_agreement=list(job.covered_by_agreement) or None,
                     **self.situs(job),
                     **self.item_blocks(job, "Job"),
                     **self.fragment_fields("job", person, item=job, job_ids=ids),

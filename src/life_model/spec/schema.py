@@ -40,7 +40,6 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    PrivateAttr,
     SerializerFunctionWrapHandler,
     field_validator,
     model_serializer,
@@ -50,7 +49,7 @@ from pydantic.fields import FieldInfo
 from pydantic_core import PydanticCustomError
 
 #: Version of the spec format written by :func:`life_model.spec.io.dump`.
-SPEC_VERSION = 1
+SPEC_VERSION = 2
 
 #: JSON Schema keys carried in ``json_schema_extra`` (also read by the validator and docs script).
 NYS_KEY = "x-not-yet-supported"
@@ -117,18 +116,12 @@ class SpecModel(BaseModel):
     @model_serializer(mode="wrap")
     def _omit_unset_fields(self, handler: SerializerFunctionWrapHandler) -> Any:
         data = handler(self)
-        if isinstance(data, dict):
-            data = self._spelled_as_given(data)
         if self._OMIT_WHEN_NONE and isinstance(data, dict):
             for name in self._OMIT_WHEN_NONE:
                 if data.get(name, "") is None:
                     del data[name]
         if self._KEYS and isinstance(data, dict):
             data = {self._KEYS.get(name, name): value for name, value in data.items()}
-        return data
-
-    def _spelled_as_given(self, data: dict[str, Any]) -> dict[str, Any]:
-        """The serialized fields, each written where the spec gave it (a model with two spellings rearranges them)."""
         return data
 
 
@@ -869,7 +862,7 @@ class Job(SpecModel):
     """A W-2 job: base salary, raises and bonus. A 401k is a separate ``kind: 401k`` account."""
 
     CORE_CLASS = "Job + Salary"
-    _OMIT_WHEN_NONE = ("remote_from", "detached")
+    _OMIT_WHEN_NONE = ("remote_from", "detached", "covered_by_agreement")
 
     id: Identifier | None = _id_field("job")
     company: str = spec_field(description="Employer name.", core="Job.company")
@@ -935,6 +928,13 @@ class Job(SpecModel):
         description="The employer sent the person to work in another country for a while (a detached worker): a "
         "totalization agreement keeps the employer's country's social security for its period.",
         core="Job.detached",
+    )
+    covered_by_agreement: list[str] | None = spec_field(
+        None,
+        description="Countries (ISO 3166-1 alpha-2) whose social security covers this job because the employer agreed "
+        "to it with them, though the job is in another country. For the U.S.: a foreign affiliate of an American "
+        "employer with a section 3121(l) agreement, whose U.S. citizens and residents pay FICA.",
+        core="Job.covered_by_agreement",
     )
 
 
@@ -2669,9 +2669,11 @@ Insurance = Annotated[LifeInsurance | GeneralInsurance, Field(discriminator="kin
 
 
 class SocialSecurity(SpecModel):
-    """Social Security retirement benefits from an earnings record."""
+    """A person's U.S. Social Security retirement benefits, from an earnings record."""
 
     CORE_CLASS = "SocialSecurity"
+
+    program: Literal["social_security"]
 
     claim_age: AgeFloat | None = spec_field(
         None,
@@ -2740,6 +2742,32 @@ class SocialSecurity(SpecModel):
                 "(or alone), not with a synthesized assumed_career_start_age record"
             )
         return self
+
+
+class ElectionBase(SpecModel):
+    """What every tax election has: who makes it, and the tax years it is in effect."""
+
+    _KEYS = {"from_": "from"}
+    _OMIT_WHEN_NONE = ("from_", "until")
+    #: The field holding what the election chooses; None for one that is only made or not made.
+    VALUE_FIELD: ClassVar[str | None] = None
+
+    person: Identifier = spec_field(description="Who makes the election.")
+    from_: Year | None = spec_field(
+        None, alias="from", description="First tax year it is in effect (default: from the start of the run)."
+    )
+    until: Year | None = spec_field(None, description="Last tax year it is in effect (default: to the end of the run).")
+
+    @model_validator(mode="after")
+    def _in_order(self) -> "ElectionBase":
+        if self.from_ is not None and self.until is not None and self.until < self.from_:
+            raise ValueError(f"until ({self.until}) is before from ({self.from_})")
+        return self
+
+    @property
+    def value(self) -> Any:
+        """What the election chooses (True for one that is only made)."""
+        return True if self.VALUE_FIELD is None else getattr(self, self.VALUE_FIELD)
 
 
 class Healthcare(SpecModel):
@@ -3303,7 +3331,11 @@ class Person(SpecModel):
     )
     housing: list[Housing] = spec_field(default_factory=list, description="Homes and rentals.")
     insurance: list[Insurance] = spec_field(default_factory=list, description="Insurance policies.")
-    social_security: SocialSecurity | None = spec_field(None, description="Social Security benefits.")
+    public_pensions: list["PublicPension"] = spec_field(
+        default_factory=list,
+        description="The person's standing in each public pension program they have contributed to or lived under, "
+        "discriminated by 'program'; one entry a program, kept wherever they live.",
+    )
     healthcare: Healthcare | None = spec_field(None, description="Opt-in healthcare cost agents.")
     giving: list[Giving] = spec_field(default_factory=list, description="Charitable giving.")
     children: list[Child] = spec_field(default_factory=list, description="Child dependents.")
@@ -3336,49 +3368,22 @@ class Person(SpecModel):
             raise ValueError("mortality 'fixed_age' needs death_age")
         return self
 
-    #: The fields given in a country's person block (``people[].us.social_security``), by field: the block's name.
-    _in_block: dict[str, str] = PrivateAttr(default_factory=dict)
-
     @model_validator(mode="after")
-    def _block_aliases(self) -> "Person":
-        """Move each field given in a country's person block (``SpecFragment.block_aliases``) to the person's own
-        field, remembering the spelling; a field given both ways is an error."""
-        for block_field, (_, names) in _BLOCK_ALIASES.items():
-            block = self.__dict__.get(block_field)
-            given = [name for name in names if block is not None and name in block.model_fields_set]
-            if not given:
-                continue
-            twice = [name for name in given if name in self.model_fields_set]
-            if twice:
+    def _one_entry_a_program(self) -> "Person":
+        seen: set[str] = set()
+        for entry in self.public_pensions:
+            if entry.program in seen:
                 raise PydanticCustomError(
-                    "duplicate_country_field",
-                    "{field} is given twice, as people[].{field} and as people[].{block}.{field}: give it once",
-                    {"field": twice[0], "block": block_field},
+                    "duplicate_public_pension",
+                    "public_pensions has two {program} entries: give one entry a program",
+                    {"program": entry.program},
                 )
-            rest = block.model_copy(update=dict.fromkeys(given))
-            rest.__pydantic_fields_set__.difference_update(given)
-            self.__dict__[block_field] = rest if rest.model_fields_set else None
-            if not rest.model_fields_set:
-                self.__pydantic_fields_set__.discard(block_field)
-            for name in given:
-                self.__dict__[name] = getattr(block, name)
-                self.__pydantic_fields_set__.add(name)
-            self._in_block = {**self._in_block, **dict.fromkeys(given, block_field)}
+            seen.add(entry.program)
         return self
 
-    def _spelled_as_given(self, data: dict[str, Any]) -> dict[str, Any]:
-        if not self._in_block:
-            return data
-        for name, block_field in self._in_block.items():
-            if name in data:
-                value = data.pop(name)
-                data[block_field] = {**(data.get(block_field) or {}), name: value}
-        fields = list(type(self).model_fields)
-        for block_field in set(self._in_block.values()):
-            if isinstance(data.get(block_field), dict):
-                inner = list(_BLOCK_ALIASES[block_field][0].model_fields)
-                data[block_field] = dict(sorted(data[block_field].items(), key=lambda item: inner.index(item[0])))
-        return dict(sorted(data.items(), key=lambda item: fields.index(item[0])))
+    def public_pension(self, program: str) -> Any:
+        """The person's ``public_pensions`` entry for ``program``, or None."""
+        return next((entry for entry in self.public_pensions if entry.program == program), None)
 
 
 # --- Relationships -------------------------------------------------------------------------------
@@ -3868,7 +3873,7 @@ class DisabilityEvent(EventBase):
 
 
 class ClaimSocialSecurityEvent(EventBase):
-    """Claim Social Security (sets the claiming age; the person needs social_security)."""
+    """Claim Social Security (sets the claiming age; the person needs a social_security entry in public_pensions)."""
 
     action: Literal["claim_social_security"]
 
@@ -3880,12 +3885,12 @@ class ClaimSocialSecurityEvent(EventBase):
 
 class ClaimPublicPensionEvent(EventBase):
     """Claim a public pension program from the event's age. The neutral spelling of claim_social_security: program
-    social_security is the same event (the person needs social_security); any other registered program gives the
+    social_security is the same event (the person needs its public_pensions entry); any other registered program gives the
     person a claim on it."""
 
     action: Literal["claim_public_pension"]
     program: Identifier = spec_field(
-        description="The program claimed: social_security (U.S. Social Security; the person needs social_security), "
+        description="The program claimed: social_security (U.S. Social Security; the person needs its public_pensions entry), "
         "or another country's registered program (ca_cpp, ca_oas)."
     )
 
@@ -3936,7 +3941,7 @@ from .actuals import ActualsByYear  # (imported here: the records read the unit 
 class HouseholdSpec(SpecModel):
     """A complete household: metadata, optional economy overrides, people, relationships, events."""
 
-    spec_version: Literal[1] = spec_field(SPEC_VERSION, description="Spec format version.")
+    spec_version: Literal[2] = spec_field(SPEC_VERSION, description="Spec format version.")
     meta: Meta = spec_field(description="Run metadata.")
     economy: Economy | None = spec_field(None, description="Economy overrides.")
     people: list[Person] = spec_field(description="The people in the household (one family).", min_length=1)
@@ -3961,6 +3966,11 @@ class HouseholdSpec(SpecModel):
         unit="money",
         core="Family.withdrawal_floors",
     )
+    tax_elections: list["Election"] = spec_field(
+        default_factory=list,
+        description="Choices made on a country's tax return, each by one person for some tax years, discriminated by "
+        "'election'.",
+    )
     events: list["Event"] = spec_field(default_factory=list, description="Dated life events.")
     actuals: ActualsByYear | None = spec_field(
         None,
@@ -3968,6 +3978,17 @@ class HouseholdSpec(SpecModel):
         "statement balances): read by 'life-model reconcile' and the backtest, ignored by the builder. Keep real "
         "documents in my-models/ (git-ignored).",
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _current_format(cls, data: Any) -> Any:
+        """Refuse a spec of an earlier format, saying how to migrate it (:mod:`life_model.spec.migrate`)."""
+        from .migrate import outdated
+
+        reason = outdated(data)
+        if reason is not None:
+            raise PydanticCustomError("outdated_spec", "{reason}", {"reason": reason})
+        return data
 
     @field_validator("withdrawal_order")
     @classmethod
@@ -4013,12 +4034,12 @@ from . import fragments as _fragments
 Account: Any = None
 #: Every event (``HouseholdSpec.events``), discriminated by ``action``.
 Event: Any = None
-#: Every country's election, discriminated by ``election`` (None until a fragment registers one).
+#: Every country's tax election (``HouseholdSpec.tax_elections``), discriminated by ``election``.
 Election: Any = None
+#: Every public pension entry (``Person.public_pensions``), discriminated by ``program``.
+PublicPension: Any = None
 #: Every event action name, in schema order.
 EVENT_ACTIONS: tuple[str, ...] = ()
-#: The person block fields ``_assemble`` added to ``Person``.
-_PERSON_BLOCKS: tuple[str, ...] = ()
 #: The country blocks the schema added to neutral item models: ``(model, field name)``.
 _ITEM_BLOCKS: tuple[tuple[type, str], ...] = ()
 #: Every model a country block was ever added to (rebuilt at each assembly, so a removed block is gone too).
@@ -4028,9 +4049,6 @@ _ITEM_BLOCK_MODELS: dict[type, None] = {}
 _REGION_FIELDS: tuple[str, ...] = ()
 #: The region fields ``_assemble`` added to ``Residence``: every country's.
 _RESIDENCE_REGIONS: tuple[str, ...] = ()
-#: The person fields a country's person block also takes (``SpecFragment.block_aliases``): ``{block field: (block
-#: model, names)}``.
-_BLOCK_ALIASES: dict[str, tuple[type[BaseModel], tuple[str, ...]]] = {}
 
 
 def _union(models: list[type[BaseModel]], key: str) -> Any:
@@ -4102,8 +4120,8 @@ def _set_registered_kinds(codes: tuple[str, ...]) -> None:
 
 
 def _assemble() -> None:
-    """Build the fragment unions, region fields and person blocks, and rebuild the models that hold them."""
-    global Account, Event, Election, EVENT_ACTIONS, _PERSON_BLOCKS, _REGION_FIELDS, _BLOCK_ALIASES
+    """Build the fragment unions and region fields, and rebuild the models that hold them."""
+    global Account, Event, Election, PublicPension, EVENT_ACTIONS, _REGION_FIELDS
     found = _fragments.fragments()
     events = _fragments.union_members("events", "action")
     accounts = _fragments.union_members("accounts", "kind")
@@ -4115,57 +4133,27 @@ def _assemble() -> None:
     Account = _union(accounts, "kind")
     Event = _union(events, "action")
     Election = _union([model for fragment in found for model in fragment.elections], "election")
+    PublicPension = _union([model for fragment in found for model in fragment.public_pensions], "program")
     EVENT_ACTIONS = tuple(action for model in events for action in _fragments.discriminator_values(model, "action"))
     _set_annotation(Person, "accounts", list[Account])
     _set_annotation(AddAccountEvent, "account", Account)
     _set_annotation(HouseholdSpec, "events", list[Event])
-    for name in _PERSON_BLOCKS + _REGION_FIELDS:
+    _set_annotation(HouseholdSpec, "tax_elections", list[Election])
+    _set_annotation(Person, "public_pensions", list[PublicPension])
+    for name in _REGION_FIELDS:
         Person.__pydantic_fields__.pop(name, None)
     for name in _REGION_FIELDS:
         del MoveEvent.__pydantic_fields__[name]
-    own = tuple(name for name in Person._OMIT_WHEN_NONE if name not in _PERSON_BLOCKS + _REGION_FIELDS)
+    own = tuple(name for name in Person._OMIT_WHEN_NONE if name not in _REGION_FIELDS)
     move_own = tuple(name for name in MoveEvent._OMIT_WHEN_NONE if name not in _REGION_FIELDS)
-    _PERSON_BLOCKS = ()
     _REGION_FIELDS = ()
     for name, countries in _region_fields(found).items():
         Person.__pydantic_fields__[name] = _region_field_info(name, countries, "Region of residence in the first month")
         MoveEvent.__pydantic_fields__[name] = _region_field_info(name, countries, "New region of residence")
         _REGION_FIELDS += (name,)
     MoveEvent._OMIT_WHEN_NONE = move_own + _REGION_FIELDS
-    blocks = {fragment.block_field: fragment for fragment in found if fragment.block_field is not None}
-    for name, fragment in blocks.items():
-        if name in Person.__pydantic_fields__:
-            raise _fragments.FragmentRegistrationError(
-                f"fragment {fragment.country}: person block {name!r} is already a Person field"
-            )
-        Person.__pydantic_fields__[name] = FieldInfo.from_annotated_attribute(
-            fragment.person_block | None, spec_field(None, description=_fragments.block_description(fragment))
-        )
-        _PERSON_BLOCKS += (name,)
-    aliased: dict[str, str] = {}
-    for name, fragment in blocks.items():
-        for alias in fragment.block_aliases:
-            own_field = Person.__pydantic_fields__.get(alias)
-            if own_field is None or alias in _PERSON_BLOCKS + _REGION_FIELDS:
-                raise _fragments.FragmentRegistrationError(
-                    f"fragment {fragment.country}: block alias {alias!r} is not a Person field"
-                )
-            if fragment.person_block.model_fields[alias].annotation != own_field.annotation:
-                raise _fragments.FragmentRegistrationError(
-                    f"fragment {fragment.country}: block alias {alias!r} has another type than the Person field"
-                )
-            if alias in aliased:
-                raise _fragments.FragmentRegistrationError(
-                    f"fragment {fragment.country}: block alias {alias!r} is already people[].{aliased[alias]}'s"
-                )
-            aliased[alias] = name
-    _BLOCK_ALIASES = {
-        name: (fragment.person_block, fragment.block_aliases)
-        for name, fragment in blocks.items()
-        if fragment.block_aliases
-    }
-    # Person's own optional fields, then the region fields, then the blocks
-    Person._OMIT_WHEN_NONE = own + _REGION_FIELDS + _PERSON_BLOCKS
+    # Person's own optional fields, then the region fields
+    Person._OMIT_WHEN_NONE = own + _REGION_FIELDS
     _assemble_item_blocks(found)
     _assemble_residence(found)
     containers = (Residence, ChangeJobEvent, BuyHomeEvent, Person, MoveEvent, AddAccountEvent, HouseholdSpec)

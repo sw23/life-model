@@ -14,8 +14,9 @@ the builder then constructs, for all people at each step:
 1. model (:func:`create_model`: seed, scenario, economy overrides) and the one ``Family`` (with the
    spec's household ``withdrawal_order`` and ``withdrawal_floors``);
 2. people (``Spending`` then ``Person``), in :func:`people_order` (marriage heads first, in
-   ``relationships`` order, each followed by their spouse; then everyone else by id), each country block a
-   person sets going to their profile for that country (``CountryProfile.spec_block``);
+   ``relationships`` order, each followed by their spouse; then everyone else by id), each ``public_pensions``
+   entry and tax election of a person going to their profile for its country (``CountryProfile.pension_inputs``,
+   ``CountryProfile.elect``);
 3. bank accounts (the ``primary`` one first), then jobs (``Salary``, ``Job``), then 401ks, then
    stock plans;
 4. other accounts in kind order: brokerage, traditional_ira, roth_ira, hsa, inherited_pretax,
@@ -225,6 +226,17 @@ def _sorted(items: Iterable[s.SpecModel], order: tuple[str, ...] = ()) -> list:
     return sorted(items, key=key)
 
 
+def sorted_pensions(entries: Iterable[s.SpecModel]) -> list:
+    """``public_pensions`` entries in canonical order: the countries' (fragment order), then by program."""
+    order = [model for fragment in fragments.fragments() for model in fragment.public_pensions]
+    return sorted(entries, key=lambda entry: (order.index(type(entry)), entry.program))
+
+
+def sorted_elections(elections: Iterable[s.ElectionBase]) -> list:
+    """``tax_elections`` in canonical order: by person, election and first year."""
+    return sorted(elections, key=lambda made: (made.person, made.election, made.from_ or 0))
+
+
 def people_order(spec: s.HouseholdSpec) -> list[str]:
     """Person ids in construction order: marriage heads (each followed by their spouse) in
     ``relationships`` order, then marry-event participants in event order, then the rest by id."""
@@ -283,10 +295,17 @@ def canonical(spec: s.HouseholdSpec) -> s.HouseholdSpec:
                     "giving": _sorted(p.giving),
                     "children": _sorted(p.children),
                     "dependents": _sorted(p.dependents),
+                    "public_pensions": sorted_pensions(p.public_pensions),
                 }
             )
         )
-    return spec.model_copy(update={"people": people, "events": _sorted(spec.events)})
+    return spec.model_copy(
+        update={
+            "people": people,
+            "tax_elections": sorted_elections(spec.tax_elections),
+            "events": _sorted(spec.events),
+        }
+    )
 
 
 # --- Model creation ------------------------------------------------------------------------------
@@ -640,17 +659,26 @@ class _Builder:
         )
         person.spec_id = p.id
         self.built.people[p.id] = person
-        self.deliver_country_blocks(person, p)
+        self.deliver_pension_entries(person, p)
+        self.make_elections(person, p)
         return person
 
     @staticmethod
-    def deliver_country_blocks(person, p: s.Person) -> None:
-        """Give each country block the spec person sets (``people[].<block_field>``) to the person's profile for that
-        country (``CountryProfile.spec_block``), connecting the country to them."""
-        for fragment in fragments.fragments():
-            block = getattr(p, fragment.block_field, None) if fragment.block_field is not None else None
-            if block is not None:
-                person.connect_country(fragment.country).spec_block = block
+    def deliver_pension_entries(person, p: s.Person) -> None:
+        """Give each of the spec person's ``public_pensions`` entries to their profile for the program's country
+        (``CountryProfile.pension_inputs``), connecting the country to them."""
+        for entry in p.public_pensions:
+            owner = fragments.owner_of(type(entry), "public_pensions")
+            person.connect_country(owner.country).pension_inputs[entry.program] = entry
+
+    def make_elections(self, person, p: s.Person) -> None:
+        """Make each of the household's ``tax_elections`` the spec person makes on their profile for the election's
+        country (``CountryProfile.elect``), connecting the country to them."""
+        for made in self.spec.tax_elections:
+            if made.person == p.id:
+                owner = fragments.owner_of(type(made), "elections")
+                profile = person.connect_country(owner.country)
+                profile.elect(made.election, made.value, first_year=made.from_, last_year=made.until)
 
     @staticmethod
     def deliver_item_blocks(item: Any, agent: Any) -> None:
@@ -754,6 +782,7 @@ class _Builder:
             end_year=job.end_year,
             remote_from=job.remote_from,
             **({"detached": True} if job.detached else {}),
+            **({"covered_by_agreement": job.covered_by_agreement} if job.covered_by_agreement else {}),
             **_situs(job),
         )
 

@@ -21,6 +21,7 @@ life-model explain h.yaml --year 2035
 life-model reconcile h.yaml --year 2025 --actuals my-models/2025-actuals.yaml
 life-model compare h.yaml --set 'people[john].retirement_age=58'
 life-model montecarlo h.yaml --scenario stochastic --n 1000 --seed 7 --out mc
+life-model migrate h.yaml --write
 ```
 
 ### Common flags
@@ -160,6 +161,14 @@ differ when the household has random draws: a stochastic economy (`--scenario st
 `economy.mode: stochastic`), stochastic mortality or long-term-care need; otherwise the output says
 every trial was identical. `--out DIR` writes every trial's yearly frame and events (`model.parquet`
 / `events.parquet` with `Trial` and `Seed` columns, or `.csv`) plus `meta.json` and `summary.json`.
+
+### `migrate`
+
+`life-model migrate FILE...` updates spec files of an earlier format to the one this version reads
+([Migrating household specs](migrating-specs.md)). By default it lists what would change and writes nothing. `--write`
+replaces each file and keeps the original as `FILE.bak`; `--output FILE` writes the result of one file elsewhere. Neither
+replaces a file that is already there. Comments are kept. With `--json`, `files` has one row per file: `changes`
+(`from`, `to`), `comments_kept`, `findings` (schema errors the migration leaves) and `written`.
 
 ### `schema`
 

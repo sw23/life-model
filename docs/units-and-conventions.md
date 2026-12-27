@@ -113,10 +113,9 @@ Defaults differ between the spec and the core: the spec's spending `growth_pct` 
 
 ## What `None` means elsewhere
 
-- **Optional spec fields** (`end_year`, `seed`, `scenario`, `state`, `social_security`,
-  `healthcare`, ...): not given. The field's description says what happens (for example
+- **Optional spec fields** (`end_year`, `seed`, `scenario`, `state`, `healthcare`, ...): not given. The field's description says what happens (for example
   `end_year` defaults to `start_year + 50`; `state` falls back to `meta.default_state`; no
-  `social_security` block means no Social Security benefit).
+  `social_security` entry in `public_pensions` means no Social Security benefit).
 - **Core rate arguments**: follow the economy (above) or a config default (a credit card's
   `rate_pct=None` is `debt.credit_card.default_interest_rate`, 18%).
 - **Loans in progress**: enter what the statement shows. `origination="YYYY-MM"` (or

@@ -6,16 +6,19 @@
 """The spec builder's country hooks, proved with the stub countries ZZ and ZY.
 
 Each test registers ZZ and ZY and, through the public registration API, spec fragments of its own for them
-(:func:`register_fragments`): a person block each (``people[].zedland``, ``people[].whyland``) and events with their
-builders (ZZ's ``zz_grant``, paid in its month, and ZY's ``zy_register``, applied when the household is built).
+(:func:`register_fragments`): a public pension entry each (programs ``zz_flat`` and ``zy_pension``), a ZZ tax election
+(``zz_flat_rate``) and events with their builders (ZZ's ``zz_grant``, paid in its month, and ZY's ``zy_register``, applied when the household is built).
 
-* **Country blocks.** A person's block reaches their profile for its country (``CountryProfile.spec_block``) when
-  the household is built, connecting the country; the extractor reads it back; a fragment check sees it.
+* **Public pension entries.** A person's entry reaches their profile for its program's country
+  (``CountryProfile.pension_inputs``) when the household is built, connecting the country; the extractor reads it
+  back; a fragment check sees it.
+* **Tax elections.** An election is made on the profile of the person who makes it, for its tax years; the extractor
+  reads it back.
 * **Country events.** A fragment's event is compiled by the builder it registers, into an engine event dated by the
   event's ``at`` or applied at once; the validator's event checks and the fragment's checks cover it.
 * **Pension claims.** ``claim_public_pension`` of any registered program gives the person a ``PublicPensionClaim``
   from the event's age: ZY's ``zy_pension``, and a flat ZZ program registered here (``zz_flat``), which pays the
-  person's ``people[].zedland.flat_monthly`` a month.
+  ``flat_monthly`` of the person's entry a month.
 """
 
 import unittest
@@ -36,18 +39,29 @@ from ..spec.validate import Finding, validate_spec
 from .stub_countries import ZY_PENSION, ZZ_PENSION, register_zy, stub_fx_config, zz_country
 
 
-class ZedlandBlock(s.SpecModel):
-    """Zedland fields of a person."""
+class ZedlandPension(s.SpecModel):
+    """A person's flat Zedland pension."""
 
+    program: Literal["zz_flat"]
     flat_monthly: float = s.spec_field(0.0, description="A flat monthly amount.", unit="money/month", ge=0)
 
 
-class WhylandBlock(s.SpecModel):
-    """Whyland fields of a person."""
+class WhylandPension(s.SpecModel):
+    """A person's standing in the Whyland pension."""
 
+    program: Literal["zy_pension"]
     residence_years_before_run: float = s.spec_field(
         0.0, description="Years lived in Whyland before the run.", unit="years", ge=0
     )
+
+
+class FlatRateElection(s.ElectionBase):
+    """The Zedland election to be taxed at a flat rate."""
+
+    VALUE_FIELD = "rate_pct"
+
+    election: Literal["zz_flat_rate"]
+    rate_pct: float = s.spec_field(description="The rate.", unit="percent", ge=0)
 
 
 class GrantEvent(s.EventBase):
@@ -89,7 +103,7 @@ def build_register(context) -> None:
 
 
 class FlatPension(PublicPensionDefaults):
-    """A ZZ program paying the claimant's ``people[].zedland.flat_monthly`` a month, claimable from 60 to 70."""
+    """A ZZ program paying the claimant's ``flat_monthly`` a month, claimable from 60 to 70."""
 
     program = "zz_flat"
     country = "ZZ"
@@ -99,22 +113,23 @@ class FlatPension(PublicPensionDefaults):
     latest_claim_age = 70.0
 
     def benefit(self, claim) -> float:
-        return claim.person.profile("ZZ").spec_block.flat_monthly
+        return claim.person.profile("ZZ").pension_inputs[self.program].flat_monthly
 
 
 ZZ_FLAT = FlatPension()
 
 
-#: The most ``people[].zedland.flat_monthly`` and a ``zz_grant`` may be before the ZZ check below reports them.
+#: The most ``flat_monthly`` and a ``zz_grant`` may be before the ZZ check below reports them.
 FLAT_LIMIT = 1_000.0
 
 
 def check_zedland(spec, config) -> list:
     """The ZZ fragment's check: a flat amount or a grant above :data:`FLAT_LIMIT` is an error."""
     findings = [
-        Finding("error", f"people[{i}].zedland.flat_monthly", "too much", code="zz_flat_too_high")
+        Finding("error", f"people[{i}].public_pensions[{k}].flat_monthly", "too much", code="zz_flat_too_high")
         for i, person in enumerate(spec.people)
-        if person.zedland is not None and person.zedland.flat_monthly > FLAT_LIMIT
+        for k, entry in enumerate(person.public_pensions)
+        if entry.program == "zz_flat" and entry.flat_monthly > FLAT_LIMIT
     ]
     findings += [
         Finding("error", f"events[{i}].amount", "too much", code="zz_grant_too_high")
@@ -125,23 +140,22 @@ def check_zedland(spec, config) -> list:
 
 
 def register_fragments(case: unittest.TestCase, *, zz: dict | None = None, zy: dict | None = None) -> None:
-    """Register ZZ and ZY, each with a test fragment (its account kinds, its block, and ``zz`` / ``zy``'s extra
+    """Register ZZ and ZY, each with a test fragment (its account kinds, its pension entry, and ``zz`` / ``zy``'s extra
     ``SpecFragment`` fields), until ``case`` cleans up."""
     register_country(replace(zz_country(), public_pensions=(ZZ_PENSION, ZZ_FLAT)), test_only=True)
     case.addCleanup(unregister_country, "ZZ")
     register_zy(case)
     zz_fields = {
         "account_kinds": ("zz_tfsa",),
-        "person_block": ZedlandBlock,
-        "block_field": "zedland",
+        "public_pensions": (ZedlandPension,),
+        "elections": (FlatRateElection,),
         "events": (GrantEvent, UnbuiltEvent),
         "event_builders": {"zz_grant": build_grant},
         "checks": (check_zedland,),
     }
     zy_fields = {
         "account_kinds": ("zy_rrsp",),
-        "person_block": WhylandBlock,
-        "block_field": "whyland",
+        "public_pensions": (WhylandPension,),
         "events": (RegisterEvent,),
         "event_builders": {"zy_register": build_register},
     }
@@ -165,12 +179,19 @@ people:
 """
 
 
-def spec_with(person: dict | None = None, events: list | None = None):
-    """:data:`SPEC` with ``person`` merged into its person and ``events`` added."""
+#: Entries for the two programs.
+FLAT = {"program": "zz_flat", "flat_monthly": 100}
+WHYLAND = {"program": "zy_pension", "residence_years_before_run": 12}
+
+
+def spec_with(person: dict | None = None, events: list | None = None, elections: list | None = None):
+    """:data:`SPEC` with ``person`` merged into its person and ``events`` and ``elections`` added."""
     data = loads(SPEC).model_dump(mode="json", by_alias=True, exclude_none=True)
     data["people"][0].update(person or {})
     if events:
         data["events"] = events
+    if elections:
+        data["tax_elections"] = elections
     return s.HouseholdSpec.model_validate(data)
 
 
@@ -196,7 +217,7 @@ class ZedlandJob(s.SpecModel):
 
 class TestCountryBlocksOnItems(unittest.TestCase):
     def setUp(self):
-        register_fragments(self, zz={"item_blocks": {"Job": ZedlandJob, "Home": ZedlandJob}})
+        register_fragments(self, zz={"block_field": "zedland", "item_blocks": {"Job": ZedlandJob, "Home": ZedlandJob}})
 
     def test_a_block_on_a_job_reaches_the_job_and_round_trips(self):
         job = {"id": "work", "company": "ZZ Works", "salary_annual": 40000, "zedland": {"union_member": True}}
@@ -216,41 +237,82 @@ class TestCountryBlocksOnItems(unittest.TestCase):
         self.assertNotIn("zedland", spec.model_dump(mode="json")["people"][0]["jobs"][0])
 
     def test_item_blocks_need_the_block_field(self):
-        with self.assertRaisesRegex(ValueError, "item_blocks need block_field"):
+        with self.assertRaisesRegex(ValueError, "item_blocks and block_field must be given together"):
             fragments.SpecFragment(country="ZY", item_blocks={"Job": ZedlandJob})
 
 
-class TestCountryBlocks(unittest.TestCase):
+class TestPublicPensionEntries(unittest.TestCase):
     def setUp(self):
         register_fragments(self)
 
-    def test_each_block_reaches_its_countrys_profile(self):
-        spec = spec_with({"zedland": {"flat_monthly": 100}, "whyland": {"residence_years_before_run": 12}})
+    def test_each_entry_reaches_its_countrys_profile(self):
+        spec = spec_with({"public_pensions": [FLAT, WHYLAND]})
         self.assertEqual(errors(spec), [])
         rae = build(spec).household.people["rae"]
-        self.assertEqual(rae.profile("ZZ").spec_block, ZedlandBlock(flat_monthly=100))
-        self.assertEqual(rae.profile("ZY").spec_block, WhylandBlock(residence_years_before_run=12))
+        self.assertEqual(rae.profile("ZZ").pension_inputs, {"zz_flat": ZedlandPension(**FLAT)})
+        self.assertEqual(rae.profile("ZY").pension_inputs, {"zy_pension": WhylandPension(**WHYLAND)})
 
-    def test_a_block_connects_its_country(self):
-        rae = build(spec_with({"whyland": {"residence_years_before_run": 3}})).household.people["rae"]
+    def test_an_entry_connects_its_country(self):
+        rae = build(spec_with({"public_pensions": [WHYLAND]})).household.people["rae"]
         self.assertEqual(list(rae.profiles), ["ZZ", "ZY"])
-        self.assertIsNone(rae.profile("ZZ").spec_block)
+        self.assertEqual(rae.profile("ZZ").pension_inputs, {})
+        self.assertNotIn("ZY", build(spec_with()).household.people["rae"].profiles)
 
-    def test_no_block_no_profile(self):
-        rae = build(spec_with()).household.people["rae"]
-        self.assertNotIn("ZY", rae.profiles)
-        self.assertIsNone(rae.profile("ZZ").spec_block)
-
-    def test_the_extractor_reads_the_blocks_back(self):
-        # The extractor's person blocks (the whole spec's economy is the test's ad hoc exchange-rate scenario).
-        spec = spec_with({"zedland": {"flat_monthly": 100}, "whyland": {"residence_years_before_run": 12}})
+    def test_the_extractor_reads_the_entries_back_in_canonical_order(self):
+        # The extractor's entries (the whole spec's economy is the test's ad hoc exchange-rate scenario).
+        spec = spec_with({"public_pensions": [WHYLAND, FLAT]})
         model = build(spec)
-        blocks = _Extractor(model).country_blocks(model.household.people["rae"])
-        self.assertEqual(blocks, {"zedland": spec.people[0].zedland, "whyland": spec.people[0].whyland})
+        entries = _Extractor(model).public_pensions(model.household.people["rae"])
+        self.assertEqual([entry.program for entry in entries], ["zz_flat", "zy_pension"])
+        self.assertEqual(entries, canonical(spec).people[0].public_pensions)
 
-    def test_a_fragment_check_sees_the_block(self):
-        self.assertIn("zz_flat_too_high", errors(spec_with({"zedland": {"flat_monthly": FLAT_LIMIT + 1}})))
-        self.assertNotIn("zz_flat_too_high", errors(spec_with({"zedland": {"flat_monthly": FLAT_LIMIT}})))
+    def test_a_program_takes_one_entry(self):
+        with self.assertRaisesRegex(ValueError, "public_pensions has two zz_flat entries"):
+            spec_with({"public_pensions": [FLAT, FLAT]})
+
+    def test_a_fragment_check_sees_an_entry(self):
+        def flat(amount: float) -> list[str]:
+            return errors(spec_with({"public_pensions": [{**FLAT, "flat_monthly": amount}]}))
+
+        self.assertIn("zz_flat_too_high", flat(FLAT_LIMIT + 1))
+        self.assertNotIn("zz_flat_too_high", flat(FLAT_LIMIT))
+
+
+class TestTaxElections(unittest.TestCase):
+    def setUp(self):
+        register_fragments(self)
+
+    @staticmethod
+    def elect(rate: float, **years) -> dict:
+        return {"election": "zz_flat_rate", "person": "rae", "rate_pct": rate, **years}
+
+    def test_an_election_is_in_effect_for_its_years(self):
+        spec = spec_with(elections=[self.elect(20, **{"from": 2028}), self.elect(15, until=2026)])
+        self.assertEqual(errors(spec), [])
+        model = build(spec)
+        profile = model.household.people["rae"].profile("ZZ")
+        chosen = [profile.election("zz_flat_rate", year) for year in (2025, 2026, 2027, 2028, 2060)]
+        self.assertEqual(chosen, [15, 15, None, 20, 20])
+
+    def test_the_extractor_reads_the_elections_back(self):
+        spec = spec_with(elections=[self.elect(20, **{"from": 2028}), self.elect(15, until=2026)])
+        model = build(spec)
+        found = _Extractor(model)
+        found.assign_person_ids([model.household.people["rae"]])
+        self.assertEqual(found.tax_elections([model.household.people["rae"]]), canonical(spec).tax_elections)
+
+    def test_an_election_for_years_already_elected_is_an_error(self):
+        both = [self.elect(15, until=2027), self.elect(20, **{"from": 2027})]
+        self.assertEqual(errors(spec_with(elections=both)), ["duplicate_election"])
+        profile = build(spec_with()).household.people["rae"].profile("ZZ")
+        profile.elect("zz_flat_rate", 15, last_year=2027)
+        with self.assertRaisesRegex(ValueError, "already made the 'zz_flat_rate' election"):
+            profile.elect("zz_flat_rate", 20, first_year=2027)
+
+    def test_an_election_names_a_person_and_ends_after_it_starts(self):
+        self.assertEqual(errors(spec_with(elections=[{**self.elect(1), "person": "sam"}])), ["unknown_reference"])
+        with self.assertRaisesRegex(ValueError, r"until \(2026\) is before from \(2027\)"):
+            spec_with(elections=[self.elect(1, until=2026, **{"from": 2027})])
 
 
 class TestCountryEvents(unittest.TestCase):
@@ -316,14 +378,14 @@ class TestPensionClaims(unittest.TestCase):
         return {"action": "claim_public_pension", "person": "rae", "program": program, "at": at}
 
     def test_a_claim_on_a_registered_program_pays_from_its_age(self):
-        spec = spec_with({"zedland": {"flat_monthly": 100}}, [self.claim("zz_flat", {"age": 65})])
+        spec = spec_with({"public_pensions": [FLAT]}, [self.claim("zz_flat", {"age": 65})])
         self.assertEqual(errors(spec), [])
         model = build(spec)
         claim = model.household.people["rae"].public_pension("zz_flat")
         self.assertIsInstance(claim, PublicPensionClaim)
         self.assertEqual((claim.claim_age, claim.claim_period), (65, (2027, 1)))
         model.run()
-        without = build(spec_with({"zedland": {"flat_monthly": 100}}))
+        without = build(spec_with({"public_pensions": [FLAT]}))
         without.run()
         bank = model.household.item("bank").balance - without.household.item("bank").balance
         self.assertAlmostEqual(bank, 12 * 100.0, places=6)  # January to December 2027
@@ -353,7 +415,7 @@ class TestPensionClaims(unittest.TestCase):
             build_model(spec, seed=1, config=stub_fx_config(), check=False)
 
     def test_the_extractor_reads_the_claim_back(self):
-        spec = spec_with({"zedland": {"flat_monthly": 100}}, [self.claim("zz_flat", {"age": 65})])
+        spec = spec_with({"public_pensions": [FLAT]}, [self.claim("zz_flat", {"age": 65})])
         extractor = _Extractor(build(spec))
         self.assertEqual(extractor.events(), canonical(spec).events)
         rae = extractor.model.household.people["rae"]

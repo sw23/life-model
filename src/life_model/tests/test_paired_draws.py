@@ -46,7 +46,7 @@ def _household(*, retirement_age: float = 65, max_deferral: bool = False) -> dic
             {"kind": "bank", "balance": 30000},
             {"kind": "401k", "id": "alex_401k", "job": "alex_job", "pretax_balance": 50000, "pretax_contrib_pct": 6},
         ],
-        "social_security": {"claim_age": 67, "assumed_career_start_age": 22},
+        "public_pensions": [{"program": "social_security", "claim_age": 67, "assumed_career_start_age": 22}],
     }
     if max_deferral:
         person = copy.deepcopy(person)
@@ -55,7 +55,7 @@ def _household(*, retirement_age: float = 65, max_deferral: bool = False) -> dic
             {"account": "alex_401k", "max_out": True, "source": "payroll", "bucket": "pretax"}
         ]
     return {
-        "spec_version": 1,
+        "spec_version": 2,
         "meta": {
             "name": "Synthetic",
             "start_year": 2026,

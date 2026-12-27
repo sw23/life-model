@@ -15,7 +15,7 @@ Its parts, one module each:
 * :mod:`.provinces`: the region field ``province`` and the 13 province and territory codes (only Ontario has a
   tax pack);
 * :mod:`.config`: :class:`~.config.CAConfigModel`, the year-keyed Canadian data, from ``data/*.yaml``;
-* :mod:`.spec` and :mod:`.spec_models`: the spec fragment (``people[].canada``, the account
+* :mod:`.spec` and :mod:`.spec_models`: the spec fragment (the public pension entries, the account
   kinds, the events), with :mod:`.validate`, its validator checks, and :mod:`.events`, its events' builders;
 * :mod:`.tax_system`: :class:`~.tax_system.CATaxSystem`, with :mod:`.calendar` (April 30, the July-to-June
   benefit year) and :mod:`.returns` (the return's records);

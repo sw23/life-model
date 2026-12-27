@@ -113,11 +113,16 @@ keeping U.S. outputs byte-identical, and the pack then fills it.
    behind `model.config`); registering a second such pack is refused with a `ValueError` naming both
    (`config/config_set.py`). A new pack's model extends `CountryConfigModel`, reads the shared neutral sections from
    `model.base_config`, and may reuse or extend the neutral section models of `config/models.py` for its own sections.
-3. **Spec fragment** (`spec_fragment=`, a zero-argument callable returning a `SpecFragment`): a person block,
-   account kinds, events and elections. It needs no residence model: every country's residences are the one
+3. **Spec fragment** (`spec_fragment=`, a zero-argument callable returning a `SpecFragment`): account kinds,
+   public pension entries, tax elections and events. It needs no residence model: every country's residences are the one
    `Residence` entry (`{from, country: CC, <region field>}`), which the schema gives the region field of each country
-   with a fragment. The schema picks the fragments up at import; `scripts/generate_household_spec_docs.py` documents them. The builder delivers
-   a person's block to their profile for the country (`person.profile(cc).spec_block`), connecting the country.
+   with a fragment. The schema picks the fragments up at import; `scripts/generate_household_spec_docs.py` documents them. There is no block
+   of country fields on a person: a field goes on what it describes. What a person has in a pension program is an entry of
+   `people[].public_pensions` (`public_pensions`, models with a `program` literal), which the builder delivers to their
+   profile for the country (`person.profile(cc).pension_inputs[program]`). A choice on a return is an item of the
+   household's `tax_elections` (`elections`, subclasses of `schema.ElectionBase` with an `election` literal and, when it
+   chooses a value, a `VALUE_FIELD`), which the builder makes on that profile for its tax years (`profile.elect`; ask
+   `profile.election(name, year, default)`). Both connect the country to the person.
    A fragment can also put a block on neutral items (`item_blocks`, `{"Home": model, "Job": model}`): it is the
    item's field `<block_field>` (`housing[].canada`, `jobs[].canada`, a `buy_home` event's `home.canada`), written
    only when set, delivered to the built agent (`agent.country_blocks`, read with `countries.item_block(agent, cc)`)
@@ -136,23 +141,18 @@ keeping U.S. outputs byte-identical, and the pack then fills it.
    payroll, self-employment, SEP IRA, marketplace coverage, Medicare, Social Security, standing Roth conversion and
    filing status this way (`countries/us/spec_builders.py`); Canada can use the same stages (it uses none yet).
    The inverse are the fragment's `extractors`, by extraction stage (`spec.fragments.EXTRACT_STAGES`: `meta`,
-   `policy_accounts`, `job`, `accounts`, `insurance`, `healthcare`, `person`, `marriage`), each given a
+   `policy_accounts`, `job`, `accounts`, `insurance`, `healthcare`, `public_pensions`, `person`, `marriage`), each given a
    `PersonExtract` when `spec_from_model` reads a model back into a spec; they return the fields of the country's
    parts (or its account entries), so the neutral extractor writes none of them. The U.S. pack writes its
-   legacy-placement fields and account kinds this way (`countries/us/spec_extract.py`).
+   fields and account kinds this way (`countries/us/spec_extract.py`).
    Fragment `checks` add the country's validator checks, run after the neutral ones; `check_points`
    (`spec.fragments.CHECK_POINTS`) run a country's checks among the neutral ones, for each person, event or built
    agent where its findings belong (the U.S. checks are `countries/us/checks.py`). The account kinds and events every
    country shares (a bank, a brokerage, `marry`, `move`, ...) are the core fragment's (`spec/core_fragment.py`),
    registered first; a fragment's own models follow them in the assembled unions, or go where its `after` says
-   (`{kind or action: the kind or action it follows}`). A pack whose fields sit outside its block (`legacy_fields`:
-   at the top level of the person, such as the U.S. pack's `people[].social_security`, or on a neutral model, such
-   as `people[].healthcare.medicare`) can let its person block take them too (`block_aliases`): a block alias is a
-   legacy field, or a neutral person field that holds some of them (the U.S. block's `healthcare`).
-   `people[].us.social_security` and `people[].social_security` are one field, given one way (giving both is the
-   schema error `duplicate_country_field`), and a dump writes each the way the spec did. Two fragments may not keep
-   the same legacy field: registering the second is refused (`FragmentRegistrationError`, naming the country that
-   keeps it), so each legacy path has one owner. New packs keep their fields in their block.
+   (`{kind or action: the kind or action it follows}`). Two fragments may not keep
+   the same neutral-model field (`legacy_fields`): registering the second is refused (`FragmentRegistrationError`,
+   naming the country that keeps it), so each such path has one owner.
 4. **Tax system** (`tax_system=`): a `TaxSystem` ([The protocol](#the-protocol)), usually inheriting
    `TaxSystemDefaults`. Start with `connections`, `filing_units`, `compute` and `settle`; add `payroll` /
    `withholding` / `covered_earnings` for its jobs, `instalments` and `balance_labels` for paying as it goes,
@@ -259,17 +259,16 @@ is empty by default.
 |---|---|
 | `country` | The country's code (None for the core fragment, `spec/core_fragment.py`). |
 | `region_help` | What a spec writer should know about the region codes (which have a tax pack, a default), added to the description of the region field on `Residence`, `Person` and `MoveEvent`. |
-| `person_block`, `block_field` | The person block model and its field name (`people[].canada`), delivered to the person's profile as `spec_block`. |
-| `item_blocks` | Blocks on neutral items, `{schema model name: block model}`, each at `<block_field>` of that model (`jobs[].canada`). |
+| `item_blocks`, `block_field` | Blocks on neutral items, `{schema model name: block model}`, each at `<block_field>` of that model (`jobs[].canada`). |
 | `accounts`, `account_kinds` | Account models with a `kind` literal, and the codes of registered kinds written as the generic `{kind, country}` entry. |
 | `account_builders` | `{kind: (AccountBuild) -> account}` for each of `accounts`; an account of a kind without one is refused when the household is built. |
 | `events`, `event_builders` | Event models with an `action` literal, and `{action: (FragmentEventContext) -> LifeEvents}`; an event without a builder is refused when the household is built. |
-| `elections` | Election models with an `election` literal. |
+| `public_pensions` | Public pension entry models with a `program` literal, items of `people[].public_pensions`. |
+| `elections` | Tax election models with an `election` literal (`schema.ElectionBase`), items of `tax_elections`. |
 | `after` | `{kind or action: the kind or action it follows}`: where the fragment's models go in the assembled unions. Unnamed ones follow everything assembled before them. |
-| `legacy_fields` | Spec paths of the country's fields outside its block, at the top level or on a neutral model (`people[].state`, `people[].healthcare.medicare`), shown in its docs section. A path another registered fragment keeps refuses the registration, so `spec.residence.legacy_owner(path)` names one country. |
-| `block_aliases` | Person fields its block also takes under the same name and type: one of `legacy_fields`, or a neutral person field that holds some of them (`healthcare`); both ways at once is `duplicate_country_field`. |
+| `legacy_fields` | Spec paths of the country's fields at the top level or on a neutral model (`people[].state`, `people[].healthcare.medicare`), shown in its docs section. A path another registered fragment keeps refuses the registration, so `spec.residence.legacy_owner(path)` names one country. |
 | `person_builders` | `{stage: (PersonBuild) -> keyword arguments or None}`, by `BUILD_STAGES`: `person`, `job`, `work`, `insurance`, `plans`, `healthcare`, `public_pensions`, `policies`, `marriage` (whose `item` is the spec's marriage entry or `marry` event). |
-| `extractors` | `{stage: (PersonExtract) -> fields, entries or None}`, by `EXTRACT_STAGES`: `meta`, `policy_accounts`, `job`, `accounts`, `insurance`, `healthcare`, `person`, `marriage`. |
+| `extractors` | `{stage: (PersonExtract) -> fields, entries or None}`, by `EXTRACT_STAGES`: `meta`, `policy_accounts`, `job`, `accounts`, `insurance`, `healthcare`, `public_pensions` (without one, the entries the profile holds are written back), `person`, `marriage`. |
 | `checks` | Validator checks `(spec, config) -> findings`, run after the neutral ones. |
 | `check_points` | `{point: fn}`, by `CHECK_POINTS`: `run:countries`, `person:retirement_age`, `person:policies`, `person:pensions`, `event`, `run:growth`, `run:children`, and for a built model `model_person:start`, `model_person:retirement_age`, `model_job:salary`. |
 
@@ -283,7 +282,7 @@ on what is sourced or situated in its country). A system connects a person only 
 residence, a citizenship, or something of theirs situated there (income sourced there). A person's ties are the
 countries of `person.profiles`: every residence on their timeline, every citizenship and every agent given an
 explicit jurisdiction connects its country (an agent without one sits in its owner's residence), and so do the
-person's country block in the spec and a record the country's own code keeps for them (a public pension record).
+person's public pension entries and tax elections in the spec and a record the country's own code keeps for them (a public pension record).
 Every country a person is tied to is one the model involves (`model.countries`).
 
 **Who is asked.**
@@ -388,9 +387,9 @@ enough to check by hand, so they are the shortest worked example of each one:
 - `accounts.py` and `treatments.py`: account kinds with each room model, ranks and penalties;
 - `employer_plans.py`: a group plan on a registered account;
 - the fragments: each stub's `spec_fragment` lists its registered kinds (`accounts.stub_fragment`), and the spec
-  tests register fuller ones through the same API: a person block and events with their builders
-  (`tests/test_spec_country_hooks.py`), an account kind with its builder, every build and extraction stage and check
-  points (`tests/test_spec_fragment_parts.py`), and a block alias (`tests/test_spec_block_aliases.py`).
+  tests register fuller ones through the same API: public pension entries, a tax election and events with their builders
+  (`tests/test_spec_country_hooks.py`), and an account kind with its builder, every build and extraction stage and
+  check points (`tests/test_spec_fragment_parts.py`).
 
 `full_zz_system()` and `full_zy_system()` turn on their optional rules ([The stub countries](#the-stub-countries)).
 `tests/test_stub_capabilities.py` runs each hook the U.S. uses through a stub, and
@@ -886,9 +885,9 @@ self-employment), whichever path the pay took.
 program finds the person eligible, booked as `IncomeType.SS_BENEFIT` ("public pension benefit") in the program's
 currency and sourced in its country. Claims register in `person.public_pension_claims`, and
 `person.claim_public_pension(program, age=None)` claims now. In the spec, `claim_public_pension` with `program:` the
-program claims it from the event's age: Social Security sets the claim age of `people[].social_security`, and any
-other registered program gives the person a `PublicPensionClaim` (the program reads its inputs from the person's
-profile, such as the country block in `spec_block`). At a death, each program both spouses claim floors the
+program claims it from the event's age: Social Security sets the claim age of the person's `social_security` entry, and any
+other registered program gives the person a `PublicPensionClaim` (the program reads its inputs, the person's
+`public_pensions` entry, from their profile's `pension_inputs`). At a death, each program both spouses claim floors the
 survivor's benefit at `survivor(deceased)`.
 
 **Taxing a benefit** is each tax system's job. Each payment is one `SS_BENEFIT` entry whose `source` is the program
@@ -906,7 +905,7 @@ with a detached-worker period; residence or work for self-employment); a payroll
 carries the data.
 
 **U.S. Social Security** is `USSocialSecurity` (`countries/us/social_security.py`). The person's claim is
-`SocialSecurity` (`countries/us/agents/social_security.py`): its constructor and the spec's `people[].social_security` are the
+`SocialSecurity` (`countries/us/agents/social_security.py`): its constructor and the spec's `social_security` pension entry are the
 program's U.S. spelling, `pia_override_monthly` is the program's statement estimate, and the benefit math stays on it
 (the program reads it there). Its coverage record is in `profile("US")`; `SocialSecurity.income_history` and
 `earnings_history` are views of it.
@@ -944,9 +943,9 @@ its country (`person.profile(cc).health`), so it is kept across a move away and 
 
 In the spec these agents are a person's `healthcare` block (`medical_costs`, `medical_costs_annual`,
 `long_term_care`, `facility_spending_offset_pct`), which is neutral and in the residence country's currency. Its
-`medicare` and `medicaid` switches are the U.S. pack's fields in their legacy placement
+`medicare` and `medicaid` switches are the U.S. pack's fields
 (`people[].healthcare.medicare`, `people[].healthcare.medicaid`); `medicaid` turns on the means-tested care program
-that the residence country's health system answers. `people[].us.healthcare` is also accepted for the same block.
+that the residence country's health system answers.
 
 **The U.S. system** (`countries/us/health.py`) covers a U.S. resident with Medicare from the eligibility age, charges
 Part B and Part D with IRMAA (`Medicare` is the U.S. spelling of `PublicHealthCoverage`), records the enrolment month in
@@ -1234,18 +1233,11 @@ lacks.
   its returns answer `tax_returns[(year, unit_id)]`, and iteration, `len` and `for_year` are its returns, so
   `result.json` keeps its shape. Its balance labels are the bare `TaxDue:<id>` and `TaxRefund:<id>`. The
   dollar-named spellings stay beside the neutral ones: `RunResult.real_dollars()` and `--real-dollars`.
-- **Spec keys** (permanent). The U.S. fields sit outside its block, in their legacy placement (`legacy_fields`,
-  listed in the spec reference's United States section): `meta.default_state`, `people[].state`,
-  `people[].residency` (whose bare `[YYYY-MM, state]` pairs are U.S. residences), `people[].widowed_year`,
-  `people[].estimated_payments`, `people[].social_security`, `people[].healthcare.medicare`,
+- **Spec keys.** The U.S. fields of the neutral models (`legacy_fields`, listed in the spec reference's United States
+  section): `meta.default_state`, `people[].state`, `people[].residency` (whose bare `[YYYY-MM, state]` pairs are U.S.
+  residences), `people[].widowed_year`, `people[].estimated_payments`, `people[].healthcare.medicare`,
   `people[].healthcare.medicaid`, `people[].self_employment`, `people[].roth_conversion`, `people[].jobs[].payroll`,
-  `relationships.marriages[].filing_status` and `actuals`. The U.S. person fields among them (`widowed_year`,
-  `estimated_payments`, `social_security`, `self_employment`, `roth_conversion`) are also accepted under
-  `people[].us` (`block_aliases`), the canonical spelling in the [spec reference](household-spec.md#countries):
-  either spelling sets the same field, both at once is `duplicate_country_field`, a dump keeps the spelling the spec
-  used, and the extractor writes the top level. `people[].healthcare` is a neutral block that holds two U.S. fields;
-  `people[].us.healthcare` is also accepted for it, the same field given one way, but the top-level block is the
-  canonical spelling.
+  `relationships.marriages[].filing_status` and `actuals`.
 - **Attribute names** (permanent, from the alias table `countries/us/aliases.py`): on `Person` the U.S. record's
   attributes (`filing_status`, `agi_history`, the carryforwards, `estate_exemption_used`, ...), the return helpers
   (`agi()`, `itemized_deductions()`, `federal_deductions()`, ...) and the named draws (`withdraw_from_pretax_401ks()`,
@@ -1268,7 +1260,7 @@ lacks.
 
 | Tier | What | Rule | Mechanism |
 |---|---|---|---|
-| A: user data and outputs | Spec keys, CLI flags, `life_model.*` top-level names, frame column titles, `tax_returns[(year, unit_id)]`, `result.json` fields, event and ledger kinds. | Permanent, without a warning. | `SpecFragment.legacy_fields` and `block_aliases`, `Country.frame_replaces_neutral`, `Country.legacy_return_keys`. |
+| A: user data and outputs | Spec keys (by `spec_version`), CLI flags, `life_model.*` top-level names, frame column titles, `tax_returns[(year, unit_id)]`, `result.json` fields, event and ledger kinds. | Permanent, without a warning; a spec key moves only with a new `spec_version`, which `life-model migrate` applies to a file. | `life-model migrate` (`spec/migrate.py`) for spec keys, `Country.frame_replaces_neutral`, `Country.legacy_return_keys`. |
 | B: Python names on neutral classes | `person.filing_status`, `unit.agi()`, `ledger.ordinary_taxable`, `model.config`, `withdraw_from_pretax_accounts`, `TaxUnit` and every other name in the alias table (`countries/us/aliases.py`). | Permanent, without a warning. | The pack's `AliasTable` (`Country.aliases`), installed on the classes that accept aliases. |
 | C: import paths of moved modules and names | `life_model.tax.federal` and the other moved modules, and the moved names of `config.models`, `policies`, `healthcare`, `dependents`, `base_classes`, ... | Silent in the release that moves them; a `DeprecationWarning` from the next minor release; removed one release after that. | Alias modules (`life_model/_aliases.py`) and lazy re-exports (a module `__getattr__`). |
 
@@ -1356,11 +1348,11 @@ What is real today:
   benefits run over the July-to-June benefit year that a return determines. A return is its income in CAD, the
   federal part, the province's part and the payroll contributions settled on it (`TaxPart`s), recorded as a
   `TaxResult` whose detail is a `CAReturn` with the form lines the parts report.
-- **The spec.** The region field `province` (`{from: YYYY-MM, country: CA, province: ON}`), the person block `people[].canada`
-  (the CPP statement, OAS residence before the run, TFSA and RRSP room, the pension-split election), the registered
+- **The spec.** The region field `province` (`{from: YYYY-MM, country: CA, province: ON}`), the public pension
+  entries `ca_cpp` (the CPP statement) and `ca_oas` (residence before the run), the tax election `pension_split`, the registered
   account kinds `rrsp`, `spousal_rrsp`, `rrif`, `tfsa`, `fhsa`, `lira` and `rpp_dc` (`{kind: <code>, country: CA}`)
   and the events `convert_rrsp_to_rrif` and `hbp_withdrawal`. See "Canada (CA)" under Countries in
-  [the spec reference](household-spec.md#countries) and [CanadaPerson](household-spec.md#canadaperson).
+  [the spec reference](household-spec.md#countries).
 - **The config** (`CAConfigModel`, `countries/ca/data/financial_defaults.yaml`): the year-keyed `tax_years` table
   with one typed section per area, every value optional and none filled in. Each section names its primary source.
 - **The other parts.** The Canada Pension Plan (`ca_cpp`, a coverage record) and Old Age Security (`ca_oas`, a
@@ -1386,14 +1378,14 @@ The features and their status (generated from `features.py` by `scripts/generate
 | `federal_tax` (Federal income tax (T1)) | missing | Net and taxable income, the federal brackets, the non-refundable credits at the lowest rate (basic personal amount and its phase-down, age, spouse, pension income, Canada employment, CPP and EI, medical expenses, charitable gifts), the dividend gross-up and credit, the capital-gain inclusion rate, the household pass (credit transfers, pension splitting, spousal RRSP attribution) and the federal AMT trigger test. | Every Canadian resident. |
 | `ontario_tax` (Ontario income tax (ON428)) | missing | The Ontario brackets and credits on federal taxable income, the surtax, the Ontario dividend credit, the Ontario Health Premium and the Ontario tax reduction. | Every Ontario resident. |
 | `payroll` (Payroll contributions and withholding) | missing | CPP (base and first additional), CPP2 and EI on each paycheque with the employer's share, the refund of over-contributions across employers on the return, self-employed CPP, income tax withholding (a flat rate, then the T4127 formulas), the payer's withholding on a pension, and instalments. | A Canadian resident with a job, self-employment or a pension paid in Canada. |
-| `rrsp` (Registered Retirement Savings Plan) | missing | RRSP and spousal RRSP room (earned income, the pension adjustment, carry-forward, the over-contribution allowance and its monthly tax), the deduction, withholding on withdrawals, spousal attribution, and defined-contribution registered pension plans. | An rrsp, spousal_rrsp or rpp_dc account; people[].canada.rrsp_room; jobs[].canada.pension_adjustment. |
+| `rrsp` (Registered Retirement Savings Plan) | missing | RRSP and spousal RRSP room (earned income, the pension adjustment, carry-forward, the over-contribution allowance and its monthly tax), the deduction, withholding on withdrawals, spousal attribution, and defined-contribution registered pension plans. | An rrsp, spousal_rrsp or rpp_dc account; jobs[].canada.pension_adjustment. |
 | `rrif` (Registered Retirement Income Fund) | missing | The conversion of an RRSP by the end of the year the owner reaches the conversion age, the minimum withdrawal by age (with the younger-spouse election), withholding above the minimum, and the locked-in LIRA and its conversion to a LIF. | An rrif or lira account; an RRSP (which must convert); a convert_rrsp_to_rrif event. |
-| `tfsa` (Tax-Free Savings Account) | missing | TFSA room accrual from the age of majority or arrival, a withdrawal restored on the next January 1, the over-contribution tax, and the successor holder at death. | A tfsa account; people[].canada.tfsa_room. |
+| `tfsa` (Tax-Free Savings Account) | missing | TFSA room accrual from the age of majority or arrival, a withdrawal restored on the next January 1, the over-contribution tax, and the successor holder at death. | A tfsa account. |
 | `fhsa` (First Home Savings Account) | missing | The annual and lifetime limits with carry-forward, deductible contributions, the tax-free qualifying withdrawal for a first home, the transfer to an RRSP, and closure at the plan's time limit. | An fhsa account. |
 | `hbp` (Home Buyers' Plan) | missing | RRSP withdrawals for a first home up to the limit, repayment over the repayment period, and a shortfall added to income. | An hbp_withdrawal event. |
 | `non_registered_acb` (Non-registered accounts (adjusted cost base)) | missing | Gains on the average cost of identical properties across all of a taxpayer's accounts (the ACB pool), the superficial-loss rule, and foreign-currency holdings at each transaction's rate. | A brokerage account of a Canadian resident. |
-| `cpp` (Canada Pension Plan) | missing | The retirement pension from a statement estimate or the contributory record, the early and late adjustments, the post-retirement benefit, survivor rules, the death benefit and indexation. | people[].canada.cpp; a claim on ca_cpp (by a non-resident too, with cross_border). |
-| `oas` (Old Age Security) | missing | The OAS pension by years of residence, deferral, the increase at the later age, the recovery tax on the return, and the residence rule for payment abroad. | people[].canada.oas; a claim on ca_oas (by a non-resident too, with cross_border). |
+| `cpp` (Canada Pension Plan) | missing | The retirement pension from a statement estimate or the contributory record, the early and late adjustments, the post-retirement benefit, survivor rules, the death benefit and indexation. | A ca_cpp entry in people[].public_pensions; a claim on ca_cpp (by a non-resident too, with cross_border). |
+| `oas` (Old Age Security) | missing | The OAS pension by years of residence, deferral, the increase at the later age, the recovery tax on the return, and the residence rule for payment abroad. | A ca_oas entry in people[].public_pensions; a claim on ca_oas (by a non-resident too, with cross_border). |
 | `ccb` (Canada Child Benefit) | missing | The benefit per child by age band, phased out on adjusted family net income, paid monthly over the July-to-June benefit year. | A Canadian resident household with a child. |
 | `gst_credit` (GST/HST credit) | missing | The credit on adjusted family net income, paid quarterly over the July-to-June benefit year. | Every Canadian resident household (a warning: a credit the household may receive is left out). |
 | `housing` (Housing) | missing | CMHC mortgage-default insurance added to the principal, Ontario land transfer tax with Toronto's municipal tax and the first-time-buyer refunds, no mortgage-interest deduction, and the principal residence exemption on a sale. | A home a Canadian resident owns or buys; housing[].canada. |

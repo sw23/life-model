@@ -279,7 +279,7 @@ class TestValidate(CliTestCase):
 
     def test_schema_error(self):
         path = self.tmp / "bad.yaml"
-        path.write_text("spec_version: 1\nmeta: {name: x}\npeople: []\n")
+        path.write_text("spec_version: 2\nmeta: {name: x}\npeople: []\n")
         code, payload = invoke_json("validate", str(path))
         self.assertEqual(code, cli.EXIT_INVALID)
         self.assertEqual(payload["findings"][0]["path"], "meta.start_year")
@@ -469,7 +469,18 @@ class TestEntryPoint(unittest.TestCase):
         self.assertEqual(len(names), len(set(names)))
         self.assertEqual(
             set(names),
-            {"run", "validate", "explain", "reconcile", "compare", "montecarlo", "schema", "examples", "mcp"},
+            {
+                "run",
+                "validate",
+                "explain",
+                "reconcile",
+                "compare",
+                "montecarlo",
+                "migrate",
+                "schema",
+                "examples",
+                "mcp",
+            },
         )
 
     def test_console_script_is_declared(self):

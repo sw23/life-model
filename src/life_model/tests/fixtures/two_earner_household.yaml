@@ -2,7 +2,7 @@
 # a mortgaged home, with a joint checking and brokerage account, the child's birth month, a car loan
 # behind its own schedule, the term policy's issue month, the CD's pre-start interest and Sam's SSA
 # earnings record. See test_household_modeling.TestTwoEarnerHousehold.
-spec_version: 1
+spec_version: 2
 meta:
   name: Two-earner household
   description: Synthetic two-earner household modeled from the agent docs, as of 2026-01.
@@ -116,10 +116,11 @@ people:
     term_years: 20
     issue_year: 2018
     issue_month: 5
-  social_security:
-    pia_override_monthly: 2780
-    claim_age: 67
-    fra_from_birth_year: true
+  public_pensions:
+    - program: social_security
+      pia_override_monthly: 2780
+      claim_age: 67
+      fra_from_birth_year: true
   children:
   - id: kai
     name: Kai
@@ -177,13 +178,14 @@ people:
     origination: '2024-02'
     balance: 19450                # above the 22-payment schedule: the loan is behind
     schedule: statement
-  social_security:
-    pia_override_monthly: 2050
-    claim_age: 67
-    fra_from_birth_year: true
-    earnings_history: {2008: 31000, 2009: 33000, 2010: 35000, 2011: 38000, 2012: 41000, 2013: 44000,
-      2014: 47000, 2015: 50000, 2016: 54000, 2017: 58000, 2018: 62000, 2019: 66000, 2020: 70000,
-      2021: 75000, 2022: 80000, 2023: 85000, 2024: 90000, 2025: 93600}
+  public_pensions:
+    - program: social_security
+      pia_override_monthly: 2050
+      claim_age: 67
+      fra_from_birth_year: true
+      earnings_history: {2008: 31000, 2009: 33000, 2010: 35000, 2011: 38000, 2012: 41000, 2013: 44000,
+        2014: 47000, 2015: 50000, 2016: 54000, 2017: 58000, 2018: 62000, 2019: 66000, 2020: 70000,
+        2021: 75000, 2022: 80000, 2023: 85000, 2024: 90000, 2025: 93600}
 relationships:
   marriages:
   - spouses: [dana, sam]

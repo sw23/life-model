@@ -3,7 +3,7 @@
 # which is deducted, a SEP-IRA contribution at a 15% plan rate goes to the traditional IRA, and the
 # qualified business income deduction applies. The example makes no estimated payments: the year's tax
 # is settled at year end.
-spec_version: 1
+spec_version: 2
 meta:
   name: Self-employed consultant
   description: Synthetic example. A 38-year-old consultant with self-employment income (business
@@ -46,22 +46,23 @@ people:
     net_profit_annual: 140000
     growth_pct: economy
     sep_ira_contrib_pct: 15
-  social_security:
-    claim_age: 67
-    earnings_history:
-      2010: 41000
-      2011: 43000
-      2012: 46000
-      2013: 49000
-      2014: 52000
-      2015: 56000
-      2016: 60000
-      2017: 64000
-      2018: 70000
-      2019: 76000
-      2020: 81000
-      2021: 88000
-      2022: 95000
-      2023: 104000
-      2024: 112000
-      2025: 120000
+  public_pensions:
+    - program: social_security
+      claim_age: 67
+      earnings_history:
+        2010: 41000
+        2011: 43000
+        2012: 46000
+        2013: 49000
+        2014: 52000
+        2015: 56000
+        2016: 60000
+        2017: 64000
+        2018: 70000
+        2019: 76000
+        2020: 81000
+        2021: 88000
+        2022: 95000
+        2023: 104000
+        2024: 112000
+        2025: 120000

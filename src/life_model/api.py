@@ -535,10 +535,17 @@ def _find_item(items: list, key: Any, what: str) -> int:
             return index % len(items)
         raise InputError(f"{what}: index {index} out of range ({len(items)} item(s))")
     for index, item in enumerate(items):
-        if isinstance(item, Mapping) and item.get("id") == key:
+        if isinstance(item, Mapping) and _item_name(item) == key:
             return index
-    ids = [item.get("id") for item in items if isinstance(item, Mapping) and item.get("id")]
+    ids = [name for item in items if isinstance(item, Mapping) and (name := _item_name(item))]
     raise InputError(f"{what}: no item with id {key!r} (ids: {', '.join(map(str, ids)) or 'none'})")
+
+
+def _item_name(item: Mapping) -> Any:
+    """What a change path calls a list item: its ``id``, or the ``program`` of a ``public_pensions`` entry."""
+    if item.get("id"):
+        return item["id"]
+    return None if "action" in item else item.get("program")
 
 
 def merge_patch(target: Any, patch: Any, *, where: str = "") -> Any:
@@ -600,7 +607,8 @@ def set_path(data: dict, path: str, value: Any) -> dict:
     """Return a copy of ``data`` with ``value`` assigned at ``path``.
 
     Paths are dotted keys with list selectors: ``meta.end_year``, ``people[0].age``,
-    ``people[sam].retirement_age`` or ``people.sam.retirement_age`` (an item by ``id``), and
+    ``people[sam].retirement_age`` or ``people.sam.retirement_age`` (an item by ``id``),
+    ``people[sam].public_pensions[social_security]`` (a public pension entry by ``program``), and
     ``events[+]`` to append. Missing objects along the way are created.
     """
     data = copy.deepcopy(data)

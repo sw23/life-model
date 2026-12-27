@@ -16,7 +16,7 @@
   * ``insurance``: a health policy's ACA marketplace coverage (``marketplace``);
   * ``plans``: the SEP IRA of a self-employed job with a plan rate and no solo 401(k);
   * ``healthcare``: Medicare (``healthcare.medicare``);
-  * ``public_pensions``: Social Security (``social_security``), claimed at the age a ``claim_social_security`` event
+  * ``public_pensions``: Social Security (its ``public_pensions`` entry), claimed at the age a ``claim_social_security`` event
     (or ``claim_public_pension`` of ``social_security``) gives, else at its ``claim_age``;
   * ``policies``: the standing Roth conversion (``roth_conversion``);
   * ``marriage``: married filing separately (``filing_status: separate``).
@@ -37,7 +37,7 @@ __all__ = [
 #: Earliest year a synthesized earnings record may start (SSA quarter-of-coverage table start).
 FIRST_EARNINGS_YEAR = 1978
 
-#: The program a person's ``social_security`` block is the claim on.
+#: The program of the U.S. public pension entry.
 SOCIAL_SECURITY = "social_security"
 
 
@@ -275,12 +275,10 @@ def synthetic_earnings(builder: Any, person_spec: Any, career_start_age: int) ->
     return history
 
 
-def build_social_security(builder: Any, person: Any, person_spec: Any, claim_age: float | None) -> Any:
-    """The person's Social Security agent, claimed from ``claim_age``."""
+def build_social_security(builder: Any, person: Any, person_spec: Any, ss: Any, claim_age: float | None) -> Any:
+    """The person's Social Security agent from their ``public_pensions`` entry ``ss``, claimed from ``claim_age``."""
     from .agents.social_security import SocialSecurity
 
-    ss = person_spec.social_security
-    assert ss is not None
     if ss.assumed_career_start_age is not None:
         history = synthetic_earnings(builder, person_spec, ss.assumed_career_start_age)
     else:
@@ -301,16 +299,17 @@ def build_social_security(builder: Any, person: Any, person_spec: Any, claim_age
 
 
 def build_public_pensions(context: Any) -> None:
-    """Social Security (``social_security``), claimed at the build-time claim's age when there is one (which it
-    takes from ``context.claims``), else at the block's ``claim_age``."""
+    """Social Security (the program's ``public_pensions`` entry), claimed at the build-time claim's age when there is one (which it
+    takes from ``context.claims``), else at the entry's ``claim_age``."""
     p = context.spec
     missing = object()
     claimed = context.claims.pop((p.id, SOCIAL_SECURITY), missing)
-    if p.social_security is None:
+    ss = p.public_pension(SOCIAL_SECURITY)
+    if ss is None:
         return
-    claim = p.social_security.claim_age if claimed is missing else claimed
-    agent = build_social_security(context.builder, context.person, p, claim)
-    context.register("social_security", 0, p.social_security, agent)
+    claim = ss.claim_age if claimed is missing else claimed
+    agent = build_social_security(context.builder, context.person, p, ss, claim)
+    context.register("public_pensions", p.public_pensions.index(ss), ss, agent)
 
 
 # --- policies and marriage -------------------------------------------------------------------------

@@ -140,13 +140,18 @@ class TestTheSpecFragment(unittest.TestCase):
         self.assertIn("Ontario (ON)", no_pack.message)
         self.assertIn("missing_region", codes(validate_spec(ca_spec(province=None))))
 
-    def test_the_block_kinds_and_events_are_registered(self):
+    def test_the_pensions_election_kinds_and_events_are_registered(self):
         spec = loads(
             yaml.safe_dump(
                 {
                     **ca_spec(
-                        canada={"tfsa_room": 7000, "pension_split": "auto", "cpp": {"statement_at_65_monthly": 900}}
+                        accounts=[{"kind": "tfsa", "country": "CA", "opening_room": 7000}],
+                        public_pensions=[
+                            {"program": "ca_cpp", "statement_at_65_monthly": 900},
+                            {"program": "ca_oas", "residence_years_before_run": 20},
+                        ],
                     ),
+                    "tax_elections": [{"election": "pension_split", "person": "rae", "share": 30, "from": 2028}],
                     "events": [
                         {"action": "convert_rrsp_to_rrif", "person": "rae", "at": {"year": 2027}},
                         {
@@ -160,7 +165,8 @@ class TestTheSpecFragment(unittest.TestCase):
                 }
             )
         )
-        self.assertEqual(spec.people[0].canada.tfsa_room, 7000)
+        self.assertEqual(spec.people[0].public_pension("ca_cpp").statement_at_65_monthly, 900)
+        self.assertEqual((spec.tax_elections[0].value, spec.tax_elections[0].from_), (30, 2028))
         self.assertEqual([e.action for e in spec.events], ["convert_rrsp_to_rrif", "hbp_withdrawal"])
         for kind in ("rrsp", "spousal_rrsp", "rrif", "tfsa", "fhsa", "lira", "rpp_dc"):
             data = ca_spec(accounts=[{"kind": kind, "country": "CA"}])
@@ -204,13 +210,13 @@ class TestCountryDataIncomplete(unittest.TestCase):
             "rrif": {"accounts": [{"kind": "rrif", "country": "CA"}]},
             "fhsa": {"accounts": [{"kind": "fhsa", "country": "CA"}]},
             "non_registered_acb": {"accounts": [{"kind": "brokerage", "company": "Broker", "balance": 1000}]},
-            "cpp": {"canada": {"cpp": {"statement_at_65_monthly": 900}}},
-            "oas": {"canada": {"oas": {"residence_years_before_run": 20}}},
+            "cpp": {"public_pensions": [{"program": "ca_cpp", "statement_at_65_monthly": 900}]},
+            "oas": {"public_pensions": [{"program": "ca_oas", "residence_years_before_run": 20}]},
             "ccb": {"children": [{"id": "kid", "name": "Kid", "birth_year": 2020}]},
             "life_table": {"mortality": "stochastic"},
             "death": {"mortality": "fixed_age", "death_age": 41},
             "health": {"healthcare": {"medical_costs": True}},
-            "cross_border": {"social_security": {"claim_age": 67}},
+            "cross_border": {"public_pensions": [{"program": "social_security", "claim_age": 67}]},
         }
         for feature, overrides in cases.items():
             with self.subTest(feature=feature):
@@ -587,13 +593,15 @@ class TestEngineGaps(unittest.TestCase):
     """Mechanisms the Canadian features need from the engine. Each test is what a filled-in feature would rely on; one
     the engine does not provide yet is an expected failure (remove the mark when the engine closes the gap)."""
 
-    def test_the_person_block_reaches_the_pack(self):
-        """The builder hands a person's people[].canada block to their Canadian profile."""
+    def test_a_pension_split_election_reaches_the_pack(self):
+        """The builder records a person's pension_split election on their Canadian profile, for its years."""
         fill(self, *MINIMAL_FEATURES)
-        model = build(_minimal(person={"canada": {"pension_split": "none"}}), seed=1, checks="strict")
+        election = {"election": "pension_split", "person": "rae", "share": "none", "from": 2027, "until": 2027}
+        model = build(_minimal(tax_elections=[election]), seed=1, checks="strict")
         person = next(a for a in model.agents if isinstance(a, Person) and a.name == "Rae")
         self.assertIsInstance(person.profile("CA"), CAProfile)
-        self.assertEqual(person.profile("CA").spec_block.pension_split, "none")
+        chosen = [person.profile("CA").election("pension_split", year, "auto") for year in (2026, 2027, 2028)]
+        self.assertEqual(chosen, ["auto", "none", "auto"])
 
     def test_a_canadian_event_compiles(self):
         """The CA fragment's builder compiles convert_rrsp_to_rrif into an engine event in the event's month; the
@@ -725,7 +733,9 @@ class TestEngineGaps(unittest.TestCase):
         raises until the cpp feature is filled in (the program's claim ages are the feature's)."""
         fill(self, *MINIMAL_FEATURES, "cpp")
         event = {"action": "claim_public_pension", "person": "rae", "at": {"year": 2026}, "program": "ca_cpp"}
-        spec = _minimal(person={"canada": {"cpp": {"statement_at_65_monthly": 900}}}, events=[event])
+        spec = _minimal(
+            person={"public_pensions": [{"program": "ca_cpp", "statement_at_65_monthly": 900}]}, events=[event]
+        )
         self.assertNotIn("unknown_reference", codes(validate_spec(loads(spec))))
         with self.assertRaises(CountryFeatureMissing) as raised:
             build(spec, seed=1, checks="strict")

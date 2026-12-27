@@ -381,9 +381,10 @@ def run_spec_shuffled_construction(name: str, seed: int | None):
         timing = ev.EventTiming(builder)
         claims = ev.apply_build_time_events(builder, timing)
         for p in spec.people:
-            if p.social_security is not None:
-                claim = claims.get((p.id, "social_security"), p.social_security.claim_age)
-                build_social_security(builder, builder.person(p.id), p, claim)
+            ss = p.public_pension("social_security")
+            if ss is not None:
+                claim = claims.get((p.id, "social_security"), ss.claim_age)
+                build_social_security(builder, builder.person(p.id), p, ss, claim)
         return timing
 
     if seed is not None:

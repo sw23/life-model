@@ -40,6 +40,8 @@ the results with explicit assumptions. You do not need to read `src/`. Reference
 3. **Start from an example.** `life-model examples` lists them; `life-model examples --copy
    married_homeowners my-models/<name>.yaml` (or `single_renter`, `retiree_couple`) gives the shape.
    `life-model schema` prints the JSON Schema.
+   An existing file refused with `outdated_spec` is in an earlier format: `life-model migrate
+   my-models/<name>.yaml` shows what changes, `--write` applies it and keeps a `.bak`.
 4. **Fill the spec.** Rates are percents (`4.5`, not `0.045`); flows say `_annual` or `_monthly`;
    debts are positive balances; `growth_pct: economy` follows the economy. Set what the engine would
    otherwise default silently: `mortality` (default immortal), spending `growth_pct` (default 0%),
@@ -60,7 +62,8 @@ the results with explicit assumptions. You do not need to read `src/`. Reference
    - **Surplus cash** stays in the bank at its yield unless a `savings_policy` sweeps it.
    - **Joint accounts**: list a joint checking or brokerage account once with `joint: true` (the
      other spouse then needs no bank account of their own).
-   - **SSA estimates assume work until full retirement age**: give `pia_override_monthly` together
+   - **SSA estimates assume work until full retirement age**: in the person's
+     `public_pensions` entry `program: social_security`, give `pia_override_monthly` together
      with the statement's `earnings_history`, so an earlier retirement lowers the benefit.
    - **A loan behind its own schedule** (balance above what its terms leave) needs
      `schedule: statement`; contribution plans end with `end` / `until_age` (a 529 stops at college

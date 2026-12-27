@@ -186,7 +186,7 @@ class TestTheExcludedIncomesTax(unittest.TestCase):
         BankAccount(cy, company="ZZ Bank", balance=10_000, interest_pct=0.0)
         Job(cy, company="ZZ Works", salary=Salary(model, base_annual=60_000))
         if elect:
-            cy.connect_country("ZY").elections["foreign_income_exclusion"] = True
+            cy.connect_country("ZY").elect("foreign_income_exclusion")
         _quiet(model.run)
         _checked(self, model)
         return zy.settled[(2030, cy.unique_id)][0]

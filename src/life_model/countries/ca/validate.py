@@ -52,6 +52,8 @@ _RRSP_EVENTS = ("convert_rrsp_to_rrif", "hbp_withdrawal")
 _RRSP_KINDS = ("rrsp", "spousal_rrsp")
 #: The feature a claim on each Canadian public pension needs, by program.
 _PENSION_FEATURES = {"ca_cpp": "cpp", "ca_oas": "oas"}
+#: The Canadian tax election.
+_PENSION_SPLIT = "pension_split"
 
 
 def _claimed_program(event: Any) -> str | None:
@@ -117,7 +119,7 @@ def _citizenships(person) -> list[tuple[int, str]]:
 
 def _involves_canada(spec) -> bool:
     for person in spec.people:
-        if person.country == CA or getattr(person, "canada", None) is not None:
+        if person.country == CA or any(entry.program in _PENSION_FEATURES for entry in person.public_pensions):
             return True
         if any(country == CA for _, country in _citizenships(person)):
             return True
@@ -128,6 +130,8 @@ def _involves_canada(spec) -> bool:
                 return True
         if any(getattr(item, "canada", None) is not None for item in (*person.jobs, *person.housing)):
             return True
+    if any(made.election == _PENSION_SPLIT for made in spec.tax_elections):
+        return True
     for event in spec.events:
         if getattr(event, "country", None) == CA or getattr(getattr(event, "account", None), "country", None) == CA:
             return True
@@ -172,8 +176,11 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
                 for k, item in enumerate(getattr(person, collection)):
                     if getattr(item, "country", None) == CA:
                         need("cross_border", f"{path}.{collection}[{k}]", "a Canadian item of a non-resident")
-            if getattr(person, "canada", None) is not None:
-                need("cross_border", f"{path}.canada", "Canadian fields of a non-resident")
+            for k, entry in enumerate(person.public_pensions):
+                if entry.program in _PENSION_FEATURES:
+                    where = f"{path}.public_pensions[{k}]"
+                    need("cross_border", where, f"a non-resident's {entry.program} entry")
+                    need(_PENSION_FEATURES[entry.program], where, f"a {entry.program} entry")
             for k, country in _citizenships(person):
                 if country == CA:
                     # Canada connects to its citizens wherever they live, so its non-resident rules are asked.
@@ -196,13 +203,9 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
             block = getattr(job, "canada", None)
             if block is not None and block.pension_adjustment is not None:
                 need("rrsp", f"{path}.jobs[{k}].canada.pension_adjustment", "a pension adjustment")
-        if person.social_security is not None:
-            need("cross_border", f"{path}.social_security", "U.S. Social Security")
-        block = getattr(person, "canada", None)
-        if block is not None:
-            for name, code in (("cpp", "cpp"), ("oas", "oas"), ("tfsa_room", "tfsa"), ("rrsp_room", "rrsp")):
-                if getattr(block, name) is not None:
-                    need(code, f"{path}.canada.{name}", f"people[].canada.{name}")
+        for k, entry in enumerate(person.public_pensions):
+            code = _PENSION_FEATURES.get(entry.program, "cross_border")
+            need(code, f"{path}.public_pensions[{k}]", f"a {entry.program} entry")
         for k, account in enumerate(person.accounts):
             for code, why in _account_features(account):
                 need(code, f"{path}.accounts[{k}]", why)
@@ -233,6 +236,13 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
         if person.children:
             need("ccb", f"{path}.children", "a child")
             need("cost_levels", f"{path}.children", "a child's cost bands")
+
+    for i, made in enumerate(spec.tax_elections):
+        if made.election == _PENSION_SPLIT:
+            path = f"tax_elections[{i}]"
+            need("federal_tax", path, "a pension_split election")
+            if made.person not in residents:
+                need("cross_border", path, "a non-resident's pension_split election")
 
     for i, event in enumerate(spec.events):
         path = f"events[{i}]"

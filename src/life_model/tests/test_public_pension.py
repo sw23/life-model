@@ -355,7 +355,7 @@ class TestTheSpecEvent(unittest.TestCase):
             self.assertEqual(model.household.people["john"].social_security.withdrawal_start_age, 63)
             extracted = spec_from_model(model)
             self.assertIn(spec.events[-1], extracted.events)
-            self.assertEqual(extracted.person("john").social_security.claim_age, 67.0)
+            self.assertEqual(extracted.person("john").public_pension("social_security").claim_age, 67.0)
             frames.append(_run(model).model_frame)
         self.assertTrue(frames[0].equals(frames[1]))
 

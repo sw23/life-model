@@ -105,7 +105,7 @@ def foreign_treatment(
 def _elected(person: Any, system: str, recognition: Any) -> bool:
     profiles = getattr(person, "profiles", None)
     profile = profiles.get(system) if profiles is not None else None
-    return bool(profile is not None and profile.elections.get(recognition.requires_election))
+    return bool(profile is not None and profile.election(recognition.requires_election, person.model.year))
 
 
 def annual_growth(account: Any) -> float:

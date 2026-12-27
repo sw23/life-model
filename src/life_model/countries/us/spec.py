@@ -5,15 +5,13 @@
 
 """The United States spec fragment.
 
-The U.S. fragment uses the *legacy placement*: its fields sit at the top level (``people[].state``,
-``social_security``, ``filing_status``, ...). It registers the U.S. account kinds (a 401(k), the IRAs, an HSA, a
-529, an inherited pre-tax account) and events (``convert_to_roth``, ``claim_social_security``, ``expatriate``), and
-places them among the core fragment's where they have always been (:data:`AFTER`), so the assembled unions, the
-JSON Schema and ``docs/household-spec.md`` keep their order. Its person block, ``people[].us`` (:func:`person_block`), takes the U.S. person fields
-(:data:`BLOCK_ALIASES`; ``people[].us.social_security`` is ``people[].social_security``, given one way, and the
-person holds the value at the top level) and the U.S. elections of a person whose life crosses the border; the
-builder delivers a block holding elections to the person's U.S. profile, where
-:func:`~life_model.countries.us.cross_border.us_setting` reads it.
+The U.S. fields of the neutral models sit at the top level (``people[].state``, ``filing_status``, ...;
+:data:`LEGACY_FIELDS`). It registers the U.S. account kinds (a 401(k), the IRAs, an HSA, a 529, an inherited pre-tax
+account) and events (``convert_to_roth``, ``claim_social_security``, ``expatriate``), and places them among the core
+fragment's where they have always been (:data:`AFTER`), so the assembled unions, the JSON Schema and
+``docs/household-spec.md`` keep their order. Its public pension entry is Social Security (``program: social_security``)
+and its elections (:func:`elections`) are the foreign earned income exclusion and the treatment of a non-resident
+spouse as a resident, which :func:`~life_model.countries.us.cross_border.us_election` reads.
 
 Its builders are :mod:`~life_model.countries.us.spec_builders` and its extractors, which write the U.S. fields back
 from a model, :mod:`~life_model.countries.us.spec_extract`.
@@ -21,7 +19,6 @@ from a model, :mod:`~life_model.countries.us.spec_extract`.
 The schema imports this lazily (``Country.spec_fragment``), after its models are defined.
 """
 
-from copy import copy
 from functools import cache
 from typing import Any, Literal
 
@@ -41,7 +38,6 @@ LEGACY_FIELDS = (
     "people[].residency",
     "people[].widowed_year",
     "people[].estimated_payments",
-    "people[].social_security",
     "people[].healthcare.medicare",
     "people[].healthcare.medicaid",
     "people[].self_employment",
@@ -49,19 +45,6 @@ LEGACY_FIELDS = (
     "people[].jobs[].payroll",
     "relationships.marriages[].filing_status",
     "actuals",
-)
-
-#: The U.S. person fields the ``people[].us`` block also takes (``people[].us.social_security``), in ``Person`` order,
-#: and the neutral ``healthcare`` block, which holds the U.S. ``medicare`` and ``medicaid``
-#: (``people[].us.healthcare`` is ``people[].healthcare``). The state and the residency are not among them: every
-#: country's region field and residence entries are written at the top level of the person.
-BLOCK_ALIASES = (
-    "widowed_year",
-    "estimated_payments",
-    "social_security",
-    "healthcare",
-    "self_employment",
-    "roth_conversion",
 )
 
 #: What to know about the codes of the region field, ``state``.
@@ -83,49 +66,26 @@ AFTER = {
 
 
 @cache
-def person_block() -> Any:
-    """The ``people[].us`` block model (built once, after the schema's models)."""
+def elections() -> tuple[Any, ...]:
+    """The U.S. tax election models (built once, after the schema's models)."""
     from ...spec import schema as s
 
-    def person_field(name: str) -> Any:
-        """The ``Person`` field ``name`` (its default, description, unit and core mapping)."""
-        return copy(s.Person.model_fields[name])
+    class ForeignEarnedIncomeExclusion(s.ElectionBase):
+        """Exclude foreign earned income from U.S. tax (Form 2555, IRC §911): foreign-source wages and
+        self-employment income of the months abroad, up to the year's limit prorated by those months, are left out of
+        taxable income and the rest is taxed at the rates it would bear on top of them. The foreign tax on the excluded
+        part is not creditable. Without the election the foreign tax credit (Form 1116) applies."""
 
-    class USPerson(s.SpecModel):
-        """The U.S. fields of a person (people[].us): the U.S. person fields, which may also be written at the top
-        level of the person (their legacy placement; give each one way), and the U.S. elections of a person whose life
-        crosses the U.S. border."""
+        election: Literal["foreign_earned_income_exclusion"]
 
-        _OMIT_WHEN_NONE = BLOCK_ALIASES
+    class NonresidentSpouseAsResident(s.ElectionBase):
+        """Treat a non-resident alien spouse as a U.S. resident for the whole year (IRC §6013(g), or §6013(h) in the
+        year of arrival), so the couple files a joint return on their worldwide income. Made by either spouse. Without
+        it a U.S. person married to a non-resident alien files separately."""
 
-        widowed_year: s.Year | None = person_field("widowed_year")
-        estimated_payments: s.EstimatedPayments | None = person_field("estimated_payments")
-        social_security: s.SocialSecurity | None = person_field("social_security")
-        healthcare: s.Healthcare | None = person_field("healthcare")
-        self_employment: s.SelfEmployment | None = person_field("self_employment")
-        roth_conversion: s.RothConversion | None = person_field("roth_conversion")
-        us_joint_election: bool = s.spec_field(
-            False,
-            description="The election to treat a non-resident alien spouse as a U.S. resident for the whole year "
-            "(IRC §6013(g), or §6013(h) in the year of arrival), so the couple files a joint return on their "
-            "worldwide income. Made by either spouse. Without it a U.S. person married to a non-resident alien "
-            "files separately.",
-        )
-        feie: bool = s.spec_field(
-            False,
-            description="Elect the foreign earned income exclusion (Form 2555): foreign-source wages and "
-            "self-employment income of the months abroad, up to the year's limit prorated by those months, are left "
-            "out of U.S. taxable income and the rest is taxed at the rates it would bear on top of them; the foreign "
-            "tax on the excluded part is not creditable. Without it the foreign tax credit (Form 1116) applies.",
-        )
-        section_3121l_affiliates: list[str] = s.spec_field(
-            default_factory=list,
-            description="Countries (ISO 3166-1 alpha-2) of the foreign employers, affiliates of an American "
-            "employer, whose §3121(l) agreement brings this U.S. person's wages under FICA. Unset: FICA applies "
-            "only to U.S. jobs.",
-        )
+        election: Literal["nonresident_spouse_as_resident"]
 
-    return USPerson
+    return ForeignEarnedIncomeExclusion, NonresidentSpouseAsResident
 
 
 @cache
@@ -162,8 +122,6 @@ def fragment() -> Any:
     return SpecFragment(
         country="US",
         region_help=REGION_HELP,
-        person_block=person_block(),
-        block_field="us",
         accounts=(
             s.Job401k,
             s.TraditionalIRA,
@@ -179,7 +137,8 @@ def fragment() -> Any:
         extractors=EXTRACTORS,
         after=AFTER,
         legacy_fields=LEGACY_FIELDS,
-        block_aliases=BLOCK_ALIASES,
+        elections=elections(),
+        public_pensions=(s.SocialSecurity,),
         checks=(_check_spec,),
         check_points=CHECK_POINTS,
     )

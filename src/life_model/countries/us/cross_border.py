@@ -13,7 +13,7 @@ never reaches it.
 taxed on worldwide income, after the residence country, with a credit for its tax. Anyone else is ``RESIDENT`` in
 the months they live in the U.S. and ``NONRESIDENT`` otherwise, so the year of an arrival or a departure is a
 dual-status year. The substantial presence test is approximated by the months of residence; the first-year choice
-and the closer-connection exception are not modeled. The §6013(g)/(h) election (``us_joint_election``) treats a
+and the closer-connection exception are not modeled. The §6013(g)/(h) election (:data:`RESIDENT_SPOUSE_ELECTION`) treats a
 non-resident alien married to a U.S. person as a U.S. person for the year, so the couple can file jointly.
 
 **What the return sees** (:class:`USIncomeView`, installed on each member's income ledger, ``IncomeLedger.view``):
@@ -30,7 +30,7 @@ non-resident alien married to a U.S. person as a U.S. person for the year, so th
 * FICA wages only where FICA applies, and self-employment income for the SECA tax only where it applies
   (:func:`us_covers`): work performed in the U.S. whoever the employer (§3121(b)); work abroad of a U.S. citizen or
   resident for an American employer (a U.S. job) or for a foreign affiliate under a §3121(l) agreement
-  (``section_3121l_affiliates``, by the affiliate's country); self-employment of anyone but a non-resident alien
+  (the job's ``covered_by_agreement``); self-employment of anyone but a non-resident alien
   (§1402(b)); in each case unless a totalization agreement assigns the work to the other country
   (:class:`~life_model.public_pension.CoverageRules`, §3101(c), §1401(c)).
 
@@ -88,8 +88,8 @@ __all__ = [
     "joint_filing_allowed",
     "resourced_category",
     "us_covers",
+    "us_election",
     "us_kinds",
-    "us_setting",
     "view_of",
 ]
 
@@ -178,8 +178,10 @@ _PFIC_TYPES = frozenset(
     {IncomeType.QUALIFIED_DIVIDEND, IncomeType.LONG_TERM_CAPITAL_GAIN, IncomeType.SHORT_TERM_CAPITAL_GAIN}
 )
 _PFIC_SOURCES = frozenset({"dividend", "brokerage_sale"})
-#: The election name of the foreign earned income exclusion (Form 2555), in ``people[].us`` or the U.S. profile.
-FEIE_ELECTION = "feie"
+#: The election of the foreign earned income exclusion (Form 2555).
+FEIE_ELECTION = "foreign_earned_income_exclusion"
+#: The §6013(g)/(h) election to treat a non-resident alien spouse as a U.S. resident.
+RESIDENT_SPOUSE_ELECTION = "nonresident_spouse_as_resident"
 #: The income source of the exclusion's adjustment entry (Form 2555 line 45, Schedule 1 line 8d).
 EXCLUSION_SOURCE = "foreign_earned_income_exclusion"
 
@@ -194,17 +196,10 @@ def feie(model: Any, year: int) -> "ForeignIncomeExclusion | None":
     return ForeignIncomeExclusion(float(limit), election=FEIE_ELECTION, categories=frozenset({"wages"}))
 
 
-def us_setting(person: Any, name: str, default: Any = None) -> Any:
-    """The person's U.S. setting ``name``: their U.S. profile's election of that name, else the field of their
-    ``people[].us`` spec block, else ``default``."""
+def us_election(person: Any, name: str, year: int) -> bool:
+    """Whether the person made the U.S. election ``name`` for tax year ``year``."""
     profile = us_record(person)
-    if profile is None:
-        return default
-    if name in profile.elections:
-        return profile.elections[name]
-    block = profile.spec_block
-    value = getattr(block, name, None) if block is not None else None
-    return default if value is None else value
+    return profile is not None and bool(profile.election(name, year))
 
 
 def _holds_us_status(person: Any, year: int, month: int) -> bool:
@@ -216,11 +211,11 @@ def _holds_us_status(person: Any, year: int, month: int) -> bool:
 
 def _elected_resident(person: Any, year: int) -> bool:
     """Whether a non-resident alien married to a U.S. person is treated as a U.S. person for ``year`` by the
-    §6013(g)/(h) election (``us_joint_election``, made by either spouse)."""
+    §6013(g)/(h) election (:data:`RESIDENT_SPOUSE_ELECTION`, made by either spouse)."""
     spouse = getattr(person, "spouse", None)
     if spouse is None:
         return False
-    if not (us_setting(person, "us_joint_election", False) or us_setting(spouse, "us_joint_election", False)):
+    if not any(us_election(member, RESIDENT_SPOUSE_ELECTION, year) for member in (person, spouse)):
         return False
     return any(_holds_us_status(spouse, year, m) or spouse.residence_at(year, m).country == US for m in range(1, 13))
 
@@ -275,6 +270,7 @@ def us_covers(
     year: int,
     month: int,
     posted: "tuple[int, int] | None" = None,
+    by_agreement: bool = False,
 ) -> bool:
     """Whether U.S. Social Security and Medicare (FICA, or the SECA tax) cover ``person``'s work in ``year``-``month``:
     performed in ``work``'s country for an employer (or a business) of ``employer``'s, by a detached worker posted
@@ -282,7 +278,7 @@ def us_covers(
 
     By U.S. law, an employee's work performed in the U.S. is covered whoever the employer (§3121(b)(A)); work abroad
     only for a U.S. citizen or resident working for an American employer (§3121(b)(B), §3121(h): a U.S. job) or for a
-    foreign affiliate of one under a §3121(l) agreement (``section_3121l_affiliates``, by the affiliate's country).
+    foreign affiliate of one under a §3121(l) agreement (``by_agreement``: the job's ``covered_by_agreement``).
     Self-employment is covered for anyone but a non-resident alien (§1402(b)). A citizen or resident is a U.S. citizen
     or green-card holder, or a person living in the U.S. that month (the joint-filing election does not reach these
     taxes: Treas. Reg. §1.6013-6(a)(1)). A totalization agreement with the other country concerned (where the work
@@ -295,8 +291,7 @@ def us_covers(
     elif work == US:
         covered = True
     else:
-        affiliates = us_setting(person, "section_3121l_affiliates", ()) or ()
-        covered = citizen_or_resident and (employer == US or employer in affiliates)
+        covered = citizen_or_resident and (employer == US or by_agreement)
     if not covered:
         return False
     other = next((country for country in (work, employer, lives) if country != US), None)
@@ -311,26 +306,30 @@ def us_covers(
     return country in (None, US)
 
 
-def _entry_work(entry: IncomeEntry) -> "tuple[str, str, tuple[int, int] | None]":
-    """``(work country, employer country, posting start)`` of a pay entry (a job's: :meth:`Job.income_source
+def _entry_work(entry: IncomeEntry) -> "tuple[str, str, tuple[int, int] | None, bool]":
+    """``(work country, employer country, posting start, covered by the employer's U.S. agreement)`` of a pay entry (a job's: :meth:`Job.income_source
     <life_model.work.job.Job.income_source>`)."""
     work = entry.source_country or US
     attributes = entry.attributes or {}
     posted = attributes.get("posted")
     start = None if posted is None else (int(posted[:4]), int(posted[5:7]))
-    return work, attributes.get("employer_country", work), start
+    by_agreement = US in attributes.get("covered_by_agreement", "").split()
+    return work, attributes.get("employer_country", work), start, by_agreement
 
 
 def fica_covered(person: Any, entry: IncomeEntry, year: int, month: int) -> bool:
     """Whether FICA applies to the wages ``entry`` books in ``year``-``month`` (:func:`us_covers`)."""
-    work, employer, posted = _entry_work(entry)
-    return us_covers(person, self_employed=False, work=work, employer=employer, year=year, month=month, posted=posted)
+    work, employer, posted, by_agreement = _entry_work(entry)
+    return us_covers(
+        person, self_employed=False, work=work, employer=employer, year=year, month=month, posted=posted,
+        by_agreement=by_agreement,
+    )  # fmt: skip
 
 
 def seca_covered(person: Any, entry: IncomeEntry, year: int, month: int) -> bool:
     """Whether the SECA tax applies to the self-employment income ``entry`` books in ``year``-``month``
     (:func:`us_covers`)."""
-    work, employer, _posted = _entry_work(entry)
+    work, employer, _posted, _by_agreement = _entry_work(entry)
     return us_covers(person, self_employed=True, work=work, employer=employer, year=year, month=month)
 
 
@@ -342,10 +341,10 @@ def job_covered(job: Any) -> bool:
         return True
     work, attributes = job.income_source()
     entry = IncomeEntry(IncomeType.WAGES, 0.0, source_country=work, attributes=attributes)
-    work, employer, posted = _entry_work(entry)
+    work, employer, posted, by_agreement = _entry_work(entry)
     return us_covers(
         job.owner, self_employed=job.kind == "self_employed", work=work, employer=employer, year=model.year,
-        month=model.month, posted=posted,
+        month=model.month, posted=posted, by_agreement=by_agreement,
     )  # fmt: skip
 
 
@@ -640,12 +639,13 @@ class USIncomeView:
         """The foreign earned income the person's Form 2555 election excludes: the foreign-source wages and
         self-employment income of the months abroad, up to the year's limit prorated by those months (0 without the
         election, or without the year's limit in the config)."""
-        if earned_abroad <= 0 or not us_setting(self.person, FEIE_ELECTION, False):
+        year = self.person.model.year
+        if earned_abroad <= 0 or not us_election(self.person, FEIE_ELECTION, year):
             return 0.0
-        exclusion = feie(self.person.model, self.person.model.year)
+        exclusion = feie(self.person.model, year)
         if exclusion is None:
             return 0.0
-        return exclusion.excluded(earned_abroad, self.person.model.year, self.abroad_months)
+        return exclusion.excluded(earned_abroad, year, self.abroad_months)
 
     # -- the non-resident months' FDAP income --------------------------------------------------------
 

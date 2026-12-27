@@ -14,6 +14,7 @@ Subcommands (``life-model <command> --help`` for the flags)::
     life-model reconcile SPEC --year Y [--actuals FILE]
     life-model compare SPEC (--change CHANGE.yaml | --set PATH=VALUE)... [--montecarlo N]
     life-model montecarlo SPEC [--n 1000] [--seed N] [--out DIR]
+    life-model migrate FILE... [--write | --output FILE]   # a spec file of an earlier format
     life-model schema
     life-model examples [--show NAME | --copy NAME DEST]
     life-model mcp                      # stdio MCP server (needs the 'mcp' extra)
@@ -527,6 +528,84 @@ def _reconcile(args: argparse.Namespace) -> tuple[dict, str]:
     return {"report": report.to_dict()}, report.to_markdown().rstrip()
 
 
+def _migrate_add(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("files", nargs="+", metavar="FILE", help="household spec file (.yaml/.yml/.json)")
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument(
+        "--write", action="store_true", help="replace each file, keeping the original beside it as FILE.bak"
+    )
+    target.add_argument("--output", metavar="FILE", help="write the migrated spec here instead (one FILE)")
+
+
+def _migrate(args: argparse.Namespace) -> tuple[dict, str]:
+    """Report what each file's migration changes, and write the results when asked. Every file is migrated and
+    checked before any is written."""
+    from .spec.migrate import MigrationError, migrate_text
+
+    if args.output and len(args.files) > 1:
+        raise api.InputError("--output takes one FILE; use --write for several")
+    results, rows, lines = [], [], []
+    for name in args.files:
+        path = Path(name).expanduser()
+        text = path.read_text(encoding="utf-8")
+        try:
+            result = migrate_text(text, "json" if path.suffix.lower() == ".json" else "yaml")
+        except MigrationError as error:
+            raise api.InputError(f"{name}: {error}") from None
+        findings = _schema_errors(result.text, path)
+        backup = path.with_name(path.name + ".bak")
+        if args.write and result.changes and backup.exists():
+            raise api.InputError(f"{name}: {backup} already exists; move it away first")
+        results.append((path, backup, text, result))
+        rows.append(
+            {
+                "file": str(path),
+                "changes": [{"from": c.old, "to": c.new} for c in result.changes],
+                "comments_kept": result.comments_kept,
+                "findings": [api.finding_dict(f) for f in findings],
+                "written": None,
+            }
+        )
+        lines.append(f"{name}: " + (f"{len(result.changes)} change(s)" if result.changes else "already current"))
+        lines += [f"  {change}" for change in result.changes]
+        if not result.comments_kept:
+            lines.append("  note: the file's layout cannot be edited in place, so its comments are not carried over")
+        if findings:
+            lines.append("  still not valid, for reasons the migration does not change:")
+            lines += [f"    {finding}" for finding in findings]
+    if args.output:
+        target = check_output_path(args.output)
+        if target.exists():
+            raise api.InputError(f"{args.output} already exists")
+        target.write_text(results[0][3].text, encoding="utf-8")
+        rows[0]["written"] = str(target)
+        lines.append(f"wrote {target}")
+    elif args.write:
+        for row, (path, backup, text, result) in zip(rows, results, strict=True):
+            if result.changes:
+                backup.write_text(text, encoding="utf-8")
+                path.write_text(result.text, encoding="utf-8")
+                row["written"] = str(path)
+                lines.append(f"wrote {path} (the original is {backup})")
+    elif any(result.changes for *_, result in results):
+        lines.append("nothing written: add --write to replace the file(s), or --output FILE")
+    return {"files": rows}, "\n".join(lines)
+
+
+def _schema_errors(text: str, path: Path) -> list:
+    """The schema errors of a spec file's text."""
+    from pydantic import ValidationError
+
+    from .spec import loads
+    from .spec.validate import _schema_findings
+
+    try:
+        loads(text, "json" if path.suffix.lower() == ".json" else "yaml")
+    except ValidationError as error:
+        return _schema_findings(error)
+    return []
+
+
 def _mcp_add(parser: argparse.ArgumentParser) -> None:
     pass
 
@@ -551,6 +630,7 @@ COMMANDS: list[Command] = [
     ),
     Command("compare", "run a spec with and without a change and report the deltas", _compare_add, _compare),
     Command("montecarlo", "run many seeded trials and report the success rate", _montecarlo_add, _montecarlo),
+    Command("migrate", "update spec files of an earlier format to the current one", _migrate_add, _migrate),
     Command("schema", "print the household spec JSON Schema", _schema_add, _schema),
     Command("examples", "list, show or copy the shipped example specs", _examples_add, _examples),
     Command("mcp", "serve the tools over MCP on stdio (pip install 'life-model[mcp]')", _mcp_add, _mcp),

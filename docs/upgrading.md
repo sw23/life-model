@@ -4,10 +4,17 @@ What to change in your code when a release moves, renames or removes something.
 
 ## Upgrading to 0.7.0
 
+### Household specs are in format 2
+
+Spec files from 0.6.0 and earlier must be migrated: `life-model migrate FILE --write` does it, keeping comments and
+results. A person's public pensions are entries of `people[].public_pensions`, tax elections are in the household's
+`tax_elections` with the years they are in effect, and the `people[].us` and `people[].canada` blocks are gone.
+[Migrating household specs](migrating-specs.md) lists every move, with the Python and country-pack changes.
+
 ### One residence entry
 
 `people[].residency` entries are one spec model, `life_model.spec.schema.Residence` (`from`, `country` and each
-country's region field), in place of a model per country. Household spec files need no change.
+country's region field), in place of a model per country. The entries themselves are written as before.
 
 - `schema.ResidenceEntry`, `USResidence` and `CAResidence` still name it, with a `DeprecationWarning`, for one release.
 - A country the registry does not know, or a region given in another country's field (`country: CA` with `state:`), is
@@ -110,7 +117,6 @@ warning. You need to change nothing, but new code, and code for another country,
 | `Mortgage.grandfathered_cap_for(cc)` and `Mortgage.set_grandfathered_cap(cc, value)` (one country's grandfathered balance, figured when asked), `Mortgage.grandfathered_caps` (those of the systems taxing the borrower, by country code) | `mortgage.grandfathered_cap`, read and set (the U.S. one: `grandfathered_cap_for("US")`) |
 | `Pension.monthly_exclusions`, `Pension.remaining_bases` (each taxing system's tax-free part of a payment and basis left, by country code) | `pension.monthly_exclusion`, `pension.remaining_basis` (the first taxing system's, in registry order: the U.S. for a U.S. taxpayer) |
 | `IncomeEntry.taxable_for(cc)` (what one system taxes of an entry) | `entry.amount` (what the U.S. return taxes) |
-| `people[].us.social_security` (and the other U.S. person fields under `people[].us`) | `people[].social_security` at the top level |
 | `life_model.supported_tools(model or spec)` | (new) |
 
 ### What else you may notice

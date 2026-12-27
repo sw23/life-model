@@ -81,7 +81,7 @@ def statements() -> dict[int, dict[str, float]]:
 
 def write_spec() -> None:
     spec = {
-        "spec_version": 1,
+        "spec_version": 2,
         "meta": {
             "name": "Synthetic backtest household",
             "description": "Synthetic example (not real data) for the 2020-2025 backtest: a single saver whose 401(k), "

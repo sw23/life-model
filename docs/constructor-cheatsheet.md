@@ -88,7 +88,7 @@ Each spec entry, the core class the builder constructs, the fields you must give
 | LifeInsurance (`kind: life`) | `LifeInsurance` | `policy`, `death_benefit`, `premium_monthly` | `premium_schedule='level'`, `group=False` |
 | GeneralInsurance (`kind: health`) | `Insurance` | `premium_annual`, `coverage_amount` | `company='Insurer'`, `deductible=0.0`, `elimination_months=3`, `benefits_taxable=False`, `benefit_growth_pct=0.0`, `waive_premium_in_claim=True` |
 | Marketplace | `MarketplaceCoverage` | `slcsp_monthly` | — |
-| SocialSecurity | `SocialSecurity` | — | `spousal_benefit=False`, `fra_from_birth_year=False`, `earnings_test=True` |
+| SocialSecurity | `SocialSecurity` | `program` | `spousal_benefit=False`, `fra_from_birth_year=False`, `earnings_test=True` |
 | Donation (`kind: donation`) | `Donation` | `charity`, `amount_annual` | `donation_type='cash'`, `tax_deductible=True`, `frequency_years=1` |
 | Child | `Child` | `name`, `birth_year` | `care_expenses_annual=0.0`, `interest_annual=0.0`, `dividends_annual=0.0` |
 | Dependent | `Dependent` | `name` | `relationship='parent'`, `gross_income_annual=0.0`, `support_annual=0.0`, `lives_with=False` |
@@ -107,7 +107,7 @@ The owner argument links the object to its owner (a `Person`, a `Job`, or the `m
 | `Family` (life_model.people.family) | `model` | `model` | `*withdrawal_order=None`, `*withdrawal_floors=None`, `*shared_waterfall=None` |
 | `Person` (life_model.people.person) | `family` | `family`, `name`, `age`, `retirement_age`, `spending` | `*gender=GenderAtBirth.OTHER`, `*mortality_mode=MortalityMode.IMMORTAL`, `*death_age=None`, `*state=None`, `*country=None`, `*jurisdiction=None`, `*birth=None`, `*residency=None`, `*citizenships=None`, `*widowed_year=None`, `*estimated_payments=None`, `*unpaid_bills_debt=0.0`, `*birth_day=None` |
 | `Spending` (life_model.people.person) | `model` | `model` | `base_annual=0`, `growth_pct=0`, `*categories=None`, `*schedule=None`, `*jurisdiction=None`, `*currency=None`, `*survivor_pct=0.0` |
-| `Job` (life_model.work.job) | `owner` | `owner`, `*company`, `*salary` | `*role='Employee'`, `*start_year=None`, `*end_year=None`, `*bonus=None`, `*raises=None`, `*kind='w2'`, `*expenses_annual=0.0`, `*payroll=None`, `*sep_account=None`, `*plan_contribution_percent=0.0`, `*sstb=False`, `*jurisdiction=None`, `*currency=None`, `*remote_from=None`, `*detached=False` |
+| `Job` (life_model.work.job) | `owner` | `owner`, `*company`, `*salary` | `*role='Employee'`, `*start_year=None`, `*end_year=None`, `*bonus=None`, `*raises=None`, `*kind='w2'`, `*expenses_annual=0.0`, `*payroll=None`, `*sep_account=None`, `*plan_contribution_percent=0.0`, `*sstb=False`, `*jurisdiction=None`, `*currency=None`, `*remote_from=None`, `*detached=False`, `*covered_by_agreement=None` |
 | `Salary` (life_model.work.job) | `model` | `model`, `*base_annual` | `*raise_pct=0`, `*bonus_pct=0`, `*bonus_month=None`, `*bonus=None`, `*raises=None` |
 | `StockPlan` (life_model.work.stock) | `job` | `job` | `*signon_value=0.0`, `*refresher_value=0.0`, `*refresher_start_year=1`, `*refresher_growth_pct=0.0`, `*schedule=None`, `*signon_schedule=None`, `*disposition='sell'`, `*growth_pct=None`, `*brokerage_account=None`, `*options=None`, `*existing_grants=None`, `*espp=None` |
 | `Bonus` (life_model.work.job) |  | — | `target_pct=0.0`, `fixed_annual=0.0`, `range_pct=None`, `signon=0.0` |

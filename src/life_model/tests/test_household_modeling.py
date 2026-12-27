@@ -187,7 +187,7 @@ def _sam(retirement_age: float, *, history: bool = True) -> dict:
     ss = {"pia_override_monthly": 2050, "claim_age": 67, "fra_from_birth_year": True}
     if history:
         ss["earnings_history"] = {year: min(90000, 40000 + (year - 2008) * 3000) for year in range(2008, 2026)}
-    data["people"][0]["social_security"] = ss
+    data["people"][0]["public_pensions"] = [{"program": "social_security", **ss}]
     return data
 
 

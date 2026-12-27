@@ -1,5 +1,5 @@
 # Household golden (synthetic, not real data). See ../README.md.
-spec_version: 1
+spec_version: 2
 meta:
   name: Young saver
   description: 'Household golden (synthetic): a young single worker saving in a 401(k), with a small cash gift.'

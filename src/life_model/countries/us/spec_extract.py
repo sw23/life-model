@@ -13,7 +13,8 @@
 * ``accounts``: the 401(k)s, traditional and Roth IRAs, HSAs, inherited pre-tax accounts and 529 plans;
 * ``insurance``: a health policy's ACA marketplace coverage (``marketplace``);
 * ``healthcare``: Medicare (``healthcare.medicare``);
-* ``person``: ``widowed_year``, ``estimated_payments``, ``social_security``, ``self_employment`` and the standing
+* ``public_pensions``: the Social Security entry;
+* ``person``: ``widowed_year``, ``estimated_payments``, ``self_employment`` and the standing
   Roth conversion (``roth_conversion``);
 * ``marriage``: the couple's filing status (``filing_status``).
 """
@@ -58,8 +59,8 @@ def roth_conversion_accounts(context: Any) -> list:
 
 
 def person_fields(context: Any) -> dict[str, Any]:
-    """The person's U.S. fields: ``widowed_year``, ``estimated_payments``, ``social_security``,
-    ``self_employment`` and ``roth_conversion``."""
+    """The person's U.S. fields: ``widowed_year``, ``estimated_payments``, ``self_employment`` and
+    ``roth_conversion``."""
     from ...spec import schema as s
     from .profile import us_record
 
@@ -69,7 +70,6 @@ def person_fields(context: Any) -> dict[str, Any]:
         if person.spouse_death_year is not None and person.spouse is None
         else None,
         "estimated_payments": estimated_payments_spec(getattr(us_record(person), "estimated_payments", None)),
-        "social_security": social_security(context),
         "self_employment": self_employment(context),
     }
     rc = person.roth_conversion_policy
@@ -84,8 +84,14 @@ def person_fields(context: Any) -> dict[str, Any]:
     return out
 
 
+def public_pensions(context: Any) -> list[Any]:
+    """The person's Social Security entry (none without it)."""
+    entry = social_security(context)
+    return [] if entry is None else [entry]
+
+
 def social_security(context: Any) -> Any:
-    """The person's ``social_security`` block: the claim age (as written, when a build-time claim event set it), the
+    """The person's Social Security entry: the claim age (as written, when a build-time claim event set it), the
     benefit flags and the earnings record (a statement PIA, a synthesized career or the history)."""
     from ...spec import schema as s
     from ...spec.events import is_claim
@@ -100,6 +106,7 @@ def social_security(context: Any) -> Any:
         if is_claim(event) and event.claimed_program == "social_security" and event.person == pid:
             claim = record["previous"]["claim_age"]
     flags = {
+        "program": "social_security",
         "spousal_benefit": ss.spousal_benefit,
         "fra_from_birth_year": ss.fra_from_birth_year,
         "earnings_test": ss.earnings_test,
@@ -353,6 +360,7 @@ EXTRACTORS = {
     "accounts": accounts,
     "insurance": insurance_fields,
     "healthcare": healthcare_fields,
+    "public_pensions": public_pensions,
     "person": person_fields,
     "marriage": marriage_fields,
 }

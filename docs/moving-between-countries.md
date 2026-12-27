@@ -152,7 +152,7 @@ it figures on its own basis record and a deemed disposition's gain, as capital g
 foreign-source.
 
 **`ForeignIncomeExclusion(limit, election, categories={"wages"}, stacking=True, prorate=True)`** is an election
-(`profile.elections[election]` in the system's country): foreign-source income of its categories up to the year's
+(`profile.elect(election)` in the system's country, for the tax years it is in effect): foreign-source income of its categories up to the year's
 limit, prorated by the months abroad, is left out of the base, and with `stacking` the rest is taxed at the rates it
 would bear on top of the excluded amount. The foreign tax on the excluded income is not creditable
 (`ForeignIncomeExclusion.creditable`: a tax of an excluded category keeps the share of the income left in the base; a
@@ -188,7 +188,7 @@ A system asked for its treatment of another country's account kind (`TaxSystem.t
 1. its own rule for the kind, when it has one;
 2. otherwise, when the treaty recognizes the kind's `account_class` (`"pension"`, `"tax_free_savings"`,
    `"education"`) for this country, with the owner's election when the recognition needs one
-   (`profile.elections`), a deferred treatment: growth not taxed, withdrawals of earnings ordinary income;
+   (`profile.election(name, year)`), a deferred treatment: growth not taxed, withdrawals of earnings ordinary income;
 3. otherwise its `ForeignAccountDefault`, when it declares one: growth taxed every year
    (`annual_growth`: the year's change in balance plus withdrawals less contributions, measured from the opening
    balance for an account opened during the year), withdrawals free, and a `taxable` account in the waterfall.
@@ -250,8 +250,8 @@ with more than one country; a U.S.-only household never reaches it.
 `RESIDENT` in the months they live in the U.S. and `CITIZEN_ABROAD` in the others: the U.S. runs after the residence
 country and credits its tax. Anyone else is `RESIDENT` in the months they live in the U.S. and `NONRESIDENT` in the
 others, so an arrival or departure year is a dual-status year. The §6013(g)/(h) election
-(`people[].us.us_joint_election`, or `profile("US").elections`) makes a non-resident alien married to a U.S. person a
-U.S. person for the year.
+(`tax_elections`, `election: nonresident_spouse_as_resident`) makes a non-resident alien married to a U.S. person a
+U.S. person for each year it is in effect.
 
 **What the U.S. return sees.** Each person's income ledger carries a U.S. view (`IncomeLedger.view`):
 
@@ -265,7 +265,7 @@ U.S. person for the year.
 - FICA wages are kept only where FICA applies (`us_covers`): work done in the U.S., whoever the employer
   (§3121(b)(A)); work abroad of a U.S. citizen or resident (a citizen or green-card holder, or a person living in the
   U.S. that month) for an American employer (a U.S. job, §3121(b)(B), (h)) or a foreign affiliate under a §3121(l)
-  agreement (`people[].us.section_3121l_affiliates`, by the affiliate's country). Self-employment income bears the
+  agreement (the job's `covered_by_agreement: [US]`). Self-employment income bears the
   SECA tax unless the person is a non-resident alien (§1402(b)). A totalization agreement's `CoverageRules` with the
   other country concerned then exempts work it gives to that country (§3101(c), §1401(c)); U.S. Social Security
   credits and FICA withheld from a U.S. job follow the same answer;
@@ -289,7 +289,7 @@ growth, an exchange gain) belongs to each month's state. The foreign tax credit 
 proportional limit against the regular tax and the AMT, a 1-year carryback and a 10-year carryforward in the head's
 U.S. profile; the income a treaty re-sources is foreign-source in a separate category for each treaty and category,
 IRC §904(d)(6), so the excess tax on other foreign income does not shelter it); it is the first nonrefundable credit. The
-foreign earned income exclusion is Form 2555 (`people[].us.feie`): foreign wages and self-employment income of the
+foreign earned income exclusion is Form 2555 (`tax_elections`, `election: foreign_earned_income_exclusion`): foreign wages and self-employment income of the
 months abroad up to the year's limit (`tax_years.<year>.foreign_earned_income_exclusion`), prorated by those
 months, with §911(f) stacking; the foreign tax on the excluded part is not creditable, and an IRA contribution is
 limited to the U.S.-taxable compensation (on a joint return, a spouse with less may use the couple's, less the other

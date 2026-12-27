@@ -111,7 +111,7 @@ class Article:
 class Recognition:
     """A foreign account class a country treats as deferred under the treaty (``account_class``, one of
     :data:`ACCOUNT_CLASSES`), when the owner made the election ``requires_election`` (None: automatic). The
-    election is read from the owner's profile for that country (``profile.elections``)."""
+    election is read from the owner's profile for that country (``profile.election``)."""
 
     account_class: str
     requires_election: str | None = None
