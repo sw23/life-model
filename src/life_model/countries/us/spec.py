@@ -9,8 +9,7 @@ The U.S. fragment uses the *legacy placement*: its fields sit at the top level (
 ``social_security``, ``filing_status``, ...). It registers the U.S. account kinds (a 401(k), the IRAs, an HSA, a
 529, an inherited pre-tax account) and events (``convert_to_roth``, ``claim_social_security``, ``expatriate``), and
 places them among the core fragment's where they have always been (:data:`AFTER`), so the assembled unions, the
-JSON Schema and ``docs/household-spec.md`` keep their order. Its residence entry is ``{from, country: US, state}``
-(:func:`residence`). Its person block, ``people[].us`` (:func:`person_block`), takes the U.S. person fields
+JSON Schema and ``docs/household-spec.md`` keep their order. Its person block, ``people[].us`` (:func:`person_block`), takes the U.S. person fields
 (:data:`BLOCK_ALIASES`; ``people[].us.social_security`` is ``people[].social_security``, given one way, and the
 person holds the value at the top level) and the U.S. elections of a person whose life crosses the border; the
 builder delivers a block holding elections to the person's U.S. profile, where
@@ -65,6 +64,11 @@ BLOCK_ALIASES = (
     "roth_conversion",
 )
 
+#: What to know about the codes of the region field, ``state``.
+REGION_HELP = (
+    "A state with a state tax pack, or 'DEFAULT'; unset is meta.default_state, and a state without a pack is an error."
+)
+
 #: Where the U.S. account kinds and events go among the core fragment's: ``{kind or action: what it follows}``.
 AFTER = {
     "401k": "brokerage",
@@ -76,24 +80,6 @@ AFTER = {
     "convert_to_roth": "change_contribution",
     "claim_social_security": "convert_to_roth",
 }
-
-
-@cache
-def residence() -> Any:
-    """The U.S. residence entry model, ``{from, country: US, state}`` (built once, after the schema's models)."""
-    from ...spec import schema as s
-
-    class USResidence(s.ResidenceEntry):
-        """A residence in the United States: {from: YYYY-MM, country: US, state: XX}."""
-
-        country: Literal["US"] = s.spec_field(description="The United States.")
-        state: str | None = s.spec_field(
-            None,
-            description="Two-letter state with a state tax pack, or 'DEFAULT'; defaults to meta.default_state. A "
-            "state without a pack is an error.",
-        )
-
-    return USResidence
 
 
 @cache
@@ -175,7 +161,7 @@ def fragment() -> Any:
 
     return SpecFragment(
         country="US",
-        residence=residence(),
+        region_help=REGION_HELP,
         person_block=person_block(),
         block_field="us",
         accounts=(

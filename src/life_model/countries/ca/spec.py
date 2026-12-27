@@ -7,8 +7,7 @@
 
 Canada contributes:
 
-* the residence entry ``{from: YYYY-MM, country: CA, province: XX}`` (and with it the ``province`` field of
-  ``people[]`` and the ``move`` event);
+* the region field ``province`` of a residence, of ``people[]`` and of the ``move`` event;
 * the person block ``people[].canada`` (``CanadaPerson``): the CPP statement, OAS residence before the run, TFSA
   and RRSP room, the pension-split election;
 * the blocks on a home (``housing[].canada``, ``CanadaHome``: the first-time buyer, the municipality) and on a job
@@ -27,6 +26,12 @@ from typing import Any
 
 from .accounts import CA_ACCOUNT_KINDS
 
+#: What to know about the codes of the region field, ``province``.
+REGION_HELP = (
+    "Any of the 13 province and territory codes validates, but a Canadian residence needs a province with a tax pack: "
+    "Ontario (ON)."
+)
+
 
 def fragment() -> Any:
     """The Canadian :class:`~life_model.spec.fragments.SpecFragment`."""
@@ -38,7 +43,7 @@ def fragment() -> Any:
     m = models()
     return SpecFragment(
         country="CA",
-        residence=m.CAResidence,
+        region_help=REGION_HELP,
         person_block=m.CanadaPerson,
         block_field="canada",
         item_blocks={"Home": m.CanadaHome, "Job": m.CanadaJob},

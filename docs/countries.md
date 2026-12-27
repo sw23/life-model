@@ -113,9 +113,10 @@ keeping U.S. outputs byte-identical, and the pack then fills it.
    behind `model.config`); registering a second such pack is refused with a `ValueError` naming both
    (`config/config_set.py`). A new pack's model extends `CountryConfigModel`, reads the shared neutral sections from
    `model.base_config`, and may reuse or extend the neutral section models of `config/models.py` for its own sections.
-3. **Spec fragment** (`spec_fragment=`, a zero-argument callable returning a `SpecFragment`): the residence entry
-   model (`{from, country: CC, <region field>}`), a person block, account kinds, events and elections. The schema
-   picks the fragments up at import; `scripts/generate_household_spec_docs.py` documents them. The builder delivers
+3. **Spec fragment** (`spec_fragment=`, a zero-argument callable returning a `SpecFragment`): a person block,
+   account kinds, events and elections. It needs no residence model: every country's residences are the one
+   `Residence` entry (`{from, country: CC, <region field>}`), which the schema gives the region field of each country
+   with a fragment. The schema picks the fragments up at import; `scripts/generate_household_spec_docs.py` documents them. The builder delivers
    a person's block to their profile for the country (`person.profile(cc).spec_block`), connecting the country.
    A fragment can also put a block on neutral items (`item_blocks`, `{"Home": model, "Job": model}`): it is the
    item's field `<block_field>` (`housing[].canada`, `jobs[].canada`, a `buy_home` event's `home.canada`), written
@@ -229,7 +230,7 @@ type-checked when the `Country` is made.
 | `mortality_table` | The residence country's life table (`MortalityTable`). | None: `q = 0`, and `no_mortality_table` for stochastic mortality. |
 | `realized_economy` | The currency's realized-economy series. No engine code reads it: the backtest reads `config/data/realized_economy.yaml`, by currency. | None. |
 | `realized_fx` | The pack's realized exchange-rate history: a mapping, or a zero-argument callable returning one, of `"BASE/QUOTE"` tables in the format of `config/data/realized_fx.yaml` (`monthly` and `annual_average`, units of the quote per unit of the base), read by an FX pair in `realized` mode (`fx.realized_fx`) beside that file's tables. A pair found in two places (the file and a pack, two packs, or a pair and its inverse) is a `ValueError` naming both when the pair is read. | None: no history. |
-| `spec_fragment` | A zero-argument callable returning the pack's `SpecFragment` (the next table). | None: the spec has no residence entry, block, kinds or events for the country. |
+| `spec_fragment` | A zero-argument callable returning the pack's `SpecFragment` (the next table). | None: the spec has no region field, block, kinds or events for the country. |
 | `profile_factory` | `(person, code) -> CountryProfile`: a person's record for the country. | A plain `CountryProfile`. |
 | `frame_columns` | The country's model-frame columns (`FrameColumn`s and titles of core columns it owns, or a zero-argument callable returning them, called once per registration). | None. |
 | `order` | Where the pack sorts among the discovered packs. | 100 (the U.S. is 0, Canada 10). |
@@ -257,7 +258,7 @@ is empty by default.
 | Slot | What it is |
 |---|---|
 | `country` | The country's code (None for the core fragment, `spec/core_fragment.py`). |
-| `residence` | The residence entry model, whose `country` is `Literal[<cc>]`. |
+| `region_help` | What a spec writer should know about the region codes (which have a tax pack, a default), added to the description of the region field on `Residence`, `Person` and `MoveEvent`. |
 | `person_block`, `block_field` | The person block model and its field name (`people[].canada`), delivered to the person's profile as `spec_block`. |
 | `item_blocks` | Blocks on neutral items, `{schema model name: block model}`, each at `<block_field>` of that model (`jobs[].canada`). |
 | `accounts`, `account_kinds` | Account models with a `kind` literal, and the codes of registered kinds written as the generic `{kind, country}` entry. |
@@ -1355,7 +1356,7 @@ What is real today:
   benefits run over the July-to-June benefit year that a return determines. A return is its income in CAD, the
   federal part, the province's part and the payroll contributions settled on it (`TaxPart`s), recorded as a
   `TaxResult` whose detail is a `CAReturn` with the form lines the parts report.
-- **The spec.** The residence entry `{from: YYYY-MM, country: CA, province: ON}`, the person block `people[].canada`
+- **The spec.** The region field `province` (`{from: YYYY-MM, country: CA, province: ON}`), the person block `people[].canada`
   (the CPP statement, OAS residence before the run, TFSA and RRSP room, the pension-split election), the registered
   account kinds `rrsp`, `spousal_rrsp`, `rrif`, `tfsa`, `fhsa`, `lira` and `rpp_dc` (`{kind: <code>, country: CA}`)
   and the events `convert_rrsp_to_rrif` and `hbp_withdrawal`. See "Canada (CA)" under Countries in

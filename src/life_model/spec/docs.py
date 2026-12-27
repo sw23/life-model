@@ -140,9 +140,8 @@ def _models_in_order() -> list[type[BaseModel]]:
 
     visit(s.HouseholdSpec)
     for fragment in fragments.fragments():  # models no spec field holds
-        for model in (fragment.residence, *fragment.elections):
-            if model is not None:
-                visit(model)
+        for model in fragment.elections:
+            visit(model)
     visit(s.RegisteredAccount)  # an account kind only while a country registers one
     return seen
 
@@ -186,8 +185,8 @@ def _owned_currencies() -> tuple[dict[type[BaseModel], str], dict[tuple[type[Bas
     """The currency the docs show for the money units of what a country owns: ``({model: currency}, {(model, field
     name): currency})``.
 
-    A country's fragment owns the models it registers (its residence entry, person and item blocks, events, accounts
-    and elections), the models under its legacy-placement fields, and every model only those reach. A model the
+    A country's fragment owns the models it registers (its person and item blocks, events, accounts and
+    elections), the models under its legacy-placement fields, and every model only those reach. A model the
     household spec reaches without passing through one of them is neutral, and so is a model two countries reach: its
     money units stay ``money`` (the holder's currency). A legacy-placement field is shown in its country's currency on
     the neutral model that holds it.
@@ -195,7 +194,7 @@ def _owned_currencies() -> tuple[dict[type[BaseModel], str], dict[tuple[type[Bas
     countries = [fragment for fragment in fragments.fragments() if fragment.country is not None]
     registered: dict[type[BaseModel], str] = {}
     for fragment in countries:
-        own = [fragment.residence, fragment.person_block, *fragment.item_blocks.values()]
+        own = [fragment.person_block, *fragment.item_blocks.values()]
         own += [*fragment.events, *fragment.accounts, *fragment.elections]
         registered.update((model, fragment.country) for model in own if model is not None)
     roots: dict[str, list[type[BaseModel]]] = {}
@@ -205,7 +204,7 @@ def _owned_currencies() -> tuple[dict[type[BaseModel], str], dict[tuple[type[Bas
         for path in fragment.legacy_fields:
             model, name = _legacy_field(path)
             fields[(model, name)] = fragment.country
-            # the field's own models, not another country's (people[].residency holds every residence entry)
+            # the field's own models, not another country's
             own += [m for m in _direct_models(model.model_fields[name].annotation) if m not in registered]
         roots[fragment.country] = own
     every_root = frozenset(model for models in roots.values() for model in models)
@@ -325,7 +324,8 @@ def _countries_section() -> list[str]:
         "## Countries\n",
         (
             "Each country pack contributes its part of the spec as a fragment (`life_model.spec.fragments`): its "
-            "residence entry, person block, account kinds, events and elections. Fields in a country's *legacy "
+            "region field, person block, account kinds, events and elections. Every country's residences are written "
+            f"with the one {_model_link(s.Residence)} entry. Fields in a country's *legacy "
             "placement* stay at the top level of the spec instead of in its block.\n"
         ),
         (
@@ -349,8 +349,6 @@ def _countries_section() -> list[str]:
         region = f"`{country.region_field}`" if country.region_field else "none"
         lines.append(f"Region field: {region}. Currency: {country.currency.code}.\n")
         items = []
-        if fragment.residence is not None:
-            items.append(f"Residence entry: {_model_link(fragment.residence)}.")
         if fragment.person_block is not None:
             items.append(f"Person block: `people[].{fragment.block_field}` ({_model_link(fragment.person_block)}).")
         own = _own_block_aliases(fragment)

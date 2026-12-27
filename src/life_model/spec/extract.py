@@ -1377,12 +1377,11 @@ def spec_from_model(model) -> s.HouseholdSpec:
     return _Extractor(model).run()
 
 
-def _residence_entry(when: str, place) -> s.SpecModel:
-    """``place`` as its country's residence entry (``{from, country, <region field>}``)."""
-    fragment = fragments.fragment_for(place.country)
-    if fragment is None or fragment.residence is None:
-        raise ValueError(f"{place.country} has no residence entry in the spec, so {place} cannot be written")
+def _residence_entry(when: str, place) -> s.Residence:
+    """``place`` as a spec residence (``{from, country, <region field>}``)."""
+    if fragments.fragment_for(place.country) is None:
+        raise ValueError(f"{place.country} has no part in the spec, so {place} cannot be written")
     data: dict[str, Any] = {"from": when, "country": place.country}
     if place.region is not None:
         data[fragments.region_field(place.country)] = place.region
-    return fragment.residence.model_validate(data)
+    return s.Residence.model_validate(data)

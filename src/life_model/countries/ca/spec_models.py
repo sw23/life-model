@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The Canadian spec models: the residence entry, the ``people[].canada`` block and the Canadian events.
+"""The Canadian spec models: the ``people[].canada`` block and the Canadian events.
 
 They declare the *shape* of a Canadian household's inputs. Each field and event says which feature reads it; the
 validator refuses a spec that uses a field or event whose feature is not filled in (``country_data_incomplete``).
@@ -29,7 +29,6 @@ PensionSplit = Literal["auto", "none"] | Annotated[float, Field(ge=0, le=50)]
 class CASpecModels(NamedTuple):
     """The Canadian spec models, by name."""
 
-    CAResidence: Any
     CanadaCPP: Any
     CanadaOAS: Any
     CanadaPerson: Any
@@ -43,16 +42,6 @@ class CASpecModels(NamedTuple):
 def models() -> CASpecModels:
     """The Canadian spec models (built once)."""
     from ...spec import schema as s
-
-    class CAResidence(s.ResidenceEntry):
-        """A residence in Canada: {from: YYYY-MM, country: CA, province: XX}."""
-
-        country: Literal["CA"] = s.spec_field(description="Canada.")
-        province: str | None = s.spec_field(
-            None,
-            description="Two-letter province or territory code. Any of the 13 validates, but a Canadian residence "
-            "needs a province with a tax pack: Ontario (ON).",
-        )
 
     class CanadaCPP(s.SpecModel):
         """The person's Canada Pension Plan statement (feature cpp)."""
@@ -145,7 +134,6 @@ def models() -> CASpecModels:
         )
 
     return CASpecModels(
-        CAResidence,
         CanadaCPP,
         CanadaOAS,
         CanadaPerson,

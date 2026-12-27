@@ -2,6 +2,21 @@
 
 What to change in your code when a release moves, renames or removes something.
 
+## Upgrading to 0.7.0
+
+### One residence entry
+
+`people[].residency` entries are one spec model, `life_model.spec.schema.Residence` (`from`, `country` and each
+country's region field), in place of a model per country. Household spec files need no change.
+
+- `schema.ResidenceEntry`, `USResidence` and `CAResidence` still name it, with a `DeprecationWarning`, for one release.
+- A country the registry does not know, or a region given in another country's field (`country: CA` with `state:`), is
+  now a validator finding with a fix (`unknown_country`, `wrong_region_field`), as it is for `people[].country` and
+  the `move` event, instead of a schema error.
+- An entry without a region is written without the field, instead of with a null one.
+- A country pack drops `SpecFragment(residence=)`: its region field comes from `Country.region_field`, and
+  `region_help` adds to the field's description.
+
 ## Upgrading to 0.6.0
 
 0.6.0 makes life-model multi-country: every country, the United States included, is a *pack* under

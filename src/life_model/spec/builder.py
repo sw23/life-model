@@ -680,7 +680,7 @@ class _Builder:
     def residency_entry(self, entry: Any) -> tuple:
         """A ``Person`` residency entry: the bare pair as it is (a U.S. state), an object entry parsed by its
         country."""
-        if not isinstance(entry, s.ResidenceEntry):
+        if not isinstance(entry, s.Residence):
             return tuple(entry)
         country = getattr(entry, "country", None)
         return (entry.from_, self.jurisdiction(country, fragments.region_values(entry)))

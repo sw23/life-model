@@ -299,7 +299,7 @@ def _owned(fragment) -> tuple[set, set]:
     legacy fields as ``(model, field name)``."""
     if fragment.country is None:
         return set(), set()
-    registered = [fragment.residence, fragment.person_block, *fragment.events, *fragment.accounts]
+    registered = [fragment.person_block, *fragment.events, *fragment.accounts]
     models = {model for model in [*registered, *fragment.item_blocks.values()] if model is not None}
     rows = set()
     for path in fragment.legacy_fields:

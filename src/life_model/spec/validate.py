@@ -749,7 +749,7 @@ class _SpecChecker:
 
     def entry_country(self, entry: Any) -> str:
         """The country of a residency entry: an object entry's ``country``, a bare pair's (a U.S. state)."""
-        if isinstance(entry, s.ResidenceEntry):
+        if isinstance(entry, s.Residence):
             return getattr(entry, "country", None) or self.default_country
         return pair_country(self.default_country)
 
@@ -1289,7 +1289,7 @@ class _SpecChecker:
             path = f"people[{i}]"
             countries.add(self.check_place(p.country, fragments.region_values(p), path) or self.default_country)
             for k, entry in enumerate(p.residency or ()):
-                if isinstance(entry, s.ResidenceEntry):
+                if isinstance(entry, s.Residence):
                     entry_path = f"{path}.residency[{k}]"
                     found = self.check_place(
                         getattr(entry, "country", None), fragments.region_values(entry), entry_path
@@ -1364,7 +1364,7 @@ class _SpecChecker:
         first = self._month(self.start, self.start_month)
         for i, p in enumerate(self.spec.people):
             for k, entry in enumerate(p.residency or ()):
-                when = entry.from_ if isinstance(entry, s.ResidenceEntry) else entry[0]
+                when = entry.from_ if isinstance(entry, s.Residence) else entry[0]
                 code = self.entry_country(entry)
                 year, month = (int(part) for part in when.split("-"))
                 index = self._month(year, month)
@@ -1477,7 +1477,7 @@ class _SpecChecker:
         for i, p in enumerate(self.spec.people):
             add(self.first_country(p), f"people[{i}]", stochastic[p.id])
             for k, entry in enumerate(p.residency or ()):
-                if isinstance(entry, s.ResidenceEntry):
+                if isinstance(entry, s.Residence):
                     add(getattr(entry, "country", None), f"people[{i}].residency[{k}]", stochastic[p.id])
         for i, event in enumerate(self.spec.events):
             if isinstance(event, s.MoveEvent) and event.country is not None:
@@ -1547,7 +1547,7 @@ class _SpecChecker:
         for p in self.spec.people:
             entries = [(start, self.first_country(p))]
             for entry in p.residency or ():
-                when = entry.from_ if isinstance(entry, s.ResidenceEntry) else entry[0]
+                when = entry.from_ if isinstance(entry, s.Residence) else entry[0]
                 country = self.entry_country(entry)
                 year, month = (int(part) for part in when.split("-"))
                 entries.append((self._month(year, month), country))

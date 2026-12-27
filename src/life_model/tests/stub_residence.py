@@ -3,19 +3,17 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""Test fixture: a stub country, Stubland (``ZZ``), whose region field is ``district``, with a residence fragment.
+"""Test fixture: a stub country, Stubland (``ZZ``), whose region field is ``district``, with a spec fragment.
 
 ``register_stubland(case)`` registers the country and its spec fragment for one test and removes both in the
 test's cleanup.
 """
 
 import unittest
-from typing import Literal
 
 from ..countries import Country, register_country, unregister_country
 from ..currency import Currency
 from ..spec import fragments as fr
-from ..spec import schema as s
 
 STUBLAND = Country(
     code="ZZ",
@@ -27,15 +25,8 @@ STUBLAND = Country(
 )
 
 
-class StublandResidence(s.ResidenceEntry):
-    """A residence in Stubland: {from: YYYY-MM, country: ZZ, district: N}."""
-
-    country: Literal["ZZ"]
-    district: str | None = s.spec_field(None, description="Stubland district code.")
-
-
 def stubland_fragment() -> fr.SpecFragment:
-    return fr.SpecFragment(country="ZZ", residence=StublandResidence)
+    return fr.SpecFragment(country="ZZ")
 
 
 def register_stubland(case: unittest.TestCase) -> Country:

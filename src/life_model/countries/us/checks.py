@@ -77,7 +77,7 @@ def check_states(checker: Any) -> None:
         if p.country in (None, US):  # another country's 'state' is a region-field error (check_residence)
             check(p.state, f"people[{i}].state")
         for k, entry in enumerate(p.residency or ()):
-            if not isinstance(entry, s.ResidenceEntry):
+            if not isinstance(entry, s.Residence):
                 check(entry[1], f"people[{i}].residency[{k}]")
             elif getattr(entry, "country", None) == US:
                 check(getattr(entry, "state", None), f"people[{i}].residency[{k}].state")

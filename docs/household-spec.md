@@ -48,7 +48,7 @@ refused once the claim has started or when it would start before that month.
 
 ## Countries
 
-Each country pack contributes its part of the spec as a fragment (`life_model.spec.fragments`): its residence entry, person block, account kinds, events and elections. Fields in a country's *legacy placement* stay at the top level of the spec instead of in its block.
+Each country pack contributes its part of the spec as a fragment (`life_model.spec.fragments`): its region field, person block, account kinds, events and elections. Every country's residences are written with the one [Residence](#residence) entry. Fields in a country's *legacy placement* stay at the top level of the spec instead of in its block.
 
 A country's *registered account kinds* (an RRSP, a TFSA) have no model of their own: each is written with the generic [RegisteredAccount](#registeredaccount) entry, `{kind: <code>, country: <country>}`, and its rules are the kind's.
 
@@ -58,7 +58,6 @@ The account kinds and events every country shares come from the core fragment (`
 
 Region field: `state`. Currency: USD.
 
-- Residence entry: [USResidence](#usresidence).
 - Person block: `people[].us` ([USPerson](#usperson)).
 - Person fields: `people[].us.widowed_year`, `people[].us.estimated_payments`, `people[].us.social_security`, `people[].us.self_employment`, `people[].us.roth_conversion`. Each may also be written at the top level of the person (`people[].widowed_year`), its legacy placement: the same field, given one way.
 - Also accepted: `people[].us.healthcare` for `people[].healthcare`, a neutral field holding some of this country's legacy-placement fields: the same field, given one way.
@@ -70,7 +69,6 @@ Region field: `state`. Currency: USD.
 
 Region field: `province`. Currency: CAD.
 
-- Residence entry: [CAResidence](#caresidence).
 - Person block: `people[].canada` ([CanadaPerson](#canadaperson)).
 - Events: `convert_rrsp_to_rrif`, `hbp_withdrawal`.
 - Registered account kinds ([RegisteredAccount](#registeredaccount)): `rrsp`, `spousal_rrsp`, `rrif`, `tfsa`, `fhsa`, `lira`, `rpp_dc`.
@@ -216,7 +214,7 @@ Builds: `Person`.
 | `retirement_age` | number | age | **required** | `Person.retirement_age` | Age at which every job stops. |
 | `state` | string (optional) |  | — | `Person.state` | Two-letter state of residence with a state tax pack, or 'DEFAULT' (the flat default rate, chosen deliberately); defaults to meta.default_state. A state without a pack is an error. |
 | `country` | string (optional) |  | — | `Person.country` | Country of residence in the first month (ISO 3166-1 alpha-2); unset is meta.default_country (the United States unless set), and unset with 'state' is the United States, whose region field is 'state'. Another country's region is given in its own field (see Countries), and a U.S. state with another country is an error. |
-| `residency` | list[list[string, string] \\| one of: [USResidence](#usresidence), [CAResidence](#caresidence)] (optional) |  | — | `Person.residency` | Moves: [[YYYY-MM, state], ...] (a U.S. state) or {from: YYYY-MM, country: XX, <region field>: ...} entries (any country's residence entry; see Countries), the residence from each month on (before the first, 'country' and 'state'). A year with a move files part-year state returns: wages by the months worked in each state, other income by residence when received. |
+| `residency` | list[list[string, string] \\| [Residence](#residence)] (optional) |  | — | `Person.residency` | Moves: [[YYYY-MM, state], ...] (a U.S. state) or {from: YYYY-MM, country: XX, <region field>: ...} entries (any country's residence entry; see Countries), the residence from each month on (before the first, 'country' and 'state'). A year with a move files part-year state returns: wages by the months worked in each state, other income by residence when received. |
 | `citizenship` | list[string \\| [Citizenship](#citizenship)] (optional) |  | — | `Person.citizenships` | Citizenships: country codes, or {country, kind, from} entries. Unset: a citizen of the first residence country only (the validator warns when the household involves more than one country). |
 | `widowed_year` | integer (optional) | year | — | `Person.widowed_year` | Legacy placement of `us.widowed_year` ([USPerson](#usperson)), the canonical spelling: the same field, given one way. The year a spouse died before the run: qualifying surviving spouse for the two following years while a dependent child lives with the person. |
 | `estimated_payments` | [EstimatedPayments](#estimatedpayments) (optional) |  | — | `Person.estimated_payments` | Legacy placement of `us.estimated_payments` ([USPerson](#usperson)), the canonical spelling: the same field, given one way. Federal estimated tax payments. |
@@ -238,29 +236,20 @@ Builds: `Person`.
 | `contribution_plans` | list[[ContributionPlan](#contributionplan)] (optional) |  | — | `ContributionPlan` | Recurring contributions (person.add_contribution_plan). |
 | `savings_policy` | [SavingsPolicy](#savingspolicy) (optional) |  | — | `SavingsPolicy` | Surplus sweep above a cash floor (person.savings_policy). |
 | `roth_conversion` | [RothConversion](#rothconversion) (optional) |  | — | `RothConversionPolicy` | Legacy placement of `us.roth_conversion` ([USPerson](#usperson)), the canonical spelling: the same field, given one way. A standing yearly Roth conversion (person.roth_conversion_policy). |
-| `province` | string (optional) |  | — |  | Region of residence in the first month with country CA: the province code (see Countries). |
+| `province` | string (optional) |  | — |  | Region of residence in the first month with country CA: the province code (see Countries). Any of the 13 province and territory codes validates, but a Canadian residence needs a province with a tax pack: Ontario (ON). |
 | `us` | [USPerson](#usperson) (optional) |  | — |  | United States (US) fields of this person. |
 | `canada` | [CanadaPerson](#canadaperson) (optional) |  | — |  | Canada (CA) fields of this person. |
 
-## USResidence
+## Residence
 
-A residence in the United States: {from: YYYY-MM, country: US, state: XX}.
-
-| Field | Type | Unit | Default | Maps to | Description |
-|---|---|---|---|---|---|
-| `from` | string | YYYY-MM | **required** |  | The month the residence starts (YYYY-MM). |
-| `country` | `"US"` |  | **required** |  | The United States. |
-| `state` | string (optional) |  | — |  | Two-letter state with a state tax pack, or 'DEFAULT'; defaults to meta.default_state. A state without a pack is an error. |
-
-## CAResidence
-
-A residence in Canada: {from: YYYY-MM, country: CA, province: XX}.
+A residence from a month on, in any country: {from: YYYY-MM, country: XX, <region field>: ...} (the object form of people[].residency). The region goes in the country's own field (see Countries); another country's is an error.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `from` | string | YYYY-MM | **required** |  | The month the residence starts (YYYY-MM). |
-| `country` | `"CA"` |  | **required** |  | Canada. |
-| `province` | string (optional) |  | — |  | Two-letter province or territory code. Any of the 13 validates, but a Canadian residence needs a province with a tax pack: Ontario (ON). |
+| `country` | string |  | **required** |  | Country of residence (ISO 3166-1 alpha-2). |
+| `state` | string (optional) |  | — |  | Region of residence with country US: the state code (see Countries). A state with a state tax pack, or 'DEFAULT'; unset is meta.default_state, and a state without a pack is an error. |
+| `province` | string (optional) |  | — |  | Region of residence with country CA: the province code (see Countries). Any of the 13 province and territory codes validates, but a Canadian residence needs a province with a tax pack: Ontario (ON). |
 
 ## Citizenship
 
@@ -1436,7 +1425,7 @@ Move: change state (or country) of residence, end a rental, and/or buy or sell a
 | `sell_home` | string (optional) |  | — |  | Id of a home that is sold. |
 | `buy_home` | [Home](#home) (optional) |  | — |  | A home bought now (always paid from accounts). |
 | `new_rental` | [Rental](#rental) (optional) |  | — |  | A rental that starts now. |
-| `province` | string (optional) |  | — |  | New region of residence with country CA: the province code (see Countries). |
+| `province` | string (optional) |  | — |  | New region of residence with country CA: the province code (see Countries). Any of the 13 province and territory codes validates, but a Canadian residence needs a province with a tax pack: Ontario (ON). |
 
 ## BuyHomeEvent
 

@@ -28,6 +28,7 @@ Conventions (enforced by the field types and :mod:`life_model.spec.validate`):
   field means removing its marker and teaching the builder and extractor to map it.
 """
 
+import warnings
 from calendar import monthrange
 from datetime import date
 from decimal import Decimal
@@ -3162,13 +3163,20 @@ class SelfEmployment(SpecModel):
 # --- People --------------------------------------------------------------------------------------
 
 
-class ResidenceEntry(SpecModel):
-    """Base of every country's residence entry (the object form of people[].residency): the month it starts.
-    Each country's entry adds ``country`` and that country's region field."""
+class Residence(SpecModel):
+    """A residence from a month on, in any country: {from: YYYY-MM, country: XX, <region field>: ...} (the object form
+    of people[].residency). The region goes in the country's own field (see Countries); another country's is an
+    error."""
 
+    # ``_assemble`` adds each country's region field.
     _KEYS = {"from_": "from"}
 
     from_: YearMonth = spec_field(alias="from", description="The month the residence starts (YYYY-MM).", unit="YYYY-MM")
+    country: str = spec_field(description="Country of residence (ISO 3166-1 alpha-2).")
+
+
+#: An item of ``people[].residency``: the U.S. ``[YYYY-MM, state]`` pair, or a :class:`Residence`.
+ResidencyEntry = tuple[YearMonth, str] | Residence
 
 
 class Citizenship(SpecModel):
@@ -3243,7 +3251,7 @@ class Person(SpecModel):
         "an error.",
         core="Person.country",
     )
-    residency: list["ResidencyEntry"] | None = spec_field(
+    residency: list[ResidencyEntry] | None = spec_field(
         None,
         description="Moves: [[YYYY-MM, state], ...] (a U.S. state) or {from: YYYY-MM, country: XX, <region field>: "
         "...} entries (any country's residence entry; see Countries), the residence from each month on (before "
@@ -4005,10 +4013,6 @@ from . import fragments as _fragments
 Account: Any = None
 #: Every event (``HouseholdSpec.events``), discriminated by ``action``.
 Event: Any = None
-#: Every country's residence entry, discriminated by ``country`` (None until a fragment registers one).
-Residence: Any = None
-#: An item of ``people[].residency``: the U.S. ``[YYYY-MM, state]`` pair, or a :data:`Residence` entry.
-ResidencyEntry: Any = None
 #: Every country's election, discriminated by ``election`` (None until a fragment registers one).
 Election: Any = None
 #: Every event action name, in schema order.
@@ -4022,6 +4026,8 @@ _ITEM_BLOCK_MODELS: dict[type, None] = {}
 #: The region fields ``_assemble`` added to ``Person`` and ``MoveEvent`` (a country's region field that is not
 #: already one of their fields, such as a stub country's ``district``).
 _REGION_FIELDS: tuple[str, ...] = ()
+#: The region fields ``_assemble`` added to ``Residence``: every country's.
+_RESIDENCE_REGIONS: tuple[str, ...] = ()
 #: The person fields a country's person block also takes (``SpecFragment.block_aliases``): ``{block field: (block
 #: model, names)}``.
 _BLOCK_ALIASES: dict[str, tuple[type[BaseModel], tuple[str, ...]]] = {}
@@ -4066,9 +4072,25 @@ def _region_fields(found: tuple) -> dict[str, list[str]]:
 
 def _region_field_info(name: str, countries: list[str], what: str) -> FieldInfo:
     codes = ", ".join(countries)
-    return FieldInfo.from_annotated_attribute(
-        str | None, spec_field(None, description=f"{what} with country {codes}: the {name} code (see Countries).")
-    )
+    notes = [f"{what} with country {codes}: the {name} code (see Countries)."]
+    notes += [note for country in countries if (note := _fragments.fragment_for(country).region_help)]
+    return FieldInfo.from_annotated_attribute(str | None, spec_field(None, description=" ".join(notes)))
+
+
+def _assemble_residence(found: tuple) -> None:
+    """Give ``Residence`` every country's region field, in place of the previous assembly's; each is written only
+    when set."""
+    global _RESIDENCE_REGIONS
+    for name in _RESIDENCE_REGIONS:
+        Residence.__pydantic_fields__.pop(name)
+    regions: dict[str, list[str]] = {}
+    for fragment in found:
+        name = None if fragment.country is None else _fragments.region_field(fragment.country)
+        if name is not None:
+            regions.setdefault(name, []).append(fragment.country)
+    for name, countries in regions.items():
+        Residence.__pydantic_fields__[name] = _region_field_info(name, countries, "Region of residence")
+    _RESIDENCE_REGIONS = Residence._OMIT_WHEN_NONE = tuple(regions)
 
 
 def _set_registered_kinds(codes: tuple[str, ...]) -> None:
@@ -4081,8 +4103,7 @@ def _set_registered_kinds(codes: tuple[str, ...]) -> None:
 
 def _assemble() -> None:
     """Build the fragment unions, region fields and person blocks, and rebuild the models that hold them."""
-    global Account, Event, Residence, ResidencyEntry, Election, EVENT_ACTIONS, _PERSON_BLOCKS, _REGION_FIELDS
-    global _BLOCK_ALIASES
+    global Account, Event, Election, EVENT_ACTIONS, _PERSON_BLOCKS, _REGION_FIELDS, _BLOCK_ALIASES
     found = _fragments.fragments()
     events = _fragments.union_members("events", "action")
     accounts = _fragments.union_members("accounts", "kind")
@@ -4093,12 +4114,9 @@ def _assemble() -> None:
         accounts.append(RegisteredAccount)
     Account = _union(accounts, "kind")
     Event = _union(events, "action")
-    Residence = _union([fragment.residence for fragment in found if fragment.residence is not None], "country")
-    ResidencyEntry = tuple[YearMonth, str] if Residence is None else tuple[YearMonth, str] | Residence
     Election = _union([model for fragment in found for model in fragment.elections], "election")
     EVENT_ACTIONS = tuple(action for model in events for action in _fragments.discriminator_values(model, "action"))
     _set_annotation(Person, "accounts", list[Account])
-    _set_annotation(Person, "residency", list[ResidencyEntry] | None)
     _set_annotation(AddAccountEvent, "account", Account)
     _set_annotation(HouseholdSpec, "events", list[Event])
     for name in _PERSON_BLOCKS + _REGION_FIELDS:
@@ -4149,7 +4167,8 @@ def _assemble() -> None:
     # Person's own optional fields, then the region fields, then the blocks
     Person._OMIT_WHEN_NONE = own + _REGION_FIELDS + _PERSON_BLOCKS
     _assemble_item_blocks(found)
-    containers = (ChangeJobEvent, BuyHomeEvent, Person, MoveEvent, AddAccountEvent, HouseholdSpec)
+    _assemble_residence(found)
+    containers = (Residence, ChangeJobEvent, BuyHomeEvent, Person, MoveEvent, AddAccountEvent, HouseholdSpec)
     for model in (*_ITEM_BLOCK_MODELS, *containers):
         model.model_rebuild(force=True)
 
@@ -4183,11 +4202,13 @@ def _assemble_item_blocks(found) -> None:
 
 
 def __getattr__(name: str) -> Any:
-    """A registered country's residence entry model by its class name (``USResidence``): each is defined in its
-    country's pack."""
-    for fragment in _fragments.fragments():
-        if fragment.residence is not None and fragment.residence.__name__ == name:
-            return fragment.residence
+    """The residence models of 0.6.0, now the one :class:`Residence`: their base (``ResidenceEntry``) and each country's
+    (its code before ``Residence``). Deprecated, and removed one release later."""
+    from ..countries import known_countries
+
+    if name == "ResidenceEntry" or name in {f"{country.code}Residence" for country in known_countries()}:
+        warnings.warn(f"{__name__}.{name} is deprecated; use Residence", DeprecationWarning, stacklevel=2)
+        return Residence
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 

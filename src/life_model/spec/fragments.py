@@ -8,10 +8,10 @@
 The core fragment (:mod:`life_model.spec.core_fragment`, ``country`` None) registers the account kinds and events
 every country shares. A pack describes its own part of the spec as a :class:`SpecFragment`:
 
-* ``residence``: its residence entry model, discriminated on ``country`` (``{from: 2031-04, country: US,
-  state: NY}``), the object form of ``people[].residency``; it subclasses ``schema.ResidenceEntry`` (the
-  ``from`` month) and adds ``country`` and the country's region field. The schema also adds the region
-  field (``Country.region_field``) to ``people[]`` and the ``move`` event when it is not already there;
+* its region field: every country's residences are the one ``schema.Residence`` (``{from: 2031-04, country: US,
+  state: NY}``, the object form of ``people[].residency``), to which the schema adds the region field of each country
+  with a fragment (``Country.region_field``), as it does to ``people[]`` and the ``move`` event when it is not already
+  there. ``region_help`` says what a spec writer should know about the codes;
 * ``person_block``: its person-level block model, the field ``people[].<block_field>``. The builder delivers a
   person's block to their profile for the country (``CountryProfile.spec_block``), where the pack reads it;
 * ``item_blocks``: its blocks on neutral items, ``{schema model name: block model}`` (``{"Home": ..., "Job":
@@ -59,8 +59,8 @@ every country shares. A pack describes its own part of the spec as a :class:`Spe
 * ``check_points``: its validator checks that run among the neutral ones, by check point (:data:`CHECK_POINTS`), so
   their findings come where the household's other findings about the same person, event or year are.
 
-:mod:`life_model.spec.schema` builds the ``Account``, ``Event``, ``Residence`` and ``Election``
-unions and the person blocks from :func:`fragments`: the core fragment first, then the countries' in
+:mod:`life_model.spec.schema` builds the ``Account``, ``Event`` and ``Election`` unions,
+the region fields and the person blocks from :func:`fragments`: the core fragment first, then the countries' in
 registration order of the known countries, each model placed by ``after`` when it names one, so the schema is
 deterministic. A built-in pack supplies its fragment through ``Country.spec_fragment`` (a zero-argument
 callable), which the schema loads at import. A test registers a stub country's fragment with
@@ -202,8 +202,9 @@ class SpecFragment:
 
     #: ISO 3166-1 alpha-2 code of a registered country; None for the core fragment.
     country: str | None
-    #: The residence entry model; its ``country`` field is ``Literal[<country>]``.
-    residence: type[BaseModel] | None = None
+    #: What a spec writer should know about the country's region codes, added to the description of the region field
+    #: the schema gives ``Residence``, ``Person`` and ``MoveEvent`` (which regions have a tax pack, a default).
+    region_help: str | None = None
     #: The person-level block model, placed at ``people[].<block_field>``; a person's block is delivered to their
     #: profile for the country (``CountryProfile.spec_block``) when the household is built.
     person_block: type[BaseModel] | None = None
@@ -250,8 +251,8 @@ class SpecFragment:
     check_points: Mapping[str, Callable[..., Any]] = field(default_factory=dict, hash=False)
 
     def __post_init__(self) -> None:
-        if self.country is None and (self.residence, self.person_block, self.block_field) != (None, None, None):
-            raise ValueError("the core fragment has no residence entry or person block")
+        if self.country is None and (self.region_help, self.person_block, self.block_field) != (None, None, None):
+            raise ValueError("the core fragment has no regions or person block")
         if self.person_block is not None and self.block_field is None:
             raise ValueError(f"fragment {self.country}: person_block and block_field must be given together")
         if self.item_blocks and self.block_field is None:
@@ -302,10 +303,6 @@ class SpecFragment:
                 raise ValueError(f"fragment {self.country}: a builder for {action!r}, which is not one of its events")
             if not callable(build):
                 raise TypeError(f"fragment {self.country}: the builder for {action!r} is not callable")
-        if self.residence is not None and discriminator_values(self.residence, "country") != (self.country,):
-            raise ValueError(
-                f"fragment {self.country}: the residence model's 'country' must be Literal[{self.country!r}]"
-            )
         for models, key in ((self.accounts, "kind"), (self.events, "action"), (self.elections, "election")):
             for model in models:
                 if not discriminator_values(model, key):
