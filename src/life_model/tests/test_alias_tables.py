@@ -333,7 +333,7 @@ class TestRecordsOnlyWhenAsked(unittest.TestCase):
         profile = CountryProfile(None, "ZZ")
         profile.on_marriage(None)
         profile.on_widowhood_over()
-        self.assertEqual(profile.elections, {})
+        self.assertEqual(profile.elections, [])
 
 
 class TestTheRulesOffThePerson(unittest.TestCase):

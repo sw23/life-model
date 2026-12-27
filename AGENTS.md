@@ -190,12 +190,13 @@ fixtures use only synthetic names (a test enforces an allowlist). A pre-commit h
   (`TaxResult.taxed_by_source`) and re-sourced income, each system's source tax by the months a system taxes the
   person's worldwide income. The U.S. side is `countries/us/cross_border.py`: the U.S. view of a person's income
   (`IncomeLedger.view`, installed only in a model with more than one country), `USReturnAbroad` on a return (Form
-  1116, Form 2555, FDAP tax), and the elections in `people[].us`. See
+  1116, Form 2555, FDAP tax), and the U.S. elections of the spec's `tax_elections`. See
   [docs/moving-between-countries.md](docs/moving-between-countries.md).
 - **Country profiles.** Per-person state that belongs to one country lives in `person.profile(cc)`, a
   `CountryProfile` made by the pack's `Country.profile_factory` when the country first connects to the person
-  (residence, citizenship, an account or job, or a country block in the spec, `people[].canada`, which the builder
-  delivers as `profile.spec_block`), and kept after they leave. The U.S. one, `USProfile`
+  (residence, citizenship, an account or job, a public pension entry or a tax election), and kept after they leave. The
+  builder delivers `people[].public_pensions` entries as `profile.pension_inputs[program]` and makes each of
+  `tax_elections` with `profile.elect(name, value, first_year=, last_year=)`; rules ask `profile.election(name, year)`. The U.S. one, `USProfile`
   (`countries/us/profile.py`), holds the filing status, returns, AGI history, carryforwards, estimated-payment
   policy, payment records and the April balance; the old attribute names on `Person` (`person.filing_status`, ...)
   are the U.S. pack's alias entries over it (`countries/us/aliases.py`), and pack code reads `us_profile(person)`.
@@ -333,9 +334,11 @@ notes go in the git-ignored `CLAUDE.local.md`.
   `model.config`) are the pack's alias table (`countries/us/aliases.py`): permanent, but code in the pack reads
   `us_profile(person)`, the filing unit and the pack's functions, and neutral code uses the neutral API
   (`model.financial_config`, `model.base_config`, `model.country_config(cc)`, `model.year_config_for(cc, year)`).
-  The U.S. spec keys stay at the top level permanently; `people[].us` takes the U.S. person fields too.
-  `people[].healthcare` is a neutral block (only its `medicare` and `medicaid` switches are U.S. fields;
-  `people[].us.healthcare` is also accepted). The bare `state` spellings (`people[].state`, bare residency pairs,
+  A spec field sits on what it describes: there is one `Person`, with no block per country, so a choice on a return is
+  a `tax_elections` item, a pension record a `public_pensions` entry, and an employer's or an account's fact is on the
+  job or account. Moving or renaming a spec field raises `SPEC_VERSION`: extend `spec/migrate.py`, run
+  `life-model migrate --write` on the repo's own specs, and update `docs/migrating-specs.md`.
+  `people[].healthcare` is a neutral block (only its `medicare` and `medicaid` switches are U.S. fields). The bare `state` spellings (`people[].state`, bare residency pairs,
   `meta.default_state`, `Person(state=)`) name the country whose spec fragment keeps the field
   (`spec.residence.legacy_owner`), and two fragments may not keep the same legacy field.
 - **The neutral audit and the acceptance tests.** `tests/test_neutral_audit.py` scans the source of every module

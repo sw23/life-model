@@ -199,8 +199,7 @@ def _person_spec(prefix: str, kwargs: dict[str, Any]) -> dict[str, Any] | None:
                 "pretax_balance": g("retirement_balance"),
                 "pretax_contrib_pct": g("retirement_contrib"),
                 # "Company match (% of pay)" is a dollar-for-dollar match on deferrals up to that
-                # percent of pay: one 100% tier (the deprecated company_match_pct meant a percent
-                # *of the deferral*).
+                # percent of pay: one 100% tier.
                 "match_tiers": [{"match_pct": 100, "up_to_pay_pct": g("company_match")}]
                 if g("company_match") > 0
                 else None,

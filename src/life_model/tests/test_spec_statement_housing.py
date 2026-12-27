@@ -87,7 +87,8 @@ class TestStatementLoansInTheSpec(unittest.TestCase):
     def test_home_inputs_heloc_and_card_round_trip(self):
         data = _homeowner(origination="2024-03")
         home = data["people"][0]["housing"][0]
-        home.update({"current_value": 650000, "cost_basis": 610000, "purchase_year": 2024, "pmi": False})
+        home.update({"current_value": 650000, "cost_basis": 610000, "purchase_year": 2024})
+        home["mortgage"]["pmi"] = False
         home["expenses"].update({"assessed_value": 500000, "assessment_growth_cap_pct": 2, "property_tax_pct": 1.2})
         del home["expenses"]["property_tax_annual"]
         data["people"][0]["debts"] = [

@@ -145,9 +145,8 @@ def _homeowner(event: dict) -> dict:
                 "kind": "home",
                 "id": "home",
                 "purchase_price": 300000,
-                "pmi": False,
                 "expenses": {},
-                "mortgage": {"original_amount": 200000, "term_months": 360, "rate_pct": 7},
+                "mortgage": {"original_amount": 200000, "term_months": 360, "rate_pct": 7, "pmi": False},
             }
         ]
     )

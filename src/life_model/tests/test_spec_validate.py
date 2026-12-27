@@ -79,29 +79,34 @@ class TestSpecErrors(unittest.TestCase):
         self.assertEqual(validate_spec(minimal(retirement_age=35, jobs=[])), [])
 
     def test_social_security_claim_below_62(self):
-        data = minimal(retirement_age=55, social_security={"earnings_history": {2020: 1}})
+        data = minimal(
+            retirement_age=55, public_pensions=[{"program": "social_security", "earnings_history": {2020: 1}}]
+        )
         self.assertEqual(codes(validate_spec(data)), ["ss_claim_too_early"])
-        data = minimal(social_security={"claim_age": 60})
+        data = minimal(public_pensions=[{"program": "social_security", "claim_age": 60}])
         self.assertEqual(codes(validate_spec(data)), ["ss_claim_too_early"])
-        data = minimal(social_security={"claim_age": 67})
+        data = minimal(public_pensions=[{"program": "social_security", "claim_age": 67}])
         data["meta"]["end_year"] = 2070
         data["events"] = [{"at": {"age": 61}, "person": "alex", "action": "claim_social_security"}]
         self.assertEqual(codes(validate_spec(data)), ["ss_claim_too_early"])
 
     def test_social_security_earnings_before_1978(self):
         # Credits before 1978 were earned per calendar quarter, which a yearly earnings record does not give.
-        ss = {"claim_age": 70, "fra_from_birth_year": True, "earnings_history": {1977: 9000, 1978: 10000}}
-        data = minimal(age=70, jobs=[], social_security=ss)
+        ss = {
+            "program": "social_security",
+            "claim_age": 70,
+            "fra_from_birth_year": True,
+            "earnings_history": {1977: 9000, 1978: 10000},
+        }
+        data = minimal(age=70, jobs=[], public_pensions=[ss])
         findings = validate_spec(data)
         self.assertEqual(codes(findings), ["ss_earnings_before_1978"])
         self.assertEqual(findings[0].level, ERROR)
-        self.assertEqual(findings[0].path, "people[0].social_security.earnings_history")
+        self.assertEqual(findings[0].path, "people[0].public_pensions[0].earnings_history")
         self.assertIn("1977", findings[0].message)
         self.assertIn("1978", findings[0].fix)
-        data["people"][0]["us"] = {"social_security": data["people"][0].pop("social_security")}
-        self.assertEqual([f.path for f in validate_spec(data)], ["people[0].us.social_security.earnings_history"])
         # The record from 1978 on is accepted, and the engine runs it.
-        data = minimal(age=70, jobs=[], social_security={**ss, "earnings_history": {1978: 10000}})
+        data = minimal(age=70, jobs=[], public_pensions=[{**ss, "earnings_history": {1978: 10000}}])
         self.assertEqual(validate_spec(data), [])
         build_model(spec_of(data), seed=1).run()
 
@@ -176,7 +181,7 @@ class TestSpecErrors(unittest.TestCase):
         data = _couple()
         data["people"][0].update(age=60, birth="1966-01")
         data["people"][1].update(age=65, birth="1961-01")
-        data["people"][0]["social_security"] = {"claim_age": 67}
+        data["people"][0]["public_pensions"] = [{"program": "social_security", "claim_age": 67}]
         data["meta"]["end_year"] = 2040
         data["events"] = [
             {"at": {"age": 65, "person": "bo"}, "person": "alex", "action": "claim_social_security"},
@@ -280,10 +285,10 @@ class TestSpecWarnings(unittest.TestCase):
 
         base = {"original_amount": 300000, "rate_pct": 6, "term_years": 30}
         self.assertEqual(home(base), [])
-        self.assertEqual(home({**base, "start_year": 2018}), ["mortgage_inconsistent"])  # no balance
-        self.assertEqual(home({**base, "start_year": 2018, "balance": 265000}), [])
-        self.assertEqual(home({**base, "start_year": 2018, "balance": 120000}), ["mortgage_inconsistent"])
-        self.assertEqual(home({**base, "start_year": 1990, "balance": 10000}), ["mortgage_inconsistent"])
+        self.assertEqual(home({**base, "origination": "2018-06"}), [])
+        self.assertEqual(home({**base, "origination": "2018-06", "balance": 265000}), [])
+        self.assertEqual(home({**base, "origination": "2018-06", "balance": 120000}), [])  # prepaid
+        self.assertEqual(home({**base, "origination": "2018-06", "balance": 290000}), ["loan_terms"])
         self.assertEqual(home({**base, "payment_monthly": 2600}), ["mortgage_inconsistent"])  # escrow included
 
     def test_rent_left_at_core_default(self):

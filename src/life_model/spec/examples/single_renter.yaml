@@ -1,6 +1,6 @@
 # Synthetic example household (not real data): a single renter early in a career, saving in a
 # 401k and a Roth IRA, paying down a student loan, and buying a condo in 2031.
-spec_version: 1
+spec_version: 2
 meta:
   name: Single renter
   description: Synthetic example. A 29-year-old renter in California with a student loan who buys a
@@ -74,9 +74,10 @@ people:
     premium_annual: 180
     coverage_amount: 30000
     deductible: 500
-  social_security:
-    claim_age: 67
-    assumed_career_start_age: 22
+  public_pensions:
+    - program: social_security
+      claim_age: 67
+      assumed_career_start_age: 22
   healthcare:
     medical_costs: true
     medicare: true
@@ -98,7 +99,6 @@ events:
       original_amount: 270000
       rate_pct: 6.25
       term_years: 30
-      start_year: 2031
     expenses:
       property_tax_pct: 1.1
       insurance_pct: 0.3

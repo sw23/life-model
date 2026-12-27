@@ -17,8 +17,12 @@ without one a profile is this empty container. The U.S. pack's is
 :class:`~life_model.countries.us.profile.USProfile`, which holds the U.S. tax state that
 ``Person`` also exposes under its legacy attribute names (an alias table, below).
 
-A person's block of a country's fields in the household spec (``people[].canada``) is delivered to their profile
-for that country as :attr:`CountryProfile.spec_block` when the household is built, where the pack reads it.
+**Elections** (:class:`ElectionTerm`) are choices on the country's tax return, each in effect for some tax years: a
+foreign income exclusion, a treaty election that makes a foreign account deferred. :meth:`CountryProfile.elect` makes
+one and :meth:`CountryProfile.election` answers what was chosen for a year.
+
+A person's ``public_pensions`` entries in the household spec are delivered to their profile for each program's country
+as :attr:`CountryProfile.pension_inputs` when the household is built, where the pack reads them.
 
 **Alias tables.** A pack may give neutral classes attribute names of its own (``Country.aliases``, an
 :class:`AliasTable`): legacy spellings such as ``person.filing_status`` or ``unit.agi()``, which read the pack's
@@ -38,7 +42,37 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from .person import Person
 
-__all__ = ["Alias", "AliasTable", "CountryProfile", "accepts_aliases", "installed_alias"]
+__all__ = ["Alias", "AliasTable", "CountryProfile", "ElectionTerm", "accepts_aliases", "installed_alias"]
+
+
+@dataclass(frozen=True)
+class ElectionTerm:
+    """An election in effect from ``first_year`` to ``last_year`` (tax years, inclusive; None: open-ended)."""
+
+    #: The election's name in its country's tax system.
+    name: str
+    #: What was chosen; True for an election that is only made.
+    value: Any = True
+    first_year: int | None = None
+    last_year: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.first_year is not None and self.last_year is not None and self.last_year < self.first_year:
+            raise ValueError(f"election {self.name!r} ends in {self.last_year}, before it starts in {self.first_year}")
+
+    def covers(self, year: int) -> bool:
+        """Whether the election is in effect for tax year ``year``."""
+        return (self.first_year is None or self.first_year <= year) and (
+            self.last_year is None or year <= self.last_year
+        )
+
+    def overlaps(self, other: "ElectionTerm") -> bool:
+        """Whether both are the same election with a tax year in common."""
+        return (
+            self.name == other.name
+            and (self.last_year is None or other.first_year is None or other.first_year <= self.last_year)
+            and (other.last_year is None or self.first_year is None or self.first_year <= other.last_year)
+        )
 
 
 class CountryProfile:
@@ -65,18 +99,37 @@ class CountryProfile:
         #: What the country's health system remembers about the person, kept across a move away and
         #: back: the U.S. ``"medicare_enrolled"`` month, for example.
         self.health: dict[str, Any] = {}
-        #: The person's block of this country's fields in the household spec (``people[].<block_field>``, the
-        #: country fragment's ``person_block`` model), which the spec builder delivers here; None without one.
-        self.spec_block: Any = None
-        #: The person's elections in the country's tax system, by name (``True`` when made): a foreign income
-        #: exclusion, a treaty election that makes a foreign account deferred.
-        self.elections: dict[str, Any] = {}
+        #: The person's ``public_pensions`` entries of the household spec for this country's programs, by program,
+        #: which the spec builder delivers here.
+        self.pension_inputs: dict[str, Any] = {}
+        #: The person's elections in the country's tax system (:meth:`elect` adds one).
+        self.elections: list[ElectionTerm] = []
         #: Foreign tax the country's credit could not use, by credit category and the year it was paid:
         #: ``{category: {year: amount}}`` in the country's currency (:class:`~life_model.cross_border.ForeignTaxCredit`
         #: carries it back and forward).
         self.foreign_tax_carryovers: dict[str, dict[int, float]] = {}
         #: The credit limit a year left unused, ``{category: {year: amount}}``, for a later year's carryback.
         self.foreign_tax_unused_limits: dict[str, dict[int, float]] = {}
+
+    def elect(
+        self, name: str, value: Any = True, *, first_year: int | None = None, last_year: int | None = None
+    ) -> ElectionTerm:
+        """Make the election ``name`` for the tax years ``first_year`` to ``last_year`` (inclusive; None: open-ended).
+        ``ValueError`` when the person already made it for one of those years."""
+        term = ElectionTerm(name, value, first_year, last_year)
+        if any(term.overlaps(made) for made in self.elections):
+            raise ValueError(f"{getattr(self.person, 'name', None)} already made the {name!r} election for those years")
+        self.elections.append(term)
+        return term
+
+    def election(self, name: str, year: int, default: Any = None) -> Any:
+        """What the person chose in the election ``name`` for tax year ``year``; ``default`` when they did not make
+        it."""
+        return next((term.value for term in self.elections if term.name == name and term.covers(year)), default)
+
+    def elections_in_effect(self) -> list[ElectionTerm]:
+        """The person's elections as a household spec writes them: a pack's profile adds one its state implies."""
+        return self.elections
 
     def on_marriage(self, spouse: "Person") -> None:
         """The person married ``spouse``: a pack's profile updates the elections that follow a marriage (none here)."""

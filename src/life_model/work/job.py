@@ -250,6 +250,7 @@ class Job(LifeModelAgent):
         currency: str | None = None,
         remote_from: "Sequence[str] | None" = None,
         detached: bool = False,
+        covered_by_agreement: "Sequence[str] | None" = None,
     ):
         """Job
 
@@ -291,6 +292,9 @@ class Job(LifeModelAgent):
             detached: The employer sent the owner to work in another country for a while (a detached worker): a
                 totalization agreement keeps the employer's country's social security for its period
                 (:class:`~life_model.public_pension.CoverageRules`).
+            covered_by_agreement: Countries (ISO codes) whose social security covers the job because the employer
+                agreed to it with them, though the job is in another country (a foreign affiliate of an American
+                employer with an IRC §3121(l) agreement: ``["US"]``).
 
         Every argument after ``owner`` is keyword-only.
         """
@@ -306,6 +310,8 @@ class Job(LifeModelAgent):
         self.remote_from: tuple[str, ...] = tuple(remote_from or ())
         #: Whether the employer sent the owner to work in another country (a detached worker).
         self.detached = bool(detached)
+        #: Countries whose social security covers the job by an agreement the employer made with them.
+        self.covered_by_agreement: tuple[str, ...] = tuple(covered_by_agreement or ())
         self.owner = owner
         self.company = company
         self.role = role
@@ -489,12 +495,16 @@ class Job(LifeModelAgent):
         sourced where the work is performed (:attr:`work_country`). When that is not the job's own country the
         attributes name the employer's country (``"employer_country"``) and, for a detached job, the first month of
         the posting there (``"posted"``, ``"YYYY-MM"``: from the owner's arrival in that country on the residence
-        timeline, or the job's start when later)."""
+        timeline, or the job's start when later). A job covered by its employer's agreement names those countries
+        (``"covered_by_agreement"``, space-separated)."""
         work = self.work_country
         own = self.jurisdiction.country
+        attributes = {}
+        if self.covered_by_agreement:
+            attributes["covered_by_agreement"] = " ".join(self.covered_by_agreement)
         if work == own:
-            return own, None
-        attributes = {"employer_country": own}
+            return own, attributes or None
+        attributes["employer_country"] = own
         if self.detached:
             year, month = self._posting_start(work)
             attributes["posted"] = f"{year}-{month:02d}"

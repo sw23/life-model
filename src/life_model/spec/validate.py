@@ -140,22 +140,18 @@ def warnings_of(findings: list[Finding]) -> list[Finding]:
 # --- Generic walks ---------------------------------------------------------------------------------
 
 
-def spelled_path(model: Any, path: str, name: str) -> str:
-    """The path of field ``name`` of the spec model at ``path`` as the spec wrote it: a person field given in a
-    country's person block (``SpecFragment.block_aliases``) is ``people[0].us.social_security``, else
-    ``people[0].social_security``."""
-    block = (getattr(model, "_in_block", None) or {}).get(name)
-    where = f"{block}.{name}" if block is not None else name
-    return f"{path}.{where}" if path else where
+def pension_path(person: s.Person, path: str, program: str) -> str:
+    """The path of the ``public_pensions`` entry for ``program`` of the spec person at ``path``."""
+    index = next(k for k, entry in enumerate(person.public_pensions) if entry.program == program)
+    return f"{path}.public_pensions[{index}]"
 
 
 def _walk(obj: Any, path: str):
-    """Yield ``(path, model)`` for every spec model nested in ``obj`` (a field given in a country's person block is
-    reached at the path the spec wrote, :func:`spelled_path`)."""
+    """Yield ``(path, model)`` for every spec model nested in ``obj``."""
     if isinstance(obj, BaseModel):
         yield path, obj
         for name in type(obj).model_fields:
-            yield from _walk(getattr(obj, name), spelled_path(obj, path, name))
+            yield from _walk(getattr(obj, name), f"{path}.{name}" if path else name)
     elif isinstance(obj, (list, tuple)):
         for index, item in enumerate(obj):
             yield from _walk(item, f"{path}[{index}]")
@@ -233,7 +229,10 @@ def _schema_findings(error: ValidationError) -> list[Finding]:
     findings = []
     for err in error.errors():
         loc = ""
-        for part in err["loc"]:
+        parts = err["loc"]
+        for i, part in enumerate(parts):
+            if part == "job" and i > 1 and parts[i - 2] == "jobs":
+                continue  # the tag of an item of jobs without a kind: not a field of the file
             if isinstance(part, int):
                 loc += f"[{part}]"
             else:
@@ -352,6 +351,9 @@ class _SpecChecker:
         self.check_births()
         self.check_people()
         self.check_marriages()
+        self.check_tax_elections()
+        self.check_estimated_payments()
+        self.check_prior_residence()
         self.check_events()
         self.check_unmarried_adults()
         self.check_growth()
@@ -437,9 +439,7 @@ class _SpecChecker:
             if p.children:
                 needs.append(("children", f"{path}.children", "children"))
             if care is not None and care.long_term_care:
-                needs.append(
-                    ("long_term_care", f"{spelled_path(p, path, 'healthcare')}.long_term_care", "long-term care")
-                )
+                needs.append(("long_term_care", f"{path}.healthcare.long_term_care", "long-term care"))
             dies = (
                 p.id in dies_by_event
                 or p.mortality == "stochastic"
@@ -454,7 +454,7 @@ class _SpecChecker:
                     care.medical_costs or care.medical_costs_annual is not None or care.medicare or care.long_term_care
                 )
             ):
-                needs.append(("end_of_life", spelled_path(p, path, "healthcare"), "a death with healthcare costs"))
+                needs.append(("end_of_life", f"{path}.healthcare", "a death with healthcare costs"))
             for country in self.lived_in(p):
                 try:
                     levels = self.config_set.cost_levels(country)
@@ -480,7 +480,7 @@ class _SpecChecker:
             care = p.healthcare
             if any(policy.kind == "ltc" for policy in p.insurance) and (care is None or not care.long_term_care):
                 self.warn(
-                    f"{spelled_path(p, path, 'healthcare')}.long_term_care",
+                    f"{path}.healthcare.long_term_care",
                     f"{p.name} has a long-term-care policy but no long-term-care need is modeled, so the policy "
                     "only pays premiums and never a benefit.",
                     "add healthcare: {long_term_care: true} (the care hazard and costs the policy reimburses), or "
@@ -495,7 +495,7 @@ class _SpecChecker:
             )
             if dies and not has_care:
                 self.warn(
-                    spelled_path(p, path, "healthcare"),
+                    f"{path}.healthcare",
                     f"{p.name} can die during the run but has no healthcare block, so no funeral or final-year "
                     "medical costs are charged at death.",
                     "add healthcare: {medical_costs: true, medicare: true} (the funeral and a final-year medical "
@@ -749,7 +749,7 @@ class _SpecChecker:
 
     def entry_country(self, entry: Any) -> str:
         """The country of a residency entry: an object entry's ``country``, a bare pair's (a U.S. state)."""
-        if isinstance(entry, s.ResidenceEntry):
+        if isinstance(entry, s.Residence):
             return getattr(entry, "country", None) or self.default_country
         return pair_country(self.default_country)
 
@@ -1289,7 +1289,7 @@ class _SpecChecker:
             path = f"people[{i}]"
             countries.add(self.check_place(p.country, fragments.region_values(p), path) or self.default_country)
             for k, entry in enumerate(p.residency or ()):
-                if isinstance(entry, s.ResidenceEntry):
+                if isinstance(entry, s.Residence):
                     entry_path = f"{path}.residency[{k}]"
                     found = self.check_place(
                         getattr(entry, "country", None), fragments.region_values(entry), entry_path
@@ -1323,6 +1323,28 @@ class _SpecChecker:
         self.check_spouse_countries()
         self.check_moves()
 
+    def check_tax_elections(self) -> None:
+        """Each election is a person's of the household, and a person makes one at most once for a tax year."""
+        for i, made in enumerate(self.spec.tax_elections):
+            path = f"tax_elections[{i}]"
+            if made.person not in self.people:
+                self.error(f"{path}.person", f"unknown person {made.person!r}", code="unknown_reference")
+                continue
+            for k, other in enumerate(self.spec.tax_elections[:i]):
+                if (
+                    (other.person, other.election) == (made.person, made.election)
+                    and (other.until is None or made.from_ is None or made.from_ <= other.until)
+                    and (made.until is None or other.from_ is None or other.from_ <= made.until)
+                ):
+                    self.error(
+                        path,
+                        f"{made.person} already makes the {made.election} election for some of these years "
+                        f"(tax_elections[{k}]).",
+                        "end the earlier one with 'until', or start this one after it.",
+                        "duplicate_election",
+                    )
+                    break
+
     def check_moves(self) -> None:
         """A move between countries: warn ``spending_converted_on_move`` for each budget converted into
         the new currency, error when nothing converts it (``missing_fx_pair``) or grows it after the move
@@ -1330,21 +1352,22 @@ class _SpecChecker:
         (``new_spending_without_country_change``). A move into an unregistered country is ``check_place``'s
         ``unknown_country`` (``unsupported_country`` for a registered country the engine cannot simulate)."""
         known = {c.code for c in known_countries()}
-        jobs = [(f"people[{i}].jobs[{k}]", job) for i, p in enumerate(self.spec.people) for k, job in enumerate(p.jobs)]
+        jobs = [(f"people[{i}].jobs[{k}]", job) for i, p in enumerate(self.spec.people) for k, job in p.wage_jobs]
         jobs += [
             (f"events[{i}].new_job", event.new_job)
             for i, event in enumerate(self.spec.events)
             if isinstance(event, s.ChangeJobEvent) and event.new_job is not None
         ]
         for path, job in jobs:
-            for k, code in enumerate(job.remote_from or ()):
-                if code not in known:
-                    self.error(
-                        f"{path}.remote_from[{k}]",
-                        f"unknown country {code!r} in remote_from",
-                        f"use one of {sorted(known)} (ISO 3166-1 alpha-2).",
-                        "unknown_country",
-                    )
+            for field in ("remote_from", "covered_by_agreement"):
+                for k, code in enumerate(getattr(job, field) or ()):
+                    if code not in known:
+                        self.error(
+                            f"{path}.{field}[{k}]",
+                            f"unknown country {code!r} in {field}",
+                            f"use one of {sorted(known)} (ISO 3166-1 alpha-2).",
+                            "unknown_country",
+                        )
         by_id = {e.id: e for e in self.spec.events if e.id is not None}
         people = {p.id: p for p in self.spec.people}
         # Each person's country, as moves and dated residency entries change it (an entry that changes the country
@@ -1364,7 +1387,7 @@ class _SpecChecker:
         first = self._month(self.start, self.start_month)
         for i, p in enumerate(self.spec.people):
             for k, entry in enumerate(p.residency or ()):
-                when = entry.from_ if isinstance(entry, s.ResidenceEntry) else entry[0]
+                when = entry.from_ if isinstance(entry, s.Residence) else entry[0]
                 code = self.entry_country(entry)
                 year, month = (int(part) for part in when.split("-"))
                 index = self._month(year, month)
@@ -1477,7 +1500,7 @@ class _SpecChecker:
         for i, p in enumerate(self.spec.people):
             add(self.first_country(p), f"people[{i}]", stochastic[p.id])
             for k, entry in enumerate(p.residency or ()):
-                if isinstance(entry, s.ResidenceEntry):
+                if isinstance(entry, s.Residence):
                     add(getattr(entry, "country", None), f"people[{i}].residency[{k}]", stochastic[p.id])
         for i, event in enumerate(self.spec.events):
             if isinstance(event, s.MoveEvent) and event.country is not None:
@@ -1547,7 +1570,7 @@ class _SpecChecker:
         for p in self.spec.people:
             entries = [(start, self.first_country(p))]
             for entry in p.residency or ():
-                when = entry.from_ if isinstance(entry, s.ResidenceEntry) else entry[0]
+                when = entry.from_ if isinstance(entry, s.Residence) else entry[0]
                 country = self.entry_country(entry)
                 year, month = (int(part) for part in when.split("-"))
                 entries.append((self._month(year, month), country))
@@ -1689,7 +1712,7 @@ class _SpecChecker:
                         "fund.",
                         "bonds_as_bank",
                     )
-            if p.jobs and p.retirement_age < p.age:
+            if p.wage_jobs and p.retirement_age < p.age:
                 self.error(
                     f"{path}.retirement_age",
                     f"retirement_age {p.retirement_age:g} is below age {p.age}; every job stops in the first year.",
@@ -1716,18 +1739,7 @@ class _SpecChecker:
                     "set growth_pct: economy (follows inflation) or a percentage.",
                     "zero_growth",
                 )
-            for j, account in enumerate(p.accounts):
-                if isinstance(account, s.Job401k) and account.company_match_pct:
-                    pct = account.company_match_pct
-                    self.warn(
-                        f"{path}.accounts[{j}].company_match_pct",
-                        f"company_match_pct is deprecated: {pct:g} means a {pct:g}% match on each deferred dollar, "
-                        f"capped at {pct:g}% of pay.",
-                        f"use match_tiers; a dollar-for-dollar match up to {pct:g}% of pay is "
-                        f"[{{match_pct: 100, up_to_pay_pct: {pct:g}}}].",
-                        "deprecated_match",
-                    )
-            for j, job in enumerate(p.jobs):
+            for j, job in p.wage_jobs:
                 if job.raise_pct == 0:
                     self.warn(
                         f"{path}.jobs[{j}].raise_pct",
@@ -1843,8 +1855,7 @@ class _SpecChecker:
                     )
         self.at("person:pensions", index, p, path)
         if any(isinstance(e, s.DisabilityEvent) and e.person == p.id for e in self.spec.events) and not any(
-            isinstance(policy, s.GeneralInsurance) and policy.kind == "disability" and policy.benefit_pct
-            for policy in p.insurance
+            isinstance(policy, s.DisabilityInsurance) and policy.benefit_pct for policy in p.insurance
         ):
             self.warn(
                 f"{path}.insurance",
@@ -1880,7 +1891,7 @@ class _SpecChecker:
                     "remove the contribution percentages, or name the job offering the plan.",
                     "standalone_401k_contributions",
                 )
-            if account.match_tiers or account.company_match_pct:
+            if account.match_tiers:
                 self.error(
                     f"{path}.match_tiers",
                     "a 401k without a job has no employer match.",
@@ -1938,7 +1949,7 @@ class _SpecChecker:
                 self.error(f"{ppath}.bucket", "bucket is for 401k plans.")
             if plan.source == "payroll" and kind not in ("401k", "hsa"):
                 self.error(f"{ppath}.source", "payroll contributions go to a 401k or an HSA; use source: bank.")
-            if plan.source == "payroll" and kind == "hsa" and not p.jobs:
+            if plan.source == "payroll" and kind == "hsa" and not p.wage_jobs:
                 self.error(f"{ppath}.source", f"{p.name} has no W-2 job to deduct the HSA contribution from.")
             rules_kind = find_kind(kind)
             if plan.max_out and (rules_kind is None or not has_room(rules_kind)):
@@ -2032,18 +2043,13 @@ class _SpecChecker:
                 return False
             payment -= escrow
         term = m.term_months if m.term_months is not None else (None if m.term_years is None else m.term_years * 12)
-        origination = m.origination
-        start_year = getattr(m, "start_year", None)
-        legacy_origin = start_year is not None and m.balance is None and m.payments_made is None
-        if origination is None and legacy_origin and start_year < self.start:
-            origination = f"{start_year}-01"
         try:
             resolve_loan_terms(
                 rate_pct=m.rate_pct if rate_pct is None else rate_pct,
                 as_of=as_of or (self.start, self.start_month),
                 original_amount=m.original_amount,
                 term_months=term,
-                origination=origination,
+                origination=m.origination,
                 payments_made=m.payments_made,
                 remaining_months=m.remaining_months,
                 current_balance=m.balance,
@@ -2084,15 +2090,8 @@ class _SpecChecker:
             return
         if m.original_amount is None or m.term_years is None or m.origination is not None:
             return  # statement inputs: resolved (and checked) above
-        origin = m.start_year if m.start_year is not None else self.start
-        elapsed = self.start - origin
+        # A new loan: its payment is the amortized one, unless the statement's includes escrow.
         payment = _amortized_payment(m.original_amount, rate_pct, m.term_years)
-        if origin > self.start:
-            self.warn(
-                f"{path}.start_year",
-                f"the mortgage originates in {origin}, after the start year.",
-                code="mortgage_inconsistent",
-            )
         payment_off = m.payment_monthly is not None and payment > 0 and abs(m.payment_monthly - payment) / payment
         if m.escrow_monthly is None and payment_off and payment_off > MORTGAGE_PAYMENT_TOLERANCE:
             self.warn(
@@ -2101,36 +2100,6 @@ class _SpecChecker:
                 f"{format_amount(payment, currency)}/mo principal+interest of "
                 f"{m.original_amount:,.0f} at {m.rate_pct:g}% over {m.term_years}y (escrow included?).",
                 "enter principal and interest only, give escrow_monthly, or leave payment_monthly unset.",
-                "mortgage_inconsistent",
-            )
-        if elapsed <= 0:
-            return
-        if elapsed >= m.term_years and (m.balance is None or m.balance > 0):
-            self.warn(
-                path,
-                f"a {m.term_years}-year mortgage from {origin} should be paid off by {self.start}.",
-                "check start_year/term_years, or remove the mortgage.",
-                "mortgage_inconsistent",
-            )
-            return
-        expected = _remaining_balance(m.original_amount, rate_pct, m.term_years, elapsed * 12)
-        if m.balance is None and m.payments_made is None:
-            self.warn(
-                f"{path}.start_year",
-                f"no current balance or origination month: the mortgage is taken to originate in January {origin} "
-                f"(amortized balance ~{format_amount(expected, currency)} at the start).",
-                "enter origination (YYYY-MM) or the statement's current principal as balance.",
-                "mortgage_inconsistent",
-            )
-        elif (
-            m.balance is not None and expected > 0 and abs(m.balance - expected) / expected > MORTGAGE_BALANCE_TOLERANCE
-        ):
-            self.warn(
-                f"{path}.balance",
-                f"balance {format_amount(m.balance, currency)} is inconsistent with "
-                f"{format_amount(m.original_amount, currency)} at {m.rate_pct:g}% over "
-                f"{m.term_years}y from {origin} (amortized balance ~{format_amount(expected, currency)}).",
-                "check original_amount, rate_pct, term_years and start_year against the statement.",
                 "mortgage_inconsistent",
             )
 
@@ -2159,6 +2128,46 @@ class _SpecChecker:
                 if pid in married:
                     self.error(path, f"{pid!r} is already married at {married[pid]}", code="married_twice")
                 married[pid] = path
+        for i, widowed in enumerate(self.spec.relationships.widowed or ()):
+            path = f"relationships.widowed[{i}]"
+            self.check_person_ref(widowed.person, f"{path}.person")
+            if any(other.person == widowed.person for other in (self.spec.relationships.widowed or ())[:i]):
+                self.error(path, f"{widowed.person!r} has two widowed entries", "keep the latest.", "duplicate_entry")
+
+    def check_estimated_payments(self) -> None:
+        """Each ``estimated_payments`` entry is a person's of the household, and a person has at most one."""
+        paid = self.spec.estimated_payments or []
+        for i, entry in enumerate(paid):
+            self.check_person_ref(entry.person, f"estimated_payments[{i}].person")
+            if any(other.person == entry.person for other in paid[:i]):
+                self.error(
+                    f"estimated_payments[{i}]",
+                    f"{entry.person!r} has two estimated_payments entries",
+                    "give one entry a person.",
+                    "duplicate_entry",
+                )
+
+    def check_prior_residence(self) -> None:
+        """The countries of ``people[].prior_residence`` are known, and the years fit the person's adult life."""
+        known = {c.code for c in known_countries()}
+        for i, p in enumerate(self.spec.people):
+            entries = p.prior_residence or []
+            for k, lived in enumerate(entries):
+                if lived.country not in known:
+                    self.error(
+                        f"people[{i}].prior_residence[{k}].country",
+                        f"unknown country {lived.country!r}",
+                        f"use one of {sorted(known)} (ISO 3166-1 alpha-2).",
+                        "unknown_country",
+                    )
+            total, adult = sum(lived.years for lived in entries), max(0, p.age + 1 - 18)
+            if total > adult:
+                self.warn(
+                    f"people[{i}].prior_residence",
+                    f"{total:g} years lived after age 18 is more than {p.name} has had at {p.age}.",
+                    "count only the years after age 18 and before the run.",
+                    "prior_residence_too_long",
+                )
 
     def year_at_age(self, person: s.Person, age: int) -> int:
         """The year a person turns ``age``: the engine's ``Person.get_year_at_age`` identity (the birth
@@ -2316,6 +2325,12 @@ class _SpecChecker:
             if isinstance(event, s.ChangeJobEvent):
                 if event.job is not None and item_ids.get(event.job, (None, None))[1] != "jobs":
                     self.error(f"{path}.job", f"unknown job {event.job!r}", code="unknown_reference")
+                elif event.job is not None and isinstance(item_ids[event.job][2], s.SelfEmployment):
+                    self.error(
+                        f"{path}.job",
+                        f"{event.job!r} is a business of the person's own, which change_job cannot change.",
+                        code="unknown_reference",
+                    )
                 if event.job is None and event.new_job is None:
                     self.error(path, "change_job needs 'job' (to change or stop) and/or 'new_job'")
 
@@ -2410,7 +2425,7 @@ class _SpecChecker:
                         self.error(f"{path}.source", "401k contributions come from payroll (source: payroll).")
                     if source == "payroll" and kind not in ("401k", "hsa"):
                         self.error(f"{path}.source", "payroll contributions go to a 401k or an HSA; use source: bank.")
-                    if source == "payroll" and kind == "hsa" and not self.spec.person(event.person).jobs:
+                    if source == "payroll" and kind == "hsa" and not self.spec.person(event.person).wage_jobs:
                         self.error(
                             f"{path}.source",
                             f"{self.spec.person(event.person).name} has no W-2 job to deduct the HSA contribution "

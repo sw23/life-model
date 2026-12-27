@@ -133,7 +133,7 @@ FEATURES: tuple[Feature, ...] = (
         "RRSP and spousal RRSP room (earned income, the pension adjustment, carry-forward, the over-contribution "
         "allowance and its monthly tax), the deduction, withholding on withdrawals, spousal attribution, and "
         "defined-contribution registered pension plans.",
-        "An rrsp, spousal_rrsp or rpp_dc account; people[].canada.rrsp_room; jobs[].canada.pension_adjustment.",
+        "An rrsp, spousal_rrsp or rpp_dc account; jobs[].canada.pension_adjustment.",
         ("tax_years.<year>.accounts.rrsp",),
         (
             "accounts: rrsp, spousal_rrsp, rpp_dc rules",
@@ -166,7 +166,7 @@ FEATURES: tuple[Feature, ...] = (
         "Tax-Free Savings Account",
         "TFSA room accrual from the age of majority or arrival, a withdrawal restored on the next January 1, the "
         "over-contribution tax, and the successor holder at death.",
-        "A tfsa account; people[].canada.tfsa_room.",
+        "A tfsa account.",
         ("tax_years.<year>.accounts.tfsa",),
         (
             "accounts: tfsa rules",
@@ -217,7 +217,7 @@ FEATURES: tuple[Feature, ...] = (
         "Canada Pension Plan",
         "The retirement pension from a statement estimate or the contributory record, the early and late "
         "adjustments, the post-retirement benefit, survivor rules, the death benefit and indexation.",
-        "people[].canada.cpp; a claim on ca_cpp (by a non-resident too, with cross_border).",
+        "A ca_cpp entry in people[].public_pensions; a claim on ca_cpp (by a non-resident too, with cross_border).",
         ("tax_years.<year>.pensions.cpp_*",),
         ("CanadaPensionPlan (ca_cpp)", "CanadaPensionPlan.claim_range", "CanadaPensionPlan.claim_ages"),
     ),
@@ -226,7 +226,7 @@ FEATURES: tuple[Feature, ...] = (
         "Old Age Security",
         "The OAS pension by years of residence, deferral, the increase at the later age, the recovery tax on the "
         "return, and the residence rule for payment abroad.",
-        "people[].canada.oas; a claim on ca_oas (by a non-resident too, with cross_border).",
+        "A claim on ca_oas (by a non-resident too, with cross_border).",
         ("tax_years.<year>.pensions.oas_*",),
         (
             "OldAgeSecurity (ca_oas)",

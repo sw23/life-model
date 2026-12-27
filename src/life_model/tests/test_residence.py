@@ -25,7 +25,7 @@ from ..spec import build_model, spec_from_model, validate_spec
 from ..spec import schema as s
 from .spec_helpers import minimal, spec_of
 from .stub_currency_household import stub_config
-from .stub_residence import StublandResidence, register_stubland
+from .stub_residence import register_stubland
 
 US_CA = Jurisdiction("US", "CA")
 ZZ_N = Jurisdiction("ZZ", "N")
@@ -252,7 +252,7 @@ class TestSpecResidence(unittest.TestCase):
             citizenship=["ZZ", {"country": "US", "from": "2028-01"}],
         )
         spec = spec_of(data)
-        self.assertIsInstance(spec.people[0].residency[0], StublandResidence)
+        self.assertIsInstance(spec.people[0].residency[0], s.Residence)
         self.assertEqual(spec_of(json.loads(json.dumps(spec.model_dump(mode="json")))), spec)
         self.assertIn("district", s.json_schema()["$defs"]["Person"]["properties"])
         # The 2028-01 entry moves Alex to Texas, which converts the ZZD budget: it needs a USD/ZZD rate.

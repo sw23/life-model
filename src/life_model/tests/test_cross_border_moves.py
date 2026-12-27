@@ -322,7 +322,7 @@ class TestAForeignAccountByDefault(unittest.TestCase):
         BankAccount(zoe, company="ZY Bank", balance=10_000, interest_pct=0.0)
         tfsa = RegisteredAccount(zoe, ZZ_TFSA, balance=10_000, opening_room=0.0, growth_pct=12.0)
         if treaty:
-            zoe.connect_country("ZY").elections["zz_tfsa_election"] = True
+            zoe.connect_country("ZY").elect("zz_tfsa_election")
         _quiet(model.run)
         _checked(self, model)
         return zy, zoe, tfsa
@@ -394,7 +394,7 @@ class TestATreatyDeferredWithdrawal(unittest.TestCase):
         zoe = _person(model, "Zoe", 50, "ZY")
         bank = BankAccount(zoe, company="ZY Bank", balance=10_000, interest_pct=0.0)
         tfsa = RegisteredAccount(zoe, ZZ_TFSA, balance=10_000, opening_room=0.0, growth_pct=12.0)
-        zoe.connect_country("ZY").elections["zz_tfsa_election"] = True
+        zoe.connect_country("ZY").elect("zz_tfsa_election")
         _step_to(model, 2031, 6)
         balance = tfsa.balance
         self.assertAlmostEqual(balance, 10_000 * 1.12 ** (17 / 12), places=6)
@@ -424,7 +424,7 @@ class TestATreatyDeferredWithdrawal(unittest.TestCase):
         self.addCleanup(unregister_treaty, "ZZ", "ZY")
         model = _model(2030)
         zoe = _person(model, "Zoe", 65, "ZY")
-        zoe.connect_country("ZY").elections["zz_tfsa_election"] = True
+        zoe.connect_country("ZY").elect("zz_tfsa_election")
         plan = RegisteredAccount(zoe, ZZ_RSP, balance=10_000, basis=0.0, opening_room=0.0, growth_pct=0.0)
         _step_to(model, 2030, 3)
         plan.distribute(1_000)

@@ -30,7 +30,6 @@ def sweep_inputs():
                 "purchase_price": 6000,
                 "value_growth_pct": 0,
                 "expenses": {},
-                "pmi": False,
             }
         ],
         savings_policy={

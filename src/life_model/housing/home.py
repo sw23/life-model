@@ -77,8 +77,6 @@ class Home(LifeModelAgent):
         current_value: float | None = None,
         cost_basis: float | None = None,
         purchase_year: int | None = None,
-        pmi: bool = True,
-        pmi_monthly: float | None = None,
         closing_cost_percent: float | None = None,
         cash_only: bool = False,
         jurisdiction: "Jurisdiction | str | None" = None,
@@ -105,10 +103,6 @@ class Home(LifeModelAgent):
             purchase_year (int, optional): Year bought, for the §121 two-year ownership test. Unknown
                 (None) for a home owned before the run passes the test; a home bought in the run uses
                 its purchase month.
-            pmi (bool, optional): False: the mortgage carries no private mortgage insurance (e.g. it
-                was cancelled already, or a lender-paid or piggyback loan). Defaults to True.
-            pmi_monthly (float, optional): The statement's monthly PMI premium instead of the
-                configured rate times the balance.
             closing_cost_percent (float, optional): Closing costs on a purchase, percent of the price
                 (configured default when None).
             cash_only (bool, optional): Require bank cash for the down payment and closing costs
@@ -149,8 +143,6 @@ class Home(LifeModelAgent):
         self.cost_basis: float = self.purchase_price if cost_basis is None else float(cost_basis)
         self.total_improvements: float = 0.0
         self.sold: bool = False
-        self.pmi = pmi
-        self.pmi_monthly = pmi_monthly
         self.closing_cost_percent = closing_cost_percent
         self._cash_only = purchase and cash_only
         #: ``(year, month)`` the home was bought (None: owned before the run, date unknown).
@@ -217,7 +209,7 @@ class Home(LifeModelAgent):
         are the Homeowners Protection Act's (12 U.S.C. 4901-4902) 80% and 78%. Without property rules, or rules that
         give none, it runs while the loan does."""
         mortgage = self.mortgage
-        if not self.pmi or mortgage is None or mortgage.principal <= 0 or self.original_value <= 0:
+        if mortgage is None or not mortgage.pmi or mortgage.principal <= 0 or self.original_value <= 0:
             return False
         rules = self.property_rules
         limits = None if rules is None else rules.mortgage_insurance_ltv(self)
@@ -736,6 +728,8 @@ class Mortgage(Loan):
         rate_compounding: MortgageRateCompounding = "monthly",
         renewal_state: MortgageRenewalState | None = None,
         prepayment_privilege: MortgagePrepaymentPrivilege | None = None,
+        pmi: bool = True,
+        pmi_monthly: float | None = None,
     ):
         """Mortgage
 
@@ -765,6 +759,10 @@ class Mortgage(Loan):
             schedule (str, optional): ``"contract"`` (default) or ``"statement"`` (trust a current balance
                 above the original schedule; see :mod:`life_model.debt.terms`).
             renewal_state (MortgageRenewalState, optional): Saved PMI schedule and tax limits on a renewed loan.
+            pmi (bool, optional): False: the loan carries no private mortgage insurance (e.g. it was cancelled
+                already, or a lender-paid or piggyback loan). Defaults to True.
+            pmi_monthly (float, optional): The statement's monthly PMI premium instead of the configured rate
+                times the balance.
         """
         loan_amount, start_date, length_years = original_amount, start_year, term_years
         self.quoted_rate_pct = rate_pct
@@ -778,6 +776,8 @@ class Mortgage(Loan):
         # directly and register as an agent later in _attach.
         self.person = None
         self.start_date = start_date
+        self.pmi = pmi
+        self.pmi_monthly = pmi_monthly
         self.escrow_monthly = escrow_monthly
         if escrow_monthly is not None and monthly_payment is not None:
             if escrow_monthly > monthly_payment:

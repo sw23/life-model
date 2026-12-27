@@ -1,5 +1,5 @@
 # Household golden (synthetic, not real data). See ../README.md.
-spec_version: 1
+spec_version: 2
 meta:
   name: Estimated payments with an underpayment penalty
   description: 'Household golden (synthetic): a retiree on a pension paying equal quarterly estimates below the
@@ -17,10 +17,6 @@ people:
   spending:
     amount_annual: 30000
     growth_pct: 0
-  estimated_payments:
-    quarterly: 2000
-    prior_year_tax: 14000
-    prior_year_agi: 95000
   accounts:
   - kind: bank
     id: sam_checking
@@ -37,3 +33,8 @@ people:
     benefit_annual: 90000
     start_age: 55
     cola_pct: 0
+estimated_payments:
+  - person: sam
+    quarterly: 2000
+    prior_year_tax: 14000
+    prior_year_agi: 95000

@@ -28,8 +28,7 @@ def prepayment_inputs(**prepayment):
                 "purchase_price": 200000,
                 "value_growth_pct": 0,
                 "expenses": {},
-                "pmi": False,
-                "mortgage": {"original_amount": 12000, "term_months": 12, "rate_pct": 0},
+                "mortgage": {"original_amount": 12000, "term_months": 12, "rate_pct": 0, "pmi": False},
             },
             {
                 "kind": "home",
@@ -37,7 +36,6 @@ def prepayment_inputs(**prepayment):
                 "purchase_price": 6000,
                 "value_growth_pct": 0,
                 "expenses": {},
-                "pmi": False,
             },
         ],
     )
@@ -176,7 +174,7 @@ class TestMortgagePrepayment(unittest.TestCase):
     def test_prepayment_holds_back_last_years_unpaid_balance_until_april(self):
         inputs = taxable_prepayment_inputs(3, 31)
         inputs["events"][0]["at"]["year"] = 2027
-        inputs["people"][0]["estimated_payments"] = {"quarterly": 0}
+        inputs["estimated_payments"] = [{"person": inputs["people"][0]["id"], "quarterly": 0}]
         built = build_household(spec_of(inputs), config=fixture_config(), collect="month")
         mortgage = built.items["home"].mortgage
         built.model.step_year()
@@ -228,8 +226,7 @@ class TestPrepaymentAfterTheBorrowersDeath(unittest.TestCase):
                     "purchase_price": 300000,
                     "value_growth_pct": 0,
                     "expenses": {"property_tax_pct": 0, "insurance_pct": 0},
-                    "pmi": False,
-                    "mortgage": {"original_amount": 120000, "term_years": 25, "rate_pct": 0},
+                    "mortgage": {"original_amount": 120000, "term_years": 25, "rate_pct": 0, "pmi": False},
                 }
             ],
         )

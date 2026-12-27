@@ -522,8 +522,6 @@ class TestSpecFields(unittest.TestCase):
         data = minimal(
             state="CA",
             residency=[["2026-07", "TX"]],
-            widowed_year=2025,
-            estimated_payments={"policy": "safe_harbor", "prior_year_tax": 9000, "prior_year_agi": 90000},
             dependents=[{"id": "mom", "name": "Mom", "relationship": "parent", "support_annual": 6000}],
             children=[{"name": "Kit", "birth_year": 2016}],
             insurance=[
@@ -536,6 +534,10 @@ class TestSpecFields(unittest.TestCase):
             ],
         )
         data["people"][0]["jobs"][0]["payroll"] = {"withholding": {"w4": {"extra_monthly": 25}}}
+        data["relationships"] = {"widowed": [{"person": "alex", "year": 2025}]}
+        data["estimated_payments"] = [
+            {"person": "alex", "policy": "safe_harbor", "prior_year_tax": 9000, "prior_year_agi": 90000}
+        ]
         return data
 
     def test_build_and_extract_round_trip(self):
@@ -596,9 +598,11 @@ class TestExamplesWithAndWithoutWithholding(unittest.TestCase):
             person.pop("death_age", None)
             if withholding:
                 for job in person.get("jobs", []):
-                    job.setdefault("payroll", {})["withholding"] = "w4_default"
-                if person.get("self_employment"):
-                    person["estimated_payments"] = {"policy": "safe_harbor"}
+                    if job.get("kind") == "self_employed":
+                        paid = {"person": person["id"], "policy": "safe_harbor"}
+                        data.setdefault("estimated_payments", []).append(paid)
+                    else:
+                        job.setdefault("payroll", {})["withholding"] = "w4_default"
         if withholding:
             for event in data.get("events", []):
                 if event.get("new_job"):

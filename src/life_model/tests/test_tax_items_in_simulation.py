@@ -390,20 +390,22 @@ class TestSpecFields(unittest.TestCase):
         from ..spec import spec_from_model
 
         built = self._built(
-            jobs=[],
+            jobs=[
+                {
+                    "kind": "self_employed",
+                    "business": "Example Consulting LLC",
+                    "gross_receipts_annual": 120000,
+                    "expenses_annual": 20000,
+                    "sep_ira_contrib_pct": 20,
+                    "sep_account": "sep",
+                }
+            ],
             accounts=[{"kind": "bank", "balance": 20000}, {"kind": "traditional_ira", "id": "sep", "balance": 0}],
-            self_employment={
-                "business": "Example Consulting LLC",
-                "gross_receipts_annual": 120000,
-                "expenses_annual": 20000,
-                "sep_ira_contrib_pct": 20,
-                "sep_account": "sep",
-            },
         )
         job = built.people["alex"].jobs[0]
         self.assertEqual((job.kind, job.net_profit(), job.plan_contribution_percent), ("self_employed", 100000, 20))
         self.assertIs(job.sep_account, built.items["sep"])
-        extracted = spec_from_model(built.model).people[0].self_employment
+        (extracted,) = spec_from_model(built.model).people[0].jobs
         self.assertEqual((extracted.gross_receipts_annual, extracted.expenses_annual), (120000, 20000))
 
     def test_self_employment_needs_profit_or_receipts(self):
@@ -411,8 +413,8 @@ class TestSpecFields(unittest.TestCase):
 
         from .spec_helpers import minimal, spec_of
 
-        with self.assertRaises(ValidationError):
-            spec_of(minimal(self_employment={"business": "Example Consulting LLC"}))
+        with self.assertRaisesRegex(ValidationError, "net_profit_annual"):
+            spec_of(minimal(jobs=[{"kind": "self_employed", "business": "Example Consulting LLC"}]))
 
     def test_payroll_options_children_and_qcd(self):
         from ..spec import spec_from_model

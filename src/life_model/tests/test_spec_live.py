@@ -44,7 +44,7 @@ def _older_homeowners() -> dict:
     data = _homeowners()
     john = data["people"][0]
     john.update(age=61, birth="1964-11", retirement_age=65)
-    john["social_security"]["claim_age"] = 70
+    john["public_pensions"][0]["claim_age"] = 70
     return data
 
 
@@ -85,12 +85,18 @@ def _single_homeowner() -> dict:
                 "name": "House",
                 "purchase_price": 300000,
                 "down_payment": 60000,
-                "mortgage": {"original_amount": 240000, "rate_pct": 6.5, "term_years": 30, "start_year": 2020},
+                "mortgage": {"original_amount": 240000, "rate_pct": 6.5, "term_years": 30, "origination": "2020-01"},
                 "expenses": {"property_tax_pct": 1.0, "insurance_pct": 0.4, "maintenance_annual": 1500},
             }
         ],
         "debts": [{"kind": "heloc", "id": "kim_line", "home": "kim_home", "credit_limit": 40000, "rate_pct": 9}],
-        "social_security": {"claim_age": 67, "earnings_history": {year: 70000 for year in range(1990, 2026)}},
+        "public_pensions": [
+            {
+                "program": "social_security",
+                "claim_age": 67,
+                "earnings_history": {year: 70000 for year in range(1990, 2026)},
+            }
+        ],
     }
     return {"meta": {"name": "kim", "start_year": START, "end_year": END}, "people": [person], "events": []}
 
@@ -101,7 +107,7 @@ _NEW_HOME = {
     "name": "New house",
     "purchase_price": 250000,
     "down_payment": 50000,
-    "mortgage": {"original_amount": 200000, "rate_pct": 6.0, "term_years": 30, "start_year": 2027},
+    "mortgage": {"original_amount": 200000, "rate_pct": 6.0, "term_years": 30},
     "expenses": {"property_tax_pct": 1.0, "insurance_pct": 0.4, "maintenance_annual": 1200},
 }
 #: An event dated on the last day of its month (``_at``).
@@ -361,7 +367,7 @@ class LiveEventsAreChecked(unittest.TestCase):
             # left 2027's benefits unpaid.
             homeowners = _homeowners()
             homeowners["people"][0].update(age=65, birth="1960-06", retirement_age=65)
-            homeowners["people"][0]["social_security"]["claim_age"] = 66
+            homeowners["people"][0]["public_pensions"][0]["claim_age"] = 66
             later = _stepped_to(homeowners, 2027, 8)
             schedule_event(later, {"person": "john", "action": "claim_social_security", "at": {"year": 2028}})
         self.assertEqual(model.household.live_events, [])

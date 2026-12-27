@@ -10,6 +10,7 @@ its default and its description, so the reference cannot drift from the code (a 
 it and compares).
 """
 
+import itertools
 import types
 import typing
 from typing import Any, Literal, get_args, get_origin
@@ -139,10 +140,6 @@ def _models_in_order() -> list[type[BaseModel]]:
             visit(arg)
 
     visit(s.HouseholdSpec)
-    for fragment in fragments.fragments():  # models no spec field holds
-        for model in (fragment.residence, *fragment.elections):
-            if model is not None:
-                visit(model)
     visit(s.RegisteredAccount)  # an account kind only while a country registers one
     return seen
 
@@ -174,20 +171,21 @@ def _reachable(roots: list[type[BaseModel]], stop: frozenset = frozenset()) -> s
 
 
 def _legacy_field(path: str) -> tuple[type[BaseModel], str]:
-    """The model and field name a legacy-placement path names (``people[].jobs[].payroll`` -> ``(Job, "payroll")``)."""
-    *parents, name = path.replace("[]", "").split(".")
+    """The model and field name a ``legacy_fields`` path names (``people[].jobs[].payroll`` -> ``(Job, "payroll")``)."""
+    names = path.replace("[]", "").split(".")
     model: type[BaseModel] = s.HouseholdSpec
-    for parent in parents:
-        (model,) = _direct_models(model.model_fields[parent].annotation)
-    return model, name
+    for parent, child in itertools.pairwise(names):
+        # an item of several models (jobs[]) is the one with the field
+        (model,) = [m for m in _direct_models(model.model_fields[parent].annotation) if child in m.model_fields]
+    return model, names[-1]
 
 
 def _owned_currencies() -> tuple[dict[type[BaseModel], str], dict[tuple[type[BaseModel], str], str]]:
     """The currency the docs show for the money units of what a country owns: ``({model: currency}, {(model, field
     name): currency})``.
 
-    A country's fragment owns the models it registers (its residence entry, person and item blocks, events, accounts
-    and elections), the models under its legacy-placement fields, and every model only those reach. A model the
+    A country's fragment owns the models it registers (its item blocks, public pension entries, events,
+    accounts and elections), the models under its legacy-placement fields, and every model only those reach. A model the
     household spec reaches without passing through one of them is neutral, and so is a model two countries reach: its
     money units stay ``money`` (the holder's currency). A legacy-placement field is shown in its country's currency on
     the neutral model that holds it.
@@ -195,7 +193,7 @@ def _owned_currencies() -> tuple[dict[type[BaseModel], str], dict[tuple[type[Bas
     countries = [fragment for fragment in fragments.fragments() if fragment.country is not None]
     registered: dict[type[BaseModel], str] = {}
     for fragment in countries:
-        own = [fragment.residence, fragment.person_block, *fragment.item_blocks.values()]
+        own = [*fragment.item_blocks.values(), *fragment.public_pensions]
         own += [*fragment.events, *fragment.accounts, *fragment.elections]
         registered.update((model, fragment.country) for model in own if model is not None)
     roots: dict[str, list[type[BaseModel]]] = {}
@@ -205,7 +203,7 @@ def _owned_currencies() -> tuple[dict[type[BaseModel], str], dict[tuple[type[Bas
         for path in fragment.legacy_fields:
             model, name = _legacy_field(path)
             fields[(model, name)] = fragment.country
-            # the field's own models, not another country's (people[].residency holds every residence entry)
+            # the field's own models, not another country's
             own += [m for m in _direct_models(model.model_fields[name].annotation) if m not in registered]
         roots[fragment.country] = own
     every_root = frozenset(model for models in roots.values() for model in models)
@@ -325,8 +323,8 @@ def _countries_section() -> list[str]:
         "## Countries\n",
         (
             "Each country pack contributes its part of the spec as a fragment (`life_model.spec.fragments`): its "
-            "residence entry, person block, account kinds, events and elections. Fields in a country's *legacy "
-            "placement* stay at the top level of the spec instead of in its block.\n"
+            "region field, account kinds, public pension entries, tax elections and events. Every country's residences are written "
+            f"with the one {_model_link(s.Residence)} entry.\n"
         ),
         (
             "A country's *registered account kinds* (an RRSP, a TFSA) have no model of their own: each is written "
@@ -349,30 +347,18 @@ def _countries_section() -> list[str]:
         region = f"`{country.region_field}`" if country.region_field else "none"
         lines.append(f"Region field: {region}. Currency: {country.currency.code}.\n")
         items = []
-        if fragment.residence is not None:
-            items.append(f"Residence entry: {_model_link(fragment.residence)}.")
-        if fragment.person_block is not None:
-            items.append(f"Person block: `people[].{fragment.block_field}` ({_model_link(fragment.person_block)}).")
-        own = _own_block_aliases(fragment)
-        if own:
-            spelled = ", ".join(f"`people[].{fragment.block_field}.{name}`" for name in own)
-            items.append(
-                f"Person fields: {spelled}. Each may also be written at the top level of the person "
-                f"(`people[].{own[0]}`), its legacy placement: the same field, given one way."
-            )
-        held = [name for name in fragment.block_aliases if name not in own]
-        if held:
-            spelled = ", ".join(f"`people[].{fragment.block_field}.{name}` for `people[].{name}`" for name in held)
-            items.append(
-                f"Also accepted: {spelled}, a neutral field holding some of this country's legacy-placement fields: "
-                "the same field, given one way."
-            )
+        blocks = [f"`{fragment.block_field}` of {_model_link(getattr(s, name))}" for name in fragment.item_blocks]
+        if blocks:
+            items.append(f"Blocks: {', '.join(blocks)}.")
         if fragment.legacy_fields:
-            items.append("Legacy placement: " + ", ".join(f"`{path}`" for path in fragment.legacy_fields) + ".")
+            items.append(
+                "Fields of the neutral models: " + ", ".join(f"`{path}`" for path in fragment.legacy_fields) + "."
+            )
         for label, models, key in (
             ("Account kinds", fragment.accounts, "kind"),
+            ("Public pensions (`people[].public_pensions`)", fragment.public_pensions, "program"),
+            ("Tax elections (`tax_elections`)", fragment.elections, "election"),
             ("Events", fragment.events, "action"),
-            ("Elections", fragment.elections, "election"),
         ):
             if models:
                 items.append(f"{label}: {_literals(models, key)}.")
@@ -387,28 +373,9 @@ def _countries_section() -> list[str]:
 _EXTRA_SECTIONS = {"Child": _child_bands_section}
 
 
-def _own_block_aliases(fragment: Any) -> list[str]:
-    """``fragment``'s block aliases that are its own legacy fields (not a neutral field holding some of them)."""
-    return [name for name in fragment.block_aliases if f"people[].{name}" in fragment.legacy_fields]
-
-
-def _block_alias_notes() -> dict[str, str]:
-    """The note on each ``Person`` field a country's person block also takes as its own: the block's spelling is
-    canonical."""
-    notes = {}
-    for fragment in fragments.fragments():
-        for name in _own_block_aliases(fragment):
-            notes[name] = (
-                f"Legacy placement of `{fragment.block_field}.{name}` ({_model_link(fragment.person_block)}), the "
-                "canonical spelling: the same field, given one way."
-            )
-    return notes
-
-
 def render_markdown() -> str:
     """The full ``docs/household-spec.md`` text."""
     currencies, field_currencies = _owned_currencies()
-    alias_notes = _block_alias_notes()
     lines = [_INTRO]
     lines.append("## Event actions\n")
     lines.append(", ".join(f"`{a}`" for a in s.EVENT_ACTIONS) + ".\n")
@@ -434,8 +401,6 @@ def render_markdown() -> str:
                 unit = f"{unit} (typically > 1)"
             core_arg = str(extra.get(s.CORE_KEY, ""))
             description = info.description or ""
-            if model is s.Person and name in alias_notes:
-                description = f"{alias_notes[name]} {description}"
             row = [
                 f"`{info.alias or name}`",
                 _type_name(info.annotation),

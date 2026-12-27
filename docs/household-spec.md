@@ -48,7 +48,7 @@ refused once the claim has started or when it would start before that month.
 
 ## Countries
 
-Each country pack contributes its part of the spec as a fragment (`life_model.spec.fragments`): its residence entry, person block, account kinds, events and elections. Fields in a country's *legacy placement* stay at the top level of the spec instead of in its block.
+Each country pack contributes its part of the spec as a fragment (`life_model.spec.fragments`): its region field, account kinds, public pension entries, tax elections and events. Every country's residences are written with the one [Residence](#residence) entry.
 
 A country's *registered account kinds* (an RRSP, a TFSA) have no model of their own: each is written with the generic [RegisteredAccount](#registeredaccount) entry, `{kind: <code>, country: <country>}`, and its rules are the kind's.
 
@@ -58,20 +58,19 @@ The account kinds and events every country shares come from the core fragment (`
 
 Region field: `state`. Currency: USD.
 
-- Residence entry: [USResidence](#usresidence).
-- Person block: `people[].us` ([USPerson](#usperson)).
-- Person fields: `people[].us.widowed_year`, `people[].us.estimated_payments`, `people[].us.social_security`, `people[].us.self_employment`, `people[].us.roth_conversion`. Each may also be written at the top level of the person (`people[].widowed_year`), its legacy placement: the same field, given one way.
-- Also accepted: `people[].us.healthcare` for `people[].healthcare`, a neutral field holding some of this country's legacy-placement fields: the same field, given one way.
-- Legacy placement: `meta.default_state`, `people[].state`, `people[].residency`, `people[].widowed_year`, `people[].estimated_payments`, `people[].social_security`, `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].self_employment`, `people[].roth_conversion`, `people[].jobs[].payroll`, `relationships.marriages[].filing_status`, `actuals`.
+- Fields of the neutral models: `meta.default_state`, `people[].state`, `people[].residency`, `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].roth_conversion`, `people[].jobs[].payroll`, `people[].jobs[].sep_ira_contrib_pct`, `people[].jobs[].sep_account`, `people[].jobs[].sstb`, `estimated_payments`, `actuals`.
 - Account kinds: `401k`, `traditional_ira`, `roth_ira`, `hsa`, `529`, `inherited_pretax`.
+- Public pensions (`people[].public_pensions`): `social_security`.
+- Tax elections (`tax_elections`): `foreign_earned_income_exclusion`, `nonresident_spouse_as_resident`, `married_filing_separately`.
 - Events: `convert_to_roth`, `claim_social_security`, `expatriate`.
 
 ### Canada (CA)
 
 Region field: `province`. Currency: CAD.
 
-- Residence entry: [CAResidence](#caresidence).
-- Person block: `people[].canada` ([CanadaPerson](#canadaperson)).
+- Blocks: `canada` of [Home](#home), `canada` of [Job](#job).
+- Public pensions (`people[].public_pensions`): `ca_cpp`.
+- Tax elections (`tax_elections`): `pension_split`.
 - Events: `convert_rrsp_to_rrif`, `hbp_withdrawal`.
 - Registered account kinds ([RegisteredAccount](#registeredaccount)): `rrsp`, `spousal_rrsp`, `rrif`, `tfsa`, `fhsa`, `lira`, `rpp_dc`.
 
@@ -81,13 +80,15 @@ A complete household: metadata, optional economy overrides, people, relationship
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `spec_version` | `1` |  | `1` |  | Spec format version. |
+| `spec_version` | `2` |  | `2` |  | Spec format version. |
 | `meta` | [Meta](#meta) |  | **required** |  | Run metadata. |
 | `economy` | [Economy](#economy) (optional) |  | — |  | Economy overrides. |
 | `people` | list[[Person](#person)] |  | **required** |  | The people in the household (one family). |
 | `relationships` | [Relationships](#relationships) |  | {} |  | Marriages. |
 | `withdrawal_order` | list[`"cash"` \\| `"fixed_income"` \\| `"taxable"` \\| `"tax_free_basis"` \\| `"tax_deferred"` \\| `"tax_free_earnings"` \\| `"reserve"` \\| `"bank"` \\| `"brokerage"` \\| `"roth_basis"` \\| `"pretax"` \\| `"roth_earnings"`] (optional) |  | — | `Family.withdrawal_order` | Household payment waterfall: the order the treatment classes are drawn to pay bills and taxes, across every member. Each source exactly once, starting with 'cash'. Defaults to cash, fixed_income, taxable, tax_free_basis, tax_deferred, tax_free_earnings, reserve (fixed_income and reserve may be left out: they then take those places). The legacy names bank, brokerage, roth_basis, pretax and roth_earnings are aliases of cash, taxable, tax_free_basis, tax_deferred and tax_free_earnings. |
 | `withdrawal_floors` | map[`"fixed_income"` \\| `"taxable"` \\| `"tax_deferred"` \\| `"tax_free"` \\| `"reserve"` \\| `"brokerage"` \\| `"pretax"` \\| `"roth"` → number] (optional) | money | — | `Family.withdrawal_floors` | Household-wide minimum combined balance to keep in each named non-bank waterfall source ('tax_free', or 'roth', covers both tax-free classes against the combined Roth balance; 'brokerage' and 'pretax' are aliases of 'taxable' and 'tax_deferred'). Waterfall draws for bills and taxes stop at each floor and spill to the next source; statutory RMDs, HSA medical reimbursements, Roth conversions, contribution plans and explicit events still run. For cash floors, use a reserve bank account or SavingsPolicy.cash_floor. |
+| `tax_elections` | list[one of: [ForeignEarnedIncomeExclusion](#foreignearnedincomeexclusion), [NonresidentSpouseAsResident](#nonresidentspouseasresident), [MarriedFilingSeparately](#marriedfilingseparately), [PensionSplitElection](#pensionsplitelection)] |  | [] |  | Choices made on a country's tax return, each by one person for some tax years, discriminated by 'election'. |
+| `estimated_payments` | list[[EstimatedPayments](#estimatedpayments)] (optional) |  | — | `Person.estimated_payments` | Federal estimated tax payments, one entry for each person who pays them. |
 | `events` | list[one of: [MarryEvent](#marryevent), [DivorceEvent](#divorceevent), [RetireEvent](#retireevent), [ChangeJobEvent](#changejobevent), [MoveEvent](#moveevent), [BuyHomeEvent](#buyhomeevent), [SellHomeEvent](#sellhomeevent), [OneTimeExpenseEvent](#onetimeexpenseevent), [RecurringExpenseEvent](#recurringexpenseevent), [ChangeSpendingEvent](#changespendingevent), [AddAccountEvent](#addaccountevent), [ReserveCashEvent](#reservecashevent), [ContributeEvent](#contributeevent), [StopContributionEvent](#stopcontributionevent), [ChangeContributionEvent](#changecontributionevent), [ConvertToRothEvent](#converttorothevent), [ClaimSocialSecurityEvent](#claimsocialsecurityevent), [ClaimPublicPensionEvent](#claimpublicpensionevent), [DieEvent](#dieevent), [RefinanceEvent](#refinanceevent), [MortgageRenewalEvent](#mortgagerenewalevent), [MortgageMaturityEvent](#mortgagematurityevent), [MortgagePrepaymentEvent](#mortgageprepaymentevent), [HelocDrawEvent](#helocdrawevent), [DrawBridgeEvent](#drawbridgeevent), [RepayBridgeEvent](#repaybridgeevent), [DisabilityEvent](#disabilityevent), [ExpatriateEvent](#expatriateevent), [ConvertRrspToRrifEvent](#convertrrsptorrifevent), [HbpWithdrawalEvent](#hbpwithdrawalevent)] |  | [] |  | Dated life events. |
 | `actuals` | map[integer → [ActualRecords](#actualrecords)] (optional) |  | — |  | What the household's real documents say, by tax year (filed 1040 lines, W-2s, 1099s, statement balances): read by 'life-model reconcile' and the backtest, ignored by the builder. Keep real documents in my-models/ (git-ignored). |
 
@@ -216,51 +217,47 @@ Builds: `Person`.
 | `retirement_age` | number | age | **required** | `Person.retirement_age` | Age at which every job stops. |
 | `state` | string (optional) |  | — | `Person.state` | Two-letter state of residence with a state tax pack, or 'DEFAULT' (the flat default rate, chosen deliberately); defaults to meta.default_state. A state without a pack is an error. |
 | `country` | string (optional) |  | — | `Person.country` | Country of residence in the first month (ISO 3166-1 alpha-2); unset is meta.default_country (the United States unless set), and unset with 'state' is the United States, whose region field is 'state'. Another country's region is given in its own field (see Countries), and a U.S. state with another country is an error. |
-| `residency` | list[list[string, string] \\| one of: [USResidence](#usresidence), [CAResidence](#caresidence)] (optional) |  | — | `Person.residency` | Moves: [[YYYY-MM, state], ...] (a U.S. state) or {from: YYYY-MM, country: XX, <region field>: ...} entries (any country's residence entry; see Countries), the residence from each month on (before the first, 'country' and 'state'). A year with a move files part-year state returns: wages by the months worked in each state, other income by residence when received. |
+| `residency` | list[list[string, string] \\| [Residence](#residence)] (optional) |  | — | `Person.residency` | Moves: [[YYYY-MM, state], ...] (a U.S. state) or {from: YYYY-MM, country: XX, <region field>: ...} entries (any country's residence entry; see Countries), the residence from each month on (before the first, 'country' and 'state'). A year with a move files part-year state returns: wages by the months worked in each state, other income by residence when received. |
+| `prior_residence` | list[[PriorResidence](#priorresidence)] (optional) |  | — | `Person.prior_residence` | Years lived in each country before the run, one entry a country. |
 | `citizenship` | list[string \\| [Citizenship](#citizenship)] (optional) |  | — | `Person.citizenships` | Citizenships: country codes, or {country, kind, from} entries. Unset: a citizen of the first residence country only (the validator warns when the household involves more than one country). |
-| `widowed_year` | integer (optional) | year | — | `Person.widowed_year` | Legacy placement of `us.widowed_year` ([USPerson](#usperson)), the canonical spelling: the same field, given one way. The year a spouse died before the run: qualifying surviving spouse for the two following years while a dependent child lives with the person. |
-| `estimated_payments` | [EstimatedPayments](#estimatedpayments) (optional) |  | — | `Person.estimated_payments` | Legacy placement of `us.estimated_payments` ([USPerson](#usperson)), the canonical spelling: the same field, given one way. Federal estimated tax payments. |
 | `mortality` | `"immortal"` \\| `"stochastic"` \\| `"fixed_age"` |  | `"immortal"` | `Person.mortality_mode` | How death is decided each year. |
 | `death_age` | integer (optional) | age | — | `Person.death_age` | Age of death for mortality 'fixed_age'. |
 | `spending` | [Spending](#spending) (optional) |  | — |  | This person's living spending. Spending is per person and adds across the household: the household's budget is the sum of every person's amount_annual, so give the whole household budget on one spouse (and leave the other spouse's spending out, or 0) or split it between them, never the full budget on each. Required for a person without a spouse (relationships.marriages) whose spending holds the budget; a spouse who leaves it out spends nothing of their own. |
-| `jobs` | list[[Job](#job)] |  | [] |  | Jobs (W-2). |
+| `jobs` | list[[Job](#job) \\| [SelfEmployment](#selfemployment)] |  | [] |  | The person's work: W-2 jobs, and a business of their own (kind: self_employed). |
 | `accounts` | list[one of: [BankAccount](#bankaccount), [CashReserveAccount](#cashreserveaccount), [FixedIncomeAccount](#fixedincomeaccount), [BrokerageAccount](#brokerageaccount), [Job401k](#job401k), [TraditionalIRA](#traditionalira), [RothIRA](#rothira), [HealthSavingsAccount](#healthsavingsaccount), [Plan529](#plan529), [InheritedPretaxAccount](#inheritedpretaxaccount), [Pension](#pension), [Annuity](#annuity), [DonorAdvisedFund](#donoradvisedfund), [Trust](#trust), [RegisteredAccount](#registeredaccount)] |  | [] |  | Accounts, discriminated by 'kind'. |
 | `unpaid_bills_debt` | number | money | `0.0` | `Person.unpaid_bills_debt` | Opening balance of unpaid bills carried into the first month's settlement. |
 | `debts` | list[one of: [CarLoan](#carloan), [StudentLoan](#studentloan), [CreditCard](#creditcard), [HomeEquityLine](#homeequityline), [BridgeLine](#bridgeline)] |  | [] |  | Debts (car, student, credit_card, heloc, bridge_line). |
 | `housing` | list[one of: [Home](#home), [Rental](#rental)] |  | [] |  | Homes and rentals. |
-| `insurance` | list[one of: [LifeInsurance](#lifeinsurance), [GeneralInsurance](#generalinsurance)] |  | [] |  | Insurance policies. |
-| `social_security` | [SocialSecurity](#socialsecurity) (optional) |  | — |  | Legacy placement of `us.social_security` ([USPerson](#usperson)), the canonical spelling: the same field, given one way. Social Security benefits. |
+| `insurance` | list[one of: [LifeInsurance](#lifeinsurance), [HealthInsurance](#healthinsurance), [DisabilityInsurance](#disabilityinsurance), [LongTermCareInsurance](#longtermcareinsurance), [GeneralInsurance](#generalinsurance)] |  | [] |  | Insurance policies. |
+| `public_pensions` | list[one of: [SocialSecurity](#socialsecurity), [CanadaCPP](#canadacpp)] |  | [] |  | The person's standing in each public pension program they have contributed to or lived under, discriminated by 'program'; one entry a program, kept wherever they live. |
 | `healthcare` | [Healthcare](#healthcare) (optional) |  | — |  | Opt-in healthcare cost agents. |
 | `giving` | list[[Donation](#donation)] |  | [] |  | Charitable giving. |
 | `children` | list[[Child](#child)] |  | [] |  | Child dependents. |
 | `dependents` | list[[Dependent](#dependent)] |  | [] |  | Dependents other than children (e.g. a supported parent). |
-| `self_employment` | [SelfEmployment](#selfemployment) (optional) |  | — |  | Legacy placement of `us.self_employment` ([USPerson](#usperson)), the canonical spelling: the same field, given one way. Self-employment income (Schedule C). |
 | `contribution_plans` | list[[ContributionPlan](#contributionplan)] (optional) |  | — | `ContributionPlan` | Recurring contributions (person.add_contribution_plan). |
 | `savings_policy` | [SavingsPolicy](#savingspolicy) (optional) |  | — | `SavingsPolicy` | Surplus sweep above a cash floor (person.savings_policy). |
-| `roth_conversion` | [RothConversion](#rothconversion) (optional) |  | — | `RothConversionPolicy` | Legacy placement of `us.roth_conversion` ([USPerson](#usperson)), the canonical spelling: the same field, given one way. A standing yearly Roth conversion (person.roth_conversion_policy). |
-| `province` | string (optional) |  | — |  | Region of residence in the first month with country CA: the province code (see Countries). |
-| `us` | [USPerson](#usperson) (optional) |  | — |  | United States (US) fields of this person. |
-| `canada` | [CanadaPerson](#canadaperson) (optional) |  | — |  | Canada (CA) fields of this person. |
+| `roth_conversion` | [RothConversion](#rothconversion) (optional) |  | — | `RothConversionPolicy` | A standing yearly Roth conversion (person.roth_conversion_policy). |
+| `province` | string (optional) |  | — |  | Region of residence in the first month with country CA: the province code (see Countries). Any of the 13 province and territory codes validates, but a Canadian residence needs a province with a tax pack: Ontario (ON). |
 
-## USResidence
+## Residence
 
-A residence in the United States: {from: YYYY-MM, country: US, state: XX}.
+A residence from a month on, in any country: {from: YYYY-MM, country: XX, <region field>: ...} (the object form of people[].residency). The region goes in the country's own field (see Countries); another country's is an error.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `from` | string | YYYY-MM | **required** |  | The month the residence starts (YYYY-MM). |
-| `country` | `"US"` |  | **required** |  | The United States. |
-| `state` | string (optional) |  | — |  | Two-letter state with a state tax pack, or 'DEFAULT'; defaults to meta.default_state. A state without a pack is an error. |
+| `country` | string |  | **required** |  | Country of residence (ISO 3166-1 alpha-2). |
+| `state` | string (optional) |  | — |  | Region of residence with country US: the state code (see Countries). A state with a state tax pack, or 'DEFAULT'; unset is meta.default_state, and a state without a pack is an error. |
+| `province` | string (optional) |  | — |  | Region of residence with country CA: the province code (see Countries). Any of the 13 province and territory codes validates, but a Canadian residence needs a province with a tax pack: Ontario (ON). |
 
-## CAResidence
+## PriorResidence
 
-A residence in Canada: {from: YYYY-MM, country: CA, province: XX}.
+How long a person lived in a country before the run. A residence-based pension counts these years (Canada's Old Age Security).
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `from` | string | YYYY-MM | **required** |  | The month the residence starts (YYYY-MM). |
-| `country` | `"CA"` |  | **required** |  | Canada. |
-| `province` | string (optional) |  | — |  | Two-letter province or territory code. Any of the 13 validates, but a Canadian residence needs a province with a tax pack: Ontario (ON). |
+| `country` | string |  | **required** |  | ISO 3166-1 alpha-2 country code (uppercase). |
+| `years` | number | years | **required** |  | Years lived there after age 18 and before the first simulated month. |
 
 ## Citizenship
 
@@ -271,19 +268,6 @@ A citizenship, or a permanent residence (a U.S. green card), held from a month o
 | `country` | string |  | **required** | `Citizenship.country` | ISO 3166-1 alpha-2 country code (uppercase). |
 | `kind` | `"citizen"` \\| `"permanent_resident"` |  | `"citizen"` | `Citizenship.kind` | A citizenship, or a permanent residence. |
 | `from` | string (optional) | YYYY-MM | — | `Citizenship.start` | The month it is acquired (naturalization); unset: held from before the run. |
-
-## EstimatedPayments
-
-Federal estimated tax payments (Form 1040-ES): fixed quarterly amounts or a safe-harbor policy.
-
-Builds: `EstimatedPayments`.
-
-| Field | Type | Unit | Default | Maps to | Description |
-|---|---|---|---|---|---|
-| `quarterly` | list[number] \\| number (optional) | USD | — | `EstimatedPayments.quarterly` | The four installments (April, June, September, January of the next year), or one amount each. |
-| `policy` | `"safe_harbor"` \\| `"current_year"` (optional) |  | — | `EstimatedPayments.policy` | 'safe_harbor': last year's tax (110% when last year's AGI was over $150,000); 'current_year': 90% of this year's projected tax; each less the withholding expected, a quarter per installment. |
-| `prior_year_tax` | number (optional) | USD | — | `EstimatedPayments.prior_year_tax` | Last year's tax (Form 2210 line 8 base) for the first simulated year. |
-| `prior_year_agi` | number (optional) | USD | — | `EstimatedPayments.prior_year_agi` | Last year's AGI (the 110% test). |
 
 ## Spending
 
@@ -327,6 +311,7 @@ Builds: `Job + Salary`.
 | `raise_pct` | number \\| `"economy"` | percent (typically > 1) | `0.0` | `Salary.yearly_increase` | Yearly raise; 'economy' follows wage growth. The core default 0 means the salary never rises (the validator warns). |
 | `bonus_pct` | number | percent | `0.0` | `Salary.yearly_bonus` | Yearly bonus as a percent of base salary. |
 | `stock_plan` | [StockPlan](#stockplan) (optional) |  | — |  | RSU plan attached to this job. |
+| `espp` | [EmployeeStockPurchasePlan](#employeestockpurchaseplan) (optional) |  | — | `StockPlan.espp` | Employee stock purchase plan of this job. |
 | `start_year` | integer \\| string (optional) | year | — | `Job.start_year` | First year (or YYYY-MM month) the job pays; unset: from the start. |
 | `end_year` | integer \\| string (optional) | year | — | `Job.end_year` | Last year (its December, or the YYYY-MM month) the job pays; then the job ends (no more pay, match or vests; unvested match is forfeited). |
 | `bonus_fixed_annual` | number (optional) | money/year | — | `Bonus.fixed_annual` | Fixed yearly bonus in the job's currency (added to any bonus_pct target). |
@@ -336,6 +321,7 @@ Builds: `Job + Salary`.
 | `payroll` | [Payroll](#payroll) (optional) |  | — | `Job.payroll` | Pre-tax payroll deductions. |
 | `remote_from` | list[string] (optional) |  | — | `Job.remote_from` | Countries (ISO 3166-1 alpha-2) the job can be worked from remotely: a move to one keeps the job, a move to any other country ends it. Its pay is converted into the bank's currency. The work is done where the person lives when that is one of them, else in the job's country. |
 | `detached` | boolean (optional) |  | — | `Job.detached` | The employer sent the person to work in another country for a while (a detached worker): a totalization agreement keeps the employer's country's social security for its period. |
+| `covered_by_agreement` | list[string] (optional) |  | — | `Job.covered_by_agreement` | Countries (ISO 3166-1 alpha-2) whose social security covers this job because the employer agreed to it with them, though the job is in another country. For the U.S.: a foreign affiliate of an American employer with a section 3121(l) agreement, whose U.S. citizens and residents pay FICA. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this job; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the job's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 | `canada` | [CanadaJob](#canadajob) (optional) |  | — |  | Canada (CA) fields of this job. |
@@ -357,11 +343,6 @@ Builds: `StockPlan`.
 | `disposition` | `"sell"` \\| `"hold"` |  | `"sell"` | `StockPlan.disposition` | Sell vested shares, or hold them in the first brokerage account. |
 | `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `StockPlan.growth_rate` | Company stock growth; 'economy' follows the equity return. |
 | `existing_grants` | list[[StockGrant](#stockgrant)] (optional) |  | — | `StockPlan.existing_grants` | Grants made before the start year with unvested shares (their real grant years). |
-| `espp_discount_pct` | number (optional) | percent | — | `ESPP.discount_pct` | ESPP purchase discount (at most 15, IRC §423(b)(6)); with espp_contribution_pct it adds an employee stock purchase plan. |
-| `espp_contribution_pct` | number (optional) | percent | — | `ESPP.contribution_pct` | ESPP contribution, percent of gross pay (after tax), buying at each purchase month within the $25,000-a-year §423(b)(8) limit; the discount is W-2 income (not FICA). |
-| `espp_purchase_months` | list[integer] |  | `[6, 12]` | `ESPP.purchase_months` | Months the ESPP buys in. |
-| `espp_lookback` | boolean |  | `False` | `ESPP.lookback` | The ESPP price uses the lower of the offering-start and purchase prices. |
-| `espp_disposition` | `"sell"` \\| `"hold"` |  | `"sell"` | `ESPP.disposition` | Sell ESPP shares at purchase, or hold them in the first brokerage account. |
 | `options` | list[[StockOption](#stockoption)] |  | [] | `StockPlan.options` | Stock options (ISO / NSO) to exercise. |
 
 ## StockGrant
@@ -390,6 +371,20 @@ Builds: `StockOption`.
 | `exercise_cost` | number | money | **required** | `StockOption.exercise_cost` | Strike price times shares (cash paid at exercise). |
 | `value` | number | money | **required** | `StockOption.value` | Market value of the shares at the start year; revalued by the plan's stock growth to the exercise year (set growth_pct 0 to exercise at exactly this value). |
 | `sell_at_exercise` | boolean |  | `False` | `StockOption.sell_at_exercise` | Cashless same-day sale (for an ISO a disqualifying disposition: ordinary income, no AMT). Otherwise the shares are held in the person's first brokerage account. |
+
+## EmployeeStockPurchasePlan
+
+An employee stock purchase plan (ESPP) of a job: pay withheld after tax buys the employer's stock at a discount, within the $25,000-a-year limit of IRC §423(b)(8). The discount is W-2 income (not FICA). The stock grows as ``stock_plan.growth_pct`` says (the economy's equity return without a stock plan).
+
+Builds: `ESPP`.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `contribution_pct` | number | percent | **required** | `ESPP.contribution_pct` | Contribution, percent of gross pay (after tax). |
+| `discount_pct` | number | percent | `15.0` | `ESPP.discount_pct` | Purchase discount (at most 15, IRC §423(b)(6)). |
+| `purchase_months` | list[integer] |  | `[6, 12]` | `ESPP.purchase_months` | Months the plan buys in. |
+| `lookback` | boolean |  | `False` | `ESPP.lookback` | The price uses the lower of the offering-start and purchase prices. |
+| `disposition` | `"sell"` \\| `"hold"` |  | `"sell"` | `ESPP.disposition` | Sell the shares at purchase, or hold them in the first brokerage account. |
 
 ## Payroll
 
@@ -442,6 +437,25 @@ Canadian fields of a job (jobs[].canada). Read by the feature each names; a spec
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `pension_adjustment` | number (optional) | CAD | — |  | The pension adjustment a year (box 52 of the T4) of the job's registered pension plan, which reduces the next year's RRSP room. Read by the rrsp feature. |
+
+## SelfEmployment
+
+A business of the person's own (``kind: self_employed`` in ``jobs``): a sole proprietorship, built as ``Job(kind="self_employed")``. A person has at most one. The net profit (gross receipts less expenses) is paid to the bank like wages, taxed as Schedule C income with self-employment tax (Schedule SE, sharing the Social Security wage base with W-2 wages), half of it deducted, the SEP / solo 401(k) contribution deducted, and the qualified business income deduction. Nothing is withheld from the profit: the household's ``estimated_payments`` prepay its tax, and any balance is paid when the year's tax is settled. A ``kind: 401k`` account whose ``job`` is this entry's ``id`` is a solo 401(k).
+
+Builds: `Job (kind='self_employed')`.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `kind` | `"self_employed"` |  | **required** |  |  |
+| `id` | string (optional) |  | — |  | Optional identifier for this business (a solo 401k account names it as its job), unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
+| `business` | string |  | **required** | `Job.company` | Business name. |
+| `net_profit_annual` | number (optional) | money/year | — | `Salary.base` | Schedule C net profit (line 31). Give it, or gross_receipts_annual and expenses_annual. |
+| `gross_receipts_annual` | number (optional) | money/year | — | `Salary.base` | Gross receipts (Schedule C line 1). |
+| `expenses_annual` | number | money/year | `0.0` | `Job.expenses_annual` | Business expenses (Schedule C line 28); they grow with the receipts. |
+| `growth_pct` | number \\| `"economy"` | percent | `0.0` |  | Yearly growth of the receipts; 'economy' follows wage growth. |
+| `sep_ira_contrib_pct` | number | percent | `0.0` | `Job.plan_contribution_percent` | Employer plan rate of the SEP (or the solo 401(k)'s profit sharing), at most 25: the owner contributes rate / (1 + rate) of net profit less half of SE tax (Pub. 560), within the year's limits. |
+| `sep_account` | string (optional) |  | — | `Job.sep_account` | Id of the traditional_ira receiving the SEP contribution (default: the person's first traditional IRA, or a new one). |
+| `sstb` | boolean |  | `False` | `Job.sstb` | A specified service trade or business (§199A(d)(2)). |
 
 ## BankAccount
 
@@ -557,9 +571,8 @@ Builds: `Job401kAccount`.
 | `roth_contrib_pct` | number | percent (typically > 1) | `0.0` | `Job401kAccount.roth_contrib_pct` | Roth deferral, percent of plan pay (base salary, plus the bonus with bonus_is_plan_pay). |
 | `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `Job401kAccount.growth_pct` | Annual return; 'economy' follows the equity return. |
 | `match_tiers` | list[[MatchTier](#matchtier)] (optional) |  | — | `Job401kAccount.match_tiers` | The employer match as the plan states it, tier by tier over the deferral rate: [{match_pct: 100, up_to_pay_pct: 3}, {match_pct: 50, up_to_pay_pct: 2}] is 100% of the first 3% of pay deferred plus 50% of the next 2%. |
-| `bonus_is_plan_pay` | boolean |  | `False` | `Job401kAccount.bonus_is_plan_pay` | The plan's compensation (plan pay) includes the bonus. A plan document defines compensation once, for both the deferral election and the match: true withholds the deferral percentages from the bonus too and applies the match tiers to salary + bonus; false (default) applies both to base salary only. Check the plan's definition of compensation (many include bonuses). 'match_on_bonus' is a deprecated alias read as this field. |
+| `bonus_is_plan_pay` | boolean |  | `False` | `Job401kAccount.bonus_is_plan_pay` | The plan's compensation (plan pay) includes the bonus. A plan document defines compensation once, for both the deferral election and the match: true withholds the deferral percentages from the bonus too and applies the match tiers to salary + bonus; false (default) applies both to base salary only. Check the plan's definition of compensation (many include bonuses). |
 | `match_vesting_years` | integer | years | `0` | `Job401kAccount.match_vesting_years` | Cliff vesting of employer money (0 = immediately vested); unvested match is forfeited if the job ends first. |
-| `company_match_pct` | number | percent (typically > 1) | `0.0` | `Job401kAccount.company_match_percent` | DEPRECATED (the validator warns): core's legacy match, this percent OF THE DEFERRAL capped at this percent of pay (6 with a 6% deferral on $100k matches $360). Use match_tiers; a dollar-for-dollar match up to 6% of pay is [{match_pct: 100, up_to_pay_pct: 6}]. Mutually exclusive with match_tiers. |
 | `after_tax_balance` | number (optional) | USD | — | `Job401kAccount.after_tax_balance` | After-tax (non-Roth) bucket: contributions plus their earnings (pre-tax money). |
 | `after_tax_basis` | number (optional) | USD | — | `Job401kAccount.after_tax_basis` | After-tax contributions in after_tax_balance (defaults to all of it). |
 | `after_tax_contrib_pct` | number | percent | `0.0` | `Job401kAccount.after_tax_contrib_pct` | After-tax (non-Roth) contributions, percent of plan pay (outside 402(g), inside 415(c)). |
@@ -934,8 +947,6 @@ Builds: `Home`.
 | `current_value` | number (optional) | money | — | `Home.current_value` | Market value today (defaults to purchase_price). |
 | `cost_basis` | number (optional) | money | — | `Home.cost_basis` | Section 121 cost basis: price plus improvements so far (defaults to purchase_price). |
 | `purchase_year` | integer (optional) | year | — | `Home.purchase_year` | Year purchased: a sale less than two years later gets no Section 121 exclusion (unset for a home owned before the start: the test passes). |
-| `pmi` | boolean |  | `True` | `Home.pmi` | False: the mortgage carries no private mortgage insurance (already cancelled, lender-paid). |
-| `pmi_monthly` | number (optional) | money/month | — | `Home.pmi_monthly` | The statement's PMI premium (instead of the configured rate times the balance). PMI ends at 80% of the original value (by request), 78% by the original schedule, or the term's midpoint. |
 | `closing_cost_pct` | number (optional) | percent | — | `Home.closing_cost_percent` | Closing costs of a purchase, percent of the price (configured default when unset). |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this home; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the home's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
@@ -963,8 +974,9 @@ Builds: `Mortgage`.
 | `rate_compounding` | `"monthly"` \\| `"semiannual"` |  | `"monthly"` | `Mortgage.rate_compounding` | Compounding of the quoted annual rate. Semiannual quotes are converted to the monthly equivalent. |
 | `renewal_state` | [MortgageRenewalState](#mortgagerenewalstate) (optional) |  | — | `Mortgage.renewal_state` | PMI and acquisition debt state saved alongside the current repayment schedule after renewal. |
 | `prepayment_privilege` | [MortgagePrepaymentPrivilege](#mortgageprepaymentprivilege) (optional) |  | — | `Mortgage.prepayment_privilege` | Optional contract cap on lump sums. |
-| `start_year` | integer (optional) | year | — | `Mortgage.start_date` | Year the loan was originated (prefer origination). Without a balance, a year before the start is taken as an origination in January of that year. |
 | `escrow_monthly` | number (optional) | money/month | — | `Mortgage.escrow_monthly` | Escrow included in payment_monthly (subtracted: the home's expenses pay tax and insurance). |
+| `pmi` | boolean |  | `True` | `Mortgage.pmi` | False: the loan carries no private mortgage insurance (already cancelled, lender-paid). |
+| `pmi_monthly` | number (optional) | money/month | — | `Mortgage.pmi_monthly` | The statement's PMI premium (instead of the configured rate times the balance). PMI ends at 80% of the home's original value (by request), 78% by the original schedule, or the term's midpoint. |
 
 ## MortgageRenewalState
 
@@ -1071,35 +1083,27 @@ Builds: `LifeInsurance`.
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this policy; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the policy's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
-## GeneralInsurance
+## HealthInsurance
 
-A general insurance policy (premium-only in core except for claims).
+A health policy the person pays for themselves (a job's premiums are ``jobs[].payroll``).
 
 Builds: `Insurance`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `kind` | `"health"` \\| `"disability"` \\| `"umbrella"` \\| `"ltc"` \\| `"auto"` \\| `"home"` \\| `"renters"` \\| `"flood"` \\| `"earthquake"` |  | **required** |  |  |
+| `kind` | `"health"` |  | **required** |  |  |
 | `id` | string (optional) |  | — |  | Optional identifier for this policy, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `company` | string |  | `"Insurer"` | `Insurance.company` | Insurer. |
 | `premium_annual` | number | money/year | **required** | `Insurance.annual_premium` | Annual premium. |
-| `coverage_amount` | number | money | **required** | `Insurance.coverage_amount` | Coverage limit (ltc: the yearly benefit). |
+| `coverage_amount` | number | money | **required** | `Insurance.coverage_amount` | Coverage limit (long-term care: the yearly benefit). |
 | `deductible` | number | money | `0.0` | `Insurance.deductible` | Deductible. |
 | `coverage_start_age` | integer (optional) | age | — | `Insurance.coverage_start_age` | Coverage start age (immediate when unset). |
 | `coverage_end_age` | integer (optional) | age | — | `Insurance.coverage_end_age` | Coverage end age (lifetime when unset). |
 | `premium_increase_pct` | number (optional) | percent | — | `Insurance.premium_increase_rate` | Yearly premium increase (configured default when unset). |
 | `max_claims_per_year` | integer (optional) |  | — | `Insurance.max_claims_per_year` | Claims allowed per year. |
-| `oop_max_annual` | number (optional) | money/year | — | `Insurance.oop_max_annual` | Health: out-of-pocket maximum. With it or coinsurance_pct the policy caps the person's medical costs (healthcare.medical_costs): the deductible, then coinsurance, at most this a year. |
-| `coinsurance_pct` | number (optional) | percent | — | `Insurance.coinsurance_pct` | Health: the person's share of costs above the deductible (100 when unset). |
-| `benefit_pct` | number (optional) | percent | — | `Insurance.benefit_pct` | Disability: share of pre-disability pay replaced (paid after a 'disability' event). |
-| `benefit_max_monthly` | number (optional) | money/month | — | `Insurance.benefit_max_monthly` | Disability: monthly benefit cap. |
-| `elimination_months` | integer | months | `3` | `Insurance.elimination_months` | Disability: months before benefits start; ltc: care months before benefits start (met once). |
-| `benefit_end_age` | number (optional) | age | — | `Insurance.benefit_end_age` | Disability: age benefits stop (coverage_end_age, else 65, when unset). |
-| `marketplace` | [Marketplace](#marketplace) (optional) |  | — | `Insurance.marketplace` | health: bought on the ACA marketplace (premium paid monthly while covered, net of any advance credit; the premium tax credit on the return). |
-| `benefits_taxable` | boolean |  | `False` | `Insurance.benefits_taxable` | Disability: premiums paid by the employer or pre-tax, so benefits are taxable (else tax-free). |
-| `benefit_growth_pct` | number | percent | `0.0` | `Insurance.benefit_growth_pct` | ltc: inflation rider; the annual benefit (coverage_amount) and the lifetime maximum grow by this percent a year, compounded. |
-| `lifetime_benefit_max` | number (optional) | money | — | `Insurance.lifetime_benefit_max` | ltc: the policy's lifetime benefit pool (unlimited when unset). |
-| `waive_premium_in_claim` | boolean |  | `True` | `Insurance.waive_premium_in_claim` | ltc: no premium for a year that starts while benefits are being paid. |
+| `oop_max_annual` | number (optional) | money/year | — | `Insurance.oop_max_annual` | Out-of-pocket maximum. With it or coinsurance_pct the policy caps the person's medical costs (healthcare.medical_costs): the deductible, then coinsurance, at most this a year. |
+| `coinsurance_pct` | number (optional) | percent | — | `Insurance.coinsurance_pct` | The person's share of costs above the deductible (100 when unset). |
+| `marketplace` | [Marketplace](#marketplace) (optional) |  | — | `Insurance.marketplace` | Bought on the ACA marketplace (premium paid monthly while covered, net of any advance credit; the premium tax credit on the return). |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this policy; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the policy's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
@@ -1114,14 +1118,87 @@ Builds: `MarketplaceCoverage`.
 | `slcsp_monthly` | number | money/month | **required** | `MarketplaceCoverage.slcsp_monthly` | Second-lowest-cost silver plan premium for the people covered (1095-A column B), start-year dollars (grows with the premium). |
 | `advance_monthly` | number \\| `"estimate"` (optional) | money/month | — | `MarketplaceCoverage.advance_monthly` | Advance premium tax credit paid to the insurer (1095-A column C): dollars a month, 'estimate' (from the last return's income), or unset (none: the whole credit on the return). |
 
+## DisabilityInsurance
+
+A disability policy: it replaces pay after a ``disability`` event.
+
+Builds: `Insurance`.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `kind` | `"disability"` |  | **required** |  |  |
+| `id` | string (optional) |  | — |  | Optional identifier for this policy, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
+| `company` | string |  | `"Insurer"` | `Insurance.company` | Insurer. |
+| `premium_annual` | number | money/year | **required** | `Insurance.annual_premium` | Annual premium. |
+| `coverage_amount` | number | money | **required** | `Insurance.coverage_amount` | Coverage limit (long-term care: the yearly benefit). |
+| `deductible` | number | money | `0.0` | `Insurance.deductible` | Deductible. |
+| `coverage_start_age` | integer (optional) | age | — | `Insurance.coverage_start_age` | Coverage start age (immediate when unset). |
+| `coverage_end_age` | integer (optional) | age | — | `Insurance.coverage_end_age` | Coverage end age (lifetime when unset). |
+| `premium_increase_pct` | number (optional) | percent | — | `Insurance.premium_increase_rate` | Yearly premium increase (configured default when unset). |
+| `max_claims_per_year` | integer (optional) |  | — | `Insurance.max_claims_per_year` | Claims allowed per year. |
+| `benefit_pct` | number (optional) | percent | — | `Insurance.benefit_pct` | Share of pre-disability pay replaced (paid after a 'disability' event). |
+| `benefit_max_monthly` | number (optional) | money/month | — | `Insurance.benefit_max_monthly` | Monthly benefit cap. |
+| `elimination_months` | integer | months | `3` | `Insurance.elimination_months` | Months before benefits start. |
+| `benefit_end_age` | number (optional) | age | — | `Insurance.benefit_end_age` | Age benefits stop (coverage_end_age, else 65, when unset). |
+| `benefits_taxable` | boolean |  | `False` | `Insurance.benefits_taxable` | Premiums paid by the employer or pre-tax, so benefits are taxable (else tax-free). |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this policy; default: the owner's country of residence when it is created. Fixed after. |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the policy's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
+
+## LongTermCareInsurance
+
+A long-term care policy: ``coverage_amount`` is the yearly benefit while the person needs care (``healthcare.long_term_care``).
+
+Builds: `Insurance`.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `kind` | `"ltc"` |  | **required** |  |  |
+| `id` | string (optional) |  | — |  | Optional identifier for this policy, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
+| `company` | string |  | `"Insurer"` | `Insurance.company` | Insurer. |
+| `premium_annual` | number | money/year | **required** | `Insurance.annual_premium` | Annual premium. |
+| `coverage_amount` | number | money | **required** | `Insurance.coverage_amount` | Coverage limit (long-term care: the yearly benefit). |
+| `deductible` | number | money | `0.0` | `Insurance.deductible` | Deductible. |
+| `coverage_start_age` | integer (optional) | age | — | `Insurance.coverage_start_age` | Coverage start age (immediate when unset). |
+| `coverage_end_age` | integer (optional) | age | — | `Insurance.coverage_end_age` | Coverage end age (lifetime when unset). |
+| `premium_increase_pct` | number (optional) | percent | — | `Insurance.premium_increase_rate` | Yearly premium increase (configured default when unset). |
+| `max_claims_per_year` | integer (optional) |  | — | `Insurance.max_claims_per_year` | Claims allowed per year. |
+| `elimination_months` | integer | months | `3` | `Insurance.elimination_months` | Care months before benefits start (met once). |
+| `benefit_growth_pct` | number | percent | `0.0` | `Insurance.benefit_growth_pct` | Inflation rider; the annual benefit (coverage_amount) and the lifetime maximum grow by this percent a year, compounded. |
+| `lifetime_benefit_max` | number (optional) | money | — | `Insurance.lifetime_benefit_max` | The policy's lifetime benefit pool (unlimited when unset). |
+| `waive_premium_in_claim` | boolean |  | `True` | `Insurance.waive_premium_in_claim` | No premium for a year that starts while benefits are being paid. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this policy; default: the owner's country of residence when it is created. Fixed after. |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the policy's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
+
+## GeneralInsurance
+
+A property or liability policy (premium-only in core except for claims).
+
+Builds: `Insurance`.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `kind` | `"umbrella"` \\| `"auto"` \\| `"home"` \\| `"renters"` \\| `"flood"` \\| `"earthquake"` |  | **required** |  |  |
+| `id` | string (optional) |  | — |  | Optional identifier for this policy, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
+| `company` | string |  | `"Insurer"` | `Insurance.company` | Insurer. |
+| `premium_annual` | number | money/year | **required** | `Insurance.annual_premium` | Annual premium. |
+| `coverage_amount` | number | money | **required** | `Insurance.coverage_amount` | Coverage limit (long-term care: the yearly benefit). |
+| `deductible` | number | money | `0.0` | `Insurance.deductible` | Deductible. |
+| `coverage_start_age` | integer (optional) | age | — | `Insurance.coverage_start_age` | Coverage start age (immediate when unset). |
+| `coverage_end_age` | integer (optional) | age | — | `Insurance.coverage_end_age` | Coverage end age (lifetime when unset). |
+| `premium_increase_pct` | number (optional) | percent | — | `Insurance.premium_increase_rate` | Yearly premium increase (configured default when unset). |
+| `max_claims_per_year` | integer (optional) |  | — | `Insurance.max_claims_per_year` | Claims allowed per year. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this policy; default: the owner's country of residence when it is created. Fixed after. |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the policy's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
+
 ## SocialSecurity
 
-Social Security retirement benefits from an earnings record.
+A person's U.S. Social Security retirement benefits, from an earnings record.
 
 Builds: `SocialSecurity`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
+| `program` | `"social_security"` |  | **required** |  |  |
 | `claim_age` | number (optional) | age | — | `SocialSecurity.withdrawal_start_age` | Claiming age (62-70); defaults to the retirement age, which must then be at least 62. |
 | `earnings_history` | map[integer → number] (optional) | USD/year | — | `SocialSecurity.income_history` | Covered earnings by year from the SSA statement, e.g. {2019: 47000, 2020: 48000}; from 1978 on (the validator refuses earlier years: credits before 1978 were earned per calendar quarter). |
 | `assumed_career_start_age` | integer (optional) | age | — |  | Synthesize the earnings record instead: a flat real career at the first job's salary from this age to the year before start_year, indexed by the average wage index and capped at each year's wage base (years before 1978 dropped). Mutually exclusive with earnings_history. |
@@ -1129,6 +1206,15 @@ Builds: `SocialSecurity`.
 | `spousal_benefit` | boolean |  | `False` | `SocialSecurity.spousal_benefit` | Pay the spousal benefit once both spouses claim: half the spouse's PIA less the person's own, reduced for each month before full retirement age. |
 | `fra_from_birth_year` | boolean |  | `False` | `SocialSecurity.fra_from_birth_year` | Full retirement age by birth year (66 and 6 months for 1957, ...) instead of the configured 67 (the validator warns for births before 1960). |
 | `earnings_test` | boolean |  | `True` | `SocialSecurity.earnings_test` | Withhold benefits claimed before full retirement age while earnings exceed the year's exempt amount ($1 per $2; $1 per $3 in the year of FRA), recomputing the reduction at FRA. |
+
+## CanadaCPP
+
+The person's standing in the Canada Pension Plan (feature cpp).
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `program` | `"ca_cpp"` |  | **required** |  |  |
+| `statement_at_65_monthly` | number | CAD/month | **required** |  | The CPP retirement pension at 65 on the person's Statement of Contributions (My Service Canada Account). Read by the cpp feature. |
 
 ## Healthcare
 
@@ -1211,24 +1297,6 @@ Builds: `Dependent`.
 | `support_annual` | number | money/year | `0.0` | `Dependent.support_annual` | What the person spends supporting the dependent, in the person's currency (start-year terms; paid monthly). |
 | `lives_with` | boolean |  | `False` | `Dependent.lives_with` | Lives with the person (needed for head of household unless a parent). |
 
-## SelfEmployment
-
-Self-employment income: a sole proprietorship built as ``Job(kind="self_employed")``. The net profit (gross receipts less expenses) is paid to the bank like wages, taxed as Schedule C income with self-employment tax (Schedule SE, sharing the Social Security wage base with W-2 wages), half of it deducted, the SEP / solo 401(k) contribution deducted, and the qualified business income deduction. Nothing is withheld from the profit: the person's ``estimated_payments`` prepay its tax, and any balance is paid when the year's tax is settled. A ``kind: 401k`` account whose ``job`` is this entry's ``id`` is a solo 401(k).
-
-Builds: `Job (kind='self_employed')`.
-
-| Field | Type | Unit | Default | Maps to | Description |
-|---|---|---|---|---|---|
-| `id` | string (optional) |  | — |  | Optional identifier for this business (a solo 401k account names it as its job), unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
-| `business` | string |  | **required** | `Job.company` | Business name. |
-| `net_profit_annual` | number (optional) | USD/year | — | `Salary.base` | Schedule C net profit (line 31). Give it, or gross_receipts_annual and expenses_annual. |
-| `gross_receipts_annual` | number (optional) | USD/year | — | `Salary.base` | Gross receipts (Schedule C line 1). |
-| `expenses_annual` | number | USD/year | `0.0` | `Job.expenses_annual` | Business expenses (Schedule C line 28); they grow with the receipts. |
-| `growth_pct` | number \\| `"economy"` | percent | `0.0` |  | Yearly growth of the receipts; 'economy' follows wage growth. |
-| `sep_ira_contrib_pct` | number | percent | `0.0` | `Job.plan_contribution_percent` | Employer plan rate of the SEP (or the solo 401(k)'s profit sharing), at most 25: the owner contributes rate / (1 + rate) of net profit less half of SE tax (Pub. 560), within the year's limits. |
-| `sep_account` | string (optional) |  | — | `Job.sep_account` | Id of the traditional_ira receiving the SEP contribution (default: the person's first traditional IRA, or a new one). |
-| `sstb` | boolean |  | `False` | `Job.sstb` | A specified service trade or business (§199A(d)(2)). |
-
 ## ContributionPlan
 
 A recurring contribution (``life_model.policies.ContributionPlan``).
@@ -1276,50 +1344,6 @@ Builds: `RothConversionPolicy`.
 | `target` | string (optional) |  | — |  | Roth IRA id (default the first, opened if needed). |
 | `until_age` | integer (optional) |  | — |  | Stop converting once the person reaches this age. |
 
-## USPerson
-
-The U.S. fields of a person (people[].us): the U.S. person fields, which may also be written at the top level of the person (their legacy placement; give each one way), and the U.S. elections of a person whose life crosses the U.S. border.
-
-| Field | Type | Unit | Default | Maps to | Description |
-|---|---|---|---|---|---|
-| `widowed_year` | integer (optional) | year | — | `Person.widowed_year` | The year a spouse died before the run: qualifying surviving spouse for the two following years while a dependent child lives with the person. |
-| `estimated_payments` | [EstimatedPayments](#estimatedpayments) (optional) |  | — | `Person.estimated_payments` | Federal estimated tax payments. |
-| `social_security` | [SocialSecurity](#socialsecurity) (optional) |  | — |  | Social Security benefits. |
-| `healthcare` | [Healthcare](#healthcare) (optional) |  | — |  | Opt-in healthcare cost agents. |
-| `self_employment` | [SelfEmployment](#selfemployment) (optional) |  | — |  | Self-employment income (Schedule C). |
-| `roth_conversion` | [RothConversion](#rothconversion) (optional) |  | — | `RothConversionPolicy` | A standing yearly Roth conversion (person.roth_conversion_policy). |
-| `us_joint_election` | boolean |  | `False` |  | The election to treat a non-resident alien spouse as a U.S. resident for the whole year (IRC §6013(g), or §6013(h) in the year of arrival), so the couple files a joint return on their worldwide income. Made by either spouse. Without it a U.S. person married to a non-resident alien files separately. |
-| `feie` | boolean |  | `False` |  | Elect the foreign earned income exclusion (Form 2555): foreign-source wages and self-employment income of the months abroad, up to the year's limit prorated by those months, are left out of U.S. taxable income and the rest is taxed at the rates it would bear on top of them; the foreign tax on the excluded part is not creditable. Without it the foreign tax credit (Form 1116) applies. |
-| `section_3121l_affiliates` | list[string] |  | [] |  | Countries (ISO 3166-1 alpha-2) of the foreign employers, affiliates of an American employer, whose §3121(l) agreement brings this U.S. person's wages under FICA. Unset: FICA applies only to U.S. jobs. |
-
-## CanadaPerson
-
-Canadian fields of a person (people[].canada). Each is read by the feature it names; a spec that sets one is refused (country_data_incomplete) until that feature is filled in.
-
-| Field | Type | Unit | Default | Maps to | Description |
-|---|---|---|---|---|---|
-| `cpp` | [CanadaCPP](#canadacpp) (optional) |  | — |  | The CPP statement. Read by the cpp feature. |
-| `oas` | [CanadaOAS](#canadaoas) (optional) |  | — |  | OAS residence before the run. Read by the oas feature. |
-| `tfsa_room` | number (optional) | CAD | — |  | Unused TFSA contribution room at January 1 of the first simulated year, from CRA My Account (negative for an over-contribution). Unset: figured from the person's history. Read by the tfsa feature. |
-| `rrsp_room` | number (optional) | CAD | — |  | The RRSP deduction limit for the first simulated year, from the latest Notice of Assessment (negative for an over-contribution). Unset: figured from the person's history. Read by the rrsp feature. |
-| `pension_split` | `"auto"` \\| `"none"` \\| number (optional) |  | — |  | The pension income splitting election with a spouse: auto (the split, in whole percent, that gives the couple the lowest tax), none, or the percent of eligible pension income to split (0 to 50). Unset: auto. Read by the federal_tax feature. |
-
-## CanadaCPP
-
-The person's Canada Pension Plan statement (feature cpp).
-
-| Field | Type | Unit | Default | Maps to | Description |
-|---|---|---|---|---|---|
-| `statement_at_65_monthly` | number | CAD/month | **required** |  | The CPP retirement pension at 65 on the person's Statement of Contributions (My Service Canada Account). Read by the cpp feature. |
-
-## CanadaOAS
-
-The person's Old Age Security residence before the run (feature oas).
-
-| Field | Type | Unit | Default | Maps to | Description |
-|---|---|---|---|---|---|
-| `residence_years_before_run` | number | years | **required** |  | Years lived in Canada after age 18 before the first simulated month (OAS counts residence years). Read by the oas feature. |
-
 ## Relationships
 
 Relationships between people.
@@ -1327,6 +1351,7 @@ Relationships between people.
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `marriages` | list[[Marriage](#marriage)] |  | [] |  | Marriages. |
+| `widowed` | list[[Widowed](#widowed)] (optional) |  | — |  | Spouses who died before the run. |
 
 ## Marriage
 
@@ -1336,7 +1361,74 @@ A marriage. The first spouse listed is the head of the joint tax unit.
 |---|---|---|---|---|---|
 | `spouses` | list[string, string] |  | **required** |  | The two person ids; the first is the head. |
 | `year` | integer (optional) | year | — |  | Year married. Unset or <= start_year: married from the start. Later years become a 'marry' event. |
-| `filing_status` | `"joint"` \\| `"separate"` |  | `"joint"` | `Person.filing_status` | Married filing jointly or separately. |
+
+## Widowed
+
+A marriage that ended with a spouse's death before the run (the spouse is not one of ``people``). In the U.S. the survivor files as a qualifying surviving spouse for the two following years while a dependent child lives with them.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `person` | string |  | **required** |  | The surviving spouse. |
+| `year` | integer | year | **required** | `Person.widowed_year` | The year the spouse died. |
+
+## ForeignEarnedIncomeExclusion
+
+Exclude foreign earned income from U.S. tax (Form 2555, IRC §911): foreign-source wages and self-employment income of the months abroad, up to the year's limit prorated by those months, are left out of taxable income and the rest is taxed at the rates it would bear on top of them. The foreign tax on the excluded part is not creditable. Without the election the foreign tax credit (Form 1116) applies.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `person` | string |  | **required** |  | Who makes the election. |
+| `from` | integer (optional) |  | — |  | First tax year it is in effect (default: from the start of the run). |
+| `until` | integer (optional) |  | — |  | Last tax year it is in effect (default: to the end of the run). |
+| `election` | `"foreign_earned_income_exclusion"` |  | **required** |  |  |
+
+## NonresidentSpouseAsResident
+
+Treat a non-resident alien spouse as a U.S. resident for the whole year (IRC §6013(g), or §6013(h) in the year of arrival), so the couple files a joint return on their worldwide income. Made by either spouse. Without it a U.S. person married to a non-resident alien files separately.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `person` | string |  | **required** |  | Who makes the election. |
+| `from` | integer (optional) |  | — |  | First tax year it is in effect (default: from the start of the run). |
+| `until` | integer (optional) |  | — |  | Last tax year it is in effect (default: to the end of the run). |
+| `election` | `"nonresident_spouse_as_resident"` |  | **required** |  |  |
+
+## MarriedFilingSeparately
+
+File separate returns while married. Made by either spouse, for the couple. Without it a married couple files jointly, which is itself an election (IRC §6013(a)) and usually the lower tax.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `person` | string |  | **required** |  | Who makes the election. |
+| `from` | integer (optional) |  | — |  | First tax year it is in effect (default: from the start of the run). |
+| `until` | integer (optional) |  | — |  | Last tax year it is in effect (default: to the end of the run). |
+| `election` | `"married_filing_separately"` |  | **required** |  |  |
+
+## PensionSplitElection
+
+Split eligible pension income with a spouse (Form T1032). Made by the spouse who received the pension. Without it the split is auto. Read by the federal_tax feature.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `person` | string |  | **required** |  | Who makes the election. |
+| `from` | integer (optional) |  | — |  | First tax year it is in effect (default: from the start of the run). |
+| `until` | integer (optional) |  | — |  | Last tax year it is in effect (default: to the end of the run). |
+| `election` | `"pension_split"` |  | **required** |  |  |
+| `share` | `"auto"` \\| `"none"` \\| number |  | **required** |  | auto (the split, in whole percent, that gives the couple the lowest tax), none, or the percent of eligible pension income to split (0 to 50). |
+
+## EstimatedPayments
+
+Federal estimated tax payments (Form 1040-ES): fixed quarterly amounts or a safe-harbor policy.
+
+Builds: `EstimatedPayments`.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `person` | string |  | **required** |  | Who pays them. |
+| `quarterly` | list[number] \\| number (optional) | USD | — | `EstimatedPayments.quarterly` | The four installments (April, June, September, January of the next year), or one amount each. |
+| `policy` | `"safe_harbor"` \\| `"current_year"` (optional) |  | — | `EstimatedPayments.policy` | 'safe_harbor': last year's tax (110% when last year's AGI was over $150,000); 'current_year': 90% of this year's projected tax; each less the withholding expected, a quarter per installment. |
+| `prior_year_tax` | number (optional) | USD | — | `EstimatedPayments.prior_year_tax` | Last year's tax (Form 2210 line 8 base) for the first simulated year. |
+| `prior_year_agi` | number (optional) | USD | — | `EstimatedPayments.prior_year_agi` | Last year's AGI (the 110% test). |
 
 ## MarryEvent
 
@@ -1350,7 +1442,6 @@ Marry another person in the household (``person`` becomes the head).
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"marry"` |  | **required** |  |  |
 | `spouse` | string |  | **required** |  | Person id of the spouse. |
-| `filing_status` | `"joint"` \\| `"separate"` |  | `"joint"` |  | Filing status after marrying. |
 
 ## At
 
@@ -1436,7 +1527,7 @@ Move: change state (or country) of residence, end a rental, and/or buy or sell a
 | `sell_home` | string (optional) |  | — |  | Id of a home that is sold. |
 | `buy_home` | [Home](#home) (optional) |  | — |  | A home bought now (always paid from accounts). |
 | `new_rental` | [Rental](#rental) (optional) |  | — |  | A rental that starts now. |
-| `province` | string (optional) |  | — |  | New region of residence with country CA: the province code (see Countries). |
+| `province` | string (optional) |  | — |  | New region of residence with country CA: the province code (see Countries). Any of the 13 province and territory codes validates, but a Canadian residence needs a province with a tax pack: Ontario (ON). |
 
 ## BuyHomeEvent
 
@@ -1616,7 +1707,7 @@ Convert pre-tax money to a Roth IRA (``life_model.policies.convert_to_roth``): p
 
 ## ClaimSocialSecurityEvent
 
-Claim Social Security (sets the claiming age; the person needs social_security).
+Claim Social Security (sets the claiming age; the person needs a social_security entry in public_pensions).
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
@@ -1628,7 +1719,7 @@ Claim Social Security (sets the claiming age; the person needs social_security).
 
 ## ClaimPublicPensionEvent
 
-Claim a public pension program from the event's age. The neutral spelling of claim_social_security: program social_security is the same event (the person needs social_security); any other registered program gives the person a claim on it.
+Claim a public pension program from the event's age. The neutral spelling of claim_social_security: program social_security is the same event (the person needs its public_pensions entry); any other registered program gives the person a claim on it.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
@@ -1637,7 +1728,7 @@ Claim a public pension program from the event's age. The neutral spelling of cla
 | `person` | string |  | **required** |  | Person the event applies to. |
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"claim_public_pension"` |  | **required** |  |  |
-| `program` | string |  | **required** |  | The program claimed: social_security (U.S. Social Security; the person needs social_security), or another country's registered program (ca_cpp, ca_oas). |
+| `program` | string |  | **required** |  | The program claimed: social_security (U.S. Social Security; the person needs its public_pensions entry), or another country's registered program (ca_cpp, ca_oas). |
 
 ## DieEvent
 

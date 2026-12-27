@@ -8,12 +8,13 @@
 The core fragment (:mod:`life_model.spec.core_fragment`, ``country`` None) registers the account kinds and events
 every country shares. A pack describes its own part of the spec as a :class:`SpecFragment`:
 
-* ``residence``: its residence entry model, discriminated on ``country`` (``{from: 2031-04, country: US,
-  state: NY}``), the object form of ``people[].residency``; it subclasses ``schema.ResidenceEntry`` (the
-  ``from`` month) and adds ``country`` and the country's region field. The schema also adds the region
-  field (``Country.region_field``) to ``people[]`` and the ``move`` event when it is not already there;
-* ``person_block``: its person-level block model, the field ``people[].<block_field>``. The builder delivers a
-  person's block to their profile for the country (``CountryProfile.spec_block``), where the pack reads it;
+* its region field: every country's residences are the one ``schema.Residence`` (``{from: 2031-04, country: US,
+  state: NY}``, the object form of ``people[].residency``), to which the schema adds the region field of each country
+  with a fragment (``Country.region_field``), as it does to ``people[]`` and the ``move`` event when it is not already
+  there. ``region_help`` says what a spec writer should know about the codes;
+* ``public_pensions``: a person's entry for each of its public pension programs that needs one (models discriminated
+  on ``program``, the program's code), an item of ``people[].public_pensions``. The builder gives an entry to the
+  person's profile for the country (``CountryProfile.pension_inputs``), where the pack reads it;
 * ``item_blocks``: its blocks on neutral items, ``{schema model name: block model}`` (``{"Home": ..., "Job":
   ...}``), each the field ``<block_field>`` of that model (``housing[].canada``, ``jobs[].canada``, and so a
   ``buy_home`` event's ``home.canada``), written only when set. The builder delivers an item's block to the agent
@@ -27,21 +28,15 @@ every country shares. A pack describes its own part of the spec as a :class:`Spe
   :class:`~life_model.spec.events.FragmentEventContext` when the household is built, it returns the engine's
   ``LifeEvent`` objects that carry the event out (none when it applies the event at once), so the neutral builder
   never names a country's events;
-* ``elections``: its elections (models discriminated on ``election``);
+* ``elections``: its tax elections (models discriminated on ``election``, subclasses of ``schema.ElectionBase``), items
+  of the household's ``tax_elections``. The builder records each on the profile of the person who makes it, for its
+  tax years (``CountryProfile.elect``), where the pack asks for it (``CountryProfile.election``);
 * ``after``: where some of its accounts and events go in the assembled unions: by kind or action, the kind or
   action each directly follows (another fragment's, or one of its own placed before it); the others follow
   everything assembled before them;
-* ``legacy_fields``: the spec paths of its fields that live outside its block, at the top level or on a neutral
-  model (the U.S. fields keep that placement, so every existing spec validates unchanged). The docs list them in the
-  country's section and show the money units of the fields and of the models under them in the country's currency.
+* ``legacy_fields``: the spec paths of its fields that live at the top level or on a neutral model (the U.S. fields
+  that predate the country packs). The docs list them in the country's section and show the money units of the fields and of the models under them in the country's currency.
   One fragment keeps a path: a fragment repeating another's is refused;
-* ``block_aliases``: person fields in the legacy placement that its person block also takes under the same name
-  (``people[].us.social_security`` for ``people[].social_security``), or neutral person fields holding one of its
-  legacy fields (``people[].us.healthcare`` for ``people[].healthcare``, which holds the U.S. ``medicare``). The
-  block's spelling of a legacy field is the canonical one in the docs, and a neutral field's is the top-level one;
-  either spelling gives the same person, and giving both is the schema error
-  ``duplicate_country_field``. The person holds the value at the top level, so the builder, the validator and
-  the extractor read one place, and a dump writes each field the way the spec spelled it;
 * ``account_builders``: the builder of each of its account kinds, by kind: called with a
   :class:`~life_model.spec.builder.AccountBuild` when the builder reaches the account, it returns the account agent,
   so the neutral builder never names a country's account classes;
@@ -59,8 +54,8 @@ every country shares. A pack describes its own part of the spec as a :class:`Spe
 * ``check_points``: its validator checks that run among the neutral ones, by check point (:data:`CHECK_POINTS`), so
   their findings come where the household's other findings about the same person, event or year are.
 
-:mod:`life_model.spec.schema` builds the ``Account``, ``Event``, ``Residence`` and ``Election``
-unions and the person blocks from :func:`fragments`: the core fragment first, then the countries' in
+:mod:`life_model.spec.schema` builds the ``Account``, ``Event``, ``Election`` and
+``PublicPension`` unions and the region fields from :func:`fragments`: the core fragment first, then the countries' in
 registration order of the known countries, each model placed by ``after`` when it names one, so the schema is
 deterministic. A built-in pack supplies its fragment through ``Country.spec_fragment`` (a zero-argument
 callable), which the schema loads at import. A test registers a stub country's fragment with
@@ -84,7 +79,6 @@ __all__ = [
     "FragmentRegistrationError",
     "SpecFragment",
     "account_builder",
-    "block_description",
     "check_point_functions",
     "close_registration",
     "discriminator_values",
@@ -93,9 +87,9 @@ __all__ = [
     "fragment_for",
     "fragments",
     "generation",
-    "holds_legacy_field",
     "load_pack_fragments",
     "on_change",
+    "owner_of",
     "person_builder_functions",
     "region_field",
     "region_fields",
@@ -147,20 +141,27 @@ BUILD_STAGES = (
 #: * ``policy_accounts``: the accounts the country's standing policies of the person reference, which are given ids
 #:   after the accounts the neutral policies reference;
 #: * ``job``: extra ``Job`` fields of each of the person's jobs written to ``jobs[]`` (``item``: the job);
+#: * ``work``: the person's other work, entries of ``jobs[]`` written after the W-2 jobs;
 #: * ``accounts``: the person's account entries of the country's kinds (sorted with the others by kind);
-#: * ``insurance``: extra ``GeneralInsurance`` fields of each of the person's non-life policies (``item``: the policy);
+#: * ``insurance``: extra fields of each of the person's non-life policies (``item``: the policy);
 #: * ``healthcare``: extra ``Healthcare`` fields (the block is written when any field is set);
+#: * ``public_pensions``: the person's ``public_pensions`` entries for the country's programs (a country without one
+#:   writes back the entries the person's profile holds);
 #: * ``person``: extra ``Person`` fields;
-#: * ``marriage``: extra ``Marriage`` fields of a married couple (``item``: the spouse).
+#: * ``marriage``: extra ``Marriage`` fields of a married couple (``item``: the spouse);
+#: * ``household``: extra fields of the household itself (``person`` is None; ``people``: the people written).
 EXTRACT_STAGES = (
     "meta",
     "policy_accounts",
     "job",
+    "work",
     "accounts",
     "insurance",
     "healthcare",
+    "public_pensions",
     "person",
     "marriage",
+    "household",
 )
 
 #: The places in the validator where a fragment's ``check_points`` run, in run order, with what each function is
@@ -202,12 +203,10 @@ class SpecFragment:
 
     #: ISO 3166-1 alpha-2 code of a registered country; None for the core fragment.
     country: str | None
-    #: The residence entry model; its ``country`` field is ``Literal[<country>]``.
-    residence: type[BaseModel] | None = None
-    #: The person-level block model, placed at ``people[].<block_field>``; a person's block is delivered to their
-    #: profile for the country (``CountryProfile.spec_block``) when the household is built.
-    person_block: type[BaseModel] | None = None
-    #: The person field name of the block (``"canada"``); given when ``person_block`` or ``item_blocks`` is.
+    #: What a spec writer should know about the country's region codes, added to the description of the region field
+    #: the schema gives ``Residence``, ``Person`` and ``MoveEvent`` (which regions have a tax pack, a default).
+    region_help: str | None = None
+    #: The field name of the country's blocks on neutral items (``"canada"``); given when ``item_blocks`` is.
     block_field: str | None = None
     #: Blocks on neutral items: ``{schema model name: block model}``, each placed at ``<block_field>`` of that model.
     item_blocks: Mapping[str, type[BaseModel]] = field(default_factory=dict, hash=False)
@@ -222,15 +221,14 @@ class SpecFragment:
     event_builders: Mapping[str, Callable[[Any], Any]] = field(default_factory=dict, hash=False)
     #: Election models, each with an ``election`` literal.
     elections: tuple[type[BaseModel], ...] = ()
+    #: Public pension entry models, each with a ``program`` literal.
+    public_pensions: tuple[type[BaseModel], ...] = ()
     #: Where some of ``accounts`` and ``events`` go in the assembled unions: each key is the kind or action of one of
     #: them, and its value the kind or action it directly follows (another fragment's model, or one of this
     #: fragment's placed before it). A model not named here follows everything assembled before it.
     after: Mapping[str, str] = field(default_factory=dict, hash=False)
-    #: Spec paths of the country's fields placed outside its block (``"people[].state"``).
+    #: Spec paths of the country's fields at the top level or on a neutral model (``"people[].state"``).
     legacy_fields: tuple[str, ...] = ()
-    #: Person fields in the legacy placement, or holding one of ``legacy_fields``, that ``person_block`` also declares
-    #: under the same name and type: either spelling sets the person's field (see the module docstring).
-    block_aliases: tuple[str, ...] = ()
     #: The builder of each of ``accounts``' kinds, by kind: ``(AccountBuild) -> account agent`` (see the module
     #: docstring). An account of a kind without one is refused when the household is built.
     account_builders: Mapping[str, Callable[[Any], Any]] = field(default_factory=dict, hash=False)
@@ -250,16 +248,12 @@ class SpecFragment:
     check_points: Mapping[str, Callable[..., Any]] = field(default_factory=dict, hash=False)
 
     def __post_init__(self) -> None:
-        if self.country is None and (self.residence, self.person_block, self.block_field) != (None, None, None):
-            raise ValueError("the core fragment has no residence entry or person block")
-        if self.person_block is not None and self.block_field is None:
-            raise ValueError(f"fragment {self.country}: person_block and block_field must be given together")
-        if self.item_blocks and self.block_field is None:
-            raise ValueError(f"fragment {self.country}: item_blocks need block_field (the blocks' field name)")
-        if self.block_field is not None and self.person_block is None and not self.item_blocks:
-            raise ValueError(f"fragment {self.country}: person_block and block_field must be given together")
+        if self.country is None and (self.region_help, self.block_field) != (None, None):
+            raise ValueError("the core fragment has no regions or country blocks")
+        if bool(self.item_blocks) != (self.block_field is not None):
+            raise ValueError(f"fragment {self.country}: item_blocks and block_field must be given together")
         object.__setattr__(self, "item_blocks", MappingProxyType(dict(self.item_blocks)))
-        for name in ("accounts", "account_kinds", "events", "elections", "legacy_fields", "block_aliases", "checks"):
+        for name in ("accounts", "account_kinds", "events", "elections", "public_pensions", "legacy_fields", "checks"):
             object.__setattr__(self, name, tuple(getattr(self, name)))
         for name in ("event_builders", "account_builders", "person_builders", "extractors", "check_points"):
             object.__setattr__(self, name, MappingProxyType(dict(getattr(self, name))))
@@ -282,13 +276,6 @@ class SpecFragment:
                     raise ValueError(f"fragment {self.country}: {slot} names {name!r}, not one of {known}")
                 if not callable(fn):
                     raise TypeError(f"fragment {self.country}: {slot}[{name!r}] is not callable")
-        for name in self.block_aliases:
-            if self.person_block is None or name not in self.person_block.model_fields:
-                raise ValueError(f"fragment {self.country}: block alias {name!r} is not a field of its person block")
-            if not holds_legacy_field(self, name):
-                raise ValueError(
-                    f"fragment {self.country}: block alias {name!r} is not one of its legacy fields and holds none"
-                )
         placeable = {value for model in self.accounts for value in discriminator_values(model, "kind")}
         placeable |= {value for model in self.events for value in discriminator_values(model, "action")}
         for value, anchor in self.after.items():
@@ -302,11 +289,12 @@ class SpecFragment:
                 raise ValueError(f"fragment {self.country}: a builder for {action!r}, which is not one of its events")
             if not callable(build):
                 raise TypeError(f"fragment {self.country}: the builder for {action!r} is not callable")
-        if self.residence is not None and discriminator_values(self.residence, "country") != (self.country,):
-            raise ValueError(
-                f"fragment {self.country}: the residence model's 'country' must be Literal[{self.country!r}]"
-            )
-        for models, key in ((self.accounts, "kind"), (self.events, "action"), (self.elections, "election")):
+        for models, key in (
+            (self.accounts, "kind"),
+            (self.events, "action"),
+            (self.elections, "election"),
+            (self.public_pensions, "program"),
+        ):
             for model in models:
                 if not discriminator_values(model, key):
                     raise ValueError(f"fragment {self.country}: {model.__name__} has no {key!r} literal")
@@ -318,13 +306,6 @@ class SpecFragment:
                 raise ValueError(f"fragment {self.country}: account kind {code!r} is given twice")
 
 
-def holds_legacy_field(fragment: SpecFragment, name: str) -> bool:
-    """Whether the person field ``name`` is one of ``fragment``'s legacy fields or holds one
-    (``people[].healthcare.medicare``)."""
-    path = f"people[].{name}"
-    return any(held == path or held.startswith(f"{path}.") for held in fragment.legacy_fields)
-
-
 def discriminator_values(model: type[BaseModel], key: str) -> tuple[Any, ...]:
     """The literal values of ``model``'s discriminator field ``key`` (empty when it is not a literal)."""
     info = model.model_fields.get(key)
@@ -333,10 +314,9 @@ def discriminator_values(model: type[BaseModel], key: str) -> tuple[Any, ...]:
     return get_args(info.annotation)
 
 
-def block_description(fragment: SpecFragment) -> str:
-    """The description of the fragment's ``people[].<block_field>`` field."""
-    country = get_country(fragment.country)
-    return f"{country.name} ({country.code}) fields of this person."
+def owner_of(model: type[BaseModel], slot: str) -> "SpecFragment | None":
+    """The fragment whose ``slot`` (``elections``, ``public_pensions``) holds the spec model ``model``."""
+    return next((fragment for fragment in fragments() if model in getattr(fragment, slot)), None)
 
 
 def item_block_description(fragment: SpecFragment, model_name: str) -> str:
@@ -536,7 +516,7 @@ def _check_unique(fragment: SpecFragment) -> None:
         for other in _FRAGMENTS.values():
             if other.block_field == fragment.block_field:
                 raise FragmentRegistrationError(
-                    f"fragment {fragment.country}: person block {fragment.block_field!r} is {other.country}'s"
+                    f"fragment {fragment.country}: block field {fragment.block_field!r} is {other.country}'s"
                 )
     for key, value in _keys(fragment):
         owner = taken.get((key, value))
@@ -546,7 +526,12 @@ def _check_unique(fragment: SpecFragment) -> None:
 
 def _keys(fragment: SpecFragment) -> list[tuple[str, Any]]:
     keys = []
-    for models, key in ((fragment.accounts, "kind"), (fragment.events, "action"), (fragment.elections, "election")):
+    for models, key in (
+        (fragment.accounts, "kind"),
+        (fragment.events, "action"),
+        (fragment.elections, "election"),
+        (fragment.public_pensions, "program"),
+    ):
         for model in models:
             keys += [(key, value) for value in discriminator_values(model, key)]
     keys += [("kind", code) for code in fragment.account_kinds]

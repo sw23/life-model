@@ -222,7 +222,7 @@ class TestConnections(unittest.TestCase):
         )  # fmt: skip
         al.get_married(bea)
         if elect:
-            bea.connect_country("US").elections["us_joint_election"] = True
+            bea.connect_country("US").elect("nonresident_spouse_as_resident")
         return al, bea, us_filing_units(al.family.members, 2026, al.family)
 
     def test_a_couple_with_a_nonresident_spouse_files_separately(self):
@@ -314,7 +314,7 @@ class TestAUSCitizenInZY(unittest.TestCase):
         Pension(sam, company="ZY Plan", vesting_years=0, benefit_annual=12_000, start_age=50, jurisdiction="ZY")
         account = RothIRA(owner=sam, balance=0, growth_pct=0, jurisdiction="US", currency="USD") if roth else None
         if feie:
-            sam.connect_country("US").elections["feie"] = True
+            sam.connect_country("US").elect("foreign_earned_income_exclusion")
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             while (model.year, model.month) < (2026, 6):
@@ -535,6 +535,39 @@ class TestTheValidator(unittest.TestCase):
         self.assertIn(("medicare_part_b_gap", "people[0]"), codes)
         self.assertNotIn(("fbar_fatca_reporting", "people[0].accounts[0]"), codes)
 
+    def test_an_election_made_again_after_it_ended_is_warned(self):
+        """The exclusion ended in 2030, so it was revoked for 2031: it can be made again for 2037, the sixth tax year
+        after that (IRC §911(e)(2)). A joint election that ended can never be made again (§6013(g)(6))."""
+        from ..spec import loads
+        from ..spec.validate import validate_spec
+
+        register_stub_countries(self, fragments=True)
+
+        def warned(election, *terms):
+            made = "".join(
+                f"  - {{election: {election}, person: al, " + ", ".join(f"{k}: {v}" for k, v in term.items()) + "}\n"
+                for term in terms
+            )
+            findings = validate_spec(loads(ABROAD_SPEC + "tax_elections:\n" + made))
+            return [f.path for f in findings if f.code == "election_after_revocation"]
+
+        exclusion, joint = "foreign_earned_income_exclusion", "nonresident_spouse_as_resident"
+        self.assertEqual(warned(exclusion, {"until": 2030}, {"from": 2036}), ["tax_elections[1].from"])
+        self.assertEqual(warned(exclusion, {"until": 2030}, {"from": 2037}), [])
+        self.assertEqual(warned(exclusion, {"until": 2030}, {"from": 2031}), [])
+        self.assertEqual(warned(joint, {"until": 2030}, {"from": 2045}), ["tax_elections[1].from"])
+
+    def test_an_unknown_country_in_covered_by_agreement(self):
+        from ..spec import loads
+        from ..spec.validate import validate_spec
+
+        register_stub_countries(self, fragments=True)
+        job = "    jobs:\n      - {company: W, salary_annual: 1, covered_by_agreement: [US, QQ]}\n    accounts:\n"
+        findings = validate_spec(loads(ABROAD_SPEC.replace("    accounts:\n", job)))
+        self.assertEqual(
+            [f.path for f in findings if f.code == "unknown_country"], ["people[0].jobs[0].covered_by_agreement[1]"]
+        )
+
     def test_a_person_without_a_country_lives_in_the_household_default(self):
         """Under ``meta.default_country: ZZ`` a person who names no country lives in ZZ: without a citizenship they are
         not a U.S. person (no U.S. finding for their ZZ fund), and a U.S. citizen there is warned about it."""
@@ -561,6 +594,34 @@ people:
         codes = {(f.code, f.path) for f in validate_spec(loads(citizen))}
         self.assertIn(("pfic_simplified", "people[0].accounts[1]"), codes)
         self.assertIn(("fbar_fatca_reporting", "people[0].accounts[0]"), codes)
+
+
+class TestADatedElection(unittest.TestCase):
+    """An election changes the returns of the tax years it is in effect, and no others."""
+
+    def test_the_exclusion_for_the_middle_year_of_three(self):
+        from ..spec import loads
+        from ..spec.builder import build_model
+
+        register_stub_countries(self, fragments=True)
+        text = ABROAD_SPEC[: ABROAD_SPEC.index("events:")]
+        text = text.replace("    state: TX\n", "    citizenship: [US]\n    residency: [{from: 2030-01, country: ZY}]\n")
+        text = text.replace("    accounts:\n", "    jobs: [{company: ZY Works, salary_annual: 50000}]\n    accounts:\n")
+        text = text.replace("retirement_age: 65", "retirement_age: 70")
+
+        def incomes(elections=""):
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                model = build_model(loads(text + elections), seed=1)
+                model.run()
+            al = model.household.people["al"]
+            return [model.tax_returns[(year, al.unique_id)].total_income for year in (2030, 2031, 2032)]
+
+        without = incomes()
+        made = "tax_elections: [{election: foreign_earned_income_exclusion, person: al, from: 2031, until: 2031}]\n"
+        dated = incomes(made)
+        self.assertEqual((dated[0], dated[2]), (without[0], without[2]))
+        self.assertLess(dated[1], without[1])
 
 
 class TestAUSCitizenDiesAbroad(unittest.TestCase):
@@ -801,7 +862,7 @@ class TestTreatyResidenceInclusion(unittest.TestCase):
 
 class TestFicaCoverage(unittest.TestCase):
     def _fica(
-        self, *, job_country="ZZ", lives="TX", treaty=None, affiliates=(), remote=False, detached=False,
+        self, *, job_country="ZZ", lives="TX", treaty=None, by_agreement=(), remote=False, detached=False,
         citizen="US", kind="w2",
     ):  # fmt: skip
         register_stub_countries(self)
@@ -811,13 +872,11 @@ class TestFicaCoverage(unittest.TestCase):
         kwargs = {"state": lives} if lives == "TX" else {"country": lives, "citizenships": [citizen]}
         alex = _person(model, "Alex", 40, **kwargs)
         BankAccount(alex, company="USD Bank", balance=50_000, interest_pct=0.0)
-        if affiliates:
-            alex.connect_country("US").elections["section_3121l_affiliates"] = list(affiliates)
         salary = {"ZZ": 400_000, "ZY": 800_000}.get(job_country, 100_000)
         remote_from = ["US" if lives == "TX" else lives] if remote else None
         Job(
             alex, company="Works", salary=Salary(model, base_annual=salary), jurisdiction=job_country,
-            remote_from=remote_from, detached=detached, kind=kind,
+            remote_from=remote_from, detached=detached, kind=kind, covered_by_agreement=by_agreement,
         )  # fmt: skip
         _run(self, model)
         self.alex = alex
@@ -838,7 +897,7 @@ class TestFicaCoverage(unittest.TestCase):
         self.assertAlmostEqual(self._fica(job_country="US"), 7_650.0, places=6)
 
     def test_a_section_3121l_affiliate_brings_its_wages_under_fica(self):
-        self.assertAlmostEqual(self._fica(affiliates=("ZZ",)), 7_650.0, places=6)
+        self.assertAlmostEqual(self._fica(by_agreement=("US",)), 7_650.0, places=6)
 
     def test_work_in_the_us_is_covered_whoever_the_employer(self):
         self.assertAlmostEqual(self._fica(remote=True), 7_650.0, places=6)
@@ -1105,7 +1164,7 @@ class TestTheExclusionAndTheStateOfAPartYear(unittest.TestCase):
                 jurisdiction="ZY", currency="ZYD",
             )  # fmt: skip
         if feie:
-            al.connect_country("US").elections["feie"] = True
+            al.connect_country("US").elect("foreign_earned_income_exclusion")
         _run(self, model)
         return model.tax_returns[(2026, al.unique_id)]
 
@@ -1201,8 +1260,8 @@ class TestASpousalIRA(unittest.TestCase):
         al.get_married(bea)
         if abroad:
             BankAccount(al, company="ZY Bank", balance=100_000, interest_pct=0.0)
-            al.connect_country("US").elections["feie"] = True
-            bea.connect_country("US").elections["feie"] = True
+            al.connect_country("US").elect("foreign_earned_income_exclusion")
+            bea.connect_country("US").elect("foreign_earned_income_exclusion")
             Job(al, company="ZY Works", salary=Salary(model, base_annual=wages))
         else:
             BankAccount(al, company="US Bank", balance=50_000, interest_pct=0.0)
@@ -1259,7 +1318,7 @@ class TestRefundableCreditsAbroad(unittest.TestCase):
         BankAccount(sam, company="ZY Bank", balance=500_000, interest_pct=0.0)
         Job(sam, company="ZY Works", salary=Salary(model, base_annual=160_000), remote_from=["US"])
         if feie:
-            sam.connect_country("US").elections["feie"] = True
+            sam.connect_country("US").elect("foreign_earned_income_exclusion")
         _run(self, model)
         tax_return = model.tax_returns[(2026, sam.unique_id)]
         self.assertEqual(tax_return.filing_status, "HEAD_OF_HOUSEHOLD")
@@ -1309,7 +1368,7 @@ class TestTheExclusionInModifiedAGI(unittest.TestCase):
             from ..insurance.social_security import SocialSecurity
 
             SocialSecurity(sam, claim_age=67, pia_override_monthly=2_000.0)
-        sam.connect_country("US").elections["feie"] = True
+        sam.connect_country("US").elect("foreign_earned_income_exclusion")
         account = RothIRA(owner=sam, balance=0, growth_pct=0, jurisdiction="US", currency="USD") if roth else None
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")

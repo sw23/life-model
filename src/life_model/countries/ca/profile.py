@@ -7,9 +7,9 @@
 
 It holds what Canada keeps about a person across years, and stays with them after they leave:
 
-* ``rooms``, ``pension_records`` and ``spec_block`` (from :class:`~life_model.people.country_profile.CountryProfile`):
-  the room under each Canadian account kind, the CPP and OAS records, and the person's ``people[].canada`` block
-  from the household spec (a ``CanadaPerson``, or None), which the features read;
+* ``rooms``, ``pension_records``, ``pension_inputs`` and ``elections`` (from :class:`~life_model.people.country_profile.CountryProfile`):
+  the room under each Canadian account kind, the CPP and OAS records, the person's CPP and OAS
+  entries from the household spec and their pension-split elections, which the features read;
 * :attr:`CAProfile.payments`: what was paid toward each tax year during it (income tax withheld, instalments,
   payroll contributions), recorded as it is paid;
 * :attr:`CAProfile.returns`: each settled year's ``TaxResult``;

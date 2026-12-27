@@ -30,6 +30,7 @@ see `AGENTS.md <https://github.com/sw23/life-model/blob/main/AGENTS.md>`_.
    Backtest example 2020-2025 <backtest-2020-2025.md>
    Configuration <configuration.md>
    Interactive dashboard <dashboard.md>
+   Migrating household specs <migrating-specs.md>
    Upgrading <upgrading.md>
    API documentation <apidoc.rst>
    License <license.rst>

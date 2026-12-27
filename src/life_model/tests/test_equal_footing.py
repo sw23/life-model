@@ -299,14 +299,14 @@ def _owned(fragment) -> tuple[set, set]:
     legacy fields as ``(model, field name)``."""
     if fragment.country is None:
         return set(), set()
-    registered = [fragment.residence, fragment.person_block, *fragment.events, *fragment.accounts]
+    registered = [*fragment.public_pensions, *fragment.elections, *fragment.events, *fragment.accounts]
     models = {model for model in [*registered, *fragment.item_blocks.values()] if model is not None}
     rows = set()
     for path in fragment.legacy_fields:
         *parents, name = path.replace("[]", "").split(".")
         model = s.HouseholdSpec
-        for parent in parents:
-            (model,) = _direct(model.model_fields[parent].annotation)
+        for parent, child in zip(parents, [*parents, name][1:], strict=True):
+            (model,) = (m for m in _direct(model.model_fields[parent].annotation) if child in m.model_fields)
         rows.add((model, name))
         models |= _models(model.model_fields[name].annotation)
     return models, rows

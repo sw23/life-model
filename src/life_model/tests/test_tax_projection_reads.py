@@ -56,7 +56,13 @@ def _retiree() -> dict:
                 "term_years": 10,
             }
         ],
-        "social_security": {"claim_age": 67, "earnings_history": {year: 60000 for year in range(1980, 2021)}},
+        "public_pensions": [
+            {
+                "program": "social_security",
+                "claim_age": 67,
+                "earnings_history": {year: 60000 for year in range(1980, 2021)},
+            }
+        ],
     }
     return {
         "meta": {"name": "retiree", "start_year": 2026, "end_year": 2028, "default_state": "FL"},

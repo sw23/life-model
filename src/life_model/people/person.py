@@ -156,6 +156,7 @@ class Person(LifeModelAgent):
         estimated_payments: Any = None,
         unpaid_bills_debt: float = 0.0,
         birth_day: int | None = None,
+        prior_residence: "dict[str, float] | None" = None,
     ):
         """Person
 
@@ -210,6 +211,8 @@ class Person(LifeModelAgent):
             estimated_payments (optional): Quarterly federal estimated tax payments
                 (:class:`~life_model.countries.us.tax.payments.EstimatedPayments`; keyword-only).
             unpaid_bills_debt (float, optional): Opening balance of unpaid bills due in the first month.
+            prior_residence (dict, optional): Years lived in each country after age 18 and before the run, by
+                country code (keyword-only).
             birth_day (int, optional): Day of the month of birth (keyword-only; needs ``birth``). A person attains an
                 age the day before the birthday, which a rule counting whole months of an age reads (the first month of
                 Social Security retirement benefits). None: unknown, and such a rule takes its general case.
@@ -284,6 +287,9 @@ class Person(LifeModelAgent):
         for citizenship in held:
             self.connect_country(citizenship.country)
             self.model.register_country(citizenship.country)
+        #: Years lived in each country after age 18 and before the run, by country code (a residence-based pension
+        #: counts them, :class:`~life_model.public_pension.ResidenceRecord`'s ``prior_years``).
+        self.prior_residence: dict[str, float] = dict(prior_residence or {})
         #: The currency of the person's own pseudo-accounts (cash outside a bank, unpaid-bills debt, a return's
         #: balance due or refund): the currency of the residence at construction, fixed after.
         self.currency: str = get_country(self.residence.country).currency.code

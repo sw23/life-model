@@ -31,10 +31,10 @@ def _household(death_age: int) -> dict:
     people[0]["jobs"] = [{"id": "job1", "company": "Employer A", "salary_annual": 50000}]
     new_job = {"id": "job2", "company": "Employer B", "salary_annual": 60000}
     return {
-        "spec_version": 1,
+        "spec_version": 2,
         "meta": {"name": "Synthetic", "start_year": 2026, "end_year": 2030},
         "people": people,
-        "relationships": {"marriages": [{"spouses": ["alex", "sam"], "filing_status": "joint"}]},
+        "relationships": {"marriages": [{"spouses": ["alex", "sam"]}]},
         "events": [
             {"person": "alex", "action": "change_job", "at": {"year": 2028, "month": 1}, "job": "job1", "stop": True,
              "severance": 5000},

@@ -10,16 +10,15 @@
   the inherited pre-tax account, each built from its spec entry when the builder reaches it.
 * **Person builders** (:data:`PERSON_BUILDERS`), by build stage (:data:`~life_model.spec.fragments.BUILD_STAGES`):
 
-  * ``person``: the person's ``widowed_year`` and ``estimated_payments``;
+  * ``person``: the person's ``estimated_payments`` entry of the household;
   * ``job``: a W-2 job's payroll deductions and withholding (``jobs[].payroll``);
-  * ``work``: the self-employment business (``self_employment``), a ``Job(kind="self_employed")``;
+  * ``work``: the person's business (``jobs[]``, ``kind: self_employed``), a ``Job(kind="self_employed")``;
   * ``insurance``: a health policy's ACA marketplace coverage (``marketplace``);
   * ``plans``: the SEP IRA of a self-employed job with a plan rate and no solo 401(k);
   * ``healthcare``: Medicare (``healthcare.medicare``);
-  * ``public_pensions``: Social Security (``social_security``), claimed at the age a ``claim_social_security`` event
+  * ``public_pensions``: Social Security (its ``public_pensions`` entry), claimed at the age a ``claim_social_security`` event
     (or ``claim_public_pension`` of ``social_security``) gives, else at its ``claim_age``;
-  * ``policies``: the standing Roth conversion (``roth_conversion``);
-  * ``marriage``: married filing separately (``filing_status: separate``).
+  * ``policies``: the standing Roth conversion (``roth_conversion``).
 * **Events** (:data:`EVENT_BUILDERS`): ``convert_to_roth``, a Roth conversion in the event's year.
 """
 
@@ -37,7 +36,7 @@ __all__ = [
 #: Earliest year a synthesized earnings record may start (SSA quarter-of-coverage table start).
 FIRST_EARNINGS_YEAR = 1978
 
-#: The program a person's ``social_security`` block is the claim on.
+#: The program of the U.S. public pension entry.
 SOCIAL_SECURITY = "social_security"
 
 
@@ -63,7 +62,6 @@ def build_401k(context: Any) -> Any:
         in_plan_roth_conversion=account.in_plan_roth_conversion,
         roth_basis=account.roth_basis,
         growth_pct=context.growth(account.growth_pct),
-        company_match_percent=account.company_match_pct,  # deprecated; the validator warns
         match_tiers=None
         if account.match_tiers is None
         else [(tier.match_pct, tier.up_to_pay_pct) for tier in account.match_tiers],
@@ -177,9 +175,9 @@ ACCOUNT_BUILDERS = {
 
 
 def person_arguments(context: Any) -> dict[str, Any]:
-    """``Person``'s U.S. keyword arguments: ``widowed_year`` and ``estimated_payments``."""
-    p = context.spec
-    return {"widowed_year": p.widowed_year, "estimated_payments": estimated_payments(p.estimated_payments)}
+    """``Person``'s U.S. keyword argument: ``estimated_payments``."""
+    paid = context.builder.spec.estimated_payments or ()
+    return {"estimated_payments": estimated_payments(next((e for e in paid if e.person == context.spec.id), None))}
 
 
 def job_arguments(context: Any) -> dict[str, Any]:
@@ -195,13 +193,13 @@ def job_arguments(context: Any) -> dict[str, Any]:
 
 
 def build_self_employment(context: Any) -> None:
-    """A sole proprietorship (``self_employment``): ``Job(kind="self_employed")`` whose salary is the gross receipts
-    (its SEP IRA is attached once the traditional IRAs exist, :func:`attach_sep_account`)."""
+    """A sole proprietorship (``jobs[]``, ``kind: self_employed``): ``Job(kind="self_employed")`` whose salary is the
+    gross receipts (its SEP IRA is attached once the traditional IRAs exist, :func:`attach_sep_account`)."""
     from ...work.job import Job, Salary
 
-    se = context.spec.self_employment
-    if se is None:
+    if context.spec.business is None:
         return
+    index, se = context.spec.business
     salary = Salary(context.model, base_annual=se.receipts, raise_pct=context.growth(se.growth_pct))
     job = Job(
         context.person,
@@ -213,12 +211,12 @@ def build_self_employment(context: Any) -> None:
         plan_contribution_percent=se.sep_ira_contrib_pct,
         sstb=se.sstb,
     )
-    context.register("self_employment", 0, se, job)
+    context.register("jobs", index, se, job)
 
 
 def insurance_arguments(context: Any) -> dict[str, Any]:
     """A health policy's ACA marketplace coverage (``marketplace``), when given."""
-    coverage = marketplace(context.item.marketplace)
+    coverage = marketplace(getattr(context.item, "marketplace", None))
     return {} if coverage is None else {"marketplace": coverage}
 
 
@@ -228,10 +226,10 @@ def attach_sep_account(context: Any) -> None:
     from .agents.traditional_ira import TraditionalIRA
 
     p, person, items = context.spec, context.person, context.builder.built.items
-    se = p.self_employment
-    if se is None:
+    if p.business is None:
         return
-    job = items[se.id or f"{p.id}.self_employment[0]"]
+    index, se = p.business
+    job = items[se.id or f"{p.id}.jobs[{index}]"]
     if not se.sep_ira_contrib_pct or job.retirement_account is not None:
         return
     if se.sep_account is not None:
@@ -261,7 +259,8 @@ def synthetic_earnings(builder: Any, person_spec: Any, career_start_age: int) ->
     model = builder.model
     start_year = model.start_year
     years_worked = max(0, int(person_spec.age) - int(career_start_age))
-    salary = float(person_spec.jobs[0].salary_annual) if person_spec.jobs else 0.0
+    jobs = person_spec.wage_jobs
+    salary = float(jobs[0][1].salary_annual) if jobs else 0.0
     config, economy = model.config, model.economy
     awi_now = get_avg_wage_index(start_year, config, economy=economy)
     # SSA's wage index and quarter-of-coverage tables start in 1951 / 1978; earlier working
@@ -275,12 +274,10 @@ def synthetic_earnings(builder: Any, person_spec: Any, career_start_age: int) ->
     return history
 
 
-def build_social_security(builder: Any, person: Any, person_spec: Any, claim_age: float | None) -> Any:
-    """The person's Social Security agent, claimed from ``claim_age``."""
+def build_social_security(builder: Any, person: Any, person_spec: Any, ss: Any, claim_age: float | None) -> Any:
+    """The person's Social Security agent from their ``public_pensions`` entry ``ss``, claimed from ``claim_age``."""
     from .agents.social_security import SocialSecurity
 
-    ss = person_spec.social_security
-    assert ss is not None
     if ss.assumed_career_start_age is not None:
         history = synthetic_earnings(builder, person_spec, ss.assumed_career_start_age)
     else:
@@ -301,19 +298,20 @@ def build_social_security(builder: Any, person: Any, person_spec: Any, claim_age
 
 
 def build_public_pensions(context: Any) -> None:
-    """Social Security (``social_security``), claimed at the build-time claim's age when there is one (which it
-    takes from ``context.claims``), else at the block's ``claim_age``."""
+    """Social Security (the program's ``public_pensions`` entry), claimed at the build-time claim's age when there is one (which it
+    takes from ``context.claims``), else at the entry's ``claim_age``."""
     p = context.spec
     missing = object()
     claimed = context.claims.pop((p.id, SOCIAL_SECURITY), missing)
-    if p.social_security is None:
+    ss = p.public_pension(SOCIAL_SECURITY)
+    if ss is None:
         return
-    claim = p.social_security.claim_age if claimed is missing else claimed
-    agent = build_social_security(context.builder, context.person, p, claim)
-    context.register("social_security", 0, p.social_security, agent)
+    claim = ss.claim_age if claimed is missing else claimed
+    agent = build_social_security(context.builder, context.person, p, ss, claim)
+    context.register("public_pensions", p.public_pensions.index(ss), ss, agent)
 
 
-# --- policies and marriage -------------------------------------------------------------------------
+# --- policies --------------------------------------------------------------------------------------
 
 
 def attach_roth_conversion(context: Any) -> None:
@@ -333,17 +331,6 @@ def attach_roth_conversion(context: Any) -> None:
     )
 
 
-def marry(context: Any) -> None:
-    """A marriage's filing status: ``separate`` makes both spouses married filing separately (``joint`` is what the
-    marriage already gives)."""
-    from .profile import us_profile
-    from .tax.federal import FilingStatus
-
-    if context.item.filing_status == "separate":
-        separate = FilingStatus.MARRIED_FILING_SEPARATELY
-        us_profile(context.person).filing_status = us_profile(context.spouse).filing_status = separate
-
-
 #: The U.S. person builders by build stage (``SpecFragment.person_builders``).
 PERSON_BUILDERS = {
     "person": person_arguments,
@@ -354,7 +341,6 @@ PERSON_BUILDERS = {
     "healthcare": build_medicare,
     "public_pensions": build_public_pensions,
     "policies": attach_roth_conversion,
-    "marriage": marry,
 }
 
 
@@ -406,7 +392,7 @@ def withholding(value: Any) -> Any:
 
 
 def estimated_payments(value: Any) -> Any:
-    """The estimated tax payments of a spec ``estimated_payments`` block, or None."""
+    """The estimated tax payments of a spec ``estimated_payments`` entry, or None."""
     from .tax.payments import EstimatedPayments
 
     if value is None:

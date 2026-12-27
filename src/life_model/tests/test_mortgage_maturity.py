@@ -29,8 +29,7 @@ def maturity_inputs(sale_day=20):
                 "purchase_price": 400000,
                 "value_growth_pct": 0,
                 "expenses": {},
-                "pmi": False,
-                "mortgage": {"original_amount": 75000, "term_years": 25, "rate_pct": 4},
+                "mortgage": {"original_amount": 75000, "term_years": 25, "rate_pct": 4, "pmi": False},
             },
             {
                 "kind": "home",
@@ -38,7 +37,6 @@ def maturity_inputs(sale_day=20):
                 "purchase_price": 60000,
                 "value_growth_pct": 0,
                 "expenses": {},
-                "pmi": False,
             },
         ],
     )

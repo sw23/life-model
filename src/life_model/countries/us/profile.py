@@ -19,7 +19,7 @@ they connect later. A person nothing U.S. asks about has none.
 
 from typing import TYPE_CHECKING
 
-from ...people.country_profile import CountryProfile
+from ...people.country_profile import CountryProfile, ElectionTerm
 from .tax.federal import FilingStatus
 
 if TYPE_CHECKING:
@@ -30,14 +30,16 @@ if TYPE_CHECKING:
 __all__ = ["USProfile", "us_filing_status", "us_profile", "us_record"]
 
 
+#: The election by which a married couple files separate returns.
+SEPARATE_RETURNS = "married_filing_separately"
+
+
 class USProfile(CountryProfile):
     """A person's U.S. tax state."""
 
     def __init__(self, person: "Person", country: str = "US"):
         super().__init__(person, country)
-        #: The filing status the person files under (the joint/separate election for a married person): single, or
-        #: married filing jointly for a record made after a marriage (:meth:`on_marriage`).
-        self.filing_status: FilingStatus = (
+        self._filing_status: FilingStatus = (
             FilingStatus.MARRIED_FILING_JOINTLY if _married(person) else FilingStatus.SINGLE
         )
         #: Federal estimated tax payments policy (:class:`~life_model.countries.us.tax.payments.EstimatedPayments`).
@@ -76,8 +78,40 @@ class USProfile(CountryProfile):
         #: annual gift exclusion); the estate tax subtracts it from the exemption at death.
         self.estate_exemption_used: float = 0.0
 
+    @property
+    def filing_status(self) -> FilingStatus:
+        """The filing status the person files under this year: single, or for a married person jointly, unless either
+        spouse elects separate returns for the year (:data:`SEPARATE_RETURNS`). Setting it replaces the status until
+        the marriage changes."""
+        status = self._filing_status
+        if status is FilingStatus.MARRIED_FILING_JOINTLY and self._elects_separate():
+            return FilingStatus.MARRIED_FILING_SEPARATELY
+        return status
+
+    @filing_status.setter
+    def filing_status(self, status: FilingStatus) -> None:
+        self._filing_status = status
+
+    def _elects_separate(self) -> bool:
+        """Whether the person, or their spouse (one who died this year included), elects separate returns this year."""
+        person = self.person
+        if person is None:
+            return False
+        if self.elections and self.election(SEPARATE_RETURNS, person.model.year):
+            return True
+        spouse = getattr(person, "spouse", None) or getattr(person, "deceased_spouse_this_year", None)
+        record = None if spouse is None else us_record(spouse)
+        return bool(record and record.elections and record.election(SEPARATE_RETURNS, person.model.year))
+
+    def elections_in_effect(self) -> "list[ElectionTerm]":
+        """The person's elections, with a status set to separate returns directly as the election it is."""
+        if self._filing_status is not FilingStatus.MARRIED_FILING_SEPARATELY or not _married(self.person):
+            return self.elections
+        kept = [term for term in self.elections if term.name != SEPARATE_RETURNS]
+        return [*kept, ElectionTerm(SEPARATE_RETURNS, True, None, None)]
+
     def on_marriage(self, spouse: "Person") -> None:
-        """A marriage starts married filing jointly (the couple may elect separate returns after)."""
+        """A marriage starts married filing jointly (unless a spouse elects separate returns, :attr:`filing_status`)."""
         self.filing_status = FilingStatus.MARRIED_FILING_JOINTLY
 
     def on_widowhood_over(self) -> None:

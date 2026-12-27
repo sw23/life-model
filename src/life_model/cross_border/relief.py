@@ -27,7 +27,7 @@ at most at the treaty's cap (``TaxInputs.source_caps``: that percent of the inco
 citizenship system treats income its residence country re-sourced (``TaxInputs.resourced``) as foreign-source in
 its category, so its limit covers the residence system's tax on it.
 
-**The exclusion.** :class:`ForeignIncomeExclusion` is an election (``profile.elections[name]``): foreign-source
+**The exclusion.** :class:`ForeignIncomeExclusion` is an election (``profile.elect(name)``): foreign-source
 income of its categories up to the year's limit (prorated by the months abroad) is left out of the base; with
 ``stacking`` the rest is taxed at the rates it would bear on top of the excluded amount. No credit may use the
 foreign tax on the excluded income (:meth:`ForeignIncomeExclusion.creditable`).
@@ -263,7 +263,7 @@ def tax_by_source(
 
 @dataclass(frozen=True)
 class ForeignIncomeExclusion:
-    """An exclusion-style relief the person elects (``profile.elections[election]`` for the system's country).
+    """An exclusion-style relief the person elects (``profile.elect(election)`` in the system's country).
 
     Foreign-source income of ``categories`` (income categories) is excluded up to ``limit`` a year (a number in the
     system's currency, or ``(year) -> amount``), prorated by the months of the year the person lived abroad when
@@ -280,10 +280,10 @@ class ForeignIncomeExclusion:
     def __post_init__(self) -> None:
         object.__setattr__(self, "categories", frozenset(self.categories))
 
-    def elected(self, person: Any, country: str) -> bool:
-        """Whether ``person`` made the election in ``country``'s system."""
+    def elected(self, person: Any, country: str, year: int) -> bool:
+        """Whether ``person`` made the election in ``country``'s system for ``year``."""
         profile = person.profiles.get(country)
-        return bool(profile is not None and profile.elections.get(self.election))
+        return bool(profile is not None and profile.election(self.election, year))
 
     def limit_for(self, year: int, months_abroad: int = 12) -> float:
         """The year's limit, prorated by ``months_abroad`` when ``prorate``."""

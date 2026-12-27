@@ -14,8 +14,9 @@ the builder then constructs, for all people at each step:
 1. model (:func:`create_model`: seed, scenario, economy overrides) and the one ``Family`` (with the
    spec's household ``withdrawal_order`` and ``withdrawal_floors``);
 2. people (``Spending`` then ``Person``), in :func:`people_order` (marriage heads first, in
-   ``relationships`` order, each followed by their spouse; then everyone else by id), each country block a
-   person sets going to their profile for that country (``CountryProfile.spec_block``);
+   ``relationships`` order, each followed by their spouse; then everyone else by id), each ``public_pensions``
+   entry and tax election of a person going to their profile for its country (``CountryProfile.pension_inputs``,
+   ``CountryProfile.elect``);
 3. bank accounts (the ``primary`` one first), then jobs (``Salary``, ``Job``), then 401ks, then
    stock plans;
 4. other accounts in kind order: brokerage, traditional_ira, roth_ira, hsa, inherited_pretax,
@@ -225,6 +226,23 @@ def _sorted(items: Iterable[s.SpecModel], order: tuple[str, ...] = ()) -> list:
     return sorted(items, key=key)
 
 
+def sorted_jobs(jobs: Iterable[Any]) -> list:
+    """``jobs`` in canonical order: the W-2 jobs, then the person's business."""
+    jobs = list(jobs)
+    return _sorted(j for j in jobs if isinstance(j, s.Job)) + [j for j in jobs if not isinstance(j, s.Job)]
+
+
+def sorted_pensions(entries: Iterable[s.SpecModel]) -> list:
+    """``public_pensions`` entries in canonical order: the countries' (fragment order), then by program."""
+    order = [model for fragment in fragments.fragments() for model in fragment.public_pensions]
+    return sorted(entries, key=lambda entry: (order.index(type(entry)), entry.program))
+
+
+def sorted_elections(elections: Iterable[s.ElectionBase]) -> list:
+    """``tax_elections`` in canonical order: by person, election and first year."""
+    return sorted(elections, key=lambda made: (made.person, made.election, made.from_ or 0))
+
+
 def people_order(spec: s.HouseholdSpec) -> list[str]:
     """Person ids in construction order: marriage heads (each followed by their spouse) in
     ``relationships`` order, then marry-event participants in event order, then the rest by id."""
@@ -275,7 +293,7 @@ def canonical(spec: s.HouseholdSpec) -> s.HouseholdSpec:
         people.append(
             p.model_copy(
                 update={
-                    "jobs": _sorted(p.jobs),
+                    "jobs": sorted_jobs(p.jobs),
                     "accounts": _sorted([lots_in_acquisition_order(a) for a in p.accounts], ACCOUNT_KIND_ORDER),
                     "debts": _sorted(p.debts, DEBT_KIND_ORDER),
                     "housing": _sorted(p.housing, HOUSING_KIND_ORDER),
@@ -283,10 +301,20 @@ def canonical(spec: s.HouseholdSpec) -> s.HouseholdSpec:
                     "giving": _sorted(p.giving),
                     "children": _sorted(p.children),
                     "dependents": _sorted(p.dependents),
+                    "public_pensions": sorted_pensions(p.public_pensions),
                 }
             )
         )
-    return spec.model_copy(update={"people": people, "events": _sorted(spec.events)})
+    return spec.model_copy(
+        update={
+            "people": people,
+            "tax_elections": sorted_elections(spec.tax_elections),
+            "estimated_payments": sorted(spec.estimated_payments, key=lambda paid: paid.person)
+            if spec.estimated_payments
+            else None,
+            "events": _sorted(spec.events),
+        }
+    )
 
 
 # --- Model creation ------------------------------------------------------------------------------
@@ -527,6 +555,21 @@ def _fractions(pcts: list[float] | None):
     return None if pcts is None else VestingSchedule([p / 100 for p in pcts])
 
 
+#: The terms only some kinds of policy have, each the spec field and the ``Insurance`` argument of the same name.
+POLICY_TERMS = (
+    "oop_max_annual",
+    "coinsurance_pct",
+    "benefit_pct",
+    "benefit_max_monthly",
+    "elimination_months",
+    "benefit_end_age",
+    "benefits_taxable",
+    "benefit_growth_pct",
+    "lifetime_benefit_max",
+    "waive_premium_in_claim",
+)
+
+
 class _Builder:
     """Stateful helper that builds one spec into one model (see the module docstring for the order)."""
 
@@ -635,22 +678,33 @@ class _Builder:
             birth_day=p.birth_day,
             residency=[self.residency_entry(entry) for entry in p.residency] if p.residency else None,
             citizenships=_citizenships(p.citizenship),
+            prior_residence={lived.country: lived.years for lived in p.prior_residence or ()},
+            widowed_year=next((w.year for w in self.spec.relationships.widowed or () if w.person == p.id), None),
             **self.build_stage("person", p),
             unpaid_bills_debt=p.unpaid_bills_debt,
         )
         person.spec_id = p.id
         self.built.people[p.id] = person
-        self.deliver_country_blocks(person, p)
+        self.deliver_pension_entries(person, p)
+        self.make_elections(person, p)
         return person
 
     @staticmethod
-    def deliver_country_blocks(person, p: s.Person) -> None:
-        """Give each country block the spec person sets (``people[].<block_field>``) to the person's profile for that
-        country (``CountryProfile.spec_block``), connecting the country to them."""
-        for fragment in fragments.fragments():
-            block = getattr(p, fragment.block_field, None) if fragment.block_field is not None else None
-            if block is not None:
-                person.connect_country(fragment.country).spec_block = block
+    def deliver_pension_entries(person, p: s.Person) -> None:
+        """Give each of the spec person's ``public_pensions`` entries to their profile for the program's country
+        (``CountryProfile.pension_inputs``), connecting the country to them."""
+        for entry in p.public_pensions:
+            owner = fragments.owner_of(type(entry), "public_pensions")
+            person.connect_country(owner.country).pension_inputs[entry.program] = entry
+
+    def make_elections(self, person, p: s.Person) -> None:
+        """Make each of the household's ``tax_elections`` the spec person makes on their profile for the election's
+        country (``CountryProfile.elect``), connecting the country to them."""
+        for made in self.spec.tax_elections:
+            if made.person == p.id:
+                owner = fragments.owner_of(type(made), "elections")
+                profile = person.connect_country(owner.country)
+                profile.elect(made.election, made.value, first_year=made.from_, last_year=made.until)
 
     @staticmethod
     def deliver_item_blocks(item: Any, agent: Any) -> None:
@@ -680,7 +734,7 @@ class _Builder:
     def residency_entry(self, entry: Any) -> tuple:
         """A ``Person`` residency entry: the bare pair as it is (a U.S. state), an object entry parsed by its
         country."""
-        if not isinstance(entry, s.ResidenceEntry):
+        if not isinstance(entry, s.Residence):
             return tuple(entry)
         country = getattr(entry, "country", None)
         return (entry.from_, self.jurisdiction(country, fragments.region_values(entry)))
@@ -754,21 +808,16 @@ class _Builder:
             end_year=job.end_year,
             remote_from=job.remote_from,
             **({"detached": True} if job.detached else {}),
+            **({"covered_by_agreement": job.covered_by_agreement} if job.covered_by_agreement else {}),
             **_situs(job),
         )
 
-    def build_stock_plan(self, job_agent, plan: s.StockPlan):
+    def build_stock_plan(self, job_agent, job: s.Job):
+        """The job's stock compensation: its ``stock_plan`` and its ``espp`` (either alone is enough)."""
         from ..work.stock import ESPP, StockGrant, StockOption, StockPlan
 
-        espp = None
-        if plan.espp_contribution_pct:
-            espp = ESPP(
-                contribution_pct=plan.espp_contribution_pct,
-                discount_pct=plan.espp_discount_pct if plan.espp_discount_pct is not None else 15.0,
-                purchase_months=tuple(plan.espp_purchase_months),
-                lookback=plan.espp_lookback,
-                disposition=plan.espp_disposition,
-            )
+        espp = job.espp
+        plan = job.stock_plan if job.stock_plan is not None else s.StockPlan()
         return StockPlan(
             job_agent,
             options=[
@@ -798,7 +847,15 @@ class _Builder:
                 )
                 for g in plan.existing_grants or ()
             ],
-            espp=espp,
+            espp=None
+            if espp is None
+            else ESPP(
+                contribution_pct=espp.contribution_pct,
+                discount_pct=espp.discount_pct,
+                purchase_months=tuple(espp.purchase_months),
+                lookback=espp.lookback,
+                disposition=espp.disposition,
+            ),
         )
 
     # --- accounts ---
@@ -1102,7 +1159,9 @@ class _Builder:
             privilege = m.prepayment_privilege
             as_of = date(self.model.year, self.model.month, 1)
             mortgage = Mortgage(
-                start_year=m.start_year if m.start_year is not None else self.model.year,
+                start_year=self.model.year,
+                pmi=m.pmi,
+                pmi_monthly=m.pmi_monthly,
                 escrow_monthly=m.escrow_monthly,
                 rate_compounding=m.rate_compounding,
                 renewal_state=None if renewal_state is None else MortgageRenewalState(**renewal_state.model_dump()),
@@ -1114,7 +1173,6 @@ class _Builder:
                 **terms,
             )
             self._remember_loan(mortgage, m)
-            mortgage.spec_start_year = m.start_year
             mortgage.spec_prepayment_privilege = privilege
         e = home.expenses
         expenses = HomeExpenses(
@@ -1146,8 +1204,6 @@ class _Builder:
             current_value=home.current_value,
             cost_basis=home.cost_basis,
             purchase_year=home.purchase_year,
-            pmi=home.pmi,
-            pmi_monthly=home.pmi_monthly,
             closing_cost_percent=home.closing_cost_pct,
             cash_only=cash_only,
             **_situs(home),
@@ -1200,6 +1256,7 @@ class _Builder:
         from ..insurance.general_insurance import Insurance, InsuranceType
 
         kind = "LONG_TERM_CARE" if policy.kind == "ltc" else policy.kind.upper()
+        own = {name: getattr(policy, name) for name in POLICY_TERMS if name in type(policy).model_fields}
         return Insurance(
             owner=person,
             insurance_type=InsuranceType[kind],
@@ -1211,17 +1268,8 @@ class _Builder:
             coverage_end_age=policy.coverage_end_age,
             premium_increase_pct=policy.premium_increase_pct,
             max_claims_per_year=policy.max_claims_per_year,
-            oop_max_annual=policy.oop_max_annual,
-            coinsurance_pct=policy.coinsurance_pct,
-            benefit_pct=policy.benefit_pct,
-            benefit_max_monthly=policy.benefit_max_monthly,
-            elimination_months=policy.elimination_months,
-            benefit_end_age=policy.benefit_end_age,
-            benefits_taxable=policy.benefits_taxable,
+            **own,
             **self.build_stage("insurance", self.spec.person(person.spec_id), person, item=policy),
-            benefit_growth_pct=policy.benefit_growth_pct,
-            lifetime_benefit_max=policy.lifetime_benefit_max,
-            waive_premium_in_claim=policy.waive_premium_in_claim,
             **_situs(policy),
         )
 
@@ -1318,13 +1366,13 @@ class _Builder:
 
         for p, i, item in each("accounts", lambda a: a.kind == "bank"):
             self._register(p, "accounts", i, item, self.build_account(self.person(p.id), p, item))
-        for p, i, job in each("jobs"):
+        for p, i, job in each("jobs", lambda j: isinstance(j, s.Job)):
             self._register(p, "jobs", i, job, self.build_job(self.person(p.id), job))
         self.build_stage_for_all("work")
         for p, i, item in each("accounts", lambda a: a.kind == "401k"):
             self._register(p, "accounts", i, item, self.build_account(self.person(p.id), p, item))
-        for p, i, job in each("jobs", lambda j: j.stock_plan is not None):
-            self.build_stock_plan(self.built.items[job.id or f"{p.id}.jobs[{i}]"], job.stock_plan)
+        for p, i, job in each("jobs", lambda j: isinstance(j, s.Job) and bool(j.stock_plan or j.espp)):
+            self.build_stock_plan(self.built.items[job.id or f"{p.id}.jobs[{i}]"], job)
         late = ("bank", "401k", "cash_reserve", *LATE_ACCOUNT_KINDS)
         for p, i, item in each("accounts", lambda a: a.kind not in late):
             self._register(p, "accounts", i, item, self.build_account(self.person(p.id), p, item))

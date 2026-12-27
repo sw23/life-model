@@ -43,8 +43,8 @@ class USPropertyRules(PropertyRulesDefaults):
         """The year's PMI premium on ``home`` (0 once it is cancelled or terminated)."""
         if not home.pmi_active():
             return 0.0
-        if home.pmi_monthly is not None:
-            return home.pmi_monthly * 12
+        if home.mortgage.pmi_monthly is not None:
+            return home.mortgage.pmi_monthly * 12
         return home.mortgage.principal * (home.model.config.housing.pmi_rate / 100)
 
     def mortgage_insurance_ltv(self, home: Any) -> "tuple[float, float]":

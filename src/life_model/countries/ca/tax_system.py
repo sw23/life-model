@@ -270,7 +270,7 @@ class CATaxSystem(TaxSystemDefaults):
     ) -> "list[Any] | None":
         """A couple's interactions between their two returns (each unit is one spouse's): the transfer of unused
         credits (age, pension, disability, tuition) to a spouse, pension income splitting by the members'
-        ``pension_split`` election (``auto``: the split giving the lowest combined tax), and the spouse amount.
+        ``pension_split`` election for the year (``auto``: the split giving the lowest combined tax), and the spouse amount.
 
         Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``federal_tax`` feature is
         filled in."""

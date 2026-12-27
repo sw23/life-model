@@ -18,6 +18,7 @@ from ..spec import fragments as fr
 from ..spec import schema as s
 from ..spec.docs import render_markdown
 from ..spec.io import to_data
+from ..spec.validate import validate_spec
 from .spec_helpers import minimal, spec_of
 
 STUB = Country(
@@ -29,17 +30,11 @@ STUB = Country(
 )
 
 
-class StubResidence(s.SpecModel):
-    """A Stubland residence entry."""
+class StubPension(s.SpecModel):
+    """A person's standing in the Stubland pension."""
 
-    country: Literal["ZZ"]
-    district: Literal["N", "S"]
-
-
-class StubBlock(s.SpecModel):
-    """Stubland fields of a person."""
-
-    stub_room: float = s.spec_field(0.0, description="Unused stub room.", unit="money")
+    program: Literal["stub_pension"]
+    stub_years: float = s.spec_field(0.0, description="Years in Stubland.", unit="years")
 
 
 class StubSavings(s.SpecModel):
@@ -56,7 +51,7 @@ class StubGrantEvent(s.EventBase):
     amount: float = Field(ge=0)
 
 
-class StubElection(s.SpecModel):
+class StubElection(s.ElectionBase):
     """A Stubland election."""
 
     election: Literal["stub_split"]
@@ -65,18 +60,16 @@ class StubElection(s.SpecModel):
 def stub_fragment(**overrides) -> fr.SpecFragment:
     fields = {
         "country": "ZZ",
-        "residence": StubResidence,
-        "person_block": StubBlock,
-        "block_field": "stubland",
         "accounts": (StubSavings,),
         "events": (StubGrantEvent,),
         "elections": (StubElection,),
+        "public_pensions": (StubPension,),
     }
     return fr.SpecFragment(**{**fields, **overrides})
 
 
 def stub_spec() -> dict:
-    data = minimal(stubland={"stub_room": 1500.0})
+    data = minimal(public_pensions=[{"program": "stub_pension", "stub_years": 15.0}])
     data["people"][0]["accounts"].append({"kind": "stub_savings", "balance": 10.0})
     data["events"] = [{"action": "stub_grant", "person": "alex", "at": {"year": 2027}, "amount": 5.0}]
     return data
@@ -84,12 +77,13 @@ def stub_spec() -> dict:
 
 def _resolve(path: str) -> None:
     """Fail unless the dotted spec path (``people[].state``) names a field of the schema."""
-    model = s.HouseholdSpec
-    parts = path.replace("[]", "").split(".")
-    for index, part in enumerate(parts):
-        info = model.model_fields[part]  # KeyError: not a field
-        if index < len(parts) - 1:
-            model = next(_models(info.annotation))
+    models = [s.HouseholdSpec]
+    for part in path.replace("[]", "").split("."):
+        # an item of several models (jobs[]) has the fields of each
+        found = [model.model_fields[part] for model in models if part in model.model_fields]
+        if not found:
+            raise KeyError(part)
+        models = [model for info in found for model in _models(info.annotation)]
 
 
 def _models(annotation):
@@ -138,11 +132,11 @@ class TestCoreFragment(unittest.TestCase):
         )
         self.assertEqual(_values(core.events, "action")[:2], ("marry", "divorce"))
         self.assertIn("move", _values(core.events, "action"))
-        self.assertEqual((core.residence, core.person_block, core.block_field, core.checks), (None, None, None, ()))
+        self.assertEqual((core.public_pensions, core.elections, core.block_field, core.checks), ((), (), None, ()))
 
     def test_the_core_has_no_country_parts(self):
         with self.assertRaisesRegex(ValueError, "core fragment"):
-            fr.SpecFragment(country=None, person_block=StubBlock, block_field="stubland")
+            fr.SpecFragment(country=None, block_field="stubland")
 
     def test_the_core_fragment_cannot_be_unregistered(self):
         with self.assertRaises(ValueError):
@@ -161,13 +155,11 @@ class TestUSFragment(unittest.TestCase):
         self.assertEqual(_values(fr.union_members("accounts", "kind"), "kind")[: len(ACCOUNT_KINDS)], ACCOUNT_KINDS)
         self.assertEqual(s.EVENT_ACTIONS[: len(EVENT_ACTIONS)], EVENT_ACTIONS)
         self.assertEqual(len(s.EVENT_ACTIONS), len(set(s.EVENT_ACTIONS)))
-        self.assertEqual((us.block_field, us.person_block.__name__), ("us", "USPerson"))
-        self.assertEqual(us.residence.__name__, "USResidence")  # the U.S. residence entry, defined in the pack
-        self.assertEqual(us.residence.__module__, "life_model.countries.us.spec")
-        self.assertIs(s.USResidence, us.residence)
-        from ..spec.schema import USResidence
-
-        self.assertIs(USResidence, us.residence)
+        self.assertEqual(_values(us.public_pensions, "program"), ("social_security",))
+        self.assertEqual(
+            _values(us.elections, "election"),
+            ("foreign_earned_income_exclusion", "nonresident_spouse_as_resident", "married_filing_separately"),
+        )
         with self.assertRaises(AttributeError):
             s.NoSuchResidence  # noqa: B018
 
@@ -184,7 +176,7 @@ class TestUSFragment(unittest.TestCase):
             with self.subTest(name=name):
                 spec = load_example(name)
                 self.assertEqual(spec_of(to_data(spec)), spec)
-                self.assertNotIn("stubland", json.dumps(spec.model_dump(mode="json")))
+                self.assertNotIn("stub_", json.dumps(spec.model_dump(mode="json")))
 
     def test_production_registration_closes_after_load(self):
         load_example("single_renter")
@@ -198,6 +190,58 @@ class TestUSFragment(unittest.TestCase):
     def test_us_fragment_cannot_be_unregistered(self):
         with self.assertRaises(ValueError):
             fr.unregister_fragment("US")
+
+
+class TestResidence(unittest.TestCase):
+    """One residence entry for every country: the packs add only their region fields."""
+
+    def register(self, **overrides) -> None:
+        register_country(STUB, test_only=True)
+        self.addCleanup(unregister_country, "ZZ")
+        fr.register_fragment(stub_fragment(**overrides), test_only=True)
+        self.addCleanup(fr.unregister_fragment, "ZZ")
+
+    def test_one_model_holds_every_countrys_entry(self):
+        here = s.Residence.model_validate({"from": "2030-01", "country": "US", "state": "TX"})
+        there = s.Residence.model_validate({"from": "2031-04", "country": "CA", "province": "ON"})
+        self.assertIs(type(here), type(there))
+        self.assertEqual(list(s.Residence.model_fields), ["from_", "country", "state", "province"])
+        # a region is written only when set, so an entry never shows another country's field
+        self.assertEqual(there.model_dump(mode="json"), {"from": "2031-04", "country": "CA", "province": "ON"})
+
+    def test_a_country_adds_its_region_field_while_registered(self):
+        with self.assertRaises(ValidationError):
+            s.Residence.model_validate({"from": "2030-01", "country": "ZZ", "district": "N"})
+        self.register(region_help="Only N has a tax pack.")
+        spec = spec_of(minimal(residency=[{"from": "2030-01", "country": "ZZ", "district": "N"}]))
+        self.assertEqual(spec.people[0].residency[0].district, "N")
+        for model in (s.Residence, s.Person, s.MoveEvent):
+            with self.subTest(model=model.__name__):
+                self.assertIn("Only N has a tax pack.", model.model_fields["district"].description)
+        fr.unregister_fragment("ZZ")
+        self.assertNotIn("district", s.Residence.model_fields)
+        fr.register_fragment(stub_fragment(), test_only=True)  # the cleanup removes it
+
+    def test_a_region_must_be_its_countrys_own_field(self):
+        for entry in ({"country": "CA", "state": "TX"}, {"country": "US", "province": "ON"}):
+            with self.subTest(entry=entry):
+                found = validate_spec(minimal(residency=[{"from": "2030-01", **entry}]))
+                self.assertIn(("people[0].residency[0]", "wrong_region_field"), [(f.path, f.code) for f in found])
+
+    def test_an_unknown_country_is_a_finding(self):
+        found = validate_spec(minimal(residency=[{"from": "2030-01", "country": "QQ"}]))
+        self.assertIn(("people[0].residency[0].country", "unknown_country"), [(f.path, f.code) for f in found])
+
+    def test_the_old_names_are_the_one_model_and_warn(self):
+        for name in ("ResidenceEntry", "USResidence", "CAResidence"):
+            with self.subTest(name=name), self.assertWarnsRegex(DeprecationWarning, f"{name}.*Residence"):
+                self.assertIs(getattr(s, name), s.Residence)
+
+    def test_the_docs_have_one_residence_section(self):
+        headings = [line for line in render_markdown().splitlines() if line.startswith("## ")]
+        self.assertEqual(
+            [line for line in headings if line.endswith("Residence")], ["## Residence", "## PriorResidence"]
+        )
 
 
 class TestStubFragment(unittest.TestCase):
@@ -222,7 +266,7 @@ class TestStubFragment(unittest.TestCase):
         self.assertEqual([f.country for f in fr.fragments()], [None, "US", "CA", "ZZ"])
         spec = spec_of(stub_spec())
         person = spec.people[0]
-        self.assertEqual(person.stubland, StubBlock(stub_room=1500.0))
+        self.assertEqual(person.public_pensions, [StubPension(program="stub_pension", stub_years=15.0)])
         self.assertIsInstance(person.accounts[-1], StubSavings)
         self.assertIsInstance(spec.events[0], StubGrantEvent)
         self.assertEqual(s.EVENT_ACTIONS[-1], "stub_grant")
@@ -232,27 +276,27 @@ class TestStubFragment(unittest.TestCase):
         event = {"action": "add_account", "person": "alex", "at": {"year": 2027}, "account": {"kind": "stub_savings"}}
         self.assertIsInstance(spec_of({**minimal(), "events": [event]}).events[0].account, StubSavings)
 
-    def test_unused_block_is_not_serialized(self):
+    def test_a_spec_that_uses_none_of_it_writes_none_of_it(self):
         self.register()
-        spec = spec_of(minimal())
-        self.assertIsNone(spec.people[0].stubland)
-        self.assertNotIn("stubland", spec.people[0].model_dump(mode="json"))
+        data = to_data(spec_of(minimal()))
+        self.assertNotIn("public_pensions", data["people"][0])
+        self.assertNotIn("tax_elections", data)
 
-    def test_residence_and_election_unions(self):
+    def test_the_election_union(self):
         self.register()
-        self.assertEqual(TypeAdapter(s.Residence).validate_python({"country": "ZZ", "district": "N"}).district, "N")
-        self.assertIsInstance(TypeAdapter(s.Election).validate_python({"election": "stub_split"}), StubElection)
+        self.assertIsInstance(
+            TypeAdapter(s.Election).validate_python({"election": "stub_split", "person": "a"}), StubElection
+        )
 
     def test_json_schema_and_docs_follow_the_registry(self):
         self.register()
         schema = json_schema()
-        self.assertIn("StubBlock", schema["$defs"])
-        self.assertIn("stubland", schema["$defs"]["Person"]["properties"])
+        self.assertIn("StubPension", schema["$defs"])
+        self.assertIn("stub_pension", json.dumps(schema["$defs"]["Person"]["properties"]["public_pensions"]))
         docs = render_markdown()
         self.assertIn("### Stubland (ZZ)", docs)
-        self.assertIn("Person block: `people[].stubland` ([StubBlock](#stubblock)).", docs)
+        self.assertIn("Public pensions (`people[].public_pensions`): `stub_pension`.", docs)
         self.assertIn("Account kinds: `stub_savings`.", docs)
-        self.assertIn("## StubResidence", docs)  # held by no field, still documented
         self.assertIn("## StubElection", docs)
 
     def test_unregistering_restores_the_schema(self):
@@ -269,7 +313,7 @@ class TestStubFragment(unittest.TestCase):
             ({"accounts": (s.BankAccount,)}, "kind 'bank' is already the core fragment's"),
             ({"accounts": (s.RothIRA,)}, "kind 'roth_ira' is already US's"),
             ({"events": (s.MoveEvent,)}, "action 'move' is already the core fragment's"),
-            ({"block_field": "state"}, "already a Person field"),
+            ({"public_pensions": (s.SocialSecurity,)}, "program 'social_security' is already US's"),
         ):
             with self.subTest(message=message):
                 with self.assertRaisesRegex(fr.FragmentRegistrationError, message):
@@ -282,13 +326,11 @@ class TestStubFragment(unittest.TestCase):
 
     def test_fragment_shapes_are_checked(self):
         with self.assertRaisesRegex(UnknownCountryError, "ZQ"):
-            fr.register_fragment(stub_fragment(country="ZQ", residence=None), test_only=True)
-        with self.assertRaisesRegex(ValueError, "Literal\\['ZY'\\]"):
-            stub_fragment(country="ZY")
+            fr.register_fragment(stub_fragment(country="ZQ"), test_only=True)
         with self.assertRaisesRegex(ValueError, "given together"):
-            stub_fragment(block_field=None)
+            stub_fragment(block_field="stubland")
         with self.assertRaisesRegex(ValueError, "no 'kind' literal"):
-            stub_fragment(accounts=(StubBlock,))
+            stub_fragment(accounts=(StubPension,))
         with self.assertRaisesRegex(ValueError, "not one of its models"):
             stub_fragment(after={"bank": "stub_savings"})
         with self.assertRaisesRegex(ValueError, "must follow another"):

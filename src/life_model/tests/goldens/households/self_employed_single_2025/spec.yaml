@@ -1,5 +1,5 @@
 # Household golden (synthetic, not real data). See ../README.md.
-spec_version: 1
+spec_version: 2
 meta:
   name: Self-employed consultant
   description: 'Household golden (synthetic): a self-employed consultant with a retirement plan for the self-employed.'
@@ -29,8 +29,9 @@ people:
     id: casey_sep
     balance: 0
     growth_pct: 0
-  self_employment:
-    business: Example Consulting LLC
-    net_profit_annual: 150000
-    sep_ira_contrib_pct: 25
-    sep_account: casey_sep
+  jobs:
+    - kind: self_employed
+      business: Example Consulting LLC
+      net_profit_annual: 150000
+      sep_ira_contrib_pct: 25
+      sep_account: casey_sep

@@ -25,7 +25,7 @@ are the U.S. fragment's), each called with a :class:`PersonExtract`.
 Lossy cases (documented, not errors): a value equal to the core/config default extracts as
 "unset"; an age-banded term policy with custom multipliers extracts as ``age_banded``; a home
 bought with ``purchase: true`` extracts as already owned; a fired event is gone (its effect is in
-the state); retired jobs are omitted; a country block (``people[].canada``) is the one the spec gave; after a step,
+the state); retired jobs are omitted; a public pension's entry is the one the spec gave; after a step,
 a claim on a public pension other than Social Security is dropped (no spec field holds a claim already made).
 """
 
@@ -45,7 +45,10 @@ from .builder import (
     DEBT_KIND_ORDER,
     HOUSING_KIND_ORDER,
     INSURANCE_KIND_ORDER,
+    POLICY_TERMS,
     _sorted,
+    sorted_elections,
+    sorted_pensions,
 )
 from .residence import default_region_country, pair_country
 
@@ -81,6 +84,8 @@ class PersonExtract:
     pid: str | None = None
     #: The stage's item: the job (``job``), the policy (``insurance``) or the spouse (``marriage``).
     item: Any = None
+    #: The people written, at the ``household`` stage.
+    people: tuple = ()
     #: The spec ids of the person's jobs, by the job's ``unique_id`` (the jobs written so far at the ``job`` stage).
     job_ids: dict[int, str] = field(default_factory=dict)
 
@@ -101,6 +106,10 @@ class PersonExtract:
     def invest(account: Any) -> dict[str, Any]:
         """An investment account's allocation and expense-ratio fields (omitted at their defaults)."""
         return _invest(account)
+
+
+#: The spec model of a kind of policy that has terms of its own.
+_POLICY_MODELS = {"health": s.HealthInsurance, "disability": s.DisabilityInsurance, "ltc": s.LongTermCareInsurance}
 
 
 class _Extractor:
@@ -297,6 +306,8 @@ class _Extractor:
             relationships=self.relationships(people),
             withdrawal_order=self.withdrawal_order(),
             withdrawal_floors=self.withdrawal_floors(),
+            tax_elections=self.tax_elections(people),
+            **self.fragment_fields("household", people=tuple(people)),
             events=self.events(),
         )
 
@@ -458,6 +469,7 @@ class _Extractor:
             retirement_age=person.retirement_age,
             **self.residence(person, self._first_period(), default_state, self.model.default_country),
             residency=self.residency(person),
+            prior_residence=self.prior_residence(person),
             citizenship=self.citizenship(person, self._first_period()),
             mortality=mortality,
             death_age=death_age,
@@ -468,6 +480,7 @@ class _Extractor:
             debts=_sorted(self.debts(person, housing), DEBT_KIND_ORDER),
             housing=_sorted(housing, HOUSING_KIND_ORDER),
             insurance=_sorted(self.insurance(person), INSURANCE_KIND_ORDER),
+            public_pensions=self.public_pensions(person),
             healthcare=self.healthcare(person),
             giving=_sorted(self.giving(person)),
             children=_sorted(children),
@@ -486,7 +499,6 @@ class _Extractor:
                 ]
             ),
             **self.policies(person),
-            **self.country_blocks(person),
             **self.fragment_fields("person", person, job_ids=job_ids),
         )
 
@@ -503,15 +515,45 @@ class _Extractor:
             if model_name in fragment.item_blocks and fragment.country in held
         }
 
-    @staticmethod
-    def country_blocks(person) -> dict[str, Any]:
-        """Each country block the person's profiles hold (``CountryProfile.spec_block``), by its spec field."""
-        blocks = {}
+    def public_pensions(self, person) -> list:
+        """The person's ``public_pensions`` entries: what each country's extractor writes (the ``public_pensions``
+        stage), else the entries their profile for it holds (``CountryProfile.pension_inputs``)."""
+        entries = self.fragment_items("public_pensions", person)
         for fragment in fragments.fragments():
-            profile = person.profiles.get(fragment.country) if fragment.block_field is not None else None
-            if profile is not None and profile.spec_block is not None:
-                blocks[fragment.block_field] = profile.spec_block
-        return blocks
+            profile = person.profiles.get(fragment.country)
+            if profile is not None and "public_pensions" not in fragment.extractors:
+                entries += profile.pension_inputs.values()
+        return sorted_pensions(entries)
+
+    def tax_elections(self, people) -> list:
+        """The household's ``tax_elections``: each election the people's profiles hold that the country's fragment
+        has a model for."""
+        found = []
+        for fragment in fragments.fragments():
+            models = {
+                name: model
+                for model in fragment.elections
+                for name in fragments.discriminator_values(model, "election")
+            }
+            for person in people if models else ():
+                profile = person.profiles.get(fragment.country)
+                for term in profile.elections_in_effect() if profile is not None else ():
+                    model = models.get(term.name)
+                    if model is None or term.value is False:
+                        continue
+                    chosen = {} if model.VALUE_FIELD is None else {model.VALUE_FIELD: term.value}
+                    found.append(
+                        model.model_validate(
+                            {
+                                "election": term.name,
+                                "person": self.pid(person),
+                                "from": term.first_year,
+                                "until": term.last_year,
+                                **chosen,
+                            }
+                        )
+                    )
+        return sorted_elections(found)
 
     def spending(self, spending) -> s.Spending | None:
         if getattr(spending, "spec_omitted", False) and spending.base == 0 and not spending.categories:
@@ -607,7 +649,7 @@ class _Extractor:
             if job_id is not None:
                 ids[job.unique_id] = job_id
             if job.kind == "self_employed":
-                continue  # extracted as the person's self_employment
+                continue  # a fragment's "work" extractor writes it
             salary = job.salary
             bonus = salary.bonus_plan
             jobs.append(
@@ -626,15 +668,34 @@ class _Extractor:
                     if job.start is not None and job.start > (self.start, self.model.month)
                     else None,
                     end_year=_job_month(job.end, first=False) if job.end is not None else None,
-                    stock_plan=self.stock_plan(job.stock_plan) if job.stock_plan is not None else None,
+                    **self.stock_compensation(job.stock_plan),
                     remote_from=list(job.remote_from) or None,
                     detached=True if job.detached else None,
+                    covered_by_agreement=list(job.covered_by_agreement) or None,
                     **self.situs(job),
                     **self.item_blocks(job, "Job"),
                     **self.fragment_fields("job", person, item=job, job_ids=ids),
                 )
             )
-        return _sorted(jobs), ids
+        return _sorted(jobs) + self.fragment_items("work", person, job_ids=ids), ids
+
+    def stock_compensation(self, plan) -> dict[str, Any]:
+        """A job's ``stock_plan`` and ``espp``: a plan that only carries an ESPP is written as the ESPP alone."""
+        if plan is None:
+            return {}
+        shares, espp = self.stock_plan(plan), plan.espp
+        if espp is None:
+            return {"stock_plan": shares}
+        return {
+            "stock_plan": None if shares == s.StockPlan() else shares,
+            "espp": s.EmployeeStockPurchasePlan(
+                contribution_pct=espp.contribution_pct,
+                discount_pct=espp.discount_pct,
+                purchase_months=list(espp.purchase_months),
+                lookback=espp.lookback,
+                disposition=cast(Any, espp.disposition),
+            ),
+        }
 
     def stock_plan(self, plan) -> s.StockPlan:
         from ..work.stock import VestingSchedule
@@ -671,7 +732,6 @@ class _Extractor:
                     ),
                 )
             )
-        espp = plan.espp
         return s.StockPlan(
             signon_value=signon,
             refresher_value=plan.refresher_value,
@@ -693,11 +753,6 @@ class _Extractor:
                 if not o.exercised and o.exercise_year >= self.model.year
             ],
             existing_grants=existing or None,
-            espp_contribution_pct=espp.contribution_pct if espp is not None else None,
-            espp_discount_pct=espp.discount_pct if espp is not None else None,
-            espp_purchase_months=list(espp.purchase_months) if espp is not None else [6, 12],
-            espp_lookback=espp.lookback if espp is not None else False,
-            espp_disposition=cast(Any, espp.disposition) if espp is not None else "sell",
         )
 
     # --- accounts ---
@@ -1042,7 +1097,6 @@ class _Extractor:
 
     def housing(self, person) -> list:
         out: list = []
-        start = self.start
         for index, home in enumerate(person.homes):
             mortgage = None
             if home.mortgage is not None:
@@ -1050,9 +1104,6 @@ class _Extractor:
                 terms = self.loan_terms(m)
                 if m.rate_compounding == "semiannual":
                     terms["rate_pct"] = m.quoted_rate_pct
-                start_year = getattr(m, "spec_start_year", None) if not self.stepped else None
-                if start_year is None and m.start_date is not None and getattr(m, "spec_loan_inputs", None) is None:
-                    start_year = _none_if(int(m.start_date), start)
                 renewal_state = m.renewal_state
                 privilege = None
                 if m.prepayment_privilege is not None:
@@ -1066,7 +1117,8 @@ class _Extractor:
                         used=float(cap.used_for(as_of)),
                     )
                 mortgage = s.Mortgage(
-                    start_year=start_year,
+                    pmi=m.pmi,
+                    pmi_monthly=m.pmi_monthly,
                     escrow_monthly=m.escrow_monthly if not self.stepped else None,
                     rate_compounding=m.rate_compounding,
                     renewal_state=None if renewal_state is None else s.MortgageRenewalState(**asdict(renewal_state)),
@@ -1106,8 +1158,6 @@ class _Extractor:
                     current_value=_none_if(home.home_value, home.purchase_price),
                     cost_basis=_none_if(basis, home.purchase_price),
                     purchase_year=None if home.purchase_period is None else home.purchase_period[0],
-                    pmi=home.pmi,
-                    pmi_monthly=home.pmi_monthly,
                     closing_cost_pct=home.closing_cost_percent,
                     **self.situs(home),
                     **self.item_blocks(home, "Home"),
@@ -1166,8 +1216,9 @@ class _Extractor:
         general_cfg = self.base.insurance.general
         for policy in self.model.registries.general_insurance_policies.get_items(person):
             kind = "ltc" if policy.insurance_type.name == "LONG_TERM_CARE" else policy.insurance_type.name.lower()
+            model: Any = _POLICY_MODELS.get(kind, s.GeneralInsurance)
             out.append(
-                s.GeneralInsurance(
+                model(
                     kind=cast(Any, kind),
                     id=self.item_id(policy),
                     company=policy.company,
@@ -1180,16 +1231,7 @@ class _Extractor:
                         policy.premium_increase_rate, general_cfg.default_premium_increase_rate
                     ),
                     max_claims_per_year=_none_if(policy.max_claims_per_year, general_cfg.default_max_claims_per_year),
-                    oop_max_annual=policy.oop_max_annual,
-                    coinsurance_pct=policy.coinsurance_pct,
-                    benefit_pct=policy.benefit_pct,
-                    benefit_max_monthly=policy.benefit_max_monthly,
-                    elimination_months=policy.elimination_months,
-                    benefit_end_age=policy.benefit_end_age,
-                    benefits_taxable=policy.benefits_taxable,
-                    benefit_growth_pct=policy.benefit_growth_pct,
-                    lifetime_benefit_max=policy.lifetime_benefit_max,
-                    waive_premium_in_claim=policy.waive_premium_in_claim,
+                    **{name: getattr(policy, name) for name in POLICY_TERMS if name in model.model_fields},
                     **self.situs(policy),
                     **self.fragment_fields("insurance", person, item=policy),
                 )
@@ -1258,7 +1300,22 @@ class _Extractor:
         for source in self.pending_sources():
             if isinstance(source, s.Marriage):
                 marriages.append(source)
-        return s.Relationships(marriages=marriages)
+        widowed = [
+            s.Widowed(person=self.pid(person), year=person.spouse_death_year)
+            for person in people
+            if person.spouse_death_year is not None and person.spouse is None
+        ]
+        return s.Relationships(marriages=marriages, widowed=widowed or None)
+
+    def prior_residence(self, person) -> "list[s.PriorResidence] | None":
+        """Years lived in each country before the spec's start: the ones given, plus the years of the run so far."""
+        return [
+            s.PriorResidence(
+                country=country,
+                years=years + (person.residence_years(country, from_age=18) if self.stepped else 0.0),
+            )
+            for country, years in person.prior_residence.items()
+        ] or None
 
     def pending_sources(self) -> list:
         """The spec entries behind the not-yet-fired ``LifeEvent`` objects.
@@ -1377,12 +1434,11 @@ def spec_from_model(model) -> s.HouseholdSpec:
     return _Extractor(model).run()
 
 
-def _residence_entry(when: str, place) -> s.SpecModel:
-    """``place`` as its country's residence entry (``{from, country, <region field>}``)."""
-    fragment = fragments.fragment_for(place.country)
-    if fragment is None or fragment.residence is None:
-        raise ValueError(f"{place.country} has no residence entry in the spec, so {place} cannot be written")
+def _residence_entry(when: str, place) -> s.Residence:
+    """``place`` as a spec residence (``{from, country, <region field>}``)."""
+    if fragments.fragment_for(place.country) is None:
+        raise ValueError(f"{place.country} has no part in the spec, so {place} cannot be written")
     data: dict[str, Any] = {"from": when, "country": place.country}
     if place.region is not None:
         data[fragments.region_field(place.country)] = place.region
-    return fragment.residence.model_validate(data)
+    return s.Residence.model_validate(data)

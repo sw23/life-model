@@ -1,6 +1,6 @@
 # Synthetic example household (not real data): the John and Jane family from ExampleSimulation.ipynb,
 # married homeowners with a child. Load it with life_model.spec.load_example("married_homeowners").
-spec_version: 1
+spec_version: 2
 meta:
   name: Married homeowners
   description: Synthetic example. Two married earners, a mortgaged home, a 529 for their son, life
@@ -64,7 +64,6 @@ people:
       balance: 233873
       rate_pct: 3.5
       term_years: 30
-      start_year: 2019
     expenses:
       property_tax_pct: 0.88
       insurance_pct: 0.5
@@ -80,32 +79,33 @@ people:
     death_benefit: 750000
     premium_monthly: 65
     term_years: 20
-  social_security:
-    claim_age: 67
-    earnings_history:
-      2003: 8000
-      2004: 14000
-      2005: 16000
-      2006: 17000
-      2007: 20000
-      2008: 27000
-      2009: 28000
-      2010: 30000
-      2011: 33000
-      2012: 37000
-      2013: 39000
-      2014: 40000
-      2015: 45000
-      2016: 45000
-      2017: 46000
-      2018: 46000
-      2019: 47000
-      2020: 47000
-      2021: 48000
-      2022: 49000
-      2023: 50000
-      2024: 52000
-      2025: 54000
+  public_pensions:
+    - program: social_security
+      claim_age: 67
+      earnings_history:
+        2003: 8000
+        2004: 14000
+        2005: 16000
+        2006: 17000
+        2007: 20000
+        2008: 27000
+        2009: 28000
+        2010: 30000
+        2011: 33000
+        2012: 37000
+        2013: 39000
+        2014: 40000
+        2015: 45000
+        2016: 45000
+        2017: 46000
+        2018: 46000
+        2019: 47000
+        2020: 47000
+        2021: 48000
+        2022: 49000
+        2023: 50000
+        2024: 52000
+        2025: 54000
   children:
   - id: junior
     name: Junior
@@ -169,35 +169,36 @@ people:
     premium_monthly: 280
     cash_value_growth_pct: 3.5
     loan_interest_pct: 5
-  social_security:
-    claim_age: 67
-    earnings_history:
-      2000: 20000
-      2001: 21000
-      2002: 23000
-      2003: 23000
-      2004: 24000
-      2005: 24000
-      2006: 25000
-      2007: 27000
-      2008: 29000
-      2009: 29000
-      2010: 32000
-      2011: 32000
-      2012: 33000
-      2013: 33000
-      2014: 40000
-      2015: 41000
-      2016: 45000
-      2017: 45000
-      2018: 46000
-      2019: 46000
-      2020: 46000
-      2021: 60000
-      2022: 63000
-      2023: 65000
-      2024: 67000
-      2025: 70000
+  public_pensions:
+    - program: social_security
+      claim_age: 67
+      earnings_history:
+        2000: 20000
+        2001: 21000
+        2002: 23000
+        2003: 23000
+        2004: 24000
+        2005: 24000
+        2006: 25000
+        2007: 27000
+        2008: 29000
+        2009: 29000
+        2010: 32000
+        2011: 32000
+        2012: 33000
+        2013: 33000
+        2014: 40000
+        2015: 41000
+        2016: 45000
+        2017: 45000
+        2018: 46000
+        2019: 46000
+        2020: 46000
+        2021: 60000
+        2022: 63000
+        2023: 65000
+        2024: 67000
+        2025: 70000
 relationships:
   marriages:
   - spouses:

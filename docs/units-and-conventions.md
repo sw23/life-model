@@ -113,10 +113,9 @@ Defaults differ between the spec and the core: the spec's spending `growth_pct` 
 
 ## What `None` means elsewhere
 
-- **Optional spec fields** (`end_year`, `seed`, `scenario`, `state`, `social_security`,
-  `healthcare`, ...): not given. The field's description says what happens (for example
+- **Optional spec fields** (`end_year`, `seed`, `scenario`, `state`, `healthcare`, ...): not given. The field's description says what happens (for example
   `end_year` defaults to `start_year + 50`; `state` falls back to `meta.default_state`; no
-  `social_security` block means no Social Security benefit).
+  `social_security` entry in `public_pensions` means no Social Security benefit).
 - **Core rate arguments**: follow the economy (above) or a config default (a credit card's
   `rate_pct=None` is `debt.credit_card.default_interest_rate`, 18%).
 - **Loans in progress**: enter what the statement shows. `origination="YYYY-MM"` (or
@@ -154,12 +153,12 @@ Defaults differ between the spec and the core: the spec's spending `growth_pct` 
 ## Filing and residence
 
 Everyone files single until married; a marriage in `relationships.marriages` (or a `marry` event)
-creates a married-filing-jointly unit (or separately, with `filing_status: separate`) headed by the
-first spouse listed, and the unit files in the head's state. An unmarried person files head of
-household with a dependent child (under 19, or a student under 24) or a qualifying relative
+creates a married-filing-jointly unit (or separate returns, in the years either spouse has a
+`married_filing_separately` entry in `tax_elections`) headed by the first spouse listed, and the unit files in
+the head's state. An unmarried person files head of household with a dependent child (under 19, or a student under 24) or a qualifying relative
 (`dependents[]`: a parent wherever they live, another relative living with them), and as a qualifying
-surviving spouse for the two years after a spouse's death (`widowed_year`, or a death in the run)
-while a dependent child lives with them.
+surviving spouse for the two years after a spouse's death (`relationships.widowed`, or a death in
+the run) while a dependent child lives with them.
 
 A state needs a state tax pack (`CA`, `NY`, `GA`, ...; `DEFAULT` is the flat rate, chosen
 deliberately): an unknown code is an error in the spec and in the core (`UnknownStateError`). The
