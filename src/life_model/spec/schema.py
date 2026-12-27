@@ -3492,7 +3492,7 @@ class Widowed(SpecModel):
     them."""
 
     person: Identifier = spec_field(description="The surviving spouse.")
-    year: Year = spec_field(description="The year the spouse died.", unit="year", core="Person.widowed_year")
+    year: Year = spec_field(description="The year the spouse died.", unit="year", core="Person.spouse_death_year")
 
 
 class Relationships(SpecModel):

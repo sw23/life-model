@@ -152,8 +152,6 @@ class Person(LifeModelAgent):
         birth: str | None = None,
         residency: "Sequence[tuple[str, str | Jurisdiction | None]] | None" = None,
         citizenships: "Sequence[Citizenship | str] | None" = None,
-        widowed_year: int | None = None,
-        estimated_payments: Any = None,
         unpaid_bills_debt: float = 0.0,
         birth_day: int | None = None,
         prior_residence: "dict[str, float] | None" = None,
@@ -205,11 +203,6 @@ class Person(LifeModelAgent):
             citizenships (optional): The person's citizenships (keyword-only):
                 :class:`~life_model.jurisdiction.Citizenship` entries or country codes. Defaults to one
                 citizenship of the first residence country.
-            widowed_year (int, optional): The year a spouse died before the run (keyword-only): the person
-                files as a qualifying surviving spouse for the two following years while a dependent child
-                lives with them (IRC §2(a)).
-            estimated_payments (optional): Quarterly federal estimated tax payments
-                (:class:`~life_model.countries.us.tax.payments.EstimatedPayments`; keyword-only).
             unpaid_bills_debt (float, optional): Opening balance of unpaid bills due in the first month.
             prior_residence (dict, optional): Years lived in each country after age 18 and before the run, by
                 country code (keyword-only).
@@ -296,11 +289,10 @@ class Person(LifeModelAgent):
         self.model.register_currency(self.currency, self)
         if spending.person is self and spending.currency is None:
             assign_situs(spending, self, **spending._situs_request)
-        #: The year this person's spouse died (qualifying surviving spouse for two years after, IRC §2(a)).
-        self.spouse_death_year: int | None = widowed_year
-        if estimated_payments is not None:
-            # The U.S. legacy constructor argument, kept in the person's U.S. record.
-            self.estimated_payments = estimated_payments
+        #: The year this person's spouse died: set by a death in the run, or for one before it by whoever builds the
+        #: person. (In the U.S. they file as a qualifying surviving spouse for the two years after while a dependent
+        #: child lives with them, IRC §2(a).)
+        self.spouse_death_year: int | None = None
         #: The balances due and refunds receivable on other tax systems' returns, by balance label
         #: (``TaxDue:<id>:<cc>``, ``TaxRefund:<id>:<cc>``), each in its system's currency.
         self.tax_balances: dict[str, float] = {}
@@ -328,9 +320,6 @@ class Person(LifeModelAgent):
         # payroll tax and income tax each see the correct base (see tax/income.py).
         self.income = IncomeLedger(clock=self._income_month, year_clock=self._income_year, fx=self._income_fx)
         self.spouse = None
-        # Medical costs reimbursed tax-free from HSAs this year (reset at year end).
-        self.hsa_medical_reimbursed = 0.0
-        self.social_security: Any = None
         #: The person's claims on public pension programs, by program: ``SocialSecurity`` under
         #: ``"social_security"``, a ``PublicPensionClaim`` for any other program.
         self.public_pension_claims: dict[str, Any] = {}
@@ -339,16 +328,10 @@ class Person(LifeModelAgent):
         # Cash held when the person has no bank account (see receive_cash).
         self.cash = 0.0
         self._warned_no_bank_account = False
-        # Elective 401k deferrals (pre-tax + Roth employee contributions) made this year, aggregated
-        # across all of the person's jobs so two jobs can't each use the full 402(g) limit. Reset in
-        # post_step.
-        self._elective_deferrals_ytd = 0.0
         # Standing savings policies (see life_model.policies).
         self._contribution_plans: list = []
         self._savings_policy = None
         self._roth_conversion_policy = None
-        #: Roth conversions made this year (reset at year end).
-        self.roth_conversions_ytd = 0.0
 
         self.stat_money_spent = 0.0
         self.stat_taxes_paid = 0.0
@@ -2462,9 +2445,8 @@ class Person(LifeModelAgent):
 
             close_person_rooms(self, self.model.year)
         self.income.clear()
-        self.hsa_medical_reimbursed = 0.0
-        self._elective_deferrals_ytd = 0.0
-        self.roth_conversions_ytd = 0.0
+        for record in self._records():
+            record.on_year_end()
 
 
 def _line_terms(line: "SpendingLine") -> tuple:

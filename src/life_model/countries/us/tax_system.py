@@ -413,7 +413,7 @@ class USTaxSystem(TaxSystemDefaults):
         return tax_due_label(person), tax_refund_label(person)
 
     def pays_instalments(self, person: Any) -> bool:
-        """A person with an estimated tax policy (``Person(estimated_payments=EstimatedPayments(...))``)."""
+        """A person with an estimated tax policy (``person.estimated_payments``)."""
         return getattr(us_record(person), "estimated_payments", None) is not None
 
     def instalments(self, unit: FilingUnit, year: int, month: int) -> list[Instalment]:

@@ -524,7 +524,7 @@ class TestMonthlyTiming(unittest.TestCase):
         john = _person(model, "John")
         _job(john, 60000, payroll=PayrollDeductions(dependent_care_fsa_annual=1200))
         model.step()
-        self.assertAlmostEqual(john.income.dependent_care_benefits, 100)
+        self.assertAlmostEqual(john.income.memos["dependent_care_benefits"], 100)
         self.assertAlmostEqual(john.fica_wages, 4900)
 
 

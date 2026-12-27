@@ -430,7 +430,17 @@ Code that builds specs as dicts can call `migrate_data(data)`, which returns the
 | `GeneralInsurance(kind="health")` (spec), `"disability"` or `"ltc"` | `HealthInsurance`, `DisabilityInsurance`, `LongTermCareInsurance` |
 | `Home(pmi=, pmi_monthly=)` (engine) | `Mortgage(pmi=, pmi_monthly=)` |
 | `Mortgage(renewal_state=MortgageRenewalState(...))` | `Mortgage(original_schedule=OriginalSchedule(...), acquisition_debt=, grandfathered_debt=)` |
-| `Donation(tax_deductible=)`, `Insurance(benefits_taxable=)` | `Donation(qualified_charity=)`, `Insurance(premiums_pretax=)` |
+| `Donation(tax_deductible=)` | `Donation(qualified_charity=)` |
+| `Insurance(person, InsuranceType.HEALTH, ...)` (engine), `DISABILITY` or `LONG_TERM_CARE` | `HealthInsurance(person, ...)`, `DisabilityInsurance`, `LongTermCareInsurance`, without the type |
+| `Insurance(benefits_taxable=)` | `DisabilityInsurance(premiums_pretax=)` |
+| `Job(kind="self_employed", ...)` | `SelfEmployment(...)`, a `Job` |
+| `StockPlan(job, espp=ESPP(contribution_pct=10))` | `ESPP(job, contribution_pct=10)`, read back as `job.espp` |
+| `Person(widowed_year=2025)` | `person.spouse_death_year = 2025` |
+| `Person(estimated_payments=EstimatedPayments(...))` | `person.estimated_payments = EstimatedPayments(...)` |
+| `child.aotc_years_claimed` | `life_model.countries.us.profile.student_record(child).aotc_years_claimed` |
+| `donation.make_qcd(ira, room)`, `donation.qcd_this_year` | `donation.give_from(account, room, cause=)`, `us_profile(person).charitable_distributions_ytd` |
+| `income.amt_adjustments["iso"]`, `income.add_amt_adjustment(amount)` | `income.memos["iso_spread"]`, `income.add_memo("iso_spread", amount)` |
+| `income.dependent_care_benefits` | `income.memos["dependent_care_benefits"]` |
 | `spec.people[0].unpaid_bills_debt` | The `UnpaidBills` item of `spec.people[0].debts` |
 | `ActualRecords(form_1040=, returns=, w2=, form_1099=)`, `records.all_returns()` | `ActualRecords(documents=[...])` |
 | `life_model.spec.actuals`: `W2`, `InformationReturn`, `ReturnActuals` | `life_model.countries.us.reconcile.actuals.models()`: `W2`, `InformationReturn`, `Form1040` |
@@ -441,6 +451,10 @@ Code that builds specs as dicts can call `migrate_data(data)`, which returns the
 | `profile.elections["section_3121l_affiliates"] = ["DE"]` | `Job(..., covered_by_agreement=["US"])` |
 | `life_model.countries.us.cross_border.us_setting(person, name)` | `us_election(person, name, year)` |
 | `ForeignIncomeExclusion.elected(person, country)` | `ForeignIncomeExclusion.elected(person, country, year)` |
+
+The `Type` column of the agent frame is the class name, so it now reads `HealthInsurance`, `DisabilityInsurance`,
+`LongTermCareInsurance`, `SelfEmployment` or `ESPP` for those agents, where it read `Insurance`, `Job` or `StockPlan`. A
+filter on the old names needs the new ones too. A job with both grants and a purchase plan has a row for each.
 
 The engine's other names are unchanged: `person.social_security` on a built `Person` is still their Social Security agent,
 and `person.filing_status` can still be read and set.
@@ -453,6 +467,7 @@ and `person.filing_status` can still be read and set.
 | `profile.spec_block.<field>` | `profile.pension_inputs[program]` and `profile.election(name, year)` |
 | `SpecFragment(elections=)`, models that no spec field held | Items of `tax_elections`: subclass `schema.ElectionBase`, and set `VALUE_FIELD` when the election chooses a value |
 | `SpecFragment(legacy_fields=("actuals", ...))` | `SpecFragment(documents=)`: the country's tax document models, each with a `form` literal |
+| A `person_builders` function for `person` that returned arguments of `Person` | Called once the person exists: set what it owns on `context.person` |
 | `life_model.spec.validate.spelled_path` | `pension_path(person, path, program)` for a pension entry; a plain field path otherwise |
 
 See [Adding a country](countries.md#adding-a-country) for the slots.

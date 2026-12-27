@@ -417,7 +417,7 @@ class StockPlan(LifeModelAgent):
                     ordinary_amount=spread, fica_wages=0.0, source="iso_disqualifying", origin=self.job
                 )
             else:
-                owner.income.add_amt_adjustment(spread, source="iso")
+                owner.income.add_memo("iso_spread", spread)
             if cashless:
                 owner.receive_cash(
                     spread, source=company, kind=FlowKind.VEST, cause=f"{option.kind.upper()} exercise and sale"

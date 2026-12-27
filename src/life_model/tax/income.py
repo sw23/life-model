@@ -185,12 +185,11 @@ class IncomeLedger:
         # on early pre-tax distributions, 20% on non-medical HSA distributions), by source. Settled with the year's
         # return.
         self.penalties_by_source: dict[str, float] = {}
-        # Alternative minimum tax adjustments (the U.S. Form 6251 Part I) by source, e.g. ``"iso"`` for the bargain
-        # element of incentive stock options exercised and held (a deferral item). Not income.
-        self.amt_adjustments: dict[str, float] = {}
-        # Dependent care benefits (a dependent-care FSA, the U.S. W-2 box 10) left out of wages this year; the U.S.
-        # return adds back any part over the Form 2441 exclusion at settlement.
-        self.dependent_care_benefits = 0.0
+        #: This year's amounts that are not income but that a tax system's return may read, by name (:meth:`add_memo`):
+        #: ``"iso_spread"``, the bargain element of incentive stock options exercised and held (a U.S. minimum tax
+        #: adjustment), and ``"dependent_care_benefits"``, benefits left out of wages (W-2 box 10; the U.S. return adds
+        #: back any part over the Form 2441 exclusion).
+        self.memos: dict[str, float] = {}
         #: What the legacy system's return sees of the entries, when a person's year crosses a border
         #: (:class:`~life_model.countries.us.cross_border.USIncomeView`): called on the entries (in the legacy
         #: currency) by :meth:`legacy_entries`, with a ``keeps(entry)`` test. None: every entry, unchanged.
@@ -199,7 +198,7 @@ class IncomeLedger:
         # :attr:`view` is set: in a model with more than one country the shared entries keep only their gross, and
         # :meth:`legacy_entries` gives that system copies carrying its share.
         self._us_taxable_shares: dict[int, tuple[IncomeEntry, float]] = {}
-        #: Bumped by every change to the ledger's contents (an entry, a penalty, an AMT adjustment, a clear; not
+        #: Bumped by every change to the ledger's contents (an entry, a penalty, a memo, a clear; not
         #: the taxable share of Social Security a tax computation records), so a cached tax answer can tell
         #: the ledger moved (``TaxCoordinator.marginal_cost``). Code that edits ``entries`` directly calls
         #: :meth:`touch`.
@@ -209,10 +208,10 @@ class IncomeLedger:
         """Record that ``entries`` changed outside :meth:`append` (bumps :attr:`version`)."""
         self.version += 1
 
-    def add_amt_adjustment(self, amount: float, *, source: str = "iso") -> None:
-        """Record an AMT adjustment (positive increases alternative minimum taxable income)."""
+    def add_memo(self, name: str, amount: float) -> None:
+        """Add ``amount`` to this year's memo ``name`` (:attr:`memos`)."""
         if amount:
-            self.amt_adjustments[source] = self.amt_adjustments.get(source, 0.0) + amount
+            self.memos[name] = self.memos.get(name, 0.0) + amount
             self.version += 1
 
     @property
@@ -377,25 +376,23 @@ class IncomeLedger:
         other.clear()
 
     def clear(self) -> None:
-        """Empty the ledger for the next year: entries, penalties, AMT adjustments and excluded dependent care."""
+        """Empty the ledger for the next year: entries, penalties and memos."""
         self.entries.clear()
         self._us_taxable_shares = {}
         self._foreign = False
         self.penalties_by_source = {}
-        self.amt_adjustments = {}
-        self.dependent_care_benefits = 0.0
+        self.memos = {}
         self.version += 1
 
     def snapshot(self) -> "IncomeLedgerSnapshot":
         """The ledger as it is now, for :meth:`restore`: its entries (and each entry's fields, which a tax
         computation may rewrite in place: the U.S. return records the taxable share of public pension benefits as
-        their ``amount``), penalties, AMT adjustments, excluded dependent care, the legacy system's recorded shares
+        their ``amount``), penalties, memos, the legacy system's recorded shares
         and :attr:`version`."""
         return IncomeLedgerSnapshot(
             entries=tuple((entry, dict(vars(entry))) for entry in self.entries),
             penalties_by_source=dict(self.penalties_by_source),
-            amt_adjustments=dict(self.amt_adjustments),
-            dependent_care_benefits=self.dependent_care_benefits,
+            memos=dict(self.memos),
             us_taxable_shares=dict(self._us_taxable_shares),
             foreign=self._foreign,
             version=self.version,
@@ -408,8 +405,7 @@ class IncomeLedger:
         for entry, fields in snapshot.entries:
             vars(entry).update(fields)
         self.penalties_by_source = dict(snapshot.penalties_by_source)
-        self.amt_adjustments = dict(snapshot.amt_adjustments)
-        self.dependent_care_benefits = snapshot.dependent_care_benefits
+        self.memos = dict(snapshot.memos)
         self._us_taxable_shares = dict(snapshot.us_taxable_shares)
         self._foreign = snapshot.foreign
         self.version = snapshot.version
@@ -445,8 +441,7 @@ class IncomeLedgerSnapshot:
 
     entries: "tuple[tuple[IncomeEntry, dict[str, Any]], ...]"
     penalties_by_source: dict[str, float]
-    amt_adjustments: dict[str, float]
-    dependent_care_benefits: float
+    memos: dict[str, float]
     us_taxable_shares: "dict[int, tuple[IncomeEntry, float]]"
     foreign: bool
     version: int

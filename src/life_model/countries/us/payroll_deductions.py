@@ -214,7 +214,7 @@ class USPayrollBenefits(PayPart):
     def book(self, job: Any, delta: Any) -> None:
         """The dependent care benefits left out of wages (the return adds back any part over the Form 2441
         exclusion)."""
-        job.owner.income.dependent_care_benefits += delta.fsa
+        job.owner.income.add_memo("dependent_care_benefits", delta.fsa)
 
 
 def benefits_part(job: Any) -> USPayrollBenefits:

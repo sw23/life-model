@@ -174,10 +174,13 @@ ACCOUNT_BUILDERS = {
 # --- the person and their work ---------------------------------------------------------------------
 
 
-def person_arguments(context: Any) -> dict[str, Any]:
-    """``Person``'s U.S. keyword argument: ``estimated_payments``."""
-    paid = context.builder.spec.estimated_payments or ()
-    return {"estimated_payments": estimated_payments(next((e for e in paid if e.person == context.spec.id), None))}
+def build_estimated_payments(context: Any) -> None:
+    """The person's entry of the household's ``estimated_payments``."""
+    from .profile import us_profile
+
+    paid = next((e for e in context.builder.spec.estimated_payments or () if e.person == context.spec.id), None)
+    if paid is not None:
+        us_profile(context.person).estimated_payments = estimated_payments(paid)
 
 
 def job_arguments(context: Any) -> dict[str, Any]:
@@ -324,7 +327,7 @@ def attach_roth_conversion(context: Any) -> None:
 
 #: The U.S. person builders by build stage (``SpecFragment.person_builders``).
 PERSON_BUILDERS = {
-    "person": person_arguments,
+    "person": build_estimated_payments,
     "job": job_arguments,
     "work": build_self_employment,
     "insurance": insurance_arguments,

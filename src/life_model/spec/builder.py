@@ -680,12 +680,14 @@ class _Builder:
             residency=[self.residency_entry(entry) for entry in p.residency] if p.residency else None,
             citizenships=_citizenships(p.citizenship),
             prior_residence={lived.country: lived.years for lived in p.prior_residence or ()},
-            widowed_year=next((w.year for w in self.spec.relationships.widowed or () if w.person == p.id), None),
-            **self.build_stage("person", p),
             unpaid_bills_debt=sum((debt.balance for debt in p.debts if isinstance(debt, s.UnpaidBills)), 0.0),
         )
         person.spec_id = p.id
         self.built.people[p.id] = person
+        person.spouse_death_year = next(
+            (w.year for w in self.spec.relationships.widowed or () if w.person == p.id), None
+        )
+        self.build_stage("person", p, person)
         self.deliver_pension_entries(person, p)
         self.make_elections(person, p)
         return person

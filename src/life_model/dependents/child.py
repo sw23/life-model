@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 import html
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ..model import LifeModelAgent, snap_money
 
@@ -72,9 +72,9 @@ class Child(LifeModelAgent):
         self.care_expenses_this_year = 0.0
         self.education_expenses_this_year = 0.0
         self.education_paid_by_529 = 0.0
-        #: Years the American opportunity credit was claimed for this child (at most four).
-        self.aotc_years_claimed = 0
-        self._aotc_reserved_this_year = 0.0
+        #: What each country's rules remember about the child across years, by country code; only that country's code
+        #: reads its record.
+        self.country_records: dict[str, Any] = {}
         # Register so the child is visible to the person (Person.children) and to death-time
         # ownership reassignment (registries.iter_registries drives estate transfer).
         self.model.registries.children.register(person, self)
@@ -186,7 +186,6 @@ class Child(LifeModelAgent):
             self.care_expenses_this_year = 0.0
             self.education_expenses_this_year = 0.0
             self.education_paid_by_529 = 0.0
-            self._aotc_reserved_this_year = 0.0
         if self.person.is_deceased:
             return
         cost = self.yearly_cost() / 12

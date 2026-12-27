@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 from ...ledger import FlowKind
 from ...model import Event
 from ...tax.income import preserved_income
+from .profile import us_profile
 
 if TYPE_CHECKING:
     from ...people.person import Person
@@ -215,6 +216,6 @@ def convert_to_roth(
                 IncomeType.PRETAX_DISTRIBUTION, taxable, source="roth_conversion", currency=person.currency
             )
         target.receive_conversion(received, taxable)
-    person.roth_conversions_ytd = getattr(person, "roth_conversions_ytd", 0.0) + converted
+    us_profile(person).roth_conversions_ytd += converted
     model.event_log.add(Event(f"{person.name} converted {model.format_money(converted)} to Roth"))
     return converted

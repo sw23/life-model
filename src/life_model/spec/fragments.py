@@ -44,8 +44,8 @@ every country shares. A pack describes its own part of the spec as a :class:`Spe
   so the neutral builder never names a country's account classes;
 * ``person_builders``: its builders of the parts of a person it owns, by build stage (:data:`BUILD_STAGES`): each is
   called with a :class:`~life_model.spec.builder.PersonBuild` for every person, in people order, at that stage of
-  the builder's fixed order (the ``person``, ``job`` and ``insurance`` stages return extra keyword arguments of the
-  ``Person``, ``Job`` or ``Insurance`` being made; the others build or attach what they need);
+  the builder's fixed order (the ``job`` and ``insurance`` stages return extra keyword arguments of the ``Job`` or
+  ``Insurance`` being made; the others build or attach what they need);
 * ``extractors``: the inverse of ``person_builders``, by extraction stage (:data:`EXTRACT_STAGES`): each is called
   with a :class:`~life_model.spec.extract.PersonExtract` when :func:`life_model.spec.spec_from_model` reads a model
   back into a spec, and returns the fields of the country's parts it writes (extra fields of the ``Meta``, ``Job``,

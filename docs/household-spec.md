@@ -1378,7 +1378,7 @@ A marriage that ended with a spouse's death before the run (the spouse is not on
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `person` | string |  | **required** |  | The surviving spouse. |
-| `year` | integer | year | **required** | `Person.widowed_year` | The year the spouse died. |
+| `year` | integer | year | **required** | `Person.spouse_death_year` | The year the spouse died. |
 
 ## ForeignEarnedIncomeExclusion
 

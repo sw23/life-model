@@ -173,10 +173,13 @@ class Plan529(KindedAccount, Investment):
         American opportunity credit (expenses paid with tax-free 529 money cannot also earn it, Pub. 970 ch. 7): the
         year's first $4,000 while AOTC years remain and the owner's prior-year AGI was not past the phase-out (0
         otherwise). Adds the amount kept to ``child``'s reserve for the year."""
-        from ..profile import us_profile
+        from ..profile import student_record, us_profile
 
         edu = self.model.year_config.tax.federal.credits.education
-        if edu is None or child.aotc_years_claimed >= edu.aotc_max_years:
+        if edu is None:
+            return 0.0
+        student = student_record(child)
+        if student.aotc_years_claimed >= edu.aotc_max_years:
             return 0.0
         record = us_profile(child.person)
         last_agi = record.agi_history.get(self.model.year - 1)
@@ -184,9 +187,12 @@ class Plan529(KindedAccount, Investment):
         phaseout = edu.phaseout_joint if joint else edu.phaseout_single
         if last_agi is not None and last_agi >= phaseout.end:
             return 0.0
-        room = edu.aotc_full_expenses + edu.aotc_partial_expenses - child._aotc_reserved_this_year
+        year, reserved = student.aotc_reserve
+        if year != self.model.year:
+            reserved = 0.0
+        room = edu.aotc_full_expenses + edu.aotc_partial_expenses - reserved
         reserve = max(0.0, min(cost, room))
-        child._aotc_reserved_this_year += reserve
+        student.aotc_reserve = (self.model.year, reserved + reserve)
         return reserve
 
     def withdraw_qualified(self, amount: float) -> float:

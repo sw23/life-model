@@ -8,7 +8,11 @@
 :class:`USProfile` is the U.S. pack's ``Country.profile_factory``, so ``person.profile("US")`` is one. It
 holds the filing election, the returns and the AGI by year, the carryforwards (capital losses, charitable
 gifts, the minimum tax credit), the saver's-credit distribution lookback, the estimated-payment policy, the
-year's withholding and estimated payments, and the balance due or refund of the last return.
+year's withholding and estimated payments, the balance due or refund of the last return, and what the year's limits
+count (elective deferrals, Roth conversions, HSA reimbursements, qualified charitable distributions).
+
+What U.S. rules remember about a child is on the child (:func:`student_record`), so it goes with them when they
+join another household.
 
 The U.S. alias table (:mod:`life_model.countries.us.aliases`) gives ``Person`` the legacy names
 (``person.filing_status``, ``person.agi_history``, ...) that read and write this record. U.S. code reaches it with
@@ -17,7 +21,8 @@ The U.S. alias table (:mod:`life_model.countries.us.aliases`) gives ``Person`` t
 they connect later. A person nothing U.S. asks about has none.
 """
 
-from typing import TYPE_CHECKING
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 from ...people.country_profile import CountryProfile, ElectionTerm
 from .tax.federal import FilingStatus
@@ -27,7 +32,7 @@ if TYPE_CHECKING:
     from .tax.payments import EstimatedPayments
     from .tax.return_record import TaxReturn
 
-__all__ = ["USProfile", "us_filing_status", "us_profile", "us_record"]
+__all__ = ["StudentRecord", "USProfile", "student_record", "us_filing_status", "us_profile", "us_record"]
 
 
 #: The election by which a married couple files separate returns.
@@ -77,6 +82,22 @@ class USProfile(CountryProfile):
         #: The unified estate-tax exemption used during life by taxable gifts (irrevocable trust funding above the
         #: annual gift exclusion); the estate tax subtracts it from the exemption at death.
         self.estate_exemption_used: float = 0.0
+        #: This year's elective 401(k) deferrals (pre-tax and Roth), over all of the person's jobs: the §402(g) limit
+        #: is the person's.
+        self.elective_deferrals_ytd: float = 0.0
+        #: This year's Roth conversions.
+        self.roth_conversions_ytd: float = 0.0
+        #: Medical costs reimbursed tax-free from HSAs this year.
+        self.hsa_medical_reimbursed: float = 0.0
+        #: This year's qualified charitable distributions, over all of the person's IRAs.
+        self.charitable_distributions_ytd: float = 0.0
+
+    def on_year_end(self) -> None:
+        """Start the next year's limits empty."""
+        self.elective_deferrals_ytd = 0.0
+        self.roth_conversions_ytd = 0.0
+        self.hsa_medical_reimbursed = 0.0
+        self.charitable_distributions_ytd = 0.0
 
     @property
     def filing_status(self) -> FilingStatus:
@@ -137,6 +158,21 @@ def us_record(person: "Person") -> USProfile | None:
     U.S. code that only reads, so asking about a person the U.S. never touched makes no record."""
     profile = person._profiles.get("US")
     return person.country_record("US", make=False) if profile is None else profile  # type: ignore[return-value]
+
+
+@dataclass
+class StudentRecord:
+    """What the American opportunity credit remembers about a student (IRC §25A(b)(2))."""
+
+    #: The tax years the credit was claimed for them (at most four).
+    aotc_years_claimed: int = 0
+    #: ``(year, dollars)``: the year's education costs kept out of 529 plans so that they can earn the credit.
+    aotc_reserve: tuple[int, float] = (0, 0.0)
+
+
+def student_record(child: Any) -> StudentRecord:
+    """The U.S. record of ``child`` (``Child.country_records``), made on the first call."""
+    return child.country_records.setdefault("US", StudentRecord())
 
 
 def us_filing_status(person: "Person") -> FilingStatus:
