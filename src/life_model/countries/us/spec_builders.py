@@ -194,7 +194,7 @@ def job_arguments(context: Any) -> dict[str, Any]:
 
 def build_self_employment(context: Any) -> None:
     """A sole proprietorship (``jobs[]``, ``kind: self_employed``): ``Job(kind="self_employed")`` whose salary is the
-    gross receipts (its SEP IRA is attached once the traditional IRAs exist, :func:`attach_sep_account`)."""
+    gross receipts (its plan is attached once the accounts exist, :func:`attach_business_plan`)."""
     from ...work.job import Job, Salary
 
     if context.spec.business is None:
@@ -208,7 +208,6 @@ def build_self_employment(context: Any) -> None:
         salary=salary,
         kind="self_employed",
         expenses_annual=se.expenses_annual,
-        plan_contribution_percent=se.sep_ira_contrib_pct,
         sstb=se.sstb,
     )
     context.register("jobs", index, se, job)
@@ -220,24 +219,18 @@ def insurance_arguments(context: Any) -> dict[str, Any]:
     return {} if coverage is None else {"marketplace": coverage}
 
 
-def attach_sep_account(context: Any) -> None:
-    """Give a self-employed job with a plan rate and no solo 401(k) its SEP IRA: the named ``sep_account``, else the
-    person's first traditional IRA, else a new empty one."""
-    from .agents.traditional_ira import TraditionalIRA
-
-    p, person, items = context.spec, context.person, context.builder.built.items
-    if p.business is None:
+def attach_business_plan(context: Any) -> None:
+    """Have the person's business contribute to its plan (the ``contribution_plans`` entry with ``profit_pct``): the solo
+    401(k) attached to it, or a traditional IRA, which becomes its SEP."""
+    p, items = context.spec, context.builder.built.items
+    plan = next((plan for plan in p.contribution_plans or () if plan.profit_pct is not None), None)
+    if plan is None or p.business is None:
         return
     index, se = p.business
-    job = items[se.id or f"{p.id}.jobs[{index}]"]
-    if not se.sep_ira_contrib_pct or job.retirement_account is not None:
-        return
-    if se.sep_account is not None:
-        job.sep_account = items[se.sep_account]
-    elif person.traditional_iras:
-        job.sep_account = person.traditional_iras[0]
-    else:
-        job.sep_account = TraditionalIRA(person, balance=0.0)
+    job, account = items[se.id or f"{p.id}.jobs[{index}]"], items[plan.account]
+    job.plan_contribution_percent = plan.profit_pct
+    if account is not job.retirement_account:
+        job.sep_account = account
 
 
 # --- healthcare and Social Security ------------------------------------------------------------------
@@ -337,7 +330,7 @@ PERSON_BUILDERS = {
     "job": job_arguments,
     "work": build_self_employment,
     "insurance": insurance_arguments,
-    "plans": attach_sep_account,
+    "plans": attach_business_plan,
     "healthcare": build_medicare,
     "public_pensions": build_public_pensions,
     "policies": attach_roth_conversion,

@@ -264,6 +264,7 @@ is empty by default.
 | `events`, `event_builders` | Event models with an `action` literal, and `{action: (FragmentEventContext) -> LifeEvents}`; an event without a builder is refused when the household is built. |
 | `public_pensions` | Public pension entry models with a `program` literal, items of `people[].public_pensions`. |
 | `elections` | Tax election models with an `election` literal (`schema.ElectionBase`), items of `tax_elections`. |
+| `documents` | Tax document models with a `form` literal, items of `actuals.<year>.documents`, which the country's `reconciler` reads. |
 | `after` | `{kind or action: the kind or action it follows}`: where the fragment's models go in the assembled unions. Unnamed ones follow everything assembled before them. |
 | `legacy_fields` | Spec paths of the country's fields at the top level or on a neutral model (`people[].state`, `people[].healthcare.medicare`), shown in its docs section. A path another registered fragment keeps refuses the registration, so `spec.residence.legacy_owner(path)` names one country. |
 | `person_builders` | `{stage: (PersonBuild) -> keyword arguments or None}`, by `BUILD_STAGES`: `person`, `job`, `work`, `insurance`, `plans`, `healthcare`, `public_pensions`, `policies`, `marriage` (whose `item` is the spec's marriage entry or `marry` event). |
@@ -1135,8 +1136,8 @@ one-line reason for anything else, including a U.S. household with one foreign i
 its own (the stub ZZ's `zz_statement`).
 
 **Reconcile.** `life_model.reconcile` (and `life-model reconcile`) validates the spec and reads the year's records,
-then calls `Country.reconciler(spec, year, actuals=, seed=, checks=)` of the country whose spec fragment keeps the
-records field (`actuals`, the U.S. fragment's legacy field) and returns its report. The U.S. reconciler
+then calls `Country.reconciler(spec, year, actuals=, seed=, checks=)` of the country whose tax documents the
+records hold (`SpecFragment.documents`; the household's default country when they hold none) and returns its report. The U.S. reconciler
 (`countries/us/reconcile/`) compares the year with the filed Form 1040, W-2s, 1099s and statements and calls
 `require_tool("reconcile", ...)` on the built model; the stub ZZ declares a reconciler of its own.
 
@@ -1235,8 +1236,7 @@ lacks.
 - **Spec keys.** The U.S. fields of the neutral models (`legacy_fields`, listed in the spec reference's United States
   section): `meta.default_state`, `people[].state`, `people[].residency` (whose bare `[YYYY-MM, state]` pairs are U.S.
   residences), `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].roth_conversion`,
-  `people[].jobs[].payroll`, a business's `sep_ira_contrib_pct`, `sep_account` and `sstb`, `estimated_payments` and
-  `actuals`.
+  `people[].jobs[].payroll`, a business's `sstb` and `estimated_payments`.
 - **Attribute names** (permanent, from the alias table `countries/us/aliases.py`): on `Person` the U.S. record's
   attributes (`filing_status`, `agi_history`, the carryforwards, `estate_exemption_used`, ...), the return helpers
   (`agi()`, `itemized_deductions()`, `federal_deductions()`, ...) and the named draws (`withdraw_from_pretax_401ks()`,
@@ -1302,9 +1302,8 @@ The neutral audit's allowlist (`tests/neutral_audit_allowlist.py`) holds only th
    | `policies.py` | `RothConversionPolicy`, `bracket_top`, `conversion_room`, `convert_to_roth` |
    | `tax/income.py` | `PREFERENTIAL_TYPES`, `NON_TAXABLE_TYPES`, `NET_INVESTMENT_TYPES`, `US_TAX_CURRENCY`, `entry_in_usd` |
 
-4. **The U.S. legacy-placement spec models**: `spec/schema.py` and `spec/actuals.py` (the filed-records models:
-   Form 1040 lines, W-2 and 1099 boxes). They describe U.S. concepts with no country-code literal and no pack import,
-   so they have no allowlist line.
+4. **The U.S. legacy-placement spec models**: `spec/schema.py`. They describe U.S. concepts with no
+   country-code literal and no pack import, so they have no allowlist line.
 5. **Product rules the U.S. tax system reads**, kept with the product: the Repayment Assistance Plan in
    `debt/student_loan.py` (its one line: `StudentLoan` reads `model.config` twice, for the plan's parameters; the
    borrower's income is its country's `adjusted_income`), and, with no line (no pack import, no country-code

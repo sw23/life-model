@@ -296,7 +296,7 @@ def _compile_one(builder: "_Builder", timing: EventTiming, event, year: int) -> 
     if action == "move":
         place = builder.move_destination(event)
         name = _name(event, f"{person.name} moves")
-        life_events = [_life_event(year, name, event, _move, builder, person, event, timing.day_of(event), place)]
+        life_events = [_life_event(year, name, event, _move, builder, person, event, place)]
         if place is not None and _spec_involves_countries(builder.spec) > 1:
             # A move to another country takes effect from the start of its month, as a residency entry does: the
             # residence changes before the month's pay and mortality (in a month that opens a year, before the
@@ -325,6 +325,17 @@ def _compile_one(builder: "_Builder", timing: EventTiming, event, year: int) -> 
         return [
             _life_event(
                 year, name, event, _sell_home, builder, event.home, event.selling_cost_pct, timing.day_of(event)
+            )
+        ]
+
+    if action == "start_rental":
+        name = _name(event, f"{person.name} rents {event.rental.name}")
+        return [_life_event(year, name, event, _start_rental, builder, person, event.rental)]
+
+    if action == "end_rental":
+        return [
+            _life_event(
+                year, _name(event, f"{person.name} ends a rental"), event, _end_rental, builder, person, event.rental
             )
         ]
 
@@ -476,7 +487,7 @@ def _move_residence(builder: "_Builder", person, event: s.MoveEvent, place) -> N
         spouse.move_residence(destination)
 
 
-def _move(builder: "_Builder", person, event: s.MoveEvent, day: int | None, place) -> None:
+def _move(builder: "_Builder", person, event: s.MoveEvent, place) -> None:
     # ``place`` is the new residence (``_Builder.move_destination``): a U.S. state code, a Jurisdiction, or None.
     # ``Person.move`` runs a move between countries' rules; within a country only the residence changes.
     if place is not None:
@@ -485,17 +496,13 @@ def _move(builder: "_Builder", person, event: s.MoveEvent, day: int | None, plac
         person.move(place, new_spending=budget)
         if spouse is not None:
             spouse.move(place)  # new_spending is the mover's budget; the spouse's own is converted
-    if event.end_rental is not None:
-        _end_rental(builder, person, event.end_rental)
-    if event.sell_home is not None:
-        _sell_home(builder, event.sell_home, None, day)
-    if event.buy_home is not None:
-        _buy_home(builder, person, event.buy_home)
-    if event.new_rental is not None:
-        rental = builder.build_rental(person, event.new_rental)
-        if event.new_rental.id is not None:
-            builder.built.items[event.new_rental.id] = rental
-            rental.spec_id = event.new_rental.id
+
+
+def _start_rental(builder: "_Builder", person, item: s.Rental) -> None:
+    rental = builder.build_rental(person, item)
+    if item.id is not None:
+        builder.built.items[item.id] = rental
+        rental.spec_id = item.id
 
 
 def _end_rental(builder: "_Builder", person, rental_id: str) -> None:

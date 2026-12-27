@@ -333,7 +333,7 @@ class TestHealthAndDisability(unittest.TestCase):
             benefit_pct=60,
             benefit_max_monthly=5000,
             elimination_months=3,
-            benefits_taxable=True,
+            premiums_pretax=True,
         )
         model.step()  # January's pay
         policy.start_disability_claim()

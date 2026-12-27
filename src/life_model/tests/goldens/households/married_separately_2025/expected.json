@@ -4,10 +4,11 @@
   "description": "married filing separately: each spouse's own W-2; the student loan interest deduction is not allowed on a separate return",
   "method": "Worked by scripts/household_goldens.py from the year's Form 1040 and instructions (see worksheet.md); independent of the library.",
   "actuals": {
-    "returns": [
+    "documents": [
       {
+        "form": "1040",
         "filer": "morgan",
-        "form_1040": {
+        "lines": {
           "1a": 110400.0,
           "1z": 110400.0,
           "2a": 0.0,
@@ -51,8 +52,9 @@
         }
       },
       {
+        "form": "1040",
         "filer": "casey",
-        "form_1040": {
+        "lines": {
           "1a": 48000.0,
           "1z": 48000.0,
           "2a": 0.0,
@@ -95,10 +97,9 @@
             "21": 0.0
           }
         }
-      }
-    ],
-    "w2": [
+      },
       {
+        "form": "W-2",
         "person": "morgan",
         "employer": "Example Consulting LLC",
         "boxes": {
@@ -113,6 +114,7 @@
         }
       },
       {
+        "form": "W-2",
         "person": "casey",
         "employer": "Example Analytics",
         "boxes": {

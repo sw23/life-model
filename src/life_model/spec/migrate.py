@@ -33,26 +33,35 @@ Format 1 (``people[]``)                                   Format 2
 ``accounts[].company_match_pct``                          ``match_tiers``
 ``accounts[].match_on_bonus``                             ``bonus_is_plan_pay``
 ``insurance[]`` fields of another kind of policy          dropped (they set nothing)
+``insurance[].benefits_taxable``                          ``premiums_pretax``
+``giving[].tax_deductible``                               ``qualified_charity``
+``unpaid_bills_debt``                                     ``debts[]``, ``kind: unpaid_bills_debt``
+``jobs[].sep_ira_contrib_pct``, ``jobs[].sep_account``    ``contribution_plans[]``: ``account``, ``profit_pct``
+``housing[].mortgage.renewal_state``                      ``original_schedule``
+``renewal_state.acquisition_cap``                         the mortgage's ``acquisition_debt``
+``renewal_state.grandfathered_cap``                       the mortgage's ``grandfathered_debt``
 ========================================================  =====================================================
 
 The marriages' ``filing_status: separate`` is a ``tax_elections[]`` item, ``married_filing_separately``; ``joint`` is what
-a marriage files without one.
+a marriage files without one. A ``move`` event that also ends a rental, sells or buys a home or starts a rental becomes
+one event for each (:func:`_plan_moves`), and the filed forms of ``actuals`` are its ``documents``
+(:func:`_plan_actuals`); a file of actual records alone is migrated too.
 
 The first pass (:func:`_migrate_person`, :class:`_TextMigration`) takes the country blocks apart. The second plans the
-other moves from the data (:func:`_plan`) as steps that the data and the text each apply (:func:`_apply`,
-:func:`_apply_to_text`).
+other moves from the data, a stage at a time (:data:`_STAGES`), as steps that the data and the text each apply
+(:func:`_apply`, :func:`_apply_to_text`).
 """
 
 import copy
 import json
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 import yaml
 
-__all__ = ["Change", "MigratedText", "MigrationError", "migrate_data", "migrate_text", "outdated"]
+__all__ = ["Change", "MigratedText", "MigrationError", "migrate_data", "migrate_text", "outdated", "outdated_records"]
 
 #: The format this module migrates to.
 CURRENT = 2
@@ -133,9 +142,38 @@ def outdated(data: Any) -> str | None:
         for name, moved in _MOVED.items():
             if isinstance(person, Mapping) and name in person:
                 return f"people[{i}].{name} {moved} (see {_GUIDE})"
-    for move in _plan(data):
-        return f"{move.old} is not a field of format {CURRENT}: {move.new} (see {_GUIDE})"
+    for stage in _STAGES:
+        move = _first(lambda stage=stage: stage(data))
+        if move is not None:
+            return f"{move.old} is not a field of format {CURRENT}: {move.new} (see {_GUIDE})"
     return None
+
+
+def outdated_records(records: Any) -> str | None:
+    """:func:`outdated` for one year's actual records."""
+    if not isinstance(records, Mapping):
+        return None
+    move = _first(lambda: _plan_records((), records))
+    if move is None:
+        return None
+    return (
+        f"{move.old} is not a field of format {CURRENT}: {move.new}: run 'life-model migrate FILE' to update the file "
+        f"(see {_GUIDE})"
+    )
+
+
+def _first(plan: "Callable[[], Iterator[_Move]]") -> "_Move | None":
+    """The first move of a plan of raw data, or None. Data of the wrong shape (text where a list goes) is the
+    schema's to refuse, which it does with the path."""
+    try:
+        return next(plan(), None)
+    except (TypeError, AttributeError, KeyError, IndexError):
+        return None
+
+
+def is_records(data: Any) -> bool:
+    """Whether raw ``data`` is a file of actual records, not a household spec."""
+    return isinstance(data, Mapping) and "people" not in data and bool(_record_paths(data))
 
 
 # --- Data ------------------------------------------------------------------------------------------
@@ -229,11 +267,16 @@ def _replaced(mapping: Mapping, old: set[str], inserted: "dict[str, dict]") -> d
 
 
 def migrate_data(data: Any) -> "tuple[dict, list[Change]]":
-    """Raw spec ``data`` in the current format, and what moved (``data`` is not changed). Raises
+    """Raw spec ``data``, or a file of actual records, in the current format, and what moved (``data`` is not
+    changed). Raises
     :class:`MigrationError` for a spec it cannot migrate."""
     if not isinstance(data, Mapping):
         raise MigrationError("not a household spec (the file is not a mapping)")
     spec = copy.deepcopy(dict(data))
+    if is_records(spec):
+        found: list[Change] = []
+        _run_stages(spec, found)
+        return spec, found
     version = spec.get("spec_version", 1)
     if version not in (1, CURRENT):
         raise MigrationError(f"spec_version {version!r} is not a format this version of life-model knows")
@@ -255,15 +298,21 @@ def migrate_data(data: Any) -> "tuple[dict, list[Change]]":
             spec = _replaced(spec, set(), {"events": {"tax_elections": elections}})
         else:
             spec["tax_elections"] = elections
-    for move in _plan(spec):
-        for step in move.steps:
-            _apply(spec, step)
-        came_from = next((k for k, change in enumerate(changes) if change.new == move.old), None)
-        if came_from is None:
-            changes.append(Change(move.old, move.new))
-        else:  # the first pass brought it here
-            changes[came_from] = Change(changes[came_from].old, move.new)
+    _run_stages(spec, changes)
     return spec, changes
+
+
+def _run_stages(spec: dict, changes: list[Change]) -> None:
+    """Make every move of the second pass in ``spec``."""
+    for stage in _STAGES:
+        for move in stage(spec):
+            for step in move.steps:
+                _apply(spec, step)
+            came_from = next((k for k, change in enumerate(changes) if change.new == move.old), None)
+            if came_from is None:
+                changes.append(Change(move.old, move.new))
+            else:  # an earlier pass brought it here
+                changes[came_from] = Change(changes[came_from].old, move.new)
 
 
 def _migrate_person(person: Mapping, where: str, elections: list, changes: list[Change]) -> dict:
@@ -343,14 +392,44 @@ class _Add:
 
 
 @dataclass(frozen=True)
+class _Rename:
+    """Call the field ``key`` of the mapping at ``path`` ``new``, where it is."""
+
+    path: _Path
+    key: str
+    new: str
+
+
+@dataclass(frozen=True)
+class _Set:
+    """Give the field ``key`` of the mapping at ``path``, a plain value, the value ``value``."""
+
+    path: _Path
+    key: str
+    value: str
+
+
+@dataclass(frozen=True)
+class _Insert:
+    """Put ``item`` after item ``after`` of the list ``key`` of the mapping at ``path``. ``sources``: as for
+    :class:`_Add`."""
+
+    path: _Path
+    key: str
+    after: int
+    item: dict
+    sources: tuple[_Path, ...] = ()
+
+
+@dataclass(frozen=True)
 class _Append:
     """Add ``item`` to the list ``key`` of the mapping at ``path``, making the list (and the mapping) if needed.
-    ``source``: the field it is made of, a mapping when ``head`` is the ``(key, value)`` put before its fields."""
+    ``source``: the field it is made of (None: of nothing the file has), a mapping when ``head`` is the ``(key, value)`` put before its fields."""
 
     path: _Path
     key: str
     item: dict
-    source: _Path
+    source: _Path | None
     head: tuple[str, str] | None = None
 
 
@@ -410,8 +489,182 @@ def _drop(path: _Path, key: str, why: str) -> _Move:
     return _Move(_text((*path, key)), f"dropped: {why}", (_Remove(path, key, dropped=True),))
 
 
+def _rename(path: _Path, key: str, new: str) -> _Move:
+    return _Move(_text((*path, key)), _text((*path, new)), (_Rename(path, key, new),))
+
+
+#: What a format 1 ``move`` event did besides moving, in the order it did it: its field, the action that does it now and
+#: that event's field.
+_MOVE_ACTIONS = (
+    ("end_rental", "end_rental", "rental"),
+    ("sell_home", "sell_home", "home"),
+    ("buy_home", "buy_home", "home"),
+    ("new_rental", "start_rental", "rental"),
+)
+
+
+def _plan_moves(data: Mapping) -> "Iterator[_Move]":
+    """``move`` events that also change a home: an event for each change, right after the move and in its order. A move
+    to nowhere becomes its first change."""
+    added = 0
+    taken = {event.get("id") for _, event in _items(data, "events")}
+    for before, event in list(_items(data, "events")):
+        fields = [entry for entry in _MOVE_ACTIONS if entry[0] in event]
+        if event.get("action") != "move" or not fields:
+            continue
+        i = before + added
+        path: _Path = ("events", i)
+        for name, _, _ in [entry for entry in fields if event[entry[0]] is None]:
+            yield _drop(path, name, "it is unset")
+        todo = [(entry, event[entry[0]]) for entry in fields if event.get(entry[0]) is not None]
+        if not todo:
+            continue
+        common = {"id", "at", "person", "name", "action", *(name for name, _, _ in _MOVE_ACTIONS)}
+        first = todo[0][0]
+        eid = event.get("id")
+        if not any(value is not None for key, value in event.items() if key not in common):
+            todo = todo[1:]
+            old = f"{_text(path)}.{first[0]} (of a move to nowhere)"
+            steps = (_Set(path, "action", first[1]), _Rename(path, first[0], first[2]))
+            made: list[Any] = [_Move(old, f"the event itself, action: {first[1]}", steps)]
+        else:
+            made = []
+        named: tuple[Any, ...] = ()
+        if todo and eid is None:
+            eid = next(name for n in range(len(taken) + 1) if (name := f"move_{n + 1}") not in taken)
+            taken.add(eid)
+            named = (_Add(path, "id", eid),)
+        yield from made
+        anchor, last = eid, i
+        for (name, action, target), value in todo:
+            new_id = next(
+                found
+                for n in range(len(taken) + 1)
+                if (found := f"{eid}_{action}{f'_{n + 1}' if n else ''}") not in taken
+            )
+            taken.add(new_id)
+            item = {
+                "id": new_id,
+                "at": {"relative": {"after": anchor, "years": 0}},
+                "person": event.get("person"),
+                "action": action,
+                target: value,
+            }
+            steps = (*named, _Insert((), "events", last, item, ((*path, name),)), _Remove(path, name))
+            new = f"events[{last + 1}] (id: {new_id}, action: {action})"
+            if named:
+                new += f", after events[{i}] (id: {eid})"
+            named = ()
+            yield _Move(_text((*path, name)), new, steps)
+            anchor, last, added = new_id, last + 1, added + 1
+
+
+def _plan_business_plans(data: Mapping) -> "Iterator[_Move]":
+    """What a business contributes to its owner's plan: a contribution plan of the person."""
+    for i, person in _items(data, "people"):
+        for k, job in _items(person, "jobs"):
+            old = [key for key in ("sep_ira_contrib_pct", "sep_account") if key in job]
+            if job.get("kind") != "self_employed" or not old:
+                continue
+            path: _Path = ("people", i, "jobs", k)
+            percent = job.get("sep_ira_contrib_pct")
+            if not percent:
+                for key in old:
+                    yield _drop(path, key, "the business contributes nothing")
+                continue
+            steps: list[Any] = []
+            account = _business_account(person, ("people", i), job, steps)
+            plans = person.get("contribution_plans")
+            n = len(plans) if isinstance(plans, list) else 0
+            item = {"account": account, "profit_pct": percent}
+            source = (*path, "sep_ira_contrib_pct")
+            steps.append(_Append(("people", i), "contribution_plans", item, source))
+            steps += [_Remove(path, key, dropped=key == "sep_account") for key in old]
+            yield _Move(_text(source), f"people[{i}].contribution_plans[{n}] (into {account})", tuple(steps))
+
+
+def _business_account(person: Mapping, path: _Path, job: Mapping, steps: list) -> str:
+    """The id of the account a format 1 business contributed to; ``steps`` gets what makes one, or names it."""
+    accounts = list(_items(person, "accounts"))
+    taken = {account.get("id") for _, account in accounts}
+    new_id = next(
+        name for n in range(len(taken) + 1) if (name := f"{person.get('id')}_plan{n + 1 if n else ''}") not in taken
+    )
+    solo = [
+        (k, a)
+        for k, a in accounts
+        if a.get("kind") == "401k" and a.get("job") is not None and a["job"] == job.get("id")
+    ]
+    if not solo and job.get("sep_account") is not None:
+        return job["sep_account"]
+    found = solo or [(k, a) for k, a in accounts if a.get("kind") == "traditional_ira"]
+    if not found:
+        made = {"kind": "traditional_ira", "id": new_id, "balance": 0}
+        steps.append(_Append(path, "accounts", made, None))
+        return new_id
+    if len(found) == 1 and found[0][1].get("id") is None:
+        steps.append(_Add((*path, "accounts", found[0][0]), "id", new_id))
+        return new_id
+    if any(account.get("id") is None for _, account in found):
+        raise MigrationError(
+            f"{_text(path)} has several accounts their business could contribute to: give each an id, and the business "
+            "the sep_account it contributes to"
+        )
+    return min(account["id"] for _, account in found)
+
+
+#: The fields of a year's actual records: format 1's forms, and those of both formats.
+_FORM_FIELDS = ("form_1040", "schedules", "state_return", "returns", "w2", "form_1099")
+_RECORD_FIELDS = {*_FORM_FIELDS, "documents", "paystub", "balances", "spending", "notes"}
+
+
+def _record_paths(data: Mapping) -> list[_Path]:
+    """Where each year's actual records are in a spec, or in a file of them: ``{year: records}``, the same under
+    ``actuals``, or one year's."""
+    if "people" not in data and data and set(data) <= _RECORD_FIELDS:
+        return [()]
+    years, path = (data["actuals"], ("actuals",)) if "actuals" in data else (data, ())
+    if not isinstance(years, Mapping):
+        return []
+    return [(*path, year) for year, records in years.items() if str(year).isdigit() and isinstance(records, Mapping)]
+
+
+def _plan_actuals(data: Mapping) -> "Iterator[_Move]":
+    """The filed forms of the actual records."""
+    for path in _record_paths(data):
+        records: Any = data
+        for part in path:
+            records = records[part]
+        yield from _plan_records(path, records)
+
+
+def _plan_records(path: _Path, records: Mapping) -> "Iterator[_Move]":
+    """One year's forms: its ``documents``."""
+    where = "".join(f"{part}." for part in path)
+    old = [key for key in _FORM_FIELDS if key in records]
+    given = [key for key in old if records[key]]
+    if given and records.get("documents"):
+        raise MigrationError(f"{where}documents and {where}{given[0]} are both given: keep one")
+    documents: list[dict] = []
+    alone = {key: records[key] for key in _FORM_FIELDS[:3] if key in given}
+    for filed in [*([alone] if alone else []), *(records.get("returns") or ())]:
+        if not isinstance(filed, Mapping):
+            raise MigrationError(f"{where}returns holds something that is not a return")
+        names = {"form_1040": "lines"}
+        documents.append({"form": "1040", **{names.get(key, key): value for key, value in filed.items()}})
+    documents += [{"form": "W-2", **form} for form in records.get("w2") or ()]
+    documents += [dict(form) for form in records.get("form_1099") or ()]
+    if documents:
+        sources = tuple((*path, key) for key in given)
+        steps = (_Add(path, "documents", documents, sources), *(_Remove(path, key) for key in old))
+        yield _Move(", ".join(where + key for key in given), f"{where}documents", steps)
+        return
+    for key in old:
+        yield _Move(where + key, "dropped: it is empty", (_Remove(path, key, dropped=True),))
+
+
 def _plan(data: Mapping) -> "Iterator[_Move]":
-    """The moves that take ``data``, whose people have no country blocks, to the current format."""
+    """The moves of whole fields and items, once no person has a country block."""
     yield from _plan_people(data)
     yield from _plan_jobs(data)
     yield from _plan_accounts(data)
@@ -420,6 +673,11 @@ def _plan(data: Mapping) -> "Iterator[_Move]":
         for key, kinds in _POLICY_FIELDS.items():
             if key in policy and policy.get("kind") not in kinds:
                 yield _drop(path, key, f"it sets nothing on {policy.get('kind')} insurance")
+        if "benefits_taxable" in policy and policy.get("kind") == "disability":
+            yield _rename(path, "benefits_taxable", "premiums_pretax")
+    for i, person in _items(data, "people"):
+        for k, _ in ((k, item) for k, item in _items(person, "giving") if "tax_deductible" in item):
+            yield _rename(("people", i, "giving", k), "tax_deductible", "qualified_charity")
     yield from _plan_filing_status(data)
 
 
@@ -451,6 +709,15 @@ def _plan_people(data: Mapping) -> "Iterator[_Move]":
                 jobs = person.get("jobs")
                 new = f"{_text(path)}.jobs[{len(jobs) if isinstance(jobs, list) else 0}] (kind: self_employed)"
             yield _Move(_text(source), new, (step, _Remove(path, key)))
+        if "unpaid_bills_debt" in person:
+            if not person["unpaid_bills_debt"]:
+                yield _drop(path, "unpaid_bills_debt", "no debt")
+                continue
+            source = (*path, "unpaid_bills_debt")
+            debts = person.get("debts")
+            item = {"kind": "unpaid_bills_debt", "balance": person["unpaid_bills_debt"]}
+            new = f"{_text(path)}.debts[{len(debts) if isinstance(debts, list) else 0}] (kind: unpaid_bills_debt)"
+            yield _Move(_text(source), new, (_Append(path, "debts", item, source), _Remove(path, source[-1])))
 
 
 def _plan_jobs(data: Mapping) -> "Iterator[_Move]":
@@ -521,7 +788,11 @@ def _plan_homes(data: Mapping) -> "Iterator[_Move]":
             else:
                 steps = (_Add(loan, key, home[key], ((*path, key),)), _Remove(path, key))
                 yield _Move(_text((*path, key)), _text((*loan, key)), steps)
-        if not isinstance(mortgage, Mapping) or "start_year" not in mortgage:
+        if not isinstance(mortgage, Mapping):
+            continue
+        if "renewal_state" in mortgage:
+            yield from _plan_renewal(loan, mortgage["renewal_state"])
+        if "start_year" not in mortgage:
             continue
         year = mortgage["start_year"]
         known = any(mortgage.get(key) is not None for key in ("balance", "payments_made", "origination"))
@@ -534,6 +805,32 @@ def _plan_homes(data: Mapping) -> "Iterator[_Move]":
         source = (*loan, "start_year")
         steps = (_Add(loan, "origination", f"{year}-01", (source,)), _Remove(loan, "start_year"))
         yield _Move(_text(source), f"{_text(loan)}.origination ({year}-01)", steps)
+
+
+def _plan_renewal(loan: _Path, state: Any) -> "Iterator[_Move]":
+    """A mortgage's ``renewal_state``: the schedule it was taken out on, and two limits that are the loan's own."""
+    if state is None:
+        yield _drop(loan, "renewal_state", "it is unset")
+        return
+    if not isinstance(state, Mapping):
+        raise MigrationError(f"{_text(loan)}.renewal_state is not a mapping")
+    path = (*loan, "renewal_state")
+    for key, new in (("acquisition_cap", "acquisition_debt"), ("grandfathered_cap", "grandfathered_debt")):
+        # Without a grandfathered_debt it is figured from the month the loan was taken out; format 1 took 0.
+        early = new == "grandfathered_debt" and str(state.get("origination") or "9999") <= "2017-12"
+        value = state.get(key)
+        if value is None and not early:
+            if key in state:
+                yield _drop(path, key, "it is unset")
+            continue
+        if not value and new == "grandfathered_debt" and not early:
+            yield _drop(path, key, "a loan this recent has none")
+            continue
+        source = (*path, key)
+        given = key in state
+        steps = (_Add(loan, new, value or 0, (source,) if given else ()), *([_Remove(path, key)] if given else []))
+        yield _Move(_text(source) if given else f"{_text(path)} without {key}", _text((*loan, new)), steps)
+    yield _rename(loan, "renewal_state", "original_schedule")
 
 
 def _plan_filing_status(data: Mapping) -> "Iterator[_Move]":
@@ -572,6 +869,10 @@ def _plan_filing_status(data: Mapping) -> "Iterator[_Move]":
         made += 1
 
 
+#: The second pass, a stage at a time: each plans its moves from the data as the stages before it left them.
+_STAGES: "tuple[Callable[[Mapping], Iterator[_Move]], ...]" = (_plan_moves, _plan, _plan_business_plans, _plan_actuals)
+
+
 def _apply(spec: dict, step: Any) -> None:
     """Make one step of a move in the data."""
     holder: Any = spec
@@ -583,6 +884,14 @@ def _apply(spec: dict, step: Any) -> None:
         del holder[step.key]
     elif isinstance(step, _Add):
         holder[step.key] = copy.deepcopy(step.value)
+    elif isinstance(step, _Set):
+        holder[step.key] = step.value
+    elif isinstance(step, _Rename):
+        renamed = {step.new if key == step.key else key: value for key, value in holder.items()}
+        holder.clear()
+        holder.update(renamed)
+    elif isinstance(step, _Insert):
+        holder[step.key].insert(step.after + 1, copy.deepcopy(step.item))
     else:
         holder[step.key] = [*(holder.get(step.key) or ()), copy.deepcopy(step.item)]
 
@@ -610,9 +919,10 @@ def migrate_text(text: str, fmt: str | None = None) -> MigratedText:
         return MigratedText(json.dumps(migrated, indent=2) + "\n", changes)
     try:
         edited = _TextMigration(text, migrated).run()
-        for move in _plan(yaml.safe_load(edited)):
-            for step in move.steps:
-                edited = _apply_to_text(edited, step)
+        for stage in _STAGES:
+            for move in list(stage(yaml.safe_load(edited))):
+                for step in move.steps:
+                    edited = _apply_to_text(edited, step)
         if yaml.safe_load(edited) == migrated:
             return MigratedText(edited, changes)
     except (_Unhandled, yaml.YAMLError):
@@ -767,11 +1077,12 @@ class _TextMigration(_YamlText):
             line = self.lines[version.first]
             changed = re.sub(r"(spec_version\s*:\s*)1\b", rf"\g<1>{CURRENT}", line, count=1)
             self.edits.append((version.first, version.first, [changed]))
-        people = top["people"].node
-        if people.flow_style:
-            raise _Unhandled
-        for node, migrated in zip(people.value, self.migrated["people"], strict=True):
-            self.person(node, migrated)
+        if "people" in top:  # else a file of actual records
+            people = top["people"].node
+            if people.flow_style:
+                raise _Unhandled
+            for node, migrated in zip(people.value, self.migrated["people"], strict=True):
+                self.person(node, migrated)
         if self.elections:
             if "tax_elections" in top:
                 raise _Unhandled
@@ -895,13 +1206,44 @@ def _flow(value: Any) -> str:
     return text.removesuffix("\n").removesuffix("\n...")
 
 
+#: The width a value is written on one line within.
+_WIDTH = 100
+
+
+def _field(key: Any, value: Any, column: int) -> list[str]:
+    """The lines of ``key: value`` at ``column``: on one line where it fits, and a block otherwise."""
+    line = f"{' ' * column}{_flow(key)}: {_flow(value)}"
+    if not value or not isinstance(value, (Mapping, list)) or len(line) <= _WIDTH:
+        return [line]
+    head = f"{' ' * column}{_flow(key)}:"
+    if isinstance(value, Mapping):
+        return [head, *(line for name, inner in value.items() for line in _field(name, inner, column + 2))]
+    return [head, *(line for inner in value for line in _item(inner, column + 2))]
+
+
+def _item(value: Any, column: int) -> list[str]:
+    """The lines of a list item whose dash is at ``column``, written as :func:`_field` does."""
+    line = f"{' ' * column}- {_flow(value)}"
+    if not isinstance(value, Mapping) or not value or len(line) <= _WIDTH:
+        return [line]
+    lines = [line for name, inner in value.items() for line in _field(name, inner, column + 2)]
+    return [f"{' ' * column}- {lines[0].lstrip(' ')}", *lines[1:]]
+
+
 def _apply_to_text(text: str, step: Any) -> str:
     """Make one step of a move in the text of the file."""
+    editor = _StepText(text)
     if isinstance(step, _Remove):
-        return _StepText(text).remove(step)
+        return editor.remove(step)
     if isinstance(step, _Add):
-        return _StepText(text).add(step)
-    return _StepText(text).append(step)
+        return editor.add(step)
+    if isinstance(step, _Rename):
+        return editor.rename(step)
+    if isinstance(step, _Set):
+        return editor.set(step)
+    if isinstance(step, _Insert):
+        return editor.insert(step)
+    return editor.append(step)
 
 
 class _StepText(_YamlText):
@@ -911,10 +1253,10 @@ class _StepText(_YamlText):
         """The node at ``path``, or None."""
         found = self.root
         for part in path:
-            if isinstance(part, int):
+            if isinstance(found, yaml.SequenceNode):
                 found = found.value[part]
-            else:
-                found = next((value for key, value in found.value if key.value == part), None)
+            else:  # (a year is a key)
+                found = next((value for key, value in found.value if key.value == str(part)), None)
             if found is None or found.tag == "tag:yaml.org,2002:null":
                 return None
         return found
@@ -997,7 +1339,33 @@ class _StepText(_YamlText):
 
     def add(self, step: _Add) -> str:
         above, after = self.source_comments(step.sources)
-        return self.add_field(self.node(step.path), step.key, _flow(step.value), above, after)
+        node = self.node(step.path)
+        if isinstance(step.value, (Mapping, list)) and not node.flow_style:
+            last = self.entries(node)[-1]
+            lines = _field(step.key, step.value, last.column)
+            if len(lines) > 1:
+                comments = [*above, *([after.strip()] if after else [])]
+                return self.spliced(last.last + 1, last.last, [*(" " * last.column + c for c in comments), *lines])
+        return self.add_field(node, step.key, _flow(step.value), above, after)
+
+    def rename(self, step: _Rename) -> str:
+        key = next(key for key, _ in self.node(step.path).value if key.value == step.key)
+        return self.text[: key.start_mark.index] + step.new + self.text[key.end_mark.index :]
+
+    def set(self, step: _Set) -> str:
+        value = next(value for key, value in self.node(step.path).value if key.value == step.key)
+        return self.text[: value.start_mark.index] + _flow(step.value) + self.text[value.end_mark.index :]
+
+    def insert(self, step: _Insert) -> str:
+        items = self.node((*step.path, step.key))
+        if items.flow_style:
+            raise _Unhandled
+        node = items.value[step.after]
+        last = self.end_line(node) if node.flow_style else self.entries(node)[-1].last
+        above, after = self.source_comments(step.sources)
+        pad = " " * (items.value[0].start_mark.column - 2)
+        comments = [*above, *([after.strip()] if after else [])]
+        return self.spliced(last + 1, last, [*(pad + c for c in comments), *_item(step.item, len(pad))])
 
     def add_field(self, node: Any, key: str, value: str, above: list[str], after: str) -> str:
         """The text with ``key: value`` added at the end of the mapping ``node``."""
@@ -1014,15 +1382,16 @@ class _StepText(_YamlText):
 
     def append(self, step: _Append) -> str:
         holder = self.node(step.path)
+        sources = () if step.source is None else (step.source,)
         if holder is None:  # relationships, of a household without a marriage
             ((key,), item) = step.path, _Append((), step.path[0], {}, step.source)
             if key in {entry.key for entry in self.entries(self.root)}:
                 raise _Unhandled
-            above, after = self.source_comments((step.source,))
+            above, after = self.source_comments(sources)
             return self.insert_top([*above, f"{item.key}:", f"  {step.key}:", f"    - {_flow(step.item)}{after}"])
         old = self.node((*step.path, step.key))
         if old is not None and old.flow_style and old.value:
-            above, after = self.source_comments((step.source,))
+            above, after = self.source_comments(sources)
             comments = above + ([after.strip()] if after else [])
             end = old.end_mark.index - 1
             text = f"{self.text[:end].rstrip()}, {_flow(step.item)}{self.text[end:]}"
@@ -1040,7 +1409,7 @@ class _StepText(_YamlText):
         if holder.flow_style:
             if old is not None:
                 raise _Unhandled
-            return self.add_field(holder, step.key, _flow([step.item]), *self.source_comments((step.source,)))
+            return self.add_field(holder, step.key, _flow([step.item]), *self.source_comments(sources))
         entries = {entry.key: entry for entry in self.entries(holder)}
         if old is not None and not old.flow_style:
             column = old.value[0].start_mark.column - 2
@@ -1060,7 +1429,7 @@ class _StepText(_YamlText):
     def new_item(self, step: _Append, column: int) -> list[str]:
         """The lines of the new item, its dash at ``column``: the source's own lines when it is a mapping."""
         pad = " " * column
-        if self.in_flow(step.source):
+        if step.source is None or self.in_flow(step.source):
             return [f"{pad}- {_flow(step.item)}"]
         entry = self.entry(step.source)
         if step.head is not None:

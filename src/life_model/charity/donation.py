@@ -43,7 +43,7 @@ class Donation(LifeModelAgent):
         charity_name: str,
         annual_amount: float,
         donation_type: DonationType = DonationType.CASH,
-        tax_deductible: bool = True,
+        qualified_charity: bool = True,
         frequency_years: int = 1,
         start_year: int | None = None,
         end_year: int | None = None,
@@ -55,7 +55,8 @@ class Donation(LifeModelAgent):
             charity_name: Name of the charity receiving the donation
             annual_amount: Amount to donate (per frequency_years)
             donation_type: Type of donation (cash, stock, property, etc.)
-            tax_deductible: Whether the donation is tax deductible
+            qualified_charity: Whether the recipient is a charity gifts to which can be deducted (in the U.S. an
+                IRC §170(c) organization), rather than a person or another cause
             frequency_years: How often to make donation (1=yearly, 2=every 2 years, etc.)
             start_year: First year to make donation (defaults to current year)
             end_year: Last year to make donation (defaults to model end)
@@ -65,7 +66,7 @@ class Donation(LifeModelAgent):
         self.charity_name = charity_name
         self.annual_amount = annual_amount
         self.donation_type = donation_type
-        self.tax_deductible = tax_deductible
+        self.qualified_charity = qualified_charity
         self.frequency_years = frequency_years
         model = cast(LifeModel, person.model)
         self.start_year = start_year if start_year is not None else model.year
@@ -203,13 +204,13 @@ class Donation(LifeModelAgent):
     def get_tax_deduction_amount(self) -> float:
         """This year's deductible cash gift (QCDs are excluded from income instead; appreciated shares are
         :meth:`get_property_deduction_amount`)."""
-        if not self.tax_deductible:
+        if not self.qualified_charity:
             return 0.0
         return self.cash_given_this_year
 
     def get_property_deduction_amount(self) -> float:
         """This year's gift of appreciated long-term shares, deductible at fair market value (30% limit)."""
-        if not self.tax_deductible:
+        if not self.qualified_charity:
             return 0.0
         return self.property_given_this_year
 
@@ -218,7 +219,7 @@ class Donation(LifeModelAgent):
         desc += f"<li>Charity: {html.escape(self.charity_name)}</li>"
         desc += f"<li>Annual Amount: ${self.annual_amount:,.2f}</li>"
         desc += f"<li>Type: {self.donation_type.value}</li>"
-        desc += f"<li>Tax Deductible: {self.tax_deductible}</li>"
+        desc += f"<li>Qualified Charity: {self.qualified_charity}</li>"
         desc += f"<li>Frequency: Every {self.frequency_years} year(s)</li>"
         desc += f"<li>Total Donated: ${self.stat_total_donated:,.2f}</li>"
         desc += "</ul>"

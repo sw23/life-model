@@ -396,17 +396,18 @@ class TestSpecFields(unittest.TestCase):
                     "business": "Example Consulting LLC",
                     "gross_receipts_annual": 120000,
                     "expenses_annual": 20000,
-                    "sep_ira_contrib_pct": 20,
-                    "sep_account": "sep",
                 }
             ],
+            contribution_plans=[{"account": "sep", "profit_pct": 20}],
             accounts=[{"kind": "bank", "balance": 20000}, {"kind": "traditional_ira", "id": "sep", "balance": 0}],
         )
         job = built.people["alex"].jobs[0]
         self.assertEqual((job.kind, job.net_profit(), job.plan_contribution_percent), ("self_employed", 100000, 20))
         self.assertIs(job.sep_account, built.items["sep"])
-        (extracted,) = spec_from_model(built.model).people[0].jobs
+        person = spec_from_model(built.model).people[0]
+        (extracted,) = person.jobs
         self.assertEqual((extracted.gross_receipts_annual, extracted.expenses_annual), (120000, 20000))
+        self.assertEqual([(p.account, p.profit_pct) for p in person.contribution_plans], [("sep", 20)])
 
     def test_self_employment_needs_profit_or_receipts(self):
         from pydantic import ValidationError

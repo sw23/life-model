@@ -109,7 +109,8 @@ ACCOUNT_KINDS = (
     "inherited_pretax", "pension", "annuity", "daf", "trust",
 )  # fmt: skip
 EVENT_ACTIONS = (
-    "marry", "divorce", "retire", "change_job", "move", "buy_home", "sell_home", "one_time_expense",
+    "marry", "divorce", "retire", "change_job", "move", "buy_home", "sell_home",
+    "start_rental", "end_rental", "one_time_expense",
     "recurring_expense", "change_spending", "add_account", "reserve_cash", "contribute", "stop_contribution",
     "change_contribution", "convert_to_roth", "claim_social_security", "claim_public_pension", "die", "refinance",
     "renew_mortgage", "pay_mortgage_at_maturity", "prepay_mortgage", "heloc_draw", "draw_bridge", "repay_bridge",
@@ -160,6 +161,7 @@ class TestUSFragment(unittest.TestCase):
             _values(us.elections, "election"),
             ("foreign_earned_income_exclusion", "nonresident_spouse_as_resident", "married_filing_separately"),
         )
+        self.assertEqual(_values(us.documents, "form")[:2], ("1040", "W-2"))
         with self.assertRaises(AttributeError):
             s.NoSuchResidence  # noqa: B018
 

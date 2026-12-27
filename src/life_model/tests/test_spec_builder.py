@@ -549,13 +549,15 @@ class TestEventActions(unittest.TestCase):
             "expenses": {"property_tax_pct": 1, "insurance_pct": 0.5},
         }
         events = [
-            {"at": 2027, "person": "alex", "action": "move", "state": "TX", "end_rental": "flat", "sell_home": "old"},
+            {"at": 2027, "person": "alex", "action": "move", "state": "TX"},
+            {"at": 2027, "person": "alex", "action": "end_rental", "rental": "flat"},
+            {"at": 2027, "person": "alex", "action": "sell_home", "home": "old"},
             {"at": 2028, "person": "alex", "action": "buy_home", "home": new_home},
             {
                 "at": 2029,
                 "person": "alex",
-                "action": "move",
-                "new_rental": {"kind": "rental", "id": "beach", "rent_monthly": 900, "rent_growth_pct": 3},
+                "action": "start_rental",
+                "rental": {"kind": "rental", "id": "beach", "rent_monthly": 900, "rent_growth_pct": 3},
             },
             {"at": 2030, "person": "alex", "action": "sell_home", "home": "new"},
         ]

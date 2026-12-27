@@ -130,9 +130,6 @@ def self_employment(context: Any) -> list[Any]:
     job = next((j for j in person.jobs if not j.retired and j.kind == "self_employed"), None)
     if job is None:
         return []
-    sep = None
-    if job.sep_account is not None:
-        sep = context.item_id(job.sep_account)
     receipts_only = job.expenses_annual > 0
     business = s.SelfEmployment(
         kind="self_employed",
@@ -144,8 +141,6 @@ def self_employment(context: Any) -> list[Any]:
         if receipts_only and job._receipts_at_start > 0
         else job.expenses_annual,
         growth_pct=context.growth(job.salary._yearly_increase_override),
-        sep_ira_contrib_pct=job.plan_contribution_percent,
-        sep_account=sep,
         sstb=job.sstb,
     )
     return [business]

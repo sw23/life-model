@@ -42,6 +42,8 @@ def fragment() -> Any:
             s.MoveEvent,
             s.BuyHomeEvent,
             s.SellHomeEvent,
+            s.StartRentalEvent,
+            s.EndRentalEvent,
             s.OneTimeExpenseEvent,
             s.RecurringExpenseEvent,
             s.ChangeSpendingEvent,

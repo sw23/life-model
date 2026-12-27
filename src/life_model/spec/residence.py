@@ -27,6 +27,7 @@ __all__ = [
     "household_default",
     "legacy_owner",
     "pair_country",
+    "records_countries",
     "residence_country",
 ]
 
@@ -83,6 +84,12 @@ def pair_country(default: str) -> str:
     """The country of a bare ``[YYYY-MM, region]`` residency pair: the fragment's that keeps ``people[].residency`` in
     its legacy placement (else ``default``)."""
     return legacy_owner("people[].residency") or default
+
+
+def records_countries(records: Any) -> list[str]:
+    """The countries whose tax documents a year's actual records hold (``ActualRecords.documents``), sorted."""
+    given = {type(document) for document in records.documents}
+    return sorted(f.country for f in fragments.fragments() if f.country is not None and given & set(f.documents))
 
 
 def default_region_country() -> str | None:

@@ -194,7 +194,7 @@ def _owned_currencies() -> tuple[dict[type[BaseModel], str], dict[tuple[type[Bas
     registered: dict[type[BaseModel], str] = {}
     for fragment in countries:
         own = [*fragment.item_blocks.values(), *fragment.public_pensions]
-        own += [*fragment.events, *fragment.accounts, *fragment.elections]
+        own += [*fragment.events, *fragment.accounts, *fragment.elections, *fragment.documents]
         registered.update((model, fragment.country) for model in own if model is not None)
     roots: dict[str, list[type[BaseModel]]] = {}
     fields: dict[tuple[type[BaseModel], str], str] = {}
@@ -358,6 +358,7 @@ def _countries_section() -> list[str]:
             ("Account kinds", fragment.accounts, "kind"),
             ("Public pensions (`people[].public_pensions`)", fragment.public_pensions, "program"),
             ("Tax elections (`tax_elections`)", fragment.elections, "election"),
+            ("Tax documents (`actuals.<year>.documents`)", fragment.documents, "form"),
             ("Events", fragment.events, "action"),
         ):
             if models:

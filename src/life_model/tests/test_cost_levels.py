@@ -142,8 +142,7 @@ class TestACountryWithoutCostLevels(unittest.TestCase):
 
     def test_a_move_into_the_country_needs_them_too(self):
         data = household("ZZ")
-        data["events"][1]["country"] = "ZY"
-        del data["events"][1]["buy_home"]
+        data["events"][1:3] = [{"action": "move", "person": "alex", "at": {"year": 2031}, "country": "ZY"}]
         paths = [path for _, path, _ in self._codes(data)]
         self.assertEqual(paths, ["people[0].children"])
 

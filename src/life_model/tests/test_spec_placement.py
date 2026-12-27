@@ -16,6 +16,7 @@ from pydantic import ValidationError
 from .. import api
 from ..spec import build_household, dumps, spec_from_model, validate_spec
 from ..spec.builder import canonical
+from ..spec.schema import ContributionPlan
 from ..tax.federal import FilingStatus
 from .spec_helpers import fixture_config, minimal, spec_of
 
@@ -249,6 +250,74 @@ class TestOnWhatTheyDescribe(unittest.TestCase):
                     else:
                         with self.assertRaises(ValidationError):
                             spec_of(data)
+
+
+class TestABusinessContributesToAPlan(unittest.TestCase):
+    """``contribution_plans[].profit_pct``: what the person's business puts in its owner's plan."""
+
+    def _data(self, *accounts, plans, jobs=None):
+        jobs = [BUSINESS] if jobs is None else jobs
+        return couple(jobs=jobs, accounts=[{"kind": "bank", "balance": 50000}, *accounts], contribution_plans=plans)
+
+    def test_it_goes_to_a_sep_or_the_solo_401k(self):
+        for kind, fields in (("traditional_ira", {"balance": 0}), ("401k", {"job": "shop"})):
+            with self.subTest(kind=kind):
+                plan = {"account": "plan", "profit_pct": 20}
+                built = build(self._data({"kind": kind, "id": "plan", **fields}, plans=[plan]))
+                (job,) = built.people["alex"].jobs
+                account = built.items["plan"]
+                self.assertIs(account, job.sep_account if kind == "traditional_ira" else job.retirement_account)
+                (extracted,) = spec_from_model(built.model).person("alex").contribution_plans
+                self.assertEqual((extracted.account, extracted.profit_pct), ("plan", 20))
+                built.model.step_year()
+                self.assertGreater(account.balance if kind == "traditional_ira" else account.pretax_balance, 7000)
+
+    def test_a_plan_no_business_can_have_is_refused(self):
+        ira = {"kind": "traditional_ira", "id": "ira", "balance": 0}
+        solo = {"kind": "401k", "id": "solo", "job": "shop"}
+        roth = {"kind": "roth_ira", "id": "roth", "balance": 0}
+        employed = [{"id": "shop", "company": "C", "salary_annual": 50000}]
+        for data, path in (
+            (self._data(ira, solo, plans=[{"account": "ira", "profit_pct": 20}]), "contribution_plans[0].account"),
+            (self._data(roth, plans=[{"account": "roth", "profit_pct": 20}]), "contribution_plans[0].account"),
+            (self._data(ira, plans=[{"account": "ira", "profit_pct": 26}]), "contribution_plans[0].profit_pct"),
+            (self._data(ira, plans=[{"account": "ira", "profit_pct": 5}] * 2), "contribution_plans[1].profit_pct"),
+            (
+                self._data(ira, plans=[{"account": "ira", "profit_pct": 5}], jobs=employed),
+                "contribution_plans[0].profit_pct",
+            ),
+        ):
+            with self.subTest(path=path, data=data["people"][0]["contribution_plans"]):
+                self.assertIn(f"people[0].{path}", [f.path for f in validate_spec(data) if f.level == "error"])
+
+    def test_it_takes_no_other_amount_or_dates(self):
+        for extra in ({"pay_pct": 5}, {"start": 2027}, {"source": "payroll"}):
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, "exactly one of|leave out"):
+                ContributionPlan(account="ira", profit_pct=5, **extra)
+
+
+class TestAMoveIsOnlyAMove(unittest.TestCase):
+    def test_a_move_needs_somewhere_to_go(self):
+        data = couple()
+        data["events"] = [{"action": "move", "person": "alex", "at": {"year": 2027}}]
+        self.assertIn(("move_without_destination", "events[0]"), codes(data))
+
+    def test_a_rental_starts_and_ends_by_its_own_events(self):
+        data = couple()
+        flat = {"kind": "rental", "id": "flat", "rent_monthly": 1000}
+        data["events"] = [
+            {"id": "in", "action": "start_rental", "person": "alex", "at": {"year": 2027}, "rental": flat},
+            {"id": "out", "action": "end_rental", "person": "alex", "at": {"year": 2028}, "rental": "flat"},
+        ]
+        built = build(data)
+        alex = built.people["alex"]
+        rents = []
+        for _ in range(3):
+            built.model.step_year()
+            rents.append(len(alex.apartments))
+        self.assertEqual(rents, [0, 1, 0])
+        data["events"][1]["rental"] = "nope"
+        self.assertIn("events[1].rental", [f.path for f in validate_spec(data) if f.level == "error"])
 
 
 if __name__ == "__main__":

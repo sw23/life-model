@@ -86,8 +86,15 @@ def render_commands() -> str:
         offsets = (123.45, -67.89, 0.0)
         nudged = {line: round(value) + offsets[i % 3] for i, (line, value) in enumerate(lines.items())}
         records = ActualRecords(
-            form_1040=nudged,
-            w2=[{"person": "john", "employer": "Pizza Papa", "boxes": {"1": 43000, "3": 50500, "5": 50500, "2": 4000}}],
+            documents=[
+                {"form": "1040", "lines": nudged},
+                {
+                    "form": "W-2",
+                    "person": "john",
+                    "employer": "Pizza Papa",
+                    "boxes": {"1": 43000, "3": 50500, "5": 50500, "2": 4000},
+                },
+            ],
             spending={"living_annual": 24000},
         )
         report = reconcile(spec, year, actuals=records)

@@ -82,7 +82,8 @@ from the new path to keep those tools working.
 | `life_model.services.tax_calculation_service` | `life_model.countries.us.services.tax_calculation_service` |
 
 `life_model.tax` keeps the shared income vocabulary (`life_model.tax.income`) and the bracket engine
-(`life_model.tax.brackets`); `life_model.spec.actuals` (the filed-records models) stays where it was.
+(`life_model.tax.brackets`). `life_model.spec.actuals` keeps the actual records, and the U.S. tax forms in them are in
+`life_model.countries.us.reconcile.actuals`.
 
 Some moved names are still importable from the modules that stay, through a lazy re-export (the module imports the
 U.S. pack only when you read the name). They follow the same schedule, except `life_model.FilingStatus`, a

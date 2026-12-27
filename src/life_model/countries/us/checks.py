@@ -141,7 +141,41 @@ def check_policies(checker: Any, index: int, p: Any, path: str) -> None:
     if rc is not None:
         accounts = checker._person_accounts(p)
         check_conversion_refs(checker, accounts, rc.source, rc.target, f"{path}.roth_conversion")
+    check_business_plan(checker, p, path)
     check_payroll(checker, p, path)
+
+
+def check_business_plan(checker: Any, p: Any, path: str) -> None:
+    """A business contributes (``contribution_plans[].profit_pct``) to one plan: its solo 401(k) when it has one, else a
+    traditional IRA (a SEP), at a rate the law allows."""
+    plans = [(k, plan) for k, plan in enumerate(p.contribution_plans or ()) if plan.profit_pct is not None]
+    if not plans or p.business is None:
+        return
+    accounts = checker._person_accounts(p)
+    business = p.business[1]
+    solo = next((a for a in accounts.values() if a.kind == "401k" and a.job is not None and a.job == business.id), None)
+    for n, (k, plan) in enumerate(plans):
+        where = f"{path}.contribution_plans[{k}]"
+        account = accounts.get(plan.account)
+        if n:
+            checker.error(f"{where}.profit_pct", "a business contributes to one plan.", "keep one profit_pct entry.")
+        if account is None:
+            continue  # reported as an unknown reference
+        if solo is not None and account is not solo:
+            checker.error(
+                f"{where}.account",
+                f"the business has a solo 401(k), {solo.id!r}, which takes its contributions.",
+                f"contribute to {solo.id!r}, or remove it.",
+            )
+        elif solo is None and account.kind != "traditional_ira":
+            checker.error(
+                f"{where}.account",
+                f"a business does not contribute to a {account.kind} account.",
+                "name a traditional_ira (a SEP), or a 401k whose job is the business.",
+            )
+        limit = checker.config.tax.self_employment.max_plan_rate
+        if plan.profit_pct > limit:
+            checker.error(f"{where}.profit_pct", f"the plan rate is at most {limit:g} (IRC §404(a)(8)).")
 
 
 def check_payroll(checker: Any, p: Any, path: str) -> None:
@@ -287,7 +321,7 @@ def check_actuals(checker: Any) -> None:
     spec = checker.spec
     if not spec.actuals:
         return
-    from ...spec.actuals import LINE_TABLE_YEARS, unknown_lines
+    from .reconcile.actuals import LINE_TABLE_YEARS, unknown_lines
 
     ids = checker.item_ids()
     for year, records in spec.actuals.items():
@@ -313,19 +347,14 @@ def check_actuals(checker: Any) -> None:
                 "use the official line number of that year (docs/reconciliation.md lists them)",
                 "unknown_line",
             )
-        for i, tax_return in enumerate(records.returns):
-            if tax_return.filer is not None and tax_return.filer not in checker.people:
-                checker.error(f"{base}.returns[{i}].filer", f"unknown person {tax_return.filer!r}", None, "unknown_ref")
-        for collection, items in (
-            ("w2", records.w2),
-            ("form_1099", records.form_1099),
-            ("paystub", records.paystub),
-        ):
+        for collection, items in (("documents", records.documents), ("paystub", records.paystub)):
             for i, item in enumerate(items):
-                if item.person is not None and item.person not in checker.people:
-                    checker.error(
-                        f"{base}.{collection}[{i}].person", f"unknown person {item.person!r}", None, "unknown_ref"
-                    )
+                for name in ("filer", "person"):
+                    person = getattr(item, name, None)
+                    if person is not None and person not in checker.people:
+                        checker.error(
+                            f"{base}.{collection}[{i}].{name}", f"unknown person {person!r}", None, "unknown_ref"
+                        )
                 account = getattr(item, "account", None)
                 if account is not None and account not in ids:
                     checker.error(
@@ -346,21 +375,23 @@ def check_withholding_inputs(checker: Any) -> None:
     spec = checker.spec
     if not spec.actuals:
         return
+    from .reconcile.actuals import documents_of, models
+
     withholds = any(
         job.payroll is not None and job.payroll.withholding is not None for p in spec.people for _, job in p.wage_jobs
     )
     estimates = bool(spec.estimated_payments)
     for year, records in spec.actuals.items():
-        if not withholds and any(w2.boxes.get("2") for w2 in records.w2):
+        if not withholds and any(w2.boxes.get("2") for _, w2 in documents_of(records, models().W2)):
             checker.warn(
-                f"actuals.{year}.w2",
+                f"actuals.{year}.documents",
                 "the W-2s show federal tax withheld (box 2) but no job withholds: the model pays the year's "
                 "taxes as a December lump, so box 2, the refund and the April settlement cannot reconcile.",
                 "set payroll.withholding on the jobs ('w4_default', or the W-4's entries) so withholding, the "
                 "refund or balance due and its April settlement are modeled.",
                 "withholding_suggested",
             )
-        lines = [r.form_1040 for r in records.all_returns()]
+        lines = [form.lines for _, form in documents_of(records, models().Form1040)]
         if not estimates and any(line.get("26") for line in lines):
             checker.warn(
                 f"actuals.{year}",

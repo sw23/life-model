@@ -1974,27 +1974,22 @@ def write(name: str, year: int, info: dict) -> None:
     }
     actual_returns = []
     for r in returns:
-        entry = {"form_1040": r.lines, "schedules": r.schedules}
+        entry = {"form": "1040", "lines": r.lines, "schedules": r.schedules}
         if r.filer:
-            entry = {"filer": r.filer, **entry}
+            entry = {"form": "1040", "filer": r.filer, "lines": r.lines, "schedules": r.schedules}
         actual_returns.append(entry)
     if "state" in info:
         actual_returns[0]["state_return"] = info["state"](returns[0])
-    if len(actual_returns) == 1 and "filer" not in actual_returns[0]:
-        expected["actuals"] = dict(actual_returns[0])
-    else:
-        expected["actuals"] = {"returns": actual_returns}
-    w2_out = []
+    documents = actual_returns
     for w in w2s:
         boxes = w2_boxes(w, year)
         if w.w4_status:
             boxes["2"] = w.withheld()[0]
         box12 = {"D": cents(w.pretax_401k)} if w.pretax_401k else {}
-        w2_out.append({"person": w.person, "employer": w.employer, "boxes": boxes, "box12": box12})
-    if w2_out:
-        expected["actuals"]["w2"] = w2_out
+        documents.append({"form": "W-2", "person": w.person, "employer": w.employer, "boxes": boxes, "box12": box12})
+    expected["actuals"]["documents"] = documents
     if "rmds_gross" in info:
-        expected["actuals"]["form_1099"] = [
+        documents += [
             {
                 "form": "1099-R",
                 "person": person,
@@ -2005,7 +2000,7 @@ def write(name: str, year: int, info: dict) -> None:
             for person, amount in info["rmds_gross"].items()
         ]
     if "rmds" in info:
-        expected["actuals"]["form_1099"] = [
+        documents += [
             {
                 "form": "1099-R",
                 "person": person,
@@ -2016,7 +2011,7 @@ def write(name: str, year: int, info: dict) -> None:
             for person, amount in info["rmds"].items()
         ]
     if "sale" in info:
-        expected["actuals"]["form_1099"] = [
+        documents += [
             {
                 "form": "1099-B",
                 "person": "sam",

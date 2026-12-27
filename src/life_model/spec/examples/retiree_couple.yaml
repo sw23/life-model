@@ -190,9 +190,13 @@ events:
     year: 2032
   person: pat
   name: Sell the house and rent
-  action: move
-  sell_home: house
-  new_rental:
+  action: sell_home
+  home: house
+- id: downsize_start_rental
+  at: {relative: {after: downsize, years: 0}}
+  person: pat
+  action: start_rental
+  rental:
     kind: rental
     id: rental
     name: Two-bedroom rental

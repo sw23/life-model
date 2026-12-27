@@ -573,7 +573,9 @@ class TestSpecFields(unittest.TestCase):
         from .spec_helpers import minimal
 
         data = minimal(state="TX")
-        data["actuals"] = {2026: {"w2": [{"person": "alex", "employer": "Co", "boxes": {"1": 80000, "2": 9000}}]}}
+        data["actuals"] = {
+            2026: {"documents": [{"form": "W-2", "person": "alex", "employer": "Co", "boxes": {"1": 80000, "2": 9000}}]}
+        }
         self.assertIn("withholding_suggested", [f.code for f in validate_spec(data)])
         data["people"][0]["jobs"][0]["payroll"] = {"withholding": "w4_default"}
         self.assertNotIn("withholding_suggested", [f.code for f in validate_spec(data)])

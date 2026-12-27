@@ -113,7 +113,8 @@ class TestMortgageRenewal(unittest.TestCase):
 
         snapshot = spec_from_model(built.model)
         saved_mortgage = snapshot.people[0].housing[0].mortgage
-        self.assertEqual(saved_mortgage.renewal_state.origination, "2015-06")
+        self.assertEqual(saved_mortgage.original_schedule.origination, "2015-06")
+        self.assertEqual(saved_mortgage.grandfathered_debt, grandfathered)
         resumed = build_household(
             type(snapshot).model_validate_json(snapshot.model_dump_json()), config=fixture_config()
         )

@@ -191,7 +191,7 @@ ACCOUNT_KIND_ORDER = (
     "trust",
     "529",
 )
-DEBT_KIND_ORDER = ("car", "student", "credit_card", "heloc", "bridge_line")
+DEBT_KIND_ORDER = ("car", "student", "credit_card", "heloc", "bridge_line", "unpaid_bills_debt")
 HOUSING_KIND_ORDER = ("home", "rental")
 INSURANCE_KIND_ORDER = (
     "life",
@@ -563,7 +563,7 @@ POLICY_TERMS = (
     "benefit_max_monthly",
     "elimination_months",
     "benefit_end_age",
-    "benefits_taxable",
+    "premiums_pretax",
     "benefit_growth_pct",
     "lifetime_benefit_max",
     "waive_premium_in_claim",
@@ -681,7 +681,7 @@ class _Builder:
             prior_residence={lived.country: lived.years for lived in p.prior_residence or ()},
             widowed_year=next((w.year for w in self.spec.relationships.widowed or () if w.person == p.id), None),
             **self.build_stage("person", p),
-            unpaid_bills_debt=p.unpaid_bills_debt,
+            unpaid_bills_debt=sum((debt.balance for debt in p.debts if isinstance(debt, s.UnpaidBills)), 0.0),
         )
         person.spec_id = p.id
         self.built.people[p.id] = person
@@ -1149,13 +1149,13 @@ class _Builder:
         raise NotImplementedError(f"debt kind {debt.kind!r} is not supported by the builder")
 
     def build_home(self, person, home: s.Home, *, purchase: bool | None = None, cash_only: bool = False):
-        from ..housing.home import Home, HomeExpenses, Mortgage, MortgageRenewalState
+        from ..housing.home import Home, HomeExpenses, Mortgage, OriginalSchedule
 
         mortgage = None
         if home.mortgage is not None:
             m = home.mortgage
             terms = self._loan_terms(m)
-            renewal_state = m.renewal_state
+            original_schedule = m.original_schedule
             privilege = m.prepayment_privilege
             as_of = date(self.model.year, self.model.month, 1)
             mortgage = Mortgage(
@@ -1164,7 +1164,11 @@ class _Builder:
                 pmi_monthly=m.pmi_monthly,
                 escrow_monthly=m.escrow_monthly,
                 rate_compounding=m.rate_compounding,
-                renewal_state=None if renewal_state is None else MortgageRenewalState(**renewal_state.model_dump()),
+                original_schedule=(
+                    None if original_schedule is None else OriginalSchedule(**original_schedule.model_dump())
+                ),
+                acquisition_debt=m.acquisition_debt,
+                grandfathered_debt=m.grandfathered_debt,
                 prepayment_privilege=(
                     None
                     if privilege is None
@@ -1291,7 +1295,7 @@ class _Builder:
             charity_name=donation.charity,
             annual_amount=donation.amount_annual,
             donation_type=DonationType[donation.donation_type.upper()],
-            tax_deductible=donation.tax_deductible,
+            qualified_charity=donation.qualified_charity,
             frequency_years=donation.frequency_years,
             start_year=donation.start_year,
             end_year=donation.end_year,
@@ -1305,6 +1309,8 @@ class _Builder:
         from ..policies import MAX, ContributionPlan, SavingsPolicy
 
         for plan in p.contribution_plans or ():
+            if plan.profit_pct is not None:
+                continue  # the business's own contribution, which the "plans" stage attached to it
             account = self.built.items[plan.account]
             end = plan.end
             default_end = None
@@ -1377,7 +1383,8 @@ class _Builder:
         for p, i, item in each("accounts", lambda a: a.kind not in late):
             self._register(p, "accounts", i, item, self.build_account(self.person(p.id), p, item))
         secured_debts = ("heloc", "bridge_line")
-        for p, i, item in each("debts", lambda d: d.kind not in secured_debts):
+        # Unpaid bills are the person's own debt (build_person), with no loan to build.
+        for p, i, item in each("debts", lambda d: d.kind not in (*secured_debts, "unpaid_bills_debt")):
             self._register(p, "debts", i, item, self.build_debt(self.person(p.id), item))
         for p, i, item in each("housing"):
             self._register(p, "housing", i, item, self.build_housing(self.person(p.id), item))

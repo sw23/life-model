@@ -254,9 +254,10 @@ All amounts in nominal dollars.
 - none
 
 ## events
+2031-01 Life event: Sam leaves the apartment and buys a condo
 2031-01 Sam sold $914 of Sam's BrokerageAccount (Example Brokerage) to raise cash for purchase of Condo
 2031-01 Sam bought Condo for $300,000 (down + closing $36,000)
-2031-01 Life event: Sam leaves the apartment and buys a condo
+2031-01 Life event: Sam buys Condo
 2031-01 Sam sold $6,206 of Sam's BrokerageAccount (Example Brokerage) to pay 2031-01 bills
 2031-12 Sam sold $229 of Sam's BrokerageAccount (Example Brokerage) to fund 2031 taxes
 2036-08 Life event: Sabbatical travel

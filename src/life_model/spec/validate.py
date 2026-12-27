@@ -1938,6 +1938,13 @@ class _SpecChecker:
                 )
                 continue
             kind = account.kind
+            if plan.profit_pct is not None:
+                if p.business is None:
+                    self.error(
+                        f"{ppath}.profit_pct",
+                        f"{p.name} has no business of their own to contribute from (a job with kind: self_employed).",
+                    )
+                continue  # the plans a business can have are its country's: a pack's check
             if kind in ("pension", "annuity", "inherited_pretax", "trust", "daf", "cash_reserve"):
                 self.error(f"{ppath}.account", f"recurring contributions to a {kind} account are not supported.")
             if kind == "401k":
@@ -2337,11 +2344,16 @@ class _SpecChecker:
             def is_kind(item_id, model_type) -> bool:
                 return isinstance(item_ids.get(item_id, (None, None, None))[2], model_type)
 
-            if isinstance(event, s.MoveEvent):
-                if event.end_rental is not None and not is_kind(event.end_rental, s.Rental):
-                    self.error(f"{path}.end_rental", f"unknown rental {event.end_rental!r}", code="unknown_reference")
-                if event.sell_home is not None and not is_kind(event.sell_home, s.Home):
-                    self.error(f"{path}.sell_home", f"unknown home {event.sell_home!r}", code="unknown_reference")
+            if isinstance(event, s.MoveEvent) and event.country is None and not fragments.region_values(event):
+                self.error(
+                    path,
+                    "a move needs where to: a country or its region field.",
+                    "give the new residence, or use sell_home, buy_home, start_rental or end_rental when only the home "
+                    "changes.",
+                    "move_without_destination",
+                )
+            if isinstance(event, s.EndRentalEvent) and not is_kind(event.rental, s.Rental):
+                self.error(f"{path}.rental", f"unknown rental {event.rental!r}", code="unknown_reference")
             if isinstance(event, s.SellHomeEvent) and not is_kind(event.home, s.Home):
                 self.error(f"{path}.home", f"unknown home {event.home!r}", code="unknown_reference")
             if isinstance(event, s.MortgageRenewalEvent | s.MortgageMaturityEvent | s.MortgagePrepaymentEvent):
@@ -2592,11 +2604,8 @@ def _event_items(event) -> list[tuple[str, Any]]:
     items: list[tuple[str, Any]] = []
     if isinstance(event, s.ChangeJobEvent) and event.new_job is not None:
         items.append(("jobs", event.new_job))
-    if isinstance(event, s.MoveEvent):
-        if event.buy_home is not None:
-            items.append(("housing", event.buy_home))
-        if event.new_rental is not None:
-            items.append(("housing", event.new_rental))
+    if isinstance(event, s.StartRentalEvent):
+        items.append(("housing", event.rental))
     if isinstance(event, s.BuyHomeEvent):
         items.append(("housing", event.home))
     if isinstance(event, s.AddAccountEvent):
@@ -2612,8 +2621,8 @@ def _home_targets(event) -> list[tuple[str, str]]:
         return [("home", event.home)]
     if isinstance(event, s.RefinanceEvent):
         return [("debt", event.debt)]
-    if isinstance(event, s.MoveEvent) and event.sell_home is not None:
-        return [("sell_home", event.sell_home)]
+    if isinstance(event, s.EndRentalEvent):
+        return [("rental", event.rental)]
     return []
 
 

@@ -73,7 +73,7 @@ class Insurance(LifeModelAgent):
         benefit_max_monthly: float | None = None,
         elimination_months: int = 3,
         benefit_end_age: float | None = None,
-        benefits_taxable: bool = False,
+        premiums_pretax: bool = False,
         marketplace=None,
         benefit_growth_pct: float = 0.0,
         lifetime_benefit_max: float | None = None,
@@ -105,7 +105,7 @@ class Insurance(LifeModelAgent):
             elimination_months: DISABILITY: months from the disability before benefits start.
                 LONG_TERM_CARE: care months before benefits start, met once over every episode.
             benefit_end_age: DISABILITY: age benefits stop (``coverage_end_age``, else 65, when unset).
-            benefits_taxable: DISABILITY: True when the premiums were paid by the employer or pre-tax
+            premiums_pretax: DISABILITY: True when the premiums were paid by the employer or pre-tax
                 (benefits are then taxable income, IRC §104(a)(3), §105(a)); False (default): an
                 individually paid policy, whose benefits are tax-free.
             marketplace: HEALTH bought with a subsidy from the health system of the country the policy is in
@@ -160,7 +160,7 @@ class Insurance(LifeModelAgent):
         self.benefit_max_monthly = benefit_max_monthly
         self.elimination_months = elimination_months
         self.benefit_end_age = benefit_end_age
-        self.benefits_taxable = benefits_taxable
+        self.premiums_pretax = premiums_pretax
         self.benefit_growth_pct = benefit_growth_pct
         self.lifetime_benefit_max = lifetime_benefit_max
         self.waive_premium_in_claim = waive_premium_in_claim
@@ -266,7 +266,7 @@ class Insurance(LifeModelAgent):
         end_age = self.benefit_end_age if self.benefit_end_age is not None else (self.coverage_end_age or 65)
         if month_index(self.model.year, self.model.month) < start or self.person.age_years_fractional >= end_age:
             return
-        if self.benefits_taxable:
+        if self.premiums_pretax:
             self.person.income.add(IncomeType.ORDINARY, benefit, source="disability_benefits", origin=self)
         self.person.receive_cash(
             benefit,

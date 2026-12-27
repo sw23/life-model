@@ -50,7 +50,7 @@ Each spec entry, the core class the builder constructs, the fields you must give
 | CurrencyEconomy | `config.economy.currencies` | — | — |
 | Fx | `config.economy.fx` | — | — |
 | FxPair | `config.economy.fx.pairs` | `rate` | — |
-| Person | `Person` | `id`, `name`, `age`, `retirement_age` | `gender='other'`, `mortality='immortal'`, `unpaid_bills_debt=0.0` |
+| Person | `Person` | `id`, `name`, `age`, `retirement_age` | `gender='other'`, `mortality='immortal'` |
 | Spending | `Spending` | `amount_annual` | `growth_pct=0.0`, `survivor_pct=0.0` |
 | Job | `Job + Salary` | `company`, `salary_annual` | `role='Employee'`, `raise_pct=0.0`, `bonus_pct=0.0`, `signon_bonus=0.0` |
 | StockPlan | `StockPlan` | — | `signon_value=0.0`, `refresher_value=0.0`, `refresher_start_year=1`, `refresher_growth_pct=0.0`, `disposition='sell'`, `growth_pct='economy'` |
@@ -60,7 +60,7 @@ Each spec entry, the core class the builder constructs, the fields you must give
 | Payroll | `PayrollDeductions` | — | `health_premium_monthly=0.0`, `dental_vision_monthly=0.0`, `fsa_annual=0.0`, `dependent_care_fsa_annual=0.0`, `hsa_employee_annual=0.0`, `hsa_employer_annual=0.0`, `commuter_monthly=0.0` |
 | Withholding | `W4 \| FlatWithholding` | — | — |
 | W4Spec | `W4` | — | `multiple_jobs=False`, `dependents_annual=0.0`, `other_income_annual=0.0`, `deductions_annual=0.0`, `extra_monthly=0.0` |
-| SelfEmployment (`kind: self_employed`) | `Job (kind='self_employed')` | `business` | `expenses_annual=0.0`, `growth_pct=0.0`, `sep_ira_contrib_pct=0.0`, `sstb=False` |
+| SelfEmployment (`kind: self_employed`) | `Job (kind='self_employed')` | `business` | `expenses_annual=0.0`, `growth_pct=0.0`, `sstb=False` |
 | BankAccount (`kind: bank`) | `BankAccount` | — | `company='Bank'`, `type='Checking'`, `balance=0.0`, `interest_pct='economy'`, `primary=False`, `reserve=False`, `joint=False` |
 | CashReserveAccount (`kind: cash_reserve`) | `CashReserve` | `balance`, `release_on` | `name='Earmarked cash'`, `interest_pct=0.0` |
 | FixedIncomeAccount (`kind: fixed_income`) | `FixedIncomeHolding` | `instrument`, `face`, `rate_pct` | `tax_exempt=False`, `early_withdrawal_penalty_months=0`, `reserve=True`, `accrued_interest=0.0` |
@@ -83,17 +83,17 @@ Each spec entry, the core class the builder constructs, the fields you must give
 | BridgeLine (`kind: bridge_line`) | `DatedBridgeLine` | `home`, `credit_limit`, `rate_pct` | `interest_mode='simple'`, `drawn_principal=0.0`, `capitalized_interest=0.0`, `accrued_interest=0.0` |
 | Home (`kind: home`) | `Home` | `purchase_price`, `expenses` | `name='Home'`, `value_growth_pct='economy'`, `down_payment=0.0`, `purchase=False` |
 | Mortgage | `Mortgage` | `rate_pct` | `extra_principal_monthly=0.0`, `schedule='contract'`, `rate_compounding='monthly'`, `pmi=True` |
-| MortgageRenewalState | `MortgageRenewalState` | `original_amount`, `rate_pct`, `payment_monthly`, `term_months`, `payments_made` | `grandfathered_cap=0.0` |
+| OriginalSchedule | `OriginalSchedule` | `original_amount`, `rate_pct`, `payment_monthly`, `term_months`, `payments_made` | — |
 | HomeExpenses | `HomeExpenses` | — | `property_tax_pct=0.0`, `insurance_pct=0.0`, `property_tax_growth_pct='economy'`, `insurance_growth_pct='economy'`, `maintenance_annual=0.0`, `maintenance_growth_pct=0.0`, `improvement_annual=0.0`, `improvement_growth_pct=0.0`, `hoa_monthly=0.0`, `hoa_growth_pct=0.0` |
 | Rental (`kind: rental`) | `Apartment` | `rent_monthly` | `name='Apartment'`, `rent_growth_pct=5.0` |
 | LifeInsurance (`kind: life`) | `LifeInsurance` | `policy`, `death_benefit`, `premium_monthly` | `premium_schedule='level'`, `group=False` |
 | HealthInsurance (`kind: health`) | `Insurance` | `premium_annual`, `coverage_amount` | `company='Insurer'`, `deductible=0.0` |
 | Marketplace | `MarketplaceCoverage` | `slcsp_monthly` | — |
-| DisabilityInsurance (`kind: disability`) | `Insurance` | `premium_annual`, `coverage_amount` | `company='Insurer'`, `deductible=0.0`, `elimination_months=3`, `benefits_taxable=False` |
+| DisabilityInsurance (`kind: disability`) | `Insurance` | `premium_annual`, `coverage_amount` | `company='Insurer'`, `deductible=0.0`, `elimination_months=3`, `premiums_pretax=False` |
 | LongTermCareInsurance (`kind: ltc`) | `Insurance` | `premium_annual`, `coverage_amount` | `company='Insurer'`, `deductible=0.0`, `elimination_months=3`, `benefit_growth_pct=0.0`, `waive_premium_in_claim=True` |
 | GeneralInsurance (`kind: umbrella`) | `Insurance` | `premium_annual`, `coverage_amount` | `company='Insurer'`, `deductible=0.0` |
 | SocialSecurity | `SocialSecurity` | `program` | `spousal_benefit=False`, `fra_from_birth_year=False`, `earnings_test=True` |
-| Donation (`kind: donation`) | `Donation` | `charity`, `amount_annual` | `donation_type='cash'`, `tax_deductible=True`, `frequency_years=1` |
+| Donation (`kind: donation`) | `Donation` | `charity`, `amount_annual` | `donation_type='cash'`, `qualified_charity=True`, `frequency_years=1` |
 | Child | `Child` | `name`, `birth_year` | `care_expenses_annual=0.0`, `interest_annual=0.0`, `dividends_annual=0.0` |
 | Dependent | `Dependent` | `name` | `relationship='parent'`, `gross_income_annual=0.0`, `support_annual=0.0`, `lives_with=False` |
 | ContributionPlan | `ContributionPlan` | `account` | `max_out=False`, `source='bank'`, `months=12` |
@@ -135,13 +135,13 @@ The owner argument links the object to its owner (a `Person`, a `Job`, or the `m
 | `StudentLoan` (life_model.debt.student_loan) | `owner` | `owner`, `*loan_type` | `*original_amount=None`, `*rate_pct=None`, `*term_years=None`, `*school_name='School'`, `*current_balance=None`, `*payment_monthly=None`, `*in_deferment=False`, `*repayment_plan=StudentLoanRepaymentPlan.STANDARD`, `*term_months=None`, `*origination=None`, `*payments_made=None`, `*remaining_months=None`, `*extra_principal_monthly=0.0`, `*schedule='contract'`, `*deferment_until=None`, `*qualifying_payments=0`, `*jurisdiction=None`, `*currency=None` |
 | `CreditCard` (life_model.debt.credit_card) | `owner` | `owner`, `*name`, `*credit_limit` | `*balance=0`, `*rate_pct=None`, `*minimum_payment_pct=None`, `*card_type=None`, `*payment_strategy=PaymentStrategy.MINIMUM`, `*payment_monthly=0.0`, `*spending_charge_pct=0.0`, `*jurisdiction=None`, `*currency=None` |
 | `Home` (life_model.housing.home) | `owner` | `owner`, `name`, `purchase_price`, `value_growth_pct`, `down_payment`, `mortgage`, `expenses` | `purchase=False`, `*current_value=None`, `*cost_basis=None`, `*purchase_year=None`, `*closing_cost_percent=None`, `*cash_only=False`, `*jurisdiction=None`, `*currency=None` |
-| `Mortgage` (life_model.housing.home) |  | — | `*original_amount=None`, `*start_year=None`, `*term_years=None`, `*rate_pct=None`, `*current_balance=None`, `*payment_monthly=None`, `*term_months=None`, `*origination=None`, `*payments_made=None`, `*remaining_months=None`, `*escrow_monthly=None`, `*extra_principal_monthly=0.0`, `*schedule='contract'`, `*rate_compounding='monthly'`, `*renewal_state=None`, `*prepayment_privilege=None`, `*pmi=True`, `*pmi_monthly=None` |
+| `Mortgage` (life_model.housing.home) |  | — | `*original_amount=None`, `*start_year=None`, `*term_years=None`, `*rate_pct=None`, `*current_balance=None`, `*payment_monthly=None`, `*term_months=None`, `*origination=None`, `*payments_made=None`, `*remaining_months=None`, `*escrow_monthly=None`, `*extra_principal_monthly=0.0`, `*schedule='contract'`, `*rate_compounding='monthly'`, `*original_schedule=None`, `*acquisition_debt=None`, `*grandfathered_debt=None`, `*prepayment_privilege=None`, `*pmi=True`, `*pmi_monthly=None` |
 | `HomeExpenses` (life_model.housing.home) | `model` | `model` | `property_tax_pct=0.0`, `insurance_pct=0.0`, `maintenance_annual=0.0`, `maintenance_growth_pct=0.0`, `improvement_annual=0.0`, `improvement_growth_pct=0.0`, `hoa_annual=0.0`, `hoa_growth_pct=0.0`, `*property_tax_annual=None`, `*property_tax_growth_pct=None`, `*assessed_value=None`, `*assessment_growth_cap_pct=None`, `*insurance_annual=None`, `*insurance_growth_pct=None`, `*inflation=False` |
 | `Apartment` (life_model.housing.apartment) | `owner` | `owner`, `name`, `rent_monthly` | `rent_growth_pct=5`, `*jurisdiction=None`, `*currency=None` |
 | `LifeInsurance` (life_model.insurance.life_insurance) | `owner` | `owner`, `policy_type`, `death_benefit`, `premium_monthly` | `term_years=None`, `premium_increase_rate=None`, `cash_value_growth_pct=None`, `loan_interest_pct=None`, `max_missed_payments=None`, `*beneficiary=None`, `*issue_year=None`, `*issue_month=None`, `*cash_value=0.0`, `*loan_balance=0.0`, `*premiums_paid=None`, `*jurisdiction=None`, `*currency=None` |
-| `Insurance` (life_model.insurance.general_insurance) | `owner` | `owner`, `insurance_type`, `company`, `premium_annual`, `coverage_amount` | `deductible=0`, `coverage_start_age=None`, `coverage_end_age=None`, `premium_increase_pct=None`, `max_claims_per_year=None`, `*oop_max_annual=None`, `*coinsurance_pct=None`, `*benefit_pct=None`, `*benefit_max_monthly=None`, `*elimination_months=3`, `*benefit_end_age=None`, `*benefits_taxable=False`, `*marketplace=None`, `*benefit_growth_pct=0.0`, `*lifetime_benefit_max=None`, `*waive_premium_in_claim=True`, `*jurisdiction=None`, `*currency=None` |
+| `Insurance` (life_model.insurance.general_insurance) | `owner` | `owner`, `insurance_type`, `company`, `premium_annual`, `coverage_amount` | `deductible=0`, `coverage_start_age=None`, `coverage_end_age=None`, `premium_increase_pct=None`, `max_claims_per_year=None`, `*oop_max_annual=None`, `*coinsurance_pct=None`, `*benefit_pct=None`, `*benefit_max_monthly=None`, `*elimination_months=3`, `*benefit_end_age=None`, `*premiums_pretax=False`, `*marketplace=None`, `*benefit_growth_pct=0.0`, `*lifetime_benefit_max=None`, `*waive_premium_in_claim=True`, `*jurisdiction=None`, `*currency=None` |
 | `SocialSecurity` (life_model.countries.us.agents.social_security) | `owner` | `owner` | `claim_age=None`, `earnings_history=None`, `*pia_override_monthly=None`, `*fra_from_birth_year=False`, `*spousal_benefit=False`, `*earnings_test=False` |
-| `Donation` (life_model.charity.donation) | `person` | `person`, `charity_name`, `annual_amount` | `donation_type=DonationType.CASH`, `tax_deductible=True`, `frequency_years=1`, `start_year=None`, `end_year=None` |
+| `Donation` (life_model.charity.donation) | `person` | `person`, `charity_name`, `annual_amount` | `donation_type=DonationType.CASH`, `qualified_charity=True`, `frequency_years=1`, `start_year=None`, `end_year=None` |
 | `ContributionPlan` (life_model.policies) |  | `account` | `*amount_annual=None`, `*pct_of_pay=None`, `*source='bank'`, `*months=12`, `*bucket=None`, `*start=None`, `*end=None` |
 | `SavingsPolicy` (life_model.policies) |  | `*cash_floor` | `*sweep_to=None`, `*source_bank=None`, `*start_year=None`, `*end_year=None` |
 | `RothConversionPolicy` (life_model.policies) |  | — | `*fill_bracket_pct=None`, `*amount_annual=None`, `*source=None`, `*target=None`, `*until_age=None` |

@@ -80,12 +80,13 @@ def household(country: str | None = None) -> dict:
             "name": "two earners",
             "start_year": 2026,
             "end_year": 2035,
-            "accepted_warnings": ["unmarried_adults", "cash_not_invested"],
+            "accepted_warnings": ["unmarried_adults", "cash_not_invested", "no_property_rules"],
         },
         "people": [alex, person("sam", "Sam", "1991-07", 60000, 20000)],
         "events": [
             {"action": "marry", "person": "alex", "spouse": "sam", "at": {"year": 2027, "month": 6}},
-            {"action": "move", "person": "alex", "at": {"year": 2031}, "end_rental": "flat", "buy_home": home},
+            {"action": "end_rental", "person": "alex", "at": {"year": 2031}, "rental": "flat"},
+            {"action": "buy_home", "person": "alex", "at": {"year": 2031}, "home": home},
             {"action": "sell_home", "person": "alex", "at": {"year": 2034}, "home": "house"},
         ],
     }
@@ -301,6 +302,8 @@ def _owned(fragment) -> tuple[set, set]:
         return set(), set()
     registered = [*fragment.public_pensions, *fragment.elections, *fragment.events, *fragment.accounts]
     models = {model for model in [*registered, *fragment.item_blocks.values()] if model is not None}
+    for document in fragment.documents:  # with the models only it uses (a state return)
+        models |= _models(document)
     rows = set()
     for path in fragment.legacy_fields:
         *parents, name = path.replace("[]", "").split(".")
