@@ -16,6 +16,7 @@ from ....ledger import FlowKind
 from ....model import Event
 from ....parts import PartAttribute
 from ....tax.income import IncomeType
+from ....work.employer_match import EmployerMatch
 from ..accounts import US_401K
 from ..person_rules import (
     elective_deferrals_ytd,
@@ -58,6 +59,13 @@ class Job401kAccount(RetirementAccount):
     after_tax_balance = PartAttribute("after_tax", "balance")
     roth_earnings_fraction = PartAttribute("roth", "earnings_share")
     after_tax_earnings_fraction = PartAttribute("after_tax", "earnings_share")
+
+    #: The terms of the employer's match, and what has not vested.
+    match_tiers = PartAttribute("match", "tiers")
+    match_true_up = PartAttribute("match", "true_up")
+    match_vesting_years = PartAttribute("match", "vesting_years")
+    company_match_percent = PartAttribute("match", "legacy_percent")
+    unvested_match = PartAttribute("match", "unvested")
 
     def __init__(
         self,
@@ -170,17 +178,14 @@ class Job401kAccount(RetirementAccount):
                 DeprecationWarning,
                 stacklevel=2,
             )
-        self.company_match_percent = company_match_percent
-        self.match_tiers: tuple[tuple[float, float], ...] | None = (
-            None if match_tiers is None else self._validate_tiers(match_tiers)
-        )
         self.bonus_is_plan_pay = bonus_is_plan_pay
-        self.match_true_up = match_true_up
-        if match_vesting_years < 0:
-            raise ValueError("match_vesting_years must be >= 0")
-        self.match_vesting_years = match_vesting_years
-        # Employer match (with its growth) not yet vested; part of pretax_balance. See vest_match.
-        self.unvested_match = 0.0
+        #: What the employer adds, and the part of it (in the pre-tax money) that has not vested.
+        self.match = EmployerMatch(
+            match_tiers,
+            legacy_percent=company_match_percent,
+            true_up=match_true_up,
+            vesting_years=match_vesting_years,
+        )
 
         self.stat_required_min_distrib = 0
         self.stat_401k_balance = 0
@@ -211,17 +216,6 @@ class Job401kAccount(RetirementAccount):
 
     def roth_contrib(self, salary: float):
         return salary * (self.roth_contrib_percent / 100)
-
-    def company_match(self, contribution: float):
-        """Legacy (deprecated ``company_match_percent``) match on ``contribution``, before the pay cap."""
-        return contribution * (self.company_match_percent / 100)
-
-    @staticmethod
-    def _validate_tiers(tiers: "Sequence[tuple[float, float]]") -> tuple[tuple[float, float], ...]:
-        validated = tuple((float(rate), float(width)) for rate, width in tiers)
-        if any(rate < 0 or width <= 0 for rate, width in validated):
-            raise ValueError(f"match_tiers need a match percent >= 0 and a pay percent > 0 per tier, got {tiers}")
-        return validated
 
     @property
     def match_on_bonus(self) -> bool:
@@ -286,49 +280,21 @@ class Job401kAccount(RetirementAccount):
         pay = self.plan_compensation(job.salary.base * (len(months) / 12), bonus)
         return min(100.0, math.ceil(max(0.0, room) / pay * 10000) / 100) if pay > 0 else 0.0
 
-    def employer_match(self, elective: float, compensation: float) -> float:
-        """The employer match on a year's ``elective`` deferral out of ``compensation`` plan pay.
-
-        With ``match_tiers``, each tier matches its rate on the slice of the deferral rate it
-        covers. With the deprecated ``company_match_percent``, the legacy formula (that percent of
-        the deferral, capped at that percent of pay). The 415(c) cap is applied by the job.
-        """
-        if compensation <= 0 or elective <= 0:
-            return 0.0
-        if self.match_tiers is not None:
-            deferral_percent = elective / compensation * 100
-            match = 0.0
-            start = 0.0
-            for rate, width in self.match_tiers:
-                covered = min(max(deferral_percent - start, 0.0), width)
-                match += compensation * (covered / 100) * (rate / 100)
-                start += width
-            return match
-        return min(self.company_match(elective), (self.company_match_percent / 100) * compensation)
+    @property
+    def years_of_service(self) -> float:
+        """The participant's years at the job that offers the plan (0 for a plan without a job)."""
+        return self.job.years_of_service if self.job is not None else 0
 
     def receive_match(self, amount: float) -> None:
-        """Deposit employer match (pre-tax). Unvested until ``match_vesting_years`` of service."""
-        self.pretax_balance += amount
-        if self.job is not None and not self.is_match_vested:
-            self.unvested_match = max(0.0, self.unvested_match + amount)
-
-    @property
-    def is_match_vested(self) -> bool:
-        """Whether employer money is vested (service at the job has reached ``match_vesting_years``)."""
-        service = self.job.years_of_service if self.job is not None else 0
-        return service >= self.match_vesting_years
-
-    def vest_match(self) -> None:
-        """Vest employer money once the service requirement is met (called by the job at year end)."""
-        if self.unvested_match > 0 and self.is_match_vested:
-            self.unvested_match = 0.0
+        """Deposit employer match (pre-tax money)."""
+        self.pretax.add(amount, basis=False)
+        if self.job is not None:
+            self.match.paid(amount, self.years_of_service)
 
     def forfeit_unvested_match(self) -> float:
         """Forfeit unvested employer money when the job ends. Returns the amount forfeited."""
-        forfeited = min(self.unvested_match, self.pretax_balance)
-        self.unvested_match = 0.0
+        forfeited, _taxed = self.pretax.take(self.match.forfeit())
         if forfeited > 0:
-            self.pretax_balance -= forfeited
             self.model.ledger.post(
                 forfeited,
                 FlowKind.FORFEIT,
@@ -423,7 +389,8 @@ class Job401kAccount(RetirementAccount):
         """
         rate = self.monthly_growth_rate / 100
         growth = self.pretax.grow(rate) + self.roth.grow(rate) + self.after_tax.grow(rate)
-        self.unvested_match = min(self.unvested_match * (1 + rate), self.pretax_balance)
+        self.match.grow(rate)
+        self.match.limit_to(self.pretax_balance)
         self.stat_growth_history.append(growth)
         self._post_growth(growth)
         self._drift_allocation()
@@ -468,7 +435,7 @@ class Job401kAccount(RetirementAccount):
             float: Amount deducted. Will not be less than the account balance.
         """
         amount_deducted, _taxed = self.pretax.take(amount)
-        self.unvested_match = min(self.unvested_match, self.pretax_balance)
+        self.match.limit_to(self.pretax_balance)
         return amount_deducted
 
     def deduct_roth(self, amount: float) -> float:

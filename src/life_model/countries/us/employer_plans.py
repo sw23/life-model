@@ -66,13 +66,13 @@ class US401kPlan(EmployerPlan):
         prior = job.year_to_date - booked
         additions_limit = job_401k_annual_additions_limit(job.owner.model.year_config)
         year_elective = (prior.pretax + prior.roth) + elective
-        if account.match_true_up and job.model.month == 12:
+        if account.match.true_up and job.model.month == 12:
             # This paycheck pays the difference (negative when the paychecks overshot).
             year_compensation = job.plan_pay_before_this_paycheck + compensation
-            year_match = account.employer_match(year_elective, year_compensation)
+            year_match = account.match.on(year_elective, year_compensation)
             match = max(0.0, min(year_match, additions_limit - year_elective - prior.after_tax)) - prior.match
         else:
-            match = account.employer_match(elective, compensation)
+            match = account.match.on(elective, compensation)
             match = max(0.0, min(match, additions_limit - year_elective - prior.match - prior.after_tax))
         after_tax = 0.0
         if account.after_tax_contrib_percent:
@@ -107,9 +107,8 @@ class US401kPlan(EmployerPlan):
         roth_in = ledger.post_transfer(
             delta.roth, pay_to, account, FlowKind.CONTRIBUTION, cause="Roth 401k deferral", agent=owner
         )
-        account.pretax_balance = snap_money(account.pretax_balance + pretax_in)
+        account.pretax.add(pretax_in, basis=False)
         account.receive_match(delta.match)
-        account.pretax_balance = snap_money(account.pretax_balance)
         account.receive_roth(roth_in)
         ledger.post(
             delta.match, FlowKind.MATCH, to_account=account, source=job.company, cause="employer match", agent=owner
@@ -122,7 +121,7 @@ class US401kPlan(EmployerPlan):
             )
 
     def after_paycheck(self, job: Any) -> None:
-        self.account.vest_match()
+        self.account.match.vest(self.account.years_of_service)
 
     def on_job_end(self, job: Any) -> None:
         self.account.forfeit_unvested_match()
@@ -225,7 +224,7 @@ class USSelfEmployedPlan(EmployerPlan):
             match_in = ledger.post_transfer(
                 delta.match, pay_to, account, FlowKind.CONTRIBUTION, cause=SELF_EMPLOYED_EMPLOYER_CAUSE, agent=owner
             )
-            account.pretax_balance = snap_money(account.pretax_balance + pretax_in + match_in)
+            account.pretax.add(pretax_in + match_in, basis=False)
             account.receive_roth(roth_in)
             return
         match_in = ledger.post_transfer(
@@ -243,7 +242,7 @@ class USSelfEmployedPlan(EmployerPlan):
 
     def after_paycheck(self, job: Any) -> None:
         if self.solo:
-            self.account.vest_match()
+            self.account.match.vest(self.account.years_of_service)
 
     def on_job_end(self, job: Any) -> None:
         if self.solo:
