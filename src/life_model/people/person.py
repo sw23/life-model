@@ -2220,6 +2220,7 @@ class Person(LifeModelAgent):
                 if hasattr(agent, "pretax_balance"):
                     agent.pretax_balance = 0.0
                     agent.roth_balance = 0.0
+                    agent.after_tax_balance = 0.0
                 else:
                     agent.balance = 0.0
         self.cash = 0.0

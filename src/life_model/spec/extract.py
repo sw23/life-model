@@ -985,13 +985,17 @@ class _Extractor:
 
     # --- debts, housing, insurance ---
 
-    def loan_terms(self, loan) -> dict[str, Any]:
+    def loan_terms(self, loan, *, on_schedule: bool = True) -> dict[str, Any]:
         """A loan's statement fields: as entered (builder provenance) before the run steps, else today's
-        state (original amount and term, payments made so far, current balance)."""
+        state (original amount and term, payments made so far, current balance).
+
+        A loan behind its original schedule is written with ``schedule: statement``, which trusts its balance. Not
+        ``on_schedule`` (in deferment, or on an income-driven plan), its payment says nothing about when it is repaid,
+        so the months remaining are written in its place."""
         entered = getattr(loan, "spec_loan_inputs", None)
         if entered is not None and not self.stepped:
             return dict(entered)
-        from ..debt.terms import amortizing_payment, scheduled_balance
+        from ..debt.terms import amortizing_payment, balance_tolerance, scheduled_balance
 
         default_payment = amortizing_payment(loan.loan_amount, loan.yearly_interest_rate, loan.term_months)
         payment = loan.monthly_payment
@@ -1005,22 +1009,33 @@ class _Extractor:
         default_balance = scheduled_balance(loan.loan_amount, loan.yearly_interest_rate, payment, made)
         years = loan.term_months / 12
         whole = years == int(years)
+        skipped = made_from_origination is not None and made < made_from_origination - 1
+        above = loan.principal > default_balance + balance_tolerance(loan.loan_amount)
+        behind = loan.schedule == "statement" or skipped or above
+        resumes: dict[str, Any] = {}
+        if behind and not on_schedule:
+            resumes = {"payment_monthly": None, "remaining_months": loan.remaining_months}
         return {
             "original_amount": loan.loan_amount,
-            "balance": _none_if(loan.principal, default_balance if made else loan.loan_amount),
+            "balance": (
+                loan.principal if behind else _none_if(loan.principal, default_balance if made else loan.loan_amount)
+            ),
             "rate_pct": loan.yearly_interest_rate,
             "term_years": int(years) if whole else None,
             "term_months": None if whole else loan.term_months,
             "payment_monthly": None if abs(payment - default_payment) < 1e-9 else payment,
             "origination": None if loan.origination is None else f"{loan.origination[0]}-{loan.origination[1]:02d}",
             # The origination implies first payment the month after; a refinance pays in its own month.
-            "payments_made": None if made == 0 or made == made_from_origination else made,
+            # A loan that has skipped every payment says so.
+            "payments_made": None if (made == 0 and not skipped) or made == made_from_origination else made,
             "extra_principal_monthly": loan.extra_principal_monthly,
-            "schedule": getattr(loan, "schedule", "contract"),
+            "schedule": "statement" if behind else "contract",
+            **resumes,
         }
 
     def debts(self, person, housing: list | None = None) -> list:
         from ..debt.bridge import DatedBridgeLine
+        from ..debt.student_loan import StudentLoanRepaymentPlan
 
         out: list = []
         for loan in person.car_loans:
@@ -1042,7 +1057,10 @@ class _Extractor:
                     if loan.deferment_until is not None and loan.deferment_until >= self.start
                     else None,
                     qualifying_payments=loan.qualifying_payments,
-                    **self.loan_terms(loan),
+                    **self.loan_terms(
+                        loan,
+                        on_schedule=not loan.in_deferment and loan.repayment_plan is StudentLoanRepaymentPlan.STANDARD,
+                    ),
                     **self.situs(loan),
                 )
             )
