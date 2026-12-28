@@ -352,7 +352,7 @@ def deduct_from_pretax_401ks(person: "Person", amount: float) -> float:
     Returns:
         float: Amount that could not be deducted.
     """
-    return person._withdraw_sequence((account.deduct_pretax for account in person.all_retirement_accounts), amount)
+    return person._withdraw_sequence((account.distribute_pretax for account in person.all_retirement_accounts), amount)
 
 
 def deduct_from_roth_401ks(person: "Person", amount: float) -> float:
@@ -409,7 +409,7 @@ def withdraw_from_pretax_401ks(person: "Person", amount: float) -> float:
         float: Amount actually withdrawn (may be less than requested if funds are short).
     """
     withdrawn = person._draw_to_bank(
-        [(account, account.deduct_pretax) for account in person.all_retirement_accounts],
+        [(account, account.distribute_pretax) for account in person.all_retirement_accounts],
         amount,
         FlowKind.WITHDRAWAL,
         "pre-tax 401k withdrawal",

@@ -39,7 +39,8 @@ class Job401kAccount(RetirementAccount):
     * ``on_year_start``: the year's required minimum distribution is set from the balance at the
       start of the year (the prior December 31 balance, as the IRS rule works) and the owner's age
       at the end of the year.
-    * ``pre_step`` (priority -10), monthly: a twelfth of the year's RMD is distributed.
+    * ``pre_step`` (priority -10), monthly: a twelfth of the year's RMD is distributed, at most what it still lacks
+      after the year's other pre-tax withdrawals.
     * The job deposits each paycheck's contributions in its own ``pre_step`` (and trues them up at
       step priority -30 after a mid-month change).
     * ``step`` (priority -10, before the month's bills): the month's growth.
@@ -189,7 +190,8 @@ class Job401kAccount(RetirementAccount):
 
         self.stat_required_min_distrib = 0
         self.stat_401k_balance = 0
-        #: The year's required minimum distribution (of the pre-tax money).
+        #: The year's required minimum distribution (of the pre-tax money); the year's other pre-tax withdrawals count
+        #: toward it.
         self.minimum = YearlyMinimum(self)
 
         if job is not None:
@@ -362,7 +364,7 @@ class Job401kAccount(RetirementAccount):
         total_withdrawn = 0.0
 
         if self.pretax_balance > 0:
-            taken, _taxed = self.pretax.take(amount)
+            taken = self.distribute_pretax(amount)
             total_withdrawn += taken
             amount -= taken
 
@@ -425,8 +427,17 @@ class Job401kAccount(RetirementAccount):
         self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, paid, source="rmd", origin=self)
         return paid
 
+    def distribute_pretax(self, amount: float) -> float:
+        """Take up to ``amount`` of the pre-tax money out of the plan. It counts toward the year's required minimum, as
+        everything the plan distributes in the year does (Treas. Reg. §1.401(a)(9)-5). Returns the amount withdrawn (the
+        caller books its tax, and moves and posts the cash)."""
+        taken = self.deduct_pretax(amount)
+        self.minimum.count(taken)
+        return taken
+
     def deduct_pretax(self, amount: float):
-        """Deduct from pre-tax balance
+        """Deduct from pre-tax balance (a primitive: money that is converted, or paid as the year's required minimum,
+        does not count as another withdrawal; see :meth:`distribute_pretax`).
 
         Args:
             amount (float): Amount to deduct.
