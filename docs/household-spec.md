@@ -924,6 +924,7 @@ Builds: `DatedBridgeLine`.
 | `capitalized_interest` | number | money | `0.0` |  | Opening interest already capitalized into the interest-bearing balance in whole cents (only valid for 'compound_monthly' with drawn principal). |
 | `accrued_interest` | number | money | `0.0` |  | Opening unpaid interest, which can include fractional cents. |
 | `accrued_through` | date (optional) |  | — |  | Date through which opening interest was calculated. |
+| `maturity` | date (optional) |  | — | `DatedBridgeLine.maturity` | Date everything owed is due: it is repaid from spendable cash, any gap is carried as unpaid bills, and the line closes. Omit it for a line repaid by a repay_bridge event or the home's sale. |
 
 ## UnpaidBills
 

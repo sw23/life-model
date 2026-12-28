@@ -1086,6 +1086,10 @@ class _Extractor:
                         capitalized_interest=float(line.capitalized_interest),
                         accrued_interest=float(line.accrued_interest),
                         accrued_through=line.accrued_through,
+                        # A line past its maturity is closed (no credit, nothing owed).
+                        maturity=line.maturity
+                        if line.maturity is not None and line.maturity >= date(self.model.year, self.model.month, 1)
+                        else None,
                     )
                 )
                 continue

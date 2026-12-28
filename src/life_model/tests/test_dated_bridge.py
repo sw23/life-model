@@ -542,3 +542,98 @@ class TestDatedBridge(unittest.TestCase):
         for kwargs in bad_core_cases:
             with self.subTest(core=kwargs), self.assertRaises(ValueError):
                 DatedBridgeLine(alex, home=home, credit_limit=60000, rate_pct=5.2, **kwargs)
+
+
+class TestBridgeMaturity(unittest.TestCase):
+    """A bridge with a maturity is repaid on it; one with neither a maturity nor a repayment is reported."""
+
+    def inputs(self, maturity=None, *, events=("draw_bridge",), end_year=2026, **line):
+        inputs = bridge_inputs(receipt_month=2, receipt_day=5)
+        inputs["meta"]["end_year"] = end_year
+        # The home that is sold in February pays for the bridge; the draw is on January 28.
+        inputs["events"] = [
+            e for e in inputs["events"] if e["action"] in ("sell_home", "pay_mortgage_at_maturity", *events)
+        ]
+        inputs["people"][0]["debts"][0].update(line, **({} if maturity is None else {"maturity": maturity}))
+        return inputs
+
+    def build(self, inputs):
+        return build_household(spec_of(inputs), config=fixture_config(), collect="month")
+
+    def codes(self, inputs):
+        return [f.code for f in validate_spec(spec_of(inputs), config=fixture_config())]
+
+    def test_the_line_is_repaid_on_its_maturity_like_a_repay_event_and_closes(self):
+        for mode in ("simple", "compound_monthly", "monthly_interest"):
+            with self.subTest(mode=mode):
+                repaid = self.inputs(events=("draw_bridge", "repay_bridge"), interest_mode=mode)
+                repaid["events"][-1]["cash_floor"] = 0
+                runs = [self.build(repaid), self.build(self.inputs("2026-02-05", interest_mode=mode))]
+                for built in runs:
+                    built.model.checks = "strict"
+                    for _ in range(3):
+                        built.model.step()
+                    assert_conservation(built.model, monthly=True)
+                event_run, matured = ([dict(e) for e in built.model.ledger.to_records()] for built in runs)
+                self.assertEqual(matured, event_run)
+                line = runs[1].items["line"]
+                self.assertEqual((line.balance, line.get_available_credit()), (0, 0))
+                self.assertEqual(line.interest_paid_this_year, runs[0].items["line"].interest_paid_this_year)
+
+    def test_cash_short_of_the_payoff_is_carried_as_debt(self):
+        inputs = self.inputs("2026-01-30")  # before February's sale
+        inputs["people"][0]["accounts"][0]["balance"] = 0
+        built = self.build(inputs)
+        built.model.step()
+        self.assertEqual(built.items["line"].balance, 0)
+        self.assertGreater(built.items["line"].person.debt, 53500)
+        assert_conservation(built.model, monthly=True)
+
+    def test_a_snapshot_keeps_the_maturity_until_it_passes(self):
+        built = self.build(self.inputs("2026-02-05", end_year=2027))
+        built.model.step()
+        self.assertEqual(spec_from_model(built.model).people[0].debts[0].maturity, date(2026, 2, 5))
+        built.model.step()
+        after = spec_from_model(built.model).people[0].debts[0]
+        self.assertEqual((after.maturity, after.credit_limit, after.drawn_principal), (None, 0, 0))
+
+    def test_no_draw_comes_after_it(self):
+        inputs = self.inputs("2026-01-20")
+        self.assertIn("the bridge matures before this draw, on 2026-01-20.", self.messages(inputs))
+        built = self.build(self.inputs("2026-02-05"))
+        line = built.items["line"]
+        line.repayment.maturity = date(2026, 1, 20)
+        with self.assertRaisesRegex(ValueError, "after the line matures"):
+            line.draw(100, when=date(2026, 1, 21))
+
+    def messages(self, inputs):
+        return [f.message for f in validate_spec(spec_of(inputs), config=fixture_config())]
+
+    def test_it_cannot_be_before_the_run(self):
+        self.assertIn("The bridge matures before the run starts.", self.messages(self.inputs("2025-12-31", events=())))
+
+    def test_a_bridge_never_repaid_is_reported(self):
+        code = "bridge_without_repayment"
+        self.assertIn(code, self.codes(self.inputs()))
+        self.assertNotIn(code, self.codes(self.inputs("2026-02-05")))
+        self.assertNotIn(code, self.codes(self.inputs(events=("draw_bridge", "repay_bridge"))))
+        self.assertNotIn(code, self.codes(self.inputs(events=())), "a line never drawn owes nothing")
+        opening = {"drawn_principal": 1000, "accrued_through": "2026-01-01"}
+        self.assertIn(code, self.codes(self.inputs(events=(), **opening)))
+        # Repaid, then drawn again.
+        again = self.inputs(events=("draw_bridge", "repay_bridge"))
+        again["events"].append(
+            {
+                "action": "draw_bridge",
+                "person": "alex",
+                "bridge": "line",
+                "at": {"year": 2026, "month": 6, "day": 1},
+                "amount": 100,
+            }
+        )
+        self.assertIn(code, self.codes(again))
+        # The sale of the home that secures it pays it off.
+        again["events"].append(
+            {"action": "sell_home", "person": "alex", "home": "home", "at": {"year": 2026, "month": 9, "day": 1}}
+        )
+        self.assertNotIn(code, self.codes(again))

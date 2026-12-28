@@ -1153,6 +1153,7 @@ class _Builder:
                 accrued_through=debt.accrued_through,
                 interest_mode=debt.interest_mode,
                 capitalized_interest=debt.capitalized_interest,
+                maturity=debt.maturity,
             )
         raise NotImplementedError(f"debt kind {debt.kind!r} is not supported by the builder")
 

@@ -8,7 +8,7 @@
 import html
 from datetime import date
 from decimal import ROUND_DOWN, Decimal
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
@@ -35,10 +35,13 @@ class DatedBridgeLine(Debt):
     capitalized interest. ``interest_mode`` controls whether actual-days/365 interest accrues
     simply on drawn principal (``"simple"``), capitalizes into the interest-bearing balance at
     each calendar month end (``"compound_monthly"``), or is billed monthly through the household
-    payment waterfall (``"monthly_interest"``).
+    payment waterfall (``"monthly_interest"``). Everything owed is due on ``maturity``, when the line closes; without one it
+    is owed until it is repaid or the home is sold.
     """
 
     interest_sink = "bridge interest"
+    # The month's dated draws, repayments and home sales come before the maturity.
+    STEP_PRIORITY: ClassVar[dict[str, int]] = {"events": 5}
 
     #: The home securing the line.
     home = PartAttribute("lien")
@@ -46,6 +49,7 @@ class DatedBridgeLine(Debt):
     accrued_interest = PartAttribute("interest", "accrued")
     accrued_through = PartAttribute("interest")
     capitalized_interest = PartAttribute("interest", "capitalized")
+    maturity = PartAttribute("repayment")
 
     def __init__(
         self,
@@ -60,6 +64,7 @@ class DatedBridgeLine(Debt):
         accrued_through: date | None = None,
         interest_mode: BridgeInterestMode = "simple",
         capitalized_interest: float | Decimal = _ZERO,
+        maturity: date | None = None,
         jurisdiction: "Jurisdiction | str | None" = None,
         currency: str | None = None,
     ):
@@ -87,6 +92,8 @@ class DatedBridgeLine(Debt):
             raise ValueError("Supply an accrued-through date exactly when there is opening principal")
         if accrued_through is not None and accrued_through > date(owner.model.year, owner.model.month, 1):
             raise ValueError("Opening interest cannot be accrued past the simulation start")
+        if maturity is not None and maturity < date(owner.model.year, owner.model.month, 1):
+            raise ValueError("A bridge line cannot mature before the simulation starts")
         # A line secured by a home sits where the home does, in its currency.
         super().__init__(
             owner,
@@ -98,7 +105,7 @@ class DatedBridgeLine(Debt):
         #: The part of the balance that was drawn (the rest is interest), in whole cents.
         self.drawn_principal = principal
         self.interest: ActualDaysInterest = interest
-        self.repayment = DatedRepayment().attach(self)
+        self.repayment = DatedRepayment(maturity).attach(self)
         self.lien = HomeLien(home).attach(self)
         self._balance_changed()
         self.model.registries.home_equity_lines.register(owner, self)
@@ -149,6 +156,8 @@ class DatedBridgeLine(Debt):
         """Draw whole cents into the borrower's bank account on ``when``, within the available credit. Returns the amount
         drawn."""
         self._check_month(when)
+        if self.maturity is not None and when > self.maturity:
+            raise ValueError("A bridge draw cannot come after the line matures")
         bank = self.person.primary_bank_account
         if bank is None or bank.reserve:
             raise ValueError("A bridge draw requires a spendable bank account")
@@ -164,6 +173,14 @@ class DatedBridgeLine(Debt):
         self._balance_changed()
         self.person.receive_cash(drawn, source=cause, kind=FlowKind.BORROW, from_account=self, cause=cause)
         return drawn
+
+    def events(self) -> None:
+        """At maturity, repay everything owed (:meth:`repay`) and close the line."""
+        due = self.maturity
+        if due is None or (due.year, due.month) != (self.model.year, self.model.month) or self.person.is_deceased:
+            return
+        self.repay(due)
+        self.credit_limit = 0.0
 
     def post_step(self) -> None:
         # A line still owned by a decedent was discharged with an estate that had no heir (an heir or

@@ -11,6 +11,7 @@
 """
 
 from dataclasses import dataclass
+from datetime import date
 from enum import Enum
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -175,6 +176,14 @@ class Revolving(Repayment):
 class DatedRepayment(Repayment):
     """Repaid on a date. Only the interest can be due monthly, when the debt's
     :class:`~life_model.debt.interest.ActualDaysInterest` bills it."""
+
+    def __init__(self, maturity: date | None = None):
+        """DatedRepayment
+
+        Args:
+            maturity: The date everything owed is due (None: whenever it is repaid).
+        """
+        self.maturity = maturity
 
     #: What a caller that pays monthly is told.
     NOT_MONTHLY: ClassVar[str] = "This debt is repaid on a date: use its dated repayment"

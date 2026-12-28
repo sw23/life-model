@@ -1474,7 +1474,7 @@ class LifeModelAgent(mesa.Agent):
     # (see LifeModel.step docstring and the shuffled-construction test):
     #   pre_step:    economy (-100), pre_step life events (-15), RMDs (-10), wages and benefits (0),
     #                mortality (1), stock vests (5), cash consumers such as premiums and donations (10)
-    #   events:      LifeEvents (0)
+    #   events:      LifeEvents (0), a bridge line's maturity (5)
     #   step:        payroll true-up (-30), account growth and bank interest (-10), the month's bills (0)
     #   post_step:   post_step life events (10)
     #   on_year_start: the year's RMD and the like (0), the policy runner's plan refresh (5), the

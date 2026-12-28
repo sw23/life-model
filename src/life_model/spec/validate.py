@@ -1802,6 +1802,12 @@ class _SpecChecker:
                     and debt.accrued_through > date(self.start, self.start_month, 1)
                 ):
                     self.error(f"{path}.debts[{j}].accrued_through", "Opening accrual cannot extend past the start.")
+                if (
+                    isinstance(debt, s.BridgeLine)
+                    and debt.maturity is not None
+                    and debt.maturity < date(self.start, self.start_month, 1)
+                ):
+                    self.error(f"{path}.debts[{j}].maturity", "The bridge matures before the run starts.")
             for j, policy in enumerate(p.insurance):
                 if isinstance(policy, s.LifeInsurance) and policy.beneficiary is not None:
                     self.check_person_ref(policy.beneficiary, f"{path}.insurance[{j}].beneficiary")
@@ -2241,6 +2247,49 @@ class _SpecChecker:
         stage = LIFE_EVENT_STAGES.index(ACTION_STAGES.get(event.action, "events"))
         return (year, due, stage, self.event_day(event, by_id) or 1, month or 0, depth, position)
 
+    def check_bridges(self, by_id: Mapping[str, s.EventBase]) -> None:
+        """A bridge is drawn before it matures, and one with no maturity is repaid after its last draw: by a repayment, or
+        by the sale of the home securing it."""
+        from .builder import _sorted
+
+        lines = [
+            (f"people[{i}].debts[{j}]", debt)
+            for i, person in enumerate(self.spec.people)
+            for j, debt in enumerate(person.debts)
+            if isinstance(debt, s.BridgeLine)
+        ]
+        if not lines:
+            return
+        position = {id(event): i for i, event in enumerate(_sorted(self.spec.events))}
+        dated = [
+            (i, event, self.firing_order(event, by_id, position[id(event)])) for i, event in enumerate(self.spec.events)
+        ]
+        for path, debt in lines:
+            due = debt.maturity
+            # When each draw fires (an opening balance: before every event), and each event that pays the line off.
+            draws: list[tuple] = [()] if debt.drawn_principal else []
+            payoffs: list[tuple] = []
+            for i, event, order in dated:
+                if order is None:
+                    continue
+                if debt.id is not None and getattr(event, "bridge", None) == debt.id:
+                    if isinstance(event, s.RepayBridgeEvent):
+                        payoffs.append(order)
+                        continue
+                    draws.append(order)
+                    if due is not None and (order[0], order[1], order[3]) > (due.year, due.month, due.day):
+                        self.error(f"events[{i}].at", f"the bridge matures before this draw, on {due.isoformat()}.")
+                elif isinstance(event, s.SellHomeEvent) and event.home == debt.home:
+                    payoffs.append(order)
+            if due is None and draws and max(payoffs, default=()) <= max(draws):
+                self.warn(
+                    path,
+                    "the bridge is drawn and never repaid: its interest accrues to the end of the run.",
+                    "give its maturity, or add a repay_bridge event (or the sale of the home securing it) after the last "
+                    "draw.",
+                    "bridge_without_repayment",
+                )
+
     def check_event_order(self, by_id: Mapping[str, s.EventBase]) -> None:
         """An event acting on a home added by another event must fire after it."""
         from .builder import _sorted
@@ -2285,6 +2334,7 @@ class _SpecChecker:
         by_id = {e.id: e for e in self.spec.events if e.id is not None}
         item_ids = self.item_ids()
         self.check_event_order(by_id)
+        self.check_bridges(by_id)
         for i, event in enumerate(self.spec.events):
             path = f"events[{i}]"
             self.check_person_ref(event.person, f"{path}.person")
