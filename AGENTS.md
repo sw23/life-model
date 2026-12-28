@@ -271,7 +271,8 @@ Dashboard tests need `-r dashboard/requirements-dash.txt`. Tests live inside the
 and `.pre-commit-config.yaml`), `type` (mypy, non-blocking), `notebooks`, `dashboard`
 and **build-and-smoke**, which builds the wheel, installs it in
 a clean venv and runs the `life-model` console script end to end; `docs.yml` builds Sphinx with
-warnings as errors, and publishes the site after a release.
+warnings as errors, and publishes a copy to GitHub Pages after a release. Read the Docs builds the docs site
+(<https://life-model.readthedocs.io/>) from `.readthedocs.yaml`.
 
 Generated docs (regenerate after changing their sources; tests fail while they are stale):
 `python scripts/generate_household_spec_docs.py`, `python scripts/generate_outputs_doc.py`,

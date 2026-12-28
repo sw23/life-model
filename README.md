@@ -88,7 +88,7 @@ The [web dashboard][dashboard] runs simulations without code. It needs a clone o
 
 ## Documentation
 
-The full documentation, with the API reference, is at [sw23.github.io/life-model](https://sw23.github.io/life-model/).
+The full documentation, with the API reference, is at [life-model.readthedocs.io](https://life-model.readthedocs.io/).
 
 | Guide | What it covers |
 |---|---|
