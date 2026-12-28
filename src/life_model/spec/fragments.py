@@ -9,9 +9,8 @@ The core fragment (:mod:`life_model.spec.core_fragment`, ``country`` None) regis
 every country shares. A pack describes its own part of the spec as a :class:`SpecFragment`:
 
 * its region field: every country's residences are the one ``schema.Residence`` (``{from: 2031-04, country: US,
-  state: NY}``, the object form of ``people[].residency``), to which the schema adds the region field of each country
-  with a fragment (``Country.region_field``), as it does to ``people[]`` and the ``move`` event when it is not already
-  there. ``region_help`` says what a spec writer should know about the codes;
+  state: NY}``, an item of ``people[].residency``), to which the schema adds the region field of each country with a
+  fragment (``Country.region_field``), as it does to the ``move`` event. ``region_help`` says what a spec writer should know about the codes;
 * ``public_pensions``: a person's entry for each of its public pension programs that needs one (models discriminated
   on ``program``, the program's code), an item of ``people[].public_pensions``. The builder gives an entry to the
   person's profile for the country (``CountryProfile.pension_inputs``), where the pack reads it;
@@ -231,7 +230,7 @@ class SpecFragment:
     #: them, and its value the kind or action it directly follows (another fragment's model, or one of this
     #: fragment's placed before it). A model not named here follows everything assembled before it.
     after: Mapping[str, str] = field(default_factory=dict, hash=False)
-    #: Spec paths of the country's fields at the top level or on a neutral model (``"people[].state"``).
+    #: Spec paths of the country's fields at the top level or on a neutral model (``"meta.default_state"``).
     legacy_fields: tuple[str, ...] = ()
     #: The builder of each of ``accounts``' kinds, by kind: ``(AccountBuild) -> account agent`` (see the module
     #: docstring). An account of a kind without one is refused when the household is built.
@@ -351,7 +350,7 @@ def region_fields() -> tuple[str, ...]:
 
 
 def region_values(item: BaseModel) -> dict[str, str]:
-    """The region fields set on a spec person, residence entry or move event (``{"state": "CA"}``)."""
+    """The region fields set on a spec residence or move event (``{"state": "CA"}``)."""
     return {name: value for name in region_fields() if (value := getattr(item, name, None)) is not None}
 
 

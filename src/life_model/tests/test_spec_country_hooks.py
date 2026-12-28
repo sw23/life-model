@@ -172,7 +172,7 @@ people:
     age: 64
     birth: '1962-01'
     retirement_age: 60
-    country: ZZ
+    residency: [{country: ZZ}]
     spending: {amount_annual: 6000, growth_pct: 0}
     accounts:
       - {kind: bank, id: bank, company: ZZ Bank, balance: 50000, interest_pct: 0, currency: ZZD}

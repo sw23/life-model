@@ -8,6 +8,7 @@ import {
   canRemoveAccount,
   contributionTo,
   freeId,
+  homeState,
   merge,
   NEW_ACCOUNTS,
   newChild,
@@ -18,6 +19,7 @@ import {
   savingsChoices,
   setAge,
   setBirthMonth,
+  setHomeState,
   setMarried,
   setRetirementAge,
   setSavings,
@@ -140,8 +142,7 @@ function PersonCard({
     onChange(updateItem(household, index, list, position, change));
   const drop = (list: keyof PersonLists, position: number, what: string) =>
     onRemove(what, removeItem(household, index, list, position));
-  // A person who lives in another country, or moves, has a residence the state list cannot describe.
-  const picksState = !person.country && !person.province && !person.residency;
+  const state = homeState(person);
   const pensions = person.public_pensions ?? [];
   const pension = pensions.findIndex(({ program }) => program === "social_security");
   const setClaimAge = (claim_age: number | undefined) =>
@@ -221,18 +222,18 @@ function PersonCard({
             set({ spending: person.spending ? { ...person.spending, amount_annual } : { amount_annual, growth_pct: "economy" } })
           }
         />
-        {picksState && (
+        {state !== undefined && (
           <SelectField
             label="State"
-            value={person.state ?? ""}
+            value={state}
             options={[
               { value: "", label: unsetState },
-              ...[...new Set([...catalog.states, ...(person.state ? [person.state] : [])])].map((code) => ({
+              ...[...new Set([...catalog.states, ...(state ? [state] : [])])].map((code) => ({
                 value: code,
                 label: code,
               })),
             ]}
-            onChange={(state) => set({ state: state || undefined })}
+            onChange={(code) => onChange(setHomeState(household, index, code))}
           />
         )}
       </div>

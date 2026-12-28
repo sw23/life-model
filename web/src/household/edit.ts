@@ -105,6 +105,19 @@ export function updatePerson(household: Household, index: number, change: Partia
   return { ...household, people: replaceAt(household.people, index, merge(household.people[index], change)) };
 }
 
+/** The state a person lives in throughout: "" for the household's, or undefined when a list of states cannot say
+ * where they live (they move, or live in another country). */
+export function homeState(person: Person): string | undefined {
+  const residency = person.residency ?? [];
+  if (residency.length === 0) return "";
+  const { state, ...rest } = residency[0];
+  return residency.length === 1 && state && Object.keys(rest).length === 0 ? state : undefined;
+}
+
+export function setHomeState(household: Household, index: number, state: string): Household {
+  return updatePerson(household, index, { residency: state ? [{ state }] : undefined });
+}
+
 /** The month (1-12) in a YYYY-MM date. */
 function monthOf(date: unknown): number | undefined {
   const month = typeof date === "string" ? date.match(/^\d{4}-(\d{2})/) : null;

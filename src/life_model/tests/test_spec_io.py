@@ -276,7 +276,7 @@ def _kitchen_sink() -> dict:
     # recession already runs a path economy; the override changes one path year and the base inflation.
     data["economy"] = {"inflation_pct": 2.5, "paths": {"equity_return_pct": {2027: -10.0}}}
     alex = data["people"][0]
-    alex.update({"gender": "female", "mortality": "fixed_age", "death_age": 95, "state": "CA"})
+    alex.update({"gender": "female", "mortality": "fixed_age", "death_age": 95, "residency": [{"state": "CA"}]})
     alex["jobs"][0].update({"bonus_pct": 10, "stock_plan": {"signon_value": 40000, "refresher_value": 20000}})
     alex["accounts"] = [
         {"kind": "bank", "id": "checking", "balance": 20000, "interest_pct": 0.5, "primary": True},

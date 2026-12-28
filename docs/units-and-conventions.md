@@ -113,8 +113,8 @@ Defaults differ between the spec and the core: the spec's spending `growth_pct` 
 
 ## What `None` means elsewhere
 
-- **Optional spec fields** (`end_year`, `seed`, `scenario`, `state`, `healthcare`, ...): not given. The field's description says what happens (for example
-  `end_year` defaults to `start_year + 50`; `state` falls back to `meta.default_state`; no
+- **Optional spec fields** (`end_year`, `seed`, `scenario`, `residency`, `healthcare`, ...): not given. The field's description says what happens (for example
+  `end_year` defaults to `start_year + 50`; without `residency` a person lives in `meta.default_state`; no
   `social_security` entry in `public_pensions` means no Social Security benefit).
 - **Core rate arguments**: follow the economy (above) or a config default (a credit card's
   `rate_pct=None` is `debt.credit_card.default_interest_rate`, 18%).
@@ -162,8 +162,8 @@ the run) while a dependent child lives with them.
 
 A state needs a state tax pack (`CA`, `NY`, `GA`, ...; `DEFAULT` is the flat rate, chosen
 deliberately): an unknown code is an error in the spec and in the core (`UnknownStateError`). The
-state follows a residency timeline (`residency: [[YYYY-MM, state], ...]`; a `move` event adds an
-entry): a year with a move files part-year returns, wages allocated by the months worked in each
+state follows a residency timeline (`residency: [{state: CA}, {from: YYYY-MM, state: NY}]`; a `move` event
+adds an entry): a year with a move files part-year returns, wages allocated by the months worked in each
 state and other income by residence when received. A residence in another country is an entry
 `{from: YYYY-MM, country: CC, <its region field>: ...}`; a dated entry that changes the country runs
 the move's steps that month, as a `move` event does (see [countries.md](countries.md#moving-between-countries)).

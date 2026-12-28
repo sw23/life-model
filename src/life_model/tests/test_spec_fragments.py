@@ -217,7 +217,7 @@ class TestResidence(unittest.TestCase):
         self.register(region_help="Only N has a tax pack.")
         spec = spec_of(minimal(residency=[{"from": "2030-01", "country": "ZZ", "district": "N"}]))
         self.assertEqual(spec.people[0].residency[0].district, "N")
-        for model in (s.Residence, s.Person, s.MoveEvent):
+        for model in (s.Residence, s.MoveEvent):
             with self.subTest(model=model.__name__):
                 self.assertIn("Only N has a tax pack.", model.model_fields["district"].description)
         fr.unregister_fragment("ZZ")

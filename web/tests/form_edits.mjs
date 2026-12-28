@@ -24,6 +24,8 @@ for (const [name, start] of Object.entries({ new: edit.newHousehold(2026), ...ex
     addTo("three years older", edit.setAge(start, p, person.age + 3));
     addTo("three years younger", edit.setAge(start, p, person.age - 3));
     addTo("born in December", edit.setBirthMonth(start, p, 12));
+    if (edit.homeState(person) !== undefined)
+      for (const state of ["NY", ""]) addTo(`live in ${state || "the household's state"}`, edit.setHomeState(start, p, state));
     addTo("add a job", edit.addJob(start, p));
     addTo("add a home", edit.addItem(start, p, "housing", edit.newHome(edit.freeId(start, "home"))));
     addTo("add a rental", edit.addItem(start, p, "housing", edit.newRental(edit.freeId(start, "rental"))));

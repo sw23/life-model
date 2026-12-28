@@ -53,7 +53,14 @@ from ..currency import UnknownCurrencyError, format_amount, format_money, get_cu
 from ..health_system import coverage_gap_months
 from . import fragments
 from . import schema as s
-from .residence import ambiguous_region, default_region_country, household_default, pair_country, residence_country
+from .residence import (
+    SpecResidence,
+    ambiguous_region,
+    default_region_country,
+    household_default,
+    residence_country,
+    residences,
+)
 
 Level = Literal["error", "warning"]
 ERROR: Level = "error"
@@ -411,10 +418,9 @@ class _SpecChecker:
         return None if levels is None else getattr(levels, part)
 
     def lived_in(self, person: s.Person) -> list[str]:
-        """The countries ``person`` lives in during the run: the first one, each residency entry's and each move's
+        """The countries ``person`` lives in during the run: each of their residences' and each move's
         (a move by the person or by a spouse moves both), in order, once each."""
-        countries = [self.first_country(person)]
-        countries += [self.entry_country(entry) for entry in person.residency or ()]
+        countries = [place.country for place in self.residences(person)]
         pairs = [tuple(m.spouses) for m in self.spec.relationships.marriages]
         pairs += [(e.person, e.spouse) for e in self.spec.events if isinstance(e, s.MarryEvent)]
         partners = {b for a, b in pairs if a == person.id} | {a for a, b in pairs if b == person.id}
@@ -744,14 +750,12 @@ class _SpecChecker:
     # --- residence and citizenship ---
 
     def first_country(self, p: s.Person) -> str:
-        """The country ``p`` lives in in the first month (:func:`~life_model.spec.residence.residence_country`)."""
-        return residence_country(p.country, fragments.region_values(p), self.default_country)
+        """The country ``p`` lives in in the first month."""
+        return self.residences(p)[0].country
 
-    def entry_country(self, entry: Any) -> str:
-        """The country of a residency entry: an object entry's ``country``, a bare pair's (a U.S. state)."""
-        if isinstance(entry, s.Residence):
-            return getattr(entry, "country", None) or self.default_country
-        return pair_country(self.default_country)
+    def residences(self, p: s.Person) -> list[SpecResidence]:
+        """Where ``p`` lives in the first month, then each move of their ``residency`` (move events are apart)."""
+        return residences(p, self.spec.meta)
 
     def move_country(self, event: s.MoveEvent) -> str | None:
         """The country a move event moves to, or None when it names no residence."""
@@ -902,9 +906,7 @@ class _SpecChecker:
         entries and every move event, which moves a spouse along) and the citizenships whose country taxes citizens
         abroad."""
         p = self.spec.people[index]
-        countries = {self.first_country(p)}
-        for entry in p.residency or ():
-            countries.add(self.entry_country(entry))
+        countries = {place.country for place in self.residences(p)}
         for event in self.spec.events:
             destination = self.move_country(event) if isinstance(event, s.MoveEvent) else None
             if destination is not None:
@@ -1142,9 +1144,8 @@ class _SpecChecker:
             currencies.setdefault(held, path)
 
         for i, p in enumerate(self.spec.people):
-            add(self.first_country(p), f"people[{i}]")
-            for k, entry in enumerate(p.residency or ()):
-                add(self.entry_country(entry), f"people[{i}].residency[{k}]")
+            for place in self.residences(p):
+                add(place.country, place.path(i))
             for k, entry in enumerate(p.citizenship or ()):
                 # A citizenship involves its country only when that country taxes its citizens abroad.
                 code = entry if isinstance(entry, str) else entry.country
@@ -1287,14 +1288,10 @@ class _SpecChecker:
         countries: set[str] = set()
         for i, p in enumerate(self.spec.people):
             path = f"people[{i}]"
-            countries.add(self.check_place(p.country, fragments.region_values(p), path) or self.default_country)
-            for k, entry in enumerate(p.residency or ()):
-                if isinstance(entry, s.Residence):
-                    entry_path = f"{path}.residency[{k}]"
-                    found = self.check_place(
-                        getattr(entry, "country", None), fragments.region_values(entry), entry_path
-                    )
-                    countries.add(found or self.default_country)
+            for k, home in enumerate(p.residency or ()):  # (one that ends before the run is checked too)
+                self.check_place(home.country, fragments.region_values(home), f"{path}.residency[{k}]")
+            known = {country.code for country in known_countries()}
+            countries |= {place.country for place in self.residences(p) if place.country in known}
             for k, entry in enumerate(p.citizenship or ()):
                 code = entry if isinstance(entry, str) else entry.country
                 try:
@@ -1384,15 +1381,9 @@ class _SpecChecker:
             index = self._event_index(event, by_id)
             if index is not None and isinstance(event, (s.MoveEvent, s.MarryEvent)):
                 dated.append((index, i, event))
-        first = self._month(self.start, self.start_month)
         for i, p in enumerate(self.spec.people):
-            for k, entry in enumerate(p.residency or ()):
-                when = entry.from_ if isinstance(entry, s.Residence) else entry[0]
-                code = self.entry_country(entry)
-                year, month = (int(part) for part in when.split("-"))
-                index = self._month(year, month)
-                if index > first:
-                    dated.append((index, -1, _ResidencyMove(p.id, code, f"people[{i}].residency[{k}]")))
+            for place in self.residences(p)[1:]:
+                dated.append((place.month, -1, _ResidencyMove(p.id, place.country, place.path(i))))
         coverage = None
         for index, i, event in sorted(dated, key=lambda item: (item[0], item[1])):
             if isinstance(event, s.MarryEvent):
@@ -1498,10 +1489,8 @@ class _SpecChecker:
 
         stochastic = {p.id: p.mortality == "stochastic" for p in self.spec.people}
         for i, p in enumerate(self.spec.people):
-            add(self.first_country(p), f"people[{i}]", stochastic[p.id])
-            for k, entry in enumerate(p.residency or ()):
-                if isinstance(entry, s.Residence):
-                    add(getattr(entry, "country", None), f"people[{i}].residency[{k}]", stochastic[p.id])
+            for place in self.residences(p):
+                add(place.country, place.path(i), stochastic[p.id])
         for i, event in enumerate(self.spec.events):
             if isinstance(event, s.MoveEvent) and event.country is not None:
                 add(event.country, f"events[{i}]", any(stochastic.values()))
@@ -1566,16 +1555,7 @@ class _SpecChecker:
         start = self._month(self.start, self.start_month)
         end = self._month(self.end, 12)
         by_id = {e.id: e for e in self.spec.events if e.id is not None}
-        timelines: dict[str, dict[int, str]] = {}
-        for p in self.spec.people:
-            entries = [(start, self.first_country(p))]
-            for entry in p.residency or ():
-                when = entry.from_ if isinstance(entry, s.Residence) else entry[0]
-                country = self.entry_country(entry)
-                year, month = (int(part) for part in when.split("-"))
-                entries.append((self._month(year, month), country))
-            entries.sort(key=lambda item: item[0])  # as Person: from the start, a later entry for a month wins
-            timelines[p.id] = dict(entries)
+        timelines = {p.id: {place.month: place.country for place in self.residences(p)} for p in self.spec.people}
         # Marriages: (path, spouses, first month, month it ends).
         marriages: list[tuple[str, tuple[str, str], int]] = []
         for i, marriage in enumerate(self.spec.relationships.marriages):

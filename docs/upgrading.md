@@ -23,15 +23,18 @@ person is on their U.S. record. [Python code](migrating-specs.md#python-code) ha
 new names. Results are the same with one exception: a stock purchase plan that buys in January now pays that year's
 price, where it paid the price of the January before.
 
-### One residence entry
+### One residence timeline
 
-`people[].residency` entries are one spec model, `life_model.spec.schema.Residence` (`from`, `country` and each
-country's region field), in place of a model per country. The entries themselves are written as before.
+`people[].residency` says where a person lives for the whole run: `[{state: CA}, {from: 2027-07, state: NY}]`. It
+replaces the person's `state`, `country` and `province` fields and the `[YYYY-MM, state]` pairs, which `life-model
+migrate` converts. Its entries are one spec model, `life_model.spec.schema.Residence` (`from`, `country` and each
+country's region field), in place of a model per country. `Person(state=, country=, residency=)` in Python is unchanged.
 
 - `schema.ResidenceEntry`, `USResidence` and `CAResidence` still name it, with a `DeprecationWarning`, for one release.
 - A country the registry does not know, or a region given in another country's field (`country: CA` with `state:`), is
-  now a validator finding with a fix (`unknown_country`, `wrong_region_field`), as it is for `people[].country` and
-  the `move` event, instead of a schema error.
+  now a validator finding with a fix (`unknown_country`, `wrong_region_field`), as it is for the `move` event, instead
+  of a schema error.
+- A finding about where a person lives has the path of the entry (`people[0].residency[0]`).
 - An entry without a region is written without the field, instead of with a null one.
 - A country pack drops `SpecFragment(residence=)`: its region field comes from `Country.region_field`, and
   `region_help` adds to the field's description.

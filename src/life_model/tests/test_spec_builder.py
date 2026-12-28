@@ -118,7 +118,7 @@ class TestFieldMapping(unittest.TestCase):
         self.assertEqual(person.state, "CA")
         self.assertIsNone(person.spending._yearly_increase_override)  # "economy"
         self.assertEqual((built.model.start_year, built.model.end_year), (2026, 2030))
-        data["people"][0]["state"] = "NY"
+        data["people"][0]["residency"] = [{"state": "NY"}]
         self.assertEqual(build(data).people["alex"].state, "NY")
 
     def test_seed_and_economy_overrides(self):

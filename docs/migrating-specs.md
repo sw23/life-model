@@ -10,8 +10,9 @@ In format 1 a person carried a block for each country, `us` and `canada`, holdin
 Format 2 keeps on a person only what is true of the person, wherever they live, and puts everything else on what it
 describes. A choice on a tax return is a tax election, with the years it is in effect. Contribution room is on the
 account it limits. A fact about an employer is on the job, a business is one of the jobs, and mortgage insurance is on
-the mortgage. An event does one thing, and a filed tax form is a document of the country that issues it. Someone who moves from the U.S. to Canada is one person with a residence
-timeline, an entry in each pension program they paid into, and elections that start and stop.
+the mortgage. An event does one thing, and a filed tax form is a document of the country that issues it. Where
+someone lives is one dated list. Someone who moves from the U.S. to Canada is one person with a residence timeline, an
+entry in each pension program they paid into, and elections that start and stop.
 
 ## Update your files
 
@@ -60,6 +61,8 @@ uses one of the moved fields.
 |---|---|
 | `people[].self_employment` | An item of `people[].jobs[]` with `kind: self_employed` |
 | `people[].estimated_payments` | `estimated_payments[]` at the top level, with `person` |
+| `people[].state`, `country`, `province` | The first item of `people[].residency[]` |
+| `people[].residency[]` as `[YYYY-MM, state]` | `people[].residency[]` as `{from: YYYY-MM, state: XX}` |
 | `people[].widowed_year` | `relationships.widowed[]`: `person` and `year` |
 | `relationships.marriages[].filing_status: separate`, and the same on a `marry` event | `tax_elections[]` with `election: married_filing_separately` |
 | `filing_status: joint` | Nothing: a married couple files jointly without an election |
@@ -314,6 +317,29 @@ Without `grandfathered_debt`, format 2 figures it from the month the loan was ta
 script writes `grandfathered_debt: 0` for a loan from 2017 or earlier that gave none: check it, since such a loan
 usually has some.
 
+### Where a person lives
+
+```yaml
+# Format 1
+people:
+  - id: alex
+    state: CA
+    residency: [["2027-07", NY], {from: 2031-04, country: CA, province: "ON"}]
+
+# Format 2
+people:
+  - id: alex
+    residency:
+      - {state: CA}
+      - {from: 2027-07, state: NY}
+      - {from: 2031-04, country: CA, province: "ON"}
+```
+
+`residency` is the whole timeline, in order. The first item may leave out `from`: the person already lives there when the
+run starts. A person without `residency`, or before its first `from`, lives in `meta.default_state` or
+`meta.default_country`. An item may start before the run, and the last one to do so is where the person lives when it
+starts. Format 1 ignored an item dated before the run, so the script leaves it out.
+
 ### Moving, and what happens to the homes
 
 ```yaml
@@ -389,6 +415,9 @@ people: {alex: {public_pensions: {social_security: {claim_age: 70}}}}
 ```
 
 To add an election in a change file, append it: `tax_elections+: [{election: ..., person: alex}]`.
+
+A residence is named by its position: `--set 'people[alex].residency[0].state=TX'`, where format 1 had
+`people[alex].state=TX`. In a change file, give the person's whole `residency`.
 
 An estimated payment is named by its person: `--set 'estimated_payments[alex].policy=current_year'`.
 
@@ -493,6 +522,8 @@ and `person.filing_status` can still be read and set.
 | `SpecFragment(elections=)`, models that no spec field held | Items of `tax_elections`: subclass `schema.ElectionBase`, and set `VALUE_FIELD` when the election chooses a value |
 | `SpecFragment(legacy_fields=("actuals", ...))` | `SpecFragment(documents=)`: the country's tax document models, each with a `form` literal |
 | A `person_builders` function for `person` that returned arguments of `Person` | Called once the person exists: set what it owns on `context.person` |
+| `spec.residence.pair_country`, `residence_country(person.country, ...)` on a spec person | `spec.residence.residences(person, meta)`: each residence of the run, with its month, country and region |
+| `legacy_owner("people[].state")` | `region_owner("state")` |
 | `life_model.spec.validate.spelled_path` | `pension_path(person, path, program)` for a pension entry; a plain field path otherwise |
 
 See [Adding a country](countries.md#adding-a-country) for the slots.

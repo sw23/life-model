@@ -198,7 +198,7 @@ Failure:
 ```json
 {"ok": false, "command": "run",
  "error": {"kind": "validation", "message": "1 validation error(s)",
-           "findings": [{"level": "error", "path": "people[0].state", "message": "...",
+           "findings": [{"level": "error", "path": "people[0].residency[0].state", "message": "...",
                          "fix": "...", "code": "unknown_state"}]}}
 ```
 

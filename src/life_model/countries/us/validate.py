@@ -35,24 +35,23 @@ US = "US"
 _NOT_FINANCIAL = frozenset({"Pension", "Annuity", "Trust"})
 
 
-def _first_country(p: Any, default: str) -> str:
-    """The country the spec person lives in in the first month (``default``: the household's default country)."""
-    from ...spec.fragments import region_values
-    from ...spec.residence import residence_country
+def _first_country(spec: Any, p: Any) -> str:
+    """The country the spec person lives in in the first month."""
+    from ...spec.residence import residences
 
-    return residence_country(p.country, region_values(p), default)
+    return residences(p, spec.meta)[0].country
 
 
-def _citizenships(p: Any, default: str) -> "list[tuple[str, str]]":
+def _citizenships(spec: Any, p: Any) -> "list[tuple[str, str]]":
     """``(country, kind)`` of each citizenship the spec person lists (the default: their first residence country)."""
     listed = getattr(p, "citizenship", None)
     if not listed:
-        return [(_first_country(p, default), "citizen")]
+        return [(_first_country(spec, p), "citizen")]
     return [(c, "citizen") if isinstance(c, str) else (c.country, c.kind) for c in listed]
 
 
-def _us_person(p: Any, default: str) -> bool:
-    return any(country == US for country, _ in _citizenships(p, default))
+def _us_person(spec: Any, p: Any) -> bool:
+    return any(country == US for country, _ in _citizenships(spec, p))
 
 
 def _residences(spec: Any, index: int, default: str) -> "list[tuple[int, str]]":
@@ -60,21 +59,10 @@ def _residences(spec: Any, index: int, default: str) -> "list[tuple[int, str]]":
     residence, its dated entries and the move events that name a residence (which move a spouse along)."""
     from ...model import month_index
     from ...spec.fragments import region_values
-    from ...spec.residence import pair_country, residence_country
+    from ...spec.residence import residence_country, residences
 
     p = spec.people[index]
-    meta = spec.meta
-    start_month = int(meta.start.split("-")[1]) if meta.start is not None else 1
-    found = [(month_index(meta.start_year, start_month), _first_country(p, default))]
-    for entry in p.residency or ():
-        if isinstance(entry, (list, tuple)):
-            when, country = entry[0], pair_country(default)
-        else:
-            country = residence_country(getattr(entry, "country", None), region_values(entry), default)
-            when = getattr(entry, "from_", None)
-        if when is not None:
-            year, month = (int(part) for part in str(when).split("-")[:2])
-            found.append((month_index(year, month), country))
+    found = [(place.month, place.country) for place in residences(p, spec.meta)]
     spouses = {p.id}
     for marriage in getattr(getattr(spec, "relationships", None), "marriages", None) or ():
         partners = set(getattr(marriage, "spouses", ()) or ())
@@ -158,9 +146,9 @@ def check_spec(spec: Any, config: Any) -> "Iterator[Any]":
     default = household_default(meta)
     end_year = meta.end_year if meta.end_year is not None else meta.start_year + 50
     for i, p in enumerate(spec.people):
-        if not _us_person(p, default):
+        if not _us_person(spec, p):
             continue
-        home = _first_country(p, default)
+        home = _first_country(spec, p)
         for k, item in enumerate(p.accounts):
             country = getattr(item, "country", None) or home
             if country == US:

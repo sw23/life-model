@@ -56,7 +56,7 @@ people:
     birth: '1986-01'
     gender: female
     retirement_age: 65
-    country: ZZ
+    residency: [{country: ZZ}]
     citizenship: [ZZ]
     spending: {amount_annual: 24000, growth_pct: economy}
     jobs:
@@ -72,7 +72,7 @@ people:
     birth: '1986-01'
     gender: male
     retirement_age: 65
-    country: ZZ
+    residency: [{country: ZZ}]
     citizenship: [ZZ]
     spending: {amount_annual: 6000, growth_pct: 0}
     jobs:
@@ -420,8 +420,8 @@ class TestMoveValidation(unittest.TestCase):
         found = validate_spec(loads(SPEC), config=_config())
         self.assertNotIn("spouses_in_different_countries", [f.code for f in found])  # the move takes Bo along
         separated = SPEC.replace(
-            "    country: ZZ\n    citizenship: [ZZ]\n    spending: {amount_annual: 6000",
-            "    country: ZY\n    citizenship: [ZZ]\n    spending: {amount_annual: 6000",
+            "    residency: [{country: ZZ}]\n    citizenship: [ZZ]\n    spending: {amount_annual: 6000",
+            "    residency: [{country: ZY}]\n    citizenship: [ZZ]\n    spending: {amount_annual: 6000",
         )
         found = [
             f for f in validate_spec(loads(separated), config=_config()) if f.code == "spouses_in_different_countries"

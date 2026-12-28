@@ -346,9 +346,10 @@ notes go in the git-ignored `CLAUDE.local.md`.
   a `tax_elections` item, a pension record a `public_pensions` entry, and an employer's or an account's fact is on the
   job or account. Moving or renaming a spec field raises `SPEC_VERSION`: extend `spec/migrate.py`, run
   `life-model migrate --write` on the repo's own specs, and update `docs/migrating-specs.md`.
-  `people[].healthcare` is a neutral block (only its `medicare` and `medicaid` switches are U.S. fields). The bare `state` spellings (`people[].state`, bare residency pairs,
-  `meta.default_state`, `Person(state=)`) name the country whose spec fragment keeps the field
-  (`spec.residence.legacy_owner`), and two fragments may not keep the same legacy field.
+  `people[].healthcare` is a neutral block (only its `medicare` and `medicaid` switches are U.S. fields). Where a spec
+  person lives is one list, `people[].residency`, which every reader takes from `spec.residence.residences`. `state`
+  without a `country`, `meta.default_state` and `Person(state=)` name the country whose spec fragment keeps the field
+  (`spec.residence.region_owner`), and two fragments may not keep the same legacy field.
 - **The neutral audit and the acceptance tests.** `tests/test_neutral_audit.py` scans the source of every module
   outside the packs and the tests for three kinds of violation: `import` (a pack, U.S. code at a legacy path, an
   alias module's target, a dynamic import whose name folds to a constant: `importlib.import_module`,

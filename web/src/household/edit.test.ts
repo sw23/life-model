@@ -12,6 +12,7 @@ import {
   EVENT_ACTIONS,
   type EventAction,
   freeId,
+  homeState,
   housingChoices,
   newHome,
   newHousehold,
@@ -24,13 +25,14 @@ import {
   setAge,
   setBirthMonth,
   setContribution,
+  setHomeState,
   setMarried,
   setPlanJob,
   setRetirementAge,
   setSavings,
   setYears,
 } from "./edit";
-import type { Household } from "./types";
+import type { Household, Residence } from "./types";
 
 const couple: Household = {
   spec_version: 2,
@@ -234,5 +236,22 @@ describe("household edits", () => {
     removeItem(couple, 0, "jobs", 0);
     addItem(couple, 1, "accounts", { kind: "bank" });
     expect(couple).toEqual(before);
+  });
+});
+
+describe("where a person lives", () => {
+  it("is the household's state until they have one", () => {
+    expect(homeState(couple.people[0])).toBe("");
+    const texan = setHomeState(couple, 0, "TX");
+    expect(texan.people[0].residency).toEqual([{ state: "TX" }]);
+    expect(homeState(texan.people[0])).toBe("TX");
+    expect(setHomeState(texan, 0, "").people[0]).not.toHaveProperty("residency");
+  });
+
+  it("is not a single state for someone who moves or lives abroad", () => {
+    const living = (residency: Residence[]) => homeState({ ...couple.people[0], residency });
+    expect(living([{ state: "CA" }, { from: "2030-01", state: "NY" }])).toBeUndefined();
+    expect(living([{ from: "2030-01", state: "NY" }])).toBeUndefined();
+    expect(living([{ country: "CA", province: "ON" }])).toBeUndefined();
   });
 });

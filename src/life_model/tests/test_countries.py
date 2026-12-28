@@ -266,7 +266,7 @@ class TestReportingCurrency(StubCountryCase):
         self.assertIsNone(meta.reporting_currency)
 
     def test_default_country_supplies_the_reporting_currency(self):
-        data = minimal(country="US")
+        data = minimal(residency=[{"country": "US"}])
         data["meta"]["default_country"] = "ZZ"
         # The U.S. household's dollars need a rate to ZZD, and the U.S. table past its last year the USD series.
         data["economy"] = {"currencies": {"USD": {}}, "fx": {"pairs": {"USD/ZZD": {"rate": 4}}}}
@@ -367,7 +367,7 @@ class TestDefaultCountry(StubCountryCase):
             LifeModel(start_year=2026, end_year=2026, default_country="QQ")
 
     def test_the_spec_meta_gives_the_model_its_default_country(self):
-        data = minimal(country="US")
+        data = minimal(residency=[{"country": "US"}])
         data["meta"]["default_country"] = "ZZ"
         data["economy"] = {"currencies": {"USD": {}}, "fx": {"pairs": {"USD/ZZD": {"rate": 4}}}}
         self.assertEqual(build_model(spec_of(data)).default_country, "ZZ")

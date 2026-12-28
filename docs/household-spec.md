@@ -58,7 +58,7 @@ The account kinds and events every country shares come from the core fragment (`
 
 Region field: `state`. Currency: USD.
 
-- Fields of the neutral models: `meta.default_state`, `people[].state`, `people[].residency`, `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].roth_conversion`, `people[].jobs[].payroll`, `people[].jobs[].sstb`, `estimated_payments`.
+- Fields of the neutral models: `meta.default_state`, `people[].residency[].state`, `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].roth_conversion`, `people[].jobs[].payroll`, `people[].jobs[].sstb`, `estimated_payments`.
 - Account kinds: `401k`, `traditional_ira`, `roth_ira`, `hsa`, `529`, `inherited_pretax`.
 - Public pensions (`people[].public_pensions`): `social_security`.
 - Tax elections (`tax_elections`): `foreign_earned_income_exclusion`, `nonresident_spouse_as_resident`, `married_filing_separately`.
@@ -109,7 +109,7 @@ Builds: `LifeModel`.
 | `start` | string (optional) | YYYY-MM | — | `LifeModel.start` | First simulated month (YYYY-MM), in start_year: a model started in October simulates three months of its first year. Defaults to January of start_year. |
 | `seed` | integer (optional) |  | — | `LifeModel.seed` | Random seed (stochastic economy and mortality draws). |
 | `scenario` | string (optional) |  | — | `LifeModel.scenario` | Named economic/regulatory scenario from life_model.config.scenarios (e.g. 'recession'). |
-| `default_state` | string (optional) |  | — | `config.tax.state.default_state` | Two-letter state of residence for people without their own 'state'. Must have a state tax pack (unknown codes are errors, never a silent flat 6%). |
+| `default_state` | string (optional) |  | — | `config.tax.state.default_state` | Two-letter state of residence for people without a residency. Must have a state tax pack (unknown codes are errors, never a silent flat 6%). |
 | `default_country` | string (optional) |  | — |  | ISO 3166-1 alpha-2 code of the country that supplies the household's defaults: the reporting currency and the country of a residence given without one. Defaults to US. An unknown code is an error. 'state' keeps meaning a U.S. state whatever the default. |
 | `reporting_currency` | string (optional) |  | — | `LifeModel.reporting_currency` | ISO 4217 code of the currency the results are reported in. Defaults to the default country's currency (USD). An unknown code is an error. |
 | `accepted_warnings` | list[string] (optional) |  | — |  | Validator warning codes the household keeps on purpose (e.g. [default_child_costs, cash_not_invested]): the validator drops them, so they do not fail --checks strict. Record why with the assumptions you report. Errors cannot be accepted. |
@@ -216,9 +216,7 @@ Builds: `Person`.
 | `birth_day` | integer (optional) |  | — | `Person.birth_day` | Day of the month of birth (needs birth). A person attains an age the day before the birthday: Social Security retirement benefits can start in the first month the person is 62 throughout, the birth month for a birthday on the 1st or 2nd, else the month after (unset: the month after); a birthday on the 1st reaches full retirement age and 70 a month before the birth month, and January 1st takes the previous birth year's full retirement age. |
 | `gender` | `"male"` \\| `"female"` \\| `"other"` |  | `"other"` | `Person.gender` | Gender at birth for the mortality table ('other' blends). |
 | `retirement_age` | number | age | **required** | `Person.retirement_age` | Age at which every job stops. |
-| `state` | string (optional) |  | — | `Person.state` | Two-letter state of residence with a state tax pack, or 'DEFAULT' (the flat default rate, chosen deliberately); defaults to meta.default_state. A state without a pack is an error. |
-| `country` | string (optional) |  | — | `Person.country` | Country of residence in the first month (ISO 3166-1 alpha-2); unset is meta.default_country (the United States unless set), and unset with 'state' is the United States, whose region field is 'state'. Another country's region is given in its own field (see Countries), and a U.S. state with another country is an error. |
-| `residency` | list[list[string, string] \\| [Residence](#residence)] (optional) |  | — | `Person.residency` | Moves: [[YYYY-MM, state], ...] (a U.S. state) or {from: YYYY-MM, country: XX, <region field>: ...} entries (any country's residence entry; see Countries), the residence from each month on (before the first, 'country' and 'state'). A year with a move files part-year state returns: wages by the months worked in each state, other income by residence when received. |
+| `residency` | list[[Residence](#residence)] (optional) |  | — | `Person.residency` | Where the person lives, in order: the residence when the run starts, then each move, such as [{state: CA}, {from: 2027-07, state: NY}]. Before the first 'from' (and without residency) the person lives in meta.default_state or meta.default_country. A year with a move files part-year state returns: wages by the months worked in each state, other income by residence when received. |
 | `prior_residence` | list[[PriorResidence](#priorresidence)] (optional) |  | — | `Person.prior_residence` | Years lived in each country before the run, one entry a country. |
 | `citizenship` | list[string \\| [Citizenship](#citizenship)] (optional) |  | — | `Person.citizenships` | Citizenships: country codes, or {country, kind, from} entries. Unset: a citizen of the first residence country only (the validator warns when the household involves more than one country). |
 | `mortality` | `"immortal"` \\| `"stochastic"` \\| `"fixed_age"` |  | `"immortal"` | `Person.mortality_mode` | How death is decided each year. |
@@ -237,16 +235,15 @@ Builds: `Person`.
 | `contribution_plans` | list[[ContributionPlan](#contributionplan)] (optional) |  | — | `ContributionPlan` | Recurring contributions (person.add_contribution_plan). |
 | `savings_policy` | [SavingsPolicy](#savingspolicy) (optional) |  | — | `SavingsPolicy` | Surplus sweep above a cash floor (person.savings_policy). |
 | `roth_conversion` | [RothConversion](#rothconversion) (optional) |  | — | `RothConversionPolicy` | A standing yearly Roth conversion (person.roth_conversion_policy). |
-| `province` | string (optional) |  | — |  | Region of residence in the first month with country CA: the province code (see Countries). Any of the 13 province and territory codes validates, but a Canadian residence needs a province with a tax pack: Ontario (ON). |
 
 ## Residence
 
-A residence from a month on, in any country: {from: YYYY-MM, country: XX, <region field>: ...} (the object form of people[].residency). The region goes in the country's own field (see Countries); another country's is an error.
+Where a person lives from a month on, in any country: {from: YYYY-MM, country: XX, <region field>: ...}, an item of people[].residency. The region goes in the country's own field (see Countries); another country's is an error.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `from` | string | YYYY-MM | **required** |  | The month the residence starts (YYYY-MM). |
-| `country` | string |  | **required** |  | Country of residence (ISO 3166-1 alpha-2). |
+| `from` | string (optional) | YYYY-MM | — |  | The month the residence starts (YYYY-MM). Only the first residence may leave it out: the person already lives there when the run starts. |
+| `country` | string (optional) |  | — | `Person.country` | Country of residence (ISO 3166-1 alpha-2); unset is meta.default_country (the United States unless set), and unset with 'state' is the United States, whose region field is 'state'. A U.S. state with another country is an error. |
 | `state` | string (optional) |  | — |  | Region of residence with country US: the state code (see Countries). A state with a state tax pack, or 'DEFAULT'; unset is meta.default_state, and a state without a pack is an error. |
 | `province` | string (optional) |  | — |  | Region of residence with country CA: the province code (see Countries). Any of the 13 province and territory codes validates, but a Canadian residence needs a province with a tax pack: Ontario (ON). |
 
@@ -1530,9 +1527,9 @@ Move: change state (or country) of residence. What happens to the homes is its o
 | `person` | string |  | **required** |  | Person the event applies to. |
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"move"` |  | **required** |  |  |
-| `state` | string (optional) |  | — |  | New two-letter state (applies to the person and their spouse). |
 | `country` | string (optional) |  | — |  | New country of residence (ISO 3166-1 alpha-2; applies to the person and their spouse); unset with 'state' is the United States, unset with another region field meta.default_country. Its region goes in its own field (see Countries). |
 | `new_spending` | [Spending](#spending) (optional) |  | — | `Person.move` | On a move to another country: the mover's new living spending, in the new country's currency (replacing their budget; the spouse's is converted). Unset, the budget is converted at that month's exchange rate (the validator warns) and grows with the new currency's inflation after the move. |
+| `state` | string (optional) |  | — |  | New region of residence with country US: the state code (see Countries). A state with a state tax pack, or 'DEFAULT'; unset is meta.default_state, and a state without a pack is an error. |
 | `province` | string (optional) |  | — |  | New region of residence with country CA: the province code (see Countries). Any of the 13 province and territory codes validates, but a Canadian residence needs a province with a tax pack: Ontario (ON). |
 
 ## BuyHomeEvent

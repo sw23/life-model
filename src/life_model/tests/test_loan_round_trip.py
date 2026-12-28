@@ -31,7 +31,7 @@ def _spec(**loan) -> HouseholdSpec:
                     "name": "Sam",
                     "age": 25,
                     "retirement_age": 67,
-                    "state": "TX",
+                    "residency": [{"state": "TX"}],
                     "spending": {"amount_annual": 30000},
                     "jobs": [{"id": "job", "company": "Example Analytics", "salary_annual": 60000}],
                     "accounts": [{"kind": "bank", "balance": 50000}],

@@ -535,7 +535,7 @@ class TestSupportedTools(unittest.TestCase):
         from .stub_residence import register_stubland
 
         register_stubland(self)
-        spec = spec_of(minimal(country="ZZ", district="N"))
+        spec = spec_of(minimal(residency=[{"country": "ZZ", "district": "N"}]))
         with self.assertRaisesRegex(UnsupportedJurisdictionError, "reconcile supports only US households"):
             run_for_reconciliation(spec, 2026)
 
@@ -551,12 +551,12 @@ class TestSupportedTools(unittest.TestCase):
 
         register_stub_countries(self)
         self.assertEqual(tool_countries()["zz_statement"], frozenset({"ZZ"}))
-        zz_only = {"people": [{"name": "Rae", "country": "ZZ"}]}
+        zz_only = {"people": [{"name": "Rae", "residency": [{"country": "ZZ"}]}]}
         self.assertEqual(supported_tools(zz_only), frozenset({*EVERY_COUNTRY_TOOLS, "zz_statement"}))
         require_tool("zz_statement", zz_only)
         with self.assertRaisesRegex(UnsupportedJurisdictionError, r"^the dashboard supports only US households"):
             require_tool("dashboard", zz_only)
-        both = {"people": [{"name": "Rae", "country": "ZZ", "citizenship": ["US"]}]}
+        both = {"people": [{"name": "Rae", "residency": [{"country": "ZZ"}], "citizenship": ["US"]}]}
         self.assertEqual(supported_tools(both), frozenset(EVERY_COUNTRY_TOOLS))
         with self.assertRaisesRegex(UnsupportedJurisdictionError, r"^zz_statement supports only ZZ households"):
             require_tool("zz_statement", both)
