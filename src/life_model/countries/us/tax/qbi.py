@@ -6,8 +6,9 @@
 """Qualified business income deduction (IRC §199A; Forms 8995 and 8995-A).
 
 The model's businesses are sole proprietorships with no W-2 employees and no qualified property
-(UBIA), so above the threshold the wage/UBIA limit is $0: a non-SSTB's deduction phases down to $0
-over the phase-in range (Form 8995-A Part III), and an SSTB's QBI itself phases out (Schedule A).
+(UBIA), so above the threshold the wage/UBIA limit is $0: a business's deduction phases down to $0
+over the phase-in range (Form 8995-A Part III). The income of a specified service trade or business
+(SSTB) itself phases out over the same range too (Schedule A).
 """
 
 from dataclasses import dataclass
@@ -23,6 +24,7 @@ if TYPE_CHECKING:
 class QBIDeduction:
     """The deduction and the lines it was figured from."""
 
+    #: The income that counts: an SSTB's after its phase-out (Form 8995 line 1; 8995-A line 2).
     qbi: float = 0.0
     #: 20% of QBI after the above-threshold limits (Form 8995 line 5 / 8995-A line 15).
     component: float = 0.0
@@ -47,44 +49,36 @@ def qbi_deduction(
     filing_status: FilingStatus,
     params: "QBIYear | None",
     *,
-    sstb: bool = False,
-    w2_wages: float = 0.0,
-    ubia: float = 0.0,
+    sstb_qbi: float = 0.0,
 ) -> QBIDeduction:
-    """The §199A deduction for one return with one qualified business.
+    """The §199A deduction for one return.
+
+    With the wage/UBIA limit at $0 for every business, only the sum of the businesses' counted income matters: a loss
+    in one offsets the others' income (Form 8995-A Schedule C).
 
     Args:
-        qbi: Qualified business income: net profit less the deductible part of SE tax and the
-            self-employed retirement-plan deduction attributable to the business.
+        qbi: Qualified business income of all the return's businesses: net profit less the deductible part of
+            SE tax and the self-employed retirement-plan deductions.
         taxable_income_before: Taxable income before the QBI deduction (Form 8995 line 11).
         net_capital_gain: Net capital gain plus qualified dividends (line 12).
         filing_status: The return's status (selects the threshold).
         params: The year's §199A parameters (None: the deduction is off).
-        sstb: Whether the business is a specified service trade or business.
-        w2_wages: W-2 wages the business paid (0 for the model's sole proprietors).
-        ubia: Unadjusted basis of qualified property (0 here).
+        sstb_qbi: The part of ``qbi`` from specified service trades or businesses.
     """
-    if params is None or qbi <= 0:
+    if params is None:
         return QBIDeduction(qbi=qbi, taxable_income_before=taxable_income_before)
     rate = params.rate / 100
     threshold, phase_in = _threshold(params, filing_status)
     excess = max(0.0, taxable_income_before - threshold)
     applicable = min(1.0, excess / phase_in) if phase_in > 0 else (1.0 if excess > 0 else 0.0)
-    wage_limit = max(0.5 * w2_wages, 0.25 * w2_wages + 0.025 * ubia)
-    if excess <= 0:
-        component = rate * qbi
-    else:
-        # Form 8995-A Schedule A: an SSTB counts only (1 - applicable percentage) of its QBI and wages.
-        share = (1.0 - applicable) if sstb else 1.0
-        tentative = rate * qbi * share
-        limit = wage_limit * share
-        if applicable >= 1.0:
-            component = min(tentative, limit)
-        elif tentative > limit:
-            # Form 8995-A Part III: the reduction is the applicable percentage of the excess over the limit.
-            component = tentative - (tentative - limit) * applicable
-        else:
-            component = tentative
+    # Form 8995-A Schedule A: an SSTB counts only (1 - applicable percentage) of its income or loss. Above the range it
+    # is not a qualified trade or business at all (§199A(d)(1)(A)), so it can't earn the minimum deduction either.
+    qbi -= sstb_qbi * applicable
+    if qbi <= 0:
+        return QBIDeduction(qbi=qbi, taxable_income_before=taxable_income_before)
+    # Form 8995-A Part III: the reduction is the applicable percentage of the excess over the $0 limit.
+    tentative = rate * qbi
+    component = tentative - tentative * applicable
     income_limit = max(0.0, taxable_income_before - max(0.0, net_capital_gain)) * rate
     deduction = max(0.0, min(component, income_limit))
     if params.minimum_deduction and qbi >= params.minimum_qbi:

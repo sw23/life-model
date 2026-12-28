@@ -256,19 +256,46 @@ def _top_bracket_start(unit: "USFilingUnit") -> float:
     return float(brackets[-2][1]) if len(brackets) > 1 else float("inf")
 
 
-def _qbi_amount(unit: "USFilingUnit") -> float:
-    """Qualified business income: net profit less the deductible half of SE tax and the self-employed
-    plan deduction (both already on the ledger as adjustments)."""
+def _qbi_amounts(unit: "USFilingUnit") -> tuple[float, float]:
+    """Qualified business income: net profit less the deductible half of SE tax and the self-employed plan deduction
+    (both already on the ledger as adjustments). Returns the return's total and the part from specified service
+    businesses."""
     profit = sum(ledger_self_employment_income(m.income) for m in unit.members)
-    if profit <= 0:
-        return profit
     adjustments = sum(
         -e.amount
         for m in unit.members
         for e in m.income.legacy_entries()
         if e.income_type == IncomeType.ORDINARY and e.source in (SE_DEDUCTION_SOURCE, SELF_EMPLOYED_PLAN_SOURCE)
     )
-    return profit - adjustments
+    return profit - adjustments, sum(_sstb_qbi(m) for m in unit.members)
+
+
+def _sstb_qbi(member: "Person") -> float:
+    """The member's qualified business income from specified service businesses: each one's profit and plan deduction,
+    and its share, by profit, of the SE tax deduction (Reg. §1.199A-3(b)(1)(vi))."""
+    entries = member.income.legacy_entries()
+    profits: dict[int, float] = {}
+    service: set[int] = set()
+    for e in entries:
+        if e.income_type == IncomeType.SELF_EMPLOYMENT:
+            profits[id(e.origin)] = profits.get(id(e.origin), 0.0) + e.amount
+            if _is_sstb(e.origin):
+                service.add(id(e.origin))
+    if not service:
+        return 0.0
+    total = sum(p for p in profits.values() if p > 0)
+    share = sum(p for key, p in profits.items() if p > 0 and key in service) / total if total > 0 else 0.0
+    qbi = sum(profits[key] for key in service)
+    for e in entries:
+        if e.income_type == IncomeType.ORDINARY and e.source == SE_DEDUCTION_SOURCE:
+            qbi += e.amount * share
+        elif e.income_type == IncomeType.ORDINARY and e.source == SELF_EMPLOYED_PLAN_SOURCE and _is_sstb(e.origin):
+            qbi += e.amount
+    return qbi
+
+
+def _is_sstb(business: object) -> bool:
+    return bool(getattr(getattr(business, "pay", None), "sstb", False))
 
 
 def plan_deductions(
@@ -291,10 +318,13 @@ def plan_deductions(
     year = unit.members[0].model.year
     non_itemizer = charitable.non_itemizer if charitable is not None else 0.0
     params = unit.config.tax.federal.qbi
+    business, service_business = _qbi_amounts(unit)
 
     def qbi_for(itemize_now: bool) -> QBIDeduction:
         before = agi - (itemized if itemize_now else standard + non_itemizer) - senior
-        return qbi_deduction(_qbi_amount(unit), max(0.0, before), preferential, unit.filing_status, params)
+        return qbi_deduction(
+            business, max(0.0, before), preferential, unit.filing_status, params, sstb_qbi=service_business
+        )
 
     itemize = itemized > standard + non_itemizer
     qbi = qbi_for(itemize)
