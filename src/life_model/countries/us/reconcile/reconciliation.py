@@ -50,6 +50,7 @@ from typing import TYPE_CHECKING, Any
 from ....currency import format_money
 from ....ledger import FlowKind, account_label
 from ..profile import us_record
+from ..tax.net_operating_loss import SOURCE as NOL_SOURCE
 
 if TYPE_CHECKING:
     from ....model import LifeModel
@@ -372,10 +373,11 @@ def schedule_lines(r: "TaxReturn") -> dict[str, dict[str, float]]:
     adjustments = r.adjustments
     nonrefundable = r.credits_nonrefundable
     refundable = r.credits_refundable
-    other_8z = sum(amount for source, amount in r.other_income_by_source.items() if source != "hsa")
+    other_8z = sum(amount for source, amount in r.other_income_by_source.items() if source not in ("hsa", NOL_SOURCE))
     schedules: dict[str, dict[str, float]] = {
         "1": {
             "3": r.business_income,
+            "8a": r.other_income_by_source.get(NOL_SOURCE, 0.0),
             "8f": r.other_income_by_source.get("hsa", 0.0),
             "8z": other_8z,
             "9": r.other_income,

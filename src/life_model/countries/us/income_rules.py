@@ -27,10 +27,11 @@ another tax system reads. ``life_model.tax.income`` keeps the grouping names, :d
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING
 
-from ...tax.income import IncomeType, entry_in
+from ...tax.income import IncomeEntry, IncomeType, entry_in
+from .tax.net_operating_loss import SOURCE as NET_OPERATING_LOSS_SOURCE
 
 if TYPE_CHECKING:
-    from ...tax.income import IncomeEntry, IncomeLedger
+    from ...tax.income import IncomeLedger
 
 __all__ = [
     "NET_INVESTMENT_TYPES",
@@ -46,6 +47,7 @@ __all__ = [
     "ordinary_taxable",
     "preferential_income",
     "retirement_income",
+    "set_net_operating_loss",
     "set_taxable_social_security",
     "state_exempt_interest",
     "totals_by_type_and_month",
@@ -204,6 +206,22 @@ def set_taxable_social_security(ledger: "IncomeLedger", taxable: float) -> None:
             entry.amount = share
         else:
             ledger._us_taxable_shares[id(entry)] = (entry, share)
+
+
+def set_net_operating_loss(ledger: "IncomeLedger", amount: float) -> None:
+    """Set the year's net operating loss deduction on the ledger (negative ordinary income, booked in December).
+
+    Like the taxable share of Social Security, every tax computation figures it again and records it here, so it does
+    not count as a change to the ledger (:attr:`~life_model.tax.income.IncomeLedger.version`)."""
+    recorded = [e for e in ledger.entries if e.source == NET_OPERATING_LOSS_SOURCE]
+    if not recorded and amount:
+        recorded = [
+            IncomeEntry(IncomeType.ORDINARY, 0.0, source=NET_OPERATING_LOSS_SOURCE, month=12, currency=US_TAX_CURRENCY)
+        ]
+        ledger.entries.extend(recorded)
+    for index, entry in enumerate(recorded):
+        # A projection's scaled copy of the entry (the ones after the first) adds nothing.
+        entry.amount = -amount if index == 0 and amount else 0.0
 
 
 def add_deduction(ledger: "IncomeLedger", amount: float, *, source: str = "adjustment") -> None:

@@ -177,7 +177,7 @@ named by `Currency.unit_name` ("nominal dollars") or by the code ("nominal ZZD")
 | `long_term_gains` | `float` | Net long-term gain taxed (after netting). |
 | `capital_loss_deduction` | `float` | Net capital loss deducted against ordinary income (up to $3,000). |
 | `capital_gain_or_loss` | `float` | Line 7: net gain, or the deductible loss as a negative number. |
-| `other_income` | `float` | Other income (non-medical HSA draws, 529 earnings, forgiven debt, ...). |
+| `other_income` | `float` | Other income (non-medical HSA draws, 529 earnings, forgiven debt, ...), less a net operating loss deduction. |
 | `other_income_by_source` | `dict` | ``other_income`` by source. |
 | `total_income` | `float` | Line 9: sum of the income lines above (excluding tax-exempt interest). |
 | `adjustments` | `dict` | Above-the-line adjustments by source (IRA, HSA, student-loan interest, half of SE tax, self-employed plan). |
@@ -218,7 +218,7 @@ named by `Currency.unit_name` ("nominal dollars") or by the code ("nominal ZZD")
 | `additional_standard_deduction` | `float` | The §63(f) part of ``standard_deduction`` (members 65+). |
 | `charitable_deduction_non_itemizer` | `float` | Non-itemizer cash charitable deduction (2026+, line 12f). |
 | `itemized_limitation` | `float` | §68 reduction of itemized deductions (2026+, 2/37 rule). |
-| `qualified_business_income` | `float` | Qualified business income (profit less half of SE tax and the self-employed plan; a specified service business counts a share that phases out with taxable income). |
+| `qualified_business_income` | `float` | Qualified business income (profit less half of SE tax and the self-employed plan; a specified service business counts a share that phases out with taxable income), less the losses carried in; a negative amount is carried to the next year. |
 | `qbi_deduction` | `float` | Qualified business income deduction (Form 8995). |
 | `kiddie_tax` | `float` | Form 8814 tax on a child's interest and dividends (part of line 16). |
 | `alternative_minimum_taxable_income` | `float` | Form 6251 line 4. |

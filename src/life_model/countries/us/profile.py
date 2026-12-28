@@ -6,7 +6,7 @@
 """The U.S. part of a person: the federal tax state that follows them across years.
 
 :class:`USProfile` is the U.S. pack's ``Country.profile_factory``, so ``person.profile("US")`` is one. It
-holds the filing election, the returns and the AGI by year, the carryforwards (capital losses, charitable
+holds the filing election, the returns and the AGI by year, the carryforwards (capital and business losses, charitable
 gifts, the minimum tax credit), the saver's-credit distribution lookback, the estimated-payment policy, the
 year's withholding and estimated payments, the balance due or refund of the last return, and what the year's limits
 count (elective deferrals, Roth conversions, HSA reimbursements, qualified charitable distributions).
@@ -72,6 +72,10 @@ class USProfile(CountryProfile):
         self.charitable_property_carryforwards: list[tuple[int, float]] = []
         #: Capital losses beyond the year's ordinary offset, carried to later years.
         self.capital_loss_carryforward: float = 0.0
+        #: Net operating losses carried to later years (:mod:`~life_model.countries.us.tax.net_operating_loss`).
+        self.net_operating_loss_carryforward: float = 0.0
+        #: Losses of qualified businesses that reduce later years' qualified business income (IRC §199A(c)(2)).
+        self.qbi_loss_carryforward: float = 0.0
         #: The minimum tax credit carried to later years (Form 8801), held by a return's head.
         self.amt_credit_carryforward: float = 0.0
         #: Taxable retirement distributions by year, for the saver's-credit testing period (Form 8880).

@@ -38,6 +38,7 @@ from .income_rules import (
     ledger_social_security_benefits,
     ledger_tax_exempt_interest,
     ledger_taxable_social_security,
+    set_net_operating_loss,
     set_taxable_social_security,
 )
 from .profile import us_profile, us_record
@@ -45,6 +46,7 @@ from .tax.deductions import additional_standard_deduction, charitable_deduction,
 from .tax.federal import FilingStatus, get_federal_standard_deduction
 from .tax.household import (
     SE_DEDUCTION_SOURCE,
+    DeductionPlan,
     dependent_counts,
     finish_federal,
     has_dependent_child,
@@ -55,6 +57,7 @@ from .tax.household import (
     se_profits,
     ss_wages,
 )
+from .tax.net_operating_loss import net_operating_loss_deduction
 from .tax.return_record import TaxReturn, build_tax_return
 from .tax.state import StateHousehold, StateMember, StateTaxDetail
 from .tax.tax import TaxesDue, compute_taxes
@@ -598,6 +601,54 @@ class USFilingUnit:
         for member in self.members:
             set_taxable_social_security(member.income, taxable * benefits[member.unique_id] / total)
 
+    def _deduction_plan(self, agi: float, prospective: float, preferential: float, state_tax: float) -> DeductionPlan:
+        """The deductions of a return with ``agi``, which includes the ``prospective`` ordinary income."""
+        standard, itemized, senior = self._deduction_parts(prospective, state_tax)
+        return plan_deductions(
+            self,
+            agi,
+            standard,
+            itemized,
+            senior,
+            preferential,
+            additional_standard=(
+                additional_standard_deduction(self.members, self.filing_status, self.config) if standard > 0 else 0.0
+            ),
+            charitable=self.charitable(prospective),
+        )
+
+    def post_net_operating_loss(
+        self,
+        additional_income: float = 0.0,
+        *,
+        additional_preferential: float = 0.0,
+        additional_short_term: float = 0.0,
+    ) -> None:
+        """Record the return's net operating loss deduction (Schedule 1 line 8a) on the members' ledgers, split by what
+        each carries, so every base that reads the ledger sees it. Its limit is on the taxable income without it, so
+        it is figured on a return without it, with the prospective income (:meth:`get_income_taxes_due`)."""
+        carried = {m.unique_id: us_profile(m).net_operating_loss_carryforward for m in self.members}
+        total = sum(carried.values())
+        if total <= 0:
+            return
+        prospective = additional_income + additional_short_term
+        preferential = self.preferential_income + additional_preferential
+        for member in self.members:
+            set_net_operating_loss(member.income, 0.0)
+        self._post_taxable_social_security(prospective, additional_preferential)
+        state_tax = self._state_income_tax_detail(
+            additional_income,
+            additional_preferential=additional_preferential,
+            additional_short_term=additional_short_term,
+        ).tax
+        agi = max(self.taxable_income + prospective + preferential, 0.0)
+        plan = self._deduction_plan(agi, prospective, preferential, state_tax)
+        deduction = net_operating_loss_deduction(total, agi - (plan.total - plan.qbi.deduction))
+        for member in self.members:
+            set_net_operating_loss(member.income, deduction * carried[member.unique_id] / total)
+        # The deduction is in the income that decides the taxable share of the benefits (§86(b)(2)).
+        self._post_taxable_social_security(prospective, additional_preferential)
+
     def get_income_taxes_due(
         self,
         additional_income: float = 0,
@@ -606,9 +657,14 @@ class USFilingUnit:
         additional_short_term: float = 0.0,
     ) -> TaxesDue:
         self.computations += 1
-        # The taxable share of Social Security depends on everything else on the return, including
-        # the prospective amounts being sized, so it is (re)computed first.
+        # The taxable share of Social Security and the net operating loss deduction depend on everything else on the
+        # return, including the prospective amounts being sized, so they are (re)computed first.
         self._post_taxable_social_security(additional_income + additional_short_term, additional_preferential)
+        self.post_net_operating_loss(
+            additional_income,
+            additional_preferential=additional_preferential,
+            additional_short_term=additional_short_term,
+        )
         # ``additional_income`` models a prospective pre-tax 401k withdrawal: it is ordinary
         # income but not FICA wages, so it is not added to the per-member wage bases. It does
         # enter the deduction computation — the medical floor is income-dependent
@@ -630,20 +686,7 @@ class USFilingUnit:
         prospective = additional_income + additional_short_term
         preferential = self.preferential_income + additional_preferential
         agi = max(ordinary_income + preferential, 0.0)
-        standard, itemized, senior = self._deduction_parts(prospective, state_tax)
-        charity = self.charitable(prospective)
-        plan = plan_deductions(
-            self,
-            agi,
-            standard,
-            itemized,
-            senior,
-            preferential,
-            additional_standard=(
-                additional_standard_deduction(self.members, self.filing_status, self.config) if standard > 0 else 0.0
-            ),
-            charitable=charity,
-        )
+        plan = self._deduction_plan(agi, prospective, preferential, state_tax)
         taxes = compute_taxes(
             ordinary_income,
             plan.total,
@@ -660,14 +703,14 @@ class USFilingUnit:
         if self.abroad is not None:
             self.abroad.stack(taxes, self.filing_status, self.config)
         taxes.state_detail = state_detail
-        taxes.standard_deduction = standard
+        taxes.standard_deduction = plan.standard
         taxes.itemized_deduction = plan.itemized
-        taxes.senior_deduction = senior
+        taxes.senior_deduction = plan.senior
         taxes.additional_standard_deduction = plan.additional_standard
         taxes.qbi_deduction = plan.qbi.deduction
         taxes.qbi_detail = plan.qbi
         taxes.charitable_non_itemizer = plan.non_itemizer_charitable
-        taxes.charitable = charity
+        taxes.charitable = plan.charitable
         taxes.itemized_limitation = plan.itemized_limitation
         taxes.itemize = plan.itemize
         # The Form 8814 tax, AMT and every credit (Form 1040 order; countries/us/tax/credits.py). Computed here, the
