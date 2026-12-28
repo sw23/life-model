@@ -243,7 +243,7 @@ The [docs site](https://life-model.readthedocs.io/) is built by Read the Docs fr
 `.readthedocs.yaml`: `latest` follows `main`, and `stable` follows the newest release
 tag (v0.6.0 and older tags have no `.readthedocs.yaml`, so they cannot be built).
 
-A copy of the docs is also on [GitHub Pages](https://sw23.github.io/life-model/),
-updated by each PyPI release. To update it between releases, or again after a failed
-deploy, dispatch the `Docs` workflow from `main` or a release tag (v0.6.0 and older
-tags cannot be used): `gh workflow run docs.yml --ref main`.
+The [web app](https://sw23.github.io/life-model/) ([web/](web/README.md)) is on GitHub
+Pages, updated by each PyPI release. To update it between releases, or again after a
+failed deploy, dispatch the `Web app` workflow from `main` or a release tag (v0.6.0 and
+older tags cannot be used): `gh workflow run app.yml --ref main`.

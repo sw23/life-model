@@ -1,0 +1,67 @@
+import type { Household } from "../household/types";
+
+export interface Finding {
+  level: "error" | "warning";
+  path: string;
+  message: string;
+  fix: string | null;
+  code: string;
+}
+
+export interface YearRow {
+  Year: number;
+  /** Pay: salaries, bonuses, stock and business profit. */
+  Income: number;
+  /** Public and private pensions, and insurance payouts. Absent for a household with several currencies. */
+  Benefits?: number;
+  Taxes: number;
+  Spending: number;
+  Housing: number;
+  "Bank Balance": number;
+  Debt: number;
+  "Net Worth": number;
+}
+
+export interface Summary {
+  years: [number, number];
+  final_year: number;
+  final_net_worth: number;
+  totals: Record<string, number>;
+  shortfall_years: number[];
+  conservation_failures: number[];
+  /** Set when the household does not report in U.S. dollars. */
+  currency?: string;
+  yearly: YearRow[];
+}
+
+export interface RunOutcome {
+  findings: Finding[];
+  /** Both are null when the household has errors. */
+  nominal: Summary | null;
+  real: Summary | null;
+}
+
+export interface Example {
+  name: string;
+  title: string;
+  description: string;
+}
+
+export interface Catalog {
+  examples: Example[];
+  states: string[];
+  /** Percent, for a person in a state that is not in `states`. */
+  flatStateRate: number;
+}
+
+/** What the app needs from life-model, wherever it runs. */
+export interface Engine {
+  catalog(): Promise<Catalog>;
+  example(name: string): Promise<Household>;
+  parse(text: string): Promise<{ household: Household | null; findings: Finding[] }>;
+  toYaml(household: Household): Promise<string>;
+  run(household: Household): Promise<RunOutcome>;
+  /** A markdown account of a year of the last run. */
+  explain(year: number): Promise<string>;
+  dispose(): void;
+}

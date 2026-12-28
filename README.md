@@ -80,6 +80,11 @@ The [example notebook](https://github.com/sw23/life-model/blob/main/ExampleSimul
 `pip install 'life-model[mcp]'` adds an [MCP](https://modelcontextprotocol.io) server, `life-model mcp`, for Claude Code
 and other clients. [Command line, Python and MCP][cli] covers the setup.
 
+### Web app
+
+The [web app](https://sw23.github.io/life-model/) builds a household in a form and simulates it in your browser, with
+nothing to install. The household stays on your computer.
+
 ### Dashboard
 
 The [web dashboard][dashboard] runs simulations without code. It needs a clone of this repository.

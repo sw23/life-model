@@ -1,0 +1,78 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""The web app's Python bridge: ``python -m pytest web/tests``."""
+
+import importlib.util
+import json
+import unittest
+from pathlib import Path
+
+from life_model import api
+
+BRIDGE = Path(__file__).resolve().parents[1] / "src" / "engine" / "bridge.py"
+
+
+def load_bridge():
+    spec = importlib.util.spec_from_file_location("web_bridge", BRIDGE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class TestBridge(unittest.TestCase):
+    def setUp(self):
+        self.bridge = load_bridge()
+
+    def call(self, method, *args):
+        return json.loads(self.bridge.call(method, json.dumps(args)))
+
+    def test_every_example_runs_with_the_package_numbers(self):
+        for row in self.call("catalog")["value"]["examples"]:
+            with self.subTest(row["name"]):
+                household = self.call("example", row["name"])["value"]
+                outcome = self.call("run", household)["value"]
+                seed = household["meta"].get("seed", self.bridge.DEFAULT_SEED)
+                expected = api.summarize(api.run(api.example_spec(row["name"]), seed=seed))
+                benefits = [row.pop("Benefits") for row in outcome["nominal"]["yearly"]]
+                self.assertEqual(outcome["nominal"], json.loads(json.dumps(expected)))
+                self.assertGreater(max(benefits), 0)  # every example reaches retirement
+                self.assertEqual(outcome["real"]["dollars"], "real")
+
+    def test_yaml_round_trip(self):
+        household = self.call("example", "married_homeowners")["value"]
+        text = self.call("toYaml", household)["value"]
+        self.assertEqual(self.call("parse", text)["value"], {"household": household, "findings": []})
+
+    def test_errors_come_back_as_findings(self):
+        household = self.call("example", "single_renter")["value"]
+        household["people"][0]["age"] = 50  # no longer matches the birth month
+        outcome = self.call("run", household)["value"]
+        self.assertIsNone(outcome["nominal"])
+        self.assertIn("birth_age_mismatch", [finding["code"] for finding in outcome["findings"]])
+
+    def test_last_year_before_the_first(self):
+        household = self.call("example", "single_renter")["value"]
+        household["meta"]["end_year"] = household["meta"]["start_year"] - 1
+        outcome = self.call("run", household)["value"]
+        self.assertIsNone(outcome["nominal"])
+        self.assertEqual(outcome["findings"][-1]["path"], "meta.end_year")
+
+    def test_unreadable_text(self):
+        for text in ("a: [1", "just words", "", "people: 3"):
+            with self.subTest(text):
+                parsed = self.call("parse", text)["value"]
+                self.assertIsNone(parsed["household"])
+                self.assertTrue(parsed["findings"])
+
+    def test_explain_uses_the_last_run(self):
+        self.assertIn("Nothing has been simulated", self.call("explain", 2030)["error"])
+        self.call("run", self.call("example", "retiree_couple")["value"])
+        self.assertTrue(self.call("explain", 2030)["value"].startswith("# 2030"))
+        self.assertIn("outside the simulated years", self.call("explain", 1990)["error"])
+
+
+if __name__ == "__main__":
+    unittest.main()

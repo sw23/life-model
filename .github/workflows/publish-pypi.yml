@@ -67,8 +67,8 @@ jobs:
       run: >-
         gh release upload "$GITHUB_REF_NAME" dist/** --repo "$GITHUB_REPOSITORY"
 
-  docs:
-    name: Publish the docs site
+  app:
+    name: Publish the web app
     # Called from here because GitHub starts no workflow from a release made with GITHUB_TOKEN.
     needs:
     - github-release
@@ -76,4 +76,4 @@ jobs:
       contents: read
       pages: write # to deploy to GitHub Pages
       id-token: write # to prove where the deployment comes from
-    uses: ./.github/workflows/docs.yml
+    uses: ./.github/workflows/app.yml

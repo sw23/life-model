@@ -49,3 +49,14 @@ updates:
       pre-commit-hooks:
         patterns:
           - "*"
+  - package-ecosystem: "npm"
+    directory: "/web"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
+    groups:
+      web-dependencies:
+        patterns:
+          - "*"

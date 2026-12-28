@@ -1,0 +1,124 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""The web app's calls into life-model. Each takes and returns JSON text; the simulation stays in the package."""
+
+import json
+import warnings
+from typing import Any
+
+import yaml
+
+from life_model import api
+from life_model.config.financial_config import FinancialConfig
+from life_model.countries.us.config import DEFAULT_STATE_KEY
+from life_model.spec import dumps
+from life_model.spec.io import to_data
+
+#: The seed of a household that names none, so that an edit's effect is not mixed with a new random draw.
+DEFAULT_SEED = 1
+
+_last_result: Any = None
+
+
+def _findings(household: Any) -> list[dict[str, Any]]:
+    findings = [api.finding_dict(finding) for finding in api.validate(household)]
+    meta = household.get("meta") or {}
+    start, end = meta.get("start_year"), meta.get("end_year")
+    if isinstance(start, int) and isinstance(end, int) and end < start:  # the package runs no years, and then fails
+        message = f"The last year ({end}) is before the first year ({start})."
+        findings.append({"level": "error", "path": "meta.end_year", "message": message, "fix": None, "code": "years"})
+    return findings
+
+
+def _summary(result: Any) -> dict[str, Any]:
+    """The package's summary, with each year's ``Benefits``: its ``Income`` is only pay. They come from the ledger
+    because the model frame has no column for some countries' pensions, and are left out for a household with more
+    than one currency, whose ledger amounts cannot be added up."""
+    summary = api.summarize(result)
+    ledger = result.ledger
+    if "currency" in ledger:
+        return summary
+    benefits = ledger[ledger["kind"] == "benefit"].groupby("year")["amount"].sum()
+    for row in summary["yearly"]:
+        row["Benefits"] = round(float(benefits.get(row["Year"], 0)), 2)
+    return summary
+
+
+def catalog() -> dict[str, Any]:
+    """What the editor offers: the example households and the states with tax data."""
+    states = sorted(code for code in FinancialConfig().tax.state.packs if code != DEFAULT_STATE_KEY)
+    examples = [
+        {key: row[key] for key in ("name", "title", "description")} for row in api.list_examples() if row["runnable"]
+    ]
+    # The rate for a person whose state has no data.
+    flat_rate = FinancialConfig().tax.state.packs[DEFAULT_STATE_KEY].flat_rate
+    return {"examples": examples, "states": states, "flatStateRate": flat_rate}
+
+
+def example(name: str) -> dict[str, Any]:
+    return to_data(api.example_spec(name))
+
+
+def parse(text: str) -> dict[str, Any]:
+    """A household from YAML or JSON text; ``household`` is None when the text does not match the schema."""
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as error:
+        return {"household": None, "findings": [_text_finding(f"This is not valid YAML: {error}")]}
+    if not isinstance(data, dict):
+        return {"household": None, "findings": [_text_finding("This is not a household file.")]}
+    try:
+        return {"household": to_data(api.load_spec(data)), "findings": []}
+    except ValueError:
+        return {"household": None, "findings": _findings(data)}
+
+
+def _text_finding(message: str) -> dict[str, Any]:
+    return {"level": "error", "path": "", "message": message, "fix": None, "code": "text"}
+
+
+def to_yaml(household: dict[str, Any]) -> str:
+    return dumps(api.load_spec(household))
+
+
+def run(household: dict[str, Any]) -> dict[str, Any]:
+    """Validate and run a household. ``nominal`` and ``real`` (start-year money) are None when it has errors."""
+    global _last_result
+    findings = _findings(household)
+    if any(finding["level"] == "error" for finding in findings):
+        return {"findings": findings, "nominal": None, "real": None}
+    seed = (household.get("meta") or {}).get("seed")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # the findings and the summary's conservation_failures carry them
+        result = api.run(household, seed=DEFAULT_SEED if seed is None else seed)
+        summaries = {"nominal": _summary(result), "real": _summary(result.real_terms())}
+    _last_result = result
+    return {"findings": findings, **summaries}
+
+
+def explain(year: int) -> str:
+    """A markdown account of a year of the last run."""
+    if _last_result is None:
+        raise api.InputError("Nothing has been simulated yet")
+    return api.explain(_last_result, year)
+
+
+_METHODS = {
+    "catalog": catalog,
+    "example": example,
+    "parse": parse,
+    "toYaml": to_yaml,
+    "run": run,
+    "explain": explain,
+}
+
+
+def call(method: str, arguments: str) -> str:
+    """Call ``method`` with a JSON array of arguments. Returns ``{"value": ...}`` or ``{"error": message}``."""
+    try:
+        return json.dumps({"value": _METHODS[method](*json.loads(arguments))}, allow_nan=False)
+    except Exception as error:  # noqa: BLE001 - the page shows whatever went wrong
+        return json.dumps({"error": f"{type(error).__name__}: {error}"})

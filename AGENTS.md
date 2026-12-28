@@ -8,7 +8,7 @@ household-modeling workflow. Keep it current when you change any of these.
 
 `life-model` is a Python package (src layout, import name `life_model`) for month-step
 personal-finance simulation built on [Mesa 3](https://mesa.readthedocs.io/) agent-based modeling.
-A Solara dashboard (`dashboard/app.py`) lives beside it.
+A Solara dashboard (`dashboard/app.py`) and a web app (`web/`, see `web/README.md`) live beside it.
 
 ## Using the model (start here for household questions)
 
@@ -271,7 +271,7 @@ Dashboard tests need `-r dashboard/requirements-dash.txt`. Tests live inside the
 and `.pre-commit-config.yaml`), `type` (mypy, non-blocking), `notebooks`, `dashboard`
 and **build-and-smoke**, which builds the wheel, installs it in
 a clean venv and runs the `life-model` console script end to end; `docs.yml` builds Sphinx with
-warnings as errors, and publishes a copy to GitHub Pages after a release. Read the Docs builds the docs site
+warnings as errors, and `app.yml` tests the web app and publishes it to GitHub Pages after a release. Read the Docs builds the docs site
 (<https://life-model.readthedocs.io/>) from `.readthedocs.yaml`.
 
 Generated docs (regenerate after changing their sources; tests fail while they are stale):
