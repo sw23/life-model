@@ -3,59 +3,64 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-from abc import ABC, abstractmethod
+"""Who owns what in a model: one registry per type of thing a person holds, keyed by the person.
+
+:class:`ModelRegistries` is the table of them. A type of thing becomes one a person can hold by a line there: it is then
+found by its name (``model.registries.jobs.get_items(person)``), counted among what the person holds and passed on with
+their estate.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, fields
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    # Registry item types, referenced only as string type arguments in the registry bases below
-    # (ruff does not count those as uses; mypy needs them resolved). A country pack's classes (the U.S. accounts,
-    # the 529, Medicare) are typed Any: this module imports nothing from a pack.
-    from .account.bank import BankAccount  # noqa: F401
-    from .account.brokerage import BrokerageAccount  # noqa: F401
-    from .account.fixed_income import FixedIncomeHolding  # noqa: F401
-    from .account.pension import Pension  # noqa: F401
-    from .account.registered import RegisteredAccount  # noqa: F401
+    from .account.bank import BankAccount
+    from .account.brokerage import BrokerageAccount
+    from .account.fixed_income import FixedIncomeHolding
+    from .account.pension import Pension
+    from .account.registered import RegisteredAccount
     from .account.rules import AccountKind
-    from .charity.daf import DonorAdvisedFund  # noqa: F401
-    from .charity.donation import Donation  # noqa: F401
-    from .debt.car_loan import CarLoan  # noqa: F401
-    from .debt.credit_card import RevolvingDebt  # noqa: F401
-    from .debt.heloc import HomeEquityLine  # noqa: F401
-    from .debt.student_loan import StudentLoan  # noqa: F401
-    from .dependents.child import Child  # noqa: F401
-    from .dependents.dependent import Dependent  # noqa: F401
-    from .estate.trust import Trust  # noqa: F401
-    from .healthcare.long_term_care import LongTermCare  # noqa: F401
-    from .healthcare.medical_costs import MedicalCosts  # noqa: F401
-    from .housing.apartment import Apartment  # noqa: F401
-    from .housing.home import Home, Mortgage  # noqa: F401
-    from .insurance.annuity import Annuity  # noqa: F401
-    from .insurance.general_insurance import Insurance  # noqa: F401
-    from .insurance.life_insurance import LifeInsurance  # noqa: F401
+    from .charity.daf import DonorAdvisedFund
+    from .charity.donation import Donation
+    from .debt.car_loan import CarLoan
+    from .debt.credit_card import RevolvingDebt
+    from .debt.heloc import HomeEquityLine
+    from .debt.student_loan import StudentLoan
+    from .dependents.child import Child
+    from .dependents.dependent import Dependent
+    from .estate.trust import Trust
+    from .healthcare.long_term_care import LongTermCare
+    from .healthcare.medical_costs import MedicalCosts
+    from .housing.apartment import Apartment
+    from .housing.home import Home, Mortgage
+    from .insurance.annuity import Annuity
+    from .insurance.general_insurance import Insurance
+    from .insurance.life_insurance import LifeInsurance
     from .people.person import Person
-    from .work.job import Job  # noqa: F401
+    from .work.job import Job
+
+__all__ = ["KindRegistry", "ModelRegistries", "PersonRegistry"]
 
 
-class Registry[T](ABC):
-    """Abstract base class for registries that manage relationships between entities"""
+class PersonRegistry[T]:
+    """The things of one type that people own, by owner (their ``unique_id``), in registration order."""
 
     def __init__(self):
         self._items: dict[str, list[T]] = {}
 
-    @abstractmethod
-    def _get_key(self, owner: "Person") -> str:
-        """Get the unique key for an owner"""
+    @staticmethod
+    def _key(owner: Person) -> str:
+        return str(owner.unique_id)
 
-    def register(self, owner: "Person", item: T) -> None:
+    def register(self, owner: Person, item: T) -> None:
         """Register an item for an owner"""
-        key = self._get_key(owner)
-        if key not in self._items:
-            self._items[key] = []
-        self._items[key].append(item)
+        self._items.setdefault(self._key(owner), []).append(item)
 
-    def unregister(self, owner: "Person", item: T) -> bool:
+    def unregister(self, owner: Person, item: T) -> bool:
         """Unregister an item for an owner. Returns True if item was found and removed"""
-        key = self._get_key(owner)
+        key = self._key(owner)
         if key in self._items and item in self._items[key]:
             self._items[key].remove(item)
             if not self._items[key]:
@@ -63,146 +68,17 @@ class Registry[T](ABC):
             return True
         return False
 
-    def get_items(self, owner: "Person") -> list[T]:
+    def get_items(self, owner: Person) -> list[T]:
         """Get all items for an owner"""
-        key = self._get_key(owner)
-        return self._items.get(key, [])
+        return self._items.get(self._key(owner), [])
 
-    def clear(self, owner: "Person") -> None:
+    def clear(self, owner: Person) -> None:
         """Clear all items for an owner"""
-        key = self._get_key(owner)
-        if key in self._items:
-            del self._items[key]
+        self._items.pop(self._key(owner), None)
 
     def get_all_items(self) -> list[T]:
         """Get all items across all owners"""
-        all_items = []
-        for items in self._items.values():
-            all_items.extend(items)
-        return all_items
-
-
-class PersonRegistry[T](Registry[T]):
-    """Registry that uses Person's unique_id as the key"""
-
-    def _get_key(self, owner: "Person") -> str:
-        return str(owner.unique_id)
-
-
-class BankAccountRegistry(PersonRegistry["BankAccount"]):
-    """Registry for managing BankAccount relationships"""
-
-
-class BrokerageAccountRegistry(PersonRegistry["BrokerageAccount"]):
-    """Registry for managing BrokerageAccount relationships"""
-
-
-class HSARegistry(PersonRegistry[Any]):
-    """Registry for managing Health Savings Account relationships"""
-
-
-class RothIRARegistry(PersonRegistry[Any]):
-    """Registry for managing Roth IRA relationships"""
-
-
-class TraditionalIRARegistry(PersonRegistry[Any]):
-    """Registry for managing Traditional IRA relationships"""
-
-
-class Job401kRegistry(PersonRegistry[Any]):
-    """Registry for managing 401k account relationships"""
-
-
-class JobRegistry(PersonRegistry["Job"]):
-    """Registry for managing Job relationships"""
-
-
-class HomeRegistry(PersonRegistry["Home"]):
-    """Registry for managing Home relationships"""
-
-
-class ApartmentRegistry(PersonRegistry["Apartment"]):
-    """Registry for managing Apartment relationships"""
-
-
-class LifeInsuranceRegistry(PersonRegistry["LifeInsurance"]):
-    """Registry for managing LifeInsurance policy relationships"""
-
-
-class GeneralInsuranceRegistry(PersonRegistry["Insurance"]):
-    """Registry for managing general Insurance policy relationships"""
-
-
-class AnnuityRegistry(PersonRegistry["Annuity"]):
-    """Registry for managing Annuity relationships"""
-
-
-class Plan529Registry(PersonRegistry[Any]):
-    """Registry for managing 529 Plan relationships"""
-
-
-class DonationRegistry(PersonRegistry["Donation"]):
-    """Registry for managing Donation relationships"""
-
-
-class DonorAdvisedFundRegistry(PersonRegistry["DonorAdvisedFund"]):
-    """Registry for managing DonorAdvisedFund relationships"""
-
-
-class CarLoanRegistry(PersonRegistry["CarLoan"]):
-    """Registry for managing CarLoan relationships"""
-
-
-class CreditCardRegistry(PersonRegistry["RevolvingDebt"]):
-    """Registry for managing credit-card / revolving-debt relationships"""
-
-
-class StudentLoanRegistry(PersonRegistry["StudentLoan"]):
-    """Registry for managing StudentLoan relationships"""
-
-
-class MortgageRegistry(PersonRegistry["Mortgage"]):
-    """Registry for managing Mortgage relationships"""
-
-
-class HomeEquityLineRegistry(PersonRegistry["HomeEquityLine"]):
-    """Registry for home equity lines of credit"""
-
-
-class MedicalCostsRegistry(PersonRegistry["MedicalCosts"]):
-    """Registry for managing per-person MedicalCosts agents"""
-
-
-class MedicareRegistry(PersonRegistry[Any]):
-    """Registry for managing per-person Medicare agents"""
-
-
-class LongTermCareRegistry(PersonRegistry["LongTermCare"]):
-    """Registry for managing per-person LongTermCare agents"""
-
-
-class ChildRegistry(PersonRegistry["Child"]):
-    """Registry for managing Child (dependent) relationships"""
-
-
-class QualifyingRelativeRegistry(PersonRegistry["Dependent"]):
-    """Registry for qualifying relatives (dependents other than children, e.g. a parent)"""
-
-
-class PensionRegistry(PersonRegistry["Pension"]):
-    """Registry for managing Pension (defined-benefit) relationships"""
-
-
-class FixedIncomeRegistry(PersonRegistry["FixedIncomeHolding"]):
-    """Registry for managing fixed-income holdings (CDs, Treasuries, I bonds, bond funds)"""
-
-
-class TrustRegistry(PersonRegistry["Trust"]):
-    """Registry for managing Trust relationships (keyed by the grantor)"""
-
-
-class RegisteredAccountRegistry(PersonRegistry["RegisteredAccount"]):
-    """Registry for generic accounts of a country's registered kind (``RegisteredAccount``)"""
+        return [item for items in self._items.values() for item in items]
 
 
 class KindRegistry:
@@ -217,7 +93,7 @@ class KindRegistry:
         self._items: dict[tuple[str, str], list] = {}
 
     @staticmethod
-    def _key(kind: "AccountKind | tuple[str, str]") -> tuple[str, str]:
+    def _key(kind: AccountKind | tuple[str, str]) -> tuple[str, str]:
         return kind if isinstance(kind, tuple) else (kind.country, kind.code)
 
     def register(self, account) -> None:
@@ -236,124 +112,86 @@ class KindRegistry:
         """The ``(country, code)`` of every kind with an account, in first-registration order."""
         return [key for key, items in self._items.items() if items]
 
-    def get_items(self, kind: "AccountKind | tuple[str, str]", owner: "Person | None" = None) -> list:
+    def get_items(self, kind: AccountKind | tuple[str, str], owner: Person | None = None) -> list:
         """The accounts of ``kind`` (an ``AccountKind`` or ``(country, code)``), of ``owner`` when given."""
         items = self._items.get(self._key(kind), [])
         if owner is None:
             return list(items)
         return [account for account in items if account.person is owner]
 
-    def get_all_items(self, owner: "Person | None" = None) -> list:
+    def get_all_items(self, owner: Person | None = None) -> list:
         """Every registered account (of ``owner`` when given), kind by kind."""
         return [account for key in list(self._items) for account in self.get_items(key, owner)]
 
 
+#: Field metadata of a registry whose items do not pass to the owner's heir with the rest of what they hold.
+_NOT_IN_ESTATE = {"in_estate": False}
+
+
+@dataclass(eq=False, repr=False)
 class ModelRegistries:
-    """Container for all registries in a model"""
+    """Every registry of a model, in the order a person's things are listed (see the module docstring).
 
-    def __init__(self):
-        self.bank_accounts = BankAccountRegistry()
-        self.brokerage_accounts = BrokerageAccountRegistry()
-        self.hsa_accounts = HSARegistry()
-        self.roth_iras = RothIRARegistry()
-        self.traditional_iras = TraditionalIRARegistry()
-        self.job_401k_accounts = Job401kRegistry()
-        self.jobs = JobRegistry()
-        self.homes = HomeRegistry()
-        self.apartments = ApartmentRegistry()
-        self.life_insurance_policies = LifeInsuranceRegistry()
-        self.general_insurance_policies = GeneralInsuranceRegistry()
-        self.annuities = AnnuityRegistry()
-        self.plan_529s = Plan529Registry()
-        self.donations = DonationRegistry()
-        self.donor_advised_funds = DonorAdvisedFundRegistry()
-        self.car_loans = CarLoanRegistry()
-        self.credit_cards = CreditCardRegistry()
-        self.student_loans = StudentLoanRegistry()
-        self.mortgages = MortgageRegistry()
-        self.home_equity_lines = HomeEquityLineRegistry()
-        self.medical_costs = MedicalCostsRegistry()
-        self.medicare = MedicareRegistry()
-        self.long_term_care = LongTermCareRegistry()
-        self.children = ChildRegistry()
-        self.qualifying_relatives = QualifyingRelativeRegistry()
-        self.pensions = PensionRegistry()
-        self.fixed_income = FixedIncomeRegistry()
-        self.registered_accounts = RegisteredAccountRegistry()
-        #: Every account of a kind (the U.S. tax-advantaged classes, 529s, inherited pre-tax and registered accounts),
-        #: by kind. Owner-agnostic, so not in :meth:`iter_registries`.
-        self.accounts_by_kind = KindRegistry()
-        # Trusts are keyed by their grantor. They are deliberately kept out of iter_registries so
-        # the generic estate reassignment does not move them; death handling for trusts is explicit
-        # (revocable trusts pay out, irrevocable trusts survive) — see Person.die.
-        self.trusts = TrustRegistry()
+    A country pack's classes (the U.S. accounts, the 529, Medicare) are typed ``Any``: this module imports nothing from a
+    pack.
+    """
 
-    def clear_all(self, owner: "Person") -> None:
-        """Clear all registries for a specific owner"""
-        self.bank_accounts.clear(owner)
-        self.brokerage_accounts.clear(owner)
-        self.hsa_accounts.clear(owner)
-        self.roth_iras.clear(owner)
-        self.traditional_iras.clear(owner)
-        self.job_401k_accounts.clear(owner)
-        self.jobs.clear(owner)
-        self.homes.clear(owner)
-        self.apartments.clear(owner)
-        self.life_insurance_policies.clear(owner)
-        self.general_insurance_policies.clear(owner)
-        self.annuities.clear(owner)
-        self.plan_529s.clear(owner)
-        self.donations.clear(owner)
-        self.donor_advised_funds.clear(owner)
-        self.car_loans.clear(owner)
-        self.credit_cards.clear(owner)
-        self.student_loans.clear(owner)
-        self.mortgages.clear(owner)
-        self.home_equity_lines.clear(owner)
-        self.medical_costs.clear(owner)
-        self.medicare.clear(owner)
-        self.long_term_care.clear(owner)
-        self.children.clear(owner)
-        self.qualifying_relatives.clear(owner)
-        self.pensions.clear(owner)
-        self.fixed_income.clear(owner)
-        self.registered_accounts.clear(owner)
-        self.trusts.clear(owner)
+    bank_accounts: PersonRegistry[BankAccount] = field(default_factory=PersonRegistry)
+    brokerage_accounts: PersonRegistry[BrokerageAccount] = field(default_factory=PersonRegistry)
+    hsa_accounts: PersonRegistry[Any] = field(default_factory=PersonRegistry)
+    roth_iras: PersonRegistry[Any] = field(default_factory=PersonRegistry)
+    traditional_iras: PersonRegistry[Any] = field(default_factory=PersonRegistry)
+    job_401k_accounts: PersonRegistry[Any] = field(default_factory=PersonRegistry)
+    jobs: PersonRegistry[Job] = field(default_factory=PersonRegistry)
+    homes: PersonRegistry[Home] = field(default_factory=PersonRegistry)
+    apartments: PersonRegistry[Apartment] = field(default_factory=PersonRegistry)
+    life_insurance_policies: PersonRegistry[LifeInsurance] = field(default_factory=PersonRegistry)
+    general_insurance_policies: PersonRegistry[Insurance] = field(default_factory=PersonRegistry)
+    annuities: PersonRegistry[Annuity] = field(default_factory=PersonRegistry)
+    plan_529s: PersonRegistry[Any] = field(default_factory=PersonRegistry)
+    donations: PersonRegistry[Donation] = field(default_factory=PersonRegistry)
+    donor_advised_funds: PersonRegistry[DonorAdvisedFund] = field(default_factory=PersonRegistry)
+    car_loans: PersonRegistry[CarLoan] = field(default_factory=PersonRegistry)
+    credit_cards: PersonRegistry[RevolvingDebt] = field(default_factory=PersonRegistry)
+    student_loans: PersonRegistry[StudentLoan] = field(default_factory=PersonRegistry)
+    mortgages: PersonRegistry[Mortgage] = field(default_factory=PersonRegistry)
+    home_equity_lines: PersonRegistry[HomeEquityLine] = field(default_factory=PersonRegistry)
+    medical_costs: PersonRegistry[MedicalCosts] = field(default_factory=PersonRegistry)
+    medicare: PersonRegistry[Any] = field(default_factory=PersonRegistry)
+    long_term_care: PersonRegistry[LongTermCare] = field(default_factory=PersonRegistry)
+    children: PersonRegistry[Child] = field(default_factory=PersonRegistry)
+    #: Dependents other than children (a parent).
+    qualifying_relatives: PersonRegistry[Dependent] = field(default_factory=PersonRegistry)
+    pensions: PersonRegistry[Pension] = field(default_factory=PersonRegistry)
+    #: CDs, Treasuries, I bonds and bond funds.
+    fixed_income: PersonRegistry[FixedIncomeHolding] = field(default_factory=PersonRegistry)
+    #: The generic accounts of a country's registered kinds.
+    registered_accounts: PersonRegistry[RegisteredAccount] = field(default_factory=PersonRegistry)
+    #: Trusts, by their grantor. They do not pass with the rest of an estate: a revocable trust pays out and an
+    #: irrevocable one survives its grantor (``Person.die``).
+    trusts: PersonRegistry[Trust] = field(default_factory=PersonRegistry, metadata=_NOT_IN_ESTATE)
+    #: Every account of a kind (the U.S. tax-advantaged classes, 529s, inherited pre-tax and registered accounts), by
+    #: kind. It is not by owner, so not in :meth:`iter_registries`.
+    accounts_by_kind: KindRegistry = field(default_factory=KindRegistry)
 
-    def iter_registries(self) -> list[Registry]:
-        """All registries in the container, for owner-agnostic bulk operations."""
+    def _by_owner(self, *, estate_only: bool = False) -> list[PersonRegistry]:
         return [
-            self.bank_accounts,
-            self.brokerage_accounts,
-            self.hsa_accounts,
-            self.roth_iras,
-            self.traditional_iras,
-            self.job_401k_accounts,
-            self.jobs,
-            self.homes,
-            self.apartments,
-            self.life_insurance_policies,
-            self.general_insurance_policies,
-            self.annuities,
-            self.plan_529s,
-            self.donations,
-            self.donor_advised_funds,
-            self.car_loans,
-            self.credit_cards,
-            self.student_loans,
-            self.mortgages,
-            self.home_equity_lines,
-            self.medical_costs,
-            self.medicare,
-            self.long_term_care,
-            self.children,
-            self.qualifying_relatives,
-            self.pensions,
-            self.fixed_income,
-            self.registered_accounts,
+            registry
+            for f in fields(self)
+            if isinstance(registry := getattr(self, f.name), PersonRegistry)
+            and not (estate_only and f.metadata.get("in_estate") is False)
         ]
 
-    def held_by(self, owner: "Person") -> list[list]:
+    def clear_all(self, owner: Person) -> None:
+        """Clear all registries for a specific owner"""
+        for registry in self._by_owner():
+            registry.clear(owner)
+
+    def iter_registries(self) -> list[PersonRegistry]:
+        """The registries of what passes with a person's estate, for owner-agnostic bulk operations."""
+        return self._by_owner(estate_only=True)
+
+    def held_by(self, owner: Person) -> list[list]:
         """The item lists ``owner`` holds, one per registry that holds any, in :meth:`iter_registries` order."""
         registries = self.__dict__.get("_registries")
         if registries is None:
@@ -366,7 +204,7 @@ class ModelRegistries:
                 found.append(items)
         return found
 
-    def by_treatment_class(self, treatment_class: str, owner: "Person | None" = None, year: int | None = None) -> list:
+    def by_treatment_class(self, treatment_class: str, owner: Person | None = None, year: int | None = None) -> list:
         """The kinded accounts (of ``owner`` when given) whose treatment puts them in ``treatment_class`` (one of
         ``tax_system.TREATMENT_CLASSES``) in ``year`` (the model's year when None), kind by kind.
 
@@ -385,7 +223,7 @@ class ModelRegistries:
             if treatment_class in account_classes(account, year)
         ]
 
-    def transfer_owner(self, old_owner: "Person", new_owner: "Person") -> None:
+    def transfer_owner(self, old_owner: Person, new_owner: Person) -> None:
         """Move every registered item from ``old_owner`` to ``new_owner``.
 
         Only the registry bookkeeping is updated here; callers are responsible for updating each
