@@ -11,7 +11,7 @@ from ....people.person import Person
 from ..accounts import US_HSA
 from ..income_rules import add_deduction
 from ..person_rules import withdraw_from_hsas
-from .base import TaxAdvantagedAccount, TaxTreatment
+from .base import TaxAdvantagedAccount
 
 
 class HSAType(Enum):
@@ -25,8 +25,6 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
     STATS_OWNED = frozenset({"stat_hsa_balance"})
     BALANCE_STAT = "stat_hsa_balance"
     kind = US_HSA
-    tax_treatment = TaxTreatment.HSA
-    is_rmd_eligible = False
 
     def __init__(
         self,

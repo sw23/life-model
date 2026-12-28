@@ -7,8 +7,9 @@ from enum import Enum
 
 from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
+from ..parts import PartAttribute
 from ..people.person import Person
-from .base import Debt, PartAttribute
+from .base import Debt
 from .interest import MonthlyInterest
 from .repayment import PaymentStrategy, Revolving
 

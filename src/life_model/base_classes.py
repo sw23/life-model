@@ -5,13 +5,14 @@
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, ClassVar, Optional
 
-from .debt.base import Debt, PartAttribute
+from .debt.base import Debt
 from .debt.interest import MonthlyInterest
 from .debt.repayment import Amortizing
 from .economy import annual_to_monthly
 from .ledger import FlowKind
 from .markets import ASSET_CLASS_RATES, market_annual_rate, market_monthly_rate, resolve_asset_class
 from .model import LifeModelAgent, snap_money
+from .parts import PartAttribute
 from .situs import assign_situs
 
 if TYPE_CHECKING:
@@ -19,12 +20,12 @@ if TYPE_CHECKING:
     from .people.person import Person
 
 #: The U.S. account bases this module re-exports under their legacy import path.
-_US_BASES = ("RetirementAccount", "TaxAdvantagedAccount", "TaxTreatment")
+_US_BASES = ("RetirementAccount", "TaxAdvantagedAccount")
 
 
 def __getattr__(name: str):
-    """The U.S. account bases (``TaxTreatment``, ``TaxAdvantagedAccount``, ``RetirementAccount``), imported from the
-    U.S. pack (:mod:`life_model.countries.us.agents.base`) on first use."""
+    """The U.S. account bases (``TaxAdvantagedAccount``, ``RetirementAccount``), imported from the U.S. pack
+    (:mod:`life_model.countries.us.agents.base`) on first use."""
     if name in _US_BASES:
         from .countries.us.agents import base
 

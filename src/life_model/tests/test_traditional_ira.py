@@ -7,7 +7,6 @@ import unittest
 
 from ..account.roth_IRA import RothIRA
 from ..account.traditional_IRA import TraditionalIRA
-from ..base_classes import TaxTreatment
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
@@ -77,15 +76,12 @@ def _person_at(age: int = 40, year: int = 2020) -> Person:
 
 
 class TestTraditionalIRATaxSemantics(unittest.TestCase):
-    def test_distinct_tax_treatment_from_roth(self):
-        """A traditional IRA is pre-tax and RMD-eligible; a Roth IRA is neither."""
+    def test_a_traditional_ira_has_a_required_minimum_and_a_roth_has_none(self):
         person = _person_at()
         trad = TraditionalIRA(person, growth_pct=0)
         roth = RothIRA(person, growth_pct=0)
-        self.assertEqual(trad.tax_treatment, TaxTreatment.PRETAX)
-        self.assertTrue(trad.is_rmd_eligible)
-        self.assertEqual(roth.tax_treatment, TaxTreatment.ROTH)
-        self.assertFalse(roth.is_rmd_eligible)
+        self.assertIsNotNone(trad.rules.required_withdrawals)
+        self.assertIsNone(roth.rules.required_withdrawals)
 
     def test_pretax_contribution_records_deduction(self):
         person = _person_at(age=40)

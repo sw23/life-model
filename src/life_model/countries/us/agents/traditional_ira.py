@@ -6,17 +6,18 @@
 from functools import partial
 from typing import ClassVar
 
+from ....account.required import YearlyMinimum
 from ....charity.donation import DonationType
 from ....jurisdiction import Jurisdiction
 from ....ledger import FlowKind
-from ....model import Event, EventKind, snap_money
+from ....parts import PartAttribute
 from ....people.person import Person
 from ....tax.income import IncomeEntry, IncomeType
 from ..accounts import IRA_CATCH_UP_AGE, US_TRADITIONAL_IRA, ira_contribution_limit
 from ..income_rules import add_deduction
 from ..person_rules import withdraw_from_traditional_iras
 from ..profile import us_profile
-from .base import TaxAdvantagedAccount, TaxTreatment
+from .base import TaxAdvantagedAccount
 
 # The IRA limit is a U.S. account rule (``countries.us.accounts.US_IRA_LIMIT``); re-exported here under the legacy names.
 __all__ = ["IRA_CATCH_UP_AGE", "TraditionalIRA", "ira_basis_ratio", "ira_contribution_limit", "ira_taxable_capacity"]
@@ -27,12 +28,13 @@ class TraditionalIRA(TaxAdvantagedAccount):
     BALANCE_STAT = "stat_traditional_ira_balance"
 
     kind = US_TRADITIONAL_IRA
-    tax_treatment = TaxTreatment.PRETAX
-    is_rmd_eligible = True
     limit_group = US_TRADITIONAL_IRA.rules.room.limit_group  # "ira": one IRA limit shared across Roth and Traditional
     # A twelfth of the year's RMD (set at the year start from the prior year-end balance) in each
     # month's pre_step (same ordering as Job401kAccount); growth stays in step.
     STEP_PRIORITY: ClassVar[dict[str, int]] = {"pre_step": -10, "step": -10}
+
+    #: The year's required minimum distribution.
+    rmd_for_year = PartAttribute("minimum", "amount")
 
     def __init__(
         self,
@@ -91,15 +93,8 @@ class TraditionalIRA(TaxAdvantagedAccount):
         self.basis_at_year_start: dict[int, float] = {}
         self.basis_recovered: dict[int, float] = {}
         self.stat_required_min_distrib = 0
-        # This year's required minimum distribution (set at the year start; paid in twelfths).
-        self.rmd_for_year = 0.0
-        # The year's RMDs by recipient (an account can change hands mid-year), for the event log.
-        self._rmd_by_person: dict = {}
-        # This year's required minimum taken, and the other distributions (which count toward it).
-        self._rmd_taken_ytd = 0.0
-        self._other_distributions_ytd = 0.0
-        # Whether the rest of this year's minimum was taken before its twelfths (take_remaining_rmd).
-        self._rmd_taken_early = False
+        #: The year's required minimum distribution; the year's other distributions count toward it.
+        self.minimum = YearlyMinimum(self)
         self.model.registries.traditional_iras.register(person, self)
 
     def employer_plan(self, job):
@@ -121,65 +116,28 @@ class TraditionalIRA(TaxAdvantagedAccount):
 
     def on_year_start(self):
         self.basis_at_year_start[self.model.year] = self.nondeductible_basis
-        self._rmd_taken_ytd = 0.0
-        self._other_distributions_ytd = 0.0
-        self._rmd_taken_early = False
         # The year's RMD from the balance at the start of the year (the prior year-end balance).
-        required = self.rules.required_withdrawals.amount(self.person, self.balance, self.model.year)
+        self.minimum.start_year(self.balance)
         # Qualified charitable distributions are made now, with the year's donations, and count toward
         # the RMD (IRC §408(d)(8)); the rest of the RMD is paid in monthly twelfths.
-        qcd = self._make_qualified_charitable_distributions()
-        self.rmd_for_year = max(0.0, required - qcd)
+        self.minimum.reduce(self._make_qualified_charitable_distributions())
 
     def pre_step(self):
-        """Take this month's share of the year's required minimum distribution (ordinary income, no
-        FICA, never penalized). The year's other distributions from the account count toward the minimum: once
-        there are any, or once the rest of the minimum was taken early (:meth:`take_remaining_rmd`), a month takes at
-        most what the minimum still lacks."""
-        if self.rmd_for_year <= 0:
-            return
-        due = self.rmd_for_year / 12
-        if self._other_distributions_ytd > 0 or self._rmd_taken_early:
-            due = min(due, self.rmd_remaining())
-            if due < 0.005:
-                return
-        self._pay_rmd(due)
+        """Take this month's share of the year's required minimum distribution."""
+        self.minimum.pay_month()
 
-    def rmd_remaining(self) -> float:
-        """What the year's required minimum distribution still lacks (its twelfths so far and the year's other
-        distributions count toward it; 0 when none is due)."""
-        if self.rmd_for_year <= 0:
-            return 0.0
-        return max(0.0, self.rmd_for_year - self._rmd_taken_ytd - self._other_distributions_ytd)
-
-    def take_remaining_rmd(self) -> float:
-        """Distribute now what the year's required minimum distribution still lacks, as the distribution itself
-        (ordinary income to the bank, never penalized), and pay no more twelfths this year. A conversion calls it first:
-        a required distribution cannot be converted, and the year's first distributions are its required one
-        (Treas. Reg. §1.408A-4 Q&A-6, §1.402(c)-2 Q&A-7). Returns the amount distributed."""
-        remaining = self.rmd_remaining()
-        if remaining < 0.005:
-            return 0.0
-        self._rmd_taken_early = True
-        return self._pay_rmd(remaining)
-
-    def _pay_rmd(self, amount: float) -> float:
+    def pay_required_withdrawal(self, amount: float) -> float:
+        """Distribute up to ``amount`` as the year's required minimum (ordinary income, no FICA, never penalized)."""
         rmd = self.distribute(amount, source="rmd", penalize=False)
-        self._rmd_taken_ytd += rmd
         if rmd > 0:
             self.person.deposit_into_bank_account(
                 rmd, kind=FlowKind.RMD, from_account=self, cause=f"{self.model.year} required minimum distribution"
             )
-            self.stat_required_min_distrib = snap_money(self.stat_required_min_distrib + rmd)
-            self._rmd_by_person[self.person] = self._rmd_by_person.get(self.person, 0.0) + rmd
         return rmd
 
     def on_year_end(self):
         super().on_year_end()
-        # One RMD event per recipient a year (with the year's total).
-        for person, amount in self._rmd_by_person.items():
-            self.model.event_log.add(Event(EventKind.RMD, person=person, amount=amount, account=self))
-        self._rmd_by_person = {}
+        self.minimum.close_year()
 
     #: Exact age from which a distribution may be a qualified charitable distribution (IRC §408(d)(8)(B)(ii)).
     QCD_MIN_AGE = 70.5
@@ -236,7 +194,7 @@ class TraditionalIRA(TaxAdvantagedAccount):
         if withdrawn <= 0:
             return 0.0
         if source != "rmd":
-            self._other_distributions_ytd += withdrawn
+            self.minimum.count(withdrawn)
         nontaxable = withdrawn * ratio
         if nontaxable > 0:
             _reduce_ira_basis(self.person, nontaxable)

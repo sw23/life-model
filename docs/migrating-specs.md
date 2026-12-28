@@ -445,6 +445,9 @@ Code that builds specs as dicts can call `migrate_data(data)`, which returns the
 | `line.secured_by` | `line.home` |
 | `student_loan.repayment_plan = ...` | Read-only: give the plan when the loan is made |
 | `isinstance(x, (Loan, RevolvingDebt))` | `isinstance(x, Debt)`, any debt |
+| `ira.take_remaining_rmd()`, `ira.rmd_remaining()`, and the same on a 401(k) | `account.minimum.pay_rest()`, `account.minimum.remaining()` (`life_model.account.required`). `account.rmd_for_year` still works |
+| `account.is_rmd_eligible` | `account.rules.required_withdrawals is not None` |
+| `account.tax_treatment`, `TaxTreatment`, `BY_TAX_TREATMENT` | `account.treatment()`, the U.S. treatment of the account's kind |
 | `life_model.registry.JobRegistry` and the other registry classes | `life_model.registry.PersonRegistry` |
 | `StockPlan(job, espp=ESPP(contribution_pct=10))` | `ESPP(job, contribution_pct=10)`, read back as `job.espp` |
 | `Person(widowed_year=2025)` | `person.spouse_death_year = 2025` |
@@ -466,6 +469,9 @@ Code that builds specs as dicts can call `migrate_data(data)`, which returns the
 
 The `Type` column of the agent frame is the class name, so it now reads `ESPP` for a stock purchase plan, which was part
 of a `StockPlan`. A job with both grants and a purchase plan has a row for each.
+
+A required minimum distribution's event is in the reporting currency (a U.S. account's used to be in dollars whatever the
+model reported in), and an account that changes hands during the year has one event for each person who was paid.
 
 The engine's other names are unchanged: `person.social_security` on a built `Person` is still their Social Security agent,
 and `person.filing_status` can still be read and set.

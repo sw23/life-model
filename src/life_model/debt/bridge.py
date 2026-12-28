@@ -13,7 +13,8 @@ from typing import TYPE_CHECKING, ClassVar
 from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..model import snap_money
-from .base import Debt, PartAttribute
+from ..parts import PartAttribute
+from .base import Debt
 from .interest import ActualDaysInterest, ActualDaysMode, to_cents
 from .lien import HomeLien
 from .repayment import DatedRepayment

@@ -9,9 +9,11 @@ from collections.abc import Sequence
 from functools import partial
 from typing import TYPE_CHECKING, ClassVar
 
+from ....account.required import YearlyMinimum
 from ....jurisdiction import Jurisdiction
 from ....ledger import FlowKind
-from ....model import Event, EventKind, snap_money
+from ....model import Event, snap_money
+from ....parts import PartAttribute
 from ....tax.income import IncomeType
 from ..accounts import US_401K
 from ..person_rules import (
@@ -44,8 +46,10 @@ class Job401kAccount(RetirementAccount):
     STATS_OWNED = frozenset({"stat_401k_balance", "stat_required_min_distrib"})
 
     kind = US_401K
-    is_rmd_eligible = True
     STEP_PRIORITY: ClassVar[dict[str, int]] = {"pre_step": -10, "step": -10}
+
+    #: The year's required minimum distribution.
+    rmd_for_year = PartAttribute("minimum", "amount")
 
     def __init__(
         self,
@@ -175,13 +179,8 @@ class Job401kAccount(RetirementAccount):
 
         self.stat_required_min_distrib = 0
         self.stat_401k_balance = 0
-        # This year's required minimum distribution (set at the year start; paid in twelfths).
-        self.rmd_for_year = 0.0
-        # The year's RMDs by recipient (an account can change hands mid-year), for the event log.
-        self._rmd_by_person: dict = {}
-        # This year's required minimum paid so far, and whether its rest was taken before its twelfths.
-        self._rmd_taken_ytd = 0.0
-        self._rmd_taken_early = False
+        #: The year's required minimum distribution (of the pre-tax money).
+        self.minimum = YearlyMinimum(self)
 
         if job is not None:
             job.retirement_account = self
@@ -423,13 +422,11 @@ class Job401kAccount(RetirementAccount):
 
     def on_year_start(self):
         # The year's RMD from the balance at the start of the year (the prior year-end balance).
-        self.rmd_for_year = self.rules.required_withdrawals.amount(self.person, self.pretax_balance, self.model.year)
-        self._rmd_taken_ytd = 0.0
-        self._rmd_taken_early = False
+        self.minimum.start_year(self.pretax_balance)
 
     def pre_step(self):
         # A twelfth of the year's RMD, before Social Security computes provisional income.
-        self._take_required_min_distribution()
+        self.minimum.pay_month()
 
     def collect_stats(self):
         super().collect_stats()
@@ -437,50 +434,20 @@ class Job401kAccount(RetirementAccount):
 
     def on_year_end(self):
         super().on_year_end()
-        # One RMD event per recipient a year (with the year's total).
-        for person, amount in self._rmd_by_person.items():
-            self.model.event_log.add(Event(EventKind.RMD, person=person, amount=amount, account=self))
-        self._rmd_by_person = {}
+        self.minimum.close_year()
 
-    def _take_required_min_distribution(self):
-        """Force-withdraw this month's share of the year's required minimum distribution (pre-tax,
-        ordinary income, no FICA); once the rest was taken early (:meth:`take_remaining_rmd`), at most what the year's
-        minimum still lacks."""
-        if self.rmd_for_year <= 0:
-            return
-        due = self.rmd_for_year / 12
-        if self._rmd_taken_early:
-            due = min(due, max(0.0, self.rmd_for_year - self._rmd_taken_ytd))
-            if due < 0.005:
-                return
-        self._pay_rmd(due)
-
-    def take_remaining_rmd(self) -> float:
-        """Distribute now what the year's required minimum distribution still lacks (its twelfths so far count), and
-        pay no more twelfths this year. An in-plan Roth conversion calls it first: a required distribution is not an
-        eligible rollover distribution (IRC §402(c)(4)(B)), and the year's first distributions are its required one
-        (Treas. Reg. §1.402(c)-2 Q&A-7). The still-working exception is not modelled. Returns the amount distributed."""
-        remaining = max(0.0, self.rmd_for_year - self._rmd_taken_ytd) if self.rmd_for_year > 0 else 0.0
-        if remaining < 0.005:
-            return 0.0
-        self._rmd_taken_early = True
-        return self._pay_rmd(remaining)
-
-    def _pay_rmd(self, amount: float) -> float:
-        required_min_dist_amount = self.deduct_pretax(amount)
-        self._rmd_taken_ytd += required_min_dist_amount
+    def pay_required_withdrawal(self, amount: float) -> float:
+        """Distribute up to ``amount`` of the pre-tax money as the year's required minimum (ordinary income, not FICA
+        wages). The still-working exception is not modelled."""
+        paid = self.deduct_pretax(amount)
         self.person.deposit_into_bank_account(
-            required_min_dist_amount,
+            paid,
             kind=FlowKind.RMD,
             from_account=self,
             cause=f"{self.model.year} required minimum distribution",
         )
-        # RMDs are ordinary income, not FICA wages.
-        self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, required_min_dist_amount, source="rmd", origin=self)
-        self.stat_required_min_distrib = snap_money(self.stat_required_min_distrib + required_min_dist_amount)
-        if required_min_dist_amount > 0:
-            self._rmd_by_person[self.person] = self._rmd_by_person.get(self.person, 0.0) + required_min_dist_amount
-        return required_min_dist_amount
+        self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, paid, source="rmd", origin=self)
+        return paid
 
     def deduct_pretax(self, amount: float):
         """Deduct from pre-tax balance

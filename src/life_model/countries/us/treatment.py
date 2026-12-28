@@ -16,8 +16,7 @@ withdrawal. The penalties of the U.S. classes are these treatments' :meth:`~Acco
 * 529 non-qualified earnings: IRC §529(c)(6), 10% at any age;
 * inherited pre-tax money: none (the death exception).
 
-``TaxTreatment`` (``PRETAX``, ``ROTH``, ``HSA``) stays as the U.S. classes' convenience; :data:`BY_TAX_TREATMENT`
-maps it to these treatments. Foreign kinds' U.S. treatment is not modeled.
+Foreign kinds' U.S. treatment is not modeled.
 """
 
 from typing import Any
@@ -27,7 +26,6 @@ from .accounts import federal_retirement_age
 
 __all__ = [
     "AFTER_TAX_401K_TREATMENT",
-    "BY_TAX_TREATMENT",
     "HSA_TREATMENT",
     "INHERITED_PRETAX_TREATMENT",
     "PLAN_529_TREATMENT",
@@ -245,14 +243,6 @@ def us_401k_bucket_treatment(bucket: str) -> AccountTreatment:
         return _401K_BUCKETS[bucket]
     except KeyError:
         raise ValueError(f"unknown 401(k) bucket {bucket!r} (known: {', '.join(_401K_BUCKETS)})") from None
-
-
-#: ``TaxTreatment`` value -> its U.S. treatment.
-BY_TAX_TREATMENT: dict[str, AccountTreatment] = {
-    "pretax": TRADITIONAL_IRA_TREATMENT,
-    "roth": ROTH_IRA_TREATMENT,
-    "hsa": HSA_TREATMENT,
-}
 
 
 def us_treatment(kind: Any) -> AccountTreatment:

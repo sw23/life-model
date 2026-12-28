@@ -7,13 +7,11 @@
 
 :class:`TaxAdvantagedAccount` (the IRAs and the HSA) and :class:`RetirementAccount` (the 401(k)) are kinded
 investments (:class:`~life_model.account.rules.KindedAccount`): their limits come from their kind's rules and whether
-they can be drawn without a penalty (``is_useable``) from their kind's U.S. treatment. :class:`TaxTreatment` names
-the U.S. treatment each class has (:data:`~life_model.countries.us.treatment.BY_TAX_TREATMENT`).
-``life_model.base_classes`` re-exports all three under their legacy import path.
+they can be drawn without a penalty (``is_useable``) from their kind's U.S. treatment.
+``life_model.base_classes`` re-exports both under their legacy import path.
 """
 
 from abc import ABC
-from enum import Enum
 from typing import TYPE_CHECKING, ClassVar, Optional
 
 from ....account.rules import KindedAccount
@@ -24,16 +22,7 @@ if TYPE_CHECKING:
     from ....jurisdiction import Jurisdiction
     from ....people.person import Person
 
-__all__ = ["RetirementAccount", "TaxAdvantagedAccount", "TaxTreatment"]
-
-
-class TaxTreatment(Enum):
-    """How a tax-advantaged account's contributions and withdrawals are taxed: the U.S. classes' convenience, each
-    value one of the U.S. treatments (``countries.us.treatment.BY_TAX_TREATMENT``)."""
-
-    PRETAX = "pretax"  # Traditional 401k/IRA: deduct on contribute, ordinary income on withdraw.
-    ROTH = "roth"  # Roth 401k/IRA: no deduction; qualified withdrawals tax/penalty-free.
-    HSA = "hsa"  # HSA: deduct on contribute; tax-free for medical, taxed + penalty otherwise.
+__all__ = ["RetirementAccount", "TaxAdvantagedAccount"]
 
 
 class TaxAdvantagedAccount(KindedAccount, Investment, ABC):
@@ -41,9 +30,9 @@ class TaxAdvantagedAccount(KindedAccount, Investment, ABC):
 
     Adds a year-indexed contribution limit (its kind's ``rules.room``, an
     :class:`~life_model.account.rules.AnnualLimit`, unless overridden), year-to-date contribution tracking (reset at
-    the year end, after the year's return is settled from it), contribution-vs-earnings basis tracking (for Roth
-    withdrawal ordering and HSA/529 penalty math), a :class:`TaxTreatment` and an RMD participation flag. Whether it
-    can be drawn without a penalty (``is_useable``) is the kind's treatment's.
+    the year end, after the year's return is settled from it), and contribution-vs-earnings basis tracking (for Roth
+    withdrawal ordering and HSA/529 penalty math). Whether it can be drawn without a penalty (``is_useable``) is the
+    kind's treatment's.
     """
 
     # The contribution counter resets with the person's yearly resets (20): after the tax settlement (0)
@@ -51,10 +40,6 @@ class TaxAdvantagedAccount(KindedAccount, Investment, ABC):
     # construction order.
     STEP_PRIORITY: ClassVar[dict[str, int]] = {"on_year_end": 20}
 
-    #: How this account is taxed. Subclasses set this.
-    tax_treatment: TaxTreatment = TaxTreatment.ROTH
-    #: Whether the account participates in required minimum distributions.
-    is_rmd_eligible: bool = False
     #: Accounts of the same owner with the same non-None group share one annual contribution limit
     #: (e.g. "ira": Roth and Traditional IRAs share the single IRA limit).
     limit_group: ClassVar[str | None] = None

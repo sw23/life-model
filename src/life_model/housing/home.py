@@ -14,13 +14,13 @@ from typing import TYPE_CHECKING, ClassVar, Literal
 from ..base_classes import Loan
 from ..countries import get_country
 from ..currency import format_amount
-from ..debt.base import PartAttribute
 from ..debt.interest import MonthlyInterest
 from ..debt.lien import PurchaseLien
 from ..debt.terms import MortgageRateCompounding, parse_origination, scheduled_balance
 from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..model import Event, EventKind, LifeModel, LifeModelAgent, round_money, snap_money
+from ..parts import PartAttribute
 from ..people.country_profile import accepts_aliases
 from ..people.person import Person
 from ..situs import assign_situs

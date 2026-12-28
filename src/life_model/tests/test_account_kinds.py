@@ -41,7 +41,7 @@ from ..account.rules import (
     kind_for,
 )
 from ..account.traditional_IRA import TraditionalIRA
-from ..base_classes import TaxAdvantagedAccount, TaxTreatment
+from ..base_classes import TaxAdvantagedAccount
 from ..countries import get_country
 from ..countries.us import accounts as us_accounts
 from ..countries.us import treatment as us_treatment
@@ -80,7 +80,7 @@ class TestLimitsReexports(unittest.TestCase):
         self.assertIs(traditional_IRA.IRA_CATCH_UP_AGE, us_accounts.IRA_CATCH_UP_AGE)
 
     def test_the_account_bases_keep_their_legacy_import_path(self):
-        for name in ("TaxTreatment", "TaxAdvantagedAccount", "RetirementAccount"):
+        for name in ("TaxAdvantagedAccount", "RetirementAccount"):
             with self.subTest(name=name):
                 self.assertIs(getattr(base_classes, name), getattr(us_bases, name))
         self.assertIs(TaxAdvantagedAccount, us_bases.TaxAdvantagedAccount)
@@ -224,10 +224,7 @@ class TestUSKinds(unittest.TestCase):
         self.assertEqual([code for code, account in accounts.items() if account.is_useable],
                          ["401k", "traditional_ira", "roth_ira", "inherited_pretax"])  # fmt: skip
 
-    def test_tax_treatment_maps_to_us_treatments(self):
-        self.assertIs(us_treatment.BY_TAX_TREATMENT[TaxTreatment.PRETAX.value], us_treatment.TRADITIONAL_IRA_TREATMENT)
-        self.assertIs(us_treatment.BY_TAX_TREATMENT[TaxTreatment.ROTH.value], us_treatment.ROTH_IRA_TREATMENT)
-        self.assertIs(us_treatment.BY_TAX_TREATMENT[TaxTreatment.HSA.value], us_treatment.HSA_TREATMENT)
+    def test_every_us_kind_has_a_us_treatment(self):
         for kind in account_kinds("US"):
             with self.subTest(kind=kind.code):
                 treatment = US_TAX_SYSTEM.treatment(kind, None, 2030)

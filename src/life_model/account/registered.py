@@ -39,7 +39,8 @@ from typing import TYPE_CHECKING, Any, ClassVar, Optional
 
 from ..base_classes import Investment
 from ..ledger import FlowKind
-from ..model import snap_money
+from ..parts import PartAttribute
+from .required import YearlyMinimum
 from .rules import AccountKind, KindedAccount, RoomState, kind_for, room_state, track_excess
 
 if TYPE_CHECKING:
@@ -83,6 +84,9 @@ class RegisteredAccount(KindedAccount, Investment):
     # read the year's contributions, and before the owner's income ledger is cleared (20).
     STEP_PRIORITY: ClassVar[dict[str, int]] = {"pre_step": -10, "on_year_end": 16}
     STATS_OWNED = frozenset({"stat_required_min_distrib"})
+
+    #: The year's required minimum withdrawal.
+    rmd_for_year = PartAttribute("minimum", "amount")
 
     def __init__(
         self,
@@ -163,11 +167,9 @@ class RegisteredAccount(KindedAccount, Investment):
         self.distributions: list[Distribution] = []
         #: Contributions still in the account (withdrawals take basis first).
         self.contribution_basis = float(balance) if basis is None else float(basis)
-        #: The year's required minimum withdrawal (figured at the year start; 0.0 without required withdrawals).
-        self.rmd_for_year = 0.0
-        # The required minimum paid so far this year, in the reporting currency at each month's rate (for the year's
-        # ``rmd`` event).
-        self._rmd_paid = 0.0
+        #: The year's required minimum withdrawal (none without required withdrawals); every other withdrawal counts
+        #: toward it.
+        self.minimum = YearlyMinimum(self)
         #: The required minimum paid this year, in the account's currency (the model frame's RMDs column).
         self.stat_required_min_distrib = 0.0
         if kind.rules.room is not None:
@@ -322,6 +324,8 @@ class RegisteredAccount(KindedAccount, Investment):
             return withdrawn
         from_basis = min(basis, withdrawn)
         self.distributions.append(Distribution(self.model.month, withdrawn, from_basis, required, self.kind))
+        if not required:
+            self.minimum.count(withdrawn)
         treatment = self.treatment()
         if treatment is None:
             return withdrawn
@@ -455,25 +459,20 @@ class RegisteredAccount(KindedAccount, Investment):
         start (the year's counters are not yet reset) is not part of the starting balance, so an account funded
         before the first step measures its growth from its opening balance."""
         self.balance_at_year_start = self.balance - self.contributions_ytd + self.withdrawals_ytd
-        required = self.rules.required_withdrawals
-        self.rmd_for_year = 0.0 if required is None else required.amount(self.person, self.balance, self.model.year)
-        self._rmd_paid = 0.0
+        self.minimum.start_year(self.balance, other=sum(d.amount for d in self.distributions))
 
     def pre_step(self):
-        """Pay this month's twelfth of the year's required minimum into the owner's bank (after the withholding). Every
-        withdrawal this year counts toward the minimum: once the year's other withdrawals have been made, a month pays
-        at most what the minimum still lacks."""
+        """Pay this month's twelfth of the year's required minimum."""
         super().pre_step()
-        if self.rmd_for_year <= 0 or self.person.is_deceased:
-            return
-        due = self.rmd_for_year / 12
-        if any(not d.required for d in self.distributions):
-            due = min(due, self.rmd_for_year - sum(d.amount for d in self.distributions))
-            if due < 0.005:
-                return
-        gross = min(due, self.balance)
+        if not self.person.is_deceased:
+            self.minimum.pay_month()
+
+    def pay_required_withdrawal(self, amount: float) -> float:
+        """Withdraw up to ``amount`` as the year's required minimum and pay what is left after the withholding into the
+        owner's bank."""
+        gross = min(amount, self.balance)
         if gross <= 0:
-            return
+            return 0.0
         withheld = sum(item.employee for item in self.withholding_on(gross, required=True))
         net = self.pay_out(gross - withheld, required=True)
         if net > 0:
@@ -483,8 +482,7 @@ class RegisteredAccount(KindedAccount, Investment):
                 from_account=self,
                 cause=f"{self.model.year} required minimum withdrawal",
             )
-        self._rmd_paid += self.person.in_reporting(gross, self.currency)
-        self.stat_required_min_distrib = snap_money(self.stat_required_min_distrib + gross)
+        return gross
 
     def on_year_end(self):
         """Track the balance, rebalance, close the year's room, convert the account when its owner reached a
@@ -493,12 +491,7 @@ class RegisteredAccount(KindedAccount, Investment):
         state = self.room_state()
         if state is not None:
             self.rules.room.close_year(state, self.person, self.model.year)  # type: ignore[union-attr]
-        paid = self._rmd_paid
-        if paid > 0:
-            from ..model import Event, EventKind
-
-            self.model.event_log.add(Event(EventKind.RMD, person=self.person, amount=paid, account=self))
-            self._rmd_paid = 0.0
+        self.minimum.close_year()
         self._convert_if_due()
         self.contributions_ytd = 0.0
         self.withdrawals_ytd = 0.0

@@ -10,7 +10,7 @@ from ....people.person import Person
 from ....tax.income import IncomeType
 from ..accounts import US_ROTH_IRA
 from ..person_rules import withdraw_tax_free_from_roth_iras
-from .base import TaxAdvantagedAccount, TaxTreatment
+from .base import TaxAdvantagedAccount
 
 #: Years a converted amount must stay in a Roth IRA before it can come out penalty-free under 59.5
 #: (IRC §408A(d)(3)(F): the 5-taxable-year period starting with the year of the conversion).
@@ -34,8 +34,6 @@ class RothIRA(TaxAdvantagedAccount):
     STATS_OWNED = frozenset({"stat_roth_ira_balance"})
     BALANCE_STAT = "stat_roth_ira_balance"
     kind = US_ROTH_IRA
-    tax_treatment = TaxTreatment.ROTH
-    is_rmd_eligible = False
     limit_group = US_ROTH_IRA.rules.room.limit_group  # "ira": one IRA limit shared across Roth and Traditional
 
     def __init__(

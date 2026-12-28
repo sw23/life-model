@@ -633,13 +633,16 @@ from `penalty_free_age_rule`): an account of any kind is `is_useable` once its o
 **The U.S. kinds** (`countries/us/accounts.py`, treatments in `countries/us/treatment.py`) are `401k`,
 `traditional_ira`, `roth_ira`, `hsa`, `529` and `inherited_pretax`. Their classes (`Job401kAccount`,
 `TraditionalIRA`, ...) keep their constructors and carry `kind` and `rules`: their limits, RMDs and successors come
-from the rules and their penalties from the U.S. treatment. Their bases (`TaxTreatment`, `TaxAdvantagedAccount`,
+from the rules and their penalties from the U.S. treatment. Their bases (`TaxAdvantagedAccount`,
 `RetirementAccount`) are in `countries/us/agents/base.py`, also importable from `life_model.base_classes`. The
 classes live in `countries/us/agents/` (`job401k.py`, `traditional_ira.py`, `roth_ira.py`, `hsa.py`, `inherited.py`,
 `plan529.py`), and `life_model.limits` is the legacy import path of `countries/us/accounts.py`.
 
 **A new country's kinds** need no classes: `RegisteredAccount(owner, kind)` (`account/registered.py`) takes its
 room, eligibility and required minimum from the kind's rules and holds one of its currencies, at the kind's country.
+An account with a required yearly minimum, of any country, holds a `YearlyMinimum` (`account/required.py`), which figures
+it at the year start and pays it in monthly twelfths; the account's `pay_required_withdrawal(amount)` moves the money and
+books its tax.
 In the spec a pack lists its registered kinds' codes in its fragment (`SpecFragment.account_kinds`), and each
 account is written `{kind: <code>, country: <cc>}` (the `RegisteredAccount` entry); the validator checks that the kind
 is the country's (`unknown_account_kind`) and that its currency is allowed (`currency_not_allowed`).
@@ -1292,7 +1295,7 @@ The neutral audit's allowlist (`tests/neutral_audit_allowlist.py`) holds only th
    | Module | Names |
    |---|---|
    | `life_model/__init__.py` | `FilingStatus` |
-   | `base_classes.py` | `TaxTreatment`, `TaxAdvantagedAccount`, `RetirementAccount` |
+   | `base_classes.py` | `TaxAdvantagedAccount`, `RetirementAccount` |
    | `config/financial_config.py` | `YEAR_ONLY_FEDERAL_FIELDS` |
    | `config/models.py` | The U.S. config models: the names in `countries/us/config.py`'s `__all__` (`USConfigModel`, `FinancialConfigModel`, `US_STATE_CODES`, `UnknownStateError`, `StateTaxPack`, ...) |
    | `dependents/__init__.py` | `Plan529` |
