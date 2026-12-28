@@ -126,7 +126,7 @@ class TestPlan529(unittest.TestCase):
     def test_withdraw_non_qualified(self):
         """Test non-qualified withdrawal with penalty."""
         # Set up a plan with known earnings
-        self.plan.total_earnings = 2000.0
+        self.plan.total_contributions = 8000.0
         initial_balance = self.plan.balance
 
         withdrawn, penalty = self.plan.withdraw_non_qualified(3000.0)
@@ -356,7 +356,6 @@ class TestPlan529BasisAndWithdrawals(unittest.TestCase):
     def test_qualified_withdrawal_deposits_cash_and_is_untaxed(self):
         """Qualified withdrawals deposit cash to the owner and are not taxed."""
         plan = Plan529(owner=self.owner, balance=10000.0)
-        plan.total_earnings = 4000.0
         plan.total_contributions = 6000.0
         plan.withdraw_qualified(5000.0)
         self.assertEqual(self.owner.bank_account_balance, 5000.0)
@@ -375,7 +374,6 @@ class TestPlan529BasisAndWithdrawals(unittest.TestCase):
         plan.contribute(50000)
         # Simulate growth to $100k (earnings = 50k).
         plan.balance = 100000
-        plan.total_earnings = 50000
         # Withdraw 50k qualified: pro-rata leaves 25k contributions / 25k earnings.
         plan.withdraw_qualified(50000)
         self.assertAlmostEqual(plan.total_contributions, 25000, places=2)
@@ -393,8 +391,7 @@ class TestPlan529BasisAndWithdrawals(unittest.TestCase):
     def test_repeated_withdrawals_keep_earnings_ratio_stable(self):
         """Successive withdrawals must not corrupt the earnings ratio."""
         plan = Plan529(owner=self.owner, balance=10000.0)
-        plan.total_contributions = 6000.0
-        plan.total_earnings = 4000.0  # 40% earnings ratio
+        plan.total_contributions = 6000.0  # 40% earnings ratio
         for _ in range(3):
             plan.withdraw_qualified(2000.0)
         # Ratio stays ~40% instead of drifting toward/above 1.0.

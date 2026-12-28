@@ -6,6 +6,7 @@
 from functools import partial
 from typing import ClassVar
 
+from ....account.basis import opening_basis
 from ....account.required import YearlyMinimum
 from ....charity.donation import DonationType
 from ....jurisdiction import Jurisdiction
@@ -23,6 +24,32 @@ from .base import TaxAdvantagedAccount
 __all__ = ["IRA_CATCH_UP_AGE", "TraditionalIRA", "ira_basis_ratio", "ira_contribution_limit", "ira_taxable_capacity"]
 
 
+class Form8606Basis:
+    """The nondeductible contributions in one traditional IRA. A distribution from any of the owner's IRAs recovers a
+    share of all of them (:func:`ira_basis_ratio`), so unlike other basis it does not follow this account's withdrawals."""
+
+    def __init__(self, amount: float):
+        #: Nondeductible contributions not yet recovered (line 14).
+        self.amount = amount
+        #: The basis at the start of each year (line 2) and what distributions and conversions recovered (line 13).
+        self.at_year_start: dict[int, float] = {}
+        self.recovered: dict[int, float] = {}
+
+    def start_year(self, year: int) -> None:
+        """Keep the basis ``year`` starts with."""
+        self.at_year_start[year] = self.amount
+
+    def contribute(self, amount: float) -> None:
+        """Add a contribution the return did not let the owner deduct."""
+        self.amount += amount
+
+    def recover(self, amount: float, year: int) -> None:
+        """Take up to ``amount`` out as the tax-free part of ``year``'s distributions and conversions."""
+        amount = min(self.amount, amount)
+        self.amount -= amount
+        self.recovered[year] = self.recovered.get(year, 0.0) + amount
+
+
 class TraditionalIRA(TaxAdvantagedAccount):
     STATS_OWNED = frozenset({"stat_required_min_distrib", "stat_traditional_ira_balance"})
     BALANCE_STAT = "stat_traditional_ira_balance"
@@ -35,6 +62,10 @@ class TraditionalIRA(TaxAdvantagedAccount):
 
     #: The year's required minimum distribution.
     rmd_for_year = PartAttribute("minimum", "amount")
+    #: Form 8606 line 14 (nondeductible contributions not yet recovered); by year, lines 2 and 13.
+    nondeductible_basis = PartAttribute("form_8606", "amount")
+    basis_at_year_start = PartAttribute("form_8606", "at_year_start")
+    basis_recovered = PartAttribute("form_8606", "recovered")
 
     def __init__(
         self,
@@ -74,8 +105,7 @@ class TraditionalIRA(TaxAdvantagedAccount):
         person = owner
         growth_rate = growth_pct
         contribution_limit = contribution_limit_annual
-        if nondeductible_basis < 0 or nondeductible_basis > balance + 1e-9:
-            raise ValueError("nondeductible_basis must be between 0 and the balance")
+        nondeductible_basis = opening_basis(balance, nondeductible_basis, "nondeductible_basis")
         super().__init__(
             person,
             balance,
@@ -86,12 +116,8 @@ class TraditionalIRA(TaxAdvantagedAccount):
             currency=currency,
         )
         self._contribution_limit_override = contribution_limit
-        #: Form 8606 line 14: nondeductible contributions not yet recovered.
-        self.nondeductible_basis = nondeductible_basis
-        #: Basis at the start of each year and basis recovered by distributions and conversions, by year
-        #: (Form 8606 lines 2 and 13; the reconciliation reads them).
-        self.basis_at_year_start: dict[int, float] = {}
-        self.basis_recovered: dict[int, float] = {}
+        #: The owner's nondeductible contributions to this IRA (Form 8606).
+        self.form_8606 = Form8606Basis(nondeductible_basis)
         self.stat_required_min_distrib = 0
         #: The year's required minimum distribution; the year's other distributions count toward it.
         self.minimum = YearlyMinimum(self)
@@ -115,7 +141,7 @@ class TraditionalIRA(TaxAdvantagedAccount):
         return actual
 
     def on_year_start(self):
-        self.basis_at_year_start[self.model.year] = self.nondeductible_basis
+        self.form_8606.start_year(self.model.year)
         # The year's RMD from the balance at the start of the year (the prior year-end balance).
         self.minimum.start_year(self.balance)
         # Qualified charitable distributions are made now, with the year's donations, and count toward
@@ -243,7 +269,7 @@ class TraditionalIRA(TaxAdvantagedAccount):
 def ira_basis_ratio(person: Person) -> float:
     """The owner's Form 8606 basis over the value of all their traditional IRAs (0 without basis)."""
     iras = person.traditional_iras
-    basis = sum(getattr(ira, "nondeductible_basis", 0.0) for ira in iras)
+    basis = sum(ira.nondeductible_basis for ira in iras)
     if basis <= 0:
         return 0.0
     value = sum(ira.balance for ira in iras)
@@ -258,9 +284,7 @@ def _reduce_ira_basis(person: Person, amount: float) -> None:
         return
     year = person.model.year
     for ira in iras:
-        recovered = min(ira.nondeductible_basis, amount * ira.nondeductible_basis / total)
-        ira.nondeductible_basis -= recovered
-        ira.basis_recovered[year] = ira.basis_recovered.get(year, 0.0) + recovered
+        ira.form_8606.recover(amount * ira.nondeductible_basis / total, year)
 
 
 def ira_taxable_capacity(person: Person) -> float:

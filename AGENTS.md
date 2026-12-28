@@ -211,10 +211,10 @@ fixtures use only synthetic names (a test enforces an allowlist). A pre-commit h
   [docs/countries.md](docs/countries.md).
 - **Parts, not subclasses.** Where one kind of thing varies (what a policy covers, how a job pays, what comes out of a
   paycheck), the agent holds an object for that part and asks it: `Insurance.coverage` (`insurance/coverage.py`), `Job.pay`
-  (`work/pay.py`), the job's pay parts (`work/employer_plan.py`), an account's `kind` and
-  required yearly `minimum` (`account/required.py`), and a `Debt`'s `interest`, `repayment` and `lien` (`debt/`). `Mortgage`,
-  `CreditCard` and the other debt classes choose the parts and add what only they do. A new variant is a new part; the agent
-  does not change. Do not subclass an agent to add terms, or to turn off or copy part of what it does.
+  (`work/pay.py`), the job's pay parts (`work/employer_plan.py`), an account's `kind`,
+  required yearly `minimum` (`account/required.py`) and `basis` (`account/basis.py`), and a `Debt`'s `interest`,
+  `repayment` and `lien` (`debt/`). `Mortgage`, `CreditCard` and the other debt classes choose the parts and add what only
+  they do. A new variant is a new part; the agent does not change. Do not subclass an agent to add terms, or to turn off or copy part of what it does.
 - **Registries and stats.** Ownership links live in per-type registries, one line each of `ModelRegistries`
   (`registry.py`), keyed by person `unique_id` and exposed as `Person` properties. Stats are `stat_*` attributes each agent class
   declares in `STATS_OWNED`; model reporters sum only over owners (a suite-wide fixture rejects

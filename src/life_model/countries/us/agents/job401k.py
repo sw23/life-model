@@ -9,10 +9,11 @@ from collections.abc import Sequence
 from functools import partial
 from typing import TYPE_CHECKING, ClassVar
 
+from ....account.basis import Bucket, opening_basis
 from ....account.required import YearlyMinimum
 from ....jurisdiction import Jurisdiction
 from ....ledger import FlowKind
-from ....model import Event, snap_money
+from ....model import Event
 from ....parts import PartAttribute
 from ....tax.income import IncomeType
 from ..accounts import US_401K
@@ -50,6 +51,13 @@ class Job401kAccount(RetirementAccount):
 
     #: The year's required minimum distribution.
     rmd_for_year = PartAttribute("minimum", "amount")
+
+    #: Each kind of money's balance, and the share of it that is earnings.
+    pretax_balance = PartAttribute("pretax", "balance")
+    roth_balance = PartAttribute("roth", "balance")
+    after_tax_balance = PartAttribute("after_tax", "balance")
+    roth_earnings_fraction = PartAttribute("roth", "earnings_share")
+    after_tax_earnings_fraction = PartAttribute("after_tax", "earnings_share")
 
     def __init__(
         self,
@@ -137,17 +145,14 @@ class Job401kAccount(RetirementAccount):
             currency=currency,
         )
         self.job: Job | None = job
-        self.pretax_balance = pretax_balance
-        self.roth_balance = roth_balance
-        self.after_tax_balance = after_tax_balance
-        if roth_basis is not None and not 0 <= roth_basis <= roth_balance + 1e-9:
-            raise ValueError("roth_basis must be between 0 and roth_balance")
-        if after_tax_basis is not None and not 0 <= after_tax_basis <= after_tax_balance + 1e-9:
-            raise ValueError("after_tax_basis must be between 0 and after_tax_balance")
-        #: Roth contributions still in the Roth bucket, or None when untracked (the whole bucket is basis).
-        self.roth_basis: float | None = roth_basis
-        #: After-tax contributions still in the after-tax bucket (its earnings are pre-tax money).
-        self.after_tax_basis = after_tax_balance if after_tax_basis is None else after_tax_basis
+        #: The pre-tax money: all of it is taxed when it comes out.
+        self.pretax = Bucket(pretax_balance, 0.0)
+        #: The Roth money (without a ``roth_basis`` its basis is not tracked, and none of it counts as earnings).
+        self.roth = Bucket(
+            roth_balance, None if roth_basis is None else opening_basis(roth_balance, roth_basis, "roth_basis")
+        )
+        #: The after-tax (non-Roth) money: its earnings are pre-tax money.
+        self.after_tax = Bucket(after_tax_balance, opening_basis(after_tax_balance, after_tax_basis, "after_tax_basis"))
         self.model.ledger.post_opening(self, pretax_balance + roth_balance + after_tax_balance)
         self.pretax_contrib_percent = pretax_contrib_pct
         self.roth_contrib_percent = roth_contrib_pct
@@ -185,6 +190,16 @@ class Job401kAccount(RetirementAccount):
         if job is not None:
             job.retirement_account = self
         self.model.registries.job_401k_accounts.register(participant, self)
+
+    @property
+    def roth_basis(self) -> float | None:
+        """Roth contributions still in the Roth money, or None when they are not tracked."""
+        return self.roth.basis.amount
+
+    @property
+    def after_tax_basis(self) -> float:
+        """After-tax contributions still in the after-tax money."""
+        return self.after_tax.basis.amount or 0.0
 
     @property
     def is_standalone(self) -> bool:
@@ -381,18 +396,18 @@ class Job401kAccount(RetirementAccount):
         total_withdrawn = 0.0
 
         if self.pretax_balance > 0:
-            pretax_withdrawn = min(self.pretax_balance, amount)
-            self.pretax_balance -= pretax_withdrawn
-            total_withdrawn += pretax_withdrawn
-            amount -= pretax_withdrawn
+            taken, _taxed = self.pretax.take(amount)
+            total_withdrawn += taken
+            amount -= taken
 
         if amount > 0 and self.after_tax_balance > 0:
-            taken, _taxable = self._take_after_tax(amount)
+            taken, _taxed = self.after_tax.take(amount)
             total_withdrawn += taken
             amount -= taken
 
         if amount > 0 and self.roth_balance > 0:
-            total_withdrawn += self.deduct_roth(amount)
+            taken, _taxed = self.roth.take(amount)
+            total_withdrawn += taken
 
         return total_withdrawn
 
@@ -407,14 +422,8 @@ class Job401kAccount(RetirementAccount):
         grow identically.
         """
         rate = self.monthly_growth_rate / 100
-        pretax_growth = self.pretax_balance * rate
-        roth_growth = self.roth_balance * rate
-        after_tax_growth = self.after_tax_balance * rate
-        self.pretax_balance += pretax_growth
-        self.roth_balance += roth_growth
-        self.after_tax_balance += after_tax_growth
+        growth = self.pretax.grow(rate) + self.roth.grow(rate) + self.after_tax.grow(rate)
         self.unvested_match = min(self.unvested_match * (1 + rate), self.pretax_balance)
-        growth = pretax_growth + roth_growth + after_tax_growth
         self.stat_growth_history.append(growth)
         self._post_growth(growth)
         self._drift_allocation()
@@ -458,8 +467,7 @@ class Job401kAccount(RetirementAccount):
         Returns:
             float: Amount deducted. Will not be less than the account balance.
         """
-        amount_deducted = min(self.pretax_balance, amount)
-        self.pretax_balance -= amount_deducted
+        amount_deducted, _taxed = self.pretax.take(amount)
         self.unvested_match = min(self.unvested_match, self.pretax_balance)
         return amount_deducted
 
@@ -472,28 +480,17 @@ class Job401kAccount(RetirementAccount):
         Returns:
             float: Amount deducted. Will not be less than the account balance.
         """
-        amount_deducted = min(self.roth_balance, amount)
-        if amount_deducted > 0 and self.roth_basis is not None and self.roth_balance > 0:
-            self.roth_basis = max(0.0, self.roth_basis * (1 - amount_deducted / self.roth_balance))
-        self.roth_balance -= amount_deducted
-        return amount_deducted
-
-    @property
-    def roth_earnings_fraction(self) -> float:
-        """Share of the Roth bucket that is earnings (0 when the basis is untracked)."""
-        if self.roth_basis is None or self.roth_balance <= 0:
-            return 0.0
-        return max(0.0, 1 - self.roth_basis / self.roth_balance)
+        taken, _earnings = self.roth.take(amount)
+        return taken
 
     def distribute_roth(self, amount: float) -> float:
         """A Roth 401(k) distribution of up to ``amount``. Before 59.5 it is non-qualified: the earnings
         share (pro rata, IRC §72(e)(8)) is ordinary income plus the 10% additional tax. Qualified (59.5+;
         the five-year rule is not modeled) and untracked-basis distributions are tax-free. Returns the
         amount withdrawn (the caller moves and posts the cash)."""
-        fraction = 0.0 if self.is_useable else self.roth_earnings_fraction
-        taken = self.deduct_roth(amount)
-        taxable = taken * fraction
-        if taxable > 0:
+        qualified = self.is_useable
+        taken, taxable = self.roth.take(amount)
+        if taxable > 0 and not qualified:
             self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, taxable, source="roth_401k_earnings", origin=self)
             self.person.income.add_penalty(
                 self.treatment().penalty(taxable, self.person, self.model.year), source="roth_401k_earnings"
@@ -502,32 +499,13 @@ class Job401kAccount(RetirementAccount):
 
     def receive_roth(self, amount: float, *, basis: bool = True) -> None:
         """Credit ``amount`` to the Roth bucket (a Roth deferral or conversion: basis when ``basis``)."""
-        self.roth_balance = snap_money(self.roth_balance + amount)
-        if basis and self.roth_basis is not None:
-            self.roth_basis = max(0.0, self.roth_basis + amount)
-
-    @property
-    def after_tax_earnings_fraction(self) -> float:
-        """Share of the after-tax bucket that is earnings (pre-tax money)."""
-        if self.after_tax_balance <= 0:
-            return 0.0
-        return max(0.0, 1 - self.after_tax_basis / self.after_tax_balance)
-
-    def _take_after_tax(self, amount: float) -> "tuple[float, float]":
-        """Take up to ``amount`` from the after-tax bucket: ``(taken, taxable earnings share)``."""
-        fraction = self.after_tax_earnings_fraction
-        taken = min(self.after_tax_balance, amount)
-        if taken <= 0:
-            return 0.0, 0.0
-        self.after_tax_basis = max(0.0, self.after_tax_basis - taken * (1 - fraction))
-        self.after_tax_balance -= taken
-        return taken, taken * fraction
+        self.roth.add(amount, basis=basis)
 
     def distribute_after_tax(self, amount: float) -> float:
         """Distribute up to ``amount`` from the after-tax bucket: the contributions come back tax-free and
         the earnings share (pro rata) is ordinary income, plus the 10% additional tax before 59.5. Returns
         the amount withdrawn (the caller moves and posts the cash)."""
-        taken, taxable = self._take_after_tax(amount)
+        taken, taxable = self.after_tax.take(amount)
         if taxable > 0:
             self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, taxable, source="401k", origin=self)
             self.person.income.add_penalty(self.treatment().penalty(taxable, self.person, self.model.year))
@@ -539,8 +517,7 @@ class Job401kAccount(RetirementAccount):
         if self.in_plan_roth_conversion:
             self.receive_roth(amount)
         else:
-            self.after_tax_balance = snap_money(self.after_tax_balance + amount)
-            self.after_tax_basis = max(0.0, self.after_tax_basis + amount)
+            self.after_tax.add(amount)
 
     def after_tax_contrib(self, salary: float) -> float:
         return salary * (self.after_tax_contrib_percent / 100)

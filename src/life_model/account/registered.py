@@ -40,6 +40,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Optional
 from ..base_classes import Investment
 from ..ledger import FlowKind
 from ..parts import PartAttribute
+from .basis import ContributionsFirst, opening_basis
 from .required import YearlyMinimum
 from .rules import AccountKind, KindedAccount, RoomState, kind_for, room_state, track_excess
 
@@ -87,6 +88,8 @@ class RegisteredAccount(KindedAccount, Investment):
 
     #: The year's required minimum withdrawal.
     rmd_for_year = PartAttribute("minimum", "amount")
+    #: Contributions still in the account.
+    contribution_basis = PartAttribute("basis", "amount")
 
     def __init__(
         self,
@@ -138,8 +141,7 @@ class RegisteredAccount(KindedAccount, Investment):
         allowed = kind.currencies()
         if currency is not None and currency not in allowed:
             raise ValueError(f"a {kind.code} account holds {', '.join(allowed)}, not {currency}")
-        if basis is not None and not 0 <= basis <= balance + 1e-9:
-            raise ValueError(f"basis {basis:,.2f} must be between 0 and the balance {balance:,.2f}")
+        contributions = ContributionsFirst(opening_basis(balance, basis))
         super().__init__(
             owner,
             balance,
@@ -165,8 +167,8 @@ class RegisteredAccount(KindedAccount, Investment):
         self.balance_at_year_start = float(balance)
         #: The year's withdrawals with their contribution and earnings parts (reset at the year end).
         self.distributions: list[Distribution] = []
-        #: Contributions still in the account (withdrawals take basis first).
-        self.contribution_basis = float(balance) if basis is None else float(basis)
+        #: Contributions still in the account (withdrawals take them first).
+        self.basis = contributions
         #: The year's required minimum withdrawal (none without required withdrawals); every other withdrawal counts
         #: toward it.
         self.minimum = YearlyMinimum(self)
@@ -268,7 +270,7 @@ class RegisteredAccount(KindedAccount, Investment):
         credited = arrived if converts else actual
         self.balance += credited
         self.contributions_ytd += credited
-        self.contribution_basis += credited
+        self.basis.contribute(credited)
         if payer is not self.person:
             by_year = self.contributions_by.setdefault(payer, {})
             by_year[year] = by_year.get(year, 0.0) + credited
@@ -294,7 +296,7 @@ class RegisteredAccount(KindedAccount, Investment):
     @property
     def earnings(self) -> float:
         """The balance beyond the contribution basis."""
-        return max(0.0, self.balance - self.contribution_basis)
+        return self.basis.earnings(self.balance)
 
     def withdraw(self, amount: float) -> float:
         """Withdraw up to ``amount`` (basis first), reporting it to the room model. Returns the amount withdrawn;
@@ -302,7 +304,7 @@ class RegisteredAccount(KindedAccount, Investment):
         withdrawn = super().withdraw(amount)
         if withdrawn <= 0:
             return withdrawn
-        self.contribution_basis -= min(self.contribution_basis, withdrawn)
+        self.basis.withdraw(withdrawn)
         self.withdrawals_ytd += withdrawn
         state = self.room_state()
         if state is not None:

@@ -673,7 +673,7 @@ def _add_nondeductible_basis(member: "Person", amount: float) -> None:
     for ira in member.traditional_iras:
         take = min(remaining, ira.contributions_ytd)
         if take > 0:
-            ira.nondeductible_basis = getattr(ira, "nondeductible_basis", 0.0) + take
+            ira.form_8606.contribute(take)
             remaining -= take
 
 
@@ -715,7 +715,7 @@ def _return_excess_roth(member: "Person", excess: float) -> None:
             continue
         ira.balance -= take
         ira.contributions_ytd -= take
-        ira.contribution_basis = max(0.0, ira.contribution_basis - take)
+        ira.basis.contribute(-take)
         destination = member.cash_destination
         arrived = member.model.ledger.post_transfer(
             take,

@@ -446,6 +446,10 @@ Code that builds specs as dicts can call `migrate_data(data)`, which returns the
 | `student_loan.repayment_plan = ...` | Read-only: give the plan when the loan is made |
 | `isinstance(x, (Loan, RevolvingDebt))` | `isinstance(x, Debt)`, any debt |
 | `ira.take_remaining_rmd()`, `ira.rmd_remaining()`, and the same on a 401(k) | `account.minimum.pay_rest()`, `account.minimum.remaining()` (`life_model.account.required`). `account.rmd_for_year` still works |
+| `traditional_ira.contribution_basis` | `traditional_ira.nondeductible_basis`: a deducted contribution was never basis |
+| `roth_ira.conversions` (a list) | `roth_ira.conversions.lots` (`life_model.countries.us.agents.roth_ira.Conversions`) |
+| `TaxAdvantagedAccount(basis=1000)` in your own subclass | `basis=ContributionsFirst(1000)` (`life_model.account.basis`) |
+| `plan_401k.roth_basis = ...`, `.after_tax_basis = ...`, `plan_529.total_earnings = ...` | Read-only: set `plan_401k.roth.basis.amount`, `plan_401k.after_tax.basis.amount` or `plan_529.total_contributions` |
 | `account.is_rmd_eligible` | `account.rules.required_withdrawals is not None` |
 | `account.tax_treatment`, `TaxTreatment`, `BY_TAX_TREATMENT` | `account.treatment()`, the U.S. treatment of the account's kind |
 | `life_model.registry.JobRegistry` and the other registry classes | `life_model.registry.PersonRegistry` |
