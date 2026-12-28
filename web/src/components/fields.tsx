@@ -16,15 +16,20 @@ interface NumberFieldProps {
   suffix?: string;
   whole?: boolean;
   min?: number;
+  /** Shown while there is no value. */
+  placeholder?: string;
+  /** Makes the field optional: called when it is emptied. */
+  onClear?(): void;
 }
 
 /** A number typed as text, so it can show separators. Text that is not a number is marked and not passed on. */
-export function NumberField({ label, value, onChange, prefix, suffix, whole, min = 0 }: NumberFieldProps) {
+export function NumberField({ label, value, onChange, prefix, suffix, whole, min = 0, placeholder, onClear }: NumberFieldProps) {
   const [draft, setDraft] = useState<string | null>(null);
   const id = useId();
   const accepts = (number: number | null) =>
     number !== null && number >= min && (!whole || Number.isInteger(number));
-  const invalid = draft !== null && !accepts(read(draft));
+  const emptied = (text: string) => onClear !== undefined && text.trim() === "";
+  const invalid = draft !== null && !emptied(draft) && !accepts(read(draft));
   return (
     <Labeled label={label} id={id}>
       <span className="affixed">
@@ -33,11 +38,13 @@ export function NumberField({ label, value, onChange, prefix, suffix, whole, min
           id={id}
           inputMode={whole ? "numeric" : "decimal"}
           autoComplete="off"
+          placeholder={placeholder}
           value={draft ?? (whole ? String(value ?? "") : format(value))}
           aria-invalid={invalid}
           title={invalid ? "Enter a number" : undefined}
           onChange={({ target }) => {
             setDraft(target.value);
+            if (emptied(target.value)) return onClear?.();
             const number = read(target.value);
             if (number !== null && accepts(number) && number !== value) onChange(number);
           }}

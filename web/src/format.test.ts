@@ -9,5 +9,6 @@ it("joins neighboring years", () => {
 it("covers the data with round ticks that include zero", () => {
   expect(niceTicks(300, 950)).toEqual([0, 500, 1000]);
   expect(niceTicks(-40, 100)).toEqual([-50, 0, 50, 100]);
+  expect(niceTicks(-1, 100)).toEqual([0, 50, 100]);
   expect(niceTicks(0, 0)).toEqual([0, 1]);
 });

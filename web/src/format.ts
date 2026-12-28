@@ -24,7 +24,7 @@ export function yearRanges(years: number[]): string {
   return ranges.map(([from, to]) => (from === to ? `${from}` : `${from}–${to}`)).join(", ");
 }
 
-/** About `count` round values that cover min to max, zero included. */
+/** About `count` round values that cover min to max, zero included. A sliver past the last one does not add another. */
 export function niceTicks(min: number, max: number, count = 4): number[] {
   const low = Math.min(0, min);
   const high = Math.max(0, max);
@@ -32,7 +32,7 @@ export function niceTicks(min: number, max: number, count = 4): number[] {
   const rough = (high - low) / count;
   const power = 10 ** Math.floor(Math.log10(rough));
   const step = [1, 2, 5, 10].map((n) => n * power).find((n) => n >= rough) ?? rough;
-  const first = Math.floor(low / step);
-  const last = Math.ceil(high / step);
+  const first = Math.floor(low / step + 0.02);
+  const last = Math.ceil(high / step - 0.02);
   return Array.from({ length: last - first + 1 }, (_, i) => (first + i) * step);
 }

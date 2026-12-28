@@ -1,20 +1,25 @@
 import {
-  ADDABLE_ACCOUNTS,
-  addAccount,
-  addJob,
+  addItem,
   addPerson,
   areMarried,
-  removeAccount,
-  removeJob,
+  freeId,
+  merge,
+  newHome,
+  newJob,
+  newRental,
+  removeItem,
   removePerson,
   setAge,
   setMarried,
-  updateAccount,
-  updateJob,
+  updateItem,
   updatePerson,
 } from "../household/edit";
 import type { Catalog } from "../engine/types";
-import type { Account, Household, Person } from "../household/types";
+import type { Account, Household, Person, PersonLists } from "../household/types";
+import { money } from "../format";
+import { AddMenu, Entry } from "./Entry";
+import { EventsCard } from "./EventsCard";
+import { OwnedHomeFields, RentalFields } from "./HousingFields";
 import { NumberField, SelectField, TextField } from "./fields";
 
 const ACCOUNT_NAMES: Record<string, string> = {
@@ -34,6 +39,13 @@ const ACCOUNT_NAMES: Record<string, string> = {
   inherited_pretax: "Inherited IRA",
 };
 
+const NEW_ACCOUNTS = {
+  bank: "Bank account",
+  brokerage: "Brokerage account",
+  traditional_ira: "Traditional IRA",
+  roth_ira: "Roth IRA",
+};
+
 const BALANCES = [
   ["balance", "Balance"],
   ["pretax_balance", "Pre-tax balance"],
@@ -42,11 +54,9 @@ const BALANCES = [
 
 /** Lists the form does not edit: [field, one, many]. */
 const OTHER_ITEMS = [
-  ["housing", "home or rental", "homes or rentals"],
   ["debts", "debt", "debts"],
   ["insurance", "insurance policy", "insurance policies"],
   ["public_pensions", "public pension", "public pensions"],
-  ["children", "child", "children"],
   ["dependents", "other dependent", "other dependents"],
   ["contribution_plans", "contribution plan", "contribution plans"],
   ["giving", "donation", "donations"],
@@ -58,14 +68,25 @@ interface Props {
   household: Household;
   catalog: Catalog;
   onChange(household: Household): void;
+  onNotice(message: string): void;
   onEditText(): void;
 }
 
-export function HouseholdEditor({ household, catalog, onChange, onEditText }: Props) {
+export interface EditorProps extends Props {
+  /** Change to `next`, asking first when that drops more than `expected` events. */
+  onRemove(what: string, next: Household, expected?: number): void;
+}
+
+export function HouseholdEditor(props: Props) {
+  const { household, onChange } = props;
+  const onRemove: EditorProps["onRemove"] = (what, next, expected = 0) => {
+    const lost = (household.events?.length ?? 0) - (next.events?.length ?? 0) - expected;
+    const also = `${count(lost, "event that depends", "events that depend")} on it`;
+    if (lost === 0 || confirm(`Remove “${what}”, and ${also}?`)) onChange(next);
+  };
   const { meta, people } = household;
   const setMeta = (change: Partial<Household["meta"]>) => onChange({ ...household, meta: { ...meta, ...change } });
   const [first, second] = people;
-  const events = household.events?.length ?? 0;
   return (
     <div className="editor">
       <section className="card">
@@ -90,21 +111,14 @@ export function HouseholdEditor({ household, catalog, onChange, onEditText }: Pr
             {first.name} and {second.name} are married
           </label>
         )}
-        {events > 0 && (
-          <p className="note">
-            Also {count(events, "planned event", "planned events")}.{" "}
-            <button type="button" className="link" onClick={onEditText}>
-              Edit as text
-            </button>
-          </p>
-        )}
       </section>
       {people.map((person, index) => (
-        <PersonCard key={person.id} {...{ household, person, index, catalog, onChange, onEditText }} />
+        <PersonCard key={person.id} {...props} {...{ person, index, onRemove }} />
       ))}
       <button type="button" className="add" onClick={() => onChange(addPerson(household))}>
         + Add a person
       </button>
+      <EventsCard {...props} onRemove={onRemove} />
     </div>
   );
 }
@@ -115,11 +129,22 @@ function PersonCard({
   index,
   catalog,
   onChange,
+  onRemove,
   onEditText,
-}: Props & { person: Person; index: number }) {
+}: EditorProps & { person: Person; index: number }) {
   const set = (change: Partial<Person>) => onChange(updatePerson(household, index, change));
+  const add = <L extends keyof PersonLists>(list: L, item: PersonLists[L]) =>
+    onChange(addItem(household, index, list, item));
+  const update = <L extends keyof PersonLists>(list: L, position: number, change: Partial<PersonLists[L]>) =>
+    onChange(updateItem(household, index, list, position, change));
+  const drop = (list: keyof PersonLists, position: number, what: string) =>
+    onRemove(what, removeItem(household, index, list, position));
   // A person who lives in another country, or moves, has a residence the state list cannot describe.
   const picksState = !person.country && !person.province && !person.residency;
+  const pensions = person.public_pensions ?? [];
+  const pension = pensions.findIndex(({ program }) => program === "social_security");
+  const setClaimAge = (claim_age: number | undefined) =>
+    set({ public_pensions: pensions.map((item, i) => (i === pension ? merge(item, { claim_age }) : item)) });
   const householdState = household.meta.default_state;
   const unsetState =
     typeof householdState === "string" && householdState !== "DEFAULT"
@@ -151,6 +176,16 @@ function PersonCard({
           onChange={(retirement_age) => set({ retirement_age })}
         />
       </div>
+      {pension >= 0 && (
+        <NumberField
+          label="Claims Social Security at"
+          whole
+          value={pensions[pension].claim_age}
+          placeholder="Full retirement age"
+          onChange={(claim_age) => setClaimAge(claim_age)}
+          onClear={() => setClaimAge(undefined)}
+        />
+      )}
       <div className="row">
         <NumberField
           label="Yearly spending"
@@ -171,11 +206,7 @@ function PersonCard({
                 label: code,
               })),
             ]}
-            onChange={(state) => {
-              const { state: _, ...rest } = person;
-              const people = household.people.map((item, i) => (i === index ? (state ? { ...rest, state } : rest) : item));
-              onChange({ ...household, people });
-            }}
+            onChange={(state) => set({ state: state || undefined })}
           />
         )}
       </div>
@@ -189,7 +220,7 @@ function PersonCard({
               label={selfEmployed ? "Business" : "Employer"}
               value={(selfEmployed ? job.business : job.company) ?? ""}
               onChange={(name) =>
-                onChange(updateJob(household, index, j, selfEmployed ? { business: name } : { company: name }))
+                update("jobs", j, selfEmployed ? { business: name } : { company: name })
               }
             />
             {selfEmployed && job.net_profit_annual === undefined ? (
@@ -200,20 +231,18 @@ function PersonCard({
                 prefix="$"
                 value={selfEmployed ? job.net_profit_annual : job.salary_annual}
                 onChange={(amount) =>
-                  onChange(
-                    updateJob(household, index, j, selfEmployed ? { net_profit_annual: amount } : { salary_annual: amount }),
-                  )
+                  update("jobs", j, selfEmployed ? { net_profit_annual: amount } : { salary_annual: amount })
                 }
               />
             )}
             <RemoveButton
               what={(selfEmployed ? job.business : job.company) ?? "job"}
-              onClick={() => onChange(removeJob(household, index, j))}
+              onClick={() => drop("jobs", j, (selfEmployed ? job.business : job.company) ?? "this job")}
             />
           </div>
         );
       })}
-      <button type="button" className="link" onClick={() => onChange(addJob(household, index))}>
+      <button type="button" className="link" onClick={() => add("jobs", newJob(freeId(household, `${person.id}_job`)))}>
         + Add a job
       </button>
 
@@ -222,25 +251,87 @@ function PersonCard({
         <AccountRow
           key={account.id ?? `${account.kind}-${a}`}
           account={account}
-          onChange={(change) => onChange(updateAccount(household, index, a, change))}
-          onRemove={() => onChange(removeAccount(household, index, a))}
+          onChange={(change) => update("accounts", a, change)}
+          onRemove={() => drop("accounts", a, ACCOUNT_NAMES[account.kind] ?? "this account")}
         />
       ))}
-      <select
+      <AddMenu
+        label="Add an account"
+        choices={NEW_ACCOUNTS}
+        onAdd={(kind) => add("accounts", { kind, balance: 10000 })}
+      />
+
+      <h3>Housing</h3>
+      {(person.housing ?? []).map((item, h) => {
+        const owned = item.kind === "home";
+        const Fields = owned ? OwnedHomeFields : RentalFields;
+        const title = item.name || (owned ? "Home" : "Apartment");
+        const value = item.current_value ?? item.purchase_price ?? 0;
+        return (
+          <Entry
+            key={item.id ?? h}
+            title={title}
+            detail={owned ? money(value) : `${money(item.rent_monthly ?? 0)} a month`}
+            onRemove={() => drop("housing", h, title)}
+          >
+            <Fields item={item} onChange={(change) => update("housing", h, change)} />
+          </Entry>
+        );
+      })}
+      <AddMenu
+        label="Add housing"
+        choices={{ home: "A home they own", rental: "A home they rent" }}
+        onAdd={(kind) =>
+          add("housing", kind === "home" ? newHome(freeId(household, "home")) : newRental(freeId(household, "rental")))
+        }
+      />
+
+      <h3>Children</h3>
+      {(person.children ?? []).map((child, c) => (
+        <Entry
+          key={child.id ?? c}
+          title={child.name || "Child"}
+          detail={`born ${child.birth_year}`}
+          onRemove={() => drop("children", c, child.name || "this child")}
+        >
+          <div className="row">
+            <TextField label="Name" value={child.name} onChange={(name) => update("children", c, { name })} />
+            <NumberField
+              label="Birth year"
+              whole
+              value={child.birth_year}
+              onChange={(birth_year) => update("children", c, { birth_year })}
+            />
+          </div>
+          <div className="row">
+            <NumberField
+              label="Yearly cost to 18"
+              prefix="$"
+              value={child.cost_override_annual}
+              placeholder="Typical"
+              onChange={(cost_override_annual) => update("children", c, { cost_override_annual })}
+              onClear={() => update("children", c, { cost_override_annual: undefined })}
+            />
+            <NumberField
+              label="Yearly college cost"
+              prefix="$"
+              value={child.college_cost_annual}
+              placeholder="Typical"
+              onChange={(college_cost_annual) => update("children", c, { college_cost_annual })}
+              onClear={() => update("children", c, { college_cost_annual: undefined })}
+            />
+          </div>
+        </Entry>
+      ))}
+      <button
+        type="button"
         className="link"
-        aria-label={`Add an account for ${person.name}`}
-        value=""
-        onChange={({ target }) => onChange(addAccount(household, index, target.value))}
+        onClick={() =>
+          add("children", { id: freeId(household, "child"), name: "Child", birth_year: household.meta.start_year })
+        }
       >
-        <option value="" disabled>
-          + Add an account
-        </option>
-        {ADDABLE_ACCOUNTS.map((kind) => (
-          <option key={kind} value={kind}>
-            {ACCOUNT_NAMES[kind]}
-          </option>
-        ))}
-      </select>
+        + Add a child
+      </button>
 
       {others.length > 0 && (
         <p className="note">

@@ -29,7 +29,18 @@ export interface Person {
   spending?: { amount_annual: number; [field: string]: unknown };
   jobs?: Job[];
   accounts?: Account[];
+  housing?: Housing[];
+  children?: Child[];
+  public_pensions?: PublicPension[];
   [field: string]: unknown;
+}
+
+/** The lists of a person that the form edits. */
+export interface PersonLists {
+  jobs: Job;
+  accounts: Account;
+  housing: Housing;
+  children: Child;
 }
 
 export interface Job {
@@ -55,13 +66,85 @@ export interface Account {
   [field: string]: unknown;
 }
 
+/** A home (kind "home") or a rental (kind "rental"). */
+export interface Housing {
+  kind: string;
+  id?: string;
+  name?: string;
+  purchase_price?: number;
+  current_value?: number;
+  down_payment?: number;
+  mortgage?: Mortgage;
+  expenses?: HomeExpenses;
+  rent_monthly?: number;
+  [field: string]: unknown;
+}
+
+export interface Mortgage {
+  original_amount?: number;
+  balance?: number;
+  rate_pct: number;
+  term_years?: number;
+  remaining_months?: number;
+  [field: string]: unknown;
+}
+
+export interface HomeExpenses {
+  property_tax_pct?: number;
+  property_tax_annual?: number;
+  insurance_pct?: number;
+  insurance_annual?: number;
+  maintenance_annual?: number;
+  hoa_monthly?: number;
+  [field: string]: unknown;
+}
+
+export interface Child {
+  id?: string;
+  name: string;
+  birth_year: number;
+  /** Yearly cost to age 18, instead of the typical one. */
+  cost_override_annual?: number;
+  college_cost_annual?: number;
+  [field: string]: unknown;
+}
+
+export interface PublicPension {
+  program: string;
+  claim_age?: number;
+  [field: string]: unknown;
+}
+
 export interface Marriage {
   spouses: string[];
   [field: string]: unknown;
 }
 
+/** When an event happens: in a year, at an age of its person, or some time after another event. */
+export interface EventTime {
+  year?: number;
+  age?: number;
+  relative?: { after?: string; years?: number; [field: string]: unknown };
+  [field: string]: unknown;
+}
+
 export interface LifeEvent {
   id?: string;
-  at?: { relative?: { after?: string; [field: string]: unknown }; [field: string]: unknown };
+  action: string;
+  person: string;
+  name?: string;
+  at: EventTime;
+  until?: EventTime;
+  amount?: number;
+  amount_annual?: number;
+  change_pct?: number;
+  salary_annual?: number;
+  stop?: boolean;
+  state?: string;
+  job?: string;
+  /** The home bought, or the id of the home sold. */
+  home?: Housing | string;
+  /** The rental started, or the id of the rental ended. */
+  rental?: Housing | string;
   [field: string]: unknown;
 }

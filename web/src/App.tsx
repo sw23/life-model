@@ -96,7 +96,10 @@ export function App() {
   return (
     <>
       <header className="top">
-        <h1>life-model</h1>
+        <h1>
+          <img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" width="28" height="28" />
+          life-model
+        </h1>
         <select aria-label="Start from" value="" disabled={!ready} onChange={({ target }) => startFrom(target.value)}>
           <option value="" disabled>
             Start from…
@@ -132,7 +135,7 @@ export function App() {
       </header>
 
       <main>
-        <HouseholdEditor household={household} catalog={catalog} onChange={setHousehold} onEditText={editText} />
+        <HouseholdEditor household={household} catalog={catalog} onChange={setHousehold} onNotice={setNotice} onEditText={editText} />
         <div className="results">
           {notice && (
             <section className="card problem" role="alert">

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { Summary, YearRow } from "../engine/types";
 import { compactMoney, money, yearRanges } from "../format";
+import { ruinYear } from "../outlook";
 import { LineChart, type Series } from "./LineChart";
 
 const NET_WORTH: Series[] = [{ field: "Net Worth", label: "Net worth", slot: 1 }];
@@ -31,21 +32,31 @@ interface Props {
 }
 
 export function Results({ summary, selected, onSelect, children }: Props) {
-  const { yearly: rows, currency, shortfall_years: shortfalls } = summary;
+  const { yearly, currency, shortfall_years: shortfalls } = summary;
+  const ruin = ruinYear(summary);
+  const rows = ruin === null ? yearly : yearly.filter(({ Year }) => Year <= ruin);
+  const last = rows[rows.length - 1];
   const peak = rows.reduce((best, row) => (row["Net Worth"] > best["Net Worth"] ? row : best));
-  const known = (field: keyof YearRow) => rows[0][field] !== undefined;
+  const taxes = rows.reduce((total, row) => total + row.Taxes, 0);
+  const known = (field: keyof YearRow) => yearly[0][field] !== undefined;
   const columns = COLUMNS.filter(([field]) => known(field));
   const chart = { rows, currency, selected, onSelect };
   return (
     <>
+      {ruin !== null && (
+        <section className="card problem" role="status">
+          <h2>⚠ The money runs out in {ruin}</h2>
+          <p>
+            From then on this household cannot pay all of its bills
+            {last["Net Worth"] > 0 && " without selling something it owns, such as a home"}, so the charts stop there. The
+            table has every year.
+          </p>
+        </section>
+      )}
       <div className="tiles">
-        <Tile label={`Net worth in ${summary.final_year}`} value={compactMoney(summary.final_net_worth, currency)} />
-        <Tile
-          label="Highest net worth"
-          value={compactMoney(peak["Net Worth"], currency)}
-          detail={`in ${peak.Year}`}
-        />
-        <Tile label="Taxes paid" value={compactMoney(summary.totals.Taxes ?? 0, currency)} detail="over all years" />
+        <Tile label={`Net worth in ${last.Year}`} value={compactMoney(last["Net Worth"], currency)} />
+        <Tile label="Highest net worth" value={compactMoney(peak["Net Worth"], currency)} detail={`in ${peak.Year}`} />
+        <Tile label="Taxes paid" value={compactMoney(taxes, currency)} detail={`${rows[0].Year}–${last.Year}`} />
         <Tile
           label="Years with unpaid bills"
           value={String(shortfalls.length)}
@@ -70,7 +81,7 @@ export function Results({ summary, selected, onSelect, children }: Props) {
               </tr>
             </thead>
             <tbody>
-              {rows.map((row) => (
+              {yearly.map((row) => (
                 <tr key={row.Year}>
                   <th scope="row">{row.Year}</th>
                   {columns.map(([field]) => (

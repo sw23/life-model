@@ -1,0 +1,185 @@
+import { merge } from "../household/edit";
+import type { HomeExpenses, Housing, Mortgage } from "../household/types";
+import { NumberField, TextField } from "./fields";
+
+interface Props {
+  item: Housing;
+  onChange(change: Partial<Housing>): void;
+}
+
+export function RentalFields({ item, onChange }: Props) {
+  return (
+    <div className="row">
+      <TextField label="Name" value={item.name ?? ""} onChange={(name) => onChange({ name })} />
+      <NumberField
+        label="Monthly rent"
+        prefix="$"
+        value={item.rent_monthly}
+        onChange={(rent_monthly) => onChange({ rent_monthly })}
+      />
+    </div>
+  );
+}
+
+/** A home someone has when the simulation starts. */
+export function OwnedHomeFields({ item, onChange }: Props) {
+  const { mortgage } = item;
+  const setMortgage = (change: Partial<Mortgage>) => mortgage && onChange({ mortgage: merge(mortgage, change) });
+  return (
+    <>
+      <TextField label="Name" value={item.name ?? ""} onChange={(name) => onChange({ name })} />
+      <div className="row">
+        <NumberField
+          label="Price paid"
+          prefix="$"
+          value={item.purchase_price}
+          onChange={(purchase_price) => onChange({ purchase_price })}
+        />
+        <NumberField
+          label="Worth today"
+          prefix="$"
+          value={item.current_value}
+          placeholder="Price paid"
+          onChange={(current_value) => onChange({ current_value })}
+          onClear={() => onChange({ current_value: undefined })}
+        />
+      </div>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={mortgage !== undefined}
+          onChange={({ target }) =>
+            onChange({
+              mortgage: target.checked
+                ? { balance: Math.round((item.purchase_price ?? 0) * 0.6), rate_pct: 6, remaining_months: 300 }
+                : undefined,
+            })
+          }
+        />
+        Has a mortgage
+      </label>
+      {mortgage && (
+        <>
+          <div className="row">
+            <NumberField
+              label="Still owed"
+              prefix="$"
+              value={mortgage.balance ?? mortgage.original_amount}
+              onChange={(balance) => setMortgage({ balance })}
+            />
+            <NumberField
+              label="Interest rate"
+              suffix="%"
+              value={mortgage.rate_pct}
+              onChange={(rate_pct) => setMortgage({ rate_pct })}
+            />
+          </div>
+          {mortgage.remaining_months !== undefined && (
+            <NumberField
+              label="Years left"
+              value={mortgage.remaining_months / 12}
+              min={1 / 12}
+              onChange={(years) => setMortgage({ remaining_months: Math.max(1, Math.round(years * 12)) })}
+            />
+          )}
+        </>
+      )}
+      <ExpenseFields item={item} onChange={onChange} />
+    </>
+  );
+}
+
+/** A home that an event buys. The loan is whatever the down payment does not cover. */
+export function BoughtHomeFields({ item, onChange }: Props) {
+  const { mortgage, purchase_price: price = 0, down_payment: down = 0 } = item;
+  const finance = (purchase_price: number, down_payment: number) => {
+    const loan = Math.max(0, purchase_price - down_payment);
+    const terms = mortgage ?? { rate_pct: 6, term_years: 30 };
+    onChange({ purchase_price, down_payment, mortgage: loan > 0 ? { ...terms, original_amount: loan } : undefined });
+  };
+  return (
+    <>
+      <TextField label="Home" value={item.name ?? ""} onChange={(name) => onChange({ name })} />
+      <div className="row">
+        <NumberField label="Price" prefix="$" value={price} onChange={(value) => finance(value, down)} />
+        <NumberField label="Down payment" prefix="$" value={down} onChange={(value) => finance(price, value)} />
+      </div>
+      {mortgage && (
+        <div className="row">
+          <NumberField
+            label="Mortgage rate"
+            suffix="%"
+            value={mortgage.rate_pct}
+            onChange={(rate_pct) => onChange({ mortgage: { ...mortgage, rate_pct } })}
+          />
+          {mortgage.term_years !== undefined && (
+            <NumberField
+              label="Mortgage years"
+              whole
+              min={1}
+              value={mortgage.term_years}
+              onChange={(term_years) => onChange({ mortgage: { ...mortgage, term_years } })}
+            />
+          )}
+        </div>
+      )}
+      <ExpenseFields item={item} onChange={onChange} />
+    </>
+  );
+}
+
+/** Tax and insurance are percentages of the home's value unless the household gives yearly bills. */
+function ExpenseFields({ item, onChange }: Props) {
+  const expenses = item.expenses ?? {};
+  const set = (change: Partial<HomeExpenses>) => onChange({ expenses: merge(expenses, change) });
+  return (
+    <>
+      <div className="row">
+        {expenses.property_tax_annual !== undefined ? (
+          <NumberField
+            label="Property tax a year"
+            prefix="$"
+            value={expenses.property_tax_annual}
+            onChange={(property_tax_annual) => set({ property_tax_annual })}
+          />
+        ) : (
+          <NumberField
+            label="Property tax"
+            suffix="% of value"
+            value={expenses.property_tax_pct ?? 0}
+            onChange={(property_tax_pct) => set({ property_tax_pct })}
+          />
+        )}
+        {expenses.insurance_annual !== undefined ? (
+          <NumberField
+            label="Insurance a year"
+            prefix="$"
+            value={expenses.insurance_annual}
+            onChange={(insurance_annual) => set({ insurance_annual })}
+          />
+        ) : (
+          <NumberField
+            label="Insurance"
+            suffix="% of value"
+            value={expenses.insurance_pct ?? 0}
+            onChange={(insurance_pct) => set({ insurance_pct })}
+          />
+        )}
+      </div>
+      <div className="row">
+        <NumberField
+          label="Maintenance a year"
+          prefix="$"
+          value={expenses.maintenance_annual ?? 0}
+          onChange={(maintenance_annual) => set({ maintenance_annual })}
+        />
+        <NumberField
+          label="HOA a month"
+          prefix="$"
+          value={expenses.hoa_monthly ?? 0}
+          onChange={(hoa_monthly) => set({ hoa_monthly })}
+        />
+      </div>
+    </>
+  );
+}
