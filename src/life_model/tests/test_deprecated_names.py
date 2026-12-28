@@ -69,7 +69,7 @@ class TestRemovedConstructorNames(unittest.TestCase):
                 p, policy_type=LifeInsuranceType.TERM, death_benefit=1, monthly_premium=30
             ),
             "Insurance(annual_premium=)": lambda: Insurance(
-                p, insurance_type=InsuranceType.AUTO, company="Co", annual_premium=900
+                p, coverage=InsuranceType.AUTO, company="Co", annual_premium=900
             ),
             "Annuity(interest_rate=)": lambda: Annuity(p, annuity_type=AnnuityType.FIXED, interest_rate=4.0),
             "SocialSecurity(withdrawal_start_age=)": lambda: SocialSecurity(p, withdrawal_start_age=67),
@@ -89,8 +89,11 @@ class TestRemovedConstructorNames(unittest.TestCase):
             Apartment(p, name="A", rent_monthly=1500, rent_growth_pct=3)
             Spending(m, base_annual=1000, growth_pct=3)
 
-    def test_no_core_constructor_has_deprecated_names(self):
-        self.assertEqual(deprecated_names.deprecated_names(), {})
+    def test_the_deprecated_names_are_listed(self):
+        self.assertEqual(
+            deprecated_names.deprecated_names(),
+            {"life_model.insurance.general_insurance.Insurance": {"insurance_type": "coverage"}},
+        )
 
 
 class TestDeprecatedArgumentsHelper(unittest.TestCase):

@@ -12,17 +12,20 @@ import unittest
 from ..charity.donation import Donation, DonationType
 from ..countries.us.profile import student_record, us_profile
 from ..dependents.child import Child
-from ..insurance.general_insurance import (
-    DisabilityInsurance,
-    HealthInsurance,
-    Insurance,
+from ..insurance.coverage import (
+    DisabilityCoverage,
+    HealthCoverage,
+    InsuranceCoverage,
     InsuranceType,
-    LongTermCareInsurance,
+    LongTermCareCoverage,
+    coverage_for,
 )
+from ..insurance.general_insurance import Insurance
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
-from ..work.job import Job, Salary, SelfEmployment
+from ..work.job import Job, Salary
+from ..work.pay import BusinessProfit, Wages
 from ..work.stock import ESPP, StockPlan
 
 
@@ -34,23 +37,54 @@ class TestInsurance(unittest.TestCase):
     def setUp(self):
         self.person = _person(LifeModel(start_year=2026, end_year=2027))
 
-    def test_a_kind_with_its_own_terms_is_its_own_class(self):
-        for kind, cls in (
-            (InsuranceType.HEALTH, HealthInsurance),
-            (InsuranceType.DISABILITY, DisabilityInsurance),
-            (InsuranceType.LONG_TERM_CARE, LongTermCareInsurance),
+    def _policy(self, coverage) -> Insurance:
+        return Insurance(self.person, coverage, "Example Mutual", 100, 1000)
+
+    def test_a_policy_is_one_class_whatever_it_covers(self):
+        for kind, own in (
+            (InsuranceType.HEALTH, HealthCoverage),
+            (InsuranceType.DISABILITY, DisabilityCoverage),
+            (InsuranceType.LONG_TERM_CARE, LongTermCareCoverage),
+            (InsuranceType.AUTO, InsuranceCoverage),
         ):
             with self.subTest(kind=kind):
-                with self.assertRaisesRegex(ValueError, cls.__name__):
-                    Insurance(self.person, kind, "Example Mutual", 100, 1000)
-                policy = cls(self.person, "Example Mutual", 100, 1000)
+                policy = self._policy(kind)
+                self.assertIs(type(policy), Insurance)
+                self.assertIs(type(policy.coverage), own)
                 self.assertIs(policy.insurance_type, kind)
-        self.assertEqual(len(self.person.model.registries.general_insurance_policies.get_items(self.person)), 3)
+                self.assertIs(policy.coverage.policy, policy)
+        self.assertEqual(len(self.person.model.registries.general_insurance_policies.get_items(self.person)), 4)
+        self.assertEqual(Insurance.__subclasses__(), [])
 
     def test_a_car_policy_has_no_other_kind_s_terms(self):
-        policy = Insurance(self.person, InsuranceType.AUTO, "Example Mutual", 100, 1000)
-        for name in ("oop_max_annual", "marketplace", "benefit_pct", "disability_claim", "lifetime_benefit_max"):
+        policy = self._policy(InsuranceType.AUTO)
+        for name in ("oop_max_annual", "marketplace", "benefit_pct", "claim", "lifetime_benefit_max"):
             self.assertFalse(hasattr(policy, name), name)
+            self.assertFalse(hasattr(policy.coverage, name), name)
+        with self.assertRaises(TypeError):
+            coverage_for(InsuranceType.AUTO, benefit_pct=60)
+        with self.assertRaisesRegex(ValueError, "HealthCoverage"):
+            InsuranceCoverage(InsuranceType.HEALTH)
+
+    def test_a_coverage_belongs_to_one_policy(self):
+        coverage = DisabilityCoverage(benefit_pct=60)
+        self._policy(coverage)
+        with self.assertRaisesRegex(ValueError, "one policy"):
+            self._policy(coverage)
+
+    def test_a_new_kind_of_coverage_needs_no_change_to_the_policy(self):
+        class MonthlyCoverage(InsuranceCoverage):
+            """Premiums a twelfth a month, and claims up to twice the coverage amount."""
+
+            claim_limit = 2000.0
+
+            def charge_premium(self):
+                self.policy.stat_premiums_paid += self.policy.annual_premium / 12
+
+        policy = self._policy(MonthlyCoverage(InsuranceType.UMBRELLA))
+        self.person.model.step_year()
+        self.assertAlmostEqual(policy.stat_premiums_paid, 100)
+        self.assertEqual(policy.file_claim(1500, "a loss").payout_amount, 1500)
 
 
 class TestWork(unittest.TestCase):
@@ -58,17 +92,26 @@ class TestWork(unittest.TestCase):
         self.model = LifeModel(start_year=2026, end_year=2026)
         self.person = _person(self.model)
 
-    def test_a_business_is_a_job_with_expenses(self):
-        business = SelfEmployment(
-            self.person, company="Alex Shop", salary=Salary(self.model, base_annual=90_000), expenses_annual=30_000
-        )
-        self.assertIsInstance(business, Job)
-        self.assertEqual((business.kind, business.net_profit()), ("self_employed", 60_000))
-        self.assertNotIn("payroll", inspect.signature(SelfEmployment.__init__).parameters)
-        job = Job(self.person, company="Example Co", salary=Salary(self.model, base_annual=1))
-        self.assertEqual(job.kind, "w2")
+    def _job(self, base: float = 1, **kwargs) -> Job:
+        return Job(self.person, company="Example Co", salary=Salary(self.model, base_annual=base), **kwargs)
+
+    def test_a_job_is_one_class_however_it_pays(self):
+        business = self._job(90_000, pay=BusinessProfit(expenses_annual=30_000))
+        job = self._job()
+        self.assertEqual((type(business), type(job)), (Job, Job))
+        self.assertEqual(Job.__subclasses__(), [])
+        self.assertEqual((business.self_employed, business.role, business.pay.net_profit), (True, "Owner", 60_000))
+        self.assertEqual((job.self_employed, job.role, type(job.pay)), (False, "Employee", Wages))
         for name in ("expenses_annual", "sep_account", "sstb", "net_profit"):
             self.assertFalse(hasattr(job, name), name)
+            self.assertFalse(hasattr(job.pay, name), name)
+
+    def test_a_pay_arrangement_belongs_to_one_job(self):
+        pay = BusinessProfit()
+        self._job(pay=pay)
+        with self.assertRaisesRegex(ValueError, "one job"):
+            self._job(pay=pay)
+        self.assertEqual(len(self.person.jobs), 1)
 
     def test_a_stock_purchase_plan_is_apart_from_the_grants(self):
         job = Job(self.person, company="Example Co", salary=Salary(self.model, base_annual=1))
@@ -76,7 +119,7 @@ class TestWork(unittest.TestCase):
         self.assertIs(job.espp, espp)
         self.assertIsNone(job.stock_plan)
         self.assertIs(StockPlan(job).job, job)
-        business = SelfEmployment(self.person, company="Alex Shop", salary=Salary(self.model, base_annual=1))
+        business = self._job(pay=BusinessProfit())
         with self.assertRaisesRegex(ValueError, "employee"):
             ESPP(business, contribution_pct=5)
 

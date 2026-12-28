@@ -343,7 +343,7 @@ def job_covered(job: Any) -> bool:
     entry = IncomeEntry(IncomeType.WAGES, 0.0, source_country=work, attributes=attributes)
     work, employer, posted, by_agreement = _entry_work(entry)
     return us_covers(
-        job.owner, self_employed=job.kind == "self_employed", work=work, employer=employer, year=model.year,
+        job.owner, self_employed=job.self_employed, work=work, employer=employer, year=model.year,
         month=model.month, posted=posted, by_agreement=by_agreement,
     )  # fmt: skip
 

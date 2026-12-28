@@ -877,16 +877,13 @@ def _bridge_transaction(builder: "_Builder", event: s.DrawBridgeEvent | s.RepayB
 
 
 def _disability(person) -> None:
-    from ..insurance.general_insurance import DisabilityInsurance
+    from ..insurance.coverage import DisabilityCoverage
 
-    policies = [
-        policy
-        for policy in person.model.registries.general_insurance_policies.get_items(person)
-        if isinstance(policy, DisabilityInsurance)
-    ]
+    coverages = [policy.coverage for policy in person.model.registries.general_insurance_policies.get_items(person)]
     monthly_pay = sum(job.salary.base for job in person.jobs if not job.retired) / 12
-    for policy in policies:
-        policy.start_disability_claim(monthly_pay)
+    for coverage in coverages:
+        if isinstance(coverage, DisabilityCoverage):
+            coverage.open_claim(monthly_pay)
     for job in person.jobs:
         if not job.retired:
             job.retire()

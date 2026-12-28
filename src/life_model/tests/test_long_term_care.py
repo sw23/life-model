@@ -10,7 +10,8 @@ from typing import ClassVar
 
 from ..account.bank import BankAccount
 from ..healthcare import LongTermCare
-from ..insurance.general_insurance import HealthInsurance, LongTermCareInsurance
+from ..insurance.coverage import InsuranceType, LongTermCareCoverage
+from ..insurance.general_insurance import Insurance
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
@@ -98,8 +99,9 @@ class TestLongTermCare(unittest.TestCase):
         """
         model = _flat_model(end_year=2026)
         person = _make_person(model, age=80)
-        LongTermCareInsurance(
+        Insurance(
             owner=person,
+            coverage=InsuranceType.LONG_TERM_CARE,
             company="CarePlus",
             premium_annual=3000,
             coverage_amount=60000,
@@ -119,8 +121,9 @@ class TestLongTermCare(unittest.TestCase):
         """The deductible reduces the payout: claim capped at the benefit, payout net of deductible."""
         model = _flat_model(end_year=2026)
         person = _make_person(model, age=80)
-        LongTermCareInsurance(
+        Insurance(
             owner=person,
+            coverage=InsuranceType.LONG_TERM_CARE,
             company="CarePlus",
             premium_annual=3000,
             coverage_amount=60000,
@@ -138,8 +141,9 @@ class TestLongTermCare(unittest.TestCase):
         """Only LONG_TERM_CARE policies offset care costs."""
         model = _flat_model(end_year=2026)
         person = _make_person(model, age=80)
-        HealthInsurance(
+        Insurance(
             owner=person,
+            coverage=InsuranceType.HEALTH,
             company="Blue Cross",
             premium_annual=5000,
             coverage_amount=1000000,
@@ -192,9 +196,12 @@ SETTINGS = [
 
 
 def _ltc_policy(person, **kwargs):
-    terms = {"premium_annual": 3000, "coverage_amount": 200000, "deductible": 0, "elimination_months": 0}
-    terms.update(kwargs)
-    return LongTermCareInsurance(owner=person, company="CarePlus", **terms)
+    """A policy, with ``kwargs`` of the policy's own arguments or its coverage's."""
+    policy = {"premium_annual": 3000, "coverage_amount": 200000, "deductible": 0}
+    policy |= {name: kwargs.pop(name) for name in policy if name in kwargs}
+    return Insurance(
+        owner=person, coverage=LongTermCareCoverage(**{"elimination_months": 0, **kwargs}), company="CarePlus", **policy
+    )
 
 
 class TestCareEpisodesByMonth(unittest.TestCase):
@@ -310,7 +317,7 @@ class TestCareSettings(unittest.TestCase):
         self.assertAlmostEqual(person.annual_mortality_chance(), 1 - (1 - base) ** 3.0)
 
 
-class TestLongTermCareInsuranceTerms(unittest.TestCase):
+class TestLongTermCareCoverageTerms(unittest.TestCase):
     def _care_year(self, policy_terms, months=12, years=1, setting="nursing_home"):
         model = _care_model({"settings": SETTINGS}, end_year=2026 + years - 1)
         person = _make_person(model, age=80)

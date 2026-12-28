@@ -105,13 +105,13 @@ class TestStatementInsuranceSpec(unittest.TestCase):
         model = build_model(spec_of(data), config=fixture_config())
         model.checks = "strict"
         result = model.run()
-        policy = next(
-            p
+        coverage = next(
+            p.coverage
             for p in model.registries.general_insurance_policies.get_all_items()
             if p.insurance_type.name == "DISABILITY"
         )
-        self.assertIsNotNone(policy.disability_claim)
-        self.assertGreater(policy.stat_disability_benefits, 0)
+        self.assertIsNotNone(coverage.claim)
+        self.assertGreater(coverage.benefits_paid, 0)
         self.assertTrue(all(job.retired for job in model.household.people["alex"].jobs))
         self.assertGreater(len(result.events), 0)
 

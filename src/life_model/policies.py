@@ -449,7 +449,7 @@ class SweepRunner(LifeModelAgent):
 def _gross_pay_this_month(person: "Person") -> float:
     total = 0.0
     for job in person.jobs:
-        booked = job._booked_this_month() if job.kind == "w2" else None
+        booked = job._booked_this_month() if not job.self_employed else None
         if booked is not None:
             total += booked.gross
     return total

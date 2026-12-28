@@ -10,7 +10,7 @@ object, ``rate_pct=`` / ``*_pct`` for percentages, ``*_monthly`` / ``*_annual`` 
 renamed (or a constructor becomes keyword-only), :func:`deprecated_arguments` keeps the old name (or the
 positional order) working for one release with a ``DeprecationWarning`` naming the replacement, and
 :func:`deprecated_names` lists every such alias for docs/constructor-cheatsheet.md. The aliases of the
-0.4.0 renames have been removed; none are registered now.
+0.4.0 renames have been removed.
 """
 
 import functools

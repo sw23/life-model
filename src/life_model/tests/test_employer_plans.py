@@ -33,7 +33,8 @@ from ..people.person import Person, Spending
 from ..policies import ContributionPlan
 from ..tax.income import IncomeType
 from ..work.employer_plan import EmployerPlan, PayPart
-from ..work.job import Job, Payroll, Salary, SelfEmployment
+from ..work.job import Job, Payroll, Salary
+from ..work.pay import BusinessProfit
 from .stub_countries import register_stub_countries, stub_fx_config
 from .stub_countries.accounts import ZZ_RSP
 from .stub_countries.employer_plans import ZZGroupPlan
@@ -76,12 +77,11 @@ class TestUSPlansAreParts(unittest.TestCase):
 
     def test_the_self_employment_plans(self):
         ira = TraditionalIRA(self.alex, balance=0.0)
-        business = SelfEmployment(
+        business = Job(
             self.alex,
             company="Acme",
             salary=Salary(self.model, base_annual=120_000),
-            sep_account=ira,
-            plan_contribution_percent=20,
+            pay=BusinessProfit(sep_account=ira, plan_contribution_percent=20),
         )
         (sep,) = business.plans
         self.assertIsInstance(sep, USSelfEmployedPlan)

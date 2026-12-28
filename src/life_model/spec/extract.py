@@ -42,10 +42,10 @@ from . import fragments
 from . import schema as s
 from .builder import (
     ACCOUNT_KIND_ORDER,
+    COVERAGE_TERMS,
     DEBT_KIND_ORDER,
     HOUSING_KIND_ORDER,
     INSURANCE_KIND_ORDER,
-    POLICY_TERMS,
     _sorted,
     sorted_elections,
     sorted_pensions,
@@ -602,15 +602,12 @@ class _Extractor:
     @staticmethod
     def business_plans(person) -> list[tuple[Any, float]]:
         """The account and rate of the plan the person's business contributes to."""
-        active = [
-            job
-            for job in person.jobs
-            if job.kind == "self_employed" and not job.retired and job.plan_contribution_percent
-        ]
+        active = [job for job in person.jobs if job.self_employed and not job.retired]
         return [
-            (account, job.plan_contribution_percent)
+            (account, job.pay.plan_contribution_percent)
             for job in active
-            if (account := job.retirement_account or job.sep_account) is not None
+            if job.pay.plan_contribution_percent
+            and (account := job.retirement_account or job.pay.sep_account) is not None
         ]
 
     def policies(self, person) -> dict:
@@ -666,7 +663,7 @@ class _Extractor:
             job_id = self.item_id(job, f"{self.pid(person)}_job{index + 1}" if needs_id else None)
             if job_id is not None:
                 ids[job.unique_id] = job_id
-            if job.kind == "self_employed":
+            if job.self_employed:
                 continue  # a fragment's "work" extractor writes it
             salary = job.salary
             bonus = salary.bonus_plan
@@ -1250,7 +1247,7 @@ class _Extractor:
                         policy.premium_increase_rate, general_cfg.default_premium_increase_rate
                     ),
                     max_claims_per_year=_none_if(policy.max_claims_per_year, general_cfg.default_max_claims_per_year),
-                    **{name: getattr(policy, name) for name in POLICY_TERMS if name in model.model_fields},
+                    **{name: getattr(policy.coverage, name) for name in COVERAGE_TERMS if name in model.model_fields},
                     **self.situs(policy),
                     **self.fragment_fields("insurance", person, item=policy),
                 )

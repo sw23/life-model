@@ -375,9 +375,9 @@ def marketplace_months(unit: "USFilingUnit") -> "list[tuple[float, float, float]
     months: list[tuple[float, float, float]] = []
     for member in unit.members:
         for policy in member.model.registries.general_insurance_policies.get_items(member):
-            if getattr(policy, "marketplace", None) is None:
+            if getattr(policy.coverage, "marketplace", None) is None:
                 continue
-            for index, month in enumerate(policy.ptc_months):
+            for index, month in enumerate(policy.coverage.ptc_months):
                 if index < len(months):
                     months[index] = tuple(a + b for a, b in zip(months[index], month, strict=True))
                 else:
@@ -551,7 +551,7 @@ def active_participant(member: "Person") -> bool:
     for job in member.jobs:
         if job.retired:
             continue
-        if getattr(job, "retirement_account", None) is not None or getattr(job, "sep_account", None) is not None:
+        if job.retirement_account is not None or getattr(job.pay, "sep_account", None) is not None:
             return True
     return False
 

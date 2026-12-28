@@ -118,7 +118,7 @@ class TestABusinessIsAJob(unittest.TestCase):
         self.assertEqual([k for k, _ in spec.people[0].wage_jobs], [1])
         self.assertEqual((spec.people[0].business[0], spec.people[0].business[1].id), (0, "shop"))
         built = build(data)
-        self.assertEqual([job.kind for job in built.people["alex"].jobs].count("self_employed"), 1)
+        self.assertEqual([job.self_employed for job in built.people["alex"].jobs].count(True), 1)
         self.assertEqual(built.items["solo"].job.company, "Alex Shop")
         self.assertEqual(dumps(spec_from_model(built.model)), dumps(canonical(spec)))
         built.model.run()
@@ -266,7 +266,7 @@ class TestABusinessContributesToAPlan(unittest.TestCase):
                 built = build(self._data({"kind": kind, "id": "plan", **fields}, plans=[plan]))
                 (job,) = built.people["alex"].jobs
                 account = built.items["plan"]
-                self.assertIs(account, job.sep_account if kind == "traditional_ira" else job.retirement_account)
+                self.assertIs(account, job.pay.sep_account if kind == "traditional_ira" else job.retirement_account)
                 (extracted,) = spec_from_model(built.model).person("alex").contribution_plans
                 self.assertEqual((extracted.account, extracted.profit_pct), ("plan", 20))
                 built.model.step_year()

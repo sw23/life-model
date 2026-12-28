@@ -12,6 +12,7 @@ from ..insurance.life_insurance import LifeInsurance, LifeInsuranceType
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
+from ..registry import PersonRegistry
 from ..work.job import Job, Salary
 
 
@@ -165,6 +166,19 @@ class TestRegistry(unittest.TestCase):
         # Verify they are cleared
         self.assertEqual(len(self.person.bank_accounts), 0)
         self.assertEqual(len(self.person.jobs), 0)
+
+    def test_every_registry_is_a_line_of_the_table(self):
+        """What a person holds is every registry of the table but the trusts and the accounts by kind."""
+        registries = self.model.registries
+        by_owner = {name: r for name, r in vars(registries).items() if isinstance(r, PersonRegistry)}
+        self.assertEqual([r for name, r in by_owner.items() if name != "trusts"], registries.iter_registries())
+        for registry in by_owner.values():
+            registry.register(self.person, object())
+        held = registries.held_by(self.person)
+        self.assertEqual(len(held), len(by_owner) - 1)
+        self.assertNotIn(registries.trusts.get_items(self.person), held)
+        registries.clear_all(self.person)
+        self.assertEqual([r.get_items(self.person) for r in by_owner.values()], [[]] * len(by_owner))
 
     def test_no_self_appending(self):
         """Person stores no ownership lists; they are registry-backed properties."""

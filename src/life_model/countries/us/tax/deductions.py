@@ -95,7 +95,7 @@ def deductible_insurance_premiums(person: "Person") -> float:
     for their age (a medical expense, IRS Pub. 502, and a qualified HSA expense, §223(d)(2)(C)(ii)).
     Medicare premiums are already in the person's medical costs; other health premiums are left out
     (only some are qualified HSA expenses, and pre-tax payroll premiums are already excluded from wages)."""
-    from ....insurance.general_insurance import LongTermCareInsurance
+    from ....insurance.coverage import LongTermCareCoverage
 
     year = person.model.year
     limits = person.model.year_config.tax.federal.ltc_premium_limits
@@ -104,7 +104,7 @@ def deductible_insurance_premiums(person: "Person") -> float:
         paid_year, premium = getattr(policy, "premium_paid_year", (None, 0.0))
         if paid_year != year:
             continue
-        if isinstance(policy, LongTermCareInsurance) and limits is not None:
+        if isinstance(policy.coverage, LongTermCareCoverage) and limits is not None:
             # §213(d)(10): the attained age before the close of the tax year.
             attained = person.age_in(year)
             cap = next((row.limit for row in limits if attained <= row.max_age), limits[-1].limit)

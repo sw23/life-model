@@ -18,7 +18,7 @@ part of the resident's living spending: each month there, their base and essenti
 by the setting's ``spending_offset_pct`` (or the person's ``facility_spending_offset_pct``; home care cuts
 nothing), see :meth:`Spending.offset_month`. A spouse at home keeps their own spending.
 
-Active :class:`~life_model.insurance.general_insurance.LongTermCareInsurance` policies reimburse the year's care cost at the year end (or at
+Active policies with a :class:`~life_model.insurance.coverage.LongTermCareCoverage` reimburse the year's care cost at the year end (or at
 death): the care months after the policy's elimination period (met once, counted over every episode),
 up to the year's benefit (the issued benefit grown by any inflation rider) and the policy's remaining
 lifetime maximum. With ``medicaid=True`` (the switch's legacy name), the means-tested long-term-care program of
@@ -42,7 +42,7 @@ import random
 from typing import Any, ClassVar, cast
 
 from ..health_system import active_health_system
-from ..insurance.general_insurance import LongTermCareInsurance
+from ..insurance.coverage import LongTermCareCoverage
 from ..model import Event, LifeModel, LifeModelAgent, snap_money
 from ..mortality_table import monthly_hazard
 from ..people.country_profile import accepts_aliases
@@ -292,10 +292,11 @@ class LongTermCare(LifeModelAgent):
             return
         payout = 0.0
         for policy in self.model.registries.general_insurance_policies.get_items(self.person):
-            if not isinstance(policy, LongTermCareInsurance) or not policy.is_coverage_active:
+            coverage = policy.coverage
+            if not isinstance(coverage, LongTermCareCoverage) or not policy.is_coverage_active:
                 continue
-            eligible = sum(charged for number, charged in months if number > policy.elimination_months)
-            claimable = min(eligible, policy.claim_limit, policy.lifetime_benefit_remaining)
+            eligible = sum(charged for number, charged in months if number > coverage.elimination_months)
+            claimable = min(eligible, coverage.claim_limit, coverage.lifetime_benefit_remaining)
             if claimable <= 0:
                 continue
             claim = policy.file_claim(claimable, "Long-term care", charge_loss=False)

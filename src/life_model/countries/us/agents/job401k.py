@@ -229,7 +229,7 @@ class Job401kAccount(RetirementAccount):
         (:class:`USSelfEmployedPlan <life_model.countries.us.employer_plans.USSelfEmployedPlan>`)."""
         from ..employer_plans import US401kPlan, USSelfEmployedPlan
 
-        if job.kind == "self_employed":
+        if job.self_employed:
             return USSelfEmployedPlan(self, job)
         return US401kPlan(self)
 

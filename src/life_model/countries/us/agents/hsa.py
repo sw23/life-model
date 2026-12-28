@@ -207,7 +207,7 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
         without any W-2 job keeps receiving it every year."""
         if self.employer_contribution <= 0:
             return
-        jobs = [job for job in self.person.jobs if job.kind == "w2"]
+        jobs = [job for job in self.person.jobs if not job.self_employed]
         if jobs and not any(job.is_active_in(self.model.year) for job in jobs):
             return
         self.receive_employer_contribution(self.employer_contribution, "employer HSA contribution")
