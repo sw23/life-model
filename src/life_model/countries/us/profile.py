@@ -59,6 +59,8 @@ class USProfile(CountryProfile):
         self.agi_history: dict[int, float] = {}
         #: A full year's AGI for each year whose return covered fewer than twelve months (a run's part-year first year).
         self.full_year_agi: dict[int, float] = {}
+        #: A full year's Form 2210 tax for the same years: the next year's estimated tax safe harbor.
+        self.full_year_tax: dict[int, float] = {}
         #: The AGI estimated before any return is filed, ``(year, amount)``
         #: (:func:`~life_model.countries.us.earlier_income.estimated_agi`).
         self.agi_estimate: tuple[int, float] | None = None

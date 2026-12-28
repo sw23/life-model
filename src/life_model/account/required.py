@@ -8,7 +8,8 @@
 How much is required is the kind's rule (``rules.required_withdrawals``, a
 :class:`~life_model.account.rules.RequiredWithdrawals`), and how a payment is taxed and reaches the owner is the
 account's (:meth:`MinimumPayer.pay_required_withdrawal`). The schedule is the same for every account: figured at the
-year start, paid in monthly twelfths, with the year's total in one event for each person who received any.
+year start, paid in monthly twelfths, with the year's total in one event for each person who received any. A run that
+starts mid-year takes the twelfths of the months it simulates: the earlier ones are taken to have been paid.
 """
 
 from typing import TYPE_CHECKING, Any, Protocol
@@ -48,8 +49,9 @@ class YearlyMinimum:
 
     def __init__(self, account: MinimumPayer):
         self.account = account
-        #: The year's minimum (0 when none is due).
+        #: The year's minimum (0 when none is due), for the months of the year simulated.
         self.amount = 0.0
+        self._months = 12
         #: What has been paid of it.
         self.taken = 0.0
         #: The year's other withdrawals, where they count toward the minimum.
@@ -64,7 +66,10 @@ class YearlyMinimum:
         what was already withdrawn that counts toward it."""
         account = self.account
         required = account.rules.required_withdrawals
-        self.amount = 0.0 if required is None else required.amount(account.person, balance, account.model.year)
+        model = account.model
+        self._months = model.months_in_year(model.year)
+        amount = 0.0 if required is None else required.amount(account.person, balance, model.year)
+        self.amount = amount if self._months == 12 else amount * self._months / 12
         self.taken = 0.0
         self.other = other
         self.taken_early = False
@@ -86,7 +91,7 @@ class YearlyMinimum:
         month pays at most what it still lacks. Returns the amount withdrawn."""
         if self.amount <= 0:
             return 0.0
-        due = self.amount / 12
+        due = self.amount / self._months
         if self.other > 0 or self.taken_early:
             due = min(due, self.remaining())
             if due < _DUST:

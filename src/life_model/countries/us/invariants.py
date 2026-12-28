@@ -153,8 +153,8 @@ def pretax_balances(model: "LifeModel") -> dict[str, Any]:
 @snapshots_at_year_start(pretax_balances)
 def rmd_minimum(ctx: YearContext) -> list[Violation]:
     """From the RMD start age, each pre-tax IRA / 401(k) paid out at least its prior year-end pre-tax
-    balance divided by the Uniform Lifetime Table period for the owner's age this year (needs the
-    year-start snapshot; skipped on a finished run without one)."""
+    balance divided by the Uniform Lifetime Table period for the owner's age this year, times the share of the year
+    simulated (needs the year-start snapshot; skipped on a finished run without one)."""
     if not ctx.snapshot:
         return []
     from .accounts import required_min_distrib, rmd_start_age
@@ -169,6 +169,7 @@ def rmd_minimum(ctx: YearContext) -> list[Violation]:
         ):
             paid[entry.from_account] = paid.get(entry.from_account, 0.0) + entry.amount
     people = ctx.people()
+    share = ctx.model.months_in_year(ctx.year) / 12
     violations = []
     for label, (owner_id, pretax_balance) in ctx.snapshot.get("pretax", {}).items():
         person = people.get(owner_id)
@@ -176,7 +177,7 @@ def rmd_minimum(ctx: YearContext) -> list[Violation]:
             continue
         age = person.age_in(ctx.year)
         start = rmd_start_age(ctx.year - age, config=ctx.model.config, year=ctx.year)
-        required = required_min_distrib(age, pretax_balance, config=ctx.model.config, start_age=start)
+        required = required_min_distrib(age, pretax_balance, config=ctx.model.config, start_age=start) * share
         taken = paid.get(label, 0.0)
         if required > 0 and taken < required - MONEY_TOLERANCE:
             violations.append(

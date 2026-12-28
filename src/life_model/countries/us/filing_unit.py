@@ -18,6 +18,7 @@ and the payment unit's waterfall draws in the order :func:`~life_model.people.pa
 gives, which the prospective penalties here follow.
 """
 
+from contextlib import contextmanager
 from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING
@@ -59,6 +60,8 @@ from .tax.state import StateHousehold, StateMember, StateTaxDetail
 from .tax.tax import TaxesDue, compute_taxes
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from ...people.person import Person
     from .tax.payments import Form2210
 
@@ -394,13 +397,17 @@ class USFilingUnit:
         return max(self.taxable_income + self.preferential_income + additional_income, 0.0)
 
     def _record_agi(self, year: int, agi: float) -> None:
-        """Record the settled return's ``agi`` on every member, and the full year's when it covers fewer months."""
-        full = self.annual_agi(settled=True) if self.members[0].model.months_in_year(year) < 12 else None
+        """Record the settled return's ``agi`` on every member, and a full year's AGI and tax when it covers fewer
+        months."""
+        full = None
+        if self.members[0].model.months_in_year(year) < 12:
+            with self._full_year_income(settled=True):
+                full = self.agi(), tax_for_estimates(self.get_income_taxes_due())
         for member in self.members:
             record = us_profile(member)
             record.agi_history[year] = agi
             if full is not None:
-                record.full_year_agi[year] = full
+                record.full_year_agi[year], record.full_year_tax[year] = full
 
     def annual_agi(self, *, settled: bool = False) -> float:
         """The return's AGI at this month's rate of income, for a program that measures a year's income when no return
@@ -410,6 +417,12 @@ class USFilingUnit:
         At the year end (``settled``), income that adds up over the year (withdrawals for the bills, required
         withdrawals, the deduction for half the self-employment tax) is scaled from the months simulated to twelve.
         Before it, such withdrawals count once and the deduction is not in it."""
+        with self._full_year_income(settled=settled):
+            return self.agi()
+
+    @contextmanager
+    def _full_year_income(self, *, settled: bool) -> "Iterator[None]":
+        """The members' income ledgers as a full year's (:meth:`annual_agi`), put back afterwards."""
         model = self.members[0].model
         month = model.month
         year_over_months = 12 / model.months_in_year(model.year)
@@ -434,7 +447,7 @@ class USFilingUnit:
                 member.income.entries.extend(extra)
                 member.income.touch()
             self._post_taxable_social_security()
-            return self.agi()
+            yield
 
     @property
     def num_qualifying_children(self) -> int:
@@ -842,17 +855,26 @@ class USFilingUnit:
                 remaining -= take
 
     def _installment(self, member: "Person", policy, index: int) -> float:
-        """The estimated tax installment ``index`` (0-2) ``member``'s policy pays now."""
+        """The estimated tax installment ``index`` (0-2) ``member``'s policy pays now. In a part-year first year the
+        year's payments are spread over the installments due from the start month on."""
         from .tax.payments import payments_of
 
         if policy.quarterly is not None:
             return float(policy.quarterly[index])
         year = member.model.year
         required = self._required_annual_payment(member, policy, projected=True)
-        months = max(1, member.model.months_in_year(year) - (12 - member.model.month))
-        withheld = self._withholding_for_estimates(year) * 12 / months
+        simulated = member.model.months_in_year(year)
+        months = max(1, simulated - (12 - member.model.month))
+        withheld = self._withholding_for_estimates(year) * simulated / months
         paid = sum(payments_of(m, year).estimated_total for m in self.members)
-        return max(0.0, (index + 1) / 4 * (required - withheld) - paid)
+        first = self._first_installment()
+        return max(0.0, (index + 1 - first) / (4 - first) * (required - withheld) - paid)
+
+    def _first_installment(self) -> int:
+        """The first of the year's installments (0-3) due in the months simulated: 0 but in a part-year first year."""
+        from .tax.payments import first_installment
+
+        return first_installment(self.members[0].model.first_month_of_year)
 
     def _required_annual_payment(self, member: "Person", policy, *, projected: bool, taxes=None) -> float:
         """What ``policy`` aims to pay for the year (withholding included): last year's tax (100%, 110% over
@@ -871,15 +893,20 @@ class USFilingUnit:
         return current * rules.required_current_pct / 100
 
     def _prior_year(self, member: "Person") -> "tuple[float | None, float | None]":
-        """Last year's Form 2210 tax and AGI: from last year's return, else the policy's inputs."""
+        """Last year's Form 2210 tax and AGI: from last year's return (a full year's figures, when the return covers
+        fewer months), else the policy's inputs. In a part-year first year, the tax for the months simulated."""
         year = member.model.year
-        prior = us_profile(member).tax_returns.get(year - 1)
+        record = us_profile(member)
+        prior = record.tax_returns.get(year - 1)
         if prior is not None:
-            return prior.tax_for_estimates, prior.agi
+            return (
+                record.full_year_tax.get(year - 1, prior.tax_for_estimates),
+                record.full_year_agi.get(year - 1, prior.agi),
+            )
         for m in self.members:
             policy = getattr(us_record(m), "estimated_payments", None)
             if policy is not None and policy.prior_year_tax is not None:
-                return policy.prior_year_tax, policy.prior_year_agi
+                return policy.prior_year_tax * member.model.months_in_year(year) / 12, policy.prior_year_agi
         return None, None
 
     def _withholding_for_estimates(self, year: int) -> float:
@@ -1116,6 +1143,7 @@ class USFilingUnit:
             prior_year_agi=prior_agi,
             separate=self.filing_status.name == "MARRIED_FILING_SEPARATELY",
             config=self.config,
+            first_installment=self._first_installment(),
         )
         return installments, estimated_q4, form2210
 

@@ -61,6 +61,13 @@ country's region field), in place of a model per country. The entries themselves
 - **A run that starts mid-year** files its first return on part of a year. Medicare, the marketplace, the Repayment
   Assistance Plan and the 529 plan read that return as a full year's income, where they took the part for the whole. The
   return, its tax and `agi_history` do not change.
+- **Estimated tax after a mid-year start.** The `safe_harbor` policy pays a full year's tax in the second year, where it
+  paid the tax of the first, shorter return. In the first year, `safe_harbor` pays the share of `prior_year_tax` for the
+  months simulated, both policies spread the year over the installments due from the start on, and the underpayment
+  penalty no longer counts installments due before it.
+- **Required minimum distributions after a mid-year start** are those of the months simulated. The monthly payments do not
+  change, but a December Roth conversion no longer pays out the earlier months' share first, and strict checks no longer
+  report the first year as short.
 - **The final return of someone who died** is now filed whenever they are not on a surviving spouse's joint return, and
   the spouse or heir who inherits pays it. Before, a couple filing separate returns paid no income tax on the deceased
   spouse's last year. An heir reported an unmarried person's last year as their own income, at their own rates, without

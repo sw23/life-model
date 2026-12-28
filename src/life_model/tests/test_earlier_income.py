@@ -31,10 +31,10 @@ from ..tax.income import IncomeType
 from ..work.job import Job, Salary
 
 
-def _model(start_month: int = 1, years: int = 3, checks: str = "strict") -> LifeModel:
+def _model(start_month: int = 1, years: int = 3) -> LifeModel:
     config = FinancialConfig()
     config.apply_scenario("flat", {"economy": {"inflation": 0.0}, "healthcare": {"medical_inflation_premium": 0.0}})
-    return LifeModel(start_year=2026, start_month=start_month, end_year=2025 + years, config=config, checks=checks)
+    return LifeModel(start_year=2026, start_month=start_month, end_year=2025 + years, config=config, checks="strict")
 
 
 def _person(model: LifeModel, age: int, balance: float = 500000, spending: float = 0) -> Person:
@@ -135,8 +135,7 @@ class TestPartYearReturn(unittest.TestCase):
         self.assertAlmostEqual(last_agi(person, 2027), 66000, places=2)
 
     def test_required_withdrawals_count_for_the_whole_year(self):
-        # The checker expects a whole year's minimum of a part year's withdrawals.
-        model = _model(start_month=7, checks="off")
+        model = _model(start_month=7)
         person = _person(model, 77)
         TraditionalIRA(person, balance=800000, growth_pct=0)
         model.step_year()
