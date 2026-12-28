@@ -2557,7 +2557,8 @@ class Marketplace(SpecModel):
     advance_monthly: NonNegativeMoney | Literal["estimate"] | None = spec_field(
         None,
         description="Advance premium tax credit paid to the insurer (1095-A column C): dollars a month, 'estimate' "
-        "(from the last return's income), or unset (none: the whole credit on the return).",
+        "(from the last return's income; in the first simulated year, from a year's income at the current rate), or "
+        "unset (none: the whole credit on the return).",
         unit="money/month",
         core="MarketplaceCoverage.advance_monthly",
     )
@@ -2958,7 +2959,8 @@ class EstimatedPayments(SpecModel):
     )
     prior_year_tax: NonNegativeMoney | None = spec_field(
         None,
-        description="Last year's tax (Form 2210 line 8 base) for the first simulated year.",
+        description="Last year's tax (Form 2210 line 8 base) for the first simulated year: the whole year's, also when "
+        "the run starts mid-year.",
         unit="money",
         core="EstimatedPayments.prior_year_tax",
     )

@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 from enum import Enum
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from ..config.financial_config import default_financial_config
 from ..economy import annual_to_monthly
@@ -257,6 +257,8 @@ class Annuity(LifeModelAgent):
     reserve paying one monthly payout per month and credited interest monthly."""
 
     STATS_OWNED = frozenset({"stat_annuity_balance"})
+    # Income, booked before the premiums (0) whose income tests may read it.
+    STEP_PRIORITY: ClassVar[dict[str, int]] = {"pre_step": -1}
 
     def __init__(
         self,

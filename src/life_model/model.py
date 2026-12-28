@@ -1472,8 +1472,8 @@ class LifeModelAgent(mesa.Agent):
     # (lower runs first); ties preserve construction order. Priorities order the agents whose
     # effects depend on each other, so the monthly sequence does not depend on construction order
     # (see LifeModel.step docstring and the shuffled-construction test):
-    #   pre_step:    economy (-100), pre_step life events (-15), RMDs (-10), wages and benefits (0),
-    #                mortality (1), stock vests (5), cash consumers such as premiums and donations (10)
+    #   pre_step:    economy (-100), pre_step life events (-15), RMDs (-10), wages and benefits (-1),
+    #                premiums, whose income tests read them (0), mortality (1), stock vests (5), cash consumers such as premiums and donations (10)
     #   events:      LifeEvents (0), a bridge line's maturity (5)
     #   step:        payroll true-up (-30), account growth and bank interest (-10), the month's bills (0)
     #   post_step:   post_step life events (10)

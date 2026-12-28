@@ -18,6 +18,7 @@ and the payment unit's waterfall draws in the order :func:`~life_model.people.pa
 gives, which the prospective penalties here follow.
 """
 
+from contextlib import contextmanager
 from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING
@@ -43,6 +44,7 @@ from .profile import us_profile, us_record
 from .tax.deductions import additional_standard_deduction, charitable_deduction, salt_cap, senior_deduction
 from .tax.federal import FilingStatus, get_federal_standard_deduction
 from .tax.household import (
+    SE_DEDUCTION_SOURCE,
     dependent_counts,
     finish_federal,
     has_dependent_child,
@@ -58,6 +60,8 @@ from .tax.state import StateHousehold, StateMember, StateTaxDetail
 from .tax.tax import TaxesDue, compute_taxes
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from ...people.person import Person
     from .tax.payments import Form2210
 
@@ -85,20 +89,27 @@ def unmarried_status(member: "Person") -> "FilingStatus | None":
     return None
 
 
-#: The ``source`` of the income, besides pay and pensions, that comes every month.
-_MONTHLY_SOURCES = frozenset({"disability_benefits"})
+#: The ``source`` of the income, besides pay and pensions, that comes every month (a self-employed plan's deduction comes
+#: with the month's profit).
+_MONTHLY_SOURCES = frozenset({"bank_interest", "disability_benefits", "rmd", "self_employed_plan"})
+
+#: The ``source`` of the income that adds up over the year rather than coming in equal months: withdrawals that pay the
+#: bills, required withdrawals (which can be paid early) and the deduction for half the self-employment tax.
+_CUMULATIVE_SOURCES = frozenset({"401k", "ira", "rmd", SE_DEDUCTION_SOURCE})
 
 
 def regular_share(entry) -> float:
     """The share of an income entry that comes every month: a paycheck or business profit without its bonus, while the
-    job lasts, a pension's periodic payment, a public pension or disability benefit. 0 for anything else (a stock vest,
-    a severance, a gain, a withdrawal)."""
+    job lasts, a pension's or annuity's periodic payment, a public pension or disability benefit, a required withdrawal,
+    bank interest. 0 for anything else (a stock vest, a severance, a gain, another withdrawal)."""
     attributes = entry.attributes or {}
     if entry.source == "schedule_c" or (entry.source == "wages" and "gross" in attributes):
         gross = attributes.get("gross", entry.amount)
         if not gross or getattr(entry.origin, "retired", False):
             return 0.0
         return 1 - attributes.get("bonus", 0.0) / gross
+    if entry.source == "annuity":
+        return 1.0 if getattr(entry.origin, "is_annuitized", False) else 0.0
     if entry.income_type is IncomeType.PENSION:
         return 0.0 if attributes.get("payment") == "lump_sum" else 1.0
     return 1.0 if entry.income_type is IncomeType.SS_BENEFIT or entry.source in _MONTHLY_SOURCES else 0.0
@@ -385,20 +396,46 @@ class USFilingUnit:
         deductions) plus preferential income, with an optional prospective ordinary amount."""
         return max(self.taxable_income + self.preferential_income + additional_income, 0.0)
 
-    def annual_agi(self) -> float:
-        """The return's AGI at this month's rate of income, for a program that measures a year's income before any
-        return is filed: twelve times the month's regular income (:func:`regular_share`), plus everything else booked
-        this year, once. The adjustments the year end makes (half the self-employment tax, for one) are not in it. A
-        pure read."""
-        month = self.members[0].model.month
+    def _record_agi(self, year: int, agi: float) -> None:
+        """Record the settled return's ``agi`` on every member, and a full year's AGI and tax when it covers fewer
+        months."""
+        full = None
+        if self.members[0].model.months_in_year(year) < 12:
+            with self._full_year_income(settled=True):
+                full = self.agi(), tax_for_estimates(self.get_income_taxes_due())
+        for member in self.members:
+            record = us_profile(member)
+            record.agi_history[year] = agi
+            if full is not None:
+                record.full_year_agi[year], record.full_year_tax[year] = full
+
+    def annual_agi(self, *, settled: bool = False) -> float:
+        """The return's AGI at this month's rate of income, for a program that measures a year's income when no return
+        covers one: twelve times the month's regular income (:func:`regular_share`), plus everything else booked this
+        year, once. A pure read.
+
+        At the year end (``settled``), income that adds up over the year (withdrawals for the bills, required
+        withdrawals, the deduction for half the self-employment tax) is scaled from the months simulated to twelve.
+        Before it, such withdrawals count once and the deduction is not in it."""
+        with self._full_year_income(settled=settled):
+            return self.agi()
+
+    @contextmanager
+    def _full_year_income(self, *, settled: bool) -> "Iterator[None]":
+        """The members' income ledgers as a full year's (:meth:`annual_agi`), put back afterwards."""
+        model = self.members[0].model
+        month = model.month
+        year_over_months = 12 / model.months_in_year(model.year)
         with preserved_income(self.members):
             for member in self.members:
                 extra = []
                 for entry in member.income.entries:
-                    share = regular_share(entry)
-                    if share:
+                    if settled and entry.source in _CUMULATIVE_SOURCES:
+                        factor = year_over_months - 1
+                    else:
                         # Twelve of this month's in all, in place of what earlier months paid.
-                        factor = share * (11 if entry.month == month else -1)
+                        factor = regular_share(entry) * (11 if entry.month == month else -1)
+                    if factor:
                         extra.append(
                             replace(
                                 entry,
@@ -410,7 +447,7 @@ class USFilingUnit:
                 member.income.entries.extend(extra)
                 member.income.touch()
             self._post_taxable_social_security()
-            return self.agi()
+            yield
 
     @property
     def num_qualifying_children(self) -> int:
@@ -818,17 +855,26 @@ class USFilingUnit:
                 remaining -= take
 
     def _installment(self, member: "Person", policy, index: int) -> float:
-        """The estimated tax installment ``index`` (0-2) ``member``'s policy pays now."""
+        """The estimated tax installment ``index`` (0-2) ``member``'s policy pays now. In a part-year first year the
+        year's payments are spread over the installments due from the start month on."""
         from .tax.payments import payments_of
 
         if policy.quarterly is not None:
             return float(policy.quarterly[index])
         year = member.model.year
         required = self._required_annual_payment(member, policy, projected=True)
-        months = max(1, member.model.months_in_year(year) - (12 - member.model.month))
-        withheld = self._withholding_for_estimates(year) * 12 / months
+        simulated = member.model.months_in_year(year)
+        months = max(1, simulated - (12 - member.model.month))
+        withheld = self._withholding_for_estimates(year) * simulated / months
         paid = sum(payments_of(m, year).estimated_total for m in self.members)
-        return max(0.0, (index + 1) / 4 * (required - withheld) - paid)
+        first = self._first_installment()
+        return max(0.0, (index + 1 - first) / (4 - first) * (required - withheld) - paid)
+
+    def _first_installment(self) -> int:
+        """The first of the year's installments (0-3) due in the months simulated: 0 but in a part-year first year."""
+        from .tax.payments import first_installment
+
+        return first_installment(self.members[0].model.first_month_of_year)
 
     def _required_annual_payment(self, member: "Person", policy, *, projected: bool, taxes=None) -> float:
         """What ``policy`` aims to pay for the year (withholding included): last year's tax (100%, 110% over
@@ -847,15 +893,20 @@ class USFilingUnit:
         return current * rules.required_current_pct / 100
 
     def _prior_year(self, member: "Person") -> "tuple[float | None, float | None]":
-        """Last year's Form 2210 tax and AGI: from last year's return, else the policy's inputs."""
+        """Last year's Form 2210 tax and AGI: from last year's return (a full year's figures, when the return covers
+        fewer months), else the policy's inputs. In a part-year first year, the tax for the months simulated."""
         year = member.model.year
-        prior = us_profile(member).tax_returns.get(year - 1)
+        record = us_profile(member)
+        prior = record.tax_returns.get(year - 1)
         if prior is not None:
-            return prior.tax_for_estimates, prior.agi
+            return (
+                record.full_year_tax.get(year - 1, prior.tax_for_estimates),
+                record.full_year_agi.get(year - 1, prior.agi),
+            )
         for m in self.members:
             policy = getattr(us_record(m), "estimated_payments", None)
             if policy is not None and policy.prior_year_tax is not None:
-                return policy.prior_year_tax, policy.prior_year_agi
+                return policy.prior_year_tax * member.model.months_in_year(year) / 12, policy.prior_year_agi
         return None, None
 
     def _withholding_for_estimates(self, year: int) -> float:
@@ -959,8 +1010,7 @@ class USFilingUnit:
         # gross income less above-the-line adjustments only: the standard/itemized deductions come
         # after AGI, so subtracting them would understate MAGI and the surcharges.
         agi = self.agi()
-        for member in self.members:
-            us_profile(member).agi_history[year] = agi
+        self._record_agi(year, agi)
 
         # Charity above the AGI limits carries forward (consumed/recorded exactly once), as do the
         # minimum tax credit, AOTC years and the saver's-credit distribution history.
@@ -996,8 +1046,7 @@ class USFilingUnit:
         for member in self.members:
             us_profile(member).tax_returns[tax_return.year] = tax_return
         agi = self.agi()
-        for member in self.members:
-            us_profile(member).agi_history[year] = agi
+        self._record_agi(year, agi)
         record_year_end(self, taxes, agi)
         itemized_claimed = taxes.itemized_deduction if taxes.itemize else 0.0
 
@@ -1094,6 +1143,7 @@ class USFilingUnit:
             prior_year_agi=prior_agi,
             separate=self.filing_status.name == "MARRIED_FILING_SEPARATELY",
             config=self.config,
+            first_installment=self._first_installment(),
         )
         return installments, estimated_q4, form2210
 

@@ -54,7 +54,7 @@ Every financial component the package models, by area.
 - **Life Events** - Marriage, retirement, career changes, and mortality (stochastic or fixed-age death)
 
 ## Healthcare & Aging
-- **Medicare Coverage** - Part B and Part D premiums with IRMAA income surcharges (two-year MAGI lookback); Part A is premium-free
+- **Medicare Coverage** - Part B and Part D premiums with IRMAA income surcharges (two-year MAGI lookback; a run's first two years read its first year's income); Part A is premium-free
 - **Long-Term Care Services** - Seeded care-need hazard with care episodes and annual costs, offset by LTC insurance
 - **Medical Expense Modeling** - Age-related healthcare cost increases with medical inflation above CPI
 - **Chronic Care Management** - Ongoing medical conditions and treatment costs (modeled via the age-band cost curve)

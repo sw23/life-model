@@ -163,8 +163,9 @@ class Plan529(KindedAccount, Investment):
     def education_credit_reserve(self, child, cost: float) -> float:
         """The part of ``child``'s education ``cost`` this month to keep out of the plan's draw so it can earn the
         American opportunity credit (expenses paid with tax-free 529 money cannot also earn it, Pub. 970 ch. 7): the
-        year's first $4,000 while AOTC years remain and the owner's prior-year AGI was not past the phase-out (0
-        otherwise). Adds the amount kept to ``child``'s reserve for the year."""
+        year's first $4,000 while AOTC years remain and the owner's last AGI (:func:`~life_model.countries.us
+        .earlier_income.last_agi`) was not past the phase-out (0 otherwise). Adds the amount kept to ``child``'s reserve for the year."""
+        from ..earlier_income import last_agi
         from ..profile import student_record, us_profile
 
         edu = self.model.year_config.tax.federal.credits.education
@@ -174,10 +175,9 @@ class Plan529(KindedAccount, Investment):
         if student.aotc_years_claimed >= edu.aotc_max_years:
             return 0.0
         record = us_profile(child.person)
-        last_agi = record.agi_history.get(self.model.year - 1)
         joint = getattr(record.filing_status, "name", "") == "MARRIED_FILING_JOINTLY"
         phaseout = edu.phaseout_joint if joint else edu.phaseout_single
-        if last_agi is not None and last_agi >= phaseout.end:
+        if last_agi(child.person, self.model.year) >= phaseout.end:
             return 0.0
         year, reserved = student.aotc_reserve
         if year != self.model.year:

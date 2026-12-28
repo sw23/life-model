@@ -230,7 +230,7 @@ class Job(LifeModelAgent):
 
     # Payroll true-up runs early in the step stage: after the events stage (so this month's job and
     # salary changes are seen), before account growth (-10) and the month's bills (0).
-    STEP_PRIORITY: ClassVar[dict[str, int]] = {"step": -30}
+    STEP_PRIORITY: ClassVar[dict[str, int]] = {"pre_step": -1, "step": -30}
 
     def __init__(
         self,

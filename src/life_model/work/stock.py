@@ -214,7 +214,7 @@ class StockPlan(LifeModelAgent):
 
     STATS_OWNED = frozenset({"stat_gross_income", "stat_stock_vested", "stat_stock_unvested"})
 
-    # Runs after Job.pre_step (priority 0) so wages are already on the ledger. Vests happen once a
+    # Runs after Job.pre_step (priority -1) so wages are already on the ledger. Vests happen once a
     # year, in the first month of the year (quarterly vesting is not modeled).
     STEP_PRIORITY: ClassVar[dict[str, int]] = {"pre_step": 5}
 
@@ -548,7 +548,7 @@ class ESPP(LifeModelAgent):
 
     STATS_OWNED = frozenset({"stat_gross_income"})
 
-    # After Job.pre_step (priority 0), so the month's paycheck is booked.
+    # After Job.pre_step (priority -1), so the month's paycheck is booked.
     STEP_PRIORITY: ClassVar[dict[str, int]] = {"pre_step": 5}
 
     def __init__(

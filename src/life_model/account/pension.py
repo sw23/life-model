@@ -51,7 +51,7 @@ class Pension(Benefit):
     STATS_OWNED = frozenset({"stat_pension_income"})
     # Service accrues at year end before the salary escalator (10) so "final salary" is this year's;
     # the COLA follows it.
-    STEP_PRIORITY: ClassVar[dict[str, int]] = {"on_year_end": 5}
+    STEP_PRIORITY: ClassVar[dict[str, int]] = {"pre_step": -1, "on_year_end": 5}
 
     def __init__(
         self,
@@ -432,7 +432,7 @@ class Pension(Benefit):
     def pre_step(self):
         # Deposit the month's benefit and record it as ordinary (non-FICA) income once eligible.
         # This mirrors the SocialSecurity agent: benefit -> income ledger + cash. Nothing here reads
-        # other income, so its order relative to wages and Social Security (also 0) does not matter.
+        # other income, so its order relative to wages and Social Security (also -1) does not matter.
         if self.paid_out or not self.is_eligible():
             return
         if self.commencement_factor is None:

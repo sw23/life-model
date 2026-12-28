@@ -8,8 +8,8 @@
 ``Medicare`` is an opt-in per-person agent. From the configured eligibility age (65) it charges
 Part B and Part D premiums each year through ``person.spending.add_expense`` so they settle with
 every other bill. The premium tier is selected by IRMAA: the person's modified adjusted gross
-income with a **two-year lookback** (``person.agi_history[year - 2]``, recorded by
-``TaxUnit.settle_year``) is compared against the configured MAGI thresholds for the person's
+income with a **two-year lookback** (the year's AGI, from
+:func:`~life_model.countries.us.earlier_income.agi_by_year`) is compared against the configured MAGI thresholds for the person's
 filing status.
 
 Documented simplifications:
@@ -36,6 +36,7 @@ Documented simplifications:
 from ....healthcare.inflation import medical_inflation_factor
 from ....healthcare.public_coverage import PublicHealthCoverage
 from ....people.person import Person
+from ..earlier_income import agi_by_year, estimated_agi
 from ..profile import us_profile
 from ..tax.federal import FilingStatus
 
@@ -45,13 +46,13 @@ __all__ = ["Medicare", "medicare_annual_premium", "medicare_lookback_magi", "med
 def medicare_lookback_magi(person: Person, year: int | None = None) -> float:
     """MAGI for IRMAA: the person's AGI from two years before ``year`` (the model's year by default).
 
-    Falls back to the earliest recorded AGI when the two-year-lookback year predates the
-    history (e.g. the first two simulated years), and to 0 (base premium) when no history
-    exists at all.
+    A run has no return for the two years before it: they read the earliest year's AGI, and, until
+    a return is filed, a year's income at the current rate
+    (:func:`~life_model.countries.us.earlier_income.estimated_agi`).
     """
-    history = us_profile(person).agi_history
+    history = agi_by_year(person)
     if not history:
-        return 0.0
+        return estimated_agi(person)
     lookback_year = (person.model.year if year is None else year) - 2
     if lookback_year in history:
         return history[lookback_year]

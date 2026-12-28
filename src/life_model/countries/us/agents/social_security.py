@@ -372,7 +372,7 @@ class SocialSecurity(LifeModelAgent):
     ``income_history`` and ``earnings_history`` are views of it."""
 
     # The earnings test reads the year's earnings before the income ledger is cleared (20).
-    STEP_PRIORITY: ClassVar[dict[str, int]] = {"on_year_end": 15}
+    STEP_PRIORITY: ClassVar[dict[str, int]] = {"pre_step": -1, "on_year_end": 15}
     #: The program this is a claim on, and its name.
     pension: ClassVar = US_SOCIAL_SECURITY
     program: ClassVar[str] = US_SOCIAL_SECURITY.program

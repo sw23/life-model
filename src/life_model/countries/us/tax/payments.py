@@ -293,6 +293,11 @@ def installment_index(month: int) -> int | None:
     return ESTIMATED_TAX_MONTHS.index(month) if month in ESTIMATED_TAX_MONTHS else None
 
 
+def first_installment(month: int) -> int:
+    """The first installment (0-3) due in or after ``month`` of the tax year."""
+    return sum(due < month for due in ESTIMATED_TAX_MONTHS[:3])
+
+
 # --------------------------------------------------------------------------------------------------
 # The year's payments record
 # --------------------------------------------------------------------------------------------------
@@ -399,6 +404,7 @@ def underpayment_penalty(
     prior_year_agi: float | None,
     separate: bool,
     config: "FinancialConfig",
+    first_installment: int = 0,
 ) -> Form2210:
     """The underpayment of estimated tax penalty (IRC §6654; Form 2210, regular method).
 
@@ -409,7 +415,8 @@ def underpayment_penalty(
     No penalty when line 4 or line 7 is under $1,000, when last year's tax was zero, or (a modeling choice)
     when last year's tax is unknown (the prior-year safe harbor is assumed met). Each underpayment accrues
     interest at the quarter's underpayment rate from its due date until a later installment's excess pays it
-    (oldest first) or April 15 of the next year.
+    (oldest first) or April 15 of the next year. A year simulated from part way through has no installments before
+    ``first_installment``: the required payment and the withholding are spread over the rest.
     """
     rules = config.tax.federal.estimated_tax
     if current_year_tax < rules.minimum_balance_due or current_year_tax - withholding < rules.minimum_balance_due:
@@ -425,7 +432,8 @@ def underpayment_penalty(
         return Form2210(current_year_tax, withholding, required)
     dates = US_TAX_CALENDAR.instalment_due_dates(year)
     end = US_TAX_CALENDAR.settlement_date(year)
-    paid_by_date = [withholding / 4 for _ in range(4)]
+    due_count = 4 - first_installment
+    paid_by_date = [withholding / due_count if i >= first_installment else 0.0 for i in range(4)]
     for index, amount in estimated:
         paid_by_date[index] += amount
     queue: list[list[Any]] = []  # [amount, start date]
@@ -444,7 +452,7 @@ def underpayment_penalty(
             available -= take
             if piece[0] <= 1e-9:
                 queue.pop(0)
-        installment = required / 4
+        installment = required / due_count if i >= first_installment else 0.0
         if available >= installment:
             carry = available - installment
             underpayments.append(0.0)
