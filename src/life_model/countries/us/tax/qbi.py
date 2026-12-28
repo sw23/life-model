@@ -24,7 +24,8 @@ if TYPE_CHECKING:
 class QBIDeduction:
     """The deduction and the lines it was figured from."""
 
-    #: The income that counts: an SSTB's after its phase-out (Form 8995 line 1; 8995-A line 2).
+    #: The income that counts: an SSTB's after its phase-out, less the losses carried in (Form 8995 line 4). A
+    #: negative amount is carried to the next year (§199A(c)(2)).
     qbi: float = 0.0
     #: 20% of QBI after the above-threshold limits (Form 8995 line 5 / 8995-A line 15).
     component: float = 0.0
@@ -50,6 +51,7 @@ def qbi_deduction(
     params: "QBIYear | None",
     *,
     sstb_qbi: float = 0.0,
+    loss_carryforward: float = 0.0,
 ) -> QBIDeduction:
     """The §199A deduction for one return.
 
@@ -64,6 +66,7 @@ def qbi_deduction(
         filing_status: The return's status (selects the threshold).
         params: The year's §199A parameters (None: the deduction is off).
         sstb_qbi: The part of ``qbi`` from specified service trades or businesses.
+        loss_carryforward: The qualified loss of earlier years (Form 8995 line 3), a positive amount.
     """
     if params is None:
         return QBIDeduction(qbi=qbi, taxable_income_before=taxable_income_before)
@@ -73,7 +76,7 @@ def qbi_deduction(
     applicable = min(1.0, excess / phase_in) if phase_in > 0 else (1.0 if excess > 0 else 0.0)
     # Form 8995-A Schedule A: an SSTB counts only (1 - applicable percentage) of its income or loss. Above the range it
     # is not a qualified trade or business at all (§199A(d)(1)(A)), so it can't earn the minimum deduction either.
-    qbi -= sstb_qbi * applicable
+    qbi -= sstb_qbi * applicable + loss_carryforward
     if qbi <= 0:
         return QBIDeduction(qbi=qbi, taxable_income_before=taxable_income_before)
     # Form 8995-A Part III: the reduction is the applicable percentage of the excess over the $0 limit.

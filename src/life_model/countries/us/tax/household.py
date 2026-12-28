@@ -25,7 +25,7 @@ Appendix B worksheets (:func:`_apply_ira_phaseouts`).
 """
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ....tax.income import IncomeType
 from ..income_rules import (
@@ -42,6 +42,8 @@ from .amt import AMTInputs, alternative_minimum_tax, minimum_tax_credit_generate
 from .credits import ReturnFacts, Student, apply_credits, excluded_dependent_care_benefits
 from .deductions import itemized_limitation, settle_property_carryforwards
 from .federal import FilingStatus
+from .net_operating_loss import SOURCE as NET_OPERATING_LOSS_SOURCE
+from .net_operating_loss import net_operating_loss
 from .qbi import QBIDeduction, qbi_deduction
 from .self_employment import self_employment_tax
 
@@ -53,6 +55,8 @@ if TYPE_CHECKING:
 
 #: Ledger sources of the year-end adjustments posted by :func:`post_year_end_adjustments`.
 SE_DEDUCTION_SOURCE = "se_tax_deduction"
+#: What is business income for a net operating loss: an employee's wages count too (Form 172 instructions).
+_BUSINESS_TYPES = (IncomeType.WAGES, IncomeType.SELF_EMPLOYMENT)
 SELF_EMPLOYED_PLAN_SOURCE = "self_employed_plan"
 FORM_8814_SOURCE = "form_8814"
 TAXABLE_CARE_BENEFITS_SOURCE = "taxable_dependent_care_benefits"
@@ -249,7 +253,7 @@ class DeductionPlan:
     senior: float
     qbi: QBIDeduction
     itemize: bool
-    charitable: object = None
+    charitable: Any = None
 
     @property
     def total(self) -> float:
@@ -325,11 +329,18 @@ def plan_deductions(
     non_itemizer = charitable.non_itemizer if charitable is not None else 0.0
     params = unit.config.tax.federal.qbi
     business, service_business = _qbi_amounts(unit)
+    carried_loss = sum(us_profile(m).qbi_loss_carryforward for m in unit.members)
 
     def qbi_for(itemize_now: bool) -> QBIDeduction:
         before = agi - (itemized if itemize_now else standard + non_itemizer) - senior
         return qbi_deduction(
-            business, max(0.0, before), preferential, unit.filing_status, params, sstb_qbi=service_business
+            business,
+            max(0.0, before),
+            preferential,
+            unit.filing_status,
+            params,
+            sstb_qbi=service_business,
+            loss_carryforward=carried_loss,
         )
 
     itemize = itemized > standard + non_itemizer
@@ -802,8 +813,9 @@ def post_year_end_adjustments(unit: "USFilingUnit") -> None:
     """Post the year's settlement-time adjustments to the members' ledgers, once, before the waterfall.
 
     Order follows the forms: half of SE tax (Schedule 1 line 15), taxable dependent care benefits
-    (line 1e), the Form 8814 inclusion, the IRA deduction and Roth phase-outs (MAGI before the student
-    loan deduction), then the student loan interest deduction (MAGI after the IRA deduction).
+    (line 1e), the Form 8814 inclusion, the net operating loss deduction (Schedule 1 line 8a, figured again with
+    every later tax computation), the IRA deduction and Roth phase-outs (MAGI before the student loan deduction), then
+    the student loan interest deduction (MAGI after the IRA deduction).
     """
     config = unit.config
     base = config.tax.fica.social_security_max_income
@@ -828,6 +840,7 @@ def post_year_end_adjustments(unit: "USFilingUnit") -> None:
                 IncomeType.WAGES, taxable, 0.0, source=TAXABLE_CARE_BENEFITS_SOURCE, currency=US_TAX_CURRENCY
             )
     _post_form_8814(unit)
+    unit.post_net_operating_loss()
     _apply_ira_phaseouts(unit)
     _student_loan_deduction(unit)
 
@@ -837,11 +850,67 @@ def post_year_end_adjustments(unit: "USFilingUnit") -> None:
 # --------------------------------------------------------------------------------------------------
 
 
+def _new_net_operating_loss(unit: "USFilingUnit", taxes: "TaxesDue", business: float) -> float:
+    """The net operating loss of the return's year (Form 172 Part I), from its ``business`` income. Net capital losses
+    are left out: they have their own carryforward."""
+    if business >= 0:
+        return 0.0
+    nonbusiness = 0.0
+    adjustments = 0.0
+    for member in unit.members:
+        for entry in member.income.legacy_entries():
+            if entry.income_type in _BUSINESS_TYPES or entry.income_type is IncomeType.TAX_EXEMPT_INTEREST:
+                continue
+            if entry.source in (SE_DEDUCTION_SOURCE, NET_OPERATING_LOSS_SOURCE, "capital_loss_deduction"):
+                continue
+            if entry.income_type is IncomeType.ORDINARY and entry.amount < 0:
+                adjustments -= entry.amount
+            else:
+                nonbusiness += entry.amount
+    return net_operating_loss(business, nonbusiness, adjustments + taxes.deductions - taxes.qbi_deduction)
+
+
+def _business_income(member: "Person") -> float:
+    """The member's wages and business profits and losses, less the deductible half of self-employment tax."""
+    return sum(
+        e.amount
+        for e in member.income.legacy_entries()
+        if e.income_type in _BUSINESS_TYPES or e.source == SE_DEDUCTION_SOURCE
+    )
+
+
+def _carry_business_losses(unit: "USFilingUnit", taxes: "TaxesDue") -> None:
+    """Carry the return's business losses to the next year, each spouse their own part (a loss ends with its owner):
+    the net operating losses the year did not deduct, with its new one, and the qualified business loss."""
+    business = {m.unique_id: _business_income(m) for m in unit.members}
+    new = _new_net_operating_loss(unit, taxes, sum(business.values()))
+    losses = {key: max(0.0, -amount) for key, amount in business.items()}
+    total = sum(losses.values())
+    for member in unit.members:
+        record = us_profile(member)
+        deducted = -sum(e.amount for e in member.income.legacy_entries() if e.source == NET_OPERATING_LOSS_SOURCE)
+        record.net_operating_loss_carryforward = max(0.0, record.net_operating_loss_carryforward - deducted)
+        if new > 0:
+            record.net_operating_loss_carryforward += new * losses[member.unique_id] / total
+
+    if unit.config.tax.federal.qbi is None or taxes.qbi_detail is None:
+        return
+    carried = max(0.0, -taxes.qbi_detail.qbi)
+    parts = {
+        m.unique_id: us_profile(m).qbi_loss_carryforward + max(0.0, -ledger_self_employment_income(m.income))
+        for m in unit.members
+    }
+    total = sum(parts.values())
+    for member in unit.members:
+        us_profile(member).qbi_loss_carryforward = carried * parts[member.unique_id] / total if total > 0 else 0.0
+
+
 def record_year_end(unit: "USFilingUnit", taxes: "TaxesDue", agi: float) -> None:
-    """Carry the year's results forward: the minimum tax credit, charitable carryovers, the AOTC years
-    claimed per student and each member's retirement distributions (for later saver's credits)."""
+    """Carry the year's results forward: the business losses, the minimum tax credit, charitable carryovers, the AOTC
+    years claimed per student and each member's retirement distributions (for later saver's credits)."""
     from .deductions import settle_charitable_carryforwards
 
+    _carry_business_losses(unit, taxes)
     year = unit.members[0].model.year
     head = unit.members[0]
     used = taxes.credits_nonrefundable.get("minimum_tax_credit", 0.0)

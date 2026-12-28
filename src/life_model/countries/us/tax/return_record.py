@@ -397,7 +397,9 @@ FIELD_DOCS: dict[str, str] = {
     "long_term_gains": "Net long-term gain taxed (after netting).",
     "capital_loss_deduction": "Net capital loss deducted against ordinary income (up to $3,000).",
     "capital_gain_or_loss": "Line 7: net gain, or the deductible loss as a negative number.",
-    "other_income": "Other income (non-medical HSA draws, 529 earnings, forgiven debt, ...).",
+    "other_income": (
+        "Other income (non-medical HSA draws, 529 earnings, forgiven debt, ...), less a net operating loss deduction."
+    ),
     "other_income_by_source": "``other_income`` by source.",
     "total_income": "Line 9: sum of the income lines above (excluding tax-exempt interest).",
     "adjustments": "Above-the-line adjustments by source (IRA, HSA, student-loan interest, half of SE tax, "
@@ -446,7 +448,8 @@ FIELD_DOCS: dict[str, str] = {
     "itemized_limitation": "§68 reduction of itemized deductions (2026+, 2/37 rule).",
     "qualified_business_income": (
         "Qualified business income (profit less half of SE tax and the self-employed plan; a specified service "
-        "business counts a share that phases out with taxable income)."
+        "business counts a share that phases out with taxable income), less the losses carried in; a negative "
+        "amount is carried to the next year."
     ),
     "qbi_deduction": "Qualified business income deduction (Form 8995).",
     "kiddie_tax": "Form 8814 tax on a child's interest and dividends (part of line 16).",

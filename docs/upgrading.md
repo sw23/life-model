@@ -68,6 +68,11 @@ country's region field), in place of a model per country. The entries themselves
 - **Required minimum distributions after a mid-year start** are those of the months simulated. The monthly payments do not
   change, but a December Roth conversion no longer pays out the earlier months' share first, and strict checks no longer
   report the first year as short.
+- **A business loss** now lowers later years' tax. What the year's wages and other business income do not absorb is a net
+  operating loss, deducted from up to 80% of each later year's taxable income (Schedule 1 line 8a) until it is used up;
+  before, it was lost at the year end. A loss also reduces the income that later years' qualified business income
+  deduction is figured on, even when wages absorbed the loss itself, so those owners can owe a little more. State tax
+  follows the federal income, and the limit on a very large loss in the year it happens (§461(l)) is not modeled.
 - **The final return of someone who died** is now filed whenever they are not on a surviving spouse's joint return, and
   the spouse or heir who inherits pays it. Before, a couple filing separate returns paid no income tax on the deceased
   spouse's last year. An heir reported an unmarried person's last year as their own income, at their own rates, without
