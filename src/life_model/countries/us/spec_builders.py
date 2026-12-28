@@ -280,6 +280,7 @@ def build_social_security(builder: Any, person: Any, person_spec: Any, ss: Any, 
         fra_from_birth_year=ss.fra_from_birth_year,
         spousal_benefit=ss.spousal_benefit,
         earnings_test=ss.earnings_test,
+        survivor_claim_age=ss.survivor_claim_age,
     )
     if ss.assumed_career_start_age is not None:
         # Provenance for the extractor: the record was synthesized, not entered.

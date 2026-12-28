@@ -607,6 +607,12 @@ social_security:
   # the first 36 months before FRA and 5/12 of 1% beyond; no delayed credits.
   # vintage: statutory, source: 42 U.S.C. 402(b), 402(q); SSA OACT earlyretire.html (web.archive.org capture)
   spousal_benefit_percent: 50.0
+  # Widow(er)'s benefit: from 60, 28.5% off at 60 in equal monthly steps from full retirement age; after an early claim
+  # by the deceased, at most the larger of their benefit and 82.5% of their PIA.
+  # vintage: statutory, source: 42 U.S.C. 402(e)(1)(B), 402(e)(2)(D), 402(q)(1); 20 CFR 404.338, 404.410(c)
+  survivor_min_age: 60
+  survivor_max_reduction_percent: 28.5
+  survivor_limit_percent: 82.5
   # Retirement earnings test before FRA: withhold $1 per $2 over the lower exempt amount ($1 per $3 over the
   # higher one in the year FRA is reached, counting earnings before that month). Past the table: base monthly
   # amount x AWI(year - 2) / AWI(base year), rounded to $10, never lower than the prior year, x 12.

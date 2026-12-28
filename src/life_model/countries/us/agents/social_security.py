@@ -43,6 +43,7 @@
 # taxable_social_security).
 
 
+import math
 from typing import TYPE_CHECKING, ClassVar
 
 from ....config.financial_config import resolve_financial_config as _fin
@@ -356,6 +357,70 @@ def earnings_test_exempt_amounts(
     return prior_lower * 12, prior_higher * 12
 
 
+def _to_the_dime(amount: float) -> float:
+    """``amount`` cut down to a multiple of 10 cents (20 CFR 404.304(f)), as a widow(er)'s benefit is after its reduction."""
+    return math.floor(round(amount * 10, 6)) / 10
+
+
+class SurvivorBenefit:
+    """A widow(er)'s benefit for the owner of ``claim`` on the record of a spouse who died this month, ``deceased``'s
+    (42 U.S.C. 402(e)-(f); 20 CFR 404.335, 404.338).
+
+    It is the deceased's primary insurance amount with its COLAs, and the delayed credits the deceased had earned by
+    their claim or death. It starts the month after the death (the model pays the deceased for the month of death), at
+    60, or at the claim's ``survivor_claim_age``, whichever is last, without waiting for the survivor's own claim. A
+    start before the survivor's full retirement age reduces it, and after an early claim by the deceased it is at most
+    the larger of what they would be getting and 82.5% of the primary insurance amount."""
+
+    def __init__(self, claim: "SocialSecurity", deceased: "SocialSecurity"):
+        self.claim = claim
+        self.deceased = deceased
+        self.death_period: tuple[int, int] = (claim.model.year, claim.model.month)
+        #: Months whose benefit the earnings test withheld in full, which stop counting as early at full retirement age.
+        self.months_withheld = 0
+        # The deceased's PIA by year (it changes with COLAs only at year boundaries).
+        self._pia_by_year: dict[int, float] = {}
+
+    @property
+    def start_period(self) -> tuple[int, int]:
+        """``(year, month)`` of the first benefit."""
+        claim = self.claim
+        year, month = self.death_period
+        after_death = (year + 1, 1) if month == 12 else (year, month + 1)
+        start = max(after_death, claim._attained_period(claim.model.config.social_security.survivor_min_age))
+        if claim.survivor_claim_age is not None:
+            start = max(start, claim.person.get_period_at_age(claim.survivor_claim_age))
+        return start
+
+    @property
+    def is_payable(self) -> bool:
+        """Whether it is paid this month: started, and not ended by a remarriage before 60."""
+        model = self.claim.model
+        return (model.year, model.month) >= self.start_period and not self.claim.remarried_early
+
+    def reduction_factor(self) -> float:
+        """The factor for starting before the survivor's full retirement age: 28.5% off at 60, in equal steps a month
+        (42 U.S.C. 402(q)(1); 20 CFR 404.410(c))."""
+        claim, model = self.claim, self.claim.model
+        config = model.config.social_security
+        fra_year, fra_month = claim._attained_period(claim.survivor_full_retirement_age)
+        year, month = self.start_period
+        months_early = (fra_year - year) * 12 + fra_month - month
+        if self.months_withheld and (model.year, model.month) >= (fra_year, fra_month):
+            months_early -= self.months_withheld
+        most = round((claim.survivor_full_retirement_age - config.survivor_min_age) * 12)
+        return 1 - config.survivor_max_reduction_percent / 100 * max(0, months_early) / most
+
+    def monthly_amount(self) -> float:
+        """This month's benefit."""
+        year = self.claim.model.year
+        pia = self._pia_by_year.get(year)
+        if pia is None:
+            pia = self._pia_by_year[year] = self.deceased.primary_insurance_amount(year)
+        amount, limit = self.deceased.survivor_amounts(pia, self.death_period)
+        return _to_the_dime(min(amount * self.reduction_factor(), limit))
+
+
 class SocialSecurity(LifeModelAgent):
     """Social Security benefits: a monthly benefit from the month the person reaches
     ``withdrawal_start_age`` (exact age), at the year's primary insurance amount (with COLAs).
@@ -387,6 +452,7 @@ class SocialSecurity(LifeModelAgent):
         fra_from_birth_year: bool = False,
         spousal_benefit: bool = False,
         earnings_test: bool = False,
+        survivor_claim_age: float | None = None,
     ):
         """Models Social Security benefits for a person
 
@@ -414,9 +480,13 @@ class SocialSecurity(LifeModelAgent):
                 exempt amount ($1 for $2; $1 for $3 in the year of FRA, counting earnings before
                 that month). The excess is withheld from the following months' checks, whole checks
                 first; at full retirement age the reduction is recomputed without the withheld months.
+            survivor_claim_age: The age to start a widow(er)'s benefit at if a spouse dies (60 or later). By default
+                it starts as soon as it can be paid, the month after the death or at 60, reduced for each month
+                before full retirement age. The own benefit still starts at ``claim_age``; the larger is paid.
 
         Raises:
-            ValueError: If the withdrawal start age is before the earliest age for early withdrawal
+            ValueError: If the withdrawal start age is before the earliest age for early withdrawal, or
+                ``survivor_claim_age`` before the earliest age for a widow(er)'s benefit
         """
         person, withdrawal_start_age, income_history = owner, claim_age, earnings_history
         super().__init__(person.model)
@@ -426,6 +496,7 @@ class SocialSecurity(LifeModelAgent):
         self.fra_from_birth_year = fra_from_birth_year
         self.spousal_benefit = spousal_benefit
         self.earnings_test = earnings_test
+        self.survivor_claim_age = survivor_claim_age
         #: The year the PIA override's dollars are (the model's first year).
         self._override_year = self.model.start_year
         #: Benefits still to withhold under the earnings test, and the months fully withheld before FRA.
@@ -454,9 +525,14 @@ class SocialSecurity(LifeModelAgent):
         if self.withdrawal_start_age < get_min_early_retirement_age(self.model.config):
             raise ValueError("Withdrawal start age cannot be before early retirement age")
 
-        # Monthly PIA floor granted as a Social Security survivor benefit when a spouse dies: the
-        # survivor's benefit is raised to at least the deceased's benefit (approximation).
-        self.survivor_pia_floor = 0.0
+        survivor_min_age = self.model.config.social_security.survivor_min_age
+        if survivor_claim_age is not None and survivor_claim_age < survivor_min_age:
+            raise ValueError(f"A survivor's benefit cannot start before age {survivor_min_age}")
+
+        #: The widow(er)'s benefits on the records of spouses who died (:meth:`add_survivor_benefit`).
+        self.survivor_benefits: list[SurvivorBenefit] = []
+        # The spouse the person had when last under the earliest age for a widow(er)'s benefit.
+        self._early_spouse: Person | None = None
         # The year's PIA (it changes with COLAs only at year boundaries): {year: pia}.
         self._pia_by_year: dict[int, float] = {}
 
@@ -516,12 +592,19 @@ class SocialSecurity(LifeModelAgent):
 
     @property
     def survivor_floor(self) -> float:
-        """The survivor benefit's monthly floor (``survivor_pia_floor``)."""
-        return self.survivor_pia_floor
+        """This month's widow(er)'s benefit (0 without one): the larger, after more than one death."""
+        return max((b.monthly_amount() for b in self.survivor_benefits if b.is_payable), default=0.0)
 
-    @survivor_floor.setter
-    def survivor_floor(self, value: float) -> None:
-        self.survivor_pia_floor = value
+    def add_survivor_benefit(self, deceased: "SocialSecurity") -> None:
+        """Entitle the person to a widow(er)'s benefit on the record of the spouse who died this month."""
+        self.survivor_benefits.append(SurvivorBenefit(self, deceased))
+
+    @property
+    def remarried_early(self) -> bool:
+        """Whether the person is in a marriage made before 60, which bars a widow(er)'s benefit while it lasts
+        (20 CFR 404.335(e))."""
+        spouse = self.person.spouse
+        return spouse is not None and spouse is self._early_spouse
 
     def claim(self, age: float | None = None) -> None:
         """Claim at ``age`` (default: now, at the exact age), no earlier than the earliest retirement age; the
@@ -555,8 +638,13 @@ class SocialSecurity(LifeModelAgent):
 
     @property
     def is_claiming(self) -> bool:
-        """Whether benefits are being paid this month."""
+        """Whether the person's own benefit has started."""
         return (self.model.year, self.model.month) >= self.claim_period
+
+    @property
+    def first_benefit_period(self) -> tuple[int, int]:
+        """``(year, month)`` of the first benefit of either kind: the own claim's, or an earlier survivor benefit's."""
+        return min([self.claim_period, *(b.start_period for b in self.survivor_benefits if b.is_payable)])
 
     def get_indexed_income_history(self) -> list[float]:
         """Computes indexed earnings for a person"""
@@ -633,12 +721,23 @@ class SocialSecurity(LifeModelAgent):
         """Full retirement age: the birth year's (``fra_from_birth_year``; a person born on January 1st takes the
         previous year's, having attained every age on December 31st, SSA POMS RS 00615.003) or the configured one."""
         if self.fra_from_birth_year:
-            person = self.person
-            first_of_january = person.birth_month == 1 and getattr(person, "birth_day", None) == 1
-            return full_retirement_age(
-                person.birth_year - 1 if first_of_january else person.birth_year, self.model.config
-            )
+            return full_retirement_age(self._fra_birth_year, self.model.config)
         return get_normal_retirement_age(self.model.config)
+
+    @property
+    def survivor_full_retirement_age(self) -> float:
+        """Full retirement age for a widow(er)'s benefit: the one for a birth two years earlier (42 U.S.C. 416(l): it goes
+        by the year the person turns 60, not 62; 20 CFR 404.409(b)), or the configured one."""
+        if self.fra_from_birth_year:
+            return full_retirement_age(self._fra_birth_year - 2, self.model.config)
+        return get_normal_retirement_age(self.model.config)
+
+    @property
+    def _fra_birth_year(self) -> int:
+        """The birth year full retirement age goes by: the year before for a birth on January 1st."""
+        person = self.person
+        first_of_january = person.birth_month == 1 and getattr(person, "birth_day", None) == 1
+        return person.birth_year - 1 if first_of_january else person.birth_year
 
     def _attained_period(self, age: float) -> tuple[int, int]:
         """``(year, month)`` the person attains ``age``: the month the exact age reaches it, or the month before for a
@@ -669,7 +768,6 @@ class SocialSecurity(LifeModelAgent):
         age)."""
         # Apply early/delayed retirement credits
         # https://www.ssa.gov/oact/quickcalc/early_late.html
-        config = self.model.config
         fra_year, fra_month = self._fra_period()
         claim_year, claim_month = self.claim_period
         # Whole months between the first month of entitlement and full retirement age.
@@ -686,15 +784,34 @@ class SocialSecurity(LifeModelAgent):
             reduction_pct += max(0, months_early - 36) * 0.01 * (5 / 12)
             return 1 - reduction_pct
         elif months < 0:
-            # Increase for delayed withdrawal: a credit for each month from full retirement age to the first month of
-            # entitlement, up to the month the person attains the maximum age (42 U.S.C. 402(w); 20 CFR 404.313).
-            max_year, max_month = self._attained_period(get_max_delayed_retirement_credit_age(config))
-            max_months_delayed = max(0, (max_year - fra_year) * 12 + max_month - fra_month)
-            months_delayed = min(-months, max_months_delayed)
-            del_credit = get_delayed_retirement_credit(config)
-            increase_pct = months_delayed * (del_credit / (100 * 12))
-            return 1 + increase_pct
+            return self._delayed_credit_factor(-months)
         return 1.0
+
+    def _delayed_credit_factor(self, months: int) -> float:
+        """The factor for going ``months`` past full retirement age without a benefit: a credit for each, up to the
+        month the person attains the maximum age (42 U.S.C. 402(w); 20 CFR 404.313)."""
+        config = self.model.config
+        fra_year, fra_month = self._fra_period()
+        max_year, max_month = self._attained_period(get_max_delayed_retirement_credit_age(config))
+        max_months_delayed = max(0, (max_year - fra_year) * 12 + max_month - fra_month)
+        months_delayed = min(months, max_months_delayed)
+        del_credit = get_delayed_retirement_credit(config)
+        increase_pct = months_delayed * (del_credit / (100 * 12))
+        return 1 + increase_pct
+
+    def survivor_amounts(self, pia: float, period: tuple[int, int]) -> tuple[float, float]:
+        """``(amount, limit)`` for a widow(er) of this person at a death in ``period``, from the year's ``pia``: the
+        benefit at the widow(er)'s full retirement age before the limit, and the limit an early claim sets, the larger of
+        this person's own benefit and 82.5% of the PIA (42 U.S.C. 402(e)(2)(C)-(D); 20 CFR 404.338). A claim planned for
+        after the death counts for nothing: past full retirement age the credits run to the death."""
+        fra = self._fra_period()
+        if self.claim_period > period:
+            months = (period[0] - fra[0]) * 12 + period[1] - fra[1]
+            return pia * self._delayed_credit_factor(max(0, months)), math.inf
+        if self.claim_period >= fra:
+            return pia * self.claim_adjustment(), math.inf
+        least = self.model.config.social_security.survivor_limit_percent / 100
+        return pia, pia * max(self.claim_adjustment(), least)
 
     def _totalized_pia(self, year_of_age_62: int) -> float:
         """The pro rata PIA of a person short of the minimum credits whom a totalization agreement insures
@@ -831,9 +948,10 @@ class SocialSecurity(LifeModelAgent):
         return pia
 
     def monthly_benefit(self) -> float:
-        """This month's benefit: the year's PIA (computed once a year), floored at any survivor
+        """This month's benefit: the own one once claimed (the year's PIA, computed once a year) or a larger survivor
         benefit, plus any spousal benefit."""
-        return max(self.own_benefit(), self.survivor_pia_floor) + self.spousal_amount()
+        own = self.own_benefit() if self.is_claiming else 0.0
+        return max(own, self.survivor_floor) + self.spousal_amount()
 
     def pre_step(self):
         # Pay the month's benefit once benefits have started: the gross benefit is deposited as cash
@@ -843,19 +961,26 @@ class SocialSecurity(LifeModelAgent):
         # (TaxUnit.taxable_social_security); nothing here depends on which other income has
         # already been booked.
         if self.person.is_deceased:
-            # Benefits stop at death (a surviving spouse's survivor floor is applied to their own
-            # record in Person._apply_survivor_adjustments).
+            # Benefits stop at death (a surviving spouse's claim takes over: USSocialSecurity.grant_survivor).
             return
-        if self.is_claiming:
+        if self.person.age_years_fractional < self.model.config.social_security.survivor_min_age:
+            self._early_spouse = self.person.spouse
+        if self.is_claiming or any(b.is_payable for b in self.survivor_benefits):
             if self.months_withheld and (self.model.year, self.model.month) == self._fra_period():
                 self._pia_by_year.pop(self.model.year, None)  # the reduction is recomputed at FRA
             benefit = self.monthly_benefit()
             if self.withholding_due > 0:
                 withheld = min(benefit, self.withholding_due)
-                self.withholding_due -= withheld
+                if benefit - withheld < 0.005:  # all but a rounding residue of the sums due
+                    withheld = benefit
+                self.withholding_due = snap_money(max(0.0, self.withholding_due - withheld))
                 self.stat_benefits_withheld = snap_money(self.stat_benefits_withheld + withheld)
                 if withheld >= benefit and (self.model.year, self.model.month) < self._fra_period():
-                    self.months_withheld += 1
+                    if self.is_claiming:
+                        self.months_withheld += 1
+                    for survivor_benefit in self.survivor_benefits:
+                        if survivor_benefit.is_payable:
+                            survivor_benefit.months_withheld += 1
                 benefit -= withheld
             if benefit <= 0:
                 return
@@ -882,7 +1007,7 @@ class SocialSecurity(LifeModelAgent):
             return 0.0
         year = self.model.year
         fra_year, fra_month = self._fra_period()
-        claim_year, claim_month = self.claim_period
+        claim_year, claim_month = self.first_benefit_period
         if year > fra_year or year < claim_year:
             return 0.0
         lower, higher = earnings_test_exempt_amounts(year, self.model.config, economy=self.model.economy)
@@ -897,7 +1022,7 @@ class SocialSecurity(LifeModelAgent):
             excess, ratio = earnings - lower, cfg.lower_withholding_ratio
         if excess <= 0:
             return 0.0
-        # No more than the benefits of the year's months before FRA (from the claim month).
+        # No more than the benefits of the year's months before FRA (from the first benefit).
         first = claim_month if year == claim_year else 1
         last = fra_month - 1 if year == fra_year else 12
         months_due = max(0, last - first + 1)

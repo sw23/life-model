@@ -1215,6 +1215,7 @@ Builds: `SocialSecurity`.
 | `spousal_benefit` | boolean |  | `False` | `SocialSecurity.spousal_benefit` | Pay the spousal benefit once both spouses claim: half the spouse's PIA less the person's own, reduced for each month before full retirement age. |
 | `fra_from_birth_year` | boolean |  | `False` | `SocialSecurity.fra_from_birth_year` | Full retirement age by birth year (66 and 6 months for 1957, ...) instead of the configured 67 (the validator warns for births before 1960). |
 | `earnings_test` | boolean |  | `True` | `SocialSecurity.earnings_test` | Withhold benefits claimed before full retirement age while earnings exceed the year's exempt amount ($1 per $2; $1 per $3 in the year of FRA), recomputing the reduction at FRA. |
+| `survivor_claim_age` | number (optional) | age | — | `SocialSecurity.survivor_claim_age` | Age to start a widow(er)'s benefit at if the spouse dies (60 or later). Unset: as soon as it can be paid, the month after the death or at 60, with up to 28.5% off for good before full retirement age. The own benefit still starts at claim_age, and the larger is paid. |
 
 ## CanadaCPP
 
