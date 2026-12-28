@@ -91,4 +91,6 @@ suppress_warnings = ["ref.python"]
 # -- Options for HTML output -------------------------------------------------
 
 html_theme = "furo"
+# The canonical address of the version being built, set by Read the Docs; empty in other builds.
+html_baseurl = os.environ.get("READTHEDOCS_CANONICAL_URL", "")
 html_static_path = ["_static"]
