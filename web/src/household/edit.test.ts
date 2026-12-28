@@ -13,10 +13,14 @@ import {
   type EventAction,
   freeId,
   housingChoices,
+  medicalCosts,
+  needsInsurance,
   newHome,
   newHousehold,
   newJob,
   newRental,
+  ownInsurance,
+  payrollPremium,
   removeEvent,
   removeItem,
   removePerson,
@@ -24,7 +28,12 @@ import {
   setAge,
   setBirthMonth,
   setContribution,
+  setMarketplace,
   setMarried,
+  setMedicalCosts,
+  setMedicare,
+  setOwnInsurance,
+  setPayrollPremium,
   setPlanJob,
   setRetirementAge,
   setSavings,
@@ -142,6 +151,58 @@ describe("household edits", () => {
     const person = { ...couple.people[0], accounts: [account], contribution_plans: [{ account: "sep", profit_pct: 15 }] };
     expect(contributionTo(person, account)).toBe("other");
     expect(canContribute({ ...person, age: 60 }, account)).toBe(false);
+  });
+
+  it("covers the years between a job and Medicare, wherever they move", () => {
+    const start = setRetirementAge(newHousehold(2026), 0, 60);
+    const [alex] = start.people;
+    expect(needsInsurance(alex)).toBe(true);
+    expect(needsInsurance({ ...alex, retirement_age: 65 })).toBe(false);
+    expect(needsInsurance({ ...alex, retirement_age: 65, jobs: [] })).toBe(true);
+    const household = setOwnInsurance(start, 0, 9000);
+    const dates = ({ people: [person] }: Household) => {
+      const policy = ownInsurance(person);
+      return typeof policy === "object" ? [policy.coverage_start_age, policy.coverage_end_age] : policy;
+    };
+    expect(dates(household)).toEqual([60, 64]);
+    expect(dates(setRetirementAge(household, 0, 62.5))).toEqual([62, 64]);
+    // It costs nothing past 65, and is still there if they change their mind.
+    expect(dates(setRetirementAge(setRetirementAge(household, 0, 67), 0, 58))).toEqual([58, 64]);
+    const jobless = removeItem(household, 0, "jobs", 0);
+    expect(dates(jobless)).toEqual([undefined, 64]);
+    expect(dates(addJob(jobless, 0) as Household)).toEqual([60, 64]);
+    expect(dates(setAge(household, 0, 61))).toEqual([undefined, 64]);
+    expect(setOwnInsurance(household, 0, undefined)).toEqual(start);
+  });
+
+  it("keeps a marketplace plan's other terms, and the other policies", () => {
+    const life = { kind: "life", death_benefit: 1 };
+    const start = newHousehold(2026);
+    let household: Household = { ...start, people: [{ ...start.people[0], insurance: [life] }] };
+    household = setMarketplace(setOwnInsurance(household, 0, 9000), 0, 750);
+    household = setOwnInsurance(household, 0, 9600);
+    expect(household.people[0].insurance).toMatchObject([
+      life,
+      { premium_annual: 9600, marketplace: { slcsp_monthly: 750, advance_monthly: "estimate" } },
+    ]);
+    expect(ownInsurance(setMarketplace(household, 0, undefined).people[0])).not.toHaveProperty("marketplace");
+    expect(setOwnInsurance(household, 0, undefined).people[0].insurance).toEqual([life]);
+  });
+
+  it("leaves insurance with its own terms to the text editor", () => {
+    expect(ownInsurance({ ...couple.people[0], insurance: [{ kind: "health", premium_annual: 1 }] })).toBe("other");
+  });
+
+  it("sets medical bills, Medicare and what an employer takes from pay", () => {
+    const start = newHousehold(2026);
+    expect(medicalCosts(start.people[0])).toBe("typical");
+    const amount = setMedicalCosts(start, 0, 2000);
+    expect(amount.people[0].healthcare).toEqual({ medical_costs_annual: 2000, medicare: true });
+    expect(setMedicare(setMedicalCosts(amount, 0, undefined), 0, false).people[0]).not.toHaveProperty("healthcare");
+    const insured = setPayrollPremium(start, 0, 150);
+    expect(payrollPremium(insured.people[0])).toBe(150);
+    expect(setPayrollPremium(insured, 0, undefined)).toEqual(start);
+    expect(setPayrollPremium(removeItem(start, 0, "jobs", 0), 0, 150).people[0].jobs).toEqual([]);
   });
 
   it("keeps the last bank account", () => {
