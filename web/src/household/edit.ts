@@ -67,8 +67,10 @@ export function newChild(household: Household): Child {
 export const NEW_ACCOUNTS = {
   bank: "Bank account",
   brokerage: "Brokerage account",
+  "401k": "401(k)",
   traditional_ira: "Traditional IRA",
   roth_ira: "Roth IRA",
+  hsa: "HSA",
 } as const;
 
 /** `item` with `change`; a field changed to undefined is removed. */
@@ -185,8 +187,102 @@ export function addJob(household: Household, index: number): Household | string 
   return addItem(household, index, "jobs", newJob(freeId(household, `${id}_job`)));
 }
 
+/** Add an account. A 401(k) goes with the first job that has none, or else is one from an old employer. */
 export function addAccount(household: Household, index: number, kind: keyof typeof NEW_ACCOUNTS): Household {
-  return addItem(household, index, "accounts", { kind, balance: 10000 });
+  if (kind === "hsa") return addItem(household, index, "accounts", { kind, coverage: "individual", balance: 2000 });
+  if (kind !== "401k") return addItem(household, index, "accounts", { kind, balance: 10000 });
+  const { jobs = [], accounts = [] } = household.people[index];
+  const job = jobs.findIndex(
+    ({ id, kind }) => kind !== "self_employed" && !accounts.some((account) => id !== undefined && account.job === id),
+  );
+  const next = addItem(household, index, "accounts", { kind, pretax_balance: 10000 });
+  return job < 0 ? next : setPlanJob(next, index, accounts.length, job);
+}
+
+/** Say which job, by position, a 401(k) comes with. One from an old employer (undefined) takes no contributions. */
+export function setPlanJob(household: Household, index: number, position: number, job: number | undefined): Household {
+  if (job === undefined) {
+    const left = updateItem(household, index, "accounts", position, NO_JOB);
+    return updatePerson(left, index, withoutSavingsUsing(left.people[index], new Set()));
+  }
+  const person = household.people[index];
+  const id = person.jobs?.[job].id ?? freeId(household, `${person.id}_job`);
+  const starting = person.accounts?.[position].job === undefined;
+  return updateItem(updateItem(household, index, "jobs", job, { id }), index, "accounts", position, {
+    job: id,
+    ...(starting && { pretax_contrib_pct: 6, match_tiers: [{ match_pct: 50, up_to_pay_pct: 6 }] }),
+  });
+}
+
+/** What a 401(k) loses with its job; it keeps its balances. */
+const NO_JOB: Partial<Account> = {
+  job: undefined,
+  pretax_contrib_pct: undefined,
+  roth_contrib_pct: undefined,
+  after_tax_contrib_pct: undefined,
+  match_tiers: undefined,
+};
+
+/** The accounts that take a yearly contribution. */
+export const takesContribution = ({ kind }: Account) => ["traditional_ira", "roth_ira", "hsa"].includes(kind);
+
+/** The age contributions stop at: retirement, since an IRA needs earnings, and for an HSA by 65, with Medicare. */
+const contributionEnd = ({ retirement_age }: Person, kind: string) =>
+  kind === "hsa" ? Math.min(retirement_age, 65) : retirement_age;
+
+export const canContribute = (person: Person, account: Account) =>
+  takesContribution(account) && contributionEnd(person, account.kind) > person.age;
+
+/** What is put into an account each year: dollars, the most allowed ("limit"), or something only text can edit. */
+export type Contribution = number | "limit" | "other" | undefined;
+
+export function contributionTo(person: Person, account: Account): Contribution {
+  const plans = (person.contribution_plans ?? []).filter((plan) => account.id !== undefined && plan.account === account.id);
+  if (plans.length === 0) return undefined;
+  const [{ account: _a, source: _s, until_age: _u, amount_annual, max_out, ...rest }] = plans;
+  if (plans.length > 1 || Object.keys(rest).length > 0) return "other";
+  return max_out ? "limit" : (amount_annual ?? "other");
+}
+
+/** Whether what is put into an account stops when the form would stop it. */
+export function stopsAtRetirement(person: Person, account: Account): boolean {
+  const plan = person.contribution_plans?.find((plan) => plan.account === account.id);
+  return plan?.until_age === contributionEnd(person, account.kind);
+}
+
+export function setContribution(
+  household: Household,
+  index: number,
+  position: number,
+  contribution: number | "limit" | undefined,
+): Household {
+  const person = household.people[index];
+  const { id = freeId(household, `${person.id}_account`), kind } = person.accounts?.[position] ?? { kind: "" };
+  const plans = person.contribution_plans ?? [];
+  const old = plans.find(({ account }) => account === id);
+  const others = plans.filter((plan) => plan !== old);
+  if (contribution === undefined)
+    return updatePerson(household, index, { contribution_plans: others.length > 0 ? others : undefined });
+  // Payroll contributions to an HSA are free of payroll tax too.
+  const payroll = kind === "hsa" && person.jobs?.some((job) => job.kind !== "self_employed");
+  const plan = merge(old ?? { account: id, source: payroll ? "payroll" : "bank", until_age: contributionEnd(person, kind) }, {
+    amount_annual: contribution === "limit" ? undefined : contribution,
+    max_out: contribution === "limit" ? true : undefined,
+  });
+  return updatePerson(updateItem(household, index, "accounts", position, { id }), index, {
+    contribution_plans: old ? plans.map((item) => (item === old ? plan : item)) : [...plans, plan],
+  });
+}
+
+/** Set a retirement age, moving the contributions that stop then. */
+export function setRetirementAge(household: Household, index: number, retirement_age: number): Household {
+  const before = household.people[index];
+  const after = { ...before, retirement_age };
+  const contribution_plans = before.contribution_plans?.map((plan) => {
+    const kind = before.accounts?.find(({ id }) => id === plan.account)?.kind ?? "";
+    return plan.until_age === contributionEnd(before, kind) ? { ...plan, until_age: contributionEnd(after, kind) } : plan;
+  });
+  return updatePerson(household, index, { retirement_age, contribution_plans });
 }
 
 const holdsPay = ({ kind, reserve }: Account) => kind === "bank" && !reserve;
@@ -241,9 +337,7 @@ function withoutLinksTo(person: Person, ids: Set<string>): Person {
   if (!person.accounts?.some(({ job, beneficiary }) => gone(job) || gone(beneficiary))) return person;
   const accounts = person.accounts.map((account) => {
     if (gone(account.beneficiary)) return merge(account, { beneficiary: undefined });
-    if (!gone(account.job)) return account;
-    const { kind, id, pretax_balance, roth_balance, growth_pct } = account;
-    return merge<Account>({ kind }, { id, pretax_balance, roth_balance, growth_pct });
+    return gone(account.job) ? merge(account, NO_JOB) : account;
   });
   return { ...person, accounts };
 }

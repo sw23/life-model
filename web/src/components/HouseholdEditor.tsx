@@ -6,6 +6,7 @@ import {
   areMarried,
   birthMonth,
   canRemoveAccount,
+  contributionTo,
   freeId,
   merge,
   NEW_ACCOUNTS,
@@ -18,8 +19,10 @@ import {
   setAge,
   setBirthMonth,
   setMarried,
+  setRetirementAge,
   setSavings,
   setYears,
+  takesContribution,
   updateItem,
   updatePerson,
 } from "../household/edit";
@@ -28,25 +31,9 @@ import type { Account, Household, Person, PersonLists } from "../household/types
 import { money } from "../format";
 import { AddMenu, Entry } from "./Entry";
 import { EventsCard } from "./EventsCard";
+import { ACCOUNT_NAMES, RetirementAccount } from "./RetirementAccount";
 import { OwnedHomeFields, RentalFields } from "./HousingFields";
 import { NumberField, SelectField, TextField, YearField } from "./fields";
-
-const ACCOUNT_NAMES: Record<string, string> = {
-  bank: "Bank account",
-  brokerage: "Brokerage account",
-  "401k": "401(k)",
-  traditional_ira: "Traditional IRA",
-  roth_ira: "Roth IRA",
-  hsa: "HSA",
-  "529": "529 plan",
-  pension: "Pension",
-  annuity: "Annuity",
-  trust: "Trust",
-  daf: "Donor-advised fund",
-  fixed_income: "Fixed income",
-  cash_reserve: "Cash reserve",
-  inherited_pretax: "Inherited IRA",
-};
 
 const MONTHS = [
   "January",
@@ -62,12 +49,6 @@ const MONTHS = [
   "November",
   "December",
 ].map((label, i) => ({ value: String(i + 1), label }));
-
-const BALANCES = [
-  ["balance", "Balance"],
-  ["pretax_balance", "Pre-tax balance"],
-  ["roth_balance", "Roth balance"],
-] as const;
 
 /** Lists the form does not edit: [field, one, many]. */
 const OTHER_ITEMS = [
@@ -170,10 +151,15 @@ function PersonCard({
     typeof householdState === "string" && householdState !== "DEFAULT"
       ? `${householdState} (household)`
       : `Other (${catalog.flatStateRate}% flat)`;
+  const contributions = (person.accounts ?? []).filter((account) => {
+    const contribution = takesContribution(account) ? contributionTo(person, account) : undefined;
+    return contribution !== undefined && contribution !== "other";
+  }).length;
   const others = OTHER_ITEMS.flatMap(([field, one, many]) => {
     const items = person[field];
-    // The form has a field for Social Security.
-    const n = Array.isArray(items) ? items.length - (field === "public_pensions" && pension >= 0 ? 1 : 0) : 0;
+    // The form has fields for Social Security and for simple contributions.
+    const shown = field === "public_pensions" ? Number(pension >= 0) : field === "contribution_plans" ? contributions : 0;
+    const n = Array.isArray(items) ? items.length - shown : 0;
     return n > 0 ? [count(n, one, many)] : [];
   });
   const startJob = () => {
@@ -213,7 +199,7 @@ function PersonCard({
         <NumberField
           label="Retires at"
           value={person.retirement_age}
-          onChange={(retirement_age) => set({ retirement_age })}
+          onChange={(retirement_age) => onChange(setRetirementAge(household, index, retirement_age))}
         />
         {pension >= 0 && (
           <NumberField
@@ -287,18 +273,20 @@ function PersonCard({
       </button>
 
       <h3>Accounts</h3>
-      {(person.accounts ?? []).map((account, a) => (
-        <AccountRow
-          key={account.id ?? `${account.kind}-${a}`}
-          account={account}
-          onChange={(change) => update("accounts", a, change)}
-          onRemove={
-            canRemoveAccount(person, a)
-              ? () => drop("accounts", a, ACCOUNT_NAMES[account.kind] ?? "this account")
-              : undefined
-          }
-        />
-      ))}
+      {(person.accounts ?? []).map((account, a) => {
+        const onRemove = () => drop("accounts", a, ACCOUNT_NAMES[account.kind] ?? "this account");
+        const key = `${account.kind}-${a}`; // an edit can give an account an id, which must not close it
+        return account.kind === "401k" || takesContribution(account) ? (
+          <RetirementAccount key={key} {...{ household, index, position: a, onChange, onRemove, onEditText }} />
+        ) : (
+          <AccountRow
+            key={key}
+            account={account}
+            onChange={(change) => update("accounts", a, change)}
+            onRemove={canRemoveAccount(person, a) ? onRemove : undefined}
+          />
+        );
+      })}
       <AddMenu
         label="Add an account"
         choices={NEW_ACCOUNTS}
@@ -426,36 +414,20 @@ function SavingsFields(props: { person: Person; onChange(savings: Parameters<typ
 function AccountRow(props: { account: Account; onChange(change: Partial<Account>): void; onRemove?(): void }) {
   const { account, onChange, onRemove } = props;
   const name = ACCOUNT_NAMES[account.kind] ?? account.kind;
-  // A 401(k) or an IRA at zero leaves its balance out of the spec.
-  const main = account.kind === "401k" ? "pretax_balance" : "balance";
   const editable = !account.lots && !["pension", "annuity", "trust", "daf", "fixed_income"].includes(account.kind);
-  const balances = BALANCES.filter(([field]) => account[field] !== undefined || (editable && field === main));
   return (
     <div className="item">
       <div className="item-name">
         {name}
         {account.company && <small>{account.company}</small>}
       </div>
-      {balances.length > 0 ? (
-        <div className="stack">
-          {balances.map(([field, label]) => (
-            <NumberField
-              key={field}
-              label={label}
-              prefix="$"
-              value={account[field] ?? 0}
-              onChange={(value) => onChange({ [field]: value })}
-            />
-          ))}
-          {account.kind === "401k" && account.job !== undefined && (
-            <NumberField
-              label="Pre-tax contribution"
-              suffix="% of pay"
-              value={account.pretax_contrib_pct ?? 0}
-              onChange={(pretax_contrib_pct) => onChange({ pretax_contrib_pct })}
-            />
-          )}
-        </div>
+      {editable || account.balance !== undefined ? (
+        <NumberField
+          label="Balance"
+          prefix="$"
+          value={account.balance ?? 0}
+          onChange={(balance) => onChange({ balance })}
+        />
       ) : (
         <small className="note">{account.lots ? "Holds tax lots" : "Has its own terms"}; edit it as text.</small>
       )}
