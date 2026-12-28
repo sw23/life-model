@@ -55,6 +55,11 @@ country's region field), in place of a model per country. The entries themselves
   to read. The plan measured one month's income as if it were the year's, so most borrowers paid the $10 monthly
   minimum until the first return was filed. It now uses a year's income at the current rate: regular pay and pensions for
   twelve months, and a bonus, stock vest or other one-time income once.
+- **The final return of someone who died** is now filed whenever they are not on a surviving spouse's joint return, and
+  the spouse or heir who inherits pays it. Before, a couple filing separate returns paid no income tax on the deceased
+  spouse's last year. An heir reported an unmarried person's last year as their own income, at their own rates, without
+  credit for the tax already withheld from it, and without its incentive stock option and dependent care adjustments.
+  Joint returns do not change.
 
 ## Upgrading to 0.6.0
 

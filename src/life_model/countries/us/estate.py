@@ -7,7 +7,8 @@
 
 The U.S. tax system reaches them through ``basis_at_death`` and ``estate_tax``, in the order
 :mod:`life_model.death` fixes. The U.S. has no death rule of its own besides the step-up (there is no deemed
-disposition, and the decedent's income for the year stays on the survivor's joint return or passes to the heir).
+disposition, and the decedent's income for the year is on the survivor's joint return or on a final return of their
+own, which the heir pays).
 
 **Whose estate.** A citizen, or a person domiciled in the U.S. at death (living there in the death month; a green card
 or the joint-filing election alone does not make one, Treas. Reg. §20.0-1(b)), is taxed on the worldwide estate,

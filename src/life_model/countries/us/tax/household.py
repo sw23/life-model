@@ -124,7 +124,13 @@ def dependent_counts(unit: "USFilingUnit") -> dict[str, int]:
 
 
 def care_expenses(unit: "USFilingUnit") -> float:
-    return sum(getattr(child, "care_expenses_this_year", 0.0) for child in _children(unit) if child.age < 13)
+    """The year's care costs of the members' children under 13. A final return of someone's own counts the children who
+    passed to the heir, for the exclusion of the benefits that paid for their care."""
+    children = _children(unit)
+    heir = getattr(unit.members[0], "settled_by", None)
+    if heir is not None:
+        children += [child for child in heir.children if child.age >= 0]
+    return sum(getattr(child, "care_expenses_this_year", 0.0) for child in children if child.age < 13)
 
 
 def students(unit: "USFilingUnit") -> list[Student]:

@@ -366,16 +366,6 @@ class IncomeLedger:
             self.penalties_by_source[source] = self.penalties_by_source.get(source, 0.0) + amount
             self.version += 1
 
-    def absorb(self, other: "IncomeLedger") -> None:
-        """Move every entry and penalty of ``other`` onto this ledger (``other`` is left empty)."""
-        self.entries.extend(other.entries)
-        self._us_taxable_shares.update(other._us_taxable_shares)
-        self._foreign = self._foreign or other._foreign
-        for source, amount in other.penalties_by_source.items():
-            self.penalties_by_source[source] = self.penalties_by_source.get(source, 0.0) + amount
-        self.version += 1
-        other.clear()
-
     def clear(self) -> None:
         """Empty the ledger for the next year: entries, penalties and memos."""
         self.entries.clear()

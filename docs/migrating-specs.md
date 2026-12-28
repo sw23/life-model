@@ -439,6 +439,7 @@ Code that builds specs as dicts can call `migrate_data(data)`, which returns the
 | `MedicalCosts.health_policy()` | `MedicalCosts.health_coverage()` |
 | `Job(kind="self_employed", expenses_annual=, sep_account=, plan_contribution_percent=, sstb=)` | `Job(pay=BusinessProfit(expenses_annual=, sep_account=, plan_contribution_percent=, sstb=))` (`life_model.work.pay`) |
 | `job.kind == "self_employed"`, `job.kind == "w2"` | `job.self_employed`, `not job.self_employed` |
+| `heir.income.absorb(person.income)` | Nothing: whoever died is in the heir's `final_returns`, and their own return is filed |
 | `job.sep_account`, `job.net_profit()` and a business's other terms | `job.pay.sep_account`, `job.pay.net_profit` |
 | `qbi_deduction(sstb=, w2_wages=, ubia=)` | `qbi_deduction(sstb_qbi=)`: the part of the income from service businesses. No business in the model pays wages or holds property |
 | `isinstance(bridge, HomeEquityLine)`, `bridge.make_payment()`, `bridge.charge()` | A `DatedBridgeLine` is a `Debt` (`life_model.debt.base`), not a home equity line: use `draw(amount, when=)` and `repay(when)` |

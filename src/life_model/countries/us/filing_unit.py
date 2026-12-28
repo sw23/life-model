@@ -120,7 +120,9 @@ def us_filing_units(people: "list[Person]", year: int, household=None) -> "list[
     * SINGLE otherwise. When the config carries no head_of_household data the deduction/brackets fall
       back to single.
 
-    A spouse who died this year while the survivor files jointly is on the survivor's return.
+    A spouse who died this year while the survivor files jointly is on the survivor's return. Anyone else who died this
+    year files a final return of their own (IRC §6012(b)(1)): separate for one who was married, else single, since their
+    children live with whoever they passed to at the year's end.
 
     In a model with more than one country, each person's U.S. view of their income is installed
     (:func:`~life_model.countries.us.cross_border.install_views`), a couple with a non-resident alien spouse files
@@ -145,6 +147,12 @@ def us_filing_units(people: "list[Person]", year: int, household=None) -> "list[
         if member.unique_id in seen:
             continue
         spouse = member.spouse
+        if member.is_deceased and spouse is not None and spouse.unique_id in seen:
+            # The survivor (grouped first) files without them: separately, or jointly with a new spouse.
+            seen.add(member.unique_id)
+            final = USFilingUnit([member], FilingStatus.MARRIED_FILING_SEPARATELY)
+            units.append(_with_abroad(final, year, multi_country).filing_unit(year))
+            continue
         joint = (
             us_profile(member).filing_status == FilingStatus.MARRIED_FILING_JOINTLY
             and spouse is not None
@@ -1247,13 +1255,13 @@ class USFilingUnit:
     )
 
     def _fold_decedent_stats(self) -> None:
-        """A spouse who died this year is not reported on their own: their share of the joint return's
-        stats goes to the survivor (the head)."""
-        head = self.members[0]
+        """Someone who died this year is not reported on their own: their share of the return's stats goes to the
+        spouse or heir who settles it (whose own return is settled first)."""
         for member in self.members:
-            if member.is_deceased and member is not head:
+            heir = member.settled_by
+            if member.is_deceased and heir is not None:
                 for name in self._TAX_STATS:
-                    setattr(head, name, getattr(head, name, 0) + getattr(member, name, 0))
+                    setattr(heir, name, getattr(heir, name, 0) + getattr(member, name, 0))
                     setattr(member, name, 0)
 
     def _record_member_tax_stats(self, taxes: TaxesDue, tax_return, shares, income_federal) -> None:
