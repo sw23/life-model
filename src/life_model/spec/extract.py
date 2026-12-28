@@ -1086,6 +1086,10 @@ class _Extractor:
                         capitalized_interest=float(line.capitalized_interest),
                         accrued_interest=float(line.accrued_interest),
                         accrued_through=line.accrued_through,
+                        # A line past its maturity is closed (no credit, nothing owed).
+                        maturity=line.maturity
+                        if line.maturity is not None and line.maturity >= date(self.model.year, self.model.month, 1)
+                        else None,
                     )
                 )
                 continue
@@ -1137,7 +1141,7 @@ class _Extractor:
                         None if original_schedule is None else s.OriginalSchedule(**asdict(original_schedule))
                     ),
                     acquisition_debt=m.acquisition_cap,
-                    grandfathered_debt=m.carried_grandfathered_debt,
+                    grandfathered_debt=m.lien.carried_grandfathered_debt,
                     prepayment_privilege=privilege,
                     **terms,
                 )

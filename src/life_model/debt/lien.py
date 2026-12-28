@@ -1,0 +1,231 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""The claim on a home that secures a debt: the lien part of a :class:`~life_model.debt.base.Debt`.
+
+A :class:`HomeLien` names the home, tracks the balance it secured through the year, and is paid off from the price when
+the home is sold. What the borrowed money bought decides whether its interest counts as interest on home debt:
+
+* :class:`PurchaseLien`: a mortgage. It bought the home; a refinance's cash-out may not have.
+* :class:`EquityLien`: a home equity line. The part drawn for improvements.
+* :class:`HomeLien` itself does not track it (:attr:`HomeLien.tracks_use`): a bridge.
+"""
+
+from typing import TYPE_CHECKING, Any, ClassVar
+
+from ..countries import get_country
+from ..ledger import FlowKind
+
+if TYPE_CHECKING:
+    from datetime import date
+    from typing import Self
+
+    from ..housing.home import Home
+
+__all__ = ["EquityLien", "HomeLien", "PurchaseLien"]
+
+
+class HomeLien:
+    """A home that secures a debt (see the module docstring)."""
+
+    #: Whether the lien knows how much of the debt bought, built or improved the home. A tax system can only count the
+    #: interest of one that does as home mortgage interest.
+    tracks_use: ClassVar[bool] = False
+
+    #: The debt secured (any :class:`~life_model.debt.base.Debt`).
+    debt: Any
+
+    def __init__(self, home: "Home | None" = None):
+        """HomeLien
+
+        Args:
+            home: The home (None until the home adopts its mortgage).
+        """
+        self.home = home
+        #: The balance at the start of each month so far this year.
+        self.month_start_balances: list[float] = []
+
+    def attach(self, debt: Any) -> "Self":
+        """Make this the lien securing ``debt`` (a lien belongs to one debt)."""
+        self.debt = debt
+        return self
+
+    def start_year(self) -> None:
+        """A new year begins."""
+        self.month_start_balances = []
+
+    def start_month(self) -> None:
+        """Note the balance before the month's payment."""
+        if self.debt.principal > 0:
+            self.month_start_balances.append(self.debt.principal)
+
+    @property
+    def average_balance_this_year(self) -> float:
+        """The year's average balance (of the month-start balances so far; today's before the first): the average-balance
+        method of the U.S. debt limit's worksheet (IRS Pub. 936)."""
+        balances = self.month_start_balances
+        return sum(balances) / len(balances) if balances else self.debt.principal
+
+    def acquisition_split(self, country: str | None = None) -> tuple[float, float]:
+        """``(acquisition, grandfathered)`` average balances this year, in the debt's currency: the part of the average
+        that bought, built or improved the home, and the part of that ``country``'s tax system grandfathers."""
+        return 0.0, 0.0
+
+    def principal_repaid(self, before: float) -> None:
+        """A payment changed the balance from ``before``."""
+
+    def pay_off(self, label: str, *, when: "date") -> float:
+        """Repay the whole debt out of the home's sale price on ``when`` (``label`` is the payment's cause). Returns the
+        amount."""
+        debt = self.debt
+        debt.bring_current(when)
+        payoff = debt.principal
+        if payoff > 0:
+            debt.model.ledger.post_transfer(payoff, self.home, debt, FlowKind.HOUSING, cause=label, agent=debt.person)
+        debt.close(payoff)
+        return payoff
+
+
+class EquityLien(HomeLien):
+    """The lien of a home equity line: the part of the balance spent on the home is tracked draw by draw, and payments
+    reduce it and the rest in proportion. No system grandfathers a line (assumed taken out after 2017)."""
+
+    tracks_use = True
+
+    def __init__(self, home: "Home", improvement_balance: float = 0.0):
+        """EquityLien
+
+        Args:
+            home: The home securing the line.
+            improvement_balance: The part of the balance that paid for improvements to it.
+        """
+        super().__init__(home)
+        self.improvement_balance = float(improvement_balance)
+
+    def acquisition_split(self, country: str | None = None) -> tuple[float, float]:
+        average, balance = self.average_balance_this_year, self.debt.principal
+        share = self.improvement_balance / balance if balance > 0 else 0.0
+        return average * min(1.0, share), 0.0
+
+    def principal_repaid(self, before: float) -> None:
+        after = self.debt.principal
+        if before > 0 and after < before:
+            self.improvement_balance *= after / before
+
+
+class PurchaseLien(HomeLien):
+    """The lien of a mortgage: its balance bought the home, less any cash-out spent on something else, and a tax system can
+    keep a loan taken out by its grandfather month under an earlier limit."""
+
+    tracks_use = True
+
+    def __init__(self, *, acquisition_debt: float | None = None, grandfathered_debt: float | None = None):
+        """PurchaseLien
+
+        Args:
+            acquisition_debt: The part of the balance borrowed to buy, build or improve the home (None: all of it).
+            grandfathered_debt: The part under an earlier interest-deduction limit on a loan refinanced or renewed since,
+                given to every tax system with a grandfather month (None: figured from when the loan was taken out).
+        """
+        super().__init__()
+        #: The most of the balance that is acquisition debt (None: all of it); a refinance's cash-out
+        #: beyond the old balance is not, unless it paid for improvements (IRC §163(h)(3)(B)).
+        self.acquisition_cap = acquisition_debt
+        # What a tax system's grandfathered balance is figured from (grandfathered_cap_for): the balance a system
+        # that grandfathers the loan keeps (the principal at origination, or the carried ``grandfathered_debt``; a
+        # refinance lowers it to the refinanced acquisition debt; None: no balance), the month the debt was incurred
+        # (None with a balance: a carried one, which every system with a grandfather month keeps), and caps set
+        # for a country directly.
+        self._carried_in = grandfathered_debt
+        self._grandfathered_balance: float | None = None
+        self._grandfathered_since: tuple[int, int] | None = None
+        self._caps_set: dict[str, float] = {}
+
+    def opened(self, borrowed: tuple[int, int] | None) -> None:
+        """The loan's terms are known: ``borrowed`` is the month the debt was incurred, when known."""
+        if self._carried_in is not None:
+            self._grandfathered_balance, self._grandfathered_since = self._carried_in, None
+        elif borrowed is not None:
+            self._grandfathered_balance, self._grandfathered_since = self.debt.principal, borrowed
+
+    def refinanced(self, old_principal: float, new_principal: float, *, for_improvements: bool = False) -> None:
+        """A new loan replaced the old one: refinanced acquisition debt stays acquisition debt, and keeps a grandfathered
+        date, up to the refinanced balance (IRC §163(h)(3)(B)(i) and (F)(ii)). The cash-out joins it when it paid
+        ``for_improvements``."""
+        acquisition_before = old_principal if self.acquisition_cap is None else min(old_principal, self.acquisition_cap)
+        if self._grandfathered_balance is not None:
+            self._grandfathered_balance = min(self._grandfathered_balance, acquisition_before)
+        self._caps_set = {code: min(cap, acquisition_before) for code, cap in self._caps_set.items()}
+        if not for_improvements:
+            self.acquisition_cap = acquisition_before
+        elif self.acquisition_cap is not None:
+            self.acquisition_cap += new_principal - old_principal
+
+    def acquisition_split(self, country: str | None = None) -> tuple[float, float]:
+        """See :meth:`HomeLien.acquisition_split`; the grandfathered part is :meth:`grandfathered_cap_for` (the U.S.:
+        incurred on or before 2017-12-15). ``country`` None is the system with the two-part return keys."""
+        from ..tax_returns import legacy_return_system
+
+        average = self.average_balance_this_year
+        acquisition = average if self.acquisition_cap is None else min(average, self.acquisition_cap)
+        code = legacy_return_system() if country is None else country
+        return acquisition, (0.0 if code is None else min(acquisition, self.grandfathered_cap_for(code)))
+
+    def _grandfathered_by(self, country: str) -> float | None:
+        """The balance ``country``'s tax system grandfathers, or None when it does not grandfather the loan: a cap
+        set for it, else the grandfathered balance when the debt was incurred on or before the system's grandfather
+        month (asked now)."""
+        if country in self._caps_set:
+            return self._caps_set[country]
+        balance = self._grandfathered_balance
+        if balance is None:
+            return None
+        system = get_country(country).tax_system
+        month = None if system is None else system.mortgage_grandfather_month(self.debt)
+        if month is None:
+            return None
+        since = self._grandfathered_since
+        return balance if since is None or since <= month else None
+
+    def grandfathered_cap_for(self, country: str) -> float:
+        """The most of the balance ``country``'s tax system treats as grandfathered acquisition debt, in the
+        mortgage's currency: the balance at origination (a refinance keeps it up to the refinanced balance) when the
+        debt was incurred on or before the system's grandfather month
+        (:meth:`~life_model.tax_system.TaxSystem.mortgage_grandfather_month`; the U.S.: 2017-12-15 and the $1M limit),
+        0 otherwise. Only that system is asked, so the cap does not depend on where the borrower lives. A
+        carried ``grandfathered_debt`` goes to every system with a grandfather month; :meth:`set_grandfathered_cap` sets one."""
+        cap = self._grandfathered_by(country)
+        return 0.0 if cap is None else cap
+
+    def set_grandfathered_cap(self, country: str, value: float) -> None:
+        """Set ``country``'s grandfathered balance (:meth:`grandfathered_cap_for`) to ``value``."""
+        self._caps_set[country] = value
+
+    @property
+    def grandfathered_caps(self) -> dict[str, float]:
+        """The grandfathered balance of each system taxing the borrower this year that grandfathers the loan, by
+        country code (:meth:`grandfathered_cap_for`; :func:`~life_model.account.classes.taxing_systems`)."""
+        from ..account.classes import taxing_systems
+
+        caps = {}
+        for system in taxing_systems(self.debt.person, self.debt.model.year):
+            cap = self._grandfathered_by(system.country)
+            if cap is not None:
+                caps[system.country] = cap
+        return caps
+
+    @property
+    def carried_grandfathered_debt(self) -> float | None:
+        """The ``grandfathered_debt`` that resumes this loan: the largest of its :attr:`grandfathered_caps` (every cap
+        that exists has the same size), or None when the month it was taken out tells it (a loan never refinanced or
+        renewed)."""
+        if (
+            self._carried_in is None
+            and self.debt.original_schedule is None
+            and not self._caps_set
+            and self._grandfathered_since == self.debt.origination
+        ):
+            return None
+        return max(self.grandfathered_caps.values(), default=0.0)

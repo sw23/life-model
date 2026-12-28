@@ -17,7 +17,8 @@ are gone.
 
 The terms of a health, disability or long-term care policy are on the policy's coverage (`HealthCoverage`,
 `DisabilityCoverage`, `LongTermCareCoverage`), those of a business of one's own are on how its job pays
-(`Job(pay=BusinessProfit(...))`), a stock purchase plan is a class of its own (`ESPP`), and what U.S. rules count about a
+(`Job(pay=BusinessProfit(...))`), a debt's are on its interest, its repayment and the lien of the home that secures it
+(`life_model.debt`), a stock purchase plan is a class of its own (`ESPP`), and what U.S. rules count about a
 person is on their U.S. record. [Python code](migrating-specs.md#python-code) has the table of old and
 new names. Results are the same with one exception: a stock purchase plan that buys in January now pays that year's
 price, where it paid the price of the January before.

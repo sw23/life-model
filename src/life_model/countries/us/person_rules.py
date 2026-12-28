@@ -636,13 +636,11 @@ def qualified_residence_interest(person: "Person", home: "Home | None" = None) -
     This is the U.S. rule behind ``USTaxSystem.housing_items``. The result is in dollars: a debt in another
     currency has its interest and balances converted at the year's average rate before the dollar limits apply.
     """
-    from ...debt.bridge import DatedBridgeLine
-
     model = person.model
     federal = model.year_config.tax.federal
     share = 0.5 if us_profile(person).filing_status == FilingStatus.MARRIED_FILING_SEPARATELY else 1.0
     debts = [home.mortgage for home in person.homes if getattr(home, "mortgage", None) is not None]
-    debts += [line for line in person.home_equity_lines if not isinstance(line, DatedBridgeLine)]
+    debts += [line for line in person.home_equity_lines if line.lien.tracks_use]
     interest = acquisition = grandfathered = 0.0
     own = 0.0
     for debt in debts:

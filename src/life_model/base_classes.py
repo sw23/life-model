@@ -5,6 +5,9 @@
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, ClassVar, Optional
 
+from .debt.base import Debt, PartAttribute
+from .debt.interest import MonthlyInterest
+from .debt.repayment import Amortizing
 from .economy import annual_to_monthly
 from .ledger import FlowKind
 from .markets import ASSET_CLASS_RATES, market_annual_rate, market_monthly_rate, resolve_asset_class
@@ -145,10 +148,12 @@ class FinancialAccount(LifeModelAgent, ABC):
         self.record_balance_history()
 
 
-class Loan(LifeModelAgent, ABC):
-    """Abstract base class for amortizing loans.
+class Loan(Debt, ABC):
+    """Abstract base class for amortizing loans: a :class:`~life_model.debt.base.Debt` charged
+    :class:`~life_model.debt.interest.MonthlyInterest` and repaid on an
+    :class:`~life_model.debt.repayment.Amortizing` schedule.
 
-    The ABC owns amortization: :meth:`make_payment` applies a single **monthly** payment (loans
+    :meth:`make_payment` applies a single **monthly** payment (loans
     compound and amortize monthly) with all the clamps — interest is charged on the current
     principal, principal never goes negative, and extra principal that exceeds the balance simply
     pays the loan off. The tax unit services each loan once a month (:meth:`service_month`) with the
@@ -165,6 +170,17 @@ class Loan(LifeModelAgent, ABC):
     every scheduled payment. ``schedule="statement"`` trusts a current balance above the original schedule
     (a loan behind on its payments) and amortizes from it.
     """
+
+    interest: MonthlyInterest
+    repayment: Amortizing
+
+    loan_amount = PartAttribute("repayment")
+    term_months = PartAttribute("repayment")
+    payments_made = PartAttribute("repayment")
+    remaining_months = PartAttribute("repayment")
+    origination = PartAttribute("repayment")
+    extra_principal_monthly = PartAttribute("repayment")
+    schedule = PartAttribute("repayment")
 
     def __init__(
         self,
@@ -184,14 +200,12 @@ class Loan(LifeModelAgent, ABC):
         jurisdiction: "Jurisdiction | str | None" = None,
         currency: str | None = None,
     ):
-        super().__init__(owner.model)
-        self.person = owner
-        assign_situs(self, owner, jurisdiction=jurisdiction, currency=currency)
+        super().__init__(owner, jurisdiction=jurisdiction, currency=currency)
         self._set_terms(
             schedule=schedule,
             as_of=(self.model.year, self.model.month),
             loan_amount=original_amount,
-            yearly_interest_rate=rate_pct,
+            interest=None if rate_pct is None else MonthlyInterest(rate_pct),
             length_years=term_years,
             principal=current_balance,
             monthly_payment=payment_monthly,
@@ -202,20 +216,19 @@ class Loan(LifeModelAgent, ABC):
             extra_principal_monthly=extra_principal_monthly,
         )
 
-        # Interest actually charged over the current year, captured as the year is amortized so the
-        # itemized deduction / interest stats aren't understated by reading the post-payment principal.
-        self.interest_paid_this_year = 0.0
-
-        # Statistics tracking. The per-payment histories record one entry per *monthly* period; the
-        # yearly histories record one aggregated entry per simulated year (convenient for plotting
-        # against the yearly simulation timeline).
-        self.stat_principal_payment_history = []
-        self.stat_interest_payment_history = []
-        self.stat_balance_history = []
-        self.stat_yearly_principal_payment_history = []
-        self.stat_yearly_interest_payment_history = []
         # A loan taken out mid-run financed something outside the balance sheet (a car, tuition).
         self.model.ledger.post_opening(self, self.principal, liability=True)
+
+    def _open_books(self) -> None:
+        super()._open_books()
+        # The payment histories have one entry per payment; these have one per simulated year (convenient for plotting
+        # against the yearly simulation timeline).
+        self.stat_yearly_principal_payment_history: list[float] = []
+        self.stat_yearly_interest_payment_history: list[float] = []
+        # The year's principal repaid: by the payments, at once (a payoff), and by the month the debt was borrowed.
+        self._principal_paid_this_year = 0.0
+        self._paid_off_this_year = 0.0
+        self._repaid_this_year: dict[tuple[int, int] | None, float] = {}
 
     #: How resolution errors name the arguments (the constructor's names).
     TERM_NAMES: ClassVar[dict[str, str]] = {"monthly_payment": "payment_monthly"}
@@ -225,7 +238,7 @@ class Loan(LifeModelAgent, ABC):
         *,
         as_of: tuple[int, int] | None,
         loan_amount: float | None,
-        yearly_interest_rate: float | None,
+        interest: MonthlyInterest | None,
         length_years: float | None,
         principal: float | None,
         monthly_payment: float | None,
@@ -240,7 +253,7 @@ class Loan(LifeModelAgent, ABC):
         ``schedule="statement"`` trusts the statement's balance over the original schedule)."""
         from .debt.terms import resolve_loan_terms
 
-        if yearly_interest_rate is None:
+        if interest is None:
             raise TypeError(f"{type(self).__name__} needs an interest rate")
         if term_months is None and length_years is not None:
             term_months = round(length_years * 12)
@@ -249,7 +262,7 @@ class Loan(LifeModelAgent, ABC):
         if extra_principal_monthly < 0:
             raise ValueError("extra_principal_monthly must not be negative")
         terms = resolve_loan_terms(
-            rate_pct=yearly_interest_rate,
+            rate_pct=interest.rate_pct,
             as_of=as_of,
             original_amount=loan_amount,
             term_months=term_months,
@@ -262,19 +275,17 @@ class Loan(LifeModelAgent, ABC):
             schedule=schedule,
             currency=getattr(self, "currency", None),
         )
-        #: Which inputs define the schedule: ``"contract"`` (the original terms) or ``"statement"``.
-        self.schedule = schedule
-        self.loan_amount = terms.original_amount
-        self.yearly_interest_rate = yearly_interest_rate
-        self.term_months = terms.term_months
+        self.interest = interest
         self.principal = terms.current_balance
-        self.monthly_payment = terms.monthly_payment
-        #: Scheduled payments made so far (counts on with every payment in the run).
-        self.payments_made = terms.payments_made
-        #: Origination ``(year, month)`` when known (None: unknown).
-        self.origination = terms.origination
-        #: Extra principal paid with every scheduled payment.
-        self.extra_principal_monthly = float(extra_principal_monthly)
+        self.repayment = Amortizing(
+            loan_amount=terms.original_amount,
+            term_months=terms.term_months,
+            monthly_payment=terms.monthly_payment,
+            payments_made=terms.payments_made,
+            origination=terms.origination,
+            extra_principal_monthly=float(extra_principal_monthly),
+            schedule=schedule,
+        ).attach(self)
 
     @property
     def length_years(self) -> float:
@@ -285,11 +296,6 @@ class Loan(LifeModelAgent, ABC):
     @length_years.setter
     def length_years(self, value: float) -> None:
         self.term_months = round(value * 12)
-
-    @property
-    def remaining_months(self) -> int:
-        """Scheduled payments left to maturity (a prepaid loan pays off sooner)."""
-        return max(0, self.term_months - self.payments_made)
 
     def refinance(
         self,
@@ -308,8 +314,7 @@ class Loan(LifeModelAgent, ABC):
         paid to the owner. Returns the new principal.
         """
         return self._refinance(
-            rate_pct,
-            quoted_rate_pct=rate_pct,
+            MonthlyInterest(rate_pct),
             term_months=term_months,
             term_years=term_years,
             costs=costs,
@@ -319,16 +324,15 @@ class Loan(LifeModelAgent, ABC):
 
     def _refinance(
         self,
-        rate_pct: float,
+        interest: MonthlyInterest,
         *,
-        quoted_rate_pct: float,
         term_months: int | None,
         term_years: float | None,
         costs: float,
         finance_costs: bool,
         cash_out: float,
     ) -> float:
-        """:meth:`refinance` at the monthly-basis annual ``rate_pct``; the event reports ``quoted_rate_pct``."""
+        """:meth:`refinance` at ``interest``."""
         from .ledger import FlowKind
         from .model import Event, EventKind
 
@@ -364,7 +368,7 @@ class Loan(LifeModelAgent, ABC):
         new_principal = old_principal + cash_out + (costs if finance_costs else 0.0)
         self._record_payoff(old_principal)  # the new loan repays the old one
         self._on_refinance(old_principal, new_principal)
-        self._reset_loan_schedule(new_principal, rate_pct, term_months, origination=(self.model.year, self.model.month))
+        self._restart(new_principal, interest, term_months, origination=(self.model.year, self.model.month))
         self.model.event_log.add(
             Event(
                 EventKind.REFINANCED,
@@ -373,23 +377,24 @@ class Loan(LifeModelAgent, ABC):
                 account=self,
                 cause=cause,
                 message=f"{self.person.name} refinanced {name}: {self.model.format_money(new_principal)} at "
-                f"{quoted_rate_pct:g}% for "
+                f"{interest.quoted_rate_pct:g}% for "
                 f"{term_months} months ({self.model.format_money(self.monthly_payment, cents=True)}/month)",
             )
         )
         return new_principal
 
-    def _reset_loan_schedule(
-        self, principal: float, rate_pct: float, term_months: int, *, origination: tuple[int, int] | None = None
+    def _restart(
+        self,
+        principal: float,
+        interest: MonthlyInterest,
+        term_months: int,
+        *,
+        origination: tuple[int, int] | None = None,
     ) -> None:
-        """Start a repayment schedule with the given principal and monthly-basis annual rate."""
+        """Start a new schedule for ``principal`` at ``interest``."""
         self.principal = principal
-        self.loan_amount = principal
-        self.yearly_interest_rate = rate_pct
-        self.term_months = int(term_months)
-        self.payments_made = 0
-        self.origination = origination
-        self.monthly_payment = self.calculate_monthly_payment()
+        self.interest = interest
+        self.repayment.restart(principal, term_months, origination)
 
     def _on_refinance(self, old_principal: float, new_principal: float) -> None:
         """Hook for subclasses (a mortgage keeps its grandfathered acquisition debt)."""
@@ -400,68 +405,9 @@ class Loan(LifeModelAgent, ABC):
 
         self.person.receive_cash(amount, source=cause, kind=FlowKind.BORROW, from_account=self, cause=cause)
 
-    @property
-    def monthly_interest_rate(self) -> float:
-        """Per-month interest rate as a fraction (e.g. 6% APR -> 0.005)."""
-        return self.yearly_interest_rate / (100 * 12)
-
     def calculate_monthly_payment(self) -> float:
-        """Fully-amortizing monthly payment using the standard loan formula.
-
-        Guards the zero-interest case (avoids division by zero) and a zero-length term.
-        """
-        from .debt.terms import amortizing_payment
-
-        return amortizing_payment(self.loan_amount, self.yearly_interest_rate, self.term_months)
-
-    def get_interest_amount(self, period: str = "month") -> float:
-        """Interest accrued on the current principal for one period.
-
-        Args:
-            period: ``"month"`` (default) for a single month's interest — the period the loan
-                actually amortizes over — or ``"year"`` for a full year's simple interest.
-        """
-        annual = self.principal * (self.yearly_interest_rate / 100)
-        if period == "year":
-            return annual
-        if period == "month":
-            return annual / 12
-        raise ValueError(f"Unknown period {period!r}; expected 'month' or 'year'")
-
-    def make_payment(self, payment_amount: float, extra_to_principal: float = 0) -> float:
-        """Apply a single monthly payment.
-
-        Interest is charged on the current principal first; the remainder plus any
-        ``extra_to_principal`` reduces the principal. The principal is clamped at zero (paying
-        more than the balance simply pays the loan off), and if a payment doesn't cover the
-        month's interest the shortfall is added to the principal (negative amortization).
-
-        Returns:
-            float: The total cash actually paid this month (interest + principal).
-        """
-        if payment_amount < 0:
-            raise ValueError("Payment amount cannot be negative")
-        if extra_to_principal < 0:
-            raise ValueError("Extra principal payment cannot be negative")
-
-        monthly_interest = self.get_interest_amount("month")
-        actual_interest_payment = min(payment_amount, monthly_interest)
-        available_for_principal = payment_amount - actual_interest_payment
-        total_principal_payment = available_for_principal + extra_to_principal
-        principal_payment = min(total_principal_payment, self.principal)
-
-        unpaid_interest = monthly_interest - actual_interest_payment
-        self.principal = max(0.0, self.principal - principal_payment + unpaid_interest)
-        if self.principal < 0.005:
-            # The last scheduled payment leaves only floating-point residue: the loan is paid off.
-            principal_payment += self.principal
-            self.principal = 0.0
-        self.payments_made = getattr(self, "payments_made", 0) + 1
-
-        self.stat_principal_payment_history.append(principal_payment)
-        self.stat_interest_payment_history.append(actual_interest_payment)
-
-        return actual_interest_payment + principal_payment
+        """The fully-amortizing monthly payment on the loan amount over the term (at any rate, 0% included)."""
+        return self.repayment.level_payment()
 
     def make_yearly_payment(self, monthly_payment: float | None = None, extra_to_principal: float = 0) -> float:
         """Amortize one simulated year as twelve monthly payments.
@@ -494,66 +440,55 @@ class Loan(LifeModelAgent, ABC):
         """Service this loan for one simulated year at its scheduled payment (twelve payments)."""
         return self.make_yearly_payment(self.monthly_payment)
 
-    def service_month(self) -> float:
-        """Make this month's scheduled payment (none once the loan is paid off).
-
-        Called by the tax unit with the month's bills. Returns the cash paid; the interest charged is
-        added to ``interest_paid_this_year``.
-        """
-        if self.principal <= 0:
-            return 0.0
-        paid = self.make_payment(self.monthly_payment, self.extra_principal_monthly)
-        self._record_month(self.stat_principal_payment_history[-1], self.stat_interest_payment_history[-1])
-        return paid
-
     def _record_month(self, principal: float, interest: float) -> None:
-        """Add a month's principal and interest to the year's running totals."""
-        self.interest_paid_this_year += interest
-        self._principal_paid_this_year = getattr(self, "_principal_paid_this_year", 0.0) + principal
+        super()._record_month(principal, interest)
+        self._principal_paid_this_year += principal
         self._book_repayment(principal)
 
     def _record_payoff(self, principal: float) -> None:
         """Add principal repaid at once outside the payments (a payoff out of a sale's price, or the old loan's
         balance at a refinance) to the year's principal repaid. The yearly payment stats leave it out."""
-        self._paid_off_this_year = getattr(self, "_paid_off_this_year", 0.0) + principal
+        self._paid_off_this_year += principal
         self._book_repayment(principal)
+
+    def close(self, paid: float) -> None:
+        self._record_payoff(paid)
+        super().close(paid)
 
     @property
     def borrowed(self) -> "tuple[int, int] | None":
         """``(year, month)`` the outstanding debt was borrowed (None: unknown): the origination, or the month of the
         refinance that replaced the original loan. A renewal reprices the loan without borrowing, so it keeps it."""
-        return getattr(self, "origination", None)
+        return self.origination
 
     def _book_repayment(self, principal: float) -> None:
-        repaid = self.__dict__.setdefault("_repaid_this_year", {})
         borrowed = self.borrowed
-        repaid[borrowed] = repaid.get(borrowed, 0.0) + principal
+        self._repaid_this_year[borrowed] = self._repaid_this_year.get(borrowed, 0.0) + principal
 
     @property
     def principal_paid_this_year(self) -> float:
         """The principal repaid so far this year: scheduled and extra payments, and a payoff at a sale or of the old
         loan at a refinance."""
-        return getattr(self, "_principal_paid_this_year", 0.0) + getattr(self, "_paid_off_this_year", 0.0)
+        return self._principal_paid_this_year + self._paid_off_this_year
 
     @property
     def principal_repaid_by_origination(self) -> "dict[tuple[int, int] | None, float]":
         """The principal repaid so far this year by the month the debt was borrowed (:attr:`borrowed`, None when
         unknown): a refinance's repayment of the old loan, and the old loan's payments before it, under the old
         loan's month."""
-        return dict(getattr(self, "_repaid_this_year", {}))
+        return dict(self._repaid_this_year)
 
     def on_year_start(self):
-        # The year's interest accumulates from zero (the deduction and stats read it at year end).
-        self.interest_paid_this_year = 0.0
+        super().on_year_start()
         self._principal_paid_this_year = 0.0
         self._paid_off_this_year = 0.0
         self._repaid_this_year = {}
 
     def on_year_end(self):
         """Track the year's payments and the year-end balance."""
-        self.stat_yearly_principal_payment_history.append(getattr(self, "_principal_paid_this_year", 0.0))
+        self.stat_yearly_principal_payment_history.append(self._principal_paid_this_year)
         self.stat_yearly_interest_payment_history.append(self.interest_paid_this_year)
-        self.stat_balance_history.append(self.principal)
+        super().on_year_end()
 
 
 class Investment(FinancialAccount, ABC):

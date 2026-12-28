@@ -946,7 +946,7 @@ class Person(LifeModelAgent):
 
     @property
     def home_equity_lines(self):
-        """Get all home equity lines of credit for this person from the registry."""
+        """Get all lines of credit secured by this person's homes (home equity lines and bridges) from the registry."""
         return self.model.registries.home_equity_lines.get_items(self)
 
     @property

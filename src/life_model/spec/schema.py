@@ -2137,6 +2137,14 @@ class BridgeLine(SpecModel):
         allow_inf_nan=False,
     )
     accrued_through: date | None = spec_field(None, description="Date through which opening interest was calculated.")
+    maturity: date | None = spec_field(
+        None,
+        description=(
+            "Date everything owed is due: it is repaid from spendable cash, any gap is carried as unpaid bills, and the "
+            "line closes. Omit it for a line repaid by a repay_bridge event or the home's sale."
+        ),
+        core="DatedBridgeLine.maturity",
+    )
 
     @model_validator(mode="after")
     def _opening(self) -> "BridgeLine":

@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from .account.rules import AccountKind
     from .charity.daf import DonorAdvisedFund
     from .charity.donation import Donation
+    from .debt.bridge import DatedBridgeLine
     from .debt.car_loan import CarLoan
     from .debt.credit_card import RevolvingDebt
     from .debt.heloc import HomeEquityLine
@@ -155,7 +156,7 @@ class ModelRegistries:
     credit_cards: PersonRegistry[RevolvingDebt] = field(default_factory=PersonRegistry)
     student_loans: PersonRegistry[StudentLoan] = field(default_factory=PersonRegistry)
     mortgages: PersonRegistry[Mortgage] = field(default_factory=PersonRegistry)
-    home_equity_lines: PersonRegistry[HomeEquityLine] = field(default_factory=PersonRegistry)
+    home_equity_lines: PersonRegistry[HomeEquityLine | DatedBridgeLine] = field(default_factory=PersonRegistry)
     medical_costs: PersonRegistry[MedicalCosts] = field(default_factory=PersonRegistry)
     medicare: PersonRegistry[Any] = field(default_factory=PersonRegistry)
     long_term_care: PersonRegistry[LongTermCare] = field(default_factory=PersonRegistry)

@@ -1318,8 +1318,7 @@ The neutral audit's allowlist (`tests/neutral_audit_allowlist.py`) holds only th
 The Tier B scan's lists (same file) hold the legacy spellings neutral code may still use:
 
 - `TIER_B_SHARED`: names a neutral class defines for itself, which the scan cannot tell from the U.S. alias by
-  spelling: `grandfathered_cap` (a home-equity line's own cap and the mortgage renewal state's field), `pay_bills`
-  (`PaymentUnit.pay_bills`), `state` (`FilingUnit.state`), `tax_returns` (`LifeModel.tax_returns`,
+  spelling: `pay_bills` (`PaymentUnit.pay_bills`), `state` (`FilingUnit.state`), `tax_returns` (`LifeModel.tax_returns`,
   `RunResult.tax_returns`) and `wages` (a payroll item's and a payroll check's field).
 - `TIER_B_ALLOWLIST`: one use, `FinancialConfig`'s legacy helper reading the U.S. tree's `standard_deduction` field
   (`config/financial_config.py`).

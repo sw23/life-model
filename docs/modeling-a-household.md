@@ -117,6 +117,9 @@ on draw-date anniversaries), and `"monthly_interest"` bills accrued interest mon
 household payment waterfall while keeping principal flat. Outstanding interest counts toward
 liabilities, and the approved limit applies to drawn principal plus any capitalized interest. A
 sale of the collateral clears the bridge through the sale date before depositing the net proceeds.
+Set `maturity` to the date the lender must be repaid: everything owed is then paid from spendable cash,
+any gap is carried like a `repay_bridge` event's, and the line closes. A bridge that is drawn with no
+`maturity`, `repay_bridge` or sale of the home after the last draw gets a `bridge_without_repayment` warning.
 For same-day events that rely on one another, give them IDs that sort in the intended order.
 
 To set cash aside for a later date, such as a deposit held for a closing, schedule `reserve_cash`

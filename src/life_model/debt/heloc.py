@@ -10,11 +10,12 @@ from typing import TYPE_CHECKING
 
 from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
-from .credit_card import PaymentStrategy, RevolvingDebt
+from .base import PartAttribute
+from .credit_card import RevolvingDebt
+from .lien import EquityLien
+from .repayment import PaymentStrategy
 
 if TYPE_CHECKING:
-    from datetime import date
-
     from ..housing.home import Home
     from ..people.person import Person
 
@@ -28,11 +29,16 @@ class HomeEquityLine(RevolvingDebt):
     not deductible for years after 2017 (IRC §163(h)(3)(F)(i)(I); see
     :func:`~life_model.housing.home.qualified_residence_interest`). Draws for improvements
     (:meth:`draw` with ``for_improvements=True``, or ``improvement_balance`` at construction) are
-    tracked; payments reduce the improvement part and the rest in proportion. The line is paid off
-    from the proceeds when the home is sold.
+    tracked by its :class:`~life_model.debt.lien.EquityLien`, which is paid off from the proceeds when the home is sold.
     """
 
     REGISTRY = "home_equity_lines"
+
+    #: The home securing the line, and the part of the balance spent on it.
+    home = PartAttribute("lien")
+    improvement_balance = PartAttribute("lien")
+    average_balance_this_year = PartAttribute("lien")
+    acquisition_split = PartAttribute("lien")
 
     def __init__(
         self,
@@ -80,16 +86,7 @@ class HomeEquityLine(RevolvingDebt):
             jurisdiction=home.jurisdiction if jurisdiction is None else jurisdiction,
             currency=home.currency if currency is None else currency,
         )
-        self.home = home
-        self.improvement_balance = float(improvement_balance)
-        self._month_start_balances: list[float] = []
-        #: Not part of qualified residence interest's grandfathered debt (assumed incurred after 2017).
-        self.grandfathered_cap = 0.0
-
-    @property
-    def secured_by(self) -> "Home":
-        """The home securing the line."""
-        return self.home
+        self.lien = EquityLien(home, improvement_balance).attach(self)
 
     def draw(self, amount: float, *, for_improvements: bool = False) -> float:
         """Draw on the line (up to the available credit). Returns the amount drawn.
@@ -100,7 +97,7 @@ class HomeEquityLine(RevolvingDebt):
         amount = min(max(0.0, amount), self.get_available_credit())
         if amount <= 0:
             return 0.0
-        self.balance += amount
+        self.principal += amount
         cause = f"draw on {self.name}"
         if for_improvements:
             self.improvement_balance += amount
@@ -117,51 +114,10 @@ class HomeEquityLine(RevolvingDebt):
             self.person.receive_cash(amount, source=cause, kind=FlowKind.BORROW, from_account=self, cause=cause)
         return amount
 
-    def make_payment(self, payment_amount: float, extra_to_principal: float = 0) -> float:
-        before = self.balance
-        paid = super().make_payment(payment_amount, extra_to_principal)
-        if before > 0 and self.balance < before:
-            # Principal repaid reduces the improvement part in proportion.
-            self.improvement_balance *= self.balance / before
-        return paid
-
-    def service_month(self) -> float:
-        if self.balance > 0:
-            self._month_start_balances.append(self.balance)
-        return super().service_month()
-
-    def on_year_start(self):
-        super().on_year_start()
-        self._month_start_balances = []
-
-    @property
-    def average_balance_this_year(self) -> float:
-        """The year's average balance (month-start balances; the current balance before the first)."""
-        balances = self._month_start_balances
-        return sum(balances) / len(balances) if balances else self.balance
-
-    def acquisition_split(self, country: str | None = None) -> tuple[float, float]:
-        """``(acquisition, grandfathered)`` average balances: the improvement share of the average (no system
-        grandfathers a line)."""
-        average = self.average_balance_this_year
-        share = self.improvement_balance / self.balance if self.balance > 0 else 0.0
-        return average * min(1.0, share), 0.0
-
-    def sale_payoff_amount(self, when: "date") -> float:
-        """Amount deducted from proceeds when the collateral is sold."""
-        return self.balance
-
-    def pay_off_from_sale(self, cause: str, *, when: "date | None" = None) -> float:
-        """Repay the whole balance out of the home's sale price (called by :meth:`Home.sell`)."""
-        payoff = self.balance
-        if payoff > 0:
-            self.model.ledger.post_transfer(
-                payoff, self.home, self, FlowKind.HOUSING, cause=f"{cause}: {self.name} payoff", agent=self.person
-            )
-        self.balance = 0.0
+    def close(self, paid: float) -> None:
+        super().close(paid)
         self.improvement_balance = 0.0
         self.credit_limit = 0.0
-        return payoff
 
     def _repr_html_(self):
         desc = "<ul>"
