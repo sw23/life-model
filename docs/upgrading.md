@@ -51,6 +51,10 @@ country's region field), in place of a model per country. The entries themselves
   $403,500 on a joint return, in 2026), and gets none of it, nor the $400 minimum, above the range. The flag was
   accepted but ignored, so these owners' tax was too low. On a return with several businesses, each is counted by its
   own kind.
+- **A student loan on the Repayment Assistance Plan** has a full first-year payment when the run has no earlier return
+  to read. The plan measured one month's income as if it were the year's, so most borrowers paid the $10 monthly
+  minimum until the first return was filed. It now uses a year's income at the current rate: regular pay and pensions for
+  twelve months, and a bonus, stock vest or other one-time income once.
 
 ## Upgrading to 0.6.0
 

@@ -108,7 +108,8 @@ class IncomeEntry:
     year: int | None = None
     #: The producer's own description of the income, for the tax systems that read it (None: none):
     #: ``{"payment": "periodic"}`` or ``{"payment": "lump_sum"}`` for a pension or plan payment; for a paycheck, its
-    #: gross pay and pre-tax items in the entry's currency (``{"gross": 5000.0, "deferral:401k": 500.0}``); for a
+    #: gross pay, the bonus in it and pre-tax items in the entry's currency (``{"gross": 5000.0, "bonus": 1000.0,
+    #: "deferral:401k": 500.0}``; ``"bonus"`` only when there is one, on business profit too); for a
     #: payment each tax system excludes a part of by its own rule (a pension recovering its basis), the parts by
     #: country code in the entry's currency (``{"excluded": {"US": 285.71}}``, :meth:`taxable_for`).
     attributes: "Mapping[str, Any] | None" = None

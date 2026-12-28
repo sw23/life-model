@@ -8,10 +8,13 @@
 import unittest
 
 from ..account.bank import BankAccount
+from ..countries.us.tax.federal import FilingStatus
 from ..debt.student_loan import StudentLoan, StudentLoanRepaymentPlan, StudentLoanType
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
+from ..work.job import Job, Salary
+from ..work.pay import BusinessProfit
 
 RAP = StudentLoanRepaymentPlan.REPAYMENT_ASSISTANCE_PLAN
 
@@ -91,6 +94,93 @@ class TestRapServicing(unittest.TestCase):
         model.step_year()
         self.assertAlmostEqual(loan.principal, 49400.0, delta=0.01)
         self.assertEqual(person.debt, 0)
+
+
+class TestRapWithoutAnEarlierReturn(unittest.TestCase):
+    """The first year of a run has no return to read: the plan uses the year's income, projected to a full year."""
+
+    def _first_year(self, start_month=None, **salary):
+        model = LifeModel(start_year=2027, start_month=start_month, end_year=2028)
+        person = Person(Family(model), "Grad", age=28, retirement_age=67, spending=Spending(model, 0))
+        BankAccount(person, company="Bank", balance=100000, interest_pct=0)
+        Job(person, company="Co", role="Analyst", salary=Salary(model, base_annual=60000, **salary))
+        return model, person, _loan(person)
+
+    def _year_payment(self, model, loan):
+        model.step()
+        return loan.repayment._year_payment
+
+    def test_a_months_pay_is_not_the_years_income(self):
+        model, _person, loan = self._first_year()
+        # 5% of a year's $60,000, not the $120 minimum that January's $5,000 would give.
+        self.assertAlmostEqual(self._year_payment(model, loan), 3000, places=2)
+        model.run()
+        self.assertAlmostEqual(loan.interest_paid_this_year + loan.principal_paid_this_year, 3000, delta=700)
+
+    def test_a_run_that_starts_mid_year(self):
+        model, _person, loan = self._first_year(start_month=7)
+        self.assertAlmostEqual(self._year_payment(model, loan), 3000, places=2)
+
+    def test_a_bonus_counts_once(self):
+        model, _person, loan = self._first_year(bonus_pct=10, bonus_month=1)
+        # January pays $5,000 and the $6,000 bonus: 6% of $66,000, not of twelve bonuses.
+        self.assertAlmostEqual(self._year_payment(model, loan), 3960, places=2)
+
+    def test_a_bonus_paid_before_the_first_payment_counts_once(self):
+        model, _person, loan = self._first_year(bonus_pct=10, bonus_month=1)
+        loan.in_deferment = True
+        for _ in range(5):
+            model.step()
+        loan.in_deferment = False
+        self.assertAlmostEqual(self._year_payment(model, loan), 3960, places=2)
+
+    def test_business_profit_counts_its_extra_receipts_once(self):
+        model = LifeModel(start_year=2027, end_year=2027)
+        person = Person(Family(model), "Owner", age=40, retirement_age=67, spending=Spending(model, 0))
+        BankAccount(person, company="Bank", balance=100000, interest_pct=0)
+        salary = Salary(model, base_annual=60000, bonus_pct=10, bonus_month=1)
+        Job(person, company="Shop", role="Owner", salary=salary, pay=BusinessProfit())
+        self.assertAlmostEqual(self._year_payment(model, _loan(person)), 3960, places=2)
+
+    def test_other_one_time_income_counts_once(self):
+        model, person, loan = self._first_year()
+        person.income.add_wages(9000, 9000, source="rsu_vest")
+        # 6% of $60,000 of pay and the $9,000 vest.
+        self.assertAlmostEqual(self._year_payment(model, loan), 4140, places=2)
+
+    def test_separate_returns_count_only_the_borrower_s(self):
+        model, person, loan = self._first_year()
+        spouse = Person(person.family, "Spouse", age=28, retirement_age=67, spending=Spending(model, 0))
+        BankAccount(spouse, company="Bank", balance=100000, interest_pct=0)
+        Job(spouse, company="Co", role="Analyst", salary=Salary(model, base_annual=45000))
+        person.get_married(spouse)
+        for member in (person, spouse):
+            member.filing_status = FilingStatus.MARRIED_FILING_SEPARATELY
+        self.assertAlmostEqual(self._year_payment(model, loan), 3000, places=2)
+
+    def test_a_joint_return_counts_both_incomes(self):
+        model, person, loan = self._first_year()
+        spouse = Person(person.family, "Spouse", age=28, retirement_age=67, spending=Spending(model, 0))
+        BankAccount(spouse, company="Bank", balance=100000, interest_pct=0)
+        Job(spouse, company="Co", role="Analyst", salary=Salary(model, base_annual=45000))
+        person.get_married(spouse)
+        # What next year's payment reads from the joint return: 10% of $105,000.
+        self.assertAlmostEqual(self._year_payment(model, loan), 10500, places=2)
+
+    def test_the_projection_leaves_the_years_income_alone(self):
+        model, person, loan = self._first_year()
+        self._year_payment(model, loan)
+        before = [(e.source, e.amount) for e in person.income.entries]
+        loan.rap_annual_payment()
+        self.assertEqual([(e.source, e.amount) for e in person.income.entries], before)
+        model.run()
+        self.assertAlmostEqual(model.tax_returns[2027].wages, 60000, places=2)
+
+    def test_a_filed_return_is_still_what_counts(self):
+        model, _person, loan = self._first_year()
+        model.step_year()
+        agi = model.tax_returns[2027].agi
+        self.assertAlmostEqual(self._year_payment(model, loan), loan.rap_annual_payment(agi), places=6)
 
 
 if __name__ == "__main__":

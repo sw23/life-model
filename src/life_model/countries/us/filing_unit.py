@@ -85,6 +85,25 @@ def unmarried_status(member: "Person") -> "FilingStatus | None":
     return None
 
 
+#: The ``source`` of the income, besides pay and pensions, that comes every month.
+_MONTHLY_SOURCES = frozenset({"disability_benefits"})
+
+
+def regular_share(entry) -> float:
+    """The share of an income entry that comes every month: a paycheck or business profit without its bonus, while the
+    job lasts, a pension's periodic payment, a public pension or disability benefit. 0 for anything else (a stock vest,
+    a severance, a gain, a withdrawal)."""
+    attributes = entry.attributes or {}
+    if entry.source == "schedule_c" or (entry.source == "wages" and "gross" in attributes):
+        gross = attributes.get("gross", entry.amount)
+        if not gross or getattr(entry.origin, "retired", False):
+            return 0.0
+        return 1 - attributes.get("bonus", 0.0) / gross
+    if entry.income_type is IncomeType.PENSION:
+        return 0.0 if attributes.get("payment") == "lump_sum" else 1.0
+    return 1.0 if entry.income_type is IncomeType.SS_BENEFIT or entry.source in _MONTHLY_SOURCES else 0.0
+
+
 def us_filing_units(people: "list[Person]", year: int, household=None) -> "list[FilingUnit]":
     """Group ``people`` into U.S. returns for ``year`` (the model's current year), with their filing statuses.
 
@@ -357,6 +376,33 @@ class USFilingUnit:
         """The return's adjusted gross income: ordinary income (already net of above-the-line
         deductions) plus preferential income, with an optional prospective ordinary amount."""
         return max(self.taxable_income + self.preferential_income + additional_income, 0.0)
+
+    def annual_agi(self) -> float:
+        """The return's AGI at this month's rate of income, for a program that measures a year's income before any
+        return is filed: twelve times the month's regular income (:func:`regular_share`), plus everything else booked
+        this year, once. The adjustments the year end makes (half the self-employment tax, for one) are not in it. A
+        pure read."""
+        month = self.members[0].model.month
+        with preserved_income(self.members):
+            for member in self.members:
+                extra = []
+                for entry in member.income.entries:
+                    share = regular_share(entry)
+                    if share:
+                        # Twelve of this month's in all, in place of what earlier months paid.
+                        factor = share * (11 if entry.month == month else -1)
+                        extra.append(
+                            replace(
+                                entry,
+                                amount=entry.amount * factor,
+                                fica_wages=entry.fica_wages * factor,
+                                gross=entry.gross * factor,
+                            )
+                        )
+                member.income.entries.extend(extra)
+                member.income.touch()
+            self._post_taxable_social_security()
+            return self.agi()
 
     @property
     def num_qualifying_children(self) -> int:
