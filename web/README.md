@@ -1,10 +1,11 @@
 # life-model web app
 
-A prototype web interface for life-model: build a household, simulate it, and see what happened in any year. The
+A web interface for life-model: build a household, simulate it, and see what happened in any year. The
 Python package itself runs in the visitor's browser through [Pyodide](https://pyodide.org), so there is no server, and
 a household never leaves the browser.
 
-It is not published yet. It is built to be served from <https://sw23.github.io/life-model/>.
+The `Web app` workflow (`.github/workflows/app.yml`) publishes it to <https://sw23.github.io/life-model/> with each
+release. `public/404.html` sends links to the documentation that used to be there to Read the Docs.
 
 ## Run it
 
@@ -23,6 +24,7 @@ Then open <http://localhost:5173/life-model/>. Pyodide and its packages come fro
 ```bash
 npm test                      # household edits and formatting
 npm run build                 # type check and production build, in web/dist
+npm run smoke                 # runs the build in your installed Chrome
 python -m pytest web/tests    # the Python bridge; from the repository root
 ```
 
