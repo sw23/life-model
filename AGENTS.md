@@ -118,11 +118,11 @@ fixtures use only synthetic names (a test enforces an allowlist). A pre-commit h
   EITC, dependent care, education, saver's, CTC/ODC with Schedule 8812 Part II, prior-year minimum
   tax credit; nonrefundable before refundable, each limited to the tax the earlier ones left),
   `amt.py`, `qbi.py`, `self_employment.py`, `deductions.py`, `ptc.py` (the ACA premium tax credit, Form
-  8962, for `Insurance(HEALTH, marketplace=MarketplaceCoverage(...))`), `payments.py` (withholding by IRS
+  8962, for `HealthInsurance(marketplace=MarketplaceCoverage(...))`), `payments.py` (withholding by IRS
   Pub. 15-T, estimated payments, Form 2210), `state.py` (year-keyed state packs, part-year returns).
   Tax payments are opt-in: `PayrollDeductions(withholding="w4_default" | W4(...) |
   FlatWithholding(...))` withholds federal, FICA (per employer) and state tax from each paycheck (bonuses and
-  RSU vests as supplemental wages), `Person(estimated_payments=EstimatedPayments(...))` pays quarterly; such a
+  RSU vests as supplemental wages), `person.estimated_payments = EstimatedPayments(...)` pays quarterly; such a
   unit's December settlement figures the return and accrues the balance due (`TaxDue:<id>`, a liability) or
   refund (`TaxRefund:<id>`, an asset), paid in April. Without either the year settles as a December lump.
   These run through the tax systems: a job asks its own country's `TaxSystem.payroll` for the payroll items
@@ -133,7 +133,7 @@ fixtures use only synthetic names (a test enforces an allowlist). A pre-commit h
   held in `Person.tax_balances`).
   Filing statuses: head of household for a dependent child or a qualifying relative
   (`Dependent`), qualifying surviving spouse for two years after a spouse's death. Self-employment is
-  `Job(kind="self_employed")` (profit paid monthly; the SEP via `sep_account`, or a solo 401(k) via a
+  `SelfEmployment`, a `Job` (profit paid monthly; the SEP via `sep_account`, or a solo 401(k) via a
   `Job401kAccount` on the job, contributed with December's payment on the year's profit);
   ISO/NSO exercises are `StockPlan(options=[StockOption(...)])`. Every parameter is the year's
   (`tax_years`); a config without one leaves that feature off. Age tests use the age at the end of the

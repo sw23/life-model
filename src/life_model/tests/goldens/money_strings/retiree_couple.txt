@@ -234,6 +234,7 @@ All amounts in nominal dollars.
 2032-01 Pat donated $2,000 to Food Bank
 2032-01 Pat sold Family house for $434,948 (net $408,851, taxable gain $0)
 2032-01 Life event: Sell the house and rent
+2032-01 Life event: Pat rents Two-bedroom rental
 2032-12 Pat took a $12,210 required minimum distribution from Pat's TraditionalIRA
 2032-12 Lee took a $8,753 required minimum distribution from Lee's TraditionalIRA
 2033-01 Pat donated $2,000 to Food Bank

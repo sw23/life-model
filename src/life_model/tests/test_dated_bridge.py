@@ -179,7 +179,8 @@ class TestDatedBridge(unittest.TestCase):
         self.assertEqual((shortfall.amount, shortfall.cause), (48515.24, "Repay bridge on 2026-01-30"))
         self.assertEqual(account_residuals(built.model, 2026, month=1), {})
         snapshot = loads(dumps(spec_from_model(built.model), "json"))
-        self.assertEqual(snapshot.people[0].unpaid_bills_debt, 48515.24)
+        (bills,) = [debt for debt in snapshot.people[0].debts if debt.kind == "unpaid_bills_debt"]
+        self.assertEqual(bills.balance, 48515.24)
         resumed = build_household(snapshot, config=fixture_config(), collect="month")
         rate = fixture_config().debt.effective_unpaid_balance_interest_rate / 1200
         for run in (built, resumed):

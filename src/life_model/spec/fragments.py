@@ -34,6 +34,8 @@ every country shares. A pack describes its own part of the spec as a :class:`Spe
 * ``after``: where some of its accounts and events go in the assembled unions: by kind or action, the kind or
   action each directly follows (another fragment's, or one of its own placed before it); the others follow
   everything assembled before them;
+* ``documents``: the tax documents its people file or receive (models discriminated on ``form``), items of a year's
+  ``actuals.<year>.documents``, which its reconciler (``Country.reconciler``) compares with the simulated year;
 * ``legacy_fields``: the spec paths of its fields that live at the top level or on a neutral model (the U.S. fields
   that predate the country packs). The docs list them in the country's section and show the money units of the fields and of the models under them in the country's currency.
   One fragment keeps a path: a fragment repeating another's is refused;
@@ -42,8 +44,8 @@ every country shares. A pack describes its own part of the spec as a :class:`Spe
   so the neutral builder never names a country's account classes;
 * ``person_builders``: its builders of the parts of a person it owns, by build stage (:data:`BUILD_STAGES`): each is
   called with a :class:`~life_model.spec.builder.PersonBuild` for every person, in people order, at that stage of
-  the builder's fixed order (the ``person``, ``job`` and ``insurance`` stages return extra keyword arguments of the
-  ``Person``, ``Job`` or ``Insurance`` being made; the others build or attach what they need);
+  the builder's fixed order (the ``job`` and ``insurance`` stages return extra keyword arguments of the ``Job`` or
+  ``Insurance`` being made; the others build or attach what they need);
 * ``extractors``: the inverse of ``person_builders``, by extraction stage (:data:`EXTRACT_STAGES`): each is called
   with a :class:`~life_model.spec.extract.PersonExtract` when :func:`life_model.spec.spec_from_model` reads a model
   back into a spec, and returns the fields of the country's parts it writes (extra fields of the ``Meta``, ``Job``,
@@ -223,6 +225,8 @@ class SpecFragment:
     elections: tuple[type[BaseModel], ...] = ()
     #: Public pension entry models, each with a ``program`` literal.
     public_pensions: tuple[type[BaseModel], ...] = ()
+    #: Tax document models, each with a ``form`` literal.
+    documents: tuple[type[BaseModel], ...] = ()
     #: Where some of ``accounts`` and ``events`` go in the assembled unions: each key is the kind or action of one of
     #: them, and its value the kind or action it directly follows (another fragment's model, or one of this
     #: fragment's placed before it). A model not named here follows everything assembled before it.
@@ -253,7 +257,16 @@ class SpecFragment:
         if bool(self.item_blocks) != (self.block_field is not None):
             raise ValueError(f"fragment {self.country}: item_blocks and block_field must be given together")
         object.__setattr__(self, "item_blocks", MappingProxyType(dict(self.item_blocks)))
-        for name in ("accounts", "account_kinds", "events", "elections", "public_pensions", "legacy_fields", "checks"):
+        for name in (
+            "accounts",
+            "account_kinds",
+            "events",
+            "elections",
+            "public_pensions",
+            "documents",
+            "legacy_fields",
+            "checks",
+        ):
             object.__setattr__(self, name, tuple(getattr(self, name)))
         for name in ("event_builders", "account_builders", "person_builders", "extractors", "check_points"):
             object.__setattr__(self, name, MappingProxyType(dict(getattr(self, name))))
@@ -294,6 +307,7 @@ class SpecFragment:
             (self.events, "action"),
             (self.elections, "election"),
             (self.public_pensions, "program"),
+            (self.documents, "form"),
         ):
             for model in models:
                 if not discriminator_values(model, key):
@@ -315,7 +329,7 @@ def discriminator_values(model: type[BaseModel], key: str) -> tuple[Any, ...]:
 
 
 def owner_of(model: type[BaseModel], slot: str) -> "SpecFragment | None":
-    """The fragment whose ``slot`` (``elections``, ``public_pensions``) holds the spec model ``model``."""
+    """The fragment whose ``slot`` (``elections``, ``public_pensions``, ``documents``) holds the spec model ``model``."""
     return next((fragment for fragment in fragments() if model in getattr(fragment, slot)), None)
 
 
@@ -531,6 +545,7 @@ def _keys(fragment: SpecFragment) -> list[tuple[str, Any]]:
         (fragment.events, "action"),
         (fragment.elections, "election"),
         (fragment.public_pensions, "program"),
+        (fragment.documents, "form"),
     ):
         for model in models:
             keys += [(key, value) for value in discriminator_values(model, key)]

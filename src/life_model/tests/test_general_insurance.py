@@ -6,7 +6,7 @@
 import unittest
 
 from ..account.bank import BankAccount
-from ..insurance.general_insurance import ClaimStatus, Insurance, InsuranceType
+from ..insurance.general_insurance import ClaimStatus, DisabilityInsurance, HealthInsurance, Insurance, InsuranceType
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
@@ -196,9 +196,8 @@ class TestGeneralInsurance(unittest.TestCase):
 
     def test_coverage_age_limits(self):
         """Test insurance coverage with age limits"""
-        insurance = Insurance(
+        insurance = DisabilityInsurance(
             owner=self.john,
-            insurance_type=InsuranceType.DISABILITY,
             company="MetLife",
             premium_annual=1800,
             coverage_amount=75000,
@@ -328,9 +327,8 @@ class TestGeneralInsurance(unittest.TestCase):
 
     def test_health_insurance(self):
         """Test health insurance specific features"""
-        insurance = Insurance(
+        insurance = HealthInsurance(
             owner=self.john,
-            insurance_type=InsuranceType.HEALTH,
             company="Blue Cross",
             premium_annual=6000,
             coverage_amount=1000000,

@@ -10,7 +10,7 @@ In format 1 a person carried a block for each country, `us` and `canada`, holdin
 Format 2 keeps on a person only what is true of the person, wherever they live, and puts everything else on what it
 describes. A choice on a tax return is a tax election, with the years it is in effect. Contribution room is on the
 account it limits. A fact about an employer is on the job, a business is one of the jobs, and mortgage insurance is on
-the mortgage. Someone who moves from the U.S. to Canada is one person with a residence
+the mortgage. An event does one thing, and a filed tax form is a document of the country that issues it. Someone who moves from the U.S. to Canada is one person with a residence
 timeline, an entry in each pension program they paid into, and elections that start and stop.
 
 ## Update your files
@@ -29,6 +29,7 @@ life-model validate my-models/household.yaml
   writes the file out again without comments, and says so.
 - The migration does not change results. Every shipped example and golden household gives identical output in both
   formats.
+- A file of actual records (`reconcile --actuals FILE`) is migrated by the same command.
 - A file that is already in format 2 is left as it is, so running the command twice is safe.
 
 A format 1 file is refused with the error `outdated_spec` until it is migrated. So is a spec with no `spec_version` that
@@ -68,9 +69,17 @@ uses one of the moved fields.
 | `accounts[].company_match_pct: 50` | `accounts[].match_tiers: [{match_pct: 50, up_to_pay_pct: 100}]` |
 | `accounts[].match_on_bonus` | `accounts[].bonus_is_plan_pay` |
 | `insurance[]` fields of another kind of policy | Gone: they set nothing |
+| `insurance[].benefits_taxable` (disability) | `insurance[].premiums_pretax` |
+| `giving[].tax_deductible` | `giving[].qualified_charity` |
+| `people[].unpaid_bills_debt` | An item of `people[].debts[]` with `kind: unpaid_bills_debt` and its `balance` |
+| `people[].jobs[].sep_ira_contrib_pct`, `sep_account` | `people[].contribution_plans[]`: `account` and `profit_pct` |
+| `housing[].mortgage.renewal_state` | `housing[].mortgage.original_schedule` |
+| `renewal_state.acquisition_cap`, `renewal_state.grandfathered_cap` | `acquisition_debt` and `grandfathered_debt` of the mortgage |
+| `end_rental`, `sell_home`, `buy_home`, `new_rental` on a `move` event | An `end_rental`, `sell_home`, `buy_home` or `start_rental` event of their own |
+| `actuals.<year>.form_1040`, `schedules`, `state_return`, `returns`, `w2`, `form_1099` | `actuals.<year>.documents[]`, each with its `form` |
 
-The same moves are made inside the events that hold a job, an account or a home (`change_job`, `add_account`, `buy_home`
-and `move`).
+The same moves are made inside the events that hold a job, an account or a home (`change_job`, `add_account` and
+`buy_home`).
 
 ### Public pensions
 
@@ -246,7 +255,115 @@ people:
 writes January of that year as the `origination`, which is what it meant. Anywhere else it set nothing, and the script
 drops it and says so. If the statement has the origination month, add it.
 
-### Insurance
+### What a business puts in its owner's plan
+
+```yaml
+# Format 1
+people:
+  - id: alex
+    jobs:
+      - {kind: self_employed, business: Example Consulting, net_profit_annual: 90000, sep_ira_contrib_pct: 20}
+    accounts:
+      - {kind: traditional_ira, id: alex_ira, balance: 5000}
+
+# Format 2
+people:
+  - id: alex
+    jobs:
+      - {kind: self_employed, business: Example Consulting, net_profit_annual: 90000}
+    accounts:
+      - {kind: traditional_ira, id: alex_ira, balance: 5000}
+    contribution_plans:
+      - {account: alex_ira, profit_pct: 20}
+```
+
+Format 1 chose the account when none was named: the business's solo 401(k), else the person's first traditional IRA, else
+a new one. The script names the account it chose, giving it an id (or adding the empty IRA) when needed. With several
+accounts to choose from and one without an id, it stops and asks for the ids.
+
+### A renewed mortgage
+
+```yaml
+# Format 1
+people:
+  - id: alex
+    housing:
+      - kind: home
+        mortgage:
+          balance: 200000
+          remaining_months: 200
+          rate_pct: 4
+          renewal_state: {original_amount: 300000, rate_pct: 3, payment_monthly: 1264.81, term_months: 360,
+                          payments_made: 120, origination: 2013-01, grandfathered_cap: 180000}
+
+# Format 2
+people:
+  - id: alex
+    housing:
+      - kind: home
+        mortgage:
+          balance: 200000
+          remaining_months: 200
+          rate_pct: 4
+          original_schedule: {original_amount: 300000, rate_pct: 3, payment_monthly: 1264.81, term_months: 360,
+                              payments_made: 120, origination: 2013-01}
+          grandfathered_debt: 180000
+```
+
+Without `grandfathered_debt`, format 2 figures it from the month the loan was taken out. Format 1 took it as 0, so the
+script writes `grandfathered_debt: 0` for a loan from 2017 or earlier that gave none: check it, since such a loan
+usually has some.
+
+### Moving, and what happens to the homes
+
+```yaml
+# Format 1
+events:
+  - {id: go, action: move, person: alex, at: {year: 2027}, state: TX, sell_home: house}
+  - {id: rent, action: move, person: alex, at: {year: 2028}, end_rental: flat}
+
+# Format 2
+events:
+  - {id: go, action: move, person: alex, at: {year: 2027}, state: TX}
+  - {id: go_sell_home, at: {relative: {after: go, years: 0}}, person: alex, action: sell_home, home: house}
+  - {id: rent, action: end_rental, person: alex, at: {year: 2028}, rental: flat}
+```
+
+A `move` changes where a person lives, and needs a destination. Each new event is dated `0` years after the one before
+it, which puts it in the same month and keeps the order: end the rental, sell, buy, then start the new rental. You can
+give them dates of their own. A `move` that went nowhere becomes the event for what it did.
+
+### Actual records
+
+```yaml
+# Format 1
+actuals:
+  2025:
+    form_1040: {"1a": 85400, "2b": 412}
+    schedules: {"1": {"21": 1850}}
+    w2:
+      - {person: alex, employer: Example Analytics, boxes: {"1": 85400}}
+    form_1099:
+      - {form: 1099-INT, person: alex, boxes: {"1": 412}}
+    balances: {alex_savings: 10412}
+
+# Format 2
+actuals:
+  2025:
+    balances: {alex_savings: 10412}
+    documents:
+      - {form: "1040", lines: {"1a": 85400, "2b": 412}, schedules: {"1": {"21": 1850}}}
+      - {form: W-2, person: alex, employer: Example Analytics, boxes: {"1": 85400}}
+      - {form: 1099-INT, person: alex, boxes: {"1": 412}}
+```
+
+A household that files several returns gives one `form: "1040"` document for each, with its `filer`.
+
+### Insurance and giving
+
+A disability policy says whether its premiums are paid from pre-tax pay (`premiums_pretax`), and a gift whether the
+recipient is a qualified charity (`qualified_charity`). Whether the benefits are taxed and the gift is deducted follows
+from that. The values are the same as before.
 
 Each kind of policy now takes only its own fields: `oop_max_annual`, `coinsurance_pct` and `marketplace` are for `health`,
 the benefit percentage and end age for `disability`, the benefit growth and lifetime maximum for `ltc`. Format 1 accepted
@@ -293,6 +410,9 @@ result = life_model.run(spec, seed=1)
 Delete one and run it again. It also stops when a person files separately in one marriage and jointly in another: replace
 `filing_status` with an election that has `from` and `until` years.
 
+**Saved scripts and paths.** Paths into a format 1 file change with it: `events[<id>].sell_home` is now the `home` of the
+event `<id>_sell_home`, and `actuals.2025.w2[0]` one of `actuals.2025.documents`.
+
 ## Python code
 
 Code that builds specs as dicts can call `migrate_data(data)`, which returns the new data and the list of changes.
@@ -309,12 +429,32 @@ Code that builds specs as dicts can call `migrate_data(data)`, which returns the
 | `Marriage(filing_status="separate")` (spec) | `spec.tax_elections`, an election of `married_filing_separately` |
 | `GeneralInsurance(kind="health")` (spec), `"disability"` or `"ltc"` | `HealthInsurance`, `DisabilityInsurance`, `LongTermCareInsurance` |
 | `Home(pmi=, pmi_monthly=)` (engine) | `Mortgage(pmi=, pmi_monthly=)` |
+| `Mortgage(renewal_state=MortgageRenewalState(...))` | `Mortgage(original_schedule=OriginalSchedule(...), acquisition_debt=, grandfathered_debt=)` |
+| `Donation(tax_deductible=)` | `Donation(qualified_charity=)` |
+| `Insurance(person, InsuranceType.HEALTH, ...)` (engine), `DISABILITY` or `LONG_TERM_CARE` | `HealthInsurance(person, ...)`, `DisabilityInsurance`, `LongTermCareInsurance`, without the type |
+| `Insurance(benefits_taxable=)` | `DisabilityInsurance(premiums_pretax=)` |
+| `Job(kind="self_employed", ...)` | `SelfEmployment(...)`, a `Job` |
+| `StockPlan(job, espp=ESPP(contribution_pct=10))` | `ESPP(job, contribution_pct=10)`, read back as `job.espp` |
+| `Person(widowed_year=2025)` | `person.spouse_death_year = 2025` |
+| `Person(estimated_payments=EstimatedPayments(...))` | `person.estimated_payments = EstimatedPayments(...)` |
+| `child.aotc_years_claimed` | `life_model.countries.us.profile.student_record(child).aotc_years_claimed` |
+| `donation.make_qcd(ira, room)`, `donation.qcd_this_year` | `donation.give_from(account, room, cause=)`, `us_profile(person).charitable_distributions_ytd` |
+| `income.amt_adjustments["iso"]`, `income.add_amt_adjustment(amount)` | `income.memos["iso_spread"]`, `income.add_memo("iso_spread", amount)` |
+| `income.dependent_care_benefits` | `income.memos["dependent_care_benefits"]` |
+| `spec.people[0].unpaid_bills_debt` | The `UnpaidBills` item of `spec.people[0].debts` |
+| `ActualRecords(form_1040=, returns=, w2=, form_1099=)`, `records.all_returns()` | `ActualRecords(documents=[...])` |
+| `life_model.spec.actuals`: `W2`, `InformationReturn`, `ReturnActuals` | `life_model.countries.us.reconcile.actuals.models()`: `W2`, `InformationReturn`, `Form1040` |
+| `life_model.spec.actuals`: `FORM_1040_LINES`, `SCHEDULE_LINES`, `W2_BOXES`, `FORM_1099_BOXES`, `line_table_year` | `life_model.countries.us.reconcile.actuals` |
 | `profile.elections["feie"] = True` | `profile.elect("foreign_earned_income_exclusion", first_year=2031, last_year=2036)` |
 | `profile.elections["us_joint_election"] = True` | `profile.elect("nonresident_spouse_as_resident")` |
 | `profile.elections.get(name)` | `profile.election(name, year)` |
 | `profile.elections["section_3121l_affiliates"] = ["DE"]` | `Job(..., covered_by_agreement=["US"])` |
 | `life_model.countries.us.cross_border.us_setting(person, name)` | `us_election(person, name, year)` |
 | `ForeignIncomeExclusion.elected(person, country)` | `ForeignIncomeExclusion.elected(person, country, year)` |
+
+The `Type` column of the agent frame is the class name, so it now reads `HealthInsurance`, `DisabilityInsurance`,
+`LongTermCareInsurance`, `SelfEmployment` or `ESPP` for those agents, where it read `Insurance`, `Job` or `StockPlan`. A
+filter on the old names needs the new ones too. A job with both grants and a purchase plan has a row for each.
 
 The engine's other names are unchanged: `person.social_security` on a built `Person` is still their Social Security agent,
 and `person.filing_status` can still be read and set.
@@ -326,6 +466,8 @@ and `person.filing_status` can still be read and set.
 | `SpecFragment(person_block=, block_aliases=)` | Gone. Put each field on what it describes: `public_pensions=`, `elections=`, `account_kinds=` or `item_blocks=` |
 | `profile.spec_block.<field>` | `profile.pension_inputs[program]` and `profile.election(name, year)` |
 | `SpecFragment(elections=)`, models that no spec field held | Items of `tax_elections`: subclass `schema.ElectionBase`, and set `VALUE_FIELD` when the election chooses a value |
+| `SpecFragment(legacy_fields=("actuals", ...))` | `SpecFragment(documents=)`: the country's tax document models, each with a `form` literal |
+| A `person_builders` function for `person` that returned arguments of `Person` | Called once the person exists: set what it owns on `context.person` |
 | `life_model.spec.validate.spelled_path` | `pension_path(person, path, program)` for a pension entry; a plain field path otherwise |
 
 See [Adding a country](countries.md#adding-a-country) for the slots.

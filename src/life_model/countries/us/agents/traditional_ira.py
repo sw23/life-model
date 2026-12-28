@@ -6,14 +6,16 @@
 from functools import partial
 from typing import ClassVar
 
+from ....charity.donation import DonationType
 from ....jurisdiction import Jurisdiction
 from ....ledger import FlowKind
 from ....model import Event, EventKind, snap_money
 from ....people.person import Person
-from ....tax.income import IncomeType
+from ....tax.income import IncomeEntry, IncomeType
 from ..accounts import IRA_CATCH_UP_AGE, US_TRADITIONAL_IRA, ira_contribution_limit
 from ..income_rules import add_deduction
 from ..person_rules import withdraw_from_traditional_iras
+from ..profile import us_profile
 from .base import TaxAdvantagedAccount, TaxTreatment
 
 # The IRA limit is a U.S. account rule (``countries.us.accounts.US_IRA_LIMIT``); re-exported here under the legacy names.
@@ -191,16 +193,31 @@ class TraditionalIRA(TaxAdvantagedAccount):
         limit = self.model.year_config.tax.federal.qcd_limit
         if limit is None:
             return 0.0
-        year = self.model.year
+        record = us_profile(self.person)
         total = 0.0
         for donation in self.person.donations:
-            make = getattr(donation, "make_qcd", None)
-            if make is None:
+            if donation.donation_type != DonationType.QCD:
                 continue
-            # Only this year's QCDs use the room: a donation's counter keeps last year's figure until it
-            # resets (in its make_qcd, or its pre_step after this).
-            given = sum(d.qcd_this_year for d in self.person.donations if getattr(d, "_qcd_year", None) == year)
-            total += make(self, limit - given)
+            taken = donation.give_from(
+                self, limit - record.charitable_distributions_ytd, cause="qualified charitable distribution"
+            )
+            if taken <= 0:
+                continue
+            record.charitable_distributions_ytd += taken
+            # On Form 1040 line 4a (gross) but not 4b (taxable): a zero-amount entry carrying the gross.
+            self.person.income.append(
+                IncomeEntry(
+                    IncomeType.PRETAX_DISTRIBUTION,
+                    0.0,
+                    gross=taken,
+                    source="qcd",
+                    month=self.model.month,
+                    currency=self.currency,
+                    source_country=self.jurisdiction.country,
+                    year=self.model.year,
+                )
+            )
+            total += taken
         return total
 
     def basis_ratio(self) -> float:

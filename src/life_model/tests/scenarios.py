@@ -31,7 +31,7 @@ from ..healthcare.medicare import Medicare
 from ..housing.apartment import Apartment
 from ..housing.home import Home, HomeExpenses, Mortgage
 from ..insurance.annuity import Annuity, AnnuityPayoutType, AnnuityType
-from ..insurance.general_insurance import Insurance, InsuranceType
+from ..insurance.general_insurance import Insurance, InsuranceType, LongTermCareInsurance
 from ..insurance.life_insurance import LifeInsurance, LifeInsuranceType
 from ..insurance.social_security import SocialSecurity
 from ..lifeevents import LifeEvent, LifeEvents
@@ -135,7 +135,7 @@ def stochastic_retiree(seed: int, start_year: int = 2026, years: int = 40) -> Li
     MedicalCosts(ann)
     Medicare(ann)
     LongTermCare(ann)
-    Insurance(ann, InsuranceType.LONG_TERM_CARE, "LTC Co", premium_annual=3200, coverage_amount=90000)
+    LongTermCareInsurance(ann, "LTC Co", premium_annual=3200, coverage_amount=90000)
     Donation(ann, "Food bank", annual_amount=2000)
     return model
 

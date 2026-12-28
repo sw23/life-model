@@ -20,7 +20,7 @@ from ..account.traditional_IRA import TraditionalIRA
 from ..charity.donation import Donation, DonationType
 from ..debt.student_loan import StudentLoan, StudentLoanType
 from ..dependents.child import Child
-from ..insurance.general_insurance import Insurance, InsuranceType
+from ..insurance.general_insurance import LongTermCareInsurance
 from ..invariants import check_model
 from ..model import LifeModel
 from ..people.family import Family
@@ -28,7 +28,7 @@ from ..people.person import Person, Spending
 from ..tax.deductions import deductible_insurance_premiums
 from ..tax.federal import FilingStatus
 from ..tax.income import IncomeType
-from ..work.job import Job, Salary
+from ..work.job import Job, Salary, SelfEmployment
 from ..work.payroll import PayrollDeductions
 from ..work.stock import StockOption, StockPlan
 
@@ -213,7 +213,7 @@ class TestLongTermCarePremiums(unittest.TestCase):
     def test_premiums_count_up_to_the_age_limit(self):
         model = _model(2024)
         pat = _person(model, "Pat", 72)
-        Insurance(pat, InsuranceType.LONG_TERM_CARE, "Example Mutual", premium_annual=8000, coverage_amount=100000)
+        LongTermCareInsurance(pat, "Example Mutual", premium_annual=8000, coverage_amount=100000)
         model.step_year()
         # Over 70: $5,880 (Rev. Proc. 2023-34 §3.28); no income, so no 7.5% floor.
         self.assertAlmostEqual(model.tax_returns[2024].itemized_components["medical"], 5880)
@@ -236,12 +236,11 @@ class TestSelfEmployment(unittest.TestCase):
         model = _model(2024, 2026, checks="strict")
         casey = _person(model, "Casey", 45, bank=50000, spending=60000)
         sep = TraditionalIRA(casey, balance=0, growth_pct=0)
-        Job(
+        SelfEmployment(
             casey,
             company="Example Consulting LLC",
             role="Owner",
             salary=Salary(model, base_annual=150000),
-            kind="self_employed",
             sep_account=sep,
             plan_contribution_percent=25,
         )
@@ -259,12 +258,11 @@ class TestSelfEmployment(unittest.TestCase):
         model = _model(2025)
         sam = _person(model, "Sam")
         _job(sam, 150000)
-        Job(
+        SelfEmployment(
             sam,
             company="Example Consulting LLC",
             role="Owner",
             salary=Salary(model, base_annual=100000),
-            kind="self_employed",
         )
         model.step_year()
         line = model.tax_returns[2025].fica[0]
@@ -273,15 +271,14 @@ class TestSelfEmployment(unittest.TestCase):
     def test_w2_only_options_rejected(self):
         model = _model(2024)
         sam = _person(model, "Sam")
-        with self.assertRaises(ValueError):
+        with self.assertRaises(TypeError):
             Job(sam, company="Co", role="Analyst", salary=Salary(model, base_annual=1), expenses_annual=10)
-        with self.assertRaises(ValueError):
-            Job(
+        with self.assertRaises(TypeError):
+            SelfEmployment(
                 sam,
                 company="Co",
                 role="Owner",
                 salary=Salary(model, base_annual=1),
-                kind="self_employed",
                 payroll=PayrollDeductions(1000),
             )
 
@@ -396,17 +393,18 @@ class TestSpecFields(unittest.TestCase):
                     "business": "Example Consulting LLC",
                     "gross_receipts_annual": 120000,
                     "expenses_annual": 20000,
-                    "sep_ira_contrib_pct": 20,
-                    "sep_account": "sep",
                 }
             ],
+            contribution_plans=[{"account": "sep", "profit_pct": 20}],
             accounts=[{"kind": "bank", "balance": 20000}, {"kind": "traditional_ira", "id": "sep", "balance": 0}],
         )
         job = built.people["alex"].jobs[0]
         self.assertEqual((job.kind, job.net_profit(), job.plan_contribution_percent), ("self_employed", 100000, 20))
         self.assertIs(job.sep_account, built.items["sep"])
-        (extracted,) = spec_from_model(built.model).people[0].jobs
+        person = spec_from_model(built.model).people[0]
+        (extracted,) = person.jobs
         self.assertEqual((extracted.gross_receipts_annual, extracted.expenses_annual), (120000, 20000))
+        self.assertEqual([(p.account, p.profit_pct) for p in person.contribution_plans], [("sep", 20)])
 
     def test_self_employment_needs_profit_or_receipts(self):
         from pydantic import ValidationError
@@ -476,12 +474,11 @@ class TestSolo401k(unittest.TestCase):
 
         model = _model(2024, checks="strict")
         casey = _person(model, "Casey", 45, bank=50000, spending=40000)
-        job = Job(
+        job = SelfEmployment(
             casey,
             company="Example Consulting LLC",
             role="Owner",
             salary=Salary(model, base_annual=200000),
-            kind="self_employed",
             plan_contribution_percent=25,
         )
         account = Job401kAccount(job, pretax_contrib_pct=20, growth_pct=0)
@@ -506,12 +503,11 @@ class TestMonthlyTiming(unittest.TestCase):
         model = _model(2024)
         casey = _person(model, "Casey", 45, bank=50000)
         sep = TraditionalIRA(casey, balance=0, growth_pct=0)
-        Job(
+        SelfEmployment(
             casey,
             company="Example Consulting LLC",
             role="Owner",
             salary=Salary(model, base_annual=120000),
-            kind="self_employed",
             sep_account=sep,
             plan_contribution_percent=25,
         )
@@ -528,7 +524,7 @@ class TestMonthlyTiming(unittest.TestCase):
         john = _person(model, "John")
         _job(john, 60000, payroll=PayrollDeductions(dependent_care_fsa_annual=1200))
         model.step()
-        self.assertAlmostEqual(john.income.dependent_care_benefits, 100)
+        self.assertAlmostEqual(john.income.memos["dependent_care_benefits"], 100)
         self.assertAlmostEqual(john.fica_wages, 4900)
 
 

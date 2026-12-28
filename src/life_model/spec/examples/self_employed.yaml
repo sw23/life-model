@@ -41,6 +41,7 @@ people:
     balance: 9000
   - kind: traditional_ira
     balance: 60000
+    id: morgan_plan
   public_pensions:
     - program: social_security
       claim_age: 67
@@ -66,4 +67,5 @@ people:
       business: Example Consulting LLC
       net_profit_annual: 140000
       growth_pct: economy
-      sep_ira_contrib_pct: 15
+  contribution_plans:
+    - {account: morgan_plan, profit_pct: 15}

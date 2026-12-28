@@ -131,9 +131,8 @@ keeping U.S. outputs byte-identical, and the pack then fills it.
    the event out, dated by the event's `at` (`context.life_event(name, fn, *args)`), or none when it applies the
    event at once. Each account kind a fragment registers with a model needs a builder too
    (`SpecFragment.account_builders`, by kind: given an `AccountBuild`, it returns the account agent). The parts of a
-   person the country owns are built by `person_builders`, by build stage (`spec.fragments.BUILD_STAGES`: `person`,
-   `job` and `insurance` return extra keyword arguments of the `Person`, `Job` or `Insurance` being made; `work`,
-   `plans`, `healthcare`, `public_pensions`, `policies` and `marriage` build or attach the rest), each given a
+   person the country owns are built by `person_builders`, by build stage (`spec.fragments.BUILD_STAGES`: `job` and
+   `insurance` return extra keyword arguments of the `Job` or `Insurance` being made; `person`, `work`, `plans`, `healthcare`, `public_pensions`, `policies` and `marriage` build or attach the rest), each given a
    `PersonBuild` for every person at that point of the builder's fixed order. A stage's `PersonBuild.item` is its
    spec item: the job (`job`), the policy (`insurance`) or the spec's marriage (`marriage`: its
    `relationships.marriages` entry or its `marry` event); None at the other stages. The U.S. pack builds its account
@@ -264,6 +263,7 @@ is empty by default.
 | `events`, `event_builders` | Event models with an `action` literal, and `{action: (FragmentEventContext) -> LifeEvents}`; an event without a builder is refused when the household is built. |
 | `public_pensions` | Public pension entry models with a `program` literal, items of `people[].public_pensions`. |
 | `elections` | Tax election models with an `election` literal (`schema.ElectionBase`), items of `tax_elections`. |
+| `documents` | Tax document models with a `form` literal, items of `actuals.<year>.documents`, which the country's `reconciler` reads. |
 | `after` | `{kind or action: the kind or action it follows}`: where the fragment's models go in the assembled unions. Unnamed ones follow everything assembled before them. |
 | `legacy_fields` | Spec paths of the country's fields at the top level or on a neutral model (`people[].state`, `people[].healthcare.medicare`), shown in its docs section. A path another registered fragment keeps refuses the registration, so `spec.residence.legacy_owner(path)` names one country. |
 | `person_builders` | `{stage: (PersonBuild) -> keyword arguments or None}`, by `BUILD_STAGES`: `person`, `job`, `work`, `insurance`, `plans`, `healthcare`, `public_pensions`, `policies`, `marriage` (whose `item` is the spec's marriage entry or `marry` event). |
@@ -1135,8 +1135,8 @@ one-line reason for anything else, including a U.S. household with one foreign i
 its own (the stub ZZ's `zz_statement`).
 
 **Reconcile.** `life_model.reconcile` (and `life-model reconcile`) validates the spec and reads the year's records,
-then calls `Country.reconciler(spec, year, actuals=, seed=, checks=)` of the country whose spec fragment keeps the
-records field (`actuals`, the U.S. fragment's legacy field) and returns its report. The U.S. reconciler
+then calls `Country.reconciler(spec, year, actuals=, seed=, checks=)` of the country whose tax documents the
+records hold (`SpecFragment.documents`; the household's default country when they hold none) and returns its report. The U.S. reconciler
 (`countries/us/reconcile/`) compares the year with the filed Form 1040, W-2s, 1099s and statements and calls
 `require_tool("reconcile", ...)` on the built model; the stub ZZ declares a reconciler of its own.
 
@@ -1235,12 +1235,11 @@ lacks.
 - **Spec keys.** The U.S. fields of the neutral models (`legacy_fields`, listed in the spec reference's United States
   section): `meta.default_state`, `people[].state`, `people[].residency` (whose bare `[YYYY-MM, state]` pairs are U.S.
   residences), `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].roth_conversion`,
-  `people[].jobs[].payroll`, a business's `sep_ira_contrib_pct`, `sep_account` and `sstb`, `estimated_payments` and
-  `actuals`.
+  `people[].jobs[].payroll`, a business's `sstb` and `estimated_payments`.
 - **Attribute names** (permanent, from the alias table `countries/us/aliases.py`): on `Person` the U.S. record's
   attributes (`filing_status`, `agi_history`, the carryforwards, `estate_exemption_used`, ...), the return helpers
   (`agi()`, `itemized_deductions()`, `federal_deductions()`, ...) and the named draws (`withdraw_from_pretax_401ks()`,
-  `withdraw_from_roth_iras()`, ...), 58 names in all; on `Family` `filing_status`, `federal_deductions`,
+  `withdraw_from_roth_iras()`, ...), 61 names in all; on `Family` `filing_status`, `federal_deductions`,
   `combined_taxable_income`, `total_itemized_deductions` and `withdraw_from_pretax_401ks`; on
   `PaymentUnit` the return's lines (`agi()`, `get_income_taxes_due()`, `state`, ...); on `IncomeLedger` the U.S.
   groupings (`ordinary_taxable`, `fica_wages`, `usd_entries()`, ...); on `LifeModel` the config tree's accessors
@@ -1249,7 +1248,7 @@ lacks.
   `Dependent.qualifies_for_head_of_household`; `Mortgage.grandfathered_cap` (the U.S. one,
   `grandfathered_cap_for("US")`, and its setter, `set_grandfathered_cap("US", value)`). The alias table lists every
   name by class. Constructor arguments keep their names
-  too (`Person(state=, estimated_payments=)`, `LongTermCare(medicaid=)`).
+  too (`Person(state=)`, `LongTermCare(medicaid=)`).
 - **Import paths** (kept through the deprecation schedule): the modules that moved into the pack keep their old
   paths as alias modules (`life_model.tax.federal`, `life_model.account.job401k`, `life_model.limits`, ...), and
   moved names stay importable from the modules that remain (`life_model.healthcare.Medicare`,
@@ -1302,9 +1301,8 @@ The neutral audit's allowlist (`tests/neutral_audit_allowlist.py`) holds only th
    | `policies.py` | `RothConversionPolicy`, `bracket_top`, `conversion_room`, `convert_to_roth` |
    | `tax/income.py` | `PREFERENTIAL_TYPES`, `NON_TAXABLE_TYPES`, `NET_INVESTMENT_TYPES`, `US_TAX_CURRENCY`, `entry_in_usd` |
 
-4. **The U.S. legacy-placement spec models**: `spec/schema.py` and `spec/actuals.py` (the filed-records models:
-   Form 1040 lines, W-2 and 1099 boxes). They describe U.S. concepts with no country-code literal and no pack import,
-   so they have no allowlist line.
+4. **The U.S. legacy-placement spec models**: `spec/schema.py`. They describe U.S. concepts with no
+   country-code literal and no pack import, so they have no allowlist line.
 5. **Product rules the U.S. tax system reads**, kept with the product: the Repayment Assistance Plan in
    `debt/student_loan.py` (its one line: `StudentLoan` reads `model.config` twice, for the plan's parameters; the
    borrower's income is its country's `adjusted_income`), and, with no line (no pack import, no country-code
@@ -1312,7 +1310,7 @@ The neutral audit's allowlist (`tests/neutral_audit_allowlist.py`) holds only th
    each taxing system's `annuity_withdrawal`), the fixed-income kinds of `account/fixed_income.py` (a CD's early
    withdrawal penalty is booked as negative ordinary income in the holding's currency), the FIFO default and step-up
    of `account/brokerage.py`, the ESPP and ISO rules of `work/stock.py`, the U.S.-flavored `IncomeType` members of
-   `tax/income.py` and the qualified charitable distributions of `charity/donation.py`.
+   `tax/income.py`.
 6. **Outside the audit's scope**: the tests, and `scripts/` and `dashboard/`, which are
    outside the package. The dashboard calls `require_tool`, and
    `scripts/household_goldens.py` refuses a non-U.S. golden itself.
@@ -1323,9 +1321,8 @@ The Tier B scan's lists (same file) hold the legacy spellings neutral code may s
   spelling: `grandfathered_cap` (a home-equity line's own cap and the mortgage renewal state's field), `pay_bills`
   (`PaymentUnit.pay_bills`), `state` (`FilingUnit.state`), `tax_returns` (`LifeModel.tax_returns`,
   `RunResult.tax_returns`) and `wages` (a payroll item's and a payroll check's field).
-- `TIER_B_ALLOWLIST`: two uses, `FinancialConfig`'s legacy helper reading the U.S. tree's `standard_deduction` field
-  (`config/financial_config.py`), and `Person` storing its legacy `estimated_payments=` constructor argument on the
-  person's record through the alias (`people/person.py`).
+- `TIER_B_ALLOWLIST`: one use, `FinancialConfig`'s legacy helper reading the U.S. tree's `standard_deduction` field
+  (`config/financial_config.py`).
 
 ## Canada
 

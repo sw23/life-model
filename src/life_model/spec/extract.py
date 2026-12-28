@@ -476,7 +476,6 @@ class _Extractor:
             spending=self.spending(person.spending),
             jobs=jobs,
             accounts=_sorted(self.accounts(person, job_ids), ACCOUNT_KIND_ORDER),
-            unpaid_bills_debt=person.debt,
             debts=_sorted(self.debts(person, housing), DEBT_KIND_ORDER),
             housing=_sorted(housing, HOUSING_KIND_ORDER),
             insurance=_sorted(self.insurance(person), INSURANCE_KIND_ORDER),
@@ -591,6 +590,7 @@ class _Extractor:
     def name_policy_accounts(self, person, pid: str) -> None:
         """Give every account a policy references an id (so the policy can name it)."""
         referenced = [plan.account for plan in person.contribution_plans]
+        referenced += [account for account, _ in self.business_plans(person)]
         policy = person.savings_policy
         if policy is not None:
             referenced += [account for account in (policy.sweep_to, policy.source_bank) if account is not None]
@@ -598,6 +598,20 @@ class _Extractor:
         for n, account in enumerate(referenced, start=1):
             if getattr(account, "spec_id", None) is None and id(account) not in self.item_ids:
                 self.item_ids[id(account)] = f"{pid}_account{n}"
+
+    @staticmethod
+    def business_plans(person) -> list[tuple[Any, float]]:
+        """The account and rate of the plan the person's business contributes to."""
+        active = [
+            job
+            for job in person.jobs
+            if job.kind == "self_employed" and not job.retired and job.plan_contribution_percent
+        ]
+        return [
+            (account, job.plan_contribution_percent)
+            for job in active
+            if (account := job.retirement_account or job.sep_account) is not None
+        ]
 
     def policies(self, person) -> dict:
         from ..policies import MAX
@@ -625,6 +639,10 @@ class _Extractor:
                 **window(plan),
             )
             for plan in person.contribution_plans
+        ]
+        plans += [
+            s.ContributionPlan(account=cast(str, self.item_id(account)), profit_pct=percent)
+            for account, percent in self.business_plans(person)
         ]
         out: dict[str, Any] = {"contribution_plans": plans or None}
         policy = person.savings_policy
@@ -668,7 +686,8 @@ class _Extractor:
                     if job.start is not None and job.start > (self.start, self.model.month)
                     else None,
                     end_year=_job_month(job.end, first=False) if job.end is not None else None,
-                    **self.stock_compensation(job.stock_plan),
+                    stock_plan=None if job.stock_plan is None else self.stock_plan(job.stock_plan),
+                    espp=self.stock_purchase_plan(job.espp),
                     remote_from=list(job.remote_from) or None,
                     detached=True if job.detached else None,
                     covered_by_agreement=list(job.covered_by_agreement) or None,
@@ -679,23 +698,17 @@ class _Extractor:
             )
         return _sorted(jobs) + self.fragment_items("work", person, job_ids=ids), ids
 
-    def stock_compensation(self, plan) -> dict[str, Any]:
-        """A job's ``stock_plan`` and ``espp``: a plan that only carries an ESPP is written as the ESPP alone."""
-        if plan is None:
-            return {}
-        shares, espp = self.stock_plan(plan), plan.espp
+    @staticmethod
+    def stock_purchase_plan(espp) -> s.EmployeeStockPurchasePlan | None:
         if espp is None:
-            return {"stock_plan": shares}
-        return {
-            "stock_plan": None if shares == s.StockPlan() else shares,
-            "espp": s.EmployeeStockPurchasePlan(
-                contribution_pct=espp.contribution_pct,
-                discount_pct=espp.discount_pct,
-                purchase_months=list(espp.purchase_months),
-                lookback=espp.lookback,
-                disposition=cast(Any, espp.disposition),
-            ),
-        }
+            return None
+        return s.EmployeeStockPurchasePlan(
+            contribution_pct=espp.contribution_pct,
+            discount_pct=espp.discount_pct,
+            purchase_months=list(espp.purchase_months),
+            lookback=espp.lookback,
+            disposition=cast(Any, espp.disposition),
+        )
 
     def stock_plan(self, plan) -> s.StockPlan:
         from ..work.stock import VestingSchedule
@@ -1093,6 +1106,8 @@ class _Extractor:
                     payment_monthly=line.fixed_payment,
                 )
             )
+        if person.debt:
+            out.append(s.UnpaidBills(kind="unpaid_bills_debt", balance=person.debt))
         return out
 
     def housing(self, person) -> list:
@@ -1104,7 +1119,7 @@ class _Extractor:
                 terms = self.loan_terms(m)
                 if m.rate_compounding == "semiannual":
                     terms["rate_pct"] = m.quoted_rate_pct
-                renewal_state = m.renewal_state
+                original_schedule = m.original_schedule
                 privilege = None
                 if m.prepayment_privilege is not None:
                     cap = m.prepayment_privilege
@@ -1121,7 +1136,11 @@ class _Extractor:
                     pmi_monthly=m.pmi_monthly,
                     escrow_monthly=m.escrow_monthly if not self.stepped else None,
                     rate_compounding=m.rate_compounding,
-                    renewal_state=None if renewal_state is None else s.MortgageRenewalState(**asdict(renewal_state)),
+                    original_schedule=(
+                        None if original_schedule is None else s.OriginalSchedule(**asdict(original_schedule))
+                    ),
+                    acquisition_debt=m.acquisition_cap,
+                    grandfathered_debt=m.carried_grandfathered_debt,
                     prepayment_privilege=privilege,
                     **terms,
                 )
@@ -1269,7 +1288,7 @@ class _Extractor:
                 charity=d.charity_name,
                 amount_annual=d.annual_amount,
                 donation_type=d.donation_type.name.lower(),
-                tax_deductible=d.tax_deductible,
+                qualified_charity=d.qualified_charity,
                 frequency_years=d.frequency_years,
                 start_year=d.start_year if d.start_year > self.start else None,
                 end_year=_none_if(d.end_year, self.model.end_year),
@@ -1379,8 +1398,6 @@ class _Extractor:
             # A home whose purchase was skipped (the buyer had died) never exists: drop later events on it.
             if _home_target(source) in skipped:
                 continue
-            if isinstance(source, s.MoveEvent) and source.sell_home in skipped:
-                source = source.model_copy(update={"sell_home": None})
             if isinstance(source, s.BridgeEvent) and (line := lines.get(source.bridge)) is not None:
                 if line.home.sold or line.person.is_deceased:
                     continue

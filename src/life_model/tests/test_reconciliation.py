@@ -17,9 +17,10 @@ from unittest import mock
 import yaml
 
 from .. import api, cli, mcp
+from ..countries.us.reconcile.actuals import FORM_1040_LINES
 from ..reconciliation import GREEN, NOT_MODELED, RED, form_1040_lines, reconcile, run_for_reconciliation
 from ..spec import ERROR, HouseholdSpec, build_model, dumps, load_example, loads, to_data, validate_spec
-from ..spec.actuals import FORM_1040_LINES, ActualRecords
+from ..spec.actuals import ActualRecords
 from .test_cli import invoke, invoke_json
 
 YEAR = 2026
@@ -29,17 +30,24 @@ def _spec() -> HouseholdSpec:
     return load_example("married_homeowners")
 
 
+def _filed(lines: dict) -> ActualRecords:
+    """The records of a household that filed one return with ``lines``."""
+    return ActualRecords(documents=[{"form": "1040", "lines": lines}])
+
+
 def _simulated_records() -> ActualRecords:
     """The example's own simulated 2026 return as whole-dollar 'actuals' (what a filed return shows)."""
     sim = run_for_reconciliation(_spec(), YEAR)
     lines = form_1040_lines(sim.model.tax_returns[YEAR])
-    return ActualRecords(form_1040={line: round(value) for line, value in lines.items()})
+    return _filed({line: round(value) for line, value in lines.items()})
 
 
 class TestActualRecordsInTheSpec(unittest.TestCase):
     def test_round_trip_and_builder_ignores_them(self):
         data = to_data(_spec())
-        data["actuals"] = {YEAR: {"form_1040": {"1a": 99550, "11a": 99882}, "balances": {"john_job": 1.0}}}
+        data["actuals"] = {
+            YEAR: {"documents": [{"form": "1040", "lines": {"1a": 99550, "11a": 99882}}], "balances": {"john_job": 1.0}}
+        }
         spec = HouseholdSpec.model_validate(data)
         self.assertEqual(loads(dumps(spec)), spec)
         with warnings.catch_warnings():
@@ -52,17 +60,20 @@ class TestActualRecordsInTheSpec(unittest.TestCase):
         data = to_data(_spec())
         data["actuals"] = {
             YEAR: {
-                "form_1040": {"11": 1.0, "1a": 2.0},
+                "documents": [
+                    {"form": "1040", "filer": "yan", "lines": {"11": 1.0, "1a": 2.0}},
+                    {"form": "W-2", "person": "zed", "employer": "X"},
+                ],
                 "balances": {"nope": 1.0},
-                "w2": [{"person": "zed", "employer": "X"}],
             },
-            2019: {"form_1040": {"1a": 1.0}},
+            2019: {"documents": [{"form": "1040", "lines": {"1a": 1.0}}]},
         }
         findings = validate_spec(data)
         errors = {(f.path, f.code) for f in findings if f.level == ERROR}
-        self.assertIn((f"actuals.{YEAR}.form_1040.11", "unknown_line"), errors)  # 2026 uses 11a / 11b
+        self.assertIn((f"actuals.{YEAR}.documents[0].lines.11", "unknown_line"), errors)  # 2026 uses 11a / 11b
         self.assertIn((f"actuals.{YEAR}.balances.nope", "unknown_ref"), errors)
-        self.assertIn((f"actuals.{YEAR}.w2[0].person", "unknown_ref"), errors)
+        self.assertIn((f"actuals.{YEAR}.documents[0].filer", "unknown_ref"), errors)
+        self.assertIn((f"actuals.{YEAR}.documents[1].person", "unknown_ref"), errors)
         self.assertIn("actuals_outside_run", {f.code for f in findings})
 
     def test_line_tables_follow_the_forms(self):
@@ -71,9 +82,14 @@ class TestActualRecordsInTheSpec(unittest.TestCase):
         self.assertIn("13b", FORM_1040_LINES[2025])
         self.assertIn("24c", FORM_1040_LINES[2026])
 
-    def test_one_return_or_returns(self):
-        with self.assertRaises(ValueError):
-            ActualRecords(form_1040={"1a": 1}, returns=[{"form_1040": {"1a": 1}}])
+    def test_a_form_named_by_a_number_is_read_as_its_name(self):
+        records = ActualRecords(documents=[{"form": 1040, "lines": {"1a": 1}}])
+        self.assertEqual(records.documents[0].form, "1040")
+
+    def test_records_of_the_earlier_format_say_how_to_migrate(self):
+        for old in ({"form_1040": {"1a": 1}}, {"w2": [{"person": "john", "employer": "X"}]}, {"returns": []}):
+            with self.subTest(old=old), self.assertRaisesRegex(ValueError, "life-model migrate"):
+                ActualRecords.model_validate(old)
 
 
 class TestReconcile(unittest.TestCase):
@@ -88,10 +104,10 @@ class TestReconcile(unittest.TestCase):
         self.assertGreater(len(report.by_status(GREEN)), 20)
 
     def test_perturbed_income_names_the_line_and_cause(self):
-        lines = dict(self.records.form_1040)
+        lines = dict(self.records.documents[0].lines)
         for line in ("2b", "9", "11a", "11b", "15"):
             lines[line] += 1500  # interest the spec does not have, carried through the totals
-        report = reconcile(_spec(), YEAR, actuals=ActualRecords(form_1040=lines))
+        report = reconcile(_spec(), YEAR, actuals=_filed(lines))
         root = report.find("1040", "2b")
         self.assertEqual((root.status, root.cause), (RED, "input_difference"))
         for line in ("9", "11a", "15"):
@@ -100,15 +116,22 @@ class TestReconcile(unittest.TestCase):
         self.assertIn("follows 1040 line 2b", report.find("1040", "9").note)
 
     def test_unmodeled_credit_and_timing(self):
-        lines = {**self.records.form_1040, "20": 600, "25a": 9000}
-        report = reconcile(_spec(), YEAR, actuals=ActualRecords(form_1040=lines))
+        lines = {**self.records.documents[0].lines, "20": 600, "25a": 9000}
+        report = reconcile(_spec(), YEAR, actuals=_filed(lines))
         self.assertEqual(report.find("1040", "20").cause, "unmodeled_credit")
         withheld = report.find("1040", "25a")
         self.assertEqual((withheld.status, withheld.cause), (NOT_MODELED, "timing"))
 
     def test_documents_and_unit_mismatch(self):
         records = ActualRecords(
-            w2=[{"person": "john", "employer": "Pizza Papa", "boxes": {"1": 43000, "3": 50500, "5": 50500, "2": 4000}}],
+            documents=[
+                {
+                    "form": "W-2",
+                    "person": "john",
+                    "employer": "Pizza Papa",
+                    "boxes": {"1": 43000, "3": 50500, "5": 50500, "2": 4000},
+                }
+            ],
             paystub=[
                 {"person": "john", "gross_monthly": 50500, "pretax_deductions_monthly": {"401k": 625, "health": 300}}
             ],
@@ -145,12 +168,12 @@ class TestReconcile(unittest.TestCase):
         part_wages = sum(e.amount for e in sim.entries() if e.kind == "wage")
         self.assertAlmostEqual(part_wages, full_wages * 8 / 12, delta=1.0)
         self.assertLess(part_lines["1a"], full_lines["1a"] * 0.7)
-        records = ActualRecords(form_1040={line: round(value) for line, value in part_lines.items()})
+        records = _filed({line: round(value) for line, value in part_lines.items()})
         report = reconcile(part, YEAR, actuals=records)
         self.assertEqual(report.red, [])
         self.assertTrue(any("part year" in note and f"{YEAR}-05" in note for note in report.notes))
         # The full-year return against the part-year run is red on wages, with the note explaining why.
-        full = ActualRecords(form_1040={line: round(value) for line, value in full_lines.items()})
+        full = _filed({line: round(value) for line, value in full_lines.items()})
         report = reconcile(part, YEAR, actuals=full)
         self.assertEqual(report.find("1040", "1a").status, RED)
         self.assertTrue(any("last 8 months" in note for note in report.notes))
@@ -163,28 +186,37 @@ class TestReconcile(unittest.TestCase):
 
 
 class TestReconcilerSlot(unittest.TestCase):
-    """``life_model.reconcile`` calls the reconciler (``Country.reconciler``) of the country whose spec fragment keeps
-    the ``actuals`` records."""
+    """``life_model.reconcile`` calls the reconciler (``Country.reconciler``) of the country whose tax documents the
+    records hold."""
 
-    def test_the_us_pack_owns_the_records_and_reconciles_them(self):
+    def test_the_us_pack_reconciles_its_documents(self):
         from ..countries import get_country
         from ..countries.us.reconcile import reconciliation
-        from ..spec.residence import legacy_owner
+        from ..spec.residence import records_countries
 
-        self.assertEqual(legacy_owner("actuals"), "US")
-        records = ActualRecords(form_1040={"1a": 1})
+        records = _filed({"1a": 1})
+        self.assertEqual(records_countries(records), ["US"])
         with mock.patch.object(reconciliation, "reconcile", return_value="report") as us_reconcile:
             self.assertEqual(get_country("US").reconciler(_spec(), YEAR, actuals=records, checks="warn"), "report")
             self.assertEqual(api.reconcile(_spec(), YEAR, actuals=records, seed=3), "report")
         _, kwargs = us_reconcile.call_args
         self.assertEqual(kwargs, {"actuals": records, "seed": 3, "checks": "warn"})
 
+    def test_records_without_documents_are_the_default_countrys(self):
+        from ..spec.residence import records_countries
+
+        records = ActualRecords(balances={"john_job": 1.0})
+        self.assertEqual(records_countries(records), [])
+        with mock.patch("life_model.spec.residence.household_default", return_value="US") as default:
+            api.reconcile(_spec(), YEAR, actuals=records)
+        default.assert_called()
+
     def test_another_packs_reconciler_is_called_the_same_way(self):
         from .stub_countries import register_stub_countries
 
         register_stub_countries(self)
-        records = ActualRecords(form_1040={"1a": 1})
-        with mock.patch("life_model.spec.residence.legacy_owner", return_value="ZZ"):
+        records = _filed({"1a": 1})
+        with mock.patch("life_model.spec.residence.records_countries", return_value=["ZZ"]):
             report = api.reconcile(_spec(), YEAR, actuals=records, checks="off")
         self.assertEqual(
             report,
@@ -195,11 +227,13 @@ class TestReconcilerSlot(unittest.TestCase):
         from .stub_countries import register_stub_countries
 
         register_stub_countries(self)
-        with (
-            mock.patch("life_model.spec.residence.legacy_owner", return_value="ZY"),
-            self.assertRaisesRegex(api.InputError, "no registered country reconciles"),
-        ):
-            api.reconcile(_spec(), YEAR, actuals=ActualRecords(form_1040={"1a": 1}), checks="off")
+        for countries, message in ((["ZY"], "ZY country pack does not reconcile"), (["US", "ZZ"], "several countries")):
+            with (
+                self.subTest(countries=countries),
+                mock.patch("life_model.spec.residence.records_countries", return_value=countries),
+                self.assertRaisesRegex(api.InputError, message),
+            ):
+                api.reconcile(_spec(), YEAR, actuals=_filed({"1a": 1}), checks="off")
 
 
 class TestCommandLineAndMcp(unittest.TestCase):

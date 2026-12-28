@@ -33,7 +33,7 @@ from ...tax.income import IncomeType
 from ...tax_system import EXEMPT
 from .accounts import US_401K, federal_retirement_age
 from .income_rules import US_TAX_CURRENCY, ledger_fica_wages, ledger_ordinary_taxable, ledger_preferential_income
-from .profile import us_profile
+from .profile import us_profile, us_record
 from .tax.deductions import (
     booked_in_dollars,
     deductible_charity,
@@ -93,7 +93,8 @@ def unreimbursed_medical_expenses(person: "Person") -> float:
         booked_in_dollars(model, agent.stat_medical_costs, getattr(agent, "costs_by_currency", None))
         for agent in agents
     ) + deductible_insurance_premiums(person)
-    return max(0.0, costs - person.hsa_medical_reimbursed)
+    record = us_record(person)
+    return max(0.0, costs - (0.0 if record is None else record.hsa_medical_reimbursed))
 
 
 def reimburse_medical_from_hsas(person: "Person", amount: float) -> float:
@@ -110,7 +111,7 @@ def reimburse_medical_from_hsas(person: "Person", amount: float) -> float:
         FlowKind.WITHDRAWAL,
         "qualified medical reimbursement (tax-free)",
     )
-    person.hsa_medical_reimbursed += withdrawn
+    us_profile(person).hsa_medical_reimbursed += withdrawn
     return withdrawn
 
 
@@ -305,17 +306,18 @@ def remaining_401k_elective_room(person: "Person") -> float:
     ``rules.room``, a limit shared across plans)."""
     # Catch-up eligibility is by the age reached by the end of the year (IRC §414(v)).
     limit = US_401K.rules.room.limit(person, person.model.year)
-    return max(0.0, limit - person._elective_deferrals_ytd)
+    return max(0.0, limit - elective_deferrals_ytd(person))
 
 
 def elective_deferrals_ytd(person: "Person") -> float:
     """Elective 401k deferrals recorded so far this year (all jobs, pre-tax + Roth)."""
-    return person._elective_deferrals_ytd
+    record = us_record(person)
+    return 0.0 if record is None else record.elective_deferrals_ytd
 
 
 def record_401k_elective_deferral(person: "Person", amount: float) -> None:
     """Record an elective 401k deferral against this year's aggregated 402(g) room."""
-    person._elective_deferrals_ytd += amount
+    us_profile(person).elective_deferrals_ytd += amount
 
 
 def ira_contributions_ytd(person: "Person") -> float:

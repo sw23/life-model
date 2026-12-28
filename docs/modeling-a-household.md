@@ -31,7 +31,7 @@ units are in [units-and-conventions.md](units-and-conventions.md).
 | Ages, state, retirement plans | `people[].age` (age during `start_year`), `state` (a packed state, or `DEFAULT` deliberately), a planned move as `residency: [[YYYY-MM, state]]`, `retirement_age`, `gender`, `mortality`; `relationships.widowed[]` (`person`, `year`) for a spouse who died recently; `prior_residence[]` (`country`, `years`) for earlier years in another country |
 | Pay stub / offer letter | `jobs[]`: `company`, `salary_annual`, `bonus_pct`, `raise_pct`; `payroll.withholding` (`w4_default`, or the W-4's entries) when taxes are withheld |
 | Estimated tax vouchers (1040-ES) | `estimated_payments[]`: `person`, then `quarterly` amounts, or `policy: safe_harbor` with last year's tax |
-| Schedule C (a business of one's own) | An item of `jobs[]` with `kind: self_employed`: `business`, `gross_receipts_annual` and `expenses_annual` (or `net_profit_annual`), `sep_ira_contrib_pct` |
+| Schedule C (a business of one's own) | An item of `jobs[]` with `kind: self_employed`: `business`, `gross_receipts_annual` and `expenses_annual` (or `net_profit_annual`); its SEP or solo 401(k) contribution is a `contribution_plans[]` item with `profit_pct` |
 | RSU and ESPP statements | On the job: `stock_plan` (`existing_grants`, `refresher_value`) and `espp` (`contribution_pct`, `discount_pct`) |
 | Form 1095-A (marketplace coverage) | `insurance[]` `kind: health` with `marketplace: {slcsp_monthly, advance_monthly}` |
 | A supported parent or other relative | `dependents[]` (`relationship`, `gross_income_annual`, `lives_with`) |
@@ -53,7 +53,7 @@ units are in [units-and-conventions.md](units-and-conventions.md).
 | Term life policy | `kind: life`, `policy: term`, `issue_year` and `issue_month` (premiums on the anniversary; coverage ends at the last anniversary) |
 | Tax elections (separate returns, Form 2555, a joint return with a non-resident spouse) | `tax_elections[]`: `election`, `person`, and `from` / `until` when it is not for the whole run |
 | Marriage | `relationships.marriages[]`: `spouses` (the first is the tax-unit head). They file jointly unless one has a `married_filing_separately` entry in `tax_elections` |
-| Plans | `events[]`: `at: {year}` / `{age}` / `{relative: {after, years}}`, `person`, `action` (`retire`, `change_job`, `move`, `buy_home`, `one_time_expense`, `recurring_expense`, `change_spending`, `contribute`, `convert_to_roth`, `claim_social_security`, `refinance`, `renew_mortgage`, `heloc_draw`, `disability`, ...) |
+| Plans | `events[]`: `at: {year}` / `{age}` / `{relative: {after, years}}`, `person`, `action` (`retire`, `change_job`, `move`, `buy_home`, `sell_home`, `start_rental`, `end_rental`, `one_time_expense`, `recurring_expense`, `change_spending`, `contribute`, `convert_to_roth`, `claim_social_security`, `refinance`, `renew_mortgage`, `heloc_draw`, `disability`, ...) |
 
 Schedule `renew_mortgage` with the borrower's `person`, the `home` id, and an effective month such as
 `at: 2030-07`. The new `rate_pct` applies to that month's regular payment using the current balance and
@@ -274,8 +274,8 @@ household never carried unpaid bills as new debt.
 ## 7. Reconcile against actuals
 
 When the household has actual results for a simulated year (a filed tax return, W-2s, 1099s, a
-paystub, year-end statements), write them into the spec's `actuals` block under that year, by the
-form's own line and box numbers (or keep them in a separate file in `my-models/`), and run:
+paystub, year-end statements), write them into the spec's `actuals` block under that year (each tax form
+an item of `documents`), by the form's own line and box numbers (or keep them in a separate file in `my-models/`), and run:
 
 ```bash
 life-model reconcile my-models/h.yaml --year 2025                      # spec's actuals

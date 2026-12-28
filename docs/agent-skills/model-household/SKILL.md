@@ -83,8 +83,9 @@ the results with explicit assumptions. You do not need to read `src/`. Reference
    appends events; `compare --json` has both runs' yearly rows, peaks and lowest cash). For risk,
    `life-model montecarlo <spec> --scenario stochastic --n 1000 --seed 1 [--real-terms]` or
    `compare ... --montecarlo 500 --scenario stochastic`.
-8. **Reconcile against actuals when you have them.** Put the filed return's lines (by that year's
-   Form 1040 line numbers), W-2/1099 boxes and December 31 balances under `actuals: {<year>: ...}`
+8. **Reconcile against actuals when you have them.** Put the filed return (`form: "1040"`, `lines` by
+   that year's line numbers) and the W-2s and 1099s (`boxes`) under `actuals.<year>.documents`, and the
+   December 31 statements under `actuals.<year>.balances`,
    in the spec (or a separate file in `my-models/`), start the spec on January 1 of that year, and
    run `life-model reconcile my-models/<name>.yaml --year <year> [--actuals FILE]`. Fix red
    `input_difference` / `missing_income_source` lines in the spec; report `unmodeled_credit`,

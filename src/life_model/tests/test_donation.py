@@ -29,7 +29,7 @@ class TestDonation(unittest.TestCase):
         self.assertEqual(donation.charity_name, "Red Cross")
         self.assertEqual(donation.annual_amount, 5000)
         self.assertEqual(donation.donation_type, DonationType.CASH)
-        self.assertTrue(donation.tax_deductible)
+        self.assertTrue(donation.qualified_charity)
         self.assertEqual(donation.frequency_years, 1)
 
     def test_donation_registration(self):
@@ -134,7 +134,7 @@ class TestDonation(unittest.TestCase):
 
     def test_tax_deduction_amount(self):
         """Test tax deduction calculation"""
-        donation = Donation(self.person, "Tax Deductible", 8000, tax_deductible=True)
+        donation = Donation(self.person, "Tax Deductible", 8000, qualified_charity=True)
 
         # Before donation
         self.assertEqual(donation.get_tax_deduction_amount(), 0)
@@ -143,9 +143,9 @@ class TestDonation(unittest.TestCase):
         self.model.step_year()
         self.assertEqual(donation.get_tax_deduction_amount(), 8000)
 
-    def test_non_tax_deductible_donation(self):
+    def test_a_gift_to_no_qualified_charity_is_not_deductible(self):
         """Test non-tax-deductible donations"""
-        donation = Donation(self.person, "Non-Deductible", 5000, tax_deductible=False)
+        donation = Donation(self.person, "Non-Deductible", 5000, qualified_charity=False)
 
         self.model.step_year()
 

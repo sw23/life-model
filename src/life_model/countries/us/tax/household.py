@@ -37,7 +37,7 @@ from ..income_rules import (
     ledger_taxable_social_security,
     ledger_wages,
 )
-from ..profile import us_profile
+from ..profile import student_record, us_profile
 from .amt import AMTInputs, alternative_minimum_tax, minimum_tax_credit_generated
 from .credits import ReturnFacts, Student, apply_credits, excluded_dependent_care_benefits
 from .deductions import itemized_limitation, settle_property_carryforwards
@@ -135,7 +135,7 @@ def students(unit: "USFilingUnit") -> list[Student]:
             continue
         expenses = getattr(child, "education_expenses_this_year", 0.0) - getattr(child, "education_paid_by_529", 0.0)
         if expenses > 0:
-            out.append(Student(expenses, getattr(child, "aotc_years_claimed", 0)))
+            out.append(Student(expenses, student_record(child).aotc_years_claimed))
     return out
 
 
@@ -435,7 +435,7 @@ def finish_federal(
     carryforward = sum(amt_credit_carryforward(m) for m in unit.members)
     tentative = 0.0
     if params is not None:
-        iso = sum(m.income.amt_adjustments.get("iso", 0.0) for m in unit.members)
+        iso = sum(m.income.memos.get("iso_spread", 0.0) for m in unit.members)
         inputs = AMTInputs(
             taxable_income=agi - plan.total,
             senior_deduction=plan.senior,
@@ -474,7 +474,7 @@ def finish_federal(
             carried_back = figures.carried_back
     earned = earned_incomes(unit, taxes)
     taxes.earned_income = sum(earned)
-    benefits = sum(m.income.dependent_care_benefits for m in unit.members)
+    benefits = sum(m.income.memos.get("dependent_care_benefits", 0.0) for m in unit.members)
     expenses = care_expenses(unit)
     excluded = excluded_dependent_care_benefits(benefits, expenses, earned, status, config.tax.federal.dependent_care)
     facts = ReturnFacts(
@@ -778,7 +778,7 @@ def post_year_end_adjustments(unit: "USFilingUnit") -> None:
                 member.income.add(
                     IncomeType.ORDINARY, -se.deduction, source=SE_DEDUCTION_SOURCE, currency=US_TAX_CURRENCY
                 )
-    benefits = sum(m.income.dependent_care_benefits for m in unit.members)
+    benefits = sum(m.income.memos.get("dependent_care_benefits", 0.0) for m in unit.members)
     if benefits > 0:
         earned = [ledger_wages(m.income) + ledger_self_employment_income(m.income) for m in unit.members]
         excluded = excluded_dependent_care_benefits(
@@ -829,12 +829,12 @@ def record_year_end(unit: "USFilingUnit", taxes: "TaxesDue", agi: float) -> None
     edu = unit.config.tax.federal.credits.education
     if edu is not None and education.get("american_opportunity", 0.0) > 0:
         for child in _children(unit):
-            if _is_student(child) and getattr(child, "aotc_years_claimed", 0) < edu.aotc_max_years:
+            if _is_student(child) and student_record(child).aotc_years_claimed < edu.aotc_max_years:
                 expenses = getattr(child, "education_expenses_this_year", 0.0) - getattr(
                     child, "education_paid_by_529", 0.0
                 )
                 if expenses > 0:
-                    child.aotc_years_claimed = getattr(child, "aotc_years_claimed", 0) + 1
+                    student_record(child).aotc_years_claimed += 1
 
     for member in unit.members:
         history = _distribution_history(member)

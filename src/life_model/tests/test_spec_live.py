@@ -210,8 +210,19 @@ def _cases() -> dict:
             (single, {"person": "kim", "action": "buy_home", "home": _NEW_HOME}),
         ],
         "move": [
-            (renter, {"person": "sam", "action": "move", "state": "TX", "end_rental": "apartment"}),
-            (single, {"person": "kim", "action": "move", "state": "FL", "sell_home": "kim_home"}),
+            (renter, {"person": "sam", "action": "move", "state": "TX"}),
+            (single, {"person": "kim", "action": "move", "state": "FL"}),
+        ],
+        "end_rental": [(renter, {"person": "sam", "action": "end_rental", "rental": "apartment"})],
+        "start_rental": [
+            (
+                renter,
+                {
+                    "person": "sam",
+                    "action": "start_rental",
+                    "rental": {"kind": "rental", "id": "second", "rent_monthly": 900},
+                },
+            )
         ],
     }
 

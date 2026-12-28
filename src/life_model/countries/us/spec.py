@@ -41,11 +41,8 @@ LEGACY_FIELDS = (
     "people[].healthcare.medicaid",
     "people[].roth_conversion",
     "people[].jobs[].payroll",
-    "people[].jobs[].sep_ira_contrib_pct",
-    "people[].jobs[].sep_account",
     "people[].jobs[].sstb",
     "estimated_payments",
-    "actuals",
 )
 
 #: What to know about the codes of the region field, ``state``.
@@ -123,6 +120,7 @@ def fragment() -> Any:
     from ...spec import schema as s
     from ...spec.fragments import SpecFragment
     from .checks import CHECK_POINTS
+    from .reconcile.actuals import models as documents
     from .spec_builders import ACCOUNT_BUILDERS, EVENT_BUILDERS, PERSON_BUILDERS
     from .spec_extract import EXTRACTORS
 
@@ -146,6 +144,7 @@ def fragment() -> Any:
         legacy_fields=LEGACY_FIELDS,
         elections=elections(),
         public_pensions=(s.SocialSecurity,),
+        documents=tuple(documents()),
         checks=(_check_spec,),
         check_points=CHECK_POINTS,
     )

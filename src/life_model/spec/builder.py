@@ -57,6 +57,7 @@ import warnings
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date
+from functools import partial
 from typing import Any, cast
 
 from ..config.financial_config import FinancialConfig
@@ -191,7 +192,7 @@ ACCOUNT_KIND_ORDER = (
     "trust",
     "529",
 )
-DEBT_KIND_ORDER = ("car", "student", "credit_card", "heloc", "bridge_line")
+DEBT_KIND_ORDER = ("car", "student", "credit_card", "heloc", "bridge_line", "unpaid_bills_debt")
 HOUSING_KIND_ORDER = ("home", "rental")
 INSURANCE_KIND_ORDER = (
     "life",
@@ -555,7 +556,7 @@ def _fractions(pcts: list[float] | None):
     return None if pcts is None else VestingSchedule([p / 100 for p in pcts])
 
 
-#: The terms only some kinds of policy have, each the spec field and the ``Insurance`` argument of the same name.
+#: The terms only some kinds of policy have, each the spec field and the policy class's argument of the same name.
 POLICY_TERMS = (
     "oop_max_annual",
     "coinsurance_pct",
@@ -563,7 +564,7 @@ POLICY_TERMS = (
     "benefit_max_monthly",
     "elimination_months",
     "benefit_end_age",
-    "benefits_taxable",
+    "premiums_pretax",
     "benefit_growth_pct",
     "lifetime_benefit_max",
     "waive_premium_in_claim",
@@ -679,12 +680,14 @@ class _Builder:
             residency=[self.residency_entry(entry) for entry in p.residency] if p.residency else None,
             citizenships=_citizenships(p.citizenship),
             prior_residence={lived.country: lived.years for lived in p.prior_residence or ()},
-            widowed_year=next((w.year for w in self.spec.relationships.widowed or () if w.person == p.id), None),
-            **self.build_stage("person", p),
-            unpaid_bills_debt=p.unpaid_bills_debt,
+            unpaid_bills_debt=sum((debt.balance for debt in p.debts if isinstance(debt, s.UnpaidBills)), 0.0),
         )
         person.spec_id = p.id
         self.built.people[p.id] = person
+        person.spouse_death_year = next(
+            (w.year for w in self.spec.relationships.widowed or () if w.person == p.id), None
+        )
+        self.build_stage("person", p, person)
         self.deliver_pension_entries(person, p)
         self.make_elections(person, p)
         return person
@@ -812,12 +815,27 @@ class _Builder:
             **_situs(job),
         )
 
-    def build_stock_plan(self, job_agent, job: s.Job):
-        """The job's stock compensation: its ``stock_plan`` and its ``espp`` (either alone is enough)."""
-        from ..work.stock import ESPP, StockGrant, StockOption, StockPlan
-
+    def build_stock_compensation(self, job_agent, job: s.Job) -> None:
+        """The job's stock compensation: its ``stock_plan`` and its ``espp``, whose stock grows alike."""
+        if job.stock_plan is not None:
+            self.build_stock_plan(job_agent, job.stock_plan)
         espp = job.espp
-        plan = job.stock_plan if job.stock_plan is not None else s.StockPlan()
+        if espp is not None:
+            from ..work.stock import ESPP
+
+            ESPP(
+                job_agent,
+                contribution_pct=espp.contribution_pct,
+                discount_pct=espp.discount_pct,
+                purchase_months=espp.purchase_months,
+                lookback=espp.lookback,
+                disposition=espp.disposition,
+                growth_pct=None if job.stock_plan is None else _growth(job.stock_plan.growth_pct),
+            )
+
+    def build_stock_plan(self, job_agent, plan: s.StockPlan):
+        from ..work.stock import StockGrant, StockOption, StockPlan
+
         return StockPlan(
             job_agent,
             options=[
@@ -847,15 +865,6 @@ class _Builder:
                 )
                 for g in plan.existing_grants or ()
             ],
-            espp=None
-            if espp is None
-            else ESPP(
-                contribution_pct=espp.contribution_pct,
-                discount_pct=espp.discount_pct,
-                purchase_months=tuple(espp.purchase_months),
-                lookback=espp.lookback,
-                disposition=espp.disposition,
-            ),
         )
 
     # --- accounts ---
@@ -1149,13 +1158,13 @@ class _Builder:
         raise NotImplementedError(f"debt kind {debt.kind!r} is not supported by the builder")
 
     def build_home(self, person, home: s.Home, *, purchase: bool | None = None, cash_only: bool = False):
-        from ..housing.home import Home, HomeExpenses, Mortgage, MortgageRenewalState
+        from ..housing.home import Home, HomeExpenses, Mortgage, OriginalSchedule
 
         mortgage = None
         if home.mortgage is not None:
             m = home.mortgage
             terms = self._loan_terms(m)
-            renewal_state = m.renewal_state
+            original_schedule = m.original_schedule
             privilege = m.prepayment_privilege
             as_of = date(self.model.year, self.model.month, 1)
             mortgage = Mortgage(
@@ -1164,7 +1173,11 @@ class _Builder:
                 pmi_monthly=m.pmi_monthly,
                 escrow_monthly=m.escrow_monthly,
                 rate_compounding=m.rate_compounding,
-                renewal_state=None if renewal_state is None else MortgageRenewalState(**renewal_state.model_dump()),
+                original_schedule=(
+                    None if original_schedule is None else OriginalSchedule(**original_schedule.model_dump())
+                ),
+                acquisition_debt=m.acquisition_debt,
+                grandfathered_debt=m.grandfathered_debt,
                 prepayment_privilege=(
                     None
                     if privilege is None
@@ -1253,13 +1266,15 @@ class _Builder:
                 premiums_paid=policy.premiums_paid,
                 **_situs(policy),
             )
-        from ..insurance.general_insurance import Insurance, InsuranceType
+        from ..insurance import general_insurance as g
 
-        kind = "LONG_TERM_CARE" if policy.kind == "ltc" else policy.kind.upper()
+        own_classes = {"health": g.HealthInsurance, "disability": g.DisabilityInsurance, "ltc": g.LongTermCareInsurance}
+        make: Any = own_classes.get(policy.kind)
+        if make is None:
+            make = partial(g.Insurance, insurance_type=g.InsuranceType[policy.kind.upper()])
         own = {name: getattr(policy, name) for name in POLICY_TERMS if name in type(policy).model_fields}
-        return Insurance(
+        return make(
             owner=person,
-            insurance_type=InsuranceType[kind],
             company=policy.company,
             premium_annual=policy.premium_annual,
             coverage_amount=policy.coverage_amount,
@@ -1291,7 +1306,7 @@ class _Builder:
             charity_name=donation.charity,
             annual_amount=donation.amount_annual,
             donation_type=DonationType[donation.donation_type.upper()],
-            tax_deductible=donation.tax_deductible,
+            qualified_charity=donation.qualified_charity,
             frequency_years=donation.frequency_years,
             start_year=donation.start_year,
             end_year=donation.end_year,
@@ -1305,6 +1320,8 @@ class _Builder:
         from ..policies import MAX, ContributionPlan, SavingsPolicy
 
         for plan in p.contribution_plans or ():
+            if plan.profit_pct is not None:
+                continue  # the business's own contribution, which the "plans" stage attached to it
             account = self.built.items[plan.account]
             end = plan.end
             default_end = None
@@ -1372,12 +1389,13 @@ class _Builder:
         for p, i, item in each("accounts", lambda a: a.kind == "401k"):
             self._register(p, "accounts", i, item, self.build_account(self.person(p.id), p, item))
         for p, i, job in each("jobs", lambda j: isinstance(j, s.Job) and bool(j.stock_plan or j.espp)):
-            self.build_stock_plan(self.built.items[job.id or f"{p.id}.jobs[{i}]"], job)
+            self.build_stock_compensation(self.built.items[job.id or f"{p.id}.jobs[{i}]"], job)
         late = ("bank", "401k", "cash_reserve", *LATE_ACCOUNT_KINDS)
         for p, i, item in each("accounts", lambda a: a.kind not in late):
             self._register(p, "accounts", i, item, self.build_account(self.person(p.id), p, item))
         secured_debts = ("heloc", "bridge_line")
-        for p, i, item in each("debts", lambda d: d.kind not in secured_debts):
+        # Unpaid bills are the person's own debt (build_person), with no loan to build.
+        for p, i, item in each("debts", lambda d: d.kind not in (*secured_debts, "unpaid_bills_debt")):
             self._register(p, "debts", i, item, self.build_debt(self.person(p.id), item))
         for p, i, item in each("housing"):
             self._register(p, "housing", i, item, self.build_housing(self.person(p.id), item))

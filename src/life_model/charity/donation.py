@@ -43,7 +43,7 @@ class Donation(LifeModelAgent):
         charity_name: str,
         annual_amount: float,
         donation_type: DonationType = DonationType.CASH,
-        tax_deductible: bool = True,
+        qualified_charity: bool = True,
         frequency_years: int = 1,
         start_year: int | None = None,
         end_year: int | None = None,
@@ -55,7 +55,8 @@ class Donation(LifeModelAgent):
             charity_name: Name of the charity receiving the donation
             annual_amount: Amount to donate (per frequency_years)
             donation_type: Type of donation (cash, stock, property, etc.)
-            tax_deductible: Whether the donation is tax deductible
+            qualified_charity: Whether the recipient is a charity gifts to which can be deducted (in the U.S. an
+                IRC §170(c) organization), rather than a person or another cause
             frequency_years: How often to make donation (1=yearly, 2=every 2 years, etc.)
             start_year: First year to make donation (defaults to current year)
             end_year: Last year to make donation (defaults to model end)
@@ -65,7 +66,7 @@ class Donation(LifeModelAgent):
         self.charity_name = charity_name
         self.annual_amount = annual_amount
         self.donation_type = donation_type
-        self.tax_deductible = tax_deductible
+        self.qualified_charity = qualified_charity
         self.frequency_years = frequency_years
         model = cast(LifeModel, person.model)
         self.start_year = start_year if start_year is not None else model.year
@@ -82,8 +83,8 @@ class Donation(LifeModelAgent):
         #: currency of the account each share came from, for a tax system that deducts them in its own currency.
         self.cash_currency: str | None = None
         self.property_by_currency: dict[str, float] = {}
-        self.qcd_this_year = 0.0
-        self._qcd_year: int | None = None
+        #: ``(year, amount)`` last given straight from an account (:meth:`give_from`).
+        self.given_from_accounts: tuple[int, float] = (0, 0.0)
 
         # Register with the model registry
         model.registries.donations.register(person, self)
@@ -106,8 +107,9 @@ class Donation(LifeModelAgent):
         if not self.should_donate_this_year():
             return 0.0
         model = cast(LifeModel, self.person.model)
-        if self.donation_type == DonationType.QCD and self._qcd_year == model.year:
-            return self.qcd_this_year  # paid from the IRA ahead of its RMD (TraditionalIRA.pre_step)
+        year, given = self.given_from_accounts
+        if year == model.year:
+            return given  # the year's gift was made straight from an account
 
         wanted = self.annual_amount
         given_in_kind = 0.0
@@ -158,44 +160,26 @@ class Donation(LifeModelAgent):
                 self.property_by_currency[currency] = self.property_by_currency.get(currency, 0.0) + value
         return given
 
-    def make_qcd(self, ira, room: float) -> float:
-        """Pay this year's gift from ``ira`` as a qualified charitable distribution (called by the IRA's
-        ``pre_step`` before it takes the RMD), up to ``room`` of the year's QCD limit."""
+    def give_from(self, account, room: float, *, cause: str) -> float:
+        """Make this year's gift straight from ``account``, up to ``room`` and what is left of the gift, before the
+        month's :meth:`make_donation` (which then makes none). Several accounts may each give a part. The caller books
+        what the withdrawal means for the donor's taxes. Returns the amount given."""
         model = cast(LifeModel, self.person.model)
-        if self.donation_type != DonationType.QCD or not self.should_donate_this_year():
+        if not self.should_donate_this_year():
             return 0.0
-        if self._qcd_year != model.year:
-            self._qcd_year = model.year
-            self.qcd_this_year = 0.0
+        year, given = self.given_from_accounts
+        if year != model.year:
+            given = 0.0
+            self.given_from_accounts = (model.year, given)
             self.stat_charitable_donations = 0
-        amount = min(self.annual_amount - self.qcd_this_year, room, ira.balance)
+        amount = min(self.annual_amount - given, room, account.balance)
         if amount <= 0:
             return 0.0
-        taken = ira.withdraw(amount)
+        taken = account.withdraw(amount)
         model.ledger.post(
-            taken,
-            FlowKind.GIFT,
-            from_account=ira,
-            sink=self.charity_name,
-            cause="qualified charitable distribution",
-            agent=self.person,
+            taken, FlowKind.GIFT, from_account=account, sink=self.charity_name, cause=cause, agent=self.person
         )
-        from ..tax.income import IncomeEntry, IncomeType
-
-        # On Form 1040 line 4a (gross) but not 4b (taxable): a zero-amount entry carrying the gross.
-        self.person.income.append(
-            IncomeEntry(
-                IncomeType.PRETAX_DISTRIBUTION,
-                0.0,
-                gross=taken,
-                source="qcd",
-                month=self.model.month,
-                currency=ira.currency,
-                source_country=ira.jurisdiction.country,
-                year=self.model.year,
-            )
-        )
-        self.qcd_this_year += taken
+        self.given_from_accounts = (model.year, given + taken)
         self.stat_charitable_donations += taken
         self.stat_total_donated += taken
         return taken
@@ -203,13 +187,13 @@ class Donation(LifeModelAgent):
     def get_tax_deduction_amount(self) -> float:
         """This year's deductible cash gift (QCDs are excluded from income instead; appreciated shares are
         :meth:`get_property_deduction_amount`)."""
-        if not self.tax_deductible:
+        if not self.qualified_charity:
             return 0.0
         return self.cash_given_this_year
 
     def get_property_deduction_amount(self) -> float:
         """This year's gift of appreciated long-term shares, deductible at fair market value (30% limit)."""
-        if not self.tax_deductible:
+        if not self.qualified_charity:
             return 0.0
         return self.property_given_this_year
 
@@ -218,7 +202,7 @@ class Donation(LifeModelAgent):
         desc += f"<li>Charity: {html.escape(self.charity_name)}</li>"
         desc += f"<li>Annual Amount: ${self.annual_amount:,.2f}</li>"
         desc += f"<li>Type: {self.donation_type.value}</li>"
-        desc += f"<li>Tax Deductible: {self.tax_deductible}</li>"
+        desc += f"<li>Qualified Charity: {self.qualified_charity}</li>"
         desc += f"<li>Frequency: Every {self.frequency_years} year(s)</li>"
         desc += f"<li>Total Donated: ${self.stat_total_donated:,.2f}</li>"
         desc += "</ul>"
@@ -232,14 +216,13 @@ class Donation(LifeModelAgent):
         """
         if not self.model.is_year_start:
             return
-        # Reset this year's donation stat, then make the donation so the deduction is current. A QCD made
-        # this year already ran (from the IRA, ahead of its RMD, in the year-start stage) and keeps its figures.
+        # Reset this year's donation stat, then make the donation so the deduction is current. A gift
+        # made straight from an account this year (in the year-start stage) keeps its figures.
         year = self.person.model.year
         self.cash_given_this_year = 0.0
         self.property_given_this_year = 0.0
         self.property_by_currency = {}
-        if self._qcd_year != year:
-            self.qcd_this_year = 0.0
+        if self.given_from_accounts[0] != year:
             self.stat_charitable_donations = 0
         if self.person.is_deceased:
             # A pledge ends with its donor (an heir who inherits it re-owns it; see Person.die).

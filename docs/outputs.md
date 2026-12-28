@@ -35,7 +35,7 @@ involves no country (no people) carries every country's columns. The data collec
 | Column | Attribute | Set | Owners | Aggregate | Money | Flow | Country | Description |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Year | `year` | | LifeModel | | no | | | The simulated year. |
-| Income | `stat_gross_income` | STATS | Job, StockPlan | sum | yes | yes |  | Gross income made in the year (salary, bonus, RSU vests). |
+| Income | `stat_gross_income` | STATS | ESPP, Job, StockPlan | sum | yes | yes |  | Gross income made in the year (salary, bonus, RSU vests). |
 | Bank Balance | `stat_bank_balance` | STATS | Person | sum | yes |  |  | Bank account balances at year end, after December's bills and the taxes. |
 | Brokerage Balance | `stat_brokerage_balance` | STATS | Person | sum | yes |  |  | Taxable brokerage balances at year end. |
 | 401k Balance | `stat_401k_balance` |  | Job401kAccount | sum | yes |  | US | 401k balances (pre-tax plus Roth) at year end. |

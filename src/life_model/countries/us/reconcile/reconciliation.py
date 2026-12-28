@@ -31,7 +31,7 @@ green, the likely cause:
 * ``unexplained``: none of the above: investigate.
 
 Line mapping (``TaxReturn`` field -> line) follows each year's forms (the line tables of
-``life_model.spec.actuals``). Notable conventions: line 16 is ordinary plus preferential tax (the engine computes
+``life_model.countries.us.reconcile.actuals``). Notable conventions: line 16 is ordinary plus preferential tax (the engine computes
 the exact rate schedule; the IRS Tax Table below $100,000 taxes the midpoint of a $50 row, so line
 16 and the totals after it have a wider green tolerance); line 23 adds the NIIT, the Additional
 Medicare Tax, additional taxes on early distributions and self-employment tax (Schedule 2); each
@@ -54,7 +54,7 @@ from ..profile import us_record
 if TYPE_CHECKING:
     from ....model import LifeModel
     from ....spec import HouseholdSpec
-    from ....spec.actuals import ActualRecords, ReturnActuals
+    from ....spec.actuals import ActualRecords
     from ..tax.return_record import TaxReturn
 
 GREEN, YELLOW, RED, NOT_MODELED = "green", "yellow", "red", "not_modeled"
@@ -254,7 +254,7 @@ def _where(item: ReconciliationLine) -> str:
 
 def form_1040_lines(r: "TaxReturn") -> dict[str, float]:
     """The return's Form 1040 lines by the year's line numbers (only lines the engine computes)."""
-    from ....spec.actuals import line_table_year
+    from .actuals import line_table_year
 
     year = line_table_year(r.year)
     # Standard (with §63(f)) or itemized (after §68): line 12 / 12e.
@@ -364,7 +364,7 @@ def form_1040_lines(r: "TaxReturn") -> dict[str, float]:
 
 def schedule_lines(r: "TaxReturn") -> dict[str, dict[str, float]]:
     """The return's schedule lines the engine computes, by schedule name."""
-    from ....spec.actuals import line_table_year
+    from .actuals import line_table_year
 
     year = line_table_year(r.year)
     hsa_penalty = r.penalties.get("hsa_non_medical", 0.0)
@@ -607,10 +607,12 @@ def run_for_reconciliation(
     return _Year(built.model, year, built)
 
 
-def _returns_for(sim: _Year, records: "ActualRecords") -> "list[tuple[ReturnActuals, TaxReturn | None, str]]":
+def _returns_for(sim: _Year, records: "ActualRecords") -> "list[tuple[Any, TaxReturn | None, str]]":
+    from .actuals import documents_of, models
+
     returns = sim.model.tax_returns.for_year(sim.year)
     pairs = []
-    for actual in records.all_returns():
+    for _, actual in documents_of(records, models().Form1040):
         match = None
         if actual.filer is not None:
             uid = sim.built.people[actual.filer].unique_id
@@ -873,7 +875,15 @@ def reconcile(
         tolerances: Overrides of :data:`TOLERANCES` (same keys).
         checks: Invariant-checker mode for the run (``"strict"``, ``"warn"``, ``"off"``).
     """
-    from ....spec.actuals import FORM_1040_LINES, SCHEDULE_LINES, W2_BOXES, line_table_year
+    from .actuals import (
+        FORM_1040_LINES,
+        FORM_1099_BOXES,
+        SCHEDULE_LINES,
+        W2_BOXES,
+        documents_of,
+        line_table_year,
+        models,
+    )
 
     if actuals is None:
         actuals = (spec.actuals or {}).get(year)
@@ -908,8 +918,8 @@ def reconcile(
         # Without withholding or estimated payments the year's taxes are a December lump: the payment lines have
         # nothing to match (the validator suggests payroll.withholding / estimated_payments).
         lump = sim_return is None or not sim_return.settled_in_april
-        paid_in_year = any(actual_return.form_1040.get(k) for k in ("25a", "25b", "25c", "25d", "26"))
-        for line, amount in actual_return.form_1040.items():
+        paid_in_year = any(actual_return.lines.get(k) for k in ("25a", "25b", "25c", "25d", "26"))
+        for line, amount in actual_return.lines.items():
             unmatched = line in _PAYMENT_LINES and lump and paid_in_year
             cause = "timing" if unmatched else "unmodeled_line" if line not in sim_1040 else None
             note = (
@@ -972,7 +982,7 @@ def reconcile(
             if detail is not None and detail.state != state.state:
                 report.notes.append(f"state return is {state.state} but the model filed in {detail.state}")
 
-    for w2 in actuals.w2:
+    for _, w2 in documents_of(actuals, models().W2):
         person = sim.person(w2.person)
         source = f"{w2.employer} / {w2.person or (person.name if person else '?')}"
         simulated = _w2_simulated(sim, person, w2.employer) if person is not None else {}
@@ -995,10 +1005,8 @@ def reconcile(
                 source=source,
             )
 
-    from ....spec.actuals import FORM_1099_BOXES
-
     returns = sim.model.tax_returns.for_year(year)
-    for item in actuals.form_1099:
+    for _, item in documents_of(actuals, models().InformationReturn):
         sim_return = returns[0] if len(returns) == 1 else None
         simulated = _information_return_simulated(sim, item, sim_return)
         source = " / ".join(part for part in (item.payer, item.account, item.person) if part)

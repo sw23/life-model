@@ -33,5 +33,5 @@ people:
     - kind: self_employed
       business: Example Consulting LLC
       net_profit_annual: 150000
-      sep_ira_contrib_pct: 25
-      sep_account: casey_sep
+  contribution_plans:
+    - {account: casey_sep, profit_pct: 25}

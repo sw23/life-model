@@ -54,6 +54,13 @@ class InsuranceClaim:
 
 
 class Insurance(LifeModelAgent):
+    """A policy other than life insurance: a yearly premium, and claims for covered losses up to the coverage amount
+    less the deductible.
+
+    Health, disability and long-term care policies have terms of their own, so each is a class:
+    :class:`HealthInsurance`, :class:`DisabilityInsurance` and :class:`LongTermCareInsurance`. ``Insurance`` itself is
+    any other type (auto, home, renters, umbrella, flood, earthquake)."""
+
     def __init__(
         self,
         owner: Person,
@@ -67,60 +74,27 @@ class Insurance(LifeModelAgent):
         premium_increase_pct: float | None = None,
         max_claims_per_year: int | None = None,
         *,
-        oop_max_annual: float | None = None,
-        coinsurance_pct: float | None = None,
-        benefit_pct: float | None = None,
-        benefit_max_monthly: float | None = None,
-        elimination_months: int = 3,
-        benefit_end_age: float | None = None,
-        benefits_taxable: bool = False,
-        marketplace=None,
-        benefit_growth_pct: float = 0.0,
-        lifetime_benefit_max: float | None = None,
-        waive_premium_in_claim: bool = True,
         jurisdiction: "Jurisdiction | str | None" = None,
         currency: str | None = None,
     ):
-        """Models insurance coverage for a person
+        """Insurance
 
         Args:
             owner: The person who owns this insurance
-            insurance_type: Type of insurance
+            insurance_type: Type of insurance (one without a class of its own)
             company: Insurance company name
             premium_annual: Annual premium cost
             coverage_amount: Coverage amount/limit
             deductible: Insurance deductible amount
             coverage_start_age: Age when coverage starts (None for immediate)
             coverage_end_age: Age when coverage ends (None for lifetime)
-            premium_increase_pct: Annual premium increase percentage. Configured default if None
-               .
+            premium_increase_pct: Annual premium increase percentage. Configured default if None.
             max_claims_per_year: Maximum claims allowed per year. Configured default if None.
-            oop_max_annual: HEALTH: the out-of-pocket maximum per year (keyword-only). With
-                it or ``coinsurance_pct`` the policy caps the person's ``MedicalCosts``: they pay the
-                year's costs up to ``deductible``, then ``coinsurance_pct`` of the rest, at most
-                ``oop_max_annual``.
-            coinsurance_pct: HEALTH: the person's share of costs above the deductible (100 when unset).
-            benefit_pct: DISABILITY: the share of pre-disability pay replaced (e.g. 60).
-            benefit_max_monthly: DISABILITY: the monthly benefit cap.
-            elimination_months: DISABILITY: months from the disability before benefits start.
-                LONG_TERM_CARE: care months before benefits start, met once over every episode.
-            benefit_end_age: DISABILITY: age benefits stop (``coverage_end_age``, else 65, when unset).
-            benefits_taxable: DISABILITY: True when the premiums were paid by the employer or pre-tax
-                (benefits are then taxable income, IRC §104(a)(3), §105(a)); False (default): an
-                individually paid policy, whose benefits are tax-free.
-            marketplace: HEALTH bought with a subsidy from the health system of the country the policy is in
-                (keyword-only), such as the U.S. ACA marketplace's
-                :class:`~life_model.countries.us.tax.ptc.MarketplaceCoverage`: the premium is paid a twelfth a month while
-                coverage is active, net of the system's advance subsidy
-                (:meth:`~life_model.health_system.HealthSystem.advance_premium_credit`; the U.S. figures the
-                year's premium tax credit on the return, Form 8962).
-            benefit_growth_pct: LONG_TERM_CARE: an inflation rider (keyword-only): the annual benefit
-                (``coverage_amount``) and the lifetime maximum grow by this percent a year, compounded
-                from the policy's first year.
-            lifetime_benefit_max: LONG_TERM_CARE: the policy's lifetime benefit pool (None: unlimited).
-            waive_premium_in_claim: LONG_TERM_CARE: no premium is due for a year that starts while
-                benefits are being paid (default True).
+            jurisdiction, currency: The policy's country (default: the owner's residence) and its currency.
         """
+        own = _OWN_CLASSES.get(insurance_type)
+        if own is not None and not isinstance(self, own):
+            raise ValueError(f"a {insurance_type.name} policy is a {own.__name__}, not an Insurance")
         person, annual_premium, premium_increase_rate = owner, premium_annual, premium_increase_pct
         super().__init__(cast(LifeModel, person.model))
         assign_situs(self, person, jurisdiction=jurisdiction, currency=currency)
@@ -154,28 +128,6 @@ class Insurance(LifeModelAgent):
         self.stat_claims_paid_out = 0.0
         self.stat_deductibles_paid = 0.0
 
-        self.oop_max_annual = oop_max_annual
-        self.coinsurance_pct = coinsurance_pct
-        self.benefit_pct = benefit_pct
-        self.benefit_max_monthly = benefit_max_monthly
-        self.elimination_months = elimination_months
-        self.benefit_end_age = benefit_end_age
-        self.benefits_taxable = benefits_taxable
-        self.benefit_growth_pct = benefit_growth_pct
-        self.lifetime_benefit_max = lifetime_benefit_max
-        self.waive_premium_in_claim = waive_premium_in_claim
-        #: DISABILITY: the claim's ``(month index it pays from, monthly benefit)`` once disabled.
-        self.disability_claim: tuple[int, float] | None = None
-        self.stat_disability_benefits = 0.0
-        if marketplace is not None and insurance_type != InsuranceType.HEALTH:
-            raise ValueError("marketplace coverage is a HEALTH policy")
-        self.marketplace = marketplace
-        #: This year's covered months as the subsidy's health system records them (the U.S.: ``(enrollment premium,
-        #: SLCSP premium, advance credit)``, Form 1095-A).
-        self.ptc_months: list[tuple[float, float, float]] = []
-        #: The subsidy's yearly estimate ``(year, monthly amount)``, kept by its health system.
-        self._advance_estimate: tuple[int, float] | None = None
-
         # Register with model
         self.model.registries.general_insurance_policies.register(person, self)
 
@@ -193,89 +145,10 @@ class Insurance(LifeModelAgent):
         """Years the policy has been active"""
         return self.model.year - self.policy_start_year
 
-    # --- long-term care: benefit growth, lifetime pool, premium waiver ---
-
-    @property
-    def benefit_growth_factor(self) -> float:
-        """The inflation rider's growth of the benefit since the policy's first year (1 without a rider)."""
-        return (1 + self.benefit_growth_pct / 100) ** max(0, self.years_active)
-
     @property
     def claim_limit(self) -> float:
-        """The most one claim can be for: the coverage amount, grown by any inflation rider."""
-        return self.coverage_amount * self.benefit_growth_factor
-
-    @property
-    def lifetime_benefit_remaining(self) -> float:
-        """What the lifetime maximum (grown by any inflation rider) has left (infinite when unlimited)."""
-        if self.lifetime_benefit_max is None:
-            return math.inf
-        return max(0.0, self.lifetime_benefit_max * self.benefit_growth_factor - self.stat_claims_paid_out)
-
-    def _premium_waived(self) -> bool:
-        """A long-term-care premium is waived while the policy is paying benefits."""
-        if self.insurance_type != InsuranceType.LONG_TERM_CARE or not self.waive_premium_in_claim:
-            return False
-        if self.lifetime_benefit_remaining <= 0:
-            return False
-        return any(care.receiving_benefits(self.elimination_months) for care in self.person.long_term_care)
-
-    # --- health: cost sharing (deductible, coinsurance, out-of-pocket maximum) ---
-
-    @property
-    def caps_medical_costs(self) -> bool:
-        """Whether this is a HEALTH policy with cost sharing that limits the person's medical costs."""
-        return self.insurance_type == InsuranceType.HEALTH and (
-            self.oop_max_annual is not None or self.coinsurance_pct is not None
-        )
-
-    def out_of_pocket(self, gross: float) -> float:
-        """The person's share of ``gross`` covered costs in a year: the deductible, then coinsurance,
-        capped at the out-of-pocket maximum."""
-        share = 1.0 if self.coinsurance_pct is None else self.coinsurance_pct / 100
-        paid = min(gross, self.deductible) + share * max(0.0, gross - self.deductible)
-        return paid if self.oop_max_annual is None else min(paid, self.oop_max_annual)
-
-    # --- disability: income replacement ---
-
-    def start_disability_claim(self, monthly_pay: float | None = None) -> float:
-        """Open a disability claim now: the benefit (``benefit_pct`` of ``monthly_pay``, default the
-        person's current base pay, up to ``benefit_max_monthly``) is paid monthly from the end of the
-        elimination period. Returns the monthly benefit (0 when the policy is not disability income)."""
-        if self.insurance_type != InsuranceType.DISABILITY or not self.benefit_pct or not self.is_coverage_active:
-            return 0.0
-        if monthly_pay is None:
-            monthly_pay = sum(job.salary.base for job in self.person.jobs if not job.retired) / 12
-        benefit = monthly_pay * self.benefit_pct / 100
-        if self.benefit_max_monthly is not None:
-            benefit = min(benefit, self.benefit_max_monthly)
-        self.disability_claim = (month_index(self.model.year, self.model.month) + self.elimination_months, benefit)
-        self.model.event_log.add(
-            Event(
-                f"{self.person.name} filed a disability claim with {self.company}: "
-                f"{self.model.format_money(benefit)}/month after "
-                f"{self.elimination_months} months"
-            )
-        )
-        return benefit
-
-    def _pay_disability_benefit(self) -> None:
-        if self.disability_claim is None or self.person.is_deceased:
-            return
-        start, benefit = self.disability_claim
-        end_age = self.benefit_end_age if self.benefit_end_age is not None else (self.coverage_end_age or 65)
-        if month_index(self.model.year, self.model.month) < start or self.person.age_years_fractional >= end_age:
-            return
-        if self.benefits_taxable:
-            self.person.income.add(IncomeType.ORDINARY, benefit, source="disability_benefits", origin=self)
-        self.person.receive_cash(
-            benefit,
-            source=f"{self.company} (disability insurance)",
-            kind=FlowKind.BENEFIT,
-            cause="disability benefit",
-            currency=self.currency,
-        )
-        self.stat_disability_benefits = snap_money(self.stat_disability_benefits + benefit)
+        """The most one claim can be for: the coverage amount."""
+        return self.coverage_amount
 
     def pay_premium(self) -> bool:
         """Charge the annual premium through the tax unit's bill path (once a year, in the first
@@ -448,20 +321,102 @@ class Insurance(LifeModelAgent):
             self.annual_premium *= 1 + self.premium_increase_rate / 100
 
     def pre_step(self):
-        """Pay the annual premium in the first month of each year (January, or the start month); a
-        disability claim's monthly benefit (premiums are waived while it is open). Subsidized coverage pays
-        a twelfth of the premium each covered month, net of the advance subsidy."""
+        """Pay the annual premium in the first month of each year (January, or the start month)."""
+        if self.model.is_year_start and self.is_coverage_active:
+            self.pay_premium()
+
+    def _repr_html_(self):
+        desc = "<ul>"
+        desc += f"<li>Type: {self.insurance_type.value}</li>"
+        desc += f"<li>Company: {html.escape(self.company)}</li>"
+        desc += f"<li>Annual Premium: ${self.annual_premium:,.2f}</li>"
+        desc += f"<li>Coverage: ${self.coverage_amount:,.2f}</li>"
+        desc += f"<li>Deductible: ${self.deductible:,.2f}</li>"
+        desc += f"<li>Status: {'Active' if self.is_coverage_active else 'Inactive'}</li>"
+        desc += f"<li>Claims Filed: {self.stat_claims_filed}</li>"
+        desc += f"<li>Total Payouts: ${self.stat_claims_paid_out:,.2f}</li>"
+        desc += "</ul>"
+        return desc
+
+
+class HealthInsurance(Insurance):
+    """A health policy the person pays for themselves (a job's premiums are payroll deductions)."""
+
+    def __init__(
+        self,
+        owner: Person,
+        company: str,
+        premium_annual: float,
+        coverage_amount: float,
+        deductible: float = 0,
+        coverage_start_age: int | None = None,
+        coverage_end_age: int | None = None,
+        premium_increase_pct: float | None = None,
+        max_claims_per_year: int | None = None,
+        *,
+        oop_max_annual: float | None = None,
+        coinsurance_pct: float | None = None,
+        marketplace=None,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
+    ):
+        """HealthInsurance
+
+        The arguments every policy has are :class:`Insurance`'s.
+
+        Args:
+            oop_max_annual: The out-of-pocket maximum per year. With it or ``coinsurance_pct`` the policy caps the
+                person's ``MedicalCosts``: they pay the year's costs up to ``deductible``, then
+                ``coinsurance_pct`` of the rest, at most ``oop_max_annual``.
+            coinsurance_pct: The person's share of costs above the deductible (100 when unset).
+            marketplace: A subsidy from the health system of the country the policy is in, such as the U.S. ACA
+                marketplace's :class:`~life_model.countries.us.tax.ptc.MarketplaceCoverage`: the premium is paid a
+                twelfth a month while coverage is active, net of the system's advance subsidy
+                (:meth:`~life_model.health_system.HealthSystem.advance_premium_credit`; the U.S. figures the
+                year's premium tax credit on the return, Form 8962).
+        """
+        super().__init__(
+            owner,
+            InsuranceType.HEALTH,
+            company,
+            premium_annual,
+            coverage_amount,
+            deductible,
+            coverage_start_age,
+            coverage_end_age,
+            premium_increase_pct,
+            max_claims_per_year,
+            jurisdiction=jurisdiction,
+            currency=currency,
+        )
+        self.oop_max_annual = oop_max_annual
+        self.coinsurance_pct = coinsurance_pct
+        self.marketplace = marketplace
+        #: This year's covered months as the subsidy's health system records them (the U.S.: ``(enrollment premium,
+        #: SLCSP premium, advance credit)``, Form 1095-A).
+        self.ptc_months: list[tuple[float, float, float]] = []
+        #: The subsidy's yearly estimate ``(year, monthly amount)``, kept by its health system.
+        self._advance_estimate: tuple[int, float] | None = None
+
+    @property
+    def caps_medical_costs(self) -> bool:
+        """Whether the policy has cost sharing that limits the person's medical costs."""
+        return self.oop_max_annual is not None or self.coinsurance_pct is not None
+
+    def out_of_pocket(self, gross: float) -> float:
+        """The person's share of ``gross`` covered costs in a year: the deductible, then coinsurance,
+        capped at the out-of-pocket maximum."""
+        share = 1.0 if self.coinsurance_pct is None else self.coinsurance_pct / 100
+        paid = min(gross, self.deductible) + share * max(0.0, gross - self.deductible)
+        return paid if self.oop_max_annual is None else min(paid, self.oop_max_annual)
+
+    def pre_step(self):
+        """Pay the year's premium in its first month, or, for subsidized coverage, a twelfth of it each covered
+        month, net of the advance subsidy."""
         if self.marketplace is not None:
             self._marketplace_month()
-            return
-        if self.model.is_year_start and self.is_coverage_active and self.disability_claim is None:
-            if self._premium_waived():
-                self.model.event_log.add(
-                    Event(f"{self.person.name}'s {self.company} long-term-care premium is waived during the claim")
-                )
-            else:
-                self.pay_premium()
-        self._pay_disability_benefit()
+        else:
+            super().pre_step()
 
     def _marketplace_month(self) -> None:
         """A covered month of a subsidized policy: the policy's health system pays its advance subsidy toward the
@@ -476,15 +431,203 @@ class Insurance(LifeModelAgent):
         self.person.spending.add_expense(premium - advance, category="insurance_premium", currency=self.currency)
         self.stat_premiums_paid += premium - advance
 
-    def _repr_html_(self):
-        desc = "<ul>"
-        desc += f"<li>Type: {self.insurance_type.value}</li>"
-        desc += f"<li>Company: {html.escape(self.company)}</li>"
-        desc += f"<li>Annual Premium: ${self.annual_premium:,.2f}</li>"
-        desc += f"<li>Coverage: ${self.coverage_amount:,.2f}</li>"
-        desc += f"<li>Deductible: ${self.deductible:,.2f}</li>"
-        desc += f"<li>Status: {'Active' if self.is_coverage_active else 'Inactive'}</li>"
-        desc += f"<li>Claims Filed: {self.stat_claims_filed}</li>"
-        desc += f"<li>Total Payouts: ${self.stat_claims_paid_out:,.2f}</li>"
-        desc += "</ul>"
-        return desc
+
+class DisabilityInsurance(Insurance):
+    """A disability policy: it replaces part of the person's pay once they are disabled."""
+
+    def __init__(
+        self,
+        owner: Person,
+        company: str,
+        premium_annual: float,
+        coverage_amount: float,
+        deductible: float = 0,
+        coverage_start_age: int | None = None,
+        coverage_end_age: int | None = None,
+        premium_increase_pct: float | None = None,
+        max_claims_per_year: int | None = None,
+        *,
+        benefit_pct: float | None = None,
+        benefit_max_monthly: float | None = None,
+        elimination_months: int = 3,
+        benefit_end_age: float | None = None,
+        premiums_pretax: bool = False,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
+    ):
+        """DisabilityInsurance
+
+        The arguments every policy has are :class:`Insurance`'s.
+
+        Args:
+            benefit_pct: The share of pre-disability pay replaced (e.g. 60).
+            benefit_max_monthly: The monthly benefit cap.
+            elimination_months: Months from the disability before benefits start.
+            benefit_end_age: Age benefits stop (``coverage_end_age``, else 65, when unset).
+            premiums_pretax: True when the premiums were paid by the employer or pre-tax (benefits are then taxable
+                income, IRC §104(a)(3), §105(a)); False (default): an individually paid policy, whose benefits are
+                tax-free.
+        """
+        super().__init__(
+            owner,
+            InsuranceType.DISABILITY,
+            company,
+            premium_annual,
+            coverage_amount,
+            deductible,
+            coverage_start_age,
+            coverage_end_age,
+            premium_increase_pct,
+            max_claims_per_year,
+            jurisdiction=jurisdiction,
+            currency=currency,
+        )
+        self.benefit_pct = benefit_pct
+        self.benefit_max_monthly = benefit_max_monthly
+        self.elimination_months = elimination_months
+        self.benefit_end_age = benefit_end_age
+        self.premiums_pretax = premiums_pretax
+        #: The claim's ``(month index it pays from, monthly benefit)`` once disabled.
+        self.disability_claim: tuple[int, float] | None = None
+        self.stat_disability_benefits = 0.0
+
+    def start_disability_claim(self, monthly_pay: float | None = None) -> float:
+        """Open a disability claim now: the benefit (``benefit_pct`` of ``monthly_pay``, default the
+        person's current base pay, up to ``benefit_max_monthly``) is paid monthly from the end of the
+        elimination period. Returns the monthly benefit (0 for a policy without one, or not in force)."""
+        if not self.benefit_pct or not self.is_coverage_active:
+            return 0.0
+        if monthly_pay is None:
+            monthly_pay = sum(job.salary.base for job in self.person.jobs if not job.retired) / 12
+        benefit = monthly_pay * self.benefit_pct / 100
+        if self.benefit_max_monthly is not None:
+            benefit = min(benefit, self.benefit_max_monthly)
+        self.disability_claim = (month_index(self.model.year, self.model.month) + self.elimination_months, benefit)
+        self.model.event_log.add(
+            Event(
+                f"{self.person.name} filed a disability claim with {self.company}: "
+                f"{self.model.format_money(benefit)}/month after "
+                f"{self.elimination_months} months"
+            )
+        )
+        return benefit
+
+    def _pay_disability_benefit(self) -> None:
+        if self.disability_claim is None or self.person.is_deceased:
+            return
+        start, benefit = self.disability_claim
+        end_age = self.benefit_end_age if self.benefit_end_age is not None else (self.coverage_end_age or 65)
+        if month_index(self.model.year, self.model.month) < start or self.person.age_years_fractional >= end_age:
+            return
+        if self.premiums_pretax:
+            self.person.income.add(IncomeType.ORDINARY, benefit, source="disability_benefits", origin=self)
+        self.person.receive_cash(
+            benefit,
+            source=f"{self.company} (disability insurance)",
+            kind=FlowKind.BENEFIT,
+            cause="disability benefit",
+            currency=self.currency,
+        )
+        self.stat_disability_benefits = snap_money(self.stat_disability_benefits + benefit)
+
+    def pre_step(self):
+        """Pay the year's premium in its first month (none once a claim is open), and receive an open claim's
+        monthly benefit."""
+        if self.disability_claim is None:
+            super().pre_step()
+        self._pay_disability_benefit()
+
+
+class LongTermCareInsurance(Insurance):
+    """A long-term care policy: ``coverage_amount`` is the yearly benefit while the person needs care."""
+
+    def __init__(
+        self,
+        owner: Person,
+        company: str,
+        premium_annual: float,
+        coverage_amount: float,
+        deductible: float = 0,
+        coverage_start_age: int | None = None,
+        coverage_end_age: int | None = None,
+        premium_increase_pct: float | None = None,
+        max_claims_per_year: int | None = None,
+        *,
+        elimination_months: int = 3,
+        benefit_growth_pct: float = 0.0,
+        lifetime_benefit_max: float | None = None,
+        waive_premium_in_claim: bool = True,
+        jurisdiction: "Jurisdiction | str | None" = None,
+        currency: str | None = None,
+    ):
+        """LongTermCareInsurance
+
+        The arguments every policy has are :class:`Insurance`'s.
+
+        Args:
+            elimination_months: Care months before benefits start, met once over every episode.
+            benefit_growth_pct: An inflation rider: the annual benefit (``coverage_amount``) and the lifetime
+                maximum grow by this percent a year, compounded from the policy's first year.
+            lifetime_benefit_max: The policy's lifetime benefit pool (None: unlimited).
+            waive_premium_in_claim: No premium is due for a year that starts while benefits are being paid
+                (default True).
+        """
+        super().__init__(
+            owner,
+            InsuranceType.LONG_TERM_CARE,
+            company,
+            premium_annual,
+            coverage_amount,
+            deductible,
+            coverage_start_age,
+            coverage_end_age,
+            premium_increase_pct,
+            max_claims_per_year,
+            jurisdiction=jurisdiction,
+            currency=currency,
+        )
+        self.elimination_months = elimination_months
+        self.benefit_growth_pct = benefit_growth_pct
+        self.lifetime_benefit_max = lifetime_benefit_max
+        self.waive_premium_in_claim = waive_premium_in_claim
+
+    @property
+    def benefit_growth_factor(self) -> float:
+        """The inflation rider's growth of the benefit since the policy's first year (1 without a rider)."""
+        return (1 + self.benefit_growth_pct / 100) ** max(0, self.years_active)
+
+    @property
+    def claim_limit(self) -> float:
+        """The most one claim can be for: the coverage amount, grown by any inflation rider."""
+        return self.coverage_amount * self.benefit_growth_factor
+
+    @property
+    def lifetime_benefit_remaining(self) -> float:
+        """What the lifetime maximum (grown by any inflation rider) has left (infinite when unlimited)."""
+        if self.lifetime_benefit_max is None:
+            return math.inf
+        return max(0.0, self.lifetime_benefit_max * self.benefit_growth_factor - self.stat_claims_paid_out)
+
+    @property
+    def premium_waived(self) -> bool:
+        """Whether no premium is due because the policy is paying benefits."""
+        if not self.waive_premium_in_claim or self.lifetime_benefit_remaining <= 0:
+            return False
+        return any(care.receiving_benefits(self.elimination_months) for care in self.person.long_term_care)
+
+    def pre_step(self):
+        """Pay the year's premium in its first month, unless it is waived."""
+        if self.model.is_year_start and self.is_coverage_active and self.premium_waived:
+            self.model.event_log.add(
+                Event(f"{self.person.name}'s {self.company} long-term-care premium is waived during the claim")
+            )
+        else:
+            super().pre_step()
+
+
+#: The types of insurance with a class of their own.
+_OWN_CLASSES: dict[InsuranceType, type[Insurance]] = {
+    InsuranceType.HEALTH: HealthInsurance,
+    InsuranceType.DISABILITY: DisabilityInsurance,
+    InsuranceType.LONG_TERM_CARE: LongTermCareInsurance,
+}

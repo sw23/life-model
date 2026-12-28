@@ -20,15 +20,15 @@ and splits `24`):
 ```yaml
 actuals:
   2025:
-    form_1040: {"1a": 85400, "2b": 412, "9": 85812, "11a": 85812, "11b": 85812, "12e": 15750,
+    documents:
+      - form: "1040"
+        lines: {"1a": 85400, "2b": 412, "9": 85812, "11a": 85812, "11b": 85812, "12e": 15750,
                 "14": 15750, "15": 70062, "16": 10308, "24": 10308, "25a": 11200, "34": 892}
-    schedules:
-      "1": {"21": 1850, "26": 1850}
-      A: {"5e": 12000, "17": 31000}
-    w2:
-      - {person: alex, employer: Example Analytics, boxes: {"1": 85400, "2": 11200, "3": 92000,
-                                                             "5": 92000}, box12: {D: 6600}}
-    form_1099:
+        schedules:
+          "1": {"21": 1850, "26": 1850}
+          A: {"5e": 12000, "17": 31000}
+      - {form: W-2, person: alex, employer: Example Analytics,
+         boxes: {"1": 85400, "2": 11200, "3": 92000, "5": 92000}, box12: {D: 6600}}
       - {form: 1099-INT, person: alex, account: alex_savings, boxes: {"1": 412}}
     paystub:
       - {person: alex, gross_monthly: 7666.67, pretax_deductions_monthly: {401k: 550, health: 180}}
@@ -36,8 +36,9 @@ actuals:
     spending: {living_annual: 31000}
 ```
 
-A household that files several returns (married filing separately, several single adults) lists
-them under `returns: [{filer: <person id>, form_1040: ..., schedules: ...}]`. The builder ignores
+The `documents` are the tax forms, which each country's pack defines; the rest of the records is the same everywhere.
+A state return goes on the 1040 it was filed with (`state_return`). A household that files several returns (married
+filing separately, several single adults) lists a `form: "1040"` for each, with its `filer`. The builder ignores
 `actuals`; the validator checks every line name against that year's forms and every person and
 account id. Real documents belong in `my-models/` (git-ignored): a separate actuals file works too
 (`--actuals FILE`, holding `{2025: {...}}` or one year's records).

@@ -39,10 +39,8 @@ def _closing_costs(model: LifeModel, price: float, percent: float | None) -> flo
 
 
 @dataclass(frozen=True)
-class MortgageRenewalState:
-    """The PMI schedule and acquisition debt limits carried through a renewal. ``grandfathered_cap`` is the largest of
-    the mortgage's grandfathered caps for the systems taxing the borrower (``Mortgage.grandfathered_caps``; every cap
-    that exists has the same size); a loan resumed from it gives it to every tax system with a grandfather month."""
+class OriginalSchedule:
+    """The payment schedule a renewed mortgage was taken out on: its mortgage insurance ends by it."""
 
     original_amount: float
     rate_pct: float
@@ -50,8 +48,6 @@ class MortgageRenewalState:
     term_months: int
     payments_made: int
     origination: str | None
-    acquisition_cap: float | None
-    grandfathered_cap: float
 
 
 class Home(LifeModelAgent):
@@ -726,7 +722,9 @@ class Mortgage(Loan):
         extra_principal_monthly: float = 0.0,
         schedule: str = "contract",
         rate_compounding: MortgageRateCompounding = "monthly",
-        renewal_state: MortgageRenewalState | None = None,
+        original_schedule: OriginalSchedule | None = None,
+        acquisition_debt: float | None = None,
+        grandfathered_debt: float | None = None,
         prepayment_privilege: MortgagePrepaymentPrivilege | None = None,
         pmi: bool = True,
         pmi_monthly: float | None = None,
@@ -758,7 +756,13 @@ class Mortgage(Loan):
             extra_principal_monthly (float, optional): Extra principal paid every month.
             schedule (str, optional): ``"contract"`` (default) or ``"statement"`` (trust a current balance
                 above the original schedule; see :mod:`life_model.debt.terms`).
-            renewal_state (MortgageRenewalState, optional): Saved PMI schedule and tax limits on a renewed loan.
+            original_schedule (OriginalSchedule, optional): On a renewed loan, the schedule before its first
+                renewal, which the end of the mortgage insurance follows.
+            acquisition_debt (float, optional): The part of the balance borrowed to buy, build or improve the home
+                (:attr:`acquisition_cap`). Defaults to all of it.
+            grandfathered_debt (float, optional): The part of the balance under an earlier interest-deduction limit
+                on a loan refinanced or renewed since, given to every tax system with a grandfather month. Defaults
+                to the balance when the loan was taken out by a system's grandfather month.
             pmi (bool, optional): False: the loan carries no private mortgage insurance (e.g. it was cancelled
                 already, or a lender-paid or piggyback loan). Defaults to True.
             pmi_monthly (float, optional): The statement's monthly PMI premium instead of the configured rate
@@ -800,17 +804,18 @@ class Mortgage(Loan):
         self._set_terms(as_of=None, **{**self._term_inputs, "origination": None})
         #: The most of the balance that is acquisition debt (None: all of it); a refinance's cash-out
         #: beyond the old balance is not, unless it paid for improvements (IRC §163(h)(3)(B)).
-        self.acquisition_cap = None if renewal_state is None else renewal_state.acquisition_cap
+        self.acquisition_cap = acquisition_debt
         # What a tax system's grandfathered balance is figured from (grandfathered_cap_for): the balance a system
-        # that grandfathers the loan keeps (the principal at origination, or a renewal state's carried cap; a
+        # that grandfathers the loan keeps (the principal at origination, or the carried ``grandfathered_debt``; a
         # refinance lowers it to the refinanced acquisition debt; None: no balance), the month the debt was incurred
-        # (None with a balance: a renewal state's, which every system with a grandfather month keeps), and caps set
+        # (None with a balance: a carried one, which every system with a grandfather month keeps), and caps set
         # for a country directly.
         self._grandfathered_balance: float | None = None
         self._grandfathered_since: tuple[int, int] | None = None
         self._caps_set: dict[str, float] = {}
-        self._renewal_baseline = renewal_state
-        self._renewal_opening_payments = self.payments_made if renewal_state is not None else 0
+        self._grandfathered_input = grandfathered_debt
+        self._renewal_baseline = original_schedule
+        self._renewal_opening_payments = self.payments_made if original_schedule is not None else 0
 
         # Interest charged this year, accumulated payment by payment from each year start (the
         # itemized mortgage-interest deduction reads it). Until the first year starts it holds the
@@ -852,9 +857,10 @@ class Mortgage(Loan):
         baseline = self._renewal_baseline
         if baseline is not None:
             self._renewal_opening_payments = self.payments_made
-            self._grandfathered_balance, self._grandfathered_since = baseline.grandfathered_cap, None
-        elif self.origination is not None:
-            self._grandfathered_balance, self._grandfathered_since = self.principal, self.origination
+        if self._grandfathered_input is not None:
+            self._grandfathered_balance, self._grandfathered_since = self._grandfathered_input, None
+        elif self.borrowed is not None:
+            self._grandfathered_balance, self._grandfathered_since = self.principal, self.borrowed
 
     def _grandfathered_by(self, country: str) -> float | None:
         """The balance ``country``'s tax system grandfathers, or None when it does not grandfather the loan: a cap
@@ -877,8 +883,8 @@ class Mortgage(Loan):
         mortgage's currency: the balance at origination (a refinance keeps it up to the refinanced balance) when the
         debt was incurred on or before the system's grandfather month
         (:meth:`~life_model.tax_system.TaxSystem.mortgage_grandfather_month`; the U.S.: 2017-12-15 and the $1M limit),
-        0 otherwise. Only that system is asked, so the cap does not depend on where the borrower lives. A renewed
-        loan's carried cap goes to every system with a grandfather month; :meth:`set_grandfathered_cap` sets one."""
+        0 otherwise. Only that system is asked, so the cap does not depend on where the borrower lives. A
+        carried ``grandfathered_debt`` goes to every system with a grandfather month; :meth:`set_grandfathered_cap` sets one."""
         cap = self._grandfathered_by(country)
         return 0.0 if cap is None else cap
 
@@ -1060,7 +1066,7 @@ class Mortgage(Loan):
     @property
     def borrowed(self) -> "tuple[int, int] | None":
         """``(year, month)`` the outstanding debt was borrowed: a renewed mortgage's is the origination of the
-        schedule it renewed (its renewal state's), since a renewal borrows nothing; otherwise the origination."""
+        schedule it renewed (:attr:`original_schedule`), since a renewal borrows nothing; otherwise the origination."""
         baseline = self._renewal_baseline
         if baseline is None:
             return self.origination
@@ -1069,17 +1075,29 @@ class Mortgage(Loan):
         return parse_origination(baseline.origination)
 
     @property
-    def renewal_state(self) -> MortgageRenewalState | None:
-        """PMI schedule progress and acquisition limits to save alongside the servicing schedule."""
+    def original_schedule(self) -> OriginalSchedule | None:
+        """On a renewed loan, the schedule before its first renewal with the payments made since; None on any other."""
         baseline = self._renewal_baseline
         if baseline is None:
             return None
         return replace(
             baseline,
             payments_made=baseline.payments_made + self.payments_made - self._renewal_opening_payments,
-            acquisition_cap=self.acquisition_cap,
-            grandfathered_cap=max(self.grandfathered_caps.values(), default=0.0),
         )
+
+    @property
+    def carried_grandfathered_debt(self) -> float | None:
+        """The ``grandfathered_debt`` that resumes this loan: the largest of its :attr:`grandfathered_caps` (every cap
+        that exists has the same size), or None when the month it was taken out tells it (a loan never refinanced or
+        renewed)."""
+        if (
+            self._grandfathered_input is None
+            and self._renewal_baseline is None
+            and not self._caps_set
+            and self._grandfathered_since == self.origination
+        ):
+            return None
+        return max(self.grandfathered_caps.values(), default=0.0)
 
     def pmi_termination_reached(self, home_value: float, termination_ltv: float) -> bool:
         """Whether the PMI schedule reached its midpoint or the scheduled termination balance."""
@@ -1125,15 +1143,13 @@ class Mortgage(Loan):
         rate = mortgage_rate_on_monthly_basis(rate_pct, rate_compounding)
         effective_date = date(self.model.year, self.model.month, 1)
         origin = self.origination
-        self._renewal_baseline = self.renewal_state or MortgageRenewalState(
+        self._renewal_baseline = self.original_schedule or OriginalSchedule(
             original_amount=self.loan_amount,
             rate_pct=self.yearly_interest_rate,
             payment_monthly=self.monthly_payment,
             term_months=self.term_months,
             payments_made=self.payments_made,
             origination=None if origin is None else f"{origin[0]}-{origin[1]:02d}",
-            acquisition_cap=self.acquisition_cap,
-            grandfathered_cap=max(self.grandfathered_caps.values(), default=0.0),
         )
         # Payment one is in this month; snapshots use the actual count of payments made.
         self._reset_loan_schedule(self.principal, rate, remaining)

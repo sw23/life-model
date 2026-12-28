@@ -192,10 +192,10 @@ class TestHouseholdGoldens(unittest.TestCase):
         # The filed return reports $1,500 more interest (a 1099-INT the spec is missing) and a $1,000
         # child and dependent care credit the engine does not compute (Schedule 3 line 2).
         for line in ("2b", "9", "11a", "11b", "15"):
-            actuals["form_1040"][line] += 1500
-        actuals["form_1040"]["20"] = 1000
-        actuals["form_1040"]["21"] += 1000
-        actuals["schedules"]["3"] = {"2": 1000, "8": 1000}
+            actuals["documents"][0]["lines"][line] += 1500
+        actuals["documents"][0]["lines"]["20"] = 1000
+        actuals["documents"][0]["lines"]["21"] += 1000
+        actuals["documents"][0]["schedules"]["3"] = {"2": 1000, "8": 1000}
         _, report = run_golden(directory, actuals)
         interest = report.find("1040", "2b")
         self.assertEqual((interest.status, interest.cause), (RED, "missing_income_source"))

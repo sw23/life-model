@@ -20,7 +20,7 @@ from ..config.financial_config import default_financial_config
 from ..config.models import UnknownStateError
 from ..dependents.child import Child
 from ..dependents.dependent import Dependent
-from ..insurance.general_insurance import Insurance, InsuranceType
+from ..insurance.general_insurance import HealthInsurance
 from ..invariants import check_model
 from ..model import LifeModel
 from ..people.family import Family
@@ -271,7 +271,8 @@ class TestEstimatedPayments(unittest.TestCase):
 
     def test_quarterly_payments_post_on_the_due_months(self):
         model = LifeModel(start_year=2025, end_year=2026, checks="strict")
-        person = _person(model, state="TX", estimated_payments=EstimatedPayments(quarterly=3000, prior_year_tax=10000))
+        person = _person(model, state="TX")
+        person.estimated_payments = EstimatedPayments(quarterly=3000, prior_year_tax=10000)
         _job(person, 100000, withholding=None)
         model.run()
         taxes = _tax_entries(model)
@@ -284,11 +285,8 @@ class TestEstimatedPayments(unittest.TestCase):
 
     def test_safe_harbor_policy_pays_last_years_tax(self):
         model = LifeModel(start_year=2025, end_year=2026, checks="strict")
-        person = _person(
-            model,
-            state="TX",
-            estimated_payments=EstimatedPayments(policy="safe_harbor", prior_year_tax=8000, prior_year_agi=90000),
-        )
+        person = _person(model, state="TX")
+        person.estimated_payments = EstimatedPayments(policy="safe_harbor", prior_year_tax=8000, prior_year_agi=90000)
         _job(person, 100000, withholding=None)
         model.run()
         r = model.tax_returns[2025]
@@ -375,9 +373,8 @@ class TestPremiumTaxCredit(unittest.TestCase):
         b = _person(model, "Ben", age=59, family=family, state="TX", bank=None)
         a.get_married(b)
         _job(b, 50000, withholding=None)
-        Insurance(
+        HealthInsurance(
             a,
-            InsuranceType.HEALTH,
             "Marketplace",
             premium_annual=18000,
             coverage_amount=1e6,
@@ -458,7 +455,8 @@ class TestResidency(unittest.TestCase):
 class TestQualifyingSurvivingSpouseAndDependents(unittest.TestCase):
     def test_qss_for_two_years_then_head_of_household(self):
         model = LifeModel(start_year=2025, end_year=2027)
-        person = _person(model, "Wren", state="TX", widowed_year=2024)
+        person = _person(model, "Wren", state="TX")
+        person.spouse_death_year = 2024
         Child(person, "Kit", 2015)
         _job(person, 80000, withholding=None)
         model.run()
@@ -470,7 +468,8 @@ class TestQualifyingSurvivingSpouseAndDependents(unittest.TestCase):
 
     def test_widow_without_a_child_files_single(self):
         model = LifeModel(start_year=2025, end_year=2025)
-        person = _person(model, "Wren", state="TX", widowed_year=2024)
+        person = _person(model, "Wren", state="TX")
+        person.spouse_death_year = 2024
         _job(person, 80000, withholding=None)
         model.run()
         self.assertEqual(model.tax_returns[2025].filing_status, "SINGLE")
@@ -573,7 +572,9 @@ class TestSpecFields(unittest.TestCase):
         from .spec_helpers import minimal
 
         data = minimal(state="TX")
-        data["actuals"] = {2026: {"w2": [{"person": "alex", "employer": "Co", "boxes": {"1": 80000, "2": 9000}}]}}
+        data["actuals"] = {
+            2026: {"documents": [{"form": "W-2", "person": "alex", "employer": "Co", "boxes": {"1": 80000, "2": 9000}}]}
+        }
         self.assertIn("withholding_suggested", [f.code for f in validate_spec(data)])
         data["people"][0]["jobs"][0]["payroll"] = {"withholding": "w4_default"}
         self.assertNotIn("withholding_suggested", [f.code for f in validate_spec(data)])

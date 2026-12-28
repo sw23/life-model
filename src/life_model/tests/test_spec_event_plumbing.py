@@ -197,7 +197,7 @@ class TestEventsBeforeTheirHome(unittest.TestCase):
 _ORDER_ACTIONS = {
     "renew_mortgage": {"home": "new_home", "rate_pct": 4},
     "refinance": {"debt": "new_home", "rate_pct": 4, "term_years": 15},
-    "move": {"sell_home": "new_home"},
+    "sell_home": {"home": "new_home"},
     "pay_mortgage_at_maturity": {"home": "new_home", "interest_due": 10},
     "prepay_mortgage": {"home": "new_home"},
 }
@@ -223,7 +223,7 @@ _ACTION_DATES = [
 ]
 
 
-def _order_case(start, adder, add_at, action, at, action_id) -> dict:
+def _order_case(start, add_at, action, at, action_id) -> dict:
     # Born March 1986: age-timed events fall in March, and the opening age matches either start month.
     data = minimal(age=40 if start else 39, birth="1986-03")
     data["meta"]["end_year"] = 2028
@@ -238,8 +238,7 @@ def _order_case(start, adder, add_at, action, at, action_id) -> dict:
         "expenses": {},
         "mortgage": {"original_amount": 240000, "rate_pct": 5, "term_years": 30, "pmi": False},
     }
-    add = {"id": "m_add", "person": "alex", "at": add_at, "action": adder}
-    add.update({"home": home} if adder == "buy_home" else {"buy_home": home})
+    add = {"id": "m_add", "person": "alex", "at": add_at, "action": "buy_home", "home": home}
     data["events"] = [add, {"id": action_id, "person": "alex", "action": action, "at": at, **_ORDER_ACTIONS[action]}]
     return data
 
@@ -286,15 +285,11 @@ class TestHomeSaleAfterTheOwnersDeath(unittest.TestCase):
             data["relationships"] = {"marriages": [{"spouses": ["alex", "sam"], "year": 2020}]}
         return data
 
-    SALES: typing.ClassVar[dict] = {
-        "sell_home": {"action": "sell_home", "person": "alex", "home": "house", "at": {"year": 2028, "month": 6}},
-        "move": {
-            "action": "move",
-            "person": "alex",
-            "sell_home": "house",
-            "new_rental": {"kind": "rental", "id": "flat", "rent_monthly": 1500},
-            "at": {"year": 2028, "month": 6},
-        },
+    SALE: typing.ClassVar[dict] = {
+        "action": "sell_home",
+        "person": "alex",
+        "home": "house",
+        "at": {"year": 2028, "month": 6},
     }
 
     def _run(self, sale, *, married):
@@ -305,16 +300,14 @@ class TestHomeSaleAfterTheOwnersDeath(unittest.TestCase):
         return built
 
     def test_a_dissolved_estates_home_is_not_sold(self):
-        for name, sale in self.SALES.items():
-            with self.subTest(event=name):
-                built = self._run(sale, married=False)
-                self.assertFalse(built.items["house"].sold)
-                notes = [e.message for e in built.model.event_log.of_kind("note")]
-                self.assertTrue(any("home sale skipped" in n for n in notes), notes)
-                self.assertEqual(built.people["alex"].bank_account_balance, 0.0)
+        built = self._run(self.SALE, married=False)
+        self.assertFalse(built.items["house"].sold)
+        notes = [e.message for e in built.model.event_log.of_kind("note")]
+        self.assertTrue(any("home sale skipped" in n for n in notes), notes)
+        self.assertEqual(built.people["alex"].bank_account_balance, 0.0)
 
     def test_an_inherited_home_still_sells_for_the_survivor(self):
-        built = self._run(self.SALES["sell_home"], married=True)
+        built = self._run(self.SALE, married=True)
         self.assertTrue(built.items["house"].sold)
         self.assertGreater(built.people["sam"].bank_account_balance, 250000)
 
@@ -325,9 +318,7 @@ class TestEventOrderMatchesEngine(unittest.TestCase):
         config = fixture_config()
         compared = {True: 0, False: 0}
         mismatches = []
-        grid = itertools.product(
-            (None, "2026-04"), ("buy_home", "move"), _ADD_DATES, _ORDER_ACTIONS, _ACTION_DATES, ("a_action", "z_action")
-        )
+        grid = itertools.product((None, "2026-04"), _ADD_DATES, _ORDER_ACTIONS, _ACTION_DATES, ("a_action", "z_action"))
         for case in grid:
             data = _order_case(*case)
             try:
@@ -347,8 +338,8 @@ class TestEventOrderMatchesEngine(unittest.TestCase):
                 )
         self.assertEqual(mismatches, [])
         # Both outcomes are well covered, so the comparison cannot pass vacuously.
-        self.assertGreater(compared[True], 300)
-        self.assertGreater(compared[False], 300)
+        self.assertGreater(compared[True], 150)
+        self.assertGreater(compared[False], 150)
 
 
 class TestSchemaIndependence(unittest.TestCase):

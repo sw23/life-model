@@ -2153,7 +2153,20 @@ class BridgeLine(SpecModel):
         return self
 
 
-Debt = Annotated[CarLoan | StudentLoan | CreditCard | HomeEquityLine | BridgeLine, Field(discriminator="kind")]
+class UnpaidBills(SpecModel):
+    """Bills the person owes at the start, in the person's currency: paid with the first month's, and carried as debt
+    while the household cannot pay them."""
+
+    kind: Literal["unpaid_bills_debt"]
+    id: Identifier | None = _id_field("debt")
+    balance: NonNegativeMoney = spec_field(
+        description="Amount owed.", unit="money", core="Person.unpaid_bills_debt", allow_inf_nan=False
+    )
+
+
+Debt = Annotated[
+    CarLoan | StudentLoan | CreditCard | HomeEquityLine | BridgeLine | UnpaidBills, Field(discriminator="kind")
+]
 
 
 # --- Housing -------------------------------------------------------------------------------------
@@ -2163,25 +2176,18 @@ Debt = Annotated[CarLoan | StudentLoan | CreditCard | HomeEquityLine | BridgeLin
 MortgageRateCompounding = Literal["monthly", "semiannual"]
 
 
-class MortgageRenewalState(SpecModel):
-    """The PMI schedule and acquisition debt limits saved when a mortgage has renewed."""
+class OriginalSchedule(SpecModel):
+    """The payment schedule a renewed mortgage was taken out on. A renewal reprices the loan and starts a new schedule;
+    the end of its mortgage insurance still follows the original one."""
 
-    CORE_CLASS = "MortgageRenewalState"
+    CORE_CLASS = "OriginalSchedule"
 
-    original_amount: NonNegativeMoney = spec_field(
-        description="Principal at the start of the PMI schedule.", unit="money"
-    )
+    original_amount: NonNegativeMoney = spec_field(description="Amount borrowed.", unit="money")
     rate_pct: NonNegativePercent = spec_field(description="Annual rate on a monthly compounding basis.", unit="percent")
     payment_monthly: NonNegativeMoney = spec_field(description="Scheduled principal and interest.", unit="money/month")
-    term_months: int = spec_field(description="Full term of the PMI schedule.", unit="month", ge=0)
+    term_months: int = spec_field(description="Full term.", unit="month", ge=0)
     payments_made: int = spec_field(description="Payments made across all renewal terms.", unit="month", ge=0)
-    origination: YearMonth | None = spec_field(None, description="Origination month of the PMI schedule, when known.")
-    acquisition_cap: NonNegativeMoney | None = spec_field(
-        None, description="Maximum acquisition debt balance (omit if all debt qualifies).", unit="money"
-    )
-    grandfathered_cap: NonNegativeMoney = spec_field(
-        0.0, description="Maximum grandfathered debt balance.", unit="money"
-    )
+    origination: YearMonth | None = spec_field(None, description="Month the loan was taken out, when known.")
 
 
 class MortgagePrepaymentPrivilege(SpecModel):
@@ -2219,10 +2225,25 @@ class Mortgage(_LoanTerms):
         description="Compounding of the quoted annual rate. Semiannual quotes are converted to the monthly equivalent.",
         core="Mortgage.rate_compounding",
     )
-    renewal_state: MortgageRenewalState | None = spec_field(
+    original_schedule: OriginalSchedule | None = spec_field(
         None,
-        description="PMI and acquisition debt state saved alongside the current repayment schedule after renewal.",
-        core="Mortgage.renewal_state",
+        description="On a renewed mortgage, the schedule before its first renewal (the other fields are the current "
+        "term's).",
+        core="Mortgage.original_schedule",
+    )
+    acquisition_debt: NonNegativeMoney | None = spec_field(
+        None,
+        description="The part of the balance borrowed to buy, build or improve the home, when that is not all of it (a "
+        "refinance took cash out for something else).",
+        unit="money",
+        core="Mortgage.acquisition_debt",
+    )
+    grandfathered_debt: NonNegativeMoney | None = spec_field(
+        None,
+        description="The part of the balance still under an earlier interest-deduction limit, on a loan refinanced or "
+        "renewed since. Unset: figured from the month the loan was taken out.",
+        unit="money",
+        core="Mortgage.grandfathered_debt",
     )
     prepayment_privilege: MortgagePrepaymentPrivilege | None = spec_field(
         None, description="Optional contract cap on lump sums.", core="Mortgage.prepayment_privilege"
@@ -2572,26 +2593,28 @@ class InsurancePolicy(SpecModel):
 class HealthInsurance(InsurancePolicy):
     """A health policy the person pays for themselves (a job's premiums are ``jobs[].payroll``)."""
 
+    CORE_CLASS = "HealthInsurance"
+
     kind: Literal["health"]
     oop_max_annual: NonNegativeMoney | None = spec_field(
         None,
         description="Out-of-pocket maximum. With it or coinsurance_pct the policy caps the person's "
         "medical costs (healthcare.medical_costs): the deductible, then coinsurance, at most this a year.",
         unit="money/year",
-        core="Insurance.oop_max_annual",
+        core="HealthInsurance.oop_max_annual",
     )
     coinsurance_pct: NonNegativePercent | None = spec_field(
         None,
         description="The person's share of costs above the deductible (100 when unset).",
         unit="percent",
-        core="Insurance.coinsurance_pct",
+        core="HealthInsurance.coinsurance_pct",
         le=100,
     )
     marketplace: Marketplace | None = spec_field(
         None,
         description="Bought on the ACA marketplace (premium paid monthly while covered, net of any advance "
         "credit; the premium tax credit on the return).",
-        core="Insurance.marketplace",
+        core="HealthInsurance.marketplace",
     )
 
 
@@ -2599,34 +2622,37 @@ class HealthInsurance(InsurancePolicy):
 class DisabilityInsurance(InsurancePolicy):
     """A disability policy: it replaces pay after a ``disability`` event."""
 
+    CORE_CLASS = "DisabilityInsurance"
+
     kind: Literal["disability"]
     benefit_pct: NonNegativePercent | None = spec_field(
         None,
         description="Share of pre-disability pay replaced (paid after a 'disability' event).",
         unit="percent",
-        core="Insurance.benefit_pct",
+        core="DisabilityInsurance.benefit_pct",
         le=100,
     )
     benefit_max_monthly: NonNegativeMoney | None = spec_field(
-        None, description="Monthly benefit cap.", unit="money/month", core="Insurance.benefit_max_monthly"
+        None, description="Monthly benefit cap.", unit="money/month", core="DisabilityInsurance.benefit_max_monthly"
     )
     elimination_months: int = spec_field(
         3,
         description="Months before benefits start.",
         unit="months",
-        core="Insurance.elimination_months",
+        core="DisabilityInsurance.elimination_months",
         ge=0,
     )
     benefit_end_age: AgeFloat | None = spec_field(
         None,
         description="Age benefits stop (coverage_end_age, else 65, when unset).",
         unit="age",
-        core="Insurance.benefit_end_age",
+        core="DisabilityInsurance.benefit_end_age",
     )
-    benefits_taxable: bool = spec_field(
+    premiums_pretax: bool = spec_field(
         False,
-        description="Premiums paid by the employer or pre-tax, so benefits are taxable (else tax-free).",
-        core="Insurance.benefits_taxable",
+        description="The premiums were paid by the employer or with pre-tax pay, so the benefits are taxable (else "
+        "tax-free).",
+        core="DisabilityInsurance.premiums_pretax",
     )
 
 
@@ -2635,12 +2661,14 @@ class LongTermCareInsurance(InsurancePolicy):
     """A long-term care policy: ``coverage_amount`` is the yearly benefit while the person needs care
     (``healthcare.long_term_care``)."""
 
+    CORE_CLASS = "LongTermCareInsurance"
+
     kind: Literal["ltc"]
     elimination_months: int = spec_field(
         3,
         description="Care months before benefits start (met once).",
         unit="months",
-        core="Insurance.elimination_months",
+        core="LongTermCareInsurance.elimination_months",
         ge=0,
     )
     benefit_growth_pct: NonNegativePercent = spec_field(
@@ -2648,18 +2676,18 @@ class LongTermCareInsurance(InsurancePolicy):
         description="Inflation rider; the annual benefit (coverage_amount) and the lifetime maximum grow by this "
         "percent a year, compounded.",
         unit="percent",
-        core="Insurance.benefit_growth_pct",
+        core="LongTermCareInsurance.benefit_growth_pct",
     )
     lifetime_benefit_max: NonNegativeMoney | None = spec_field(
         None,
         description="The policy's lifetime benefit pool (unlimited when unset).",
         unit="money",
-        core="Insurance.lifetime_benefit_max",
+        core="LongTermCareInsurance.lifetime_benefit_max",
     )
     waive_premium_in_claim: bool = spec_field(
         True,
         description="No premium for a year that starts while benefits are being paid.",
-        core="Insurance.waive_premium_in_claim",
+        core="LongTermCareInsurance.waive_premium_in_claim",
     )
 
 
@@ -2848,7 +2876,12 @@ class Donation(SpecModel):
         "'other' are deducted like cash.",
         core="Donation.donation_type",
     )
-    tax_deductible: bool = spec_field(True, description="Deductible.", core="Donation.tax_deductible")
+    qualified_charity: bool = spec_field(
+        True,
+        description="The recipient is a charity gifts to which can be deducted (in the U.S. an IRC §170(c) "
+        "organization). False: a person or another cause, whose gifts no return deducts.",
+        core="Donation.qualified_charity",
+    )
     frequency_years: int = spec_field(
         1, description="Give every N years.", unit="years", core="Donation.frequency_years", ge=1
     )
@@ -3024,6 +3057,16 @@ class ContributionPlan(SpecModel):
     pay_pct: NonNegativePercent | None = spec_field(
         None, description="Percent of gross pay.", unit="percent", core="ContributionPlan.pct_of_pay", le=100
     )
+    profit_pct: Annotated[float, Field(gt=0, le=100)] | None = spec_field(
+        None,
+        description="Percent of the net profit of the person's own business, which contributes it as the employer with "
+        "December's profit. The account is the business's plan: in the U.S. a traditional_ira (a SEP) or the 401k whose "
+        "job is the business (its profit sharing), at most 25, and the contribution is rate / (1 + rate) of net profit "
+        "less half of SE tax (Pub. 560), within the year's limits. The contribution events change the person's own "
+        "contributions, not this.",
+        unit="percent",
+        core="SelfEmployment.plan_contribution_percent",
+    )
     source: Literal["bank", "payroll"] = spec_field(
         "bank",
         description="'bank' (moved after the month's bills, never more than the bank holds) or 'payroll' (a 401k "
@@ -3062,9 +3105,14 @@ class ContributionPlan(SpecModel):
 
     @model_validator(mode="after")
     def _one_amount(self) -> "ContributionPlan":
-        given = [self.amount_annual is not None, self.pay_pct is not None, self.max_out]
+        given = [self.amount_annual is not None, self.pay_pct is not None, self.profit_pct is not None, self.max_out]
         if sum(given) != 1:
-            raise ValueError("give exactly one of amount_annual, pay_pct or max_out")
+            raise ValueError("give exactly one of amount_annual, pay_pct, profit_pct or max_out")
+        if self.profit_pct is not None:
+            timing = {"source", "bucket", "months", "start", "end", "until_age"}
+            given_too = sorted(name for name in timing if getattr(self, name) != type(self).model_fields[name].default)
+            if given_too:
+                raise ValueError(f"profit_pct is contributed with each December's profit: leave out {given_too}")
         if self.end is not None and self.until_age is not None:
             raise ValueError("give end or until_age, not both")
         return self
@@ -3140,17 +3188,18 @@ class RothConversion(SpecModel):
 
 class SelfEmployment(SpecModel):
     """A business of the person's own (``kind: self_employed`` in ``jobs``): a sole proprietorship, built as
-    ``Job(kind="self_employed")``. A person has at most one.
+    a ``SelfEmployment``. A person has at most one.
 
     The net profit (gross receipts less expenses) is paid to the bank like wages, taxed as Schedule C income
     with self-employment tax (Schedule SE, sharing the Social Security wage base with W-2 wages), half of it
     deducted, the SEP / solo 401(k) contribution deducted, and the qualified business income deduction.
     Nothing is withheld from the profit: the household's ``estimated_payments`` prepay its tax, and any balance is
     paid when the year's tax is settled.
-    A ``kind: 401k`` account whose ``job`` is this entry's ``id`` is a solo 401(k).
+    A ``kind: 401k`` account whose ``job`` is this entry's ``id`` is a solo 401(k). What the business contributes to
+    its owner's plan is a ``contribution_plans`` entry with ``profit_pct``.
     """
 
-    CORE_CLASS = "Job (kind='self_employed')"
+    CORE_CLASS = "SelfEmployment"
 
     kind: Literal["self_employed"]
     id: Identifier | None = _id_field("business (a solo 401k account names it as its job)")
@@ -3168,26 +3217,14 @@ class SelfEmployment(SpecModel):
         0.0,
         description="Business expenses (Schedule C line 28); they grow with the receipts.",
         unit="money/year",
-        core="Job.expenses_annual",
+        core="SelfEmployment.expenses_annual",
     )
     growth_pct: GrowthPct = spec_field(
         0.0, description="Yearly growth of the receipts; 'economy' follows wage growth.", unit="percent"
     )
-    sep_ira_contrib_pct: NonNegativePercent = spec_field(
-        0.0,
-        description="Employer plan rate of the SEP (or the solo 401(k)'s profit sharing), at most 25: the owner "
-        "contributes rate / (1 + rate) of net profit less half of SE tax (Pub. 560), within the year's limits.",
-        unit="percent",
-        core="Job.plan_contribution_percent",
-        le=25,
+    sstb: bool = spec_field(
+        False, description="A specified service trade or business (§199A(d)(2)).", core="SelfEmployment.sstb"
     )
-    sep_account: Identifier | None = spec_field(
-        None,
-        description="Id of the traditional_ira receiving the SEP contribution (default: the person's first "
-        "traditional IRA, or a new one).",
-        core="Job.sep_account",
-    )
-    sstb: bool = spec_field(False, description="A specified service trade or business (§199A(d)(2)).", core="Job.sstb")
 
     @model_validator(mode="after")
     def _profit_or_receipts(self) -> "SelfEmployment":
@@ -3353,15 +3390,8 @@ class Person(SpecModel):
         description="The person's work: W-2 jobs, and a business of their own (kind: self_employed).",
     )
     accounts: list["Account"] = spec_field(default_factory=list, description="Accounts, discriminated by 'kind'.")
-    unpaid_bills_debt: NonNegativeMoney = spec_field(
-        0.0,
-        description="Opening balance of unpaid bills carried into the first month's settlement.",
-        unit="money",
-        core="Person.unpaid_bills_debt",
-        allow_inf_nan=False,
-    )
     debts: list[Debt] = spec_field(
-        default_factory=list, description="Debts (car, student, credit_card, heloc, bridge_line)."
+        default_factory=list, description="Debts (car, student, credit_card, heloc, bridge_line, unpaid_bills_debt)."
     )
     housing: list[Housing] = spec_field(default_factory=list, description="Homes and rentals.")
     insurance: list[Insurance] = spec_field(default_factory=list, description="Insurance policies.")
@@ -3462,7 +3492,7 @@ class Widowed(SpecModel):
     them."""
 
     person: Identifier = spec_field(description="The surviving spouse.")
-    year: Year = spec_field(description="The year the spouse died.", unit="year", core="Person.widowed_year")
+    year: Year = spec_field(description="The year the spouse died.", unit="year", core="Person.spouse_death_year")
 
 
 class Relationships(SpecModel):
@@ -3522,9 +3552,10 @@ class ChangeJobEvent(EventBase):
 
 
 class MoveEvent(EventBase):
-    """Move: change state (or country) of residence, end a rental, and/or buy or sell a home. A move to another
-    country also runs the move's country rules (departure and arrival, account eligibility, the health system, the
-    spending budget's currency, jobs that end or stay remote; see Countries)."""
+    """Move: change state (or country) of residence. What happens to the homes is its own event (``sell_home``,
+    ``buy_home``, ``end_rental``, ``start_rental``). A move to another country also runs the move's country rules
+    (departure and arrival, account eligibility, the health system, the spending budget's currency, jobs that end or
+    stay remote; see Countries)."""
 
     _OMIT_WHEN_NONE = ("country", "new_spending")
 
@@ -3543,10 +3574,6 @@ class MoveEvent(EventBase):
         "exchange rate (the validator warns) and grows with the new currency's inflation after the move.",
         core="Person.move",
     )
-    end_rental: Identifier | None = spec_field(None, description="Id of a rental that ends.")
-    sell_home: Identifier | None = spec_field(None, description="Id of a home that is sold.")
-    buy_home: Home | None = spec_field(None, description="A home bought now (always paid from accounts).")
-    new_rental: Rental | None = spec_field(None, description="A rental that starts now.")
 
 
 ClosingMoney = Annotated[NonNegativeMoney, Field(multiple_of=0.01, allow_inf_nan=False)]
@@ -3606,6 +3633,20 @@ class SellHomeEvent(EventBase):
     selling_cost_pct: NonNegativePercent | None = spec_field(
         None, description="Selling costs (configured default when unset).", unit="percent"
     )
+
+
+class StartRentalEvent(EventBase):
+    """Start renting a home."""
+
+    action: Literal["start_rental"]
+    rental: Rental = spec_field(description="The rental that starts.")
+
+
+class EndRentalEvent(EventBase):
+    """Stop renting a home."""
+
+    action: Literal["end_rental"]
+    rental: Identifier = spec_field(description="Id of the rental that ends.")
 
 
 class OneTimeExpenseEvent(EventBase):
@@ -3999,7 +4040,8 @@ WithdrawalFloorSource = Literal[
 
 # --- Top level -----------------------------------------------------------------------------------
 
-from .actuals import ActualsByYear  # (imported here: the records read the unit types above)
+from . import actuals as _actuals  # (imported here: the records read the unit types above)
+from .actuals import ActualsByYear
 
 
 class HouseholdSpec(SpecModel):
@@ -4045,7 +4087,7 @@ class HouseholdSpec(SpecModel):
     events: list["Event"] = spec_field(default_factory=list, description="Dated life events.")
     actuals: ActualsByYear | None = spec_field(
         None,
-        description="What the household's real documents say, by tax year (filed 1040 lines, W-2s, 1099s, "
+        description="What the household's real documents say, by tax year (the filed return, the forms behind it, "
         "statement balances): read by 'life-model reconcile' and the backtest, ignored by the builder. Keep real "
         "documents in my-models/ (git-ignored).",
     )
@@ -4109,6 +4151,8 @@ Event: Any = None
 Election: Any = None
 #: Every public pension entry (``Person.public_pensions``), discriminated by ``program``.
 PublicPension: Any = None
+#: Every country's tax document (``ActualRecords.documents``), discriminated by ``form``.
+Document: Any = None
 #: Every event action name, in schema order.
 EVENT_ACTIONS: tuple[str, ...] = ()
 #: The country blocks the schema added to neutral item models: ``(model, field name)``.
@@ -4192,7 +4236,7 @@ def _set_registered_kinds(codes: tuple[str, ...]) -> None:
 
 def _assemble() -> None:
     """Build the fragment unions and region fields, and rebuild the models that hold them."""
-    global Account, Event, Election, PublicPension, EVENT_ACTIONS, _REGION_FIELDS
+    global Account, Event, Election, PublicPension, Document, EVENT_ACTIONS, _REGION_FIELDS
     found = _fragments.fragments()
     events = _fragments.union_members("events", "action")
     accounts = _fragments.union_members("accounts", "kind")
@@ -4205,12 +4249,14 @@ def _assemble() -> None:
     Event = _union(events, "action")
     Election = _union([model for fragment in found for model in fragment.elections], "election")
     PublicPension = _union([model for fragment in found for model in fragment.public_pensions], "program")
+    Document = _actuals.Document = _union([model for fragment in found for model in fragment.documents], "form")
     EVENT_ACTIONS = tuple(action for model in events for action in _fragments.discriminator_values(model, "action"))
     _set_annotation(Person, "accounts", list[Account])
     _set_annotation(AddAccountEvent, "account", Account)
     _set_annotation(HouseholdSpec, "events", list[Event])
     _set_annotation(HouseholdSpec, "tax_elections", list[Election])
     _set_annotation(Person, "public_pensions", list[PublicPension])
+    _set_annotation(_actuals.ActualRecords, "documents", list[Document])
     for name in _REGION_FIELDS:
         Person.__pydantic_fields__.pop(name, None)
     for name in _REGION_FIELDS:
@@ -4227,7 +4273,16 @@ def _assemble() -> None:
     Person._OMIT_WHEN_NONE = own + _REGION_FIELDS
     _assemble_item_blocks(found)
     _assemble_residence(found)
-    containers = (Residence, ChangeJobEvent, BuyHomeEvent, Person, MoveEvent, AddAccountEvent, HouseholdSpec)
+    containers = (
+        Residence,
+        ChangeJobEvent,
+        BuyHomeEvent,
+        Person,
+        MoveEvent,
+        AddAccountEvent,
+        _actuals.ActualRecords,
+        HouseholdSpec,
+    )
     for model in (*_ITEM_BLOCK_MODELS, *containers):
         model.model_rebuild(force=True)
 

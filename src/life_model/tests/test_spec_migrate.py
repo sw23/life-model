@@ -284,6 +284,167 @@ events:
 """
 
 
+OLD_ITEMS = """\
+spec_version: 1
+meta: {name: old, start_year: 2026, end_year: 2030}
+people:
+  - id: alex
+    name: Alex
+    age: 60
+    retirement_age: 65
+    spending: {amount_annual: 30000}
+    # From the card.
+    unpaid_bills_debt: 1200  # in March
+    jobs:
+      - kind: self_employed
+        id: shop
+        business: Alex Shop
+        net_profit_annual: 50000
+        sep_ira_contrib_pct: 20  # the broker's form
+    accounts:
+      - {kind: bank, balance: 90000}
+      - kind: traditional_ira  # mine
+        balance: 5000
+    housing:
+      - {kind: rental, id: flat, rent_monthly: 900}
+      - kind: home
+        id: house
+        purchase_price: 400000
+        mortgage:
+          balance: 200000
+          remaining_months: 200
+          rate_pct: 4
+          renewal_state:  # renewed in 2023
+            original_amount: 300000
+            rate_pct: 3
+            payment_monthly: 1264.81
+            term_months: 360
+            payments_made: 120
+            origination: 2013-01
+            acquisition_cap: 190000  # less the car
+            grandfathered_cap: 180000
+        expenses: {property_tax_pct: 1}
+    insurance:
+      - {kind: disability, premium_annual: 900, coverage_amount: 0, benefit_pct: 60, benefits_taxable: true}
+    giving:
+      - kind: donation
+        charity: A club
+        amount_annual: 50
+        tax_deductible: false  # no 501(c)(3)
+events:
+  # The big one.
+  - id: go
+    action: move
+    person: alex
+    at: {year: 2027, month: 6}
+    state: TX
+    end_rental: flat  # end of lease
+    sell_home: house
+  - action: move
+    person: alex
+    at: {year: 2028}
+    # By the sea.
+    new_rental:
+      kind: rental
+      id: beach
+      rent_monthly: 1500  # with water
+actuals:
+  2026:
+    # As filed.
+    form_1040: {"1a": 0, "9": 50000}
+    w2: []
+    form_1099:
+      - {form: 1099-INT, person: alex, boxes: {"1": 12}}  # the bank
+    notes: x
+"""
+
+NEW_ITEMS = """\
+spec_version: 2
+meta: {name: old, start_year: 2026, end_year: 2030}
+people:
+  - id: alex
+    name: Alex
+    age: 60
+    retirement_age: 65
+    spending: {amount_annual: 30000}
+    jobs:
+      - kind: self_employed
+        id: shop
+        business: Alex Shop
+        net_profit_annual: 50000
+    accounts:
+      - {kind: bank, balance: 90000}
+      - kind: traditional_ira  # mine
+        balance: 5000
+        id: alex_plan
+    housing:
+      - {kind: rental, id: flat, rent_monthly: 900}
+      - kind: home
+        id: house
+        purchase_price: 400000
+        mortgage:
+          balance: 200000
+          remaining_months: 200
+          rate_pct: 4
+          original_schedule:  # renewed in 2023
+            original_amount: 300000
+            rate_pct: 3
+            payment_monthly: 1264.81
+            term_months: 360
+            payments_made: 120
+            origination: 2013-01
+          acquisition_debt: 190000  # less the car
+          grandfathered_debt: 180000
+        expenses: {property_tax_pct: 1}
+    insurance:
+      - {kind: disability, premium_annual: 900, coverage_amount: 0, benefit_pct: 60, premiums_pretax: true}
+    giving:
+      - kind: donation
+        charity: A club
+        amount_annual: 50
+        qualified_charity: false  # no 501(c)(3)
+    debts:
+      # From the card.
+      - {kind: unpaid_bills_debt, balance: 1200}  # in March
+    contribution_plans:
+      - {account: alex_plan, profit_pct: 20}  # the broker's form
+events:
+  # The big one.
+  - id: go
+    action: move
+    person: alex
+    at: {year: 2027, month: 6}
+    state: TX
+  # end of lease
+  - id: go_end_rental
+    at: {relative: {after: go, years: 0}}
+    person: alex
+    action: end_rental
+    rental: flat
+  - id: go_sell_home
+    at: {relative: {after: go_end_rental, years: 0}}
+    person: alex
+    action: sell_home
+    home: house
+  - action: start_rental
+    person: alex
+    at: {year: 2028}
+    # By the sea.
+    rental:
+      kind: rental
+      id: beach
+      rent_monthly: 1500  # with water
+actuals:
+  2026:
+    notes: x
+    # As filed.
+    # the bank
+    documents:
+      - {form: '1040', lines: {1a: 0, '9': 50000}}
+      - {form: 1099-INT, person: alex, boxes: {'1': 12}}
+"""
+
+
 def _person(**fields) -> dict:
     return {
         "spec_version": 1,
@@ -332,6 +493,47 @@ class TestTheText(unittest.TestCase):
         ):
             self.assertIn(expected, changes)
 
+    def test_every_item_moves_to_what_it_describes_with_its_comments(self):
+        loan = "people[0].housing[1].mortgage"
+        result = migrate_text(OLD_ITEMS)
+        self.assertEqual(result.text, NEW_ITEMS)
+        self.assertTrue(result.comments_kept)
+        self.assertEqual(yaml.safe_load(result.text), migrate_data(yaml.safe_load(OLD_ITEMS))[0])
+        self.assertEqual([f for f in validate_spec(yaml.safe_load(result.text)) if f.level == "error"], [])
+        self.assertEqual(
+            [str(change) for change in result.changes],
+            [
+                "spec_version: 1 -> spec_version: 2",
+                "events[0].end_rental -> events[1] (id: go_end_rental, action: end_rental)",
+                "events[0].sell_home -> events[2] (id: go_sell_home, action: sell_home)",
+                "events[3].new_rental (of a move to nowhere) -> the event itself, action: start_rental",
+                "people[0].unpaid_bills_debt -> people[0].debts[0] (kind: unpaid_bills_debt)",
+                f"{loan}.renewal_state.acquisition_cap -> {loan}.acquisition_debt",
+                f"{loan}.renewal_state.grandfathered_cap -> {loan}.grandfathered_debt",
+                f"{loan}.renewal_state -> {loan}.original_schedule",
+                "people[0].insurance[0].benefits_taxable -> people[0].insurance[0].premiums_pretax",
+                "people[0].giving[0].tax_deductible -> people[0].giving[0].qualified_charity",
+                "people[0].jobs[0].sep_ira_contrib_pct -> people[0].contribution_plans[0] (into alex_plan)",
+                "actuals.2026.form_1040, actuals.2026.form_1099 -> actuals.2026.documents",
+            ],
+        )
+
+    def test_a_file_of_actual_records(self):
+        records = "form_1040: {'1a': 5}  # filed\nw2:\n  - person: a  # her\n    boxes: {'1': 5}\n"
+        documents = [{"form": "1040", "lines": {"1a": 5}}, {"form": "W-2", "person": "a", "boxes": {"1": 5}}]
+        indented = "".join(f"  {line}\n" for line in records.splitlines())
+        for text, read in (
+            (records, lambda data: data),
+            ("2025:\n" + indented, lambda data: data[2025]),
+            ("actuals:\n  2025:\n" + indented.replace("  ", "    ", 1).replace("\n  ", "\n    "), None),
+        ):
+            with self.subTest(text=text):
+                result = migrate_text(text)
+                data = yaml.safe_load(result.text)
+                self.assertEqual((read or (lambda data: data["actuals"][2025]))(data), {"documents": documents})
+                self.assertEqual((result.comments_kept, result.text.count("#")), (True, 2))
+                self.assertEqual(migrate_text(result.text).changes, [])
+
     def test_each_layout_reads_back_as_the_migrated_data(self):
         """Lists that are missing, empty or on one line, and a field beside its item's dash."""
         head = "spec_version: 1\nmeta: {name: x, start_year: 2026}\n"
@@ -357,6 +559,18 @@ class TestTheText(unittest.TestCase):
             "an account event": head
             + person
             + "events:\n  - {action: add_account, person: a, account: {kind: 401k, company_match_pct: 50}}\n",
+            "a move on one line": head
+            + person
+            + "events:\n  # Go.\n  - {action: move, person: a, state: TX, sell_home: h, end_rental: r}\n"
+            + "  - {action: retire, person: a}\n",
+            "moves on one line": head + person + "events: [{action: move, person: a, state: TX, sell_home: h}]\n",
+            "several returns": head
+            + person
+            + "actuals:\n  2026:\n    returns:\n      - filer: a  # hers\n        form_1040: {'1a': 5}\n"
+            + "    w2: []\n",
+            "a business without an IRA": head
+            + person
+            + "    jobs:\n      - {kind: self_employed, business: B, sep_ira_contrib_pct: 5}\n",
             "beside the dash": head + person + "    housing:\n      - pmi: true  # yes\n        mortgage:\n"
             "          rate_pct: 6\n",
         }.items():
@@ -447,6 +661,40 @@ class TestTheData(unittest.TestCase):
         self.assertEqual(mortgage(origination="2020-06"), {"original_amount": 5, "origination": "2020-06"})
         self.assertEqual(mortgage(start_year=2026), {"original_amount": 5})
 
+    def test_a_business_contributes_to_the_account_it_did(self):
+        def migrated(*accounts, **business):
+            job = {"kind": "self_employed", "id": "biz", "business": "B", "sep_ira_contrib_pct": 10, **business}
+            (person,) = migrate_data(_person(jobs=[job], accounts=list(accounts)))[0]["people"]
+            self.assertEqual(set(person["jobs"][0]), {"kind", "id", "business"})
+            return person["accounts"], person.get("contribution_plans")
+
+        ira = {"kind": "traditional_ira", "id": "ira", "balance": 5}
+        solo = {"kind": "401k", "id": "solo", "job": "biz"}
+        for accounts, business, into in (
+            ([ira, solo], {}, "solo"),
+            ([ira, {**ira, "id": "sep"}], {"sep_account": "sep"}, "sep"),
+            ([ira, {**ira, "id": "a_first"}], {}, "a_first"),  # the order the accounts were built in
+            ([], {}, "alex_plan"),
+        ):
+            with self.subTest(into=into):
+                found, plans = migrated(*accounts, **business)
+                self.assertEqual(plans, [{"account": into, "profit_pct": 10}])
+                self.assertIn(into, [account["id"] for account in found])
+        self.assertEqual(migrated(ira, sep_ira_contrib_pct=0, sep_account="ira"), ([ira], None))
+
+    def test_a_renewed_loans_grandfathered_debt_stays_what_it_was(self):
+        def mortgage(**state):
+            home = {"kind": "home", "mortgage": {"renewal_state": state}}
+            return migrate_data(_person(housing=[home]))[0]["people"][0]["housing"][0]["mortgage"]
+
+        early, late = {"origination": "2015-06"}, {"origination": "2019-06"}
+        self.assertEqual(mortgage(**early), {"original_schedule": early, "grandfathered_debt": 0})
+        self.assertEqual(mortgage(**late, grandfathered_cap=0), {"original_schedule": late})
+        self.assertEqual(
+            mortgage(**late, grandfathered_cap=5, acquisition_cap=None),
+            {"original_schedule": late, "grandfathered_debt": 5},
+        )
+
     def test_affiliates_without_a_job_there_are_reported(self):
         _, changes = migrate_data(_person(us={"section_3121l_affiliates": ["CA"]}))
         self.assertIn("dropped: the person has no job in those countries", str(changes[-1]))
@@ -462,6 +710,17 @@ class TestTheData(unittest.TestCase):
             (_person(accounts=[{"match_on_bonus": True, "bonus_is_plan_pay": False}]), "bonus_is_plan_pay and match"),
             (_person(housing=[{"pmi": True, "mortgage": {"pmi": False}}]), "on the home and on its mortgage"),
             (_person(self_employment=5), "self_employment is not a mapping"),
+            (
+                _person(
+                    jobs=[{"kind": "self_employed", "sep_ira_contrib_pct": 5}],
+                    accounts=[{"kind": "traditional_ira"}, {"kind": "traditional_ira"}],
+                ),
+                "several accounts their business could contribute to",
+            ),
+            (
+                {**_person(), "actuals": {2026: {"w2": [{"person": "a"}], "documents": [{"form": "1040"}]}}},
+                "are both given",
+            ),
             (
                 {
                     **_person(),
@@ -494,6 +753,20 @@ class TestAnOldSpecIsRefused(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, re.escape(f"people[0].{name} is ")):
                     HouseholdSpec.model_validate(data)
 
+    def test_data_of_the_wrong_shape_is_the_schemas_to_refuse(self):
+        for fields in ({"jobs": "x"}, {"unpaid_bills_debt": 5, "debts": 3}):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                HouseholdSpec.model_validate({**_person(**fields), "spec_version": 2})
+        data = {
+            **_person(),
+            "spec_version": 2,
+            "actuals": {2026: {"w2": "x"}},
+            "events": [{"id": [], "action": "move"}],
+        }
+        self.assertIsNone(outdated({**data, "events": 5}))
+        with self.assertRaises(ValueError):
+            HouseholdSpec.model_validate(data)
+
     def test_the_guide_the_messages_name_exists(self):
         root = Path(__file__).resolve().parents[3]
         if not (root / "docs").is_dir():
@@ -511,6 +784,12 @@ class TestAnOldSpecIsRefused(unittest.TestCase):
         ):
             self.assertIn(old, guide)
         for old in ("espp_", "company_match_pct", "match_on_bonus", "coinsurance_pct"):
+            self.assertIn(old, guide)
+        for old in ("end_rental", "sell_home", "buy_home", "new_rental", "sep_ira_contrib_pct", "sep_account"):
+            self.assertIn(old, guide)
+        for old in ("unpaid_bills_debt", "tax_deductible", "benefits_taxable", "renewal_state", "acquisition_cap"):
+            self.assertIn(old, guide)
+        for old in ("grandfathered_cap", "form_1040", "schedules", "state_return", "returns", "w2", "form_1099"):
             self.assertIn(old, guide)
 
 
@@ -546,6 +825,15 @@ class TestTheCommand(unittest.TestCase):
         self.assertEqual(invoke("migrate", str(self.path), "--write")[0], cli.EXIT_INVALID)
         self.assertEqual(invoke("migrate", str(self.path), "--output", str(backup))[0], cli.EXIT_INVALID)
         self.assertEqual((backup.read_text(), self.path.read_text()), ("mine", OLD))
+
+    def test_a_file_of_actual_records(self):
+        path = self.tmp / "2026-actuals.yaml"
+        path.write_text("2026:\n  form_1040: {'1a': 5}\n  nope: 1\n")
+        code, out, _ = invoke("migrate", str(path), "--write")
+        self.assertEqual(code, 0)
+        self.assertIn("2026.form_1040 -> 2026.documents", out)
+        self.assertIn("nope", out)  # still not valid
+        self.assertIn("documents:", path.read_text())
 
     def test_output(self):
         target = self.tmp / "new.yaml"

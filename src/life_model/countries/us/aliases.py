@@ -131,6 +131,8 @@ PROFILE_NAMES = (
     "retirement_distribution_history",
     "amt_credit_carryforward",
     "estate_exemption_used",
+    "roth_conversions_ytd",
+    "hsa_medical_reimbursed",
 )
 
 #: The ``PaymentUnit`` names over the U.S. filing unit's properties.
@@ -233,10 +235,23 @@ PERSON_METHODS = (
 )
 
 
+def social_security_claim(person: Any) -> Any:
+    """The person's Social Security agent (``person.public_pension("social_security")``), or None."""
+    return person.public_pension_claims.get("social_security")
+
+
+def set_social_security_claim(person: Any, claim: Any) -> None:
+    if claim is None:
+        person.public_pension_claims.pop("social_security", None)
+    else:
+        person.public_pension_claims["social_security"] = claim
+
+
 def _person() -> dict[str, Alias]:
     aliases = {name: Alias.profile(name) for name in PROFILE_NAMES}
     aliases.update({function.__name__: Alias.function(function) for function in PERSON_PROPERTIES})
     aliases.update({function.__name__: Alias.function(function, method=True) for function in PERSON_METHODS})
+    aliases["social_security"] = Alias.function(social_security_claim, setter=set_social_security_claim)
     aliases["tax_service"] = Alias.function(person_tax_service, setter=set_tax_service)
     aliases["payment_service"] = Alias.function(person_payment_service, setter=set_payment_service)
     aliases["pay_bills"] = Alias.function(pay_bills, method=True)

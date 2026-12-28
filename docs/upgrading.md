@@ -13,6 +13,14 @@ business is one of the `jobs`, mortgage insurance is on the mortgage, and the `p
 are gone.
 [Migrating household specs](migrating-specs.md) lists every move, with the Python and country-pack changes.
 
+### Engine classes hold only their own terms
+
+Health, disability and long-term care policies, a business of one's own and a stock purchase plan are classes of their
+own (`HealthInsurance`, `DisabilityInsurance`, `LongTermCareInsurance`, `SelfEmployment`, `ESPP`), and what U.S. rules
+count about a person is on their U.S. record. [Python code](migrating-specs.md#python-code) has the table of old and
+new names. Results are the same with one exception: a stock purchase plan that buys in January now pays that year's
+price, where it paid the price of the January before.
+
 ### One residence entry
 
 `people[].residency` entries are one spec model, `life_model.spec.schema.Residence` (`from`, `country` and each
@@ -82,7 +90,8 @@ from the new path to keep those tools working.
 | `life_model.services.tax_calculation_service` | `life_model.countries.us.services.tax_calculation_service` |
 
 `life_model.tax` keeps the shared income vocabulary (`life_model.tax.income`) and the bracket engine
-(`life_model.tax.brackets`); `life_model.spec.actuals` (the filed-records models) stays where it was.
+(`life_model.tax.brackets`). `life_model.spec.actuals` keeps the actual records, and the U.S. tax forms in them are in
+`life_model.countries.us.reconcile.actuals`.
 
 Some moved names are still importable from the modules that stay, through a lazy re-export (the module imports the
 U.S. pack only when you read the name). They follow the same schedule, except `life_model.FilingStatus`, a

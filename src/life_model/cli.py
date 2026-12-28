@@ -529,7 +529,9 @@ def _reconcile(args: argparse.Namespace) -> tuple[dict, str]:
 
 
 def _migrate_add(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("files", nargs="+", metavar="FILE", help="household spec file (.yaml/.yml/.json)")
+    parser.add_argument(
+        "files", nargs="+", metavar="FILE", help="household spec or actual-records file (.yaml/.yml/.json)"
+    )
     target = parser.add_mutually_exclusive_group()
     target.add_argument(
         "--write", action="store_true", help="replace each file, keeping the original beside it as FILE.bak"
@@ -593,14 +595,21 @@ def _migrate(args: argparse.Namespace) -> tuple[dict, str]:
 
 
 def _schema_errors(text: str, path: Path) -> list:
-    """The schema errors of a spec file's text."""
+    """The schema errors of the text of a spec file, or of a file of actual records."""
+    import yaml
     from pydantic import ValidationError
 
-    from .spec import loads
+    from .spec import SpecValidationError, loads
+    from .spec.migrate import is_records
     from .spec.validate import _schema_findings
 
     try:
-        loads(text, "json" if path.suffix.lower() == ".json" else "yaml")
+        if is_records(data := yaml.safe_load(text)):
+            api.load_actuals(data, year=0)  # (the year of a file with one year's records is not in it)
+        else:
+            loads(text, "json" if path.suffix.lower() == ".json" else "yaml")
+    except SpecValidationError as error:
+        return error.findings
     except ValidationError as error:
         return _schema_findings(error)
     return []

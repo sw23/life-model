@@ -461,7 +461,6 @@ class SocialSecurity(LifeModelAgent):
         self._pia_by_year: dict[int, float] = {}
 
         # Register social security
-        self.person.social_security = self
         self.person.public_pension_claims[self.program] = self
 
     def _repr_html_(self):

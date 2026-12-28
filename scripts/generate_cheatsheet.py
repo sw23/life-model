@@ -34,6 +34,7 @@ CORE_CLASSES = (
     ("life_model.people.person", "Person"),
     ("life_model.people.person", "Spending"),
     ("life_model.work.job", "Job"),
+    ("life_model.work.job", "SelfEmployment"),
     ("life_model.work.job", "Salary"),
     ("life_model.work.stock", "StockPlan"),
     ("life_model.work.job", "Bonus"),
@@ -62,6 +63,9 @@ CORE_CLASSES = (
     ("life_model.housing.apartment", "Apartment"),
     ("life_model.insurance.life_insurance", "LifeInsurance"),
     ("life_model.insurance.general_insurance", "Insurance"),
+    ("life_model.insurance.general_insurance", "HealthInsurance"),
+    ("life_model.insurance.general_insurance", "DisabilityInsurance"),
+    ("life_model.insurance.general_insurance", "LongTermCareInsurance"),
     ("life_model.countries.us.agents.social_security", "SocialSecurity"),
     ("life_model.charity.donation", "Donation"),
     ("life_model.policies", "ContributionPlan"),
@@ -157,7 +161,7 @@ def silent_defaults() -> list[tuple[str, str, str]]:
                 "Every person files single until married (`Person.marry` or a spec `relationships.marriages` "
                 "entry), then jointly unless a spouse elects separate returns (`married_filing_separately` in "
                 "`tax_elections`). Head of household needs a qualifying child or a qualifying "
-                "relative (`Dependent`); qualifying surviving spouse needs `Person(widowed_year=)` (or a death "
+                "relative (`Dependent`); qualifying surviving spouse needs `person.spouse_death_year` (or a death "
                 "in the run) and a "
                 "dependent child."
             ),
@@ -172,7 +176,7 @@ def silent_defaults() -> list[tuple[str, str, str]]:
             ),
         ),
         (
-            "`PayrollDeductions(withholding=None)`, `Person(estimated_payments=None)`",
+            "`PayrollDeductions(withholding=None)`, `person.estimated_payments = None`",
             "None",
             (
                 "No withholding or estimated payments: the year's taxes are paid as a December lump. With either, "

@@ -87,18 +87,19 @@ events:
     year: 2031
   person: sam
   name: Sam leaves the apartment and buys a condo
-  action: move
-  end_rental: apartment
-  buy_home:
+  action: end_rental
+  rental: apartment
+- id: buy_condo_buy_home
+  at: {relative: {after: buy_condo, years: 0}}
+  person: sam
+  action: buy_home
+  home:
     kind: home
     id: condo
     name: Condo
     purchase_price: 300000
     down_payment: 30000
-    mortgage:
-      original_amount: 270000
-      rate_pct: 6.25
-      term_years: 30
+    mortgage: {original_amount: 270000, rate_pct: 6.25, term_years: 30}
     expenses:
       property_tax_pct: 1.1
       insurance_pct: 0.3

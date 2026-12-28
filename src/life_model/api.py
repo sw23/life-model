@@ -928,17 +928,6 @@ def compare(
 # --------------------------------------------------------------------------------------------------
 
 
-def _actual_records_model() -> Any:
-    """One year's actual records: the value model of the spec's ``actuals`` field, the filed forms of the country whose
-    fragment keeps that field in its legacy placement (the U.S. ``ActualRecords``)."""
-    from typing import get_args
-
-    from .spec import schema as s
-
-    by_year = next(arg for arg in get_args(s.HouseholdSpec.model_fields["actuals"].annotation) if arg is not type(None))
-    return get_args(by_year)[1]
-
-
 def load_actuals(source: Any, year: int | None = None) -> "dict[int, Any]":
     """Actual records from a path (YAML/JSON), YAML/JSON text, a mapping or an ``ActualRecords``:
     ``{year: records}``, a spec-like mapping with an ``actuals`` key, or one year's records (then
@@ -947,9 +936,9 @@ def load_actuals(source: Any, year: int | None = None) -> "dict[int, Any]":
     from pydantic import ValidationError
 
     from .spec import SpecValidationError
+    from .spec.actuals import ActualRecords
     from .spec.validate import _schema_findings
 
-    ActualRecords = _actual_records_model()
     if isinstance(source, ActualRecords):
         if year is None:
             raise InputError("one year's actual records need a year")
@@ -995,13 +984,13 @@ def reconcile(
             invariant checker over the simulated years).
 
     Returns:
-        The report of the reconciler (``Country.reconciler``) of the country whose spec fragment keeps the
-        ``actuals`` records, the forms filed there: the U.S. pack's
+        The report of the reconciler (``Country.reconciler``) of the country whose tax documents the records
+        hold (the household's default country when they hold none): the U.S. pack's
         :class:`~life_model.countries.us.reconcile.reconciliation.ReconciliationReport` (``to_markdown()``,
         ``to_dict()``).
     """
     from .countries import get_country
-    from .spec.residence import legacy_owner
+    from .spec.residence import household_default, records_countries
 
     if checks not in CHECK_MODES:
         raise InputError(f"checks must be one of {CHECK_MODES}, got {checks!r}")
@@ -1020,10 +1009,15 @@ def reconcile(
         strict = [f for f in validate_spec(spec, include_assumptions=True) if f.level == WARNING]
         if strict:
             raise SpecValidationError(strict)
-    owner = legacy_owner("actuals")
-    reconciler = get_country(owner).reconciler if owner is not None else None
+    owners = records_countries(records) or [household_default(spec.meta)]
+    if len(owners) > 1:
+        raise InputError(
+            f"the {year} records hold documents of several countries ({', '.join(owners)}): reconcile one country's "
+            "at a time (pass its records as actuals)"
+        )
+    reconciler = get_country(owners[0]).reconciler
     if reconciler is None:
-        raise InputError("no registered country reconciles a year with filed records")
+        raise InputError(f"the {owners[0]} country pack does not reconcile a year with filed records")
     return reconciler(spec, year, actuals=records, seed=seed, checks=checks)
 
 
