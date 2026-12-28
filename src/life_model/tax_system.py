@@ -1134,8 +1134,9 @@ class TaxSystem(Protocol):
 
     def adjusted_income(self, person: Any, year: int) -> float | None:
         """The income ``person``'s income-tested programs measure in ``year``, in this system's currency: the last
-        return filed before ``year``, else ``year``'s so far (the U.S.: adjusted gross income); asked by a student
-        loan's income-driven repayment plan of its country's system. The default is None: no such measure."""
+        return filed before ``year``, else an estimate from ``year``'s income so far (the U.S.: adjusted gross income,
+        estimated as a year's at the month's rate); asked by a student loan's income-driven repayment plan of its
+        country's system. The default is None: no such measure."""
         ...
 
 

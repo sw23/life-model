@@ -117,9 +117,12 @@ class Payroll:
         return employee, employer
 
     def breakdown(self) -> "dict[str, float]":
-        """The paycheck's parts for its wage entry's attributes: ``"gross"`` (the gross pay) and each part's pre-tax
-        items by key (:meth:`PayPart.breakdown <life_model.work.employer_plan.PayPart.breakdown>`)."""
+        """The paycheck's parts for its wage entry's attributes: ``"gross"`` (the gross pay), ``"bonus"`` (the bonus in
+        it, when there is one) and each part's pre-tax items by key (:meth:`PayPart.breakdown
+        <life_model.work.employer_plan.PayPart.breakdown>`)."""
         found: dict[str, float] = {"gross": self.gross}
+        if self.bonus:
+            found["bonus"] = self.bonus
         for part in self.parts:
             found.update(part.breakdown(self))
         return found

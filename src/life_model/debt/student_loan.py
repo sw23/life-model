@@ -40,7 +40,7 @@ class RepaymentAssistance(Amortizing):
     """The income-driven Repayment Assistance Plan: a payment that follows the borrower's income in place of the
     standard schedule's (which the loan keeps), and forgiveness once the horizon is reached."""
 
-    #: This year's payment (figured with its first month from the last return).
+    #: This year's payment (figured with its first month, from the last return or an estimate of the year's income).
     _year_payment: float | None = None
 
     @classmethod
@@ -238,8 +238,8 @@ class StudentLoan(Loan):
     def _borrower_agi(self) -> float:
         """The borrower's income the plan measures, in the loan's currency: the adjusted income
         (``TaxSystem.adjusted_income``, in the system's currency, converted at this month's rate when the loan's
-        differs) the loan's country's tax system reports, from the most recent filed return, else this year's so
-        far."""
+        differs) the loan's country's tax system reports, from the most recent filed return, else its estimate for a
+        full year from this year's so far."""
         from ..countries import get_country
 
         system = get_country(self.jurisdiction.country).tax_system

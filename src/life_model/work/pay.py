@@ -60,6 +60,12 @@ class PayArrangement:
         """Add ``delta`` to the owner's income ledger."""
         raise NotImplementedError
 
+    def one_time(self) -> float:
+        """The part of this month's gross pay that is not a twelfth of the year's: the salary's bonus, in its
+        ``bonus_month``."""
+        salary = self.job.salary
+        return salary.bonus if self.job.model.month == salary.bonus_month else 0.0
+
     def record_coverage(self, delta: "Payroll") -> None:
         """Write ``delta``'s public pension coverage (:meth:`Job.record_coverage
         <life_model.work.job.Job.record_coverage>`)."""
@@ -79,9 +85,11 @@ class Wages(PayArrangement):
         job = self.job
         salary = job.salary
         base = salary.base / 12
-        bonus = salary.bonus if job.model.month == salary.bonus_month else 0.0
-        bonus += job.signon_this_month()
+        bonus = self.one_time()
         return Payroll(gross=base + bonus, bonus=bonus)
+
+    def one_time(self) -> float:
+        return super().one_time() + self.job.signon_this_month()
 
     def post_gross(self, delta: "Payroll", pay_to: Any, cause: str) -> None:
         job = self.job
@@ -191,10 +199,7 @@ class BusinessProfit(PayArrangement):
         ``bonus_month``. It has no bonus part of its own: it is all profit."""
         from .job import Payroll
 
-        job = self.job
-        salary = job.salary
-        bonus = salary.bonus if job.model.month == salary.bonus_month else 0.0
-        return Payroll(gross=(salary.base - self.expenses_this_year) / 12 + bonus)
+        return Payroll(gross=(self.job.salary.base - self.expenses_this_year) / 12 + self.one_time())
 
     def post_gross(self, delta: "Payroll", pay_to: Any, cause: str) -> None:
         job = self.job
@@ -203,7 +208,15 @@ class BusinessProfit(PayArrangement):
         )
 
     def book_income(self, delta: "Payroll") -> None:
-        self.job.owner.income.add(IncomeType.SELF_EMPLOYMENT, delta.gross, source="schedule_c", origin=self.job)
+        # The month's first booking carries the extra receipts; a later one in the month only trues it up.
+        bonus = self.one_time() if self.job._booked_this_month() is None else 0.0
+        self.job.owner.income.add(
+            IncomeType.SELF_EMPLOYMENT,
+            delta.gross,
+            source="schedule_c",
+            origin=self.job,
+            attributes={"bonus": bonus} if bonus else None,
+        )
 
     def record_coverage(self, delta: "Payroll") -> None:
         self.job.record_coverage(delta.gross, kind="self_employment")

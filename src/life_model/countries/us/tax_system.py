@@ -616,12 +616,18 @@ class USTaxSystem(TaxSystemDefaults):
         person.income.add_penalty(early_withdrawal_penalty(person, taxable), source="annuity_early_distribution")
 
     def adjusted_income(self, person: Any, year: int) -> float | None:
-        """The AGI of the person's last return filed before ``year``, else ``year``'s AGI so far."""
+        """The AGI of the person's last return filed before ``year``; without one, a year's AGI at the current rate of
+        income (:meth:`USFilingUnit.annual_agi <life_model.countries.us.filing_unit.USFilingUnit.annual_agi>`) on the
+        return the person will be on, their spouse's income included when they file jointly."""
+        from ...people.payment_unit import PaymentUnit
         from .person_rules import agi
 
         history = {filed: amount for filed, amount in us_profile(person).agi_history.items() if filed < year}
         if history:
             return history[max(history)]
+        for unit in PaymentUnit.for_member(person).coordinator.filing_units(self.country):
+            if person in unit.members:
+                return unit.state.annual_agi()
         return agi(person)
 
 
