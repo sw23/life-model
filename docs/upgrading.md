@@ -84,6 +84,11 @@ country's region field), in place of a model per country. The entries themselves
   - the earnings test applies to it, and remarrying before 60 ends it for as long as that marriage lasts.
 
   In Python, `SocialSecurity.survivor_benefits` replaces `survivor_pia_floor`, and `survivor_floor` is read-only.
+- **A worker who dies before 62** leaves the benefit the law figures as of the year of the death. It was figured as if
+  they had lived to 62: a short record left nothing, and a long one too much, with wages projected to that year. Now one
+  credit is enough for each year after that of age 21 and before the death (at least 6), earnings are averaged over those
+  years less 5, and a statement's benefit grows with wages only until the death. A younger survivor gets the amount as of
+  the year they turn 60 when that is more.
 - **The final return of someone who died** is now filed whenever they are not on a surviving spouse's joint return, and
   the spouse or heir who inherits pays it. Before, a couple filing separate returns paid no income tax on the deceased
   spouse's last year. An heir reported an unmarried person's last year as their own income, at their own rates, without

@@ -194,13 +194,14 @@ class USSocialSecurity(PublicPensionDefaults):
         return claim.spousal_amount()
 
     def survivor(self, deceased: Any) -> float:
-        """The widow(er)'s benefit this month at the survivor's full retirement age, for a death this month
+        """The widow(er)'s benefit this month for a survivor at full retirement age, for a death this month
         (``SocialSecurity.survivor_amounts``)."""
         from .agents.social_security import _to_the_dime
 
         model = deceased.person.model
-        pia = deceased.primary_insurance_amount(model.year)
-        return _to_the_dime(min(deceased.survivor_amounts(pia, (model.year, model.month))))
+        now = (model.year, model.month)
+        pia = deceased.survivor_pia(model.year, now, now)
+        return _to_the_dime(min(deceased.survivor_amounts(pia, now)))
 
     def grant_survivor(self, claim: Any, deceased: Any) -> None:
         """Start the widow(er)'s benefit on the deceased's record, figured each month from then on

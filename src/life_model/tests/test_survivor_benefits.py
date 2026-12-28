@@ -12,7 +12,7 @@ Expected amounts are worked by hand from the deceased's primary insurance amount
 import unittest
 
 from life_model import api
-from life_model.countries.us.agents.social_security import SocialSecurity
+from life_model.countries.us.agents.social_security import SocialSecurity, get_avg_wage_index
 from life_model.countries.us.social_security import US_SOCIAL_SECURITY
 from life_model.model import LifeModel
 from life_model.people.family import Family
@@ -22,7 +22,7 @@ from life_model.spec.extract import spec_from_model
 START = 2026
 
 
-def _person(pid, birth, claim_age, *, pia, job=None, **pension):
+def _person(pid, birth, claim_age, *, pia=None, job=None, **pension):
     year, month = map(int, birth.split("-"))
     person = {
         "id": pid,
@@ -38,7 +38,7 @@ def _person(pid, birth, claim_age, *, pia, job=None, **pension):
                 "program": "social_security",
                 "claim_age": claim_age,
                 "fra_from_birth_year": True,
-                "pia_override_monthly": pia,
+                **({} if pia is None else {"pia_override_monthly": pia}),
                 **pension,
             }
         ],
@@ -48,7 +48,7 @@ def _person(pid, birth, claim_age, *, pia, job=None, **pension):
     return person
 
 
-def _run(people, end_year, *events, inflation=0):
+def _run(people, end_year, *events, inflation=0, wages=0):
     """The run, and each person's Social Security payments by ``(id, year, month)``."""
     model = api.build(
         {
@@ -60,7 +60,7 @@ def _run(people, end_year, *events, inflation=0):
                 "end_year": end_year,
                 "default_state": "FL",
             },
-            "economy": {"mode": "fixed", "inflation_pct": inflation, "wage_growth_pct": 0},
+            "economy": {"mode": "fixed", "inflation_pct": inflation, "wage_growth_pct": wages},
             "people": people,
             "relationships": {"marriages": [{"spouses": ["a", "b"]}]},
             "events": list(events),
@@ -119,6 +119,88 @@ class TestAmount(unittest.TestCase):
     def test_the_limit_caps_the_reduced_benefit(self):
         # Starting 12 of 84 months early, 95.93% of the PIA, is still over the limit of 82.5%.
         self.assertEqual(self._survivor("1963-11", 62 + 2 / 12, (2033, 11), (2034, 6), "1967-12", 70), 2475)
+
+
+class TestDeathBefore62(unittest.TestCase):
+    """The benefit on the record of a worker who dies before 62: the year of death stands in for the year of 62
+    (42 U.S.C. 414(a)(1), 415(b)(2)-(3); 20 CFR 404.110, 404.115, 404.211, 404.212).
+
+    The worker is born in March 1976 and dies in March 2026. 1998 to 2025 are the 28 years after the one of age 21 and
+    before the death: 28 credits are needed, and earnings are averaged over 28 - 5 = 23 years. The survivor, born in March
+    1961, starts at 67, past full retirement age, with $500 of their own.
+
+    The law cuts the average monthly earnings (AIME) down to the dollar and the engine rounds them, so amounts from an
+    earnings record may be up to 50 cents apart."""
+
+    def _paid(self, worker, *, death=(2026, 3), at=(2028, 6), survivor="1961-03", **options):
+        people = [worker, _person("b", survivor, 67, pia=500, survivor_claim_age=67)]
+        return _run(people, at[0], _death(*death), **options)[1].get(("b", *at), 0)
+
+    def _worked_since(self, first):
+        return _person("a", "1976-03", 67, earnings_history={year: 60_000 for year in range(first, 2026)})
+
+    def test_fewer_credits_are_enough(self):
+        # 8 years, 32 credits. AIME 1,996 (earnings indexed to 2024), and 2026's bend points of 1,286 and 7,749:
+        # 0.9 x 1,286 + 0.32 x 710 = 1,384.60.
+        self.assertAlmostEqual(self._paid(self._worked_since(2018)), 1384.6, delta=0.5)
+
+    def test_too_few_credits_leave_no_benefit(self):
+        self.assertEqual(self._paid(self._worked_since(2020)), 500)  # 24 credits
+
+    def test_the_year_of_death_sets_the_wages_and_the_years(self):
+        self.assertAlmostEqual(self._paid(self._worked_since(2015)), 1681.8, delta=0.5)  # AIME 2,925
+        self.assertAlmostEqual(self._paid(self._worked_since(1998)), 3368.9, delta=0.5)  # AIME 8,705, 23 of 28 years
+
+    def test_at_least_six_credits_and_two_years(self):
+        # Dies at 23: one year after that of 21, so 6 credits, and the average is over 2 years.
+        young = _person("a", "2003-03", 67, earnings_history={2024: 60_000, 2025: 60_000})
+        # AIME 5,000 (2025 is not indexed past 2024): 0.9 x 1,286 + 0.32 x 3,714 = 2,345.80.
+        self.assertAlmostEqual(self._paid(young), 2345.8, delta=0.5)
+        short = _person("a", "2003-03", 67, earnings_history={2025: 60_000})
+        self.assertEqual(self._paid(short), 500)  # 4 credits
+
+    def test_a_statement_benefit_is_not_grown_past_the_death(self):
+        for birth in ("1966-03", "1976-03", "1986-03"):
+            self.assertEqual(self._paid(_person("a", birth, 67, pia=2500)), 2500)
+
+    def test_a_statement_benefit_grows_with_wages_to_the_death_then_with_prices(self):
+        worker = _person("a", "1976-03", 67, pia=2500)
+        paid = self._paid(worker, death=(2030, 3), at=(2031, 6), wages=3, inflation=2)
+        model, _ = _run([worker, _person("b", "1961-03", 67, pia=500)], 2031, wages=3, inflation=2)
+        wages = [get_avg_wage_index(year, model.config, economy=model.economy) for year in (2024, 2028)]
+        at_death = int(2500 * wages[1] / wages[0] * 10) / 10
+        self.assertEqual(paid, int(at_death * 1.02 * 10) / 10)
+
+    def test_a_statement_with_its_record_is_scaled_to_the_years_worked(self):
+        # The statement assumes work to 67. The benefit on the record itself is known (1,384.60), and the statement's
+        # estimate here is the formula's own, so both ways of giving the same worker agree.
+        history = {year: 60_000 for year in range(2018, 2026)}
+        plain = SocialSecurity(self._worker(), claim_age=67, earnings_history=list(history.items()))
+        model = plain.model
+        plain._statement_history = list(history.items())
+        assumed = plain._formula_pia(plain.get_aime(plain.statement_assumed_history()), 2038)
+        today = assumed * get_avg_wage_index(2024, model.config, economy=model.economy)
+        today /= get_avg_wage_index(2036, model.config, economy=model.economy)
+        worker = _person("a", "1976-03", 67, pia=round(today, 2), earnings_history=history)
+        self.assertAlmostEqual(self._paid(worker), 1384.6, delta=1)
+
+    def _worker(self):
+        model = LifeModel(start_year=START, end_year=START + 1, seed=1)
+        return Person(Family(model), "Alex", 49, 67, Spending(model, base_annual=1), birth="1976-03")
+
+    def test_a_younger_survivor_gets_the_later_wages_when_they_give_more(self):
+        # 42 U.S.C. 402(e)(2)(B): figured as of the year the survivor turns 60 (2032), when wages have outgrown prices.
+        worker = self._worked_since(2018)
+        flat = self._paid(worker, at=(2039, 6), survivor="1972-03", inflation=2.4, wages=2.4)
+        grown = self._paid(worker, at=(2039, 6), survivor="1972-03", inflation=2.4, wages=3.5)
+        self.assertGreater(grown, flat * 1.03)
+
+    def test_a_death_after_62_is_figured_as_before(self):
+        worker = _person("a", "1963-03", 70, earnings_history={year: 60_000 for year in range(1998, 2026)})
+        _, checks = _run([worker, _person("b", "1957-03", 69, pia=500)], 2028, _death(2026, 3))
+        alone, _ = _run([worker, _person("b", "1957-03", 69, pia=500)], 2028)
+        living = next(a for a in alone.agents_by_type[SocialSecurity] if a.person.name == "Alex")
+        self.assertEqual(checks["b", 2028, 6], living.primary_insurance_amount(2028))
 
 
 class TestStart(unittest.TestCase):
