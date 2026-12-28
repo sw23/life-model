@@ -1,0 +1,88 @@
+import { type ReactNode, useId, useState } from "react";
+
+const format = (value: number | undefined) =>
+  value === undefined ? "" : value.toLocaleString("en-US", { maximumFractionDigits: 2 });
+
+function read(text: string): number | null {
+  const cleaned = text.replace(/[,$%\s]/g, "");
+  return cleaned !== "" && Number.isFinite(Number(cleaned)) ? Number(cleaned) : null;
+}
+
+interface NumberFieldProps {
+  label: string;
+  value: number | undefined;
+  onChange(value: number): void;
+  prefix?: string;
+  suffix?: string;
+  whole?: boolean;
+  min?: number;
+}
+
+/** A number typed as text, so it can show separators. Text that is not a number is marked and not passed on. */
+export function NumberField({ label, value, onChange, prefix, suffix, whole, min = 0 }: NumberFieldProps) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const id = useId();
+  const accepts = (number: number | null) =>
+    number !== null && number >= min && (!whole || Number.isInteger(number));
+  const invalid = draft !== null && !accepts(read(draft));
+  return (
+    <Labeled label={label} id={id}>
+      <span className="affixed">
+        {prefix && <span aria-hidden="true">{prefix}</span>}
+        <input
+          id={id}
+          inputMode={whole ? "numeric" : "decimal"}
+          autoComplete="off"
+          value={draft ?? (whole ? String(value ?? "") : format(value))}
+          aria-invalid={invalid}
+          title={invalid ? "Enter a number" : undefined}
+          onChange={({ target }) => {
+            setDraft(target.value);
+            const number = read(target.value);
+            if (number !== null && accepts(number) && number !== value) onChange(number);
+          }}
+          onBlur={() => setDraft(null)}
+        />
+        {suffix && <span aria-hidden="true">{suffix}</span>}
+      </span>
+    </Labeled>
+  );
+}
+
+export function TextField({ label, value, onChange }: { label: string; value: string; onChange(value: string): void }) {
+  const id = useId();
+  return (
+    <Labeled label={label} id={id}>
+      <input id={id} autoComplete="off" value={value} onChange={({ target }) => onChange(target.value)} />
+    </Labeled>
+  );
+}
+
+export function SelectField(props: {
+  label: string;
+  value: string;
+  options: { value: string; label: string }[];
+  onChange(value: string): void;
+}) {
+  const id = useId();
+  return (
+    <Labeled label={props.label} id={id}>
+      <select id={id} value={props.value} onChange={({ target }) => props.onChange(target.value)}>
+        {props.options.map(({ value, label }) => (
+          <option key={value} value={value}>
+            {label}
+          </option>
+        ))}
+      </select>
+    </Labeled>
+  );
+}
+
+function Labeled({ label, id, children }: { label: string; id: string; children: ReactNode }) {
+  return (
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      {children}
+    </div>
+  );
+}
