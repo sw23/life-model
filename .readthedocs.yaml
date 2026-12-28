@@ -1,0 +1,26 @@
+# Read the Docs builds https://life-model.readthedocs.io/ from this file.
+# Options: https://docs.readthedocs.com/platform/stable/config-file/v2.html
+version: 2
+
+build:
+  os: ubuntu-24.04
+  tools:
+    python: "3.12"
+  jobs:
+    post_checkout:
+      # The checkout is shallow; setuptools-scm needs the history and tags to derive the version.
+      - git fetch --unshallow --tags || true
+    pre_install:
+      # Read the Docs may edit conf.py, which would give a release a "dirty" version.
+      - git update-index --assume-unchanged docs/conf.py
+
+python:
+  install:
+    - method: pip
+      path: .
+      extra_requirements:
+        - docs
+
+sphinx:
+  configuration: docs/conf.py
+  fail_on_warning: true
