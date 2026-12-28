@@ -302,8 +302,8 @@ class PaymentUnit:
         A married member who shares a waterfall with their spouse (when both are in the family; the household's rule,
         :meth:`Family.shares_waterfall <life_model.people.family.Family.shares_waterfall>`: ``shared_waterfall``, by
         default a couple shares one unless an election of a tax system covering them keeps their money apart) forms
-        one unit with them; every other member is their own unit, joined by a spouse who died this year while sharing
-        (their income so far this year is on the survivor's return; they pay no bills). Filing statuses are the tax
+        one unit with them; every other member is their own unit. Whoever died this year joins the unit of the spouse or
+        heir who settles their final return (``Person.final_returns``), last; they pay no bills. Filing statuses are the tax
         systems' business: each groups a unit's members into filing units (``USTaxSystem.filing_units``: joint or
         separate, head of household, qualifying surviving spouse; a stub system files everyone individually).
         """
@@ -329,20 +329,18 @@ class PaymentUnit:
                 seen.add(member.unique_id)
                 seen.add(spouse.unique_id)
             else:
-                unit = cls(
-                    [member],
-                    withdrawal_order=order,
-                    withdrawal_floors=floors,
-                    floor_members=household_members,
-                    household=family,
+                units.append(
+                    cls(
+                        [member],
+                        withdrawal_order=order,
+                        withdrawal_floors=floors,
+                        floor_members=household_members,
+                        household=family,
+                    )
                 )
-                decedent = getattr(member, "deceased_spouse_this_year", None)
-                if decedent is not None and decedent.is_deceased and _shares_waterfall(family, member):
-                    # A spouse who died this year is on the year's joint return (their income so far
-                    # this year is taxed with the survivor's); they pay no bills.
-                    unit.members.append(decedent)
-                units.append(unit)
                 seen.add(member.unique_id)
+        for unit in units:
+            unit.members.extend([d for member in unit.members for d in getattr(member, "final_returns", ())])
         return units
 
     #: ``TaxUnit``'s legacy name for :meth:`build`.
