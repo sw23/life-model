@@ -15,7 +15,9 @@ export function TextEditor({ engine, text, onApply, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [draft, setDraft] = useState(text);
   const [findings, setFindings] = useState<Finding[]>([]);
-  useEffect(() => dialog.current?.showModal(), []);
+  useEffect(() => {
+    dialog.current?.showModal();
+  }, []);
 
   const apply = async () => {
     const parsed = await engine.parse(draft);

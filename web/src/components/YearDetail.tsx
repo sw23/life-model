@@ -14,7 +14,10 @@ export function YearDetail({ engine, outcome, year, years, onSelect }: Props) {
   const [text, setText] = useState("");
   const section = useRef<HTMLElement>(null);
   // The charts can fill the window, which would hide that a click on one opened this.
-  useEffect(() => section.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }), []);
+  useEffect(() => {
+    // In braces: some browsers return a promise, which React would take for a cleanup function.
+    section.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, []);
   useEffect(() => {
     let current = true;
     engine.explain(year).then(
