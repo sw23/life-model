@@ -67,6 +67,11 @@ export interface Account {
   pretax_balance?: number;
   roth_balance?: number;
   pretax_contrib_pct?: number;
+  roth_contrib_pct?: number;
+  /** The employer match, a step at a time: `match_pct` of what is saved from the next `up_to_pay_pct` of pay. */
+  match_tiers?: { match_pct: number; up_to_pay_pct: number }[];
+  /** An HSA's: "individual" or "family". */
+  coverage?: string;
   [field: string]: unknown;
 }
 
@@ -121,8 +126,12 @@ export interface PublicPension {
 
 export interface ContributionPlan {
   account: string;
+  amount_annual?: number;
+  /** Contribute the yearly limit. */
+  max_out?: boolean;
   profit_pct?: number;
   source?: string;
+  until_age?: number;
   [field: string]: unknown;
 }
 

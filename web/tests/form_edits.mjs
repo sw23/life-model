@@ -29,6 +29,21 @@ for (const [name, start] of Object.entries({ new: edit.newHousehold(2026), ...ex
     addTo("add a rental", edit.addItem(start, p, "housing", edit.newRental(edit.freeId(start, "rental"))));
     addTo("add a child", edit.addItem(start, p, "children", edit.newChild(start)));
     for (const kind of Object.keys(edit.NEW_ACCOUNTS)) addTo(`add ${kind}`, edit.addAccount(start, p, kind));
+    for (const age of [55, 70]) addTo(`retire at ${age}`, age >= person.age ? edit.setRetirementAge(start, p, age) : "no");
+    for (const kind of ["traditional_ira", "roth_ira", "hsa"]) {
+      const opened = edit.addAccount(start, p, kind);
+      const position = opened.people[p].accounts.length - 1;
+      if (!edit.canContribute(opened.people[p], opened.people[p].accounts[position])) continue;
+      for (const amount of [3000, "limit"]) {
+        const saving = edit.setContribution(opened, p, position, amount);
+        addTo(`add ${kind} saving ${amount}`, saving);
+        addTo(`${kind} saving ${amount}, then retire at 50`, person.age < 50 ? edit.setRetirementAge(saving, p, 50) : "no");
+        addTo(`${kind} saving ${amount}, then no jobs`, (person.jobs ?? []).reduce((h) => edit.removeItem(h, p, "jobs", 0), saving));
+      }
+    }
+    (person.accounts ?? []).forEach(({ kind, job }, i) => {
+      if (kind === "401k" && job !== undefined) addTo(`leave the job of account ${i}`, edit.setPlanJob(start, p, i, undefined));
+    });
     addTo("stop investing", edit.setSavings(start, p, undefined));
     for (const { position } of edit.savingsChoices(person))
       addTo(`invest in account ${position}`, edit.setSavings(start, p, { position, cash_floor: 5000 }));

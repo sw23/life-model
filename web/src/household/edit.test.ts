@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  addAccount,
   addEvent,
   addItem,
   addJob,
   addPerson,
   areMarried,
+  canContribute,
   canRemoveAccount,
+  contributionTo,
   EVENT_ACTIONS,
   type EventAction,
   freeId,
@@ -20,7 +23,10 @@ import {
   savingsChoices,
   setAge,
   setBirthMonth,
+  setContribution,
   setMarried,
+  setPlanJob,
+  setRetirementAge,
   setSavings,
   setYears,
 } from "./edit";
@@ -38,7 +44,7 @@ const couple: Household = {
       retirement_age: 60,
       jobs: [{ id: "john_job", company: "A", salary_annual: 1 }],
       accounts: [
-        { kind: "401k", job: "john_job", pretax_balance: 5, pretax_contrib_pct: 10, match_tiers: [{}] },
+        { kind: "401k", job: "john_job", pretax_balance: 5, pretax_contrib_pct: 10, match_tiers: [{ match_pct: 50, up_to_pay_pct: 6 }] },
         { kind: "bank", id: "john_bank", balance: 7 },
       ],
     },
@@ -91,6 +97,51 @@ describe("household edits", () => {
     const household = { ...couple, people: [{ ...john, accounts, contribution_plans: plans }, jane] };
     expect(removeItem(household, 0, "jobs", 0).people[0].contribution_plans).toEqual([plans[1]]);
     expect(removeItem(household, 0, "accounts", 1).people[0].contribution_plans).toEqual([plans[0]]);
+  });
+
+  it("adds a 401(k) to the first job without one, then as an old employer's", () => {
+    const start = newHousehold(2026);
+    const once = addAccount(start, 0, "401k");
+    expect(once.people[0].accounts?.[2]).toMatchObject({ job: "person_1_job_1", pretax_contrib_pct: 6 });
+    expect(addAccount(once, 0, "401k").people[0].accounts?.[3]).toEqual({ kind: "401k", pretax_balance: 10000 });
+    const left = setPlanJob(once, 0, 2, undefined);
+    expect(left.people[0].accounts?.[2]).toEqual({ kind: "401k", pretax_balance: 10000 });
+    expect(setPlanJob(left, 0, 2, 0)).toEqual(once);
+  });
+
+  it("keeps the terms of a 401(k) that moves to another job", () => {
+    const household = setPlanJob(addItem(couple, 0, "jobs", { company: "B", salary_annual: 1 }), 0, 0, 1);
+    const [plan] = household.people[0].accounts ?? [];
+    expect(plan).toMatchObject({ job: household.people[0].jobs?.[1].id, pretax_contrib_pct: 10 });
+    expect(plan.job).toBeTypeOf("string");
+  });
+
+  it("sets, changes and clears a yearly contribution that stops at retirement", () => {
+    const start = addAccount(newHousehold(2026), 0, "roth_ira");
+    const at = (household: Household) => contributionTo(household.people[0], household.people[0].accounts![2]);
+    let household = setContribution(start, 0, 2, 3000);
+    expect(at(household)).toBe(3000);
+    expect(household.people[0].contribution_plans).toMatchObject([{ source: "bank", until_age: 65 }]);
+    household = setRetirementAge(household, 0, 60);
+    household = setContribution(household, 0, 2, "limit");
+    expect(at(household)).toBe("limit");
+    expect(household.people[0].contribution_plans).toMatchObject([{ until_age: 60, max_out: true }]);
+    expect(household.people[0].contribution_plans?.[0]).not.toHaveProperty("amount_annual");
+    expect(setContribution(household, 0, 2, undefined).people[0]).not.toHaveProperty("contribution_plans");
+  });
+
+  it("pays into an HSA from payroll, until 65 at the latest", () => {
+    const start = setRetirementAge(addAccount(newHousehold(2026), 0, "hsa"), 0, 70);
+    const household = setContribution(start, 0, 2, 2000);
+    expect(household.people[0].contribution_plans).toMatchObject([{ source: "payroll", until_age: 65 }]);
+    expect(setRetirementAge(household, 0, 62).people[0].contribution_plans).toMatchObject([{ until_age: 62 }]);
+  });
+
+  it("leaves a contribution with its own terms to the text editor", () => {
+    const account = { kind: "traditional_ira", id: "sep" };
+    const person = { ...couple.people[0], accounts: [account], contribution_plans: [{ account: "sep", profit_pct: 15 }] };
+    expect(contributionTo(person, account)).toBe("other");
+    expect(canContribute({ ...person, age: 60 }, account)).toBe(false);
   });
 
   it("keeps the last bank account", () => {

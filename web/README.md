@@ -34,7 +34,7 @@ that the simulator accepts the results. When the form gains an edit, add it ther
 ## How it fits together
 
 - `src/household/` holds a household spec and the edits the form makes to it. The form covers people, jobs, common
-  accounts, housing, children and common events; everything else in a spec is kept as it is, and can be edited as YAML.
+  accounts and what goes into them, housing, children and common events; everything else in a spec is kept as it is, and can be edited as YAML.
 - `src/engine/types.ts` is the interface to the simulator. `browser.ts` implements it with a Web Worker (`worker.ts`)
   that runs Pyodide and calls `bridge.py`, a thin layer over `life_model.api`.
 - `src/components/` is the interface.
