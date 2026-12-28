@@ -36,6 +36,13 @@ country's region field), in place of a model per country. The entries themselves
 - A country pack drops `SpecFragment(residence=)`: its region field comes from `Country.region_field`, and
   `region_help` adds to the field's description.
 
+### Corrected rules in 0.7.0
+
+- **A 401(k)'s required minimum distribution** counts the year's other pre-tax withdrawals from the plan, as a
+  traditional IRA's already did. A retiree who takes a large withdrawal from a 401(k) no longer has the full minimum paid
+  out, and taxed, on top of it. One who only draws for ordinary spending sees little change beyond less of it being
+  reported as required.
+
 ## Upgrading to 0.6.0
 
 0.6.0 makes life-model multi-country: every country, the United States included, is a *pack* under
