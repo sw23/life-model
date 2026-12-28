@@ -13,8 +13,8 @@ U.S. health system for the month's advance credit (:meth:`~life_model.health_sys
 return's Form 8962 reads, and returns the advance credit; the person pays the rest of the premium.
 
 The advance credit is the policy's ``advance_monthly``: None (no advance payments), a dollar amount (at most the
-month's premium), or ``"estimate"``, the marketplace's estimate from the household's last return: the monthly credit
-last year's AGI would earn for this coverage, figured once a year (none without a prior return).
+month's premium), or ``"estimate"``, the marketplace's estimate: the monthly credit last year's AGI would earn for this
+coverage, figured once a year (in a run's first year, a year's income at the current rate).
 """
 
 from typing import Any
@@ -49,17 +49,17 @@ def _advance_monthly(policy: Any, premium: float, slcsp: float) -> float:
 
 
 def _estimate_advance(policy: Any, premium: float, slcsp: float) -> float:
-    """The marketplace's estimate: the monthly credit last year's household income would earn (no estimate without a
-    prior return)."""
+    """The marketplace's estimate: the monthly credit last year's household income would earn
+    (:func:`~life_model.countries.us.earlier_income.last_agi`)."""
     from ....people.payment_unit import PaymentUnit
-    from ..profile import us_profile
+    from ..earlier_income import last_agi
     from ..tax.household import dependent_counts
     from ..tax.ptc import estimated_advance_monthly
 
     params = policy.model.year_config.tax.federal.premium_tax_credit
-    income = us_profile(policy.person).agi_history.get(policy.model.year - 1)
-    if params is None or income is None:
+    if params is None:
         return 0.0
+    income = last_agi(policy.person, policy.model.year)
     unit = PaymentUnit.for_member(policy.person)
     status = unit.coordinator.filing_unit("US").state.filing_status
     counts = dependent_counts(unit)

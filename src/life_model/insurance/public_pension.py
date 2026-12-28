@@ -12,7 +12,7 @@ from the month the person reaches the claim age. U.S. Social Security's claim is
 :class:`~life_model.countries.us.agents.social_security.SocialSecurity`, with the same interface.
 """
 
-from typing import Any
+from typing import Any, ClassVar
 
 from ..cross_border.withholding import withhold_from_payment
 from ..ledger import FlowKind
@@ -36,6 +36,9 @@ class PublicPensionClaim(LifeModelAgent):
     (``TaxSystem.payment_withholding``). ``statement_estimate`` is the program's own estimate of the monthly
     benefit, for programs that use it.
     """
+
+    # Income, booked before the premiums (0) whose income tests may read it.
+    STEP_PRIORITY: ClassVar[dict[str, int]] = {"pre_step": -1}
 
     def __init__(self, owner: Any, program: Any, *, claim_age: float, statement_estimate: float | None = None):
         super().__init__(owner.model)

@@ -1125,7 +1125,7 @@ Builds: `MarketplaceCoverage`.
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `slcsp_monthly` | number | money/month | **required** | `MarketplaceCoverage.slcsp_monthly` | Second-lowest-cost silver plan premium for the people covered (1095-A column B), start-year dollars (grows with the premium). |
-| `advance_monthly` | number \\| `"estimate"` (optional) | money/month | — | `MarketplaceCoverage.advance_monthly` | Advance premium tax credit paid to the insurer (1095-A column C): dollars a month, 'estimate' (from the last return's income), or unset (none: the whole credit on the return). |
+| `advance_monthly` | number \\| `"estimate"` (optional) | money/month | — | `MarketplaceCoverage.advance_monthly` | Advance premium tax credit paid to the insurer (1095-A column C): dollars a month, 'estimate' (from the last return's income; in the first simulated year, from a year's income at the current rate), or unset (none: the whole credit on the return). |
 
 ## DisabilityInsurance
 

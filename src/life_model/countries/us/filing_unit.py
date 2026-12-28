@@ -43,6 +43,7 @@ from .profile import us_profile, us_record
 from .tax.deductions import additional_standard_deduction, charitable_deduction, salt_cap, senior_deduction
 from .tax.federal import FilingStatus, get_federal_standard_deduction
 from .tax.household import (
+    SE_DEDUCTION_SOURCE,
     dependent_counts,
     finish_federal,
     has_dependent_child,
@@ -85,20 +86,27 @@ def unmarried_status(member: "Person") -> "FilingStatus | None":
     return None
 
 
-#: The ``source`` of the income, besides pay and pensions, that comes every month.
-_MONTHLY_SOURCES = frozenset({"disability_benefits"})
+#: The ``source`` of the income, besides pay and pensions, that comes every month (a self-employed plan's deduction comes
+#: with the month's profit).
+_MONTHLY_SOURCES = frozenset({"bank_interest", "disability_benefits", "rmd", "self_employed_plan"})
+
+#: The ``source`` of the income that adds up over the year rather than coming in equal months: withdrawals that pay the
+#: bills, required withdrawals (which can be paid early) and the deduction for half the self-employment tax.
+_CUMULATIVE_SOURCES = frozenset({"401k", "ira", "rmd", SE_DEDUCTION_SOURCE})
 
 
 def regular_share(entry) -> float:
     """The share of an income entry that comes every month: a paycheck or business profit without its bonus, while the
-    job lasts, a pension's periodic payment, a public pension or disability benefit. 0 for anything else (a stock vest,
-    a severance, a gain, a withdrawal)."""
+    job lasts, a pension's or annuity's periodic payment, a public pension or disability benefit, a required withdrawal,
+    bank interest. 0 for anything else (a stock vest, a severance, a gain, another withdrawal)."""
     attributes = entry.attributes or {}
     if entry.source == "schedule_c" or (entry.source == "wages" and "gross" in attributes):
         gross = attributes.get("gross", entry.amount)
         if not gross or getattr(entry.origin, "retired", False):
             return 0.0
         return 1 - attributes.get("bonus", 0.0) / gross
+    if entry.source == "annuity":
+        return 1.0 if getattr(entry.origin, "is_annuitized", False) else 0.0
     if entry.income_type is IncomeType.PENSION:
         return 0.0 if attributes.get("payment") == "lump_sum" else 1.0
     return 1.0 if entry.income_type is IncomeType.SS_BENEFIT or entry.source in _MONTHLY_SOURCES else 0.0
@@ -385,20 +393,36 @@ class USFilingUnit:
         deductions) plus preferential income, with an optional prospective ordinary amount."""
         return max(self.taxable_income + self.preferential_income + additional_income, 0.0)
 
-    def annual_agi(self) -> float:
-        """The return's AGI at this month's rate of income, for a program that measures a year's income before any
-        return is filed: twelve times the month's regular income (:func:`regular_share`), plus everything else booked
-        this year, once. The adjustments the year end makes (half the self-employment tax, for one) are not in it. A
-        pure read."""
-        month = self.members[0].model.month
+    def _record_agi(self, year: int, agi: float) -> None:
+        """Record the settled return's ``agi`` on every member, and the full year's when it covers fewer months."""
+        full = self.annual_agi(settled=True) if self.members[0].model.months_in_year(year) < 12 else None
+        for member in self.members:
+            record = us_profile(member)
+            record.agi_history[year] = agi
+            if full is not None:
+                record.full_year_agi[year] = full
+
+    def annual_agi(self, *, settled: bool = False) -> float:
+        """The return's AGI at this month's rate of income, for a program that measures a year's income when no return
+        covers one: twelve times the month's regular income (:func:`regular_share`), plus everything else booked this
+        year, once. A pure read.
+
+        At the year end (``settled``), income that adds up over the year (withdrawals for the bills, required
+        withdrawals, the deduction for half the self-employment tax) is scaled from the months simulated to twelve.
+        Before it, such withdrawals count once and the deduction is not in it."""
+        model = self.members[0].model
+        month = model.month
+        year_over_months = 12 / model.months_in_year(model.year)
         with preserved_income(self.members):
             for member in self.members:
                 extra = []
                 for entry in member.income.entries:
-                    share = regular_share(entry)
-                    if share:
+                    if settled and entry.source in _CUMULATIVE_SOURCES:
+                        factor = year_over_months - 1
+                    else:
                         # Twelve of this month's in all, in place of what earlier months paid.
-                        factor = share * (11 if entry.month == month else -1)
+                        factor = regular_share(entry) * (11 if entry.month == month else -1)
+                    if factor:
                         extra.append(
                             replace(
                                 entry,
@@ -959,8 +983,7 @@ class USFilingUnit:
         # gross income less above-the-line adjustments only: the standard/itemized deductions come
         # after AGI, so subtracting them would understate MAGI and the surcharges.
         agi = self.agi()
-        for member in self.members:
-            us_profile(member).agi_history[year] = agi
+        self._record_agi(year, agi)
 
         # Charity above the AGI limits carries forward (consumed/recorded exactly once), as do the
         # minimum tax credit, AOTC years and the saver's-credit distribution history.
@@ -996,8 +1019,7 @@ class USFilingUnit:
         for member in self.members:
             us_profile(member).tax_returns[tax_return.year] = tax_return
         agi = self.agi()
-        for member in self.members:
-            us_profile(member).agi_history[year] = agi
+        self._record_agi(year, agi)
         record_year_end(self, taxes, agi)
         itemized_claimed = taxes.itemized_deduction if taxes.itemize else 0.0
 
