@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   addEvent,
   addItem,
+  addJob,
   addPerson,
   areMarried,
+  canRemoveAccount,
   EVENT_ACTIONS,
   type EventAction,
   freeId,
@@ -15,8 +17,12 @@ import {
   removeEvent,
   removeItem,
   removePerson,
+  savingsChoices,
   setAge,
+  setBirthMonth,
   setMarried,
+  setSavings,
+  setYears,
 } from "./edit";
 import type { Household } from "./types";
 
@@ -52,6 +58,56 @@ describe("household edits", () => {
   it("moves the birth year with the age", () => {
     expect(setAge(couple, 0, 50).people[0]).toMatchObject({ age: 50, birth: "1975-06" });
     expect(setAge(couple, 1, 50).people[1]).not.toHaveProperty("birth");
+  });
+
+  it("keeps ages when the first year or a birth month changes", () => {
+    expect(setYears(couple, { start_year: 2030 }).people[0]).toMatchObject({ age: 44, birth: "1985-06" });
+    expect(setYears(couple, { end_year: 2060 }).people).toBe(couple.people);
+    expect(setBirthMonth(couple, 0, 1).people[0].birth).toBe("1982-01"); // 44 on the first day
+    const july = { ...couple, meta: { ...couple.meta, start: "2026-07" } };
+    expect(setBirthMonth(july, 0, 7).people[0].birth).toBe("1982-07");
+    expect(setBirthMonth(july, 0, 8).people[0].birth).toBe("1981-08");
+    expect(setYears(july, { start_year: 2027 }).meta.start).toBe("2027-07");
+  });
+
+  it("invests spare cash in an account, giving it an id, until the account is removed", () => {
+    let household = addItem(couple, 0, "accounts", { kind: "brokerage", balance: 1 });
+    expect(savingsChoices(household.people[0]).map(({ position }) => position)).toEqual([2]);
+    household = setSavings(household, 0, { position: 2, cash_floor: 5 });
+    const { accounts, savings_policy } = household.people[0];
+    expect(savings_policy).toEqual({ cash_floor: 5, sweep_to: accounts?.[2].id });
+    expect(accounts?.[2].id).toBeTypeOf("string");
+    expect(removeItem(household, 0, "accounts", 2).people[0]).not.toHaveProperty("savings_policy");
+    expect(setSavings(household, 0, undefined).people[0]).not.toHaveProperty("savings_policy");
+  });
+
+  it("removes the contributions that a removed job or account leaves without a source or target", () => {
+    const plans = [
+      { account: "john_401k", source: "payroll", pay_pct: 5 },
+      { account: "john_bank", source: "bank", amount_annual: 5 },
+    ];
+    const accounts = couple.people[0].accounts?.map((account, i) => (i === 0 ? { ...account, id: "john_401k" } : account));
+    const [john, jane] = couple.people;
+    const household = { ...couple, people: [{ ...john, accounts, contribution_plans: plans }, jane] };
+    expect(removeItem(household, 0, "jobs", 0).people[0].contribution_plans).toEqual([plans[1]]);
+    expect(removeItem(household, 0, "accounts", 1).people[0].contribution_plans).toEqual([plans[0]]);
+  });
+
+  it("keeps the last bank account", () => {
+    expect([0, 1].map((position) => canRemoveAccount(couple.people[0], position))).toEqual([true, false]);
+  });
+
+  it("does not give a job to someone who has retired", () => {
+    expect(addJob(setAge(couple, 0, 61), 0)).toMatch(/^John has already retired/);
+    expect(addJob(setAge(couple, 0, 60), 0)).toBeTypeOf("object");
+  });
+
+  it("ends what an event brings after that event", () => {
+    const household = { ...newHousehold(2026), events: [
+      { id: "flat", action: "start_rental", person: "person_1", at: { age: 45 }, rental: newRental("rental_9") },
+    ] };
+    const next = addEvent(household, "end_rental", "CA") as Household;
+    expect(next.events?.[1].at).toEqual({ year: 2041 });
   });
 
   it("removes a person with their marriage and every event that depends on them", () => {

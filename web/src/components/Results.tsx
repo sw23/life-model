@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
-import type { Summary, YearRow } from "../engine/types";
+import type { Death, Summary, YearRow } from "../engine/types";
 import { compactMoney, money, yearRanges } from "../format";
-import { ruinYear } from "../outlook";
+import { lastYearLived, ruinYear } from "../outlook";
 import { LineChart, type Series } from "./LineChart";
 
 const NET_WORTH: Series[] = [{ field: "Net Worth", label: "Net worth", slot: 1 }];
@@ -25,16 +25,19 @@ const COLUMNS: [keyof YearRow, string][] = [
 
 interface Props {
   summary: Summary;
+  deaths: Death[];
   selected: number | null;
   onSelect(year: number): void;
   /** Shown between the charts and the table. */
   children: ReactNode;
 }
 
-export function Results({ summary, selected, onSelect, children }: Props) {
+export function Results({ summary, deaths, selected, onSelect, children }: Props) {
   const { yearly, currency, shortfall_years: shortfalls } = summary;
   const ruin = ruinYear(summary);
-  const rows = ruin === null ? yearly : yearly.filter(({ Year }) => Year <= ruin);
+  const lived = ruin === null ? lastYearLived(yearly, deaths) : null;
+  const end = ruin ?? lived;
+  const rows = end === null ? yearly : yearly.filter(({ Year }) => Year <= end);
   const last = rows[rows.length - 1];
   const peak = rows.reduce((best, row) => (row["Net Worth"] > best["Net Worth"] ? row : best));
   const taxes = rows.reduce((total, row) => total + row.Taxes, 0);
@@ -51,6 +54,12 @@ export function Results({ summary, selected, onSelect, children }: Props) {
             {last["Net Worth"] > 0 && " without selling something it owns, such as a home"}, so the charts stop there. The
             table has every year.
           </p>
+        </section>
+      )}
+      {lived !== null && (
+        <section className="card" role="status">
+          <h2>The charts stop in {lived}</h2>
+          <p>In this simulation, {deaths.map(({ year, message }) => `${message} (${year})`).join(" and ")}.</p>
         </section>
       )}
       <div className="tiles">

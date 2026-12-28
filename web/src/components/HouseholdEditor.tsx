@@ -1,16 +1,25 @@
 import {
+  addAccount,
   addItem,
+  addJob,
   addPerson,
   areMarried,
+  birthMonth,
+  canRemoveAccount,
   freeId,
   merge,
+  NEW_ACCOUNTS,
+  newChild,
   newHome,
-  newJob,
   newRental,
   removeItem,
   removePerson,
+  savingsChoices,
   setAge,
+  setBirthMonth,
   setMarried,
+  setSavings,
+  setYears,
   updateItem,
   updatePerson,
 } from "../household/edit";
@@ -20,7 +29,7 @@ import { money } from "../format";
 import { AddMenu, Entry } from "./Entry";
 import { EventsCard } from "./EventsCard";
 import { OwnedHomeFields, RentalFields } from "./HousingFields";
-import { NumberField, SelectField, TextField } from "./fields";
+import { NumberField, SelectField, TextField, YearField } from "./fields";
 
 const ACCOUNT_NAMES: Record<string, string> = {
   bank: "Bank account",
@@ -39,12 +48,20 @@ const ACCOUNT_NAMES: Record<string, string> = {
   inherited_pretax: "Inherited IRA",
 };
 
-const NEW_ACCOUNTS = {
-  bank: "Bank account",
-  brokerage: "Brokerage account",
-  traditional_ira: "Traditional IRA",
-  roth_ira: "Roth IRA",
-};
+const MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+].map((label, i) => ({ value: String(i + 1), label }));
 
 const BALANCES = [
   ["balance", "Balance"],
@@ -85,21 +102,23 @@ export function HouseholdEditor(props: Props) {
     if (lost === 0 || confirm(`Remove “${what}”, and ${also}?`)) onChange(next);
   };
   const { meta, people } = household;
-  const setMeta = (change: Partial<Household["meta"]>) => onChange({ ...household, meta: { ...meta, ...change } });
   const [first, second] = people;
   return (
     <div className="editor">
       <section className="card">
         <h2>Household</h2>
-        <TextField label="Name" value={meta.name} onChange={(name) => setMeta({ name })} />
+        <TextField label="Name" value={meta.name} onChange={(name) => onChange({ ...household, meta: { ...meta, name } })} />
         <div className="row">
-          <NumberField
+          <YearField
             label="First year"
-            whole
             value={meta.start_year}
-            onChange={(start_year) => setMeta({ start_year })}
+            onChange={(start_year) => onChange(setYears(household, { start_year }))}
           />
-          <NumberField label="Last year" whole value={meta.end_year} onChange={(end_year) => setMeta({ end_year })} />
+          <YearField
+            label="Last year"
+            value={meta.end_year}
+            onChange={(end_year) => onChange(setYears(household, { end_year }))}
+          />
         </div>
         {people.length === 2 && (
           <label className="check">
@@ -130,6 +149,7 @@ function PersonCard({
   catalog,
   onChange,
   onRemove,
+  onNotice,
   onEditText,
 }: EditorProps & { person: Person; index: number }) {
   const set = (change: Partial<Person>) => onChange(updatePerson(household, index, change));
@@ -152,8 +172,15 @@ function PersonCard({
       : `Other (${catalog.flatStateRate}% flat)`;
   const others = OTHER_ITEMS.flatMap(([field, one, many]) => {
     const items = person[field];
-    return Array.isArray(items) && items.length > 0 ? [count(items.length, one, many)] : [];
+    // The form has a field for Social Security.
+    const n = Array.isArray(items) ? items.length - (field === "public_pensions" && pension >= 0 ? 1 : 0) : 0;
+    return n > 0 ? [count(n, one, many)] : [];
   });
+  const startJob = () => {
+    const next = addJob(household, index);
+    if (typeof next === "string") onNotice(next);
+    else onChange(next);
+  };
   const remove = () => {
     if (confirm(`Remove ${person.name}, with their jobs, accounts and events?`)) onChange(removePerson(household, index));
   };
@@ -169,23 +196,36 @@ function PersonCard({
       </header>
       <TextField label="Name" value={person.name} onChange={(name) => set({ name })} />
       <div className="row">
-        <NumberField label="Age" whole value={person.age} onChange={(age) => onChange(setAge(household, index, age))} />
+        <NumberField
+          label={`Age in ${household.meta.start_year}`}
+          whole
+          value={person.age}
+          onChange={(age) => onChange(setAge(household, index, age))}
+        />
+        <SelectField
+          label="Birth month"
+          value={String(birthMonth(person) ?? "")}
+          options={birthMonth(person) === undefined ? [{ value: "", label: "Not set" }, ...MONTHS] : MONTHS}
+          onChange={(month) => month && onChange(setBirthMonth(household, index, Number(month)))}
+        />
+      </div>
+      <div className="row">
         <NumberField
           label="Retires at"
           value={person.retirement_age}
           onChange={(retirement_age) => set({ retirement_age })}
         />
+        {pension >= 0 && (
+          <NumberField
+            label="Social Security at"
+            whole
+            value={pensions[pension].claim_age}
+            placeholder="Full retirement age"
+            onChange={(claim_age) => setClaimAge(claim_age)}
+            onClear={() => setClaimAge(undefined)}
+          />
+        )}
       </div>
-      {pension >= 0 && (
-        <NumberField
-          label="Claims Social Security at"
-          whole
-          value={pensions[pension].claim_age}
-          placeholder="Full retirement age"
-          onChange={(claim_age) => setClaimAge(claim_age)}
-          onClear={() => setClaimAge(undefined)}
-        />
-      )}
       <div className="row">
         <NumberField
           label="Yearly spending"
@@ -242,7 +282,7 @@ function PersonCard({
           </div>
         );
       })}
-      <button type="button" className="link" onClick={() => add("jobs", newJob(freeId(household, `${person.id}_job`)))}>
+      <button type="button" className="link" onClick={startJob}>
         + Add a job
       </button>
 
@@ -252,14 +292,19 @@ function PersonCard({
           key={account.id ?? `${account.kind}-${a}`}
           account={account}
           onChange={(change) => update("accounts", a, change)}
-          onRemove={() => drop("accounts", a, ACCOUNT_NAMES[account.kind] ?? "this account")}
+          onRemove={
+            canRemoveAccount(person, a)
+              ? () => drop("accounts", a, ACCOUNT_NAMES[account.kind] ?? "this account")
+              : undefined
+          }
         />
       ))}
       <AddMenu
         label="Add an account"
         choices={NEW_ACCOUNTS}
-        onAdd={(kind) => add("accounts", { kind, balance: 10000 })}
+        onAdd={(kind) => onChange(addAccount(household, index, kind))}
       />
+      <SavingsFields person={person} onChange={(savings) => onChange(setSavings(household, index, savings))} />
 
       <h3>Housing</h3>
       {(person.housing ?? []).map((item, h) => {
@@ -296,9 +341,8 @@ function PersonCard({
         >
           <div className="row">
             <TextField label="Name" value={child.name} onChange={(name) => update("children", c, { name })} />
-            <NumberField
+            <YearField
               label="Birth year"
-              whole
               value={child.birth_year}
               onChange={(birth_year) => update("children", c, { birth_year })}
             />
@@ -326,9 +370,7 @@ function PersonCard({
       <button
         type="button"
         className="link"
-        onClick={() =>
-          add("children", { id: freeId(household, "child"), name: "Child", birth_year: household.meta.start_year })
-        }
+        onClick={() => add("children", newChild(household))}
       >
         + Add a child
       </button>
@@ -345,7 +387,43 @@ function PersonCard({
   );
 }
 
-function AccountRow(props: { account: Account; onChange(change: Partial<Account>): void; onRemove(): void }) {
+function SavingsFields(props: { person: Person; onChange(savings: Parameters<typeof setSavings>[2]): void }) {
+  const { person, onChange } = props;
+  const policy = person.savings_policy;
+  const choices = savingsChoices(person);
+  if (choices.length === 0) return null;
+  const chosen = choices.find(({ account }) => policy !== undefined && account.id === policy.sweep_to);
+  return (
+    <div className="row">
+      <SelectField
+        label="Spare cash goes to"
+        value={String(chosen?.position ?? "")}
+        options={[
+          { value: "", label: "The bank" },
+          ...choices.map(({ position, account }, i) => ({
+            value: String(position),
+            label: account.company ?? `${ACCOUNT_NAMES[account.kind]}${choices.length > 1 ? ` ${i + 1}` : ""}`,
+          })),
+        ]}
+        onChange={(position) =>
+          onChange(
+            position === "" ? undefined : { position: Number(position), cash_floor: policy?.cash_floor ?? 10000 },
+          )
+        }
+      />
+      {policy && chosen && (
+        <NumberField
+          label="Above a bank balance of"
+          prefix="$"
+          value={policy.cash_floor}
+          onChange={(cash_floor) => onChange({ position: chosen.position, cash_floor })}
+        />
+      )}
+    </div>
+  );
+}
+
+function AccountRow(props: { account: Account; onChange(change: Partial<Account>): void; onRemove?(): void }) {
   const { account, onChange, onRemove } = props;
   const name = ACCOUNT_NAMES[account.kind] ?? account.kind;
   // A 401(k) or an IRA at zero leaves its balance out of the spec.
@@ -381,7 +459,7 @@ function AccountRow(props: { account: Account; onChange(change: Partial<Account>
       ) : (
         <small className="note">{account.lots ? "Holds tax lots" : "Has its own terms"}; edit it as text.</small>
       )}
-      <RemoveButton what={name} onClick={onRemove} />
+      {onRemove ? <RemoveButton what={name} onClick={onRemove} /> : <span />}
     </div>
   );
 }

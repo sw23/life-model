@@ -52,6 +52,10 @@ export function App() {
     setYear(null);
     setNotice(null);
   };
+  const edit = (next: Household) => {
+    setHousehold(next);
+    setNotice(null);
+  };
   const mayReplace = () =>
     opened.current === household || confirm(`Replace "${household.meta.name}"? Save it to a file first to keep it.`);
   const attemptTo = async (action: (engine: Engine) => Promise<void>) => {
@@ -135,16 +139,8 @@ export function App() {
       </header>
 
       <main>
-        <HouseholdEditor household={household} catalog={catalog} onChange={setHousehold} onNotice={setNotice} onEditText={editText} />
+        <HouseholdEditor household={household} catalog={catalog} onChange={edit} onNotice={setNotice} onEditText={editText} />
         <div className="results">
-          {notice && (
-            <section className="card problem" role="alert">
-              <p>{notice}</p>
-              <button type="button" onClick={() => setNotice(null)}>
-                Dismiss
-              </button>
-            </section>
-          )}
           {status.state === "loading" && (
             <section className="card status" role="status">
               <span className="spinner" aria-hidden="true" />
@@ -188,7 +184,7 @@ export function App() {
                   ⚠ Money did not add up in {failures.join(", ")}. This is a bug in the simulator.
                 </p>
               )}
-              <Results summary={summary} selected={shownYear} onSelect={setYear}>
+              <Results summary={summary} deaths={simulation.results.deaths} selected={shownYear} onSelect={setYear}>
               {shownYear === null ? (
                 <p className="note">Click a year on a chart to see what happened in it.</p>
               ) : (
@@ -205,6 +201,15 @@ export function App() {
           )}
         </div>
       </main>
+
+      {notice && (
+        <section className="card problem notice" role="alert">
+          <p>{notice}</p>
+          <button type="button" onClick={() => setNotice(null)}>
+            Dismiss
+          </button>
+        </section>
+      )}
 
       <footer>
         {saved

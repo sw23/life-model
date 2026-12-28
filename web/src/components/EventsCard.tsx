@@ -12,7 +12,7 @@ import type { EventTime, Household, Housing, LifeEvent } from "../household/type
 import { AddMenu, Entry } from "./Entry";
 import type { EditorProps } from "./HouseholdEditor";
 import { BoughtHomeFields, RentalFields } from "./HousingFields";
-import { NumberField, SelectField } from "./fields";
+import { NumberField, SelectField, YearField } from "./fields";
 
 export function EventsCard({ household, catalog, onChange, onRemove, onNotice, onEditText }: EditorProps) {
   const events = household.events ?? [];
@@ -124,12 +124,11 @@ function TimeFields({ household, event, onChange }: Pick<FieldsProps, "household
               onChange({ at: kind === "age" ? { ...rest, age: age + inYear - meta.start_year } : { ...rest, year: inYear } });
             }}
           />
-          <NumberField
-            label={byAge ? "Age" : "Year"}
-            whole
-            value={byAge ? atAge : year}
-            onChange={(value) => onChange({ at: byAge ? { ...rest, age: value } : { ...rest, year: value } })}
-          />
+          {byAge ? (
+            <NumberField label="Age" whole value={atAge} onChange={(age) => onChange({ at: { ...rest, age } })} />
+          ) : (
+            <YearField label="Year" value={year} onChange={(year) => onChange({ at: { ...rest, year } })} />
+          )}
         </div>
       )}
     </>
@@ -152,9 +151,8 @@ function Details({ household, catalog, event, onChange, onEditText }: FieldsProp
             onChange={(amount_annual) => onChange({ amount_annual })}
           />
           {(event.until === undefined || event.until.year !== undefined) && (
-            <NumberField
+            <YearField
               label="Until the year"
-              whole
               value={event.until?.year}
               placeholder="No end"
               onChange={(year) => onChange({ until: { ...event.until, year } })}

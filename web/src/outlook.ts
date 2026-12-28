@@ -1,4 +1,4 @@
-import type { Summary, YearRow } from "./engine/types";
+import type { Death, Summary, YearRow } from "./engine/types";
 
 /**
  * The year a household's money runs out for good: it cannot pay its bills, and never has anything again. The
@@ -12,4 +12,15 @@ export function ruinYear({ yearly, shortfall_years }: Pick<Summary, "shortfall_y
     else if (row["Net Worth"] > 0) break;
   }
   return ruin;
+}
+
+/**
+ * The last year that ends with someone alive, when everyone dies in the run; otherwise null. The simulator goes on to
+ * the household's last year with nobody and nothing in it, which would chart as a fall to zero.
+ */
+export function lastYearLived(yearly: YearRow[], deaths: Death[]): number | null {
+  if (deaths.length === 0) return null;
+  const final = Math.max(...deaths.map(({ year }) => year));
+  const empty = yearly.every((row) => row.Year < final || (row["Net Worth"] === 0 && (row.Year === final || row.Spending === 0)));
+  return empty && final > yearly[0].Year ? final - 1 : null;
 }

@@ -69,6 +69,11 @@ footer { max-width: 1360px; margin: 0 auto; padding: 0 20px 24px; font-size: 13p
 .card > header h2 { margin-right: auto; }
 .problem { border-color: var(--critical); }
 .problem > * + * { margin-top: 8px; }
+/* Over the page, since it answers a tap that may be anywhere on it. */
+.notice {
+  position: fixed; z-index: 3; bottom: 16px; left: 50%; translate: -50%; width: min(560px, calc(100vw - 24px));
+  max-height: 50vh; overflow-y: auto; box-shadow: 0 4px 24px rgb(0 0 0 / 0.25);
+}
 .note { font-size: 13px; color: var(--ink-2); }
 
 .field { display: grid; gap: 3px; min-width: 0; }
@@ -145,5 +150,10 @@ dialog textarea { width: 100%; height: 56vh; margin: 10px 0; padding: 10px; font
 @media (min-width: 901px) {
   main:not(.crash) > .results { position: sticky; top: 75px; max-height: calc(100vh - 95px); overflow-y: auto; }
 }
-@media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); padding: 12px; } }
+@media (max-width: 900px) {
+  main { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+  .top { position: static; }
+}
+/* Safari on phones zooms in on a field with smaller text, and stays zoomed. */
+@media (pointer: coarse) { input, select, textarea { font-size: 16px; } dialog textarea { font-size: 16px; } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 4s; } .output { transition: none; } }

@@ -9,7 +9,7 @@ release. `public/404.html` sends links to the documentation that used to be ther
 
 ## Run it
 
-You need Python 3.12 or later and Node 22.12 or later. From `web/`:
+You need Python 3.12 or later and Node 22.18 or later. From `web/`:
 
 ```bash
 npm install
@@ -25,8 +25,11 @@ Then open <http://localhost:5173/life-model/>. Pyodide and its packages come fro
 npm test                      # household edits and formatting
 npm run build                 # type check and production build, in web/dist
 npm run smoke                 # runs the build in your installed Chrome
-python -m pytest web/tests    # the Python bridge; from the repository root
+python -m pytest web/tests    # the Python bridge, and every edit the form offers; from the repository root
 ```
+
+`web/tests/form_edits.mjs` applies each edit to a new household and to every example, and `test_form_edits.py` checks
+that the simulator accepts the results. When the form gains an edit, add it there.
 
 ## How it fits together
 

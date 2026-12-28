@@ -47,6 +47,12 @@ def _summary(result: Any) -> dict[str, Any]:
     return summary
 
 
+def _deaths(result: Any) -> list[dict[str, Any]]:
+    events = result.events
+    died = events[events["kind"] == "died"]
+    return [{"year": int(year), "message": message} for year, message in zip(died["year"], died["message"])]
+
+
 def catalog() -> dict[str, Any]:
     """What the editor offers: the example households and the states with tax data."""
     states = sorted(code for code in FinancialConfig().tax.state.packs if code != DEFAULT_STATE_KEY)
@@ -89,14 +95,14 @@ def run(household: dict[str, Any]) -> dict[str, Any]:
     global _last_result
     findings = _findings(household)
     if any(finding["level"] == "error" for finding in findings):
-        return {"findings": findings, "nominal": None, "real": None}
+        return {"findings": findings, "nominal": None, "real": None, "deaths": []}
     seed = (household.get("meta") or {}).get("seed")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # the findings and the summary's conservation_failures carry them
         result = api.run(household, seed=DEFAULT_SEED if seed is None else seed)
         summaries = {"nominal": _summary(result), "real": _summary(result.real_terms())}
     _last_result = result
-    return {"findings": findings, **summaries}
+    return {"findings": findings, **summaries, "deaths": _deaths(result)}
 
 
 def explain(year: int) -> str:
