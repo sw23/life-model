@@ -38,6 +38,10 @@ country's region field), in place of a model per country. The entries themselves
 
 ### Corrected rules in 0.7.0
 
+- **A loan behind or ahead of its schedule** can be saved part way through a run (`spec_from_model`) and loaded again. A
+  student loan that had been deferred or was on an income-driven plan, and a loan paid off early, were refused, or came
+  back owing a different amount. They are now written with `schedule: statement`, which may carry fewer
+  `payments_made` than the months since `origination`.
 - **A 401(k)'s required minimum distribution** counts the year's other pre-tax withdrawals from the plan, as a
   traditional IRA's already did. A retiree who takes a large withdrawal from a 401(k) no longer has the full minimum paid
   out, and taxed, on top of it. One who only draws for ordinary spending sees little change beyond less of it being

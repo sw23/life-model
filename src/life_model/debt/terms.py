@@ -27,7 +27,8 @@ schedule and the statement must agree with them. ``"statement"``: the statement'
 right even though it is above the original schedule (late payments, a deferral, a forbearance); the loan
 amortizes from that balance at the statement's payment (``monthly_payment``), else over its
 ``remaining_months``, else at the contract payment of the original amount and term (it then pays off
-later than the original maturity). The original amount, term and origination are kept for the record.
+later than the original maturity). The original amount, term and origination are kept for the record, and
+``payments_made`` may be fewer than the months since origination (a deferred loan skipped them).
 """
 
 #: ``schedule`` choices of :func:`resolve_loan_terms`.
@@ -107,6 +108,11 @@ def scheduled_balance(original: float, rate_pct: float, payment: float, payments
         return max(0.0, original - payment * payments_made)
     growth = (1 + i) ** payments_made
     return max(0.0, original * growth - payment * (growth - 1) / i)
+
+
+def balance_tolerance(original: float) -> float:
+    """How far above its original schedule a loan's balance may be and still follow it."""
+    return max(5.0, 0.01 * original)
 
 
 def months_to_pay_off(balance: float, rate_pct: float, payment: float) -> int | None:
@@ -194,7 +200,8 @@ def resolve_loan_terms(
                 "later belongs in an event",
             )
         derived = max(0, elapsed - 1)
-        if payments_made is not None and abs(payments_made - derived) > 1:
+        skipped = schedule == "statement" and payments_made is not None and payments_made < derived
+        if payments_made is not None and abs(payments_made - derived) > 1 and not skipped:
             raise LoanTermsError(
                 name("payments_made"),
                 f"{payments_made} payments disagree with origination {origin[0]}-{origin[1]:02d} "
@@ -273,16 +280,14 @@ def resolve_loan_terms(
                 name("current_balance"),
                 "give the original amount, or the current balance, or the payment and the months remaining",
             )
-    elif schedule is not None:
-        tolerance = max(5.0, 0.01 * original_amount)
-        if balance > schedule + tolerance:
-            raise LoanTermsError(
-                name("current_balance"),
-                f"{money(balance)} is above the {money(schedule)} the original schedule leaves after {payments_made} "
-                "payments: recheck the original amount, rate, term or origination (a lower balance is a prepaid "
-                "loan), or, for a loan behind on its payments, trust the statement's balance with schedule "
-                "'statement'",
-            )
+    elif schedule is not None and balance > schedule + balance_tolerance(original_amount):
+        raise LoanTermsError(
+            name("current_balance"),
+            f"{money(balance)} is above the {money(schedule)} the original schedule leaves after {payments_made} "
+            "payments: recheck the original amount, rate, term or origination (a lower balance is a prepaid "
+            "loan), or, for a loan behind on its payments, trust the statement's balance with schedule "
+            "'statement'",
+        )
 
     if payment is None:
         raise LoanTermsError(
