@@ -130,13 +130,15 @@ def contribution_limits(ctx: YearContext) -> list[Violation]:
 
 
 def pretax_balances(model: "LifeModel") -> dict[str, Any]:
-    """The year-start snapshot ``rmd_minimum`` reads: ``{"pretax": {account label: (owner id, balance)}}``, the
-    prior year-end pre-tax balance of each living owner's 401(k) and traditional IRA."""
+    """The year-start snapshot ``rmd_minimum`` reads: ``{"pretax": {account label: (owner id, balance)}, "iras":
+    {account label}}``, the prior year-end pre-tax balance of each living owner's 401(k) and traditional IRA, and which
+    are IRAs."""
     from ...ledger import account_label
     from .agents.job401k import Job401kAccount
     from .agents.traditional_ira import TraditionalIRA
 
     pretax = {}
+    iras = set()
     for agent in model.agents:
         if isinstance(agent, Job401kAccount):
             balance = agent.pretax_balance
@@ -147,14 +149,16 @@ def pretax_balances(model: "LifeModel") -> dict[str, Any]:
         person = getattr(agent, "person", None)
         if person is not None and not person.is_deceased:
             pretax[account_label(agent)] = (person.unique_id, balance)
-    return {"pretax": pretax}
+            if isinstance(agent, TraditionalIRA):
+                iras.add(account_label(agent))
+    return {"pretax": pretax, "iras": iras}
 
 
 @snapshots_at_year_start(pretax_balances)
 def rmd_minimum(ctx: YearContext) -> list[Violation]:
-    """From the RMD start age, each pre-tax IRA / 401(k) paid out at least its prior year-end pre-tax
-    balance divided by the Uniform Lifetime Table period for the owner's age this year, times the share of the year
-    simulated (needs the year-start snapshot; skipped on a finished run without one)."""
+    """From the RMD start age, each 401(k), and the owner's traditional IRAs together, paid out at least the prior
+    year-end pre-tax balance divided by the Uniform Lifetime Table period for the owner's age this year, times the share
+    of the year simulated (needs the year-start snapshot; skipped on a finished run without one)."""
     if not ctx.snapshot:
         return []
     from .accounts import required_min_distrib, rmd_start_age
@@ -170,25 +174,33 @@ def rmd_minimum(ctx: YearContext) -> list[Violation]:
             paid[entry.from_account] = paid.get(entry.from_account, 0.0) + entry.amount
     people = ctx.people()
     share = ctx.model.months_in_year(ctx.year) / 12
-    violations = []
+    # What each minimum covers: one 401(k), or all of an owner's IRAs.
+    iras = ctx.snapshot.get("iras", ())
+    groups: dict[Any, list[tuple[str, int, float]]] = {}
     for label, (owner_id, pretax_balance) in ctx.snapshot.get("pretax", {}).items():
+        groups.setdefault(("iras", owner_id) if label in iras else label, []).append((label, owner_id, pretax_balance))
+    violations = []
+    for accounts in groups.values():
+        label, owner_id, _ = accounts[0]
+        pretax_balance = sum(balance for _, _, balance in accounts)
         person = people.get(owner_id)
         if person is None or person.is_deceased or pretax_balance <= 0:
             continue
         age = person.age_in(ctx.year)
         start = rmd_start_age(ctx.year - age, config=ctx.model.config, year=ctx.year)
         required = required_min_distrib(age, pretax_balance, config=ctx.model.config, start_age=start) * share
-        taken = paid.get(label, 0.0)
+        taken = sum(paid.get(each, 0.0) for each, _, _ in accounts)
+        names = " and ".join(ctx.model.ledger.describe(each) for each, _, _ in accounts)
         if required > 0 and taken < required - MONEY_TOLERANCE:
             violations.append(
                 Violation(
                     ctx.year,
                     "rmd_minimum",
-                    f"{ctx.model.ledger.describe(label)}: distributed {taken:,.2f}, required {required:,.2f} "
+                    f"{names}: distributed {taken:,.2f}, required {required:,.2f} "
                     f"(prior year-end pre-tax balance {pretax_balance:,.2f}, age {age})",
                     amount=required - taken,
                     person_id=owner_id,
-                    account=label,
+                    account=label if len(accounts) == 1 else None,
                 )
             )
     return violations

@@ -46,6 +46,10 @@ country's region field), in place of a model per country. The entries themselves
   traditional IRA's already did. A retiree who takes a large withdrawal from a 401(k) no longer has the full minimum paid
   out, and taxed, on top of it. One who only draws for ordinary spending sees little change beyond less of it being
   reported as required.
+- **Several traditional IRAs** share one required minimum distribution. Each still figures its own, but a withdrawal from
+  one now counts toward the total of all, so splitting the money into several IRAs no longer changes what is paid out. A
+  qualified charitable distribution larger than one IRA's minimum counts for the others too. A Roth conversion from one
+  IRA first pays out what the total still lacks, not only that IRA's share. A 401(k)'s minimum stays its own.
 - **A specified service business** (`sstb: true` on a self-employed job: health, law, accounting, consulting and the
   like) loses its qualified business income deduction as taxable income passes the year's threshold ($201,750, or
   $403,500 on a joint return, in 2026), and gets none of it, nor the $400 minimum, above the range. The flag was

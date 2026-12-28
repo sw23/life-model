@@ -642,7 +642,8 @@ classes live in `countries/us/agents/` (`job401k.py`, `traditional_ira.py`, `rot
 room, eligibility and required minimum from the kind's rules and holds one of its currencies, at the kind's country.
 An account with a required yearly minimum, of any country, holds a `YearlyMinimum` (`account/required.py`), which figures
 it at the year start and pays it in monthly twelfths; the account's `pay_required_withdrawal(amount)` moves the money and
-books its tax. How a withdrawal takes money that was already taxed is a part too (`account/basis.py`):
+books its tax. Where the total of an owner's accounts can come from any of them (U.S. traditional IRAs), the account gives
+it the others' minimums (`combined_with`). How a withdrawal takes money that was already taxed is a part too (`account/basis.py`):
 `ContributionsFirst` (a `RegisteredAccount`, a Roth IRA, an HSA) or `ProRata` (a 529 plan, and each `Bucket` of a
 401(k)).
 In the spec a pack lists its registered kinds' codes in its fragment (`SpecFragment.account_kinds`), and each

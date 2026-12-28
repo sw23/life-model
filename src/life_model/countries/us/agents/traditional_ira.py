@@ -119,8 +119,9 @@ class TraditionalIRA(TaxAdvantagedAccount):
         #: The owner's nondeductible contributions to this IRA (Form 8606).
         self.form_8606 = Form8606Basis(nondeductible_basis)
         self.stat_required_min_distrib = 0
-        #: The year's required minimum distribution; the year's other distributions count toward it.
-        self.minimum = YearlyMinimum(self)
+        #: The year's required minimum distribution; the year's other distributions count toward it. The total of
+        #: the owner's traditional IRAs can come from any of them (Treas. Reg. §1.408-8(e)).
+        self.minimum = YearlyMinimum(self, combined_with=lambda: [ira.minimum for ira in self.person.traditional_iras])
         self.model.registries.traditional_iras.register(person, self)
 
     def employer_plan(self, job):
