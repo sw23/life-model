@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, useEffect, useRef, useState } from "react";
 import type { YearRow } from "../engine/types";
 import { compactMoney, money, niceTicks } from "../format";
 
@@ -45,10 +45,10 @@ export function LineChart({ title, rows, series, currency, selected, onSelect }:
   // A new run can be shorter than the one the pointer was over.
   const shown = active === null ? null : Math.min(active, last);
 
-  const follow = (event: PointerEvent<SVGSVGElement>) => {
+  const rowAt = (event: MouseEvent<SVGSVGElement>) => {
     const left = event.currentTarget.getBoundingClientRect().left;
     const i = Math.round(((event.clientX - left - MARGIN.left) / plot.width) * last);
-    setActive(Math.max(0, Math.min(last, i)));
+    return Math.max(0, Math.min(last, i));
   };
   const onKeyDown = (event: KeyboardEvent) => {
     const from = shown ?? (selectedIndex >= 0 ? selectedIndex : 0);
@@ -97,9 +97,10 @@ export function LineChart({ title, rows, series, currency, selected, onSelect }:
           width={width}
           height={HEIGHT}
           aria-hidden="true"
-          onPointerMove={follow}
+          onPointerMove={(event) => setActive(rowAt(event))}
           onPointerLeave={() => setActive(null)}
-          onClick={() => shown !== null && onSelect(rows[shown].Year)}
+          // Not the year under the crosshair: a tap has none.
+          onClick={(event) => onSelect(rows[rowAt(event)].Year)}
         >
           {ticks.map((tick) => (
             <g key={tick}>

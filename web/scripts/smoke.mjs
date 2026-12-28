@@ -1,11 +1,12 @@
-// Runs the built app (npm run build) in the installed Chrome: it must start Pyodide and simulate an example.
-import { chromium } from "playwright-core";
+// Runs the built app (npm run build) in the installed Chrome: it must start Pyodide, simulate an example
+// and explain the year tapped on a chart, as on a phone.
+import { chromium, devices } from "playwright-core";
 import { preview } from "vite";
 
 const server = await preview({ preview: { port: 4319, strictPort: true } });
 const browser = await chromium.launch({ channel: "chrome" });
 try {
-  const page = await browser.newPage();
+  const page = await browser.newPage(devices["Pixel 7"]);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("http://localhost:4319/life-model/");
@@ -13,6 +14,10 @@ try {
   await outcome.first().waitFor({ timeout: 90_000 });
   await page.getByLabel("Start from").selectOption("married_homeowners");
   await page.getByText("Net worth in 2072").waitFor({ timeout: 30_000 });
+  await page.locator(".plot").first().tap();
+  await page.getByRole("heading", { name: /^What happened in 20/ }).waitFor({ timeout: 10_000 });
+  await page.getByRole("button", { name: "Close" }).tap();
+  await page.getByText("Click a year on a chart").waitFor({ timeout: 10_000 });
   const problems = await page.locator(".problem[role=alert], .crash").allInnerTexts();
   if (problems.length + errors.length > 0) throw new Error([...problems, ...errors].join("\n"));
   console.log((await page.locator(".tiles").innerText()).replace(/\n+/g, " "));
