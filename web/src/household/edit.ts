@@ -1,26 +1,30 @@
-import type { Account, Household, Housing, Job, LifeEvent, Marriage, Person, PersonLists } from "./types";
+import type { Account, Child, Household, Housing, Job, LifeEvent, Marriage, Meta, Person, PersonLists } from "./types";
 
 /** Edits to a household. Each returns a new one and leaves its argument alone. */
 
 // The amounts below are picked so that a new household can afford any one of the things it can add.
 
 export function newHousehold(startYear: number): Household {
-  return {
-    spec_version: 2,
-    meta: { name: "My household", start_year: startYear, end_year: startYear + 50 },
-    people: [newPerson("person_1", "Alex")],
-  };
+  const meta: Meta = { name: "My household", start_year: startYear, end_year: startYear + 50 };
+  return { spec_version: 2, meta, people: [newPerson("person_1", "Alex", meta)] };
 }
 
-function newPerson(id: string, name: string): Person {
+/** A person whose spec leaves nothing for the simulator to assume, so it has no warnings. */
+function newPerson(id: string, name: string, meta: Meta): Person {
+  const age = 35;
   return {
     id,
     name,
-    age: 35,
+    age,
+    birth: birthFor(meta, age, 1),
     retirement_age: 65,
     spending: { amount_annual: 30000, growth_pct: "economy" },
     jobs: [newJob(`${id}_job_1`)],
-    accounts: [{ kind: "bank", balance: 10000 }],
+    accounts: [
+      { kind: "bank", balance: 10000 },
+      { kind: "brokerage", id: `${id}_brokerage`, balance: 10000 },
+    ],
+    savings_policy: { cash_floor: 10000, sweep_to: `${id}_brokerage` },
     // Without this they would pay Social Security tax and never get a benefit.
     public_pensions: [{ program: "social_security", claim_age: 67, assumed_career_start_age: 22 }],
   };
@@ -55,6 +59,18 @@ export function newRental(id: string): Housing {
   return { kind: "rental", id, name: "Apartment", rent_monthly: 1500, rent_growth_pct: "economy" };
 }
 
+export function newChild(household: Household): Child {
+  return { id: freeId(household, "child"), name: "Child", birth_year: household.meta.start_year };
+}
+
+/** Accounts the form can add. */
+export const NEW_ACCOUNTS = {
+  bank: "Bank account",
+  brokerage: "Brokerage account",
+  traditional_ira: "Traditional IRA",
+  roth_ira: "Roth IRA",
+} as const;
+
 /** `item` with `change`; a field changed to undefined is removed. */
 export function merge<T extends object>(item: T, change: Partial<T>): T {
   return Object.fromEntries(Object.entries({ ...item, ...change }).filter(([, value]) => value !== undefined)) as T;
@@ -87,24 +103,52 @@ export function updatePerson(household: Household, index: number, change: Partia
   return { ...household, people: replaceAt(household.people, index, merge(household.people[index], change)) };
 }
 
-/** Set an age, moving the birth year with it: the simulator rejects an age that disagrees with the birth month. */
+/** The month (1-12) in a YYYY-MM date. */
+function monthOf(date: unknown): number | undefined {
+  const month = typeof date === "string" ? date.match(/^\d{4}-(\d{2})/) : null;
+  return month ? Number(month[1]) : undefined;
+}
+
+export const birthMonth = (person: Person) => monthOf(person.birth);
+
+/** The YYYY-MM birth of someone who is `age` when the simulation starts. The simulator rejects any other. */
+function birthFor(meta: Meta, age: number, month: number): string {
+  const hadBirthday = month <= (monthOf(meta.start) ?? 1);
+  return `${meta.start_year - age - (hadBirthday ? 0 : 1)}-${String(month).padStart(2, "0")}`;
+}
+
+/** `person` with a birth year that agrees with their age; unchanged without a birth month. */
+function withBirth(person: Person, meta: Meta, month = birthMonth(person)): Person {
+  return month === undefined ? person : { ...person, birth: birthFor(meta, person.age, month) };
+}
+
+/** Set an age, moving the birth year with it. */
 export function setAge(household: Household, index: number, age: number): Household {
-  const { birth, age: before } = household.people[index];
-  const change: Partial<Person> = { age };
-  const parts = birth?.match(/^(\d{4})(-.*)$/);
-  if (parts) change.birth = `${Number(parts[1]) - (age - before)}${parts[2]}`;
-  return updatePerson(household, index, change);
+  return updatePerson(household, index, withBirth({ ...household.people[index], age }, household.meta));
+}
+
+export function setBirthMonth(household: Household, index: number, month: number): Household {
+  return updatePerson(household, index, withBirth(household.people[index], household.meta, month));
+}
+
+/** Set the first or last year. Ages are those at the start, so a new first year moves the birth years. */
+export function setYears(household: Household, change: { start_year?: number; end_year?: number }): Household {
+  const meta: Meta = { ...household.meta, ...change };
+  if (meta.start_year === household.meta.start_year) return { ...household, meta };
+  const month = monthOf(meta.start);
+  if (month !== undefined) meta.start = `${meta.start_year}-${String(month).padStart(2, "0")}`;
+  return { ...household, meta, people: household.people.map((person) => withBirth(person, meta)) };
 }
 
 export function addPerson(household: Household): Household {
   const id = freeId(household, "person");
-  return { ...household, people: [...household.people, newPerson(id, `Person ${household.people.length + 1}`)] };
+  return { ...household, people: [...household.people, newPerson(id, `Person ${household.people.length + 1}`, household.meta)] };
 }
 
 /** Remove a person, their marriage and the events that depend on them. */
 export function removePerson(household: Household, index: number): Household {
   const person = household.people[index];
-  const next = withoutEventsNaming(household, idsIn(person));
+  const next = withoutUsesOf(household, idsIn(person));
   return setMarriages(
     { ...next, people: removeAt(next.people, index) },
     (next.relationships?.marriages ?? []).filter(({ spouses }) => !spouses.includes(person.id)),
@@ -133,28 +177,96 @@ export function updateItem<L extends keyof PersonLists>(
   return updatePerson(household, index, { [list]: changed } as Partial<Person>);
 }
 
+/** Add a job, or the reason there cannot be one. */
+export function addJob(household: Household, index: number): Household | string {
+  const { id, name, age, retirement_age } = household.people[index];
+  if (retirement_age < age)
+    return `${name || "This person"} has already retired. To add a job, first raise “Retires at” to ${age} or more.`;
+  return addItem(household, index, "jobs", newJob(freeId(household, `${id}_job`)));
+}
+
+export function addAccount(household: Household, index: number, kind: keyof typeof NEW_ACCOUNTS): Household {
+  return addItem(household, index, "accounts", { kind, balance: 10000 });
+}
+
+const holdsPay = ({ kind, reserve }: Account) => kind === "bank" && !reserve;
+
+/** Whether the simulator can do without an account: pay and bills need a bank account. */
+export function canRemoveAccount(person: Person, position: number): boolean {
+  return (person.accounts ?? []).some((account, i) => i !== position && holdsPay(account));
+}
+
+/** The accounts, by position, that a person's spare cash can be invested in: brokerages, and the one it goes to. */
+export function savingsChoices(person: Person): { position: number; account: Account }[] {
+  return (person.accounts ?? []).flatMap((account, position) =>
+    account.kind === "brokerage" || (account.id !== undefined && account.id === person.savings_policy?.sweep_to)
+      ? [{ position, account }]
+      : [],
+  );
+}
+
+/** Invest what a person's bank accounts hold above `cash_floor` in the account at `position`; without one, stop. */
+export function setSavings(
+  household: Household,
+  index: number,
+  savings: { position: number; cash_floor: number } | undefined,
+): Household {
+  if (!savings) return updatePerson(household, index, { savings_policy: undefined });
+  const { position, cash_floor } = savings;
+  const person = household.people[index];
+  const id = person.accounts?.[position].id ?? freeId(household, `${person.id}_account`);
+  return updatePerson(updateItem(household, index, "accounts", position, { id }), index, {
+    savings_policy: { ...person.savings_policy, cash_floor, sweep_to: id },
+  });
+}
+
 /**
- * Remove an item and the events that depend on it. A removed job's 401(k) keeps its balance and stops its
+ * Remove an item and what depends on it. A removed job's 401(k) keeps its balance and stops its
  * contributions; a removed child's 529 plan keeps its balance and has no beneficiary.
  */
 export function removeItem(household: Household, index: number, list: keyof PersonLists, position: number): Household {
   const items = (household.people[index][list] ?? []) as PersonLists[typeof list][];
-  const ids = idsIn(items[position]);
-  const next = updatePerson(withoutEventsNaming(household, ids), index, {
-    [list]: removeAt(items, position),
-  } as Partial<Person>);
+  const next = updatePerson(household, index, { [list]: removeAt(items, position) } as Partial<Person>);
+  return withoutUsesOf(next, idsIn(items[position]));
+}
+
+/** Without the events, contributions and links to accounts that depend on any of `ids`, which are gone. */
+function withoutUsesOf(household: Household, ids: Set<string>): Household {
+  const next = withoutEventsNaming(household, ids);
+  return { ...next, people: next.people.map((person) => withoutSavingsUsing(withoutLinksTo(person, ids), ids)) };
+}
+
+function withoutLinksTo(person: Person, ids: Set<string>): Person {
   const gone = (id: unknown) => typeof id === "string" && ids.has(id);
-  const people = next.people.map((person) => {
-    if (!person.accounts?.some(({ job, beneficiary }) => gone(job) || gone(beneficiary))) return person;
-    const accounts = person.accounts.map((account) => {
-      if (gone(account.beneficiary)) return merge(account, { beneficiary: undefined });
-      if (!gone(account.job)) return account;
-      const { kind, id, pretax_balance, roth_balance, growth_pct } = account;
-      return merge<Account>({ kind }, { id, pretax_balance, roth_balance, growth_pct });
-    });
-    return { ...person, accounts };
+  if (!person.accounts?.some(({ job, beneficiary }) => gone(job) || gone(beneficiary))) return person;
+  const accounts = person.accounts.map((account) => {
+    if (gone(account.beneficiary)) return merge(account, { beneficiary: undefined });
+    if (!gone(account.job)) return account;
+    const { kind, id, pretax_balance, roth_balance, growth_pct } = account;
+    return merge<Account>({ kind }, { id, pretax_balance, roth_balance, growth_pct });
   });
-  return { ...next, people };
+  return { ...person, accounts };
+}
+
+/** Without the contributions that have lost their account, or the job or business that paid them. */
+function withoutSavingsUsing(person: Person, ids: Set<string>): Person {
+  const { contribution_plans: plans, savings_policy: policy, jobs = [], accounts = [] } = person;
+  const change: Partial<Person> = {};
+  if (plans) {
+    const hasBusiness = jobs.some(({ kind }) => kind === "self_employed");
+    const hasPayroll = jobs.some(({ kind }) => kind !== "self_employed");
+    const kept = plans.filter(({ account, profit_pct, source }) => {
+      if (ids.has(account) || (profit_pct !== undefined && !hasBusiness) || (source === "payroll" && !hasPayroll))
+        return false;
+      const target = accounts.find(({ id }) => id === account);
+      return !(target?.kind === "401k" && target.job === undefined);
+    });
+    if (kept.length < plans.length) change.contribution_plans = kept.length > 0 ? kept : undefined;
+  }
+  if (policy && ids.has(policy.sweep_to)) change.savings_policy = undefined;
+  else if (policy?.source_bank !== undefined && ids.has(policy.source_bank))
+    change.savings_policy = merge(policy, { source_bank: undefined });
+  return Object.keys(change).length > 0 ? merge(person, change) : person;
 }
 
 export function areMarried(household: Household, a: string, b: string): boolean {
@@ -224,6 +336,28 @@ export const EVENT_ACTIONS = {
 } as const;
 export type EventAction = keyof typeof EVENT_ACTIONS;
 
+/** The year an event happens; undefined when that cannot be told. */
+function eventYear(household: Household, event: LifeEvent, seen: LifeEvent[] = []): number | undefined {
+  const { year, age, relative } = event.at;
+  if (year !== undefined) return year;
+  if (age !== undefined) {
+    const person = household.people.find(({ id }) => id === event.person);
+    return person && household.meta.start_year + Math.ceil(age - person.age);
+  }
+  const other = household.events?.find(({ id }) => id !== undefined && id === relative?.after);
+  if (!other || seen.includes(other)) return undefined;
+  const from = eventYear(household, other, [...seen, event]);
+  return from === undefined ? undefined : from + Math.ceil(relative?.years ?? 0);
+}
+
+/** Five years after the start, or after the event that brings the home or rental `id`. */
+function yearToEnd(household: Household, id: string): number {
+  const bringsIt = ({ home, rental }: LifeEvent) =>
+    [home, rental].some((item) => typeof item === "object" && item?.id === id);
+  const source = household.events?.find(bringsIt);
+  return ((source && eventYear(household, source)) ?? household.meta.start_year) + 5;
+}
+
 /** The household with a new event, or the reason there cannot be one. */
 export function addEvent(original: Household, action: EventAction, defaultState: string): Household | string {
   const household = withIds(original);
@@ -255,9 +389,9 @@ export function addEvent(original: Household, action: EventAction, defaultState:
         expenses: newHomeExpenses(),
       },
     }),
-    sell_home: () => ({ home: homes[0].id }),
+    sell_home: () => ({ home: homes[0].id, at: { year: yearToEnd(household, homes[0].id) } }),
     start_rental: () => ({ rental: newRental(freeId(household, "rental")) }),
-    end_rental: () => ({ rental: rentals[0].id }),
+    end_rental: () => ({ rental: rentals[0].id, at: { year: yearToEnd(household, rentals[0].id) } }),
     move: () => ({ state: defaultState }),
   };
   const event: LifeEvent = {

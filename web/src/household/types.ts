@@ -15,6 +15,8 @@ export interface Meta {
   name: string;
   start_year: number;
   end_year?: number;
+  /** YYYY-MM, when the simulation does not start in January. */
+  start?: string;
   [field: string]: unknown;
 }
 
@@ -32,6 +34,8 @@ export interface Person {
   housing?: Housing[];
   children?: Child[];
   public_pensions?: PublicPension[];
+  contribution_plans?: ContributionPlan[];
+  savings_policy?: SavingsPolicy;
   [field: string]: unknown;
 }
 
@@ -112,6 +116,21 @@ export interface Child {
 export interface PublicPension {
   program: string;
   claim_age?: number;
+  [field: string]: unknown;
+}
+
+export interface ContributionPlan {
+  account: string;
+  profit_pct?: number;
+  source?: string;
+  [field: string]: unknown;
+}
+
+/** Moves the cash above a floor from a person's bank accounts to another account. */
+export interface SavingsPolicy {
+  cash_floor: number;
+  sweep_to: string;
+  source_bank?: string;
   [field: string]: unknown;
 }
 

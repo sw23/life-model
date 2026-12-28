@@ -16,6 +16,7 @@ interface NumberFieldProps {
   suffix?: string;
   whole?: boolean;
   min?: number;
+  max?: number;
   /** Shown while there is no value. */
   placeholder?: string;
   /** Makes the field optional: called when it is emptied. */
@@ -23,11 +24,11 @@ interface NumberFieldProps {
 }
 
 /** A number typed as text, so it can show separators. Text that is not a number is marked and not passed on. */
-export function NumberField({ label, value, onChange, prefix, suffix, whole, min = 0, placeholder, onClear }: NumberFieldProps) {
+export function NumberField({ label, value, onChange, prefix, suffix, whole, min = 0, max = Infinity, placeholder, onClear }: NumberFieldProps) {
   const [draft, setDraft] = useState<string | null>(null);
   const id = useId();
   const accepts = (number: number | null) =>
-    number !== null && number >= min && (!whole || Number.isInteger(number));
+    number !== null && number >= min && number <= max && (!whole || Number.isInteger(number));
   const emptied = (text: string) => onClear !== undefined && text.trim() === "";
   const invalid = draft !== null && !emptied(draft) && !accepts(read(draft));
   return (
@@ -83,6 +84,11 @@ export function SelectField(props: {
       </select>
     </Labeled>
   );
+}
+
+/** A year. The limits keep a half-typed one from being used. */
+export function YearField(props: Pick<NumberFieldProps, "label" | "value" | "onChange" | "placeholder" | "onClear">) {
+  return <NumberField {...props} whole min={1900} max={2200} />;
 }
 
 function Labeled({ label, id, children }: { label: string; id: string; children: ReactNode }) {

@@ -41,6 +41,14 @@ class TestBridge(unittest.TestCase):
                 self.assertGreater(max(benefits), 0)  # every example reaches retirement
                 self.assertEqual(outcome["real"]["dollars"], "real")
 
+    def test_deaths(self):
+        household = self.call("example", "retiree_couple")["value"]
+        deaths = self.call("run", household)["value"]["deaths"]
+        self.assertEqual([death["message"].split(" at ")[0] for death in deaths], ["Lee died", "Pat died"])
+        for person in household["people"]:
+            person.pop("mortality")
+        self.assertEqual(self.call("run", household)["value"]["deaths"], [])
+
     def test_yaml_round_trip(self):
         household = self.call("example", "married_homeowners")["value"]
         text = self.call("toYaml", household)["value"]

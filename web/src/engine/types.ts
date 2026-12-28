@@ -34,11 +34,19 @@ export interface Summary {
   yearly: YearRow[];
 }
 
+export interface Death {
+  year: number;
+  /** Such as "Sam died at age 71". */
+  message: string;
+}
+
 export interface RunOutcome {
   findings: Finding[];
   /** Both are null when the household has errors. */
   nominal: Summary | null;
   real: Summary | null;
+  /** The people who die in the run, in order. */
+  deaths: Death[];
 }
 
 export interface Example {
