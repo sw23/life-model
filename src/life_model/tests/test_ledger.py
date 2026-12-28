@@ -472,6 +472,19 @@ class TestMoneyConservationEdgeCases(unittest.TestCase):
         self.assertEqual(len(dissolved), 1)
         assert_conservation(model)
 
+    def test_a_dissolved_estate_empties_every_part_of_a_401k(self):
+        from ..countries.us.agents.job401k import Job401kAccount
+
+        model = LifeModel(start_year=2026, end_year=2026)
+        loner = _person(model, age=50)
+        plan = Job401kAccount(owner=loner, pretax_balance=1000, roth_balance=2000, after_tax_balance=3000, growth_pct=0)
+        model.step()
+        loner.die()
+        self.assertEqual(plan.balance, 0)
+        self.assertEqual(sum(e.amount for e in model.ledger if e.sink == "dissolved estate"), 6000)
+        model.run()
+        assert_conservation(model)
+
     def test_a_closed_whole_life_policy_holds_no_money(self):
         # A policy that ended (death, lapse) holds no cash value or loan balance: the death benefit (or the
         # lapse) already settled both, so surrendering it pays nothing and there is no loan to repay.
