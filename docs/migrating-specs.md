@@ -445,6 +445,15 @@ Code that builds specs as dicts can call `migrate_data(data)`, which returns the
 | `line.secured_by` | `line.home` |
 | `student_loan.repayment_plan = ...` | Read-only: give the plan when the loan is made |
 | `isinstance(x, (Loan, RevolvingDebt))` | `isinstance(x, Debt)`, any debt |
+| `ira.take_remaining_rmd()`, `ira.rmd_remaining()`, and the same on a 401(k) | `account.minimum.pay_rest()`, `account.minimum.remaining()` (`life_model.account.required`). `account.rmd_for_year` still works |
+| `traditional_ira.contribution_basis` | `traditional_ira.nondeductible_basis`: a deducted contribution was never basis |
+| `roth_ira.conversions` (a list) | `roth_ira.conversions.lots` (`life_model.countries.us.agents.roth_ira.Conversions`) |
+| `TaxAdvantagedAccount(basis=1000)` in your own subclass | `basis=ContributionsFirst(1000)` (`life_model.account.basis`) |
+| `plan_401k.roth_basis = ...`, `.after_tax_basis = ...`, `plan_529.total_earnings = ...` | Read-only: set `plan_401k.roth.basis.amount`, `plan_401k.after_tax.basis.amount` or `plan_529.total_contributions` |
+| `plan_401k.employer_match(deferred, pay)`, `.company_match(deferred)` | `plan_401k.match.on(deferred, pay)` (`life_model.work.employer_match`) |
+| `plan_401k.is_match_vested`, `.vest_match()` | `plan_401k.match.is_vested(plan_401k.years_of_service)`, `plan_401k.match.vest(plan_401k.years_of_service)` |
+| `account.is_rmd_eligible` | `account.rules.required_withdrawals is not None` |
+| `account.tax_treatment`, `TaxTreatment`, `BY_TAX_TREATMENT` | `account.treatment()`, the U.S. treatment of the account's kind |
 | `life_model.registry.JobRegistry` and the other registry classes | `life_model.registry.PersonRegistry` |
 | `StockPlan(job, espp=ESPP(contribution_pct=10))` | `ESPP(job, contribution_pct=10)`, read back as `job.espp` |
 | `Person(widowed_year=2025)` | `person.spouse_death_year = 2025` |
@@ -466,6 +475,9 @@ Code that builds specs as dicts can call `migrate_data(data)`, which returns the
 
 The `Type` column of the agent frame is the class name, so it now reads `ESPP` for a stock purchase plan, which was part
 of a `StockPlan`. A job with both grants and a purchase plan has a row for each.
+
+A required minimum distribution's event is in the reporting currency (a U.S. account's used to be in dollars whatever the
+model reported in), and an account that changes hands during the year has one event for each person who was paid.
 
 The engine's other names are unchanged: `person.social_security` on a built `Person` is still their Social Security agent,
 and `person.filing_status` can still be read and set.

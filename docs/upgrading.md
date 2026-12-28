@@ -103,7 +103,7 @@ top-level name, which stays:
 |---|---|
 | `life_model.config.models`: the U.S. config models (`FinancialConfigModel`, `US_STATE_CODES`, `UnknownStateError`, the tax, retirement and Social Security sections, ...) | `life_model.countries.us.config` |
 | `life_model.config.financial_config.YEAR_ONLY_FEDERAL_FIELDS` | `life_model.countries.us.config` |
-| `life_model.base_classes.TaxTreatment`, `TaxAdvantagedAccount`, `RetirementAccount` | `life_model.countries.us.agents.base` |
+| `life_model.base_classes.TaxAdvantagedAccount`, `RetirementAccount` | `life_model.countries.us.agents.base` |
 | `life_model.policies.RothConversionPolicy`, `bracket_top`, `conversion_room`, `convert_to_roth` | `life_model.countries.us.policies` |
 | `life_model.healthcare.Medicare` | `life_model.countries.us.agents.medicare` |
 | `life_model.dependents.Plan529` | `life_model.countries.us.agents.plan529` |

@@ -9,10 +9,14 @@ from collections.abc import Sequence
 from functools import partial
 from typing import TYPE_CHECKING, ClassVar
 
+from ....account.basis import Bucket, opening_basis
+from ....account.required import YearlyMinimum
 from ....jurisdiction import Jurisdiction
 from ....ledger import FlowKind
-from ....model import Event, EventKind, snap_money
+from ....model import Event
+from ....parts import PartAttribute
 from ....tax.income import IncomeType
+from ....work.employer_match import EmployerMatch
 from ..accounts import US_401K
 from ..person_rules import (
     elective_deferrals_ytd,
@@ -44,8 +48,24 @@ class Job401kAccount(RetirementAccount):
     STATS_OWNED = frozenset({"stat_401k_balance", "stat_required_min_distrib"})
 
     kind = US_401K
-    is_rmd_eligible = True
     STEP_PRIORITY: ClassVar[dict[str, int]] = {"pre_step": -10, "step": -10}
+
+    #: The year's required minimum distribution.
+    rmd_for_year = PartAttribute("minimum", "amount")
+
+    #: Each kind of money's balance, and the share of it that is earnings.
+    pretax_balance = PartAttribute("pretax", "balance")
+    roth_balance = PartAttribute("roth", "balance")
+    after_tax_balance = PartAttribute("after_tax", "balance")
+    roth_earnings_fraction = PartAttribute("roth", "earnings_share")
+    after_tax_earnings_fraction = PartAttribute("after_tax", "earnings_share")
+
+    #: The terms of the employer's match, and what has not vested.
+    match_tiers = PartAttribute("match", "tiers")
+    match_true_up = PartAttribute("match", "true_up")
+    match_vesting_years = PartAttribute("match", "vesting_years")
+    company_match_percent = PartAttribute("match", "legacy_percent")
+    unvested_match = PartAttribute("match", "unvested")
 
     def __init__(
         self,
@@ -133,17 +153,14 @@ class Job401kAccount(RetirementAccount):
             currency=currency,
         )
         self.job: Job | None = job
-        self.pretax_balance = pretax_balance
-        self.roth_balance = roth_balance
-        self.after_tax_balance = after_tax_balance
-        if roth_basis is not None and not 0 <= roth_basis <= roth_balance + 1e-9:
-            raise ValueError("roth_basis must be between 0 and roth_balance")
-        if after_tax_basis is not None and not 0 <= after_tax_basis <= after_tax_balance + 1e-9:
-            raise ValueError("after_tax_basis must be between 0 and after_tax_balance")
-        #: Roth contributions still in the Roth bucket, or None when untracked (the whole bucket is basis).
-        self.roth_basis: float | None = roth_basis
-        #: After-tax contributions still in the after-tax bucket (its earnings are pre-tax money).
-        self.after_tax_basis = after_tax_balance if after_tax_basis is None else after_tax_basis
+        #: The pre-tax money: all of it is taxed when it comes out.
+        self.pretax = Bucket(pretax_balance, 0.0)
+        #: The Roth money (without a ``roth_basis`` its basis is not tracked, and none of it counts as earnings).
+        self.roth = Bucket(
+            roth_balance, None if roth_basis is None else opening_basis(roth_balance, roth_basis, "roth_basis")
+        )
+        #: The after-tax (non-Roth) money: its earnings are pre-tax money.
+        self.after_tax = Bucket(after_tax_balance, opening_basis(after_tax_balance, after_tax_basis, "after_tax_basis"))
         self.model.ledger.post_opening(self, pretax_balance + roth_balance + after_tax_balance)
         self.pretax_contrib_percent = pretax_contrib_pct
         self.roth_contrib_percent = roth_contrib_pct
@@ -161,31 +178,33 @@ class Job401kAccount(RetirementAccount):
                 DeprecationWarning,
                 stacklevel=2,
             )
-        self.company_match_percent = company_match_percent
-        self.match_tiers: tuple[tuple[float, float], ...] | None = (
-            None if match_tiers is None else self._validate_tiers(match_tiers)
-        )
         self.bonus_is_plan_pay = bonus_is_plan_pay
-        self.match_true_up = match_true_up
-        if match_vesting_years < 0:
-            raise ValueError("match_vesting_years must be >= 0")
-        self.match_vesting_years = match_vesting_years
-        # Employer match (with its growth) not yet vested; part of pretax_balance. See vest_match.
-        self.unvested_match = 0.0
+        #: What the employer adds, and the part of it (in the pre-tax money) that has not vested.
+        self.match = EmployerMatch(
+            match_tiers,
+            legacy_percent=company_match_percent,
+            true_up=match_true_up,
+            vesting_years=match_vesting_years,
+        )
 
         self.stat_required_min_distrib = 0
         self.stat_401k_balance = 0
-        # This year's required minimum distribution (set at the year start; paid in twelfths).
-        self.rmd_for_year = 0.0
-        # The year's RMDs by recipient (an account can change hands mid-year), for the event log.
-        self._rmd_by_person: dict = {}
-        # This year's required minimum paid so far, and whether its rest was taken before its twelfths.
-        self._rmd_taken_ytd = 0.0
-        self._rmd_taken_early = False
+        #: The year's required minimum distribution (of the pre-tax money).
+        self.minimum = YearlyMinimum(self)
 
         if job is not None:
             job.retirement_account = self
         self.model.registries.job_401k_accounts.register(participant, self)
+
+    @property
+    def roth_basis(self) -> float | None:
+        """Roth contributions still in the Roth money, or None when they are not tracked."""
+        return self.roth.basis.amount
+
+    @property
+    def after_tax_basis(self) -> float:
+        """After-tax contributions still in the after-tax money."""
+        return self.after_tax.basis.amount or 0.0
 
     @property
     def is_standalone(self) -> bool:
@@ -197,17 +216,6 @@ class Job401kAccount(RetirementAccount):
 
     def roth_contrib(self, salary: float):
         return salary * (self.roth_contrib_percent / 100)
-
-    def company_match(self, contribution: float):
-        """Legacy (deprecated ``company_match_percent``) match on ``contribution``, before the pay cap."""
-        return contribution * (self.company_match_percent / 100)
-
-    @staticmethod
-    def _validate_tiers(tiers: "Sequence[tuple[float, float]]") -> tuple[tuple[float, float], ...]:
-        validated = tuple((float(rate), float(width)) for rate, width in tiers)
-        if any(rate < 0 or width <= 0 for rate, width in validated):
-            raise ValueError(f"match_tiers need a match percent >= 0 and a pay percent > 0 per tier, got {tiers}")
-        return validated
 
     @property
     def match_on_bonus(self) -> bool:
@@ -272,49 +280,21 @@ class Job401kAccount(RetirementAccount):
         pay = self.plan_compensation(job.salary.base * (len(months) / 12), bonus)
         return min(100.0, math.ceil(max(0.0, room) / pay * 10000) / 100) if pay > 0 else 0.0
 
-    def employer_match(self, elective: float, compensation: float) -> float:
-        """The employer match on a year's ``elective`` deferral out of ``compensation`` plan pay.
-
-        With ``match_tiers``, each tier matches its rate on the slice of the deferral rate it
-        covers. With the deprecated ``company_match_percent``, the legacy formula (that percent of
-        the deferral, capped at that percent of pay). The 415(c) cap is applied by the job.
-        """
-        if compensation <= 0 or elective <= 0:
-            return 0.0
-        if self.match_tiers is not None:
-            deferral_percent = elective / compensation * 100
-            match = 0.0
-            start = 0.0
-            for rate, width in self.match_tiers:
-                covered = min(max(deferral_percent - start, 0.0), width)
-                match += compensation * (covered / 100) * (rate / 100)
-                start += width
-            return match
-        return min(self.company_match(elective), (self.company_match_percent / 100) * compensation)
+    @property
+    def years_of_service(self) -> float:
+        """The participant's years at the job that offers the plan (0 for a plan without a job)."""
+        return self.job.years_of_service if self.job is not None else 0
 
     def receive_match(self, amount: float) -> None:
-        """Deposit employer match (pre-tax). Unvested until ``match_vesting_years`` of service."""
-        self.pretax_balance += amount
-        if self.job is not None and not self.is_match_vested:
-            self.unvested_match = max(0.0, self.unvested_match + amount)
-
-    @property
-    def is_match_vested(self) -> bool:
-        """Whether employer money is vested (service at the job has reached ``match_vesting_years``)."""
-        service = self.job.years_of_service if self.job is not None else 0
-        return service >= self.match_vesting_years
-
-    def vest_match(self) -> None:
-        """Vest employer money once the service requirement is met (called by the job at year end)."""
-        if self.unvested_match > 0 and self.is_match_vested:
-            self.unvested_match = 0.0
+        """Deposit employer match (pre-tax money)."""
+        self.pretax.add(amount, basis=False)
+        if self.job is not None:
+            self.match.paid(amount, self.years_of_service)
 
     def forfeit_unvested_match(self) -> float:
         """Forfeit unvested employer money when the job ends. Returns the amount forfeited."""
-        forfeited = min(self.unvested_match, self.pretax_balance)
-        self.unvested_match = 0.0
+        forfeited, _taxed = self.pretax.take(self.match.forfeit())
         if forfeited > 0:
-            self.pretax_balance -= forfeited
             self.model.ledger.post(
                 forfeited,
                 FlowKind.FORFEIT,
@@ -382,18 +362,18 @@ class Job401kAccount(RetirementAccount):
         total_withdrawn = 0.0
 
         if self.pretax_balance > 0:
-            pretax_withdrawn = min(self.pretax_balance, amount)
-            self.pretax_balance -= pretax_withdrawn
-            total_withdrawn += pretax_withdrawn
-            amount -= pretax_withdrawn
+            taken, _taxed = self.pretax.take(amount)
+            total_withdrawn += taken
+            amount -= taken
 
         if amount > 0 and self.after_tax_balance > 0:
-            taken, _taxable = self._take_after_tax(amount)
+            taken, _taxed = self.after_tax.take(amount)
             total_withdrawn += taken
             amount -= taken
 
         if amount > 0 and self.roth_balance > 0:
-            total_withdrawn += self.deduct_roth(amount)
+            taken, _taxed = self.roth.take(amount)
+            total_withdrawn += taken
 
         return total_withdrawn
 
@@ -408,14 +388,9 @@ class Job401kAccount(RetirementAccount):
         grow identically.
         """
         rate = self.monthly_growth_rate / 100
-        pretax_growth = self.pretax_balance * rate
-        roth_growth = self.roth_balance * rate
-        after_tax_growth = self.after_tax_balance * rate
-        self.pretax_balance += pretax_growth
-        self.roth_balance += roth_growth
-        self.after_tax_balance += after_tax_growth
-        self.unvested_match = min(self.unvested_match * (1 + rate), self.pretax_balance)
-        growth = pretax_growth + roth_growth + after_tax_growth
+        growth = self.pretax.grow(rate) + self.roth.grow(rate) + self.after_tax.grow(rate)
+        self.match.grow(rate)
+        self.match.limit_to(self.pretax_balance)
         self.stat_growth_history.append(growth)
         self._post_growth(growth)
         self._drift_allocation()
@@ -423,13 +398,11 @@ class Job401kAccount(RetirementAccount):
 
     def on_year_start(self):
         # The year's RMD from the balance at the start of the year (the prior year-end balance).
-        self.rmd_for_year = self.rules.required_withdrawals.amount(self.person, self.pretax_balance, self.model.year)
-        self._rmd_taken_ytd = 0.0
-        self._rmd_taken_early = False
+        self.minimum.start_year(self.pretax_balance)
 
     def pre_step(self):
         # A twelfth of the year's RMD, before Social Security computes provisional income.
-        self._take_required_min_distribution()
+        self.minimum.pay_month()
 
     def collect_stats(self):
         super().collect_stats()
@@ -437,50 +410,20 @@ class Job401kAccount(RetirementAccount):
 
     def on_year_end(self):
         super().on_year_end()
-        # One RMD event per recipient a year (with the year's total).
-        for person, amount in self._rmd_by_person.items():
-            self.model.event_log.add(Event(EventKind.RMD, person=person, amount=amount, account=self))
-        self._rmd_by_person = {}
+        self.minimum.close_year()
 
-    def _take_required_min_distribution(self):
-        """Force-withdraw this month's share of the year's required minimum distribution (pre-tax,
-        ordinary income, no FICA); once the rest was taken early (:meth:`take_remaining_rmd`), at most what the year's
-        minimum still lacks."""
-        if self.rmd_for_year <= 0:
-            return
-        due = self.rmd_for_year / 12
-        if self._rmd_taken_early:
-            due = min(due, max(0.0, self.rmd_for_year - self._rmd_taken_ytd))
-            if due < 0.005:
-                return
-        self._pay_rmd(due)
-
-    def take_remaining_rmd(self) -> float:
-        """Distribute now what the year's required minimum distribution still lacks (its twelfths so far count), and
-        pay no more twelfths this year. An in-plan Roth conversion calls it first: a required distribution is not an
-        eligible rollover distribution (IRC §402(c)(4)(B)), and the year's first distributions are its required one
-        (Treas. Reg. §1.402(c)-2 Q&A-7). The still-working exception is not modelled. Returns the amount distributed."""
-        remaining = max(0.0, self.rmd_for_year - self._rmd_taken_ytd) if self.rmd_for_year > 0 else 0.0
-        if remaining < 0.005:
-            return 0.0
-        self._rmd_taken_early = True
-        return self._pay_rmd(remaining)
-
-    def _pay_rmd(self, amount: float) -> float:
-        required_min_dist_amount = self.deduct_pretax(amount)
-        self._rmd_taken_ytd += required_min_dist_amount
+    def pay_required_withdrawal(self, amount: float) -> float:
+        """Distribute up to ``amount`` of the pre-tax money as the year's required minimum (ordinary income, not FICA
+        wages). The still-working exception is not modelled."""
+        paid = self.deduct_pretax(amount)
         self.person.deposit_into_bank_account(
-            required_min_dist_amount,
+            paid,
             kind=FlowKind.RMD,
             from_account=self,
             cause=f"{self.model.year} required minimum distribution",
         )
-        # RMDs are ordinary income, not FICA wages.
-        self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, required_min_dist_amount, source="rmd", origin=self)
-        self.stat_required_min_distrib = snap_money(self.stat_required_min_distrib + required_min_dist_amount)
-        if required_min_dist_amount > 0:
-            self._rmd_by_person[self.person] = self._rmd_by_person.get(self.person, 0.0) + required_min_dist_amount
-        return required_min_dist_amount
+        self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, paid, source="rmd", origin=self)
+        return paid
 
     def deduct_pretax(self, amount: float):
         """Deduct from pre-tax balance
@@ -491,9 +434,8 @@ class Job401kAccount(RetirementAccount):
         Returns:
             float: Amount deducted. Will not be less than the account balance.
         """
-        amount_deducted = min(self.pretax_balance, amount)
-        self.pretax_balance -= amount_deducted
-        self.unvested_match = min(self.unvested_match, self.pretax_balance)
+        amount_deducted, _taxed = self.pretax.take(amount)
+        self.match.limit_to(self.pretax_balance)
         return amount_deducted
 
     def deduct_roth(self, amount: float) -> float:
@@ -505,28 +447,17 @@ class Job401kAccount(RetirementAccount):
         Returns:
             float: Amount deducted. Will not be less than the account balance.
         """
-        amount_deducted = min(self.roth_balance, amount)
-        if amount_deducted > 0 and self.roth_basis is not None and self.roth_balance > 0:
-            self.roth_basis = max(0.0, self.roth_basis * (1 - amount_deducted / self.roth_balance))
-        self.roth_balance -= amount_deducted
-        return amount_deducted
-
-    @property
-    def roth_earnings_fraction(self) -> float:
-        """Share of the Roth bucket that is earnings (0 when the basis is untracked)."""
-        if self.roth_basis is None or self.roth_balance <= 0:
-            return 0.0
-        return max(0.0, 1 - self.roth_basis / self.roth_balance)
+        taken, _earnings = self.roth.take(amount)
+        return taken
 
     def distribute_roth(self, amount: float) -> float:
         """A Roth 401(k) distribution of up to ``amount``. Before 59.5 it is non-qualified: the earnings
         share (pro rata, IRC §72(e)(8)) is ordinary income plus the 10% additional tax. Qualified (59.5+;
         the five-year rule is not modeled) and untracked-basis distributions are tax-free. Returns the
         amount withdrawn (the caller moves and posts the cash)."""
-        fraction = 0.0 if self.is_useable else self.roth_earnings_fraction
-        taken = self.deduct_roth(amount)
-        taxable = taken * fraction
-        if taxable > 0:
+        qualified = self.is_useable
+        taken, taxable = self.roth.take(amount)
+        if taxable > 0 and not qualified:
             self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, taxable, source="roth_401k_earnings", origin=self)
             self.person.income.add_penalty(
                 self.treatment().penalty(taxable, self.person, self.model.year), source="roth_401k_earnings"
@@ -535,32 +466,13 @@ class Job401kAccount(RetirementAccount):
 
     def receive_roth(self, amount: float, *, basis: bool = True) -> None:
         """Credit ``amount`` to the Roth bucket (a Roth deferral or conversion: basis when ``basis``)."""
-        self.roth_balance = snap_money(self.roth_balance + amount)
-        if basis and self.roth_basis is not None:
-            self.roth_basis = max(0.0, self.roth_basis + amount)
-
-    @property
-    def after_tax_earnings_fraction(self) -> float:
-        """Share of the after-tax bucket that is earnings (pre-tax money)."""
-        if self.after_tax_balance <= 0:
-            return 0.0
-        return max(0.0, 1 - self.after_tax_basis / self.after_tax_balance)
-
-    def _take_after_tax(self, amount: float) -> "tuple[float, float]":
-        """Take up to ``amount`` from the after-tax bucket: ``(taken, taxable earnings share)``."""
-        fraction = self.after_tax_earnings_fraction
-        taken = min(self.after_tax_balance, amount)
-        if taken <= 0:
-            return 0.0, 0.0
-        self.after_tax_basis = max(0.0, self.after_tax_basis - taken * (1 - fraction))
-        self.after_tax_balance -= taken
-        return taken, taken * fraction
+        self.roth.add(amount, basis=basis)
 
     def distribute_after_tax(self, amount: float) -> float:
         """Distribute up to ``amount`` from the after-tax bucket: the contributions come back tax-free and
         the earnings share (pro rata) is ordinary income, plus the 10% additional tax before 59.5. Returns
         the amount withdrawn (the caller moves and posts the cash)."""
-        taken, taxable = self._take_after_tax(amount)
+        taken, taxable = self.after_tax.take(amount)
         if taxable > 0:
             self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, taxable, source="401k", origin=self)
             self.person.income.add_penalty(self.treatment().penalty(taxable, self.person, self.model.year))
@@ -572,8 +484,7 @@ class Job401kAccount(RetirementAccount):
         if self.in_plan_roth_conversion:
             self.receive_roth(amount)
         else:
-            self.after_tax_balance = snap_money(self.after_tax_balance + amount)
-            self.after_tax_basis = max(0.0, self.after_tax_basis + amount)
+            self.after_tax.add(amount)
 
     def after_tax_contrib(self, salary: float) -> float:
         return salary * (self.after_tax_contrib_percent / 100)

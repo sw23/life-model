@@ -195,7 +195,7 @@ class TestOnWhatTheyDescribe(unittest.TestCase):
         built.items["plan"].company_match_percent = 50
         account = next(a for a in spec_from_model(built.model).people[0].accounts if a.kind == "401k")
         self.assertEqual([(t.match_pct, t.up_to_pay_pct) for t in account.match_tiers], [(50, 100)])
-        self.assertEqual(built.items["plan"].company_match(1000), 500)
+        self.assertEqual(built.items["plan"].match.on(1000, 100000), 500)
 
     def test_a_refinanced_mortgage_stays_without_insurance(self):
         home = {"kind": "home", "id": "house", "purchase_price": 400000, "expenses": {"property_tax_pct": 1}}

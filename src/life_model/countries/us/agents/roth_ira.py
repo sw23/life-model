@@ -5,12 +5,14 @@
 
 from dataclasses import dataclass
 
+from ....account.basis import ContributionsFirst, opening_basis
 from ....jurisdiction import Jurisdiction
+from ....parts import PartAttribute
 from ....people.person import Person
 from ....tax.income import IncomeType
 from ..accounts import US_ROTH_IRA
 from ..person_rules import withdraw_tax_free_from_roth_iras
-from .base import TaxAdvantagedAccount, TaxTreatment
+from .base import TaxAdvantagedAccount
 
 #: Years a converted amount must stay in a Roth IRA before it can come out penalty-free under 59.5
 #: (IRC §408A(d)(3)(F): the 5-taxable-year period starting with the year of the conversion).
@@ -30,13 +32,60 @@ class ConversionLot:
         return self.year is None or year >= self.year + CONVERSION_SEASONING_YEARS
 
 
+class Conversions:
+    """The conversions still in a Roth IRA, oldest first: the layer between its contributions and its earnings."""
+
+    def __init__(self, opening: float = 0.0):
+        """``opening``: converted amounts already in the account (assumed seasoned)."""
+        self.lots = [ConversionLot(opening, None, opening)] if opening > 0 else []
+
+    @property
+    def amount(self) -> float:
+        """Converted amounts still in the account."""
+        return sum(lot.amount for lot in self.lots)
+
+    def add(self, amount: float, year: int, taxable: float) -> None:
+        """Record a conversion of ``amount`` in ``year``, ``taxable`` of it included in income."""
+        self.lots.append(ConversionLot(amount, year, taxable))
+
+    def withdraw(self, amount: float, year: int) -> tuple[float, float]:
+        """Take a withdrawal of ``amount`` in ``year``. Returns what the conversions did not cover, and the taxable part
+        of the ones less than five years old that it took (the additional tax applies to it before 59.5)."""
+        remaining = amount
+        young = 0.0
+        while remaining > 1e-12 and self.lots:
+            lot = self.lots[0]
+            take = min(remaining, lot.amount)
+            taxable = lot.taxable * (take / lot.amount) if lot.amount > 0 else 0.0
+            if not lot.seasoned(year):
+                young += taxable
+            lot.amount -= take
+            lot.taxable -= taxable
+            remaining -= take
+            if lot.amount <= 1e-9:
+                self.lots.pop(0)
+        return max(0.0, remaining), young
+
+    def seasoned_amount(self, year: int) -> float:
+        """What can come out in ``year`` before a conversion less than five years old would (the oldest come first)."""
+        total = 0.0
+        for lot in self.lots:
+            if not lot.seasoned(year):
+                break
+            total += lot.amount
+        return total
+
+
 class RothIRA(TaxAdvantagedAccount):
     STATS_OWNED = frozenset({"stat_roth_ira_balance"})
     BALANCE_STAT = "stat_roth_ira_balance"
     kind = US_ROTH_IRA
-    tax_treatment = TaxTreatment.ROTH
-    is_rmd_eligible = False
     limit_group = US_ROTH_IRA.rules.room.limit_group  # "ira": one IRA limit shared across Roth and Traditional
+
+    basis: ContributionsFirst
+    #: Contributions still in the account, and converted amounts (both come out tax-free).
+    contribution_basis = PartAttribute("basis", "amount")
+    conversion_basis = PartAttribute("conversions", "amount")
 
     def __init__(
         self,
@@ -74,36 +123,26 @@ class RothIRA(TaxAdvantagedAccount):
         """
         if conversion_basis < 0 or conversion_basis > balance + 1e-9:
             raise ValueError("conversion_basis must be between 0 and the balance")
-        if contribution_basis is None:
-            contribution_basis = balance - conversion_basis
-        if contribution_basis < 0 or contribution_basis + conversion_basis > balance + 1e-9:
-            raise ValueError("contribution_basis + conversion_basis must be between 0 and the balance")
+        contributions = opening_basis(balance - conversion_basis, contribution_basis, "contribution_basis")
         super().__init__(
             owner,
             balance,
             growth_pct,
-            basis=contribution_basis,
+            basis=ContributionsFirst(contributions),
             allocation=allocation,
             expense_ratio_pct=expense_ratio_pct,
             jurisdiction=jurisdiction,
             currency=currency,
         )
         self._contribution_limit_override = contribution_limit_annual
-        #: Conversions still in the account, oldest first.
-        self.conversions: list[ConversionLot] = []
-        if conversion_basis > 0:
-            self.conversions.append(ConversionLot(conversion_basis, None, conversion_basis))
+        #: Conversions still in the account.
+        self.conversions = Conversions(conversion_basis)
         self.model.registries.roth_iras.register(owner, self)
-
-    @property
-    def conversion_basis(self) -> float:
-        """Converted amounts still in the account (tax-free on withdrawal)."""
-        return sum(lot.amount for lot in self.conversions)
 
     @property
     def earnings(self) -> float:
         """Portion of the balance that is investment earnings (balance less both kinds of basis)."""
-        return max(0.0, self.balance - self.contribution_basis - self.conversion_basis)
+        return max(0.0, self.basis.earnings(self.balance) - self.conversions.amount)
 
     def receive_conversion(self, amount: float, taxable: float) -> None:
         """Credit a Roth conversion of ``amount`` (``taxable`` of it was included in income this year);
@@ -111,7 +150,7 @@ class RothIRA(TaxAdvantagedAccount):
         if amount <= 0:
             return
         self.balance += amount
-        self.conversions.append(ConversionLot(amount, self.model.year, taxable))
+        self.conversions.add(amount, self.model.year, taxable)
 
     def _qualified(self) -> bool:
         """Whether earnings come out qualified now (the U.S. treatment's test: exact age 59.5)."""
@@ -131,25 +170,9 @@ class RothIRA(TaxAdvantagedAccount):
         if withdrawn <= 0:
             return 0.0
         self.balance -= withdrawn
-        remaining = withdrawn
-        from_contributions = min(remaining, self.contribution_basis)
-        self.contribution_basis -= from_contributions
-        remaining -= from_contributions
-        penalized = 0.0
-        while remaining > 1e-12 and self.conversions:
-            lot = self.conversions[0]
-            take = min(remaining, lot.amount)
-            taxable_share = lot.taxable * (take / lot.amount) if lot.amount > 0 else 0.0
-            if not lot.seasoned(self.model.year):
-                penalized += taxable_share
-            lot.amount -= take
-            lot.taxable -= taxable_share
-            remaining -= take
-            if lot.amount <= 1e-9:
-                self.conversions.pop(0)
-        earnings_withdrawn = max(0.0, remaining)
-        treatment = self.treatment()
         year = self.model.year
+        earnings_withdrawn, penalized = self.conversions.withdraw(self.basis.withdraw(withdrawn), year)
+        treatment = self.treatment()
         if not treatment.withdrawal.qualified(self.person, year):
             if earnings_withdrawn > 0:
                 self.person.income.add(
@@ -168,13 +191,7 @@ class RothIRA(TaxAdvantagedAccount):
         """Amount that can be withdrawn right now without creating taxable income or a penalty."""
         if self._qualified():
             return self.balance
-        year = self.model.year
-        available = self.contribution_basis
-        for lot in self.conversions:
-            if not lot.seasoned(year):
-                break  # conversions come out oldest first; a young one would be penalized
-            available += lot.amount
-        return min(self.balance, available)
+        return min(self.balance, self.contribution_basis + self.conversions.seasoned_amount(self.model.year))
 
     def _repr_html_(self):
         desc = "<ul>"

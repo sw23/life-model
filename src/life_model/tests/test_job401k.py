@@ -36,7 +36,7 @@ class TestJob401k(unittest.TestCase):
         account = self._account(pretax_contrib_pct=10, roth_contrib_pct=5, company_match_percent=50)
         self.assertEqual(account.pretax_contrib(100000), 10000)
         self.assertEqual(account.roth_contrib(100000), 5000)
-        self.assertEqual(account.company_match(10000), 5000)
+        self.assertEqual(account.match.on(10000, 100000), 5000)
 
     def test_deposit_goes_to_pretax(self):
         account = self._account()

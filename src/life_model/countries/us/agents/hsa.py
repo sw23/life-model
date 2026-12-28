@@ -5,13 +5,15 @@
 from enum import Enum
 from functools import partial
 
+from ....account.basis import ContributionsFirst, opening_basis
 from ....jurisdiction import Jurisdiction
 from ....ledger import FlowKind
+from ....parts import PartAttribute
 from ....people.person import Person
 from ..accounts import US_HSA
 from ..income_rules import add_deduction
 from ..person_rules import withdraw_from_hsas
-from .base import TaxAdvantagedAccount, TaxTreatment
+from .base import TaxAdvantagedAccount
 
 
 class HSAType(Enum):
@@ -25,8 +27,10 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
     STATS_OWNED = frozenset({"stat_hsa_balance"})
     BALANCE_STAT = "stat_hsa_balance"
     kind = US_HSA
-    tax_treatment = TaxTreatment.HSA
-    is_rmd_eligible = False
+
+    basis: ContributionsFirst
+    #: Contributions still in the account.
+    contribution_basis = PartAttribute("basis", "amount")
 
     def __init__(
         self,
@@ -90,7 +94,7 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
             person,
             balance,
             growth_pct,
-            basis=basis,
+            basis=ContributionsFirst(opening_basis(balance, basis)),
             allocation=allocation,
             expense_ratio_pct=expense_ratio_pct,
             jurisdiction=jurisdiction,
@@ -180,7 +184,7 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
         against the limit, never an above-the-line deduction (it was kept out of wages). The job posts it."""
         self.balance += amount
         self.contributions_ytd += amount
-        self.contribution_basis = max(0.0, self.contribution_basis + amount)
+        self.basis.contribute(amount)
 
     def receive_employer_contribution(self, amount: float, employer: str) -> float:
         """Deposit up to ``amount`` of employer money (counted against the limit; never in the owner's
@@ -190,7 +194,7 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
             return 0.0
         self.balance += employer_room
         self.contributions_ytd += employer_room
-        self.contribution_basis += employer_room
+        self.basis.contribute(employer_room)
         self.model.ledger.post(
             employer_room,
             FlowKind.CONTRIBUTION,

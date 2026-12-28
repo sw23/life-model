@@ -39,7 +39,6 @@ LEGACY_PATHS = (
     "life_model.config.models:USConfigModel",
     "life_model.config.models:UnknownStateError",
     "life_model.config.models:US_STATE_CODES",
-    "life_model.base_classes:TaxTreatment",
     "life_model.base_classes:TaxAdvantagedAccount",
     "life_model.base_classes:RetirementAccount",
     "life_model.people.tax_unit:TaxUnit",

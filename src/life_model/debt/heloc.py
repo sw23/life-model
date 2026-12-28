@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
-from .base import PartAttribute
+from ..parts import PartAttribute
 from .credit_card import RevolvingDebt
 from .lien import EquityLien
 from .repayment import PaymentStrategy

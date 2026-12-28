@@ -5,11 +5,13 @@
 import html
 from typing import TYPE_CHECKING, Optional
 
+from ....account.basis import ProRata, opening_basis
 from ....account.rules import KindedAccount
 from ....base_classes import Investment
 from ....jurisdiction import Jurisdiction
 from ....ledger import FlowKind
 from ....model import compound_interest
+from ....parts import PartAttribute
 from ....tax.income import IncomeType
 from ..accounts import US_529
 
@@ -22,6 +24,9 @@ class Plan529(KindedAccount, Investment):
     STATS_OWNED = frozenset({"stat_529_balance"})
     BALANCE_STAT = "stat_529_balance"
     kind = US_529
+
+    #: Contributions still in the plan.
+    total_contributions = PartAttribute("basis", "amount")
 
     def __init__(
         self,
@@ -57,8 +62,7 @@ class Plan529(KindedAccount, Investment):
         """
         growth_rate = growth_pct
         annual_contribution_limit = contribution_limit_annual
-        if basis is not None and not 0 <= basis <= balance + 1e-9:
-            raise ValueError("basis must be between 0 and the balance")
+        contributions = opening_basis(balance, basis)
         super().__init__(
             owner,
             balance,
@@ -81,10 +85,8 @@ class Plan529(KindedAccount, Investment):
             lifetime_contribution_limit if lifetime_contribution_limit is not None else room.lifetime_limit(owner, year)
         )
 
-        # Track contributions and earnings separately for tax purposes
-        # Without a basis the opening balance is assumed to be all contributions.
-        self.total_contributions = balance if basis is None else basis
-        self.total_earnings = 0 if basis is None else balance - basis
+        #: Contributions still in the plan; a withdrawal takes them pro rata with the earnings.
+        self.basis = ProRata(contributions)
         self.contributions_this_year = 0
         self.total_withdrawals = 0
         self.qualified_withdrawals = 0
@@ -100,6 +102,11 @@ class Plan529(KindedAccount, Investment):
         # Register with the model registry
         self.model.registries.plan_529s.register(owner, self)
         self._register_kind()
+
+    @property
+    def total_earnings(self) -> float:
+        """The part of the balance that is not contributions (negative after a loss)."""
+        return self.balance - self.total_contributions
 
     def contribute(
         self, amount: float, *, from_account=None, source: str = "contribution from outside the model"
@@ -134,13 +141,13 @@ class Plan529(KindedAccount, Investment):
                     actual_contribution, from_account, self, FlowKind.CONTRIBUTION, agent=self.person
                 )
                 self.balance += arrived
-                self.total_contributions += arrived
+                self.basis.contribute(arrived)
                 self.contributions_this_year += arrived
             return actual_contribution
 
         if actual_contribution > 0:
             self.balance += actual_contribution
-            self.total_contributions += actual_contribution
+            self.basis.contribute(actual_contribution)
             self.contributions_this_year += actual_contribution
             self.model.ledger.post_transfer(
                 actual_contribution,
@@ -152,21 +159,6 @@ class Plan529(KindedAccount, Investment):
             )
 
         return actual_contribution
-
-    def _reduce_basis_pro_rata(self, withdrawal_amount: float) -> float:
-        """Reduce tracked contributions and earnings pro-rata for a withdrawal.
-
-        Returns the earnings portion of the withdrawal (based on the pre-withdrawal
-        composition). Keeping contributions/earnings in sync with the balance prevents the
-        earnings ratio from drifting toward/past 1.0 after successive withdrawals.
-        """
-        if self.balance <= 0 or withdrawal_amount <= 0:
-            return 0.0
-        fraction = withdrawal_amount / self.balance
-        earnings_withdrawn = self.total_earnings * fraction
-        self.total_contributions -= self.total_contributions * fraction
-        self.total_earnings -= earnings_withdrawn
-        return earnings_withdrawn
 
     def education_credit_reserve(self, child, cost: float) -> float:
         """The part of ``child``'s education ``cost`` this month to keep out of the plan's draw so it can earn the
@@ -209,8 +201,7 @@ class Plan529(KindedAccount, Investment):
 
         actual_withdrawal = min(self.balance, amount)
         if actual_withdrawal > 0:
-            # Reduce basis pro-rata before drawing down the balance.
-            self._reduce_basis_pro_rata(actual_withdrawal)
+            self.basis.withdraw(actual_withdrawal, self.balance)
             self.balance -= actual_withdrawal
             self.total_withdrawals += actual_withdrawal
             self.qualified_withdrawals += actual_withdrawal
@@ -246,7 +237,7 @@ class Plan529(KindedAccount, Investment):
             return (0.0, 0.0)
 
         # Earnings portion is proportional to the account's pre-withdrawal composition.
-        earnings_withdrawn = self._reduce_basis_pro_rata(actual_withdrawal)
+        earnings_withdrawn = self.basis.withdraw(actual_withdrawal, self.balance)
 
         # The U.S. treatment's additional tax on the earnings portion
         penalty_amount = self.treatment().penalty(earnings_withdrawn, self.person, self.model.year)
@@ -323,11 +314,6 @@ class Plan529(KindedAccount, Investment):
         desc += f"<li>Annual Contribution Limit: ${self.annual_contribution_limit:,.2f}</li>"
         desc += "</ul>"
         return desc
-
-    def step(self):
-        """Apply the month's growth and update earnings tracking."""
-        growth = self.apply_growth()
-        self.total_earnings += growth
 
     def on_year_end(self):
         """Track the year's statistics, then reset the annual tracking."""

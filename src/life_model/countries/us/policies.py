@@ -166,15 +166,17 @@ def convert_to_roth(
         raise ValueError("give exactly one of amount or fill_bracket_pct")
     model = person.model
     if isinstance(source, Job401kAccount):
-        # The plan's required distribution of the year is not convertible either: what it still lacks goes first.
-        source.take_remaining_rmd()
+        # The plan's required distribution of the year is not an eligible rollover distribution either (IRC
+        # §402(c)(4)(B)), and the year's first distributions are its required one (Treas. Reg. §1.402(c)-2 Q&A-7):
+        # what it still lacks goes first.
+        source.minimum.pay_rest()
         taxable_fraction = 1.0
         available = source.pretax_balance
     else:
         sources = [source] if source is not None else [ira for ira in person.traditional_iras if ira.balance > 0]
         for ira in sources:
             # The year's required distribution is not convertible: what it still lacks is distributed first.
-            ira.take_remaining_rmd()
+            ira.minimum.pay_rest()
         sources = [ira for ira in sources if ira.balance > 0]
         available = sum(ira.balance for ira in sources)
         taxable_fraction = 1.0 - ira_basis_ratio(person)

@@ -18,9 +18,10 @@ The classes people build (``Mortgage``, ``CarLoan``, ``StudentLoan``, ``CreditCa
 ``DatedBridgeLine``) choose the parts and add what only they do. A new way to charge interest or to repay is a new part.
 """
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from ..model import LifeModelAgent
+from ..parts import PartAttribute
 from ..situs import assign_situs
 
 if TYPE_CHECKING:
@@ -32,26 +33,7 @@ if TYPE_CHECKING:
     from .lien import HomeLien
     from .repayment import Repayment
 
-__all__ = ["Debt", "PartAttribute"]
-
-
-class PartAttribute:
-    """An attribute (or method) of a debt that one of its parts holds: ``term_months = PartAttribute("repayment")`` reads
-    and sets ``debt.repayment.term_months``. ``name`` is the part's name for it, when it differs."""
-
-    def __init__(self, part: str, name: str = ""):
-        self.part = part
-        self.name = name
-
-    def __set_name__(self, owner: type, name: str) -> None:
-        self.name = self.name or name
-        self.__doc__ = f"``{self.part}.{self.name}``."
-
-    def __get__(self, debt: Any, owner: type | None = None) -> Any:
-        return self if debt is None else getattr(getattr(debt, self.part), self.name)
-
-    def __set__(self, debt: Any, value: Any) -> None:
-        setattr(getattr(debt, self.part), self.name, value)
+__all__ = ["Debt"]
 
 
 class Debt(LifeModelAgent):

@@ -7,15 +7,14 @@
 
 :class:`TaxAdvantagedAccount` (the IRAs and the HSA) and :class:`RetirementAccount` (the 401(k)) are kinded
 investments (:class:`~life_model.account.rules.KindedAccount`): their limits come from their kind's rules and whether
-they can be drawn without a penalty (``is_useable``) from their kind's U.S. treatment. :class:`TaxTreatment` names
-the U.S. treatment each class has (:data:`~life_model.countries.us.treatment.BY_TAX_TREATMENT`).
-``life_model.base_classes`` re-exports all three under their legacy import path.
+they can be drawn without a penalty (``is_useable``) from their kind's U.S. treatment.
+``life_model.base_classes`` re-exports both under their legacy import path.
 """
 
 from abc import ABC
-from enum import Enum
 from typing import TYPE_CHECKING, ClassVar, Optional
 
+from ....account.basis import ContributionsFirst
 from ....account.rules import KindedAccount
 from ....base_classes import Investment
 from ....ledger import FlowKind
@@ -24,16 +23,7 @@ if TYPE_CHECKING:
     from ....jurisdiction import Jurisdiction
     from ....people.person import Person
 
-__all__ = ["RetirementAccount", "TaxAdvantagedAccount", "TaxTreatment"]
-
-
-class TaxTreatment(Enum):
-    """How a tax-advantaged account's contributions and withdrawals are taxed: the U.S. classes' convenience, each
-    value one of the U.S. treatments (``countries.us.treatment.BY_TAX_TREATMENT``)."""
-
-    PRETAX = "pretax"  # Traditional 401k/IRA: deduct on contribute, ordinary income on withdraw.
-    ROTH = "roth"  # Roth 401k/IRA: no deduction; qualified withdrawals tax/penalty-free.
-    HSA = "hsa"  # HSA: deduct on contribute; tax-free for medical, taxed + penalty otherwise.
+__all__ = ["RetirementAccount", "TaxAdvantagedAccount"]
 
 
 class TaxAdvantagedAccount(KindedAccount, Investment, ABC):
@@ -41,9 +31,9 @@ class TaxAdvantagedAccount(KindedAccount, Investment, ABC):
 
     Adds a year-indexed contribution limit (its kind's ``rules.room``, an
     :class:`~life_model.account.rules.AnnualLimit`, unless overridden), year-to-date contribution tracking (reset at
-    the year end, after the year's return is settled from it), contribution-vs-earnings basis tracking (for Roth
-    withdrawal ordering and HSA/529 penalty math), a :class:`TaxTreatment` and an RMD participation flag. Whether it
-    can be drawn without a penalty (``is_useable``) is the kind's treatment's.
+    the year end, after the year's return is settled from it), and the contributions still in the account
+    (:attr:`basis`), for a class whose withdrawals take them first. Whether it can be drawn without a penalty (``is_useable``) is the
+    kind's treatment's.
     """
 
     # The contribution counter resets with the person's yearly resets (20): after the tax settlement (0)
@@ -51,10 +41,6 @@ class TaxAdvantagedAccount(KindedAccount, Investment, ABC):
     # construction order.
     STEP_PRIORITY: ClassVar[dict[str, int]] = {"on_year_end": 20}
 
-    #: How this account is taxed. Subclasses set this.
-    tax_treatment: TaxTreatment = TaxTreatment.ROTH
-    #: Whether the account participates in required minimum distributions.
-    is_rmd_eligible: bool = False
     #: Accounts of the same owner with the same non-None group share one annual contribution limit
     #: (e.g. "ira": Roth and Traditional IRAs share the single IRA limit).
     limit_group: ClassVar[str | None] = None
@@ -67,7 +53,7 @@ class TaxAdvantagedAccount(KindedAccount, Investment, ABC):
         asset_class: str = "equity",
         *,
         beneficiary: Optional["Person"] = None,
-        basis: float | None = None,
+        basis: ContributionsFirst | None = None,
         allocation: "dict[str, float] | None" = None,
         expense_ratio_pct: float = 0.0,
         jurisdiction: "Jurisdiction | str | None" = None,
@@ -89,12 +75,8 @@ class TaxAdvantagedAccount(KindedAccount, Investment, ABC):
         #: An override of the kind's annual limit (``contribution_limit_annual``), or None.
         self._contribution_limit_override: float | None = None
         self._register_kind()
-        # Cumulative contribution basis still in the account. Without ``basis`` (the statement's
-        # contribution total) the opening balance is treated as basis rather than earnings;
-        # growth accrues to earnings, not basis.
-        if basis is not None and not 0 <= basis <= balance + 1e-9:
-            raise ValueError(f"basis {basis:,.2f} must be between 0 and the balance {balance:,.2f}")
-        self.contribution_basis = float(balance) if basis is None else float(basis)
+        #: Contributions still in the account, for a class whose withdrawals take them first (None otherwise).
+        self.basis = basis
 
     def annual_contribution_limit(self) -> float:
         """The contribution limit for the owner this year (year- and age-indexed): the override, else the kind's
@@ -141,13 +123,13 @@ class TaxAdvantagedAccount(KindedAccount, Investment, ABC):
                 arrived = ledger.post_transfer(actual, from_account, self, FlowKind.CONTRIBUTION, agent=self.person)
                 self.balance += arrived
                 self.contributions_ytd += arrived
-                self.contribution_basis += arrived
+                self._add_basis(arrived)
             return actual
         actual = min(amount, self.remaining_contribution_room())
         if actual > 0:
             self.balance += actual
             self.contributions_ytd += actual
-            self.contribution_basis += actual
+            self._add_basis(actual)
             self.model.ledger.post_transfer(
                 actual,
                 from_account,
@@ -160,13 +142,18 @@ class TaxAdvantagedAccount(KindedAccount, Investment, ABC):
 
     @property
     def earnings(self) -> float:
-        """Portion of the balance that is investment earnings (balance minus basis)."""
-        return max(0.0, self.balance - self.contribution_basis)
+        """The part of the balance that is not contributions (all of it, for a class that does not take them first)."""
+        return self.balance if self.basis is None else self.basis.earnings(self.balance)
+
+    def _add_basis(self, amount: float) -> None:
+        if self.basis is not None:
+            self.basis.contribute(amount)
 
     def withdraw(self, amount: float) -> float:
-        """Withdraw, drawing down contribution basis before earnings (Roth ordering)."""
+        """Withdraw, taking contributions before earnings where the class does."""
         withdrawn = super().withdraw(amount)
-        self.contribution_basis -= min(self.contribution_basis, withdrawn)
+        if self.basis is not None:
+            self.basis.withdraw(withdrawn)
         return withdrawn
 
     def reset_annual_contributions(self):
