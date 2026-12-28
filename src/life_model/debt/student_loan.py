@@ -3,6 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 import html
+from dataclasses import fields
 from enum import Enum
 
 from ..base_classes import Loan
@@ -10,6 +11,8 @@ from ..jurisdiction import Jurisdiction
 from ..model import Event
 from ..people.person import Person
 from ..tax.income import IncomeType
+from .repayment import Amortizing
+from .terms import amortizing_payment
 
 
 class StudentLoanType(Enum):
@@ -31,6 +34,50 @@ class StudentLoanRepaymentPlan(Enum):
     STANDARD = "Standard"  # Fixed amortizing payment over the loan term.
     # Income-driven Repayment Assistance Plan (federal loans only); see RepaymentAssistancePlanConfig.
     REPAYMENT_ASSISTANCE_PLAN = "Repayment Assistance Plan"
+
+
+class RepaymentAssistance(Amortizing):
+    """The income-driven Repayment Assistance Plan: a payment that follows the borrower's income in place of the
+    standard schedule's (which the loan keeps), and forgiveness once the horizon is reached."""
+
+    #: This year's payment (figured with its first month from the last return).
+    _year_payment: float | None = None
+
+    @classmethod
+    def replacing(cls, schedule: Amortizing) -> "RepaymentAssistance":
+        """The plan for a loan on the standard ``schedule``."""
+        return cls(**{field.name: getattr(schedule, field.name) for field in fields(Amortizing)})
+
+    def start_year(self) -> None:
+        self._year_payment = None
+
+    def pay_month(self) -> float:
+        """One income-driven monthly payment, then forgiveness once the horizon is reached.
+
+        Interest the payment doesn't cover is waived (never capitalized); the principal match tops
+        up a month in which principal fell by less than the match amount (government money, not the
+        borrower's). Returns the cash the borrower paid.
+        """
+        loan: StudentLoan = self.debt
+        if loan.principal <= 0:
+            return 0.0
+        cfg = loan._rap_config()
+        if self._year_payment is None:
+            self._year_payment = loan.rap_annual_payment()
+        interest = loan.principal * loan.monthly_interest_rate
+        payment = min(self._year_payment / 12, loan.principal + interest)
+        to_interest = min(payment, interest)
+        to_principal = payment - to_interest
+        match = max(0.0, min(cfg.principal_match_monthly, payment) - to_principal)
+        reduction = min(loan.principal, to_principal + match)
+        loan.principal -= reduction
+        loan.stat_principal_payment_history.append(to_principal)
+        loan.stat_interest_payment_history.append(to_interest)
+        loan._record_month(reduction, to_interest)
+        loan.qualifying_payments += 1
+        if loan.principal > 0 and loan.qualifying_payments >= 12 * cfg.forgiveness_years:
+            loan.forgive(taxable=cfg.forgiveness_taxable)
+        return payment
 
 
 class StudentLoan(Loan):
@@ -117,7 +164,8 @@ class StudentLoan(Loan):
                 "Only federal student loans are eligible for the Repayment Assistance Plan (an UNKNOWN loan type "
                 "is not known to be federal)"
             )
-        self.repayment_plan = repayment_plan
+        if repayment_plan is StudentLoanRepaymentPlan.REPAYMENT_ASSISTANCE_PLAN:
+            self.repayment = RepaymentAssistance.replacing(self.repayment).attach(self)
         # Monthly payments made under an income-driven plan (counts toward forgiveness).
         if qualifying_payments < 0:
             raise ValueError("qualifying_payments must not be negative")
@@ -125,9 +173,14 @@ class StudentLoan(Loan):
         self.forgiven_amount = 0.0
         # Unsubsidized interest accrued during deferment this year (capitalized at year end).
         self.deferred_interest = 0.0
-        # This year's Repayment Assistance Plan payment (set at the year start from the last AGI).
-        self._rap_annual: float | None = None
         self.model.registries.student_loans.register(owner, self)
+
+    @property
+    def repayment_plan(self) -> StudentLoanRepaymentPlan:
+        """How the loan is repaid."""
+        if isinstance(self.repayment, RepaymentAssistance):
+            return StudentLoanRepaymentPlan.REPAYMENT_ASSISTANCE_PLAN
+        return StudentLoanRepaymentPlan.STANDARD
 
     def service_year(self) -> float:
         """Service the loan for one year (twelve :meth:`service_month` payments, then the year-end
@@ -138,7 +191,7 @@ class StudentLoan(Loan):
         return paid
 
     def service_month(self) -> float:
-        """Make this month's payment, honoring deferment and the Repayment Assistance Plan.
+        """Make this month's payment, unless the loan is in deferment.
 
         In deferment no borrower payment is made (no interest is *paid*); unsubsidized interest
         accrues (simple, on the principal) and capitalizes at year end, and the government pays a
@@ -148,13 +201,7 @@ class StudentLoan(Loan):
             if self.loan_type is not StudentLoanType.FEDERAL_SUBSIDIZED:
                 self.deferred_interest += self.get_interest_amount("month")
             return 0.0
-        if self.repayment_plan is StudentLoanRepaymentPlan.REPAYMENT_ASSISTANCE_PLAN:
-            return self._service_month_rap()
         return super().service_month()
-
-    def on_year_start(self):
-        super().on_year_start()
-        self._rap_annual = None
 
     def on_year_end(self):
         if self.deferred_interest:
@@ -170,47 +217,20 @@ class StudentLoan(Loan):
 
     def get_monthly_payment_for_remaining(self) -> float:
         """The level payment that retires today's balance over the remaining term (at least a month)."""
-        from .terms import amortizing_payment
-
         return amortizing_payment(self.principal, self.yearly_interest_rate, max(1, self.remaining_months))
 
-    def _service_month_rap(self) -> float:
-        """One income-driven monthly payment, then forgiveness once the horizon is reached.
-
-        Interest the payment doesn't cover is waived (never capitalized); the principal match tops
-        up a month in which principal fell by less than the match amount (government money, not the
-        borrower's). Returns the cash the borrower paid.
-        """
-        if self.principal <= 0:
-            return 0.0
-        cfg = self._rap_config()
-        if self._rap_annual is None:
-            self._rap_annual = self.rap_annual_payment()
-        interest = self.principal * self.monthly_interest_rate
-        payment = min(self._rap_annual / 12, self.principal + interest)
-        to_interest = min(payment, interest)
-        to_principal = payment - to_interest
-        match = max(0.0, min(cfg.principal_match_monthly, payment) - to_principal)
-        reduction = min(self.principal, to_principal + match)
-        self.principal -= reduction
-        self.stat_principal_payment_history.append(to_principal)
-        self.stat_interest_payment_history.append(to_interest)
-        self._record_month(reduction, to_interest)
-        self.qualifying_payments += 1
-        if self.principal > 0 and self.qualifying_payments >= 12 * cfg.forgiveness_years:
-            self.forgiven_amount = self.principal
-            self.principal = 0.0
-            if cfg.forgiveness_taxable:
-                self.person.income.add(
-                    IncomeType.ORDINARY, self.forgiven_amount, source="debt_forgiveness", origin=self
-                )
-            self.model.event_log.add(
-                Event(
-                    f"{self.person.name}'s student loan forgiven: "
-                    f"{self.model.format_money(self.forgiven_amount)} after RAP payments"
-                )
+    def forgive(self, *, taxable: bool) -> None:
+        """Forgive the rest of the balance under the plan (income when it is ``taxable``)."""
+        self.forgiven_amount = self.principal
+        self.principal = 0.0
+        if taxable:
+            self.person.income.add(IncomeType.ORDINARY, self.forgiven_amount, source="debt_forgiveness", origin=self)
+        self.model.event_log.add(
+            Event(
+                f"{self.person.name}'s student loan forgiven: "
+                f"{self.model.format_money(self.forgiven_amount)} after RAP payments"
             )
-        return payment
+        )
 
     def _rap_config(self):
         return self.model.config.debt.student_loan.repayment_assistance_plan

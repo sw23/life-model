@@ -14,7 +14,10 @@ from typing import TYPE_CHECKING, ClassVar, Literal
 from ..base_classes import Loan
 from ..countries import get_country
 from ..currency import format_amount
-from ..debt.terms import MortgageRateCompounding, mortgage_rate_on_monthly_basis, scheduled_balance
+from ..debt.base import PartAttribute
+from ..debt.interest import MonthlyInterest
+from ..debt.lien import PurchaseLien
+from ..debt.terms import MortgageRateCompounding, parse_origination, scheduled_balance
 from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..model import Event, EventKind, LifeModel, LifeModelAgent, round_money, snap_money
@@ -385,36 +388,26 @@ class Home(LifeModelAgent):
 
         sale_price = self.home_value
         selling_costs = sale_price * (selling_cost_percent / 100)
+        lines = [line for line in self.person.home_equity_lines if line.home is self]
+        payoffs = sum(line.payoff_amount(sale_date) for line in lines)
         mortgage_payoff = self.mortgage.principal if self.mortgage is not None else 0.0
-        helocs = [line for line in self.person.home_equity_lines if line.home is self]
-        heloc_payoff = sum(line.sale_payoff_amount(sale_date) for line in helocs)
 
         cost_basis = self.cost_basis + self.total_improvements
         gain = sale_price - selling_costs - cost_basis
         taxable_gain = self._book_gain(gain)
 
-        net_proceeds = sale_price - selling_costs - mortgage_payoff - heloc_payoff
+        net_proceeds = sale_price - selling_costs - mortgage_payoff - payoffs
         ledger = self.model.ledger
         cause = f"sale of {self.name}"
-        for line in helocs:
-            line.pay_off_from_sale(cause, when=sale_date)
+        for line in lines:
+            line.lien.pay_off(f"{cause}: {line.name} payoff", when=sale_date)
         # The home's value leaves the balance sheet: selling costs are spent, the mortgage is paid
         # off from the price, and the rest arrives as cash.
         ledger.post(
             selling_costs, FlowKind.HOUSING, from_account=self, sink="selling costs", cause=cause, agent=self.person
         )
         if self.mortgage is not None:
-            ledger.post_transfer(
-                mortgage_payoff,
-                self,
-                self.mortgage,
-                FlowKind.HOUSING,
-                cause=f"{cause}: mortgage payoff",
-                agent=self.person,
-            )
-            self.mortgage._record_payoff(mortgage_payoff)
-            self.mortgage.principal = 0.0
-            self.model.registries.mortgages.unregister(self.person, self.mortgage)
+            self.mortgage.lien.pay_off(f"{cause}: mortgage payoff", when=sale_date)
         if net_proceeds > 0:
             self.person.receive_cash(net_proceeds, source=cause, kind=FlowKind.SALE, from_account=self, cause=cause)
         elif net_proceeds < 0:
@@ -705,6 +698,19 @@ class Mortgage(Loan):
 
     STATS_OWNED = frozenset({"stat_mortgage_principal"})
 
+    quoted_rate_pct = PartAttribute("interest")
+    rate_compounding = PartAttribute("interest", "compounding")
+
+    #: The home it bought, and how much of the balance counts as home debt.
+    lien: PurchaseLien
+    home = PartAttribute("lien")
+    acquisition_cap = PartAttribute("lien")
+    acquisition_split = PartAttribute("lien")
+    average_balance_this_year = PartAttribute("lien")
+    grandfathered_cap_for = PartAttribute("lien")
+    set_grandfathered_cap = PartAttribute("lien")
+    grandfathered_caps = PartAttribute("lien")
+
     def __init__(
         self,
         *,
@@ -768,31 +774,27 @@ class Mortgage(Loan):
             pmi_monthly (float, optional): The statement's monthly PMI premium instead of the configured rate
                 times the balance.
         """
-        loan_amount, start_date, length_years = original_amount, start_year, term_years
-        self.quoted_rate_pct = rate_pct
-        self.rate_compounding = rate_compounding
         if prepayment_privilege is not None and extra_principal_monthly:
             raise ValueError("A lump-sum privilege cannot be combined with automatic extra principal")
         self.prepayment_privilege = prepayment_privilege
-        yearly_interest_rate = None if rate_pct is None else mortgage_rate_on_monthly_basis(rate_pct, rate_compounding)
-        principal, monthly_payment = current_balance, payment_monthly
         # Intentionally does NOT call Loan.__init__ (no person/model yet); resolve the loan data
         # directly and register as an agent later in _attach.
         self.person = None
-        self.start_date = start_date
+        self.start_date = start_year
+        self.lien = PurchaseLien(acquisition_debt=acquisition_debt, grandfathered_debt=grandfathered_debt).attach(self)
         self.pmi = pmi
         self.pmi_monthly = pmi_monthly
         self.escrow_monthly = escrow_monthly
-        if escrow_monthly is not None and monthly_payment is not None:
-            if escrow_monthly > monthly_payment:
+        if escrow_monthly is not None and payment_monthly is not None:
+            if escrow_monthly > payment_monthly:
                 raise ValueError("escrow_monthly is larger than the monthly payment it is part of")
-            monthly_payment = monthly_payment - escrow_monthly
+            payment_monthly = payment_monthly - escrow_monthly
         self._term_inputs = {
-            "loan_amount": loan_amount,
-            "yearly_interest_rate": yearly_interest_rate,
-            "length_years": length_years,
-            "principal": principal,
-            "monthly_payment": monthly_payment,
+            "loan_amount": original_amount,
+            "interest": None if rate_pct is None else MonthlyInterest(rate_pct, rate_compounding),
+            "length_years": term_years,
+            "principal": current_balance,
+            "monthly_payment": payment_monthly,
             "term_months": term_months,
             "origination": origination,
             "payments_made": payments_made,
@@ -802,34 +804,14 @@ class Mortgage(Loan):
         }
         # Until the mortgage is attached (and knows the as-of month) an origination date is not applied.
         self._set_terms(as_of=None, **{**self._term_inputs, "origination": None})
-        #: The most of the balance that is acquisition debt (None: all of it); a refinance's cash-out
-        #: beyond the old balance is not, unless it paid for improvements (IRC §163(h)(3)(B)).
-        self.acquisition_cap = acquisition_debt
-        # What a tax system's grandfathered balance is figured from (grandfathered_cap_for): the balance a system
-        # that grandfathers the loan keeps (the principal at origination, or the carried ``grandfathered_debt``; a
-        # refinance lowers it to the refinanced acquisition debt; None: no balance), the month the debt was incurred
-        # (None with a balance: a carried one, which every system with a grandfather month keeps), and caps set
-        # for a country directly.
-        self._grandfathered_balance: float | None = None
-        self._grandfathered_since: tuple[int, int] | None = None
-        self._caps_set: dict[str, float] = {}
-        self._grandfathered_input = grandfathered_debt
         self._renewal_baseline = original_schedule
         self._renewal_opening_payments = self.payments_made if original_schedule is not None else 0
 
         # Interest charged this year, accumulated payment by payment from each year start (the
         # itemized mortgage-interest deduction reads it). Until the first year starts it holds the
         # year's simple-interest estimate; a mortgage taken out mid-run starts at zero (_attach).
+        self._open_books()
         self.interest_paid_this_year = self.get_interest_for_year()
-        self._principal_paid_this_year = 0.0
-        # Month-start balances this year (the average balance of IRS Pub. 936's limit worksheet).
-        self._month_start_balances: list[float] = []
-
-        self.stat_principal_payment_history = []
-        self.stat_interest_payment_history = []
-        self.stat_balance_history = []
-        self.stat_yearly_principal_payment_history = []
-        self.stat_yearly_interest_payment_history = []
 
     def _origination_input(self, as_of: tuple[int, int]):
         """The origination to apply at attach: explicit, else a past ``start_date`` year without a balance."""
@@ -857,53 +839,7 @@ class Mortgage(Loan):
         baseline = self._renewal_baseline
         if baseline is not None:
             self._renewal_opening_payments = self.payments_made
-        if self._grandfathered_input is not None:
-            self._grandfathered_balance, self._grandfathered_since = self._grandfathered_input, None
-        elif self.borrowed is not None:
-            self._grandfathered_balance, self._grandfathered_since = self.principal, self.borrowed
-
-    def _grandfathered_by(self, country: str) -> float | None:
-        """The balance ``country``'s tax system grandfathers, or None when it does not grandfather the loan: a cap
-        set for it, else the grandfathered balance when the debt was incurred on or before the system's grandfather
-        month (asked now)."""
-        if country in self._caps_set:
-            return self._caps_set[country]
-        balance = self._grandfathered_balance
-        if balance is None:
-            return None
-        system = get_country(country).tax_system
-        month = None if system is None else system.mortgage_grandfather_month(self)
-        if month is None:
-            return None
-        since = self._grandfathered_since
-        return balance if since is None or since <= month else None
-
-    def grandfathered_cap_for(self, country: str) -> float:
-        """The most of the balance ``country``'s tax system treats as grandfathered acquisition debt, in the
-        mortgage's currency: the balance at origination (a refinance keeps it up to the refinanced balance) when the
-        debt was incurred on or before the system's grandfather month
-        (:meth:`~life_model.tax_system.TaxSystem.mortgage_grandfather_month`; the U.S.: 2017-12-15 and the $1M limit),
-        0 otherwise. Only that system is asked, so the cap does not depend on where the borrower lives. A
-        carried ``grandfathered_debt`` goes to every system with a grandfather month; :meth:`set_grandfathered_cap` sets one."""
-        cap = self._grandfathered_by(country)
-        return 0.0 if cap is None else cap
-
-    def set_grandfathered_cap(self, country: str, value: float) -> None:
-        """Set ``country``'s grandfathered balance (:meth:`grandfathered_cap_for`) to ``value``."""
-        self._caps_set[country] = value
-
-    @property
-    def grandfathered_caps(self) -> dict[str, float]:
-        """The grandfathered balance of each system taxing the borrower this year that grandfathers the loan, by
-        country code (:meth:`grandfathered_cap_for`; :func:`~life_model.account.classes.taxing_systems`)."""
-        from ..account.classes import taxing_systems
-
-        caps = {}
-        for system in taxing_systems(self.person, self.model.year):
-            cap = self._grandfathered_by(system.country)
-            if cap is not None:
-                caps[system.country] = cap
-        return caps
+        self.lien.opened(self.borrowed)
 
     def pay_at_maturity(
         self, when: date, *, interest_due: float, cash_floor: float = 0.0, bridge: "DatedBridgeLine | None" = None
@@ -951,7 +887,7 @@ class Mortgage(Loan):
                 unpaid, kind=FlowKind.HOUSING, to_account=account, sink=sink, cause=cause, defer_until_next_month=True
             )
             shortfall += unpaid
-        self._month_start_balances.append(principal)
+        self.lien.start_month()  # the payoff takes the place of the month's payment
         self.principal = 0.0
         self.payments_made += 1
         self.stat_principal_payment_history.append(principal)
@@ -1033,36 +969,6 @@ class Mortgage(Loan):
         self.model.event_log.add(event)
         return paid
 
-    # --- the year's qualified residence interest (IRS Pub. 936) ---
-
-    def service_month(self) -> float:
-        if self.principal > 0:
-            self._month_start_balances.append(self.principal)
-        return super().service_month()
-
-    def on_year_start(self):
-        super().on_year_start()
-        self._month_start_balances = []
-
-    @property
-    def average_balance_this_year(self) -> float:
-        """The year's average balance (of the month-start balances so far; the current balance before
-        the first payment): Pub. 936's average-balance method for the debt limit."""
-        balances = self._month_start_balances
-        return sum(balances) / len(balances) if balances else self.principal
-
-    def acquisition_split(self, country: str | None = None) -> tuple[float, float]:
-        """``(acquisition, grandfathered)`` average balances this year, in the mortgage's currency: the part of the
-        average balance that is acquisition debt, and the part of that ``country``'s tax system grandfathers
-        (:meth:`grandfathered_cap_for`; the U.S.: incurred on or before 2017-12-15). ``country`` None is the system with
-        the two-part return keys."""
-        from ..tax_returns import legacy_return_system
-
-        average = self.average_balance_this_year
-        acquisition = average if self.acquisition_cap is None else min(average, self.acquisition_cap)
-        code = legacy_return_system() if country is None else country
-        return acquisition, (0.0 if code is None else min(acquisition, self.grandfathered_cap_for(code)))
-
     @property
     def borrowed(self) -> "tuple[int, int] | None":
         """``(year, month)`` the outstanding debt was borrowed: a renewed mortgage's is the origination of the
@@ -1070,8 +976,6 @@ class Mortgage(Loan):
         baseline = self._renewal_baseline
         if baseline is None:
             return self.origination
-        from ..debt.terms import parse_origination
-
         return parse_origination(baseline.origination)
 
     @property
@@ -1084,20 +988,6 @@ class Mortgage(Loan):
             baseline,
             payments_made=baseline.payments_made + self.payments_made - self._renewal_opening_payments,
         )
-
-    @property
-    def carried_grandfathered_debt(self) -> float | None:
-        """The ``grandfathered_debt`` that resumes this loan: the largest of its :attr:`grandfathered_caps` (every cap
-        that exists has the same size), or None when the month it was taken out tells it (a loan never refinanced or
-        renewed)."""
-        if (
-            self._grandfathered_input is None
-            and self._renewal_baseline is None
-            and not self._caps_set
-            and self._grandfathered_since == self.origination
-        ):
-            return None
-        return max(self.grandfathered_caps.values(), default=0.0)
 
     def pmi_termination_reached(self, home_value: float, termination_ltv: float) -> bool:
         """Whether the PMI schedule reached its midpoint or the scheduled termination balance."""
@@ -1140,7 +1030,7 @@ class Mortgage(Loan):
                 raise ValueError("A renewal's new prepayment privilege starts with zero usage")
             if self.extra_principal_monthly:
                 raise ValueError("A lump-sum privilege cannot be combined with automatic extra principal")
-        rate = mortgage_rate_on_monthly_basis(rate_pct, rate_compounding)
+        interest = MonthlyInterest(rate_pct, rate_compounding)
         effective_date = date(self.model.year, self.model.month, 1)
         origin = self.origination
         self._renewal_baseline = self.original_schedule or OriginalSchedule(
@@ -1152,10 +1042,8 @@ class Mortgage(Loan):
             origination=None if origin is None else f"{origin[0]}-{origin[1]:02d}",
         )
         # Payment one is in this month; snapshots use the actual count of payments made.
-        self._reset_loan_schedule(self.principal, rate, remaining)
+        self._restart(self.principal, interest, remaining)
         self._renewal_opening_payments = 0
-        self.quoted_rate_pct = rate_pct
-        self.rate_compounding = rate_compounding
         if prepayment_privilege is not None:
             self.prepayment_privilege = None if prepayment_privilege == "uncapped" else prepayment_privilege
         self.model.event_log.add(
@@ -1191,26 +1079,22 @@ class Mortgage(Loan):
         debt (its interest not deductible after 2017) unless ``cash_out_for_improvements`` (it then
         adds to the home's cost basis as an improvement and is acquisition debt). ``rate_compounding``
         is the new quote's convention; a semiannual quote is converted to the monthly equivalent."""
-        rate = mortgage_rate_on_monthly_basis(rate_pct, rate_compounding)
         self._cash_out_for_improvements = cash_out_for_improvements
         new_principal = self._refinance(
-            rate,
-            quoted_rate_pct=rate_pct,
+            MonthlyInterest(rate_pct, rate_compounding),
             term_months=term_months,
             term_years=term_years,
             costs=costs,
             finance_costs=finance_costs,
             cash_out=cash_out,
         )
-        self.quoted_rate_pct = rate_pct
-        self.rate_compounding = rate_compounding
         self._renewal_baseline = None
         self._renewal_opening_payments = 0
         self.prepayment_privilege = None  # A refinance creates a new loan with a new contract.
         return new_principal
 
     def _pay_cash_out(self, amount: float, cause: str) -> None:
-        home = getattr(self, "home", None)
+        home = self.home
         if not getattr(self, "_cash_out_for_improvements", False) or home is None:
             super()._pay_cash_out(amount, cause)
             return
@@ -1226,18 +1110,13 @@ class Mortgage(Loan):
         )
 
     def _on_refinance(self, old_principal: float, new_principal: float) -> None:
-        # IRC §163(h)(3)(B)(i) and (F)(ii): refinanced acquisition debt stays acquisition (and keeps a
-        # grandfathered date) up to the refinanced balance.
-        acquisition_before = old_principal if self.acquisition_cap is None else min(old_principal, self.acquisition_cap)
-        cash_out = new_principal - old_principal
-        improvements = getattr(self, "_cash_out_for_improvements", False)
-        if self._grandfathered_balance is not None:
-            self._grandfathered_balance = min(self._grandfathered_balance, acquisition_before)
-        self._caps_set = {code: min(cap, acquisition_before) for code, cap in self._caps_set.items()}
-        if improvements:
-            self.acquisition_cap = None if self.acquisition_cap is None else self.acquisition_cap + cash_out
-        else:
-            self.acquisition_cap = acquisition_before
+        self.lien.refinanced(
+            old_principal, new_principal, for_improvements=getattr(self, "_cash_out_for_improvements", False)
+        )
+
+    def close(self, paid: float) -> None:
+        super().close(paid)
+        self.model.registries.mortgages.unregister(self.person, self)
 
     def collect_stats(self):
         self.stat_mortgage_principal = 0.0 if self.person.is_deceased else self.principal
@@ -1247,7 +1126,7 @@ class Mortgage(Loan):
         self.person = person
         LifeModelAgent.__init__(self, person.model)
         # A mortgage sits where its home does, in its currency.
-        home = getattr(self, "home", None)
+        home = self.home
         if home is not None:
             self.jurisdiction, self.currency = home.jurisdiction, home.currency
             self.model.register_currency(self.currency, self)

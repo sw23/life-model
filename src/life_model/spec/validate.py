@@ -2657,7 +2657,7 @@ def validate_model(model) -> list[Finding]:
     rules that can be decided from agent state; ``not_yet_supported`` does not apply).
     """
     from ..base_classes import FinancialAccount, Investment, Loan
-    from ..debt.credit_card import RevolvingDebt
+    from ..debt.base import Debt
     from ..housing.apartment import Apartment
     from ..lifeevents import LifeEvents
     from ..people.family import Family
@@ -2772,15 +2772,15 @@ def validate_model(model) -> list[Finding]:
                 None,
                 "negative_balance",
             )
-        elif isinstance(agent, RevolvingDebt) and agent.balance < 0:
+        elif isinstance(agent, Debt) and not isinstance(agent, Loan) and agent.principal < 0:
             add(
                 ERROR,
                 f"revolving_debt[{agent.name}]",
-                f"negative balance {agent.balance:,.2f}.",
+                f"negative balance {agent.principal:,.2f}.",
                 None,
                 "negative_balance",
             )
-        if isinstance(agent, FinancialAccount) and not isinstance(agent, Loan) and agent.balance < 0:
+        if isinstance(agent, FinancialAccount) and agent.balance < 0:
             add(
                 ERROR,
                 f"account[{type(agent).__name__}]",

@@ -1137,7 +1137,7 @@ class _Extractor:
                         None if original_schedule is None else s.OriginalSchedule(**asdict(original_schedule))
                     ),
                     acquisition_debt=m.acquisition_cap,
-                    grandfathered_debt=m.carried_grandfathered_debt,
+                    grandfathered_debt=m.lien.carried_grandfathered_debt,
                     prepayment_privilege=privilege,
                     **terms,
                 )
