@@ -2593,7 +2593,7 @@ class InsurancePolicy(SpecModel):
 class HealthInsurance(InsurancePolicy):
     """A health policy the person pays for themselves (a job's premiums are ``jobs[].payroll``)."""
 
-    CORE_CLASS = "HealthInsurance"
+    CORE_CLASS = "Insurance"
 
     kind: Literal["health"]
     oop_max_annual: NonNegativeMoney | None = spec_field(
@@ -2601,20 +2601,20 @@ class HealthInsurance(InsurancePolicy):
         description="Out-of-pocket maximum. With it or coinsurance_pct the policy caps the person's "
         "medical costs (healthcare.medical_costs): the deductible, then coinsurance, at most this a year.",
         unit="money/year",
-        core="HealthInsurance.oop_max_annual",
+        core="HealthCoverage.oop_max_annual",
     )
     coinsurance_pct: NonNegativePercent | None = spec_field(
         None,
         description="The person's share of costs above the deductible (100 when unset).",
         unit="percent",
-        core="HealthInsurance.coinsurance_pct",
+        core="HealthCoverage.coinsurance_pct",
         le=100,
     )
     marketplace: Marketplace | None = spec_field(
         None,
         description="Bought on the ACA marketplace (premium paid monthly while covered, net of any advance "
         "credit; the premium tax credit on the return).",
-        core="HealthInsurance.marketplace",
+        core="HealthCoverage.marketplace",
     )
 
 
@@ -2622,37 +2622,37 @@ class HealthInsurance(InsurancePolicy):
 class DisabilityInsurance(InsurancePolicy):
     """A disability policy: it replaces pay after a ``disability`` event."""
 
-    CORE_CLASS = "DisabilityInsurance"
+    CORE_CLASS = "Insurance"
 
     kind: Literal["disability"]
     benefit_pct: NonNegativePercent | None = spec_field(
         None,
         description="Share of pre-disability pay replaced (paid after a 'disability' event).",
         unit="percent",
-        core="DisabilityInsurance.benefit_pct",
+        core="DisabilityCoverage.benefit_pct",
         le=100,
     )
     benefit_max_monthly: NonNegativeMoney | None = spec_field(
-        None, description="Monthly benefit cap.", unit="money/month", core="DisabilityInsurance.benefit_max_monthly"
+        None, description="Monthly benefit cap.", unit="money/month", core="DisabilityCoverage.benefit_max_monthly"
     )
     elimination_months: int = spec_field(
         3,
         description="Months before benefits start.",
         unit="months",
-        core="DisabilityInsurance.elimination_months",
+        core="DisabilityCoverage.elimination_months",
         ge=0,
     )
     benefit_end_age: AgeFloat | None = spec_field(
         None,
         description="Age benefits stop (coverage_end_age, else 65, when unset).",
         unit="age",
-        core="DisabilityInsurance.benefit_end_age",
+        core="DisabilityCoverage.benefit_end_age",
     )
     premiums_pretax: bool = spec_field(
         False,
         description="The premiums were paid by the employer or with pre-tax pay, so the benefits are taxable (else "
         "tax-free).",
-        core="DisabilityInsurance.premiums_pretax",
+        core="DisabilityCoverage.premiums_pretax",
     )
 
 
@@ -2661,14 +2661,14 @@ class LongTermCareInsurance(InsurancePolicy):
     """A long-term care policy: ``coverage_amount`` is the yearly benefit while the person needs care
     (``healthcare.long_term_care``)."""
 
-    CORE_CLASS = "LongTermCareInsurance"
+    CORE_CLASS = "Insurance"
 
     kind: Literal["ltc"]
     elimination_months: int = spec_field(
         3,
         description="Care months before benefits start (met once).",
         unit="months",
-        core="LongTermCareInsurance.elimination_months",
+        core="LongTermCareCoverage.elimination_months",
         ge=0,
     )
     benefit_growth_pct: NonNegativePercent = spec_field(
@@ -2676,18 +2676,18 @@ class LongTermCareInsurance(InsurancePolicy):
         description="Inflation rider; the annual benefit (coverage_amount) and the lifetime maximum grow by this "
         "percent a year, compounded.",
         unit="percent",
-        core="LongTermCareInsurance.benefit_growth_pct",
+        core="LongTermCareCoverage.benefit_growth_pct",
     )
     lifetime_benefit_max: NonNegativeMoney | None = spec_field(
         None,
         description="The policy's lifetime benefit pool (unlimited when unset).",
         unit="money",
-        core="LongTermCareInsurance.lifetime_benefit_max",
+        core="LongTermCareCoverage.lifetime_benefit_max",
     )
     waive_premium_in_claim: bool = spec_field(
         True,
         description="No premium for a year that starts while benefits are being paid.",
-        core="LongTermCareInsurance.waive_premium_in_claim",
+        core="LongTermCareCoverage.waive_premium_in_claim",
     )
 
 

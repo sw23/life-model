@@ -6,7 +6,7 @@
 import unittest
 
 from ..account.bank import BankAccount
-from ..insurance.general_insurance import ClaimStatus, DisabilityInsurance, HealthInsurance, Insurance, InsuranceType
+from ..insurance.general_insurance import ClaimStatus, Insurance, InsuranceType
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
@@ -27,7 +27,7 @@ class TestGeneralInsurance(unittest.TestCase):
         """Test creating auto insurance policy"""
         insurance = Insurance(
             owner=self.john,
-            insurance_type=InsuranceType.AUTO,
+            coverage=InsuranceType.AUTO,
             company="State Farm",
             premium_annual=1200,
             coverage_amount=300000,
@@ -47,7 +47,7 @@ class TestGeneralInsurance(unittest.TestCase):
         """Test creating home insurance policy"""
         insurance = Insurance(
             owner=self.john,
-            insurance_type=InsuranceType.HOME,
+            coverage=InsuranceType.HOME,
             company="Allstate",
             premium_annual=2000,
             coverage_amount=500000,
@@ -63,7 +63,7 @@ class TestGeneralInsurance(unittest.TestCase):
         """Premium is charged into the bill path, not debited from the bank directly."""
         insurance = Insurance(
             owner=self.john,
-            insurance_type=InsuranceType.AUTO,
+            coverage=InsuranceType.AUTO,
             company="GEICO",
             premium_annual=1500,
             coverage_amount=250000,
@@ -85,7 +85,7 @@ class TestGeneralInsurance(unittest.TestCase):
         """A single missed payment does not lapse the policy; the shortfall settles as debt."""
         insurance = Insurance(
             owner=self.john,
-            insurance_type=InsuranceType.AUTO,
+            coverage=InsuranceType.AUTO,
             company="Progressive",
             premium_annual=60000,  # More than available balance
             coverage_amount=250000,
@@ -106,7 +106,7 @@ class TestGeneralInsurance(unittest.TestCase):
         """Test filing a successful insurance claim"""
         insurance = Insurance(
             owner=self.john,
-            insurance_type=InsuranceType.AUTO,
+            coverage=InsuranceType.AUTO,
             company="State Farm",
             premium_annual=1200,
             coverage_amount=100000,
@@ -134,7 +134,7 @@ class TestGeneralInsurance(unittest.TestCase):
         """Test filing claim that exceeds coverage limit"""
         insurance = Insurance(
             owner=self.john,
-            insurance_type=InsuranceType.AUTO,
+            coverage=InsuranceType.AUTO,
             company="GEICO",
             premium_annual=1000,
             coverage_amount=50000,
@@ -153,7 +153,7 @@ class TestGeneralInsurance(unittest.TestCase):
         """Test filing claim below deductible amount"""
         insurance = Insurance(
             owner=self.john,
-            insurance_type=InsuranceType.AUTO,
+            coverage=InsuranceType.AUTO,
             company="Progressive",
             premium_annual=1200,
             coverage_amount=100000,
@@ -171,7 +171,7 @@ class TestGeneralInsurance(unittest.TestCase):
         """Test maximum claims per year limit"""
         insurance = Insurance(
             owner=self.john,
-            insurance_type=InsuranceType.AUTO,
+            coverage=InsuranceType.AUTO,
             company="State Farm",
             premium_annual=1200,
             coverage_amount=100000,
@@ -196,8 +196,9 @@ class TestGeneralInsurance(unittest.TestCase):
 
     def test_coverage_age_limits(self):
         """Test insurance coverage with age limits"""
-        insurance = DisabilityInsurance(
+        insurance = Insurance(
             owner=self.john,
+            coverage=InsuranceType.DISABILITY,
             company="MetLife",
             premium_annual=1800,
             coverage_amount=75000,
@@ -221,7 +222,7 @@ class TestGeneralInsurance(unittest.TestCase):
         """Test updating coverage amount and deductible"""
         insurance = Insurance(
             owner=self.john,
-            insurance_type=InsuranceType.HOME,
+            coverage=InsuranceType.HOME,
             company="Allstate",
             premium_annual=2000,
             coverage_amount=400000,
@@ -241,7 +242,7 @@ class TestGeneralInsurance(unittest.TestCase):
         """Test cancelling insurance policy"""
         insurance = Insurance(
             owner=self.john,
-            insurance_type=InsuranceType.AUTO,
+            coverage=InsuranceType.AUTO,
             company="GEICO",
             premium_annual=1200,
             coverage_amount=250000,
@@ -256,7 +257,7 @@ class TestGeneralInsurance(unittest.TestCase):
         """Test claim history tracking"""
         insurance = Insurance(
             owner=self.john,
-            insurance_type=InsuranceType.HOME,
+            coverage=InsuranceType.HOME,
             company="State Farm",
             premium_annual=2000,
             coverage_amount=500000,
@@ -287,7 +288,7 @@ class TestGeneralInsurance(unittest.TestCase):
         """Test premium increases over time"""
         insurance = Insurance(
             owner=self.john,
-            insurance_type=InsuranceType.AUTO,
+            coverage=InsuranceType.AUTO,
             company="Progressive",
             premium_annual=1000,
             coverage_amount=200000,
@@ -309,7 +310,7 @@ class TestGeneralInsurance(unittest.TestCase):
         """pre_step queues the premium as spending for settlement."""
         insurance = Insurance(
             owner=self.john,
-            insurance_type=InsuranceType.AUTO,
+            coverage=InsuranceType.AUTO,
             company="State Farm",
             premium_annual=1200,
             coverage_amount=250000,
@@ -327,8 +328,9 @@ class TestGeneralInsurance(unittest.TestCase):
 
     def test_health_insurance(self):
         """Test health insurance specific features"""
-        insurance = HealthInsurance(
+        insurance = Insurance(
             owner=self.john,
+            coverage=InsuranceType.HEALTH,
             company="Blue Cross",
             premium_annual=6000,
             coverage_amount=1000000,
@@ -347,7 +349,7 @@ class TestGeneralInsurance(unittest.TestCase):
         """Test umbrella insurance"""
         insurance = Insurance(
             owner=self.john,
-            insurance_type=InsuranceType.UMBRELLA,
+            coverage=InsuranceType.UMBRELLA,
             company="State Farm",
             premium_annual=300,
             coverage_amount=2000000,
@@ -362,7 +364,7 @@ class TestGeneralInsurance(unittest.TestCase):
         """Test HTML representation"""
         insurance = Insurance(
             owner=self.john,
-            insurance_type=InsuranceType.AUTO,
+            coverage=InsuranceType.AUTO,
             company="GEICO",
             premium_annual=1200,
             coverage_amount=300000,
@@ -398,7 +400,7 @@ class TestGeneralInsuranceClaims(unittest.TestCase):
         """A $10k claim with a $1k deductible changes net cash by exactly -$1k."""
         insurance = Insurance(
             owner=self.john,
-            insurance_type=InsuranceType.AUTO,
+            coverage=InsuranceType.AUTO,
             company="Acme",
             premium_annual=1200,
             coverage_amount=100000,
@@ -412,7 +414,7 @@ class TestGeneralInsuranceClaims(unittest.TestCase):
         """update_coverage scales the current (compounded) premium, not the base."""
         insurance = Insurance(
             owner=self.john,
-            insurance_type=InsuranceType.HOME,
+            coverage=InsuranceType.HOME,
             company="Acme",
             premium_annual=2000,
             coverage_amount=400000,
@@ -442,7 +444,7 @@ class TestGeneralInsuranceClaims(unittest.TestCase):
         BankAccount(owner=person, company="Bank", balance=1000)
         insurance = Insurance(
             owner=person,
-            insurance_type=InsuranceType.AUTO,
+            coverage=InsuranceType.AUTO,
             company="Acme",
             premium_annual=1000,
             coverage_amount=100000,
@@ -463,7 +465,7 @@ class TestPremiumSettlementRouting(unittest.TestCase):
         BankAccount(owner=john, company="Bank", balance=100000)
         Insurance(
             owner=john,
-            insurance_type=InsuranceType.AUTO,
+            coverage=InsuranceType.AUTO,
             company="Acme",
             premium_annual=1500,
             coverage_amount=100000,
@@ -486,7 +488,7 @@ class TestPremiumSettlementRouting(unittest.TestCase):
         Job401kAccount(job=job, pretax_balance=200000, roth_balance=0, growth_pct=0)  # isolate the draw
         Insurance(
             owner=john,
-            insurance_type=InsuranceType.AUTO,
+            coverage=InsuranceType.AUTO,
             company="Acme",
             premium_annual=1500,
             coverage_amount=100000,

@@ -87,10 +87,10 @@ Each spec entry, the core class the builder constructs, the fields you must give
 | HomeExpenses | `HomeExpenses` | — | `property_tax_pct=0.0`, `insurance_pct=0.0`, `property_tax_growth_pct='economy'`, `insurance_growth_pct='economy'`, `maintenance_annual=0.0`, `maintenance_growth_pct=0.0`, `improvement_annual=0.0`, `improvement_growth_pct=0.0`, `hoa_monthly=0.0`, `hoa_growth_pct=0.0` |
 | Rental (`kind: rental`) | `Apartment` | `rent_monthly` | `name='Apartment'`, `rent_growth_pct=5.0` |
 | LifeInsurance (`kind: life`) | `LifeInsurance` | `policy`, `death_benefit`, `premium_monthly` | `premium_schedule='level'`, `group=False` |
-| HealthInsurance (`kind: health`) | `HealthInsurance` | `premium_annual`, `coverage_amount` | `company='Insurer'`, `deductible=0.0` |
+| HealthInsurance (`kind: health`) | `Insurance` | `premium_annual`, `coverage_amount` | `company='Insurer'`, `deductible=0.0` |
 | Marketplace | `MarketplaceCoverage` | `slcsp_monthly` | — |
-| DisabilityInsurance (`kind: disability`) | `DisabilityInsurance` | `premium_annual`, `coverage_amount` | `company='Insurer'`, `deductible=0.0`, `elimination_months=3`, `premiums_pretax=False` |
-| LongTermCareInsurance (`kind: ltc`) | `LongTermCareInsurance` | `premium_annual`, `coverage_amount` | `company='Insurer'`, `deductible=0.0`, `elimination_months=3`, `benefit_growth_pct=0.0`, `waive_premium_in_claim=True` |
+| DisabilityInsurance (`kind: disability`) | `Insurance` | `premium_annual`, `coverage_amount` | `company='Insurer'`, `deductible=0.0`, `elimination_months=3`, `premiums_pretax=False` |
+| LongTermCareInsurance (`kind: ltc`) | `Insurance` | `premium_annual`, `coverage_amount` | `company='Insurer'`, `deductible=0.0`, `elimination_months=3`, `benefit_growth_pct=0.0`, `waive_premium_in_claim=True` |
 | GeneralInsurance (`kind: umbrella`) | `Insurance` | `premium_annual`, `coverage_amount` | `company='Insurer'`, `deductible=0.0` |
 | SocialSecurity | `SocialSecurity` | `program` | `spousal_benefit=False`, `fra_from_birth_year=False`, `earnings_test=True` |
 | Donation (`kind: donation`) | `Donation` | `charity`, `amount_annual` | `donation_type='cash'`, `qualified_charity=True`, `frequency_years=1` |
@@ -140,13 +140,21 @@ The owner argument links the object to its owner (a `Person`, a `Job`, or the `m
 | `HomeExpenses` (life_model.housing.home) | `model` | `model` | `property_tax_pct=0.0`, `insurance_pct=0.0`, `maintenance_annual=0.0`, `maintenance_growth_pct=0.0`, `improvement_annual=0.0`, `improvement_growth_pct=0.0`, `hoa_annual=0.0`, `hoa_growth_pct=0.0`, `*property_tax_annual=None`, `*property_tax_growth_pct=None`, `*assessed_value=None`, `*assessment_growth_cap_pct=None`, `*insurance_annual=None`, `*insurance_growth_pct=None`, `*inflation=False` |
 | `Apartment` (life_model.housing.apartment) | `owner` | `owner`, `name`, `rent_monthly` | `rent_growth_pct=5`, `*jurisdiction=None`, `*currency=None` |
 | `LifeInsurance` (life_model.insurance.life_insurance) | `owner` | `owner`, `policy_type`, `death_benefit`, `premium_monthly` | `term_years=None`, `premium_increase_rate=None`, `cash_value_growth_pct=None`, `loan_interest_pct=None`, `max_missed_payments=None`, `*beneficiary=None`, `*issue_year=None`, `*issue_month=None`, `*cash_value=0.0`, `*loan_balance=0.0`, `*premiums_paid=None`, `*jurisdiction=None`, `*currency=None` |
-| `Insurance` (life_model.insurance.general_insurance) | `owner` | `owner`, `insurance_type`, `company`, `premium_annual`, `coverage_amount` | `deductible=0`, `coverage_start_age=None`, `coverage_end_age=None`, `premium_increase_pct=None`, `max_claims_per_year=None`, `*jurisdiction=None`, `*currency=None` |
-| `HealthInsurance` (life_model.insurance.general_insurance) | `owner` | `owner`, `company`, `premium_annual`, `coverage_amount` | `deductible=0`, `coverage_start_age=None`, `coverage_end_age=None`, `premium_increase_pct=None`, `max_claims_per_year=None`, `*oop_max_annual=None`, `*coinsurance_pct=None`, `*marketplace=None`, `*jurisdiction=None`, `*currency=None` |
-| `DisabilityInsurance` (life_model.insurance.general_insurance) | `owner` | `owner`, `company`, `premium_annual`, `coverage_amount` | `deductible=0`, `coverage_start_age=None`, `coverage_end_age=None`, `premium_increase_pct=None`, `max_claims_per_year=None`, `*benefit_pct=None`, `*benefit_max_monthly=None`, `*elimination_months=3`, `*benefit_end_age=None`, `*premiums_pretax=False`, `*jurisdiction=None`, `*currency=None` |
-| `LongTermCareInsurance` (life_model.insurance.general_insurance) | `owner` | `owner`, `company`, `premium_annual`, `coverage_amount` | `deductible=0`, `coverage_start_age=None`, `coverage_end_age=None`, `premium_increase_pct=None`, `max_claims_per_year=None`, `*elimination_months=3`, `*benefit_growth_pct=0.0`, `*lifetime_benefit_max=None`, `*waive_premium_in_claim=True`, `*jurisdiction=None`, `*currency=None` |
+| `Insurance` (life_model.insurance.general_insurance) | `owner` | `owner`, `coverage`, `company`, `premium_annual`, `coverage_amount` | `deductible=0`, `coverage_start_age=None`, `coverage_end_age=None`, `premium_increase_pct=None`, `max_claims_per_year=None`, `*jurisdiction=None`, `*currency=None` |
+| `HealthCoverage` (life_model.insurance.coverage) |  | — | `*oop_max_annual=None`, `*coinsurance_pct=None`, `*marketplace=None` |
+| `DisabilityCoverage` (life_model.insurance.coverage) |  | — | `*benefit_pct=None`, `*benefit_max_monthly=None`, `*elimination_months=3`, `*benefit_end_age=None`, `*premiums_pretax=False` |
+| `LongTermCareCoverage` (life_model.insurance.coverage) |  | — | `*elimination_months=3`, `*benefit_growth_pct=0.0`, `*lifetime_benefit_max=None`, `*waive_premium_in_claim=True` |
 | `SocialSecurity` (life_model.countries.us.agents.social_security) | `owner` | `owner` | `claim_age=None`, `earnings_history=None`, `*pia_override_monthly=None`, `*fra_from_birth_year=False`, `*spousal_benefit=False`, `*earnings_test=False` |
 | `Donation` (life_model.charity.donation) | `person` | `person`, `charity_name`, `annual_amount` | `donation_type=DonationType.CASH`, `qualified_charity=True`, `frequency_years=1`, `start_year=None`, `end_year=None` |
 | `ContributionPlan` (life_model.policies) |  | `account` | `*amount_annual=None`, `*pct_of_pay=None`, `*source='bank'`, `*months=12`, `*bucket=None`, `*start=None`, `*end=None` |
 | `SavingsPolicy` (life_model.policies) |  | `*cash_floor` | `*sweep_to=None`, `*source_bank=None`, `*start_year=None`, `*end_year=None` |
 | `RothConversionPolicy` (life_model.policies) |  | — | `*fill_bracket_pct=None`, `*amount_annual=None`, `*source=None`, `*target=None`, `*until_age=None` |
 | `Child` (life_model.dependents.child) | `person` | `person`, `name`, `birth_year` | `*care_expenses_annual=0.0`, `*interest_annual=0.0`, `*dividends_annual=0.0`, `*cost_annual=None`, `*college_cost_annual=None`, `*birth_month=None` |
+
+## Deprecated constructor names
+
+These still work for one release with a `DeprecationWarning` naming the replacement. Constructors listed with a keyword-only boundary also accept their former positional arguments (with a warning).
+
+| Class | Old name -> canonical name | Keyword-only after |
+|---|---|---|
+| `Insurance` (insurance.general_insurance) | `insurance_type` -> `coverage` | — |

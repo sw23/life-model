@@ -930,7 +930,7 @@ a country without one).
 | `out_of_pocket_bands(model)` | The age-banded out-of-pocket cost curve, or None. |
 | `long_term_care_program(person)` | The means-tested program that pays long-term care, or None: a `MeansTestedCare` with a `name`, `eligible(care)` (its means test), `patient_pay(care, cost)` (the person's share; the program pays the rest) and `after_month(care)` (what it records each month for the next test, kept in `care.program_state[name]`). |
 | `on_enter`, `on_leave` | A move here or away (`switch_health_system(person, old, new, month)`, which a move runs). |
-| `advance_premium_credit(policy, premium)` | The subsidy the system pays in advance toward a covered month's premium of a private health policy bought in its country with its subsidy (`Insurance(marketplace=...)`); the person pays the rest. Default 0. |
+| `advance_premium_credit(policy, premium)` | The subsidy the system pays in advance toward a covered month's premium of a private health policy bought in its country with its subsidy (`HealthCoverage(marketplace=...)`); the person pays the rest. Default 0. |
 | `reimburse_medical(unit, shortfall)` | When a payment unit's bills exceed its bank by `shortfall`, the year's medical costs the system pays tax-free first, before the waterfall (the U.S.: HSA qualified medical distributions); returns the amount raised. Asked of every country the model involves. Default 0. |
 
 The opt-in health agents ask the active system: `PublicHealthCoverage` (`healthcare/public_coverage.py`) charges a

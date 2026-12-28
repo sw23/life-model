@@ -1095,7 +1095,7 @@ Builds: `LifeInsurance`.
 
 A health policy the person pays for themselves (a job's premiums are ``jobs[].payroll``).
 
-Builds: `HealthInsurance`.
+Builds: `Insurance`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
@@ -1109,9 +1109,9 @@ Builds: `HealthInsurance`.
 | `coverage_end_age` | integer (optional) | age | — | `Insurance.coverage_end_age` | Coverage end age (lifetime when unset). |
 | `premium_increase_pct` | number (optional) | percent | — | `Insurance.premium_increase_rate` | Yearly premium increase (configured default when unset). |
 | `max_claims_per_year` | integer (optional) |  | — | `Insurance.max_claims_per_year` | Claims allowed per year. |
-| `oop_max_annual` | number (optional) | money/year | — | `HealthInsurance.oop_max_annual` | Out-of-pocket maximum. With it or coinsurance_pct the policy caps the person's medical costs (healthcare.medical_costs): the deductible, then coinsurance, at most this a year. |
-| `coinsurance_pct` | number (optional) | percent | — | `HealthInsurance.coinsurance_pct` | The person's share of costs above the deductible (100 when unset). |
-| `marketplace` | [Marketplace](#marketplace) (optional) |  | — | `HealthInsurance.marketplace` | Bought on the ACA marketplace (premium paid monthly while covered, net of any advance credit; the premium tax credit on the return). |
+| `oop_max_annual` | number (optional) | money/year | — | `HealthCoverage.oop_max_annual` | Out-of-pocket maximum. With it or coinsurance_pct the policy caps the person's medical costs (healthcare.medical_costs): the deductible, then coinsurance, at most this a year. |
+| `coinsurance_pct` | number (optional) | percent | — | `HealthCoverage.coinsurance_pct` | The person's share of costs above the deductible (100 when unset). |
+| `marketplace` | [Marketplace](#marketplace) (optional) |  | — | `HealthCoverage.marketplace` | Bought on the ACA marketplace (premium paid monthly while covered, net of any advance credit; the premium tax credit on the return). |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this policy; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the policy's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
@@ -1130,7 +1130,7 @@ Builds: `MarketplaceCoverage`.
 
 A disability policy: it replaces pay after a ``disability`` event.
 
-Builds: `DisabilityInsurance`.
+Builds: `Insurance`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
@@ -1144,11 +1144,11 @@ Builds: `DisabilityInsurance`.
 | `coverage_end_age` | integer (optional) | age | — | `Insurance.coverage_end_age` | Coverage end age (lifetime when unset). |
 | `premium_increase_pct` | number (optional) | percent | — | `Insurance.premium_increase_rate` | Yearly premium increase (configured default when unset). |
 | `max_claims_per_year` | integer (optional) |  | — | `Insurance.max_claims_per_year` | Claims allowed per year. |
-| `benefit_pct` | number (optional) | percent | — | `DisabilityInsurance.benefit_pct` | Share of pre-disability pay replaced (paid after a 'disability' event). |
-| `benefit_max_monthly` | number (optional) | money/month | — | `DisabilityInsurance.benefit_max_monthly` | Monthly benefit cap. |
-| `elimination_months` | integer | months | `3` | `DisabilityInsurance.elimination_months` | Months before benefits start. |
-| `benefit_end_age` | number (optional) | age | — | `DisabilityInsurance.benefit_end_age` | Age benefits stop (coverage_end_age, else 65, when unset). |
-| `premiums_pretax` | boolean |  | `False` | `DisabilityInsurance.premiums_pretax` | The premiums were paid by the employer or with pre-tax pay, so the benefits are taxable (else tax-free). |
+| `benefit_pct` | number (optional) | percent | — | `DisabilityCoverage.benefit_pct` | Share of pre-disability pay replaced (paid after a 'disability' event). |
+| `benefit_max_monthly` | number (optional) | money/month | — | `DisabilityCoverage.benefit_max_monthly` | Monthly benefit cap. |
+| `elimination_months` | integer | months | `3` | `DisabilityCoverage.elimination_months` | Months before benefits start. |
+| `benefit_end_age` | number (optional) | age | — | `DisabilityCoverage.benefit_end_age` | Age benefits stop (coverage_end_age, else 65, when unset). |
+| `premiums_pretax` | boolean |  | `False` | `DisabilityCoverage.premiums_pretax` | The premiums were paid by the employer or with pre-tax pay, so the benefits are taxable (else tax-free). |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this policy; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the policy's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
@@ -1156,7 +1156,7 @@ Builds: `DisabilityInsurance`.
 
 A long-term care policy: ``coverage_amount`` is the yearly benefit while the person needs care (``healthcare.long_term_care``).
 
-Builds: `LongTermCareInsurance`.
+Builds: `Insurance`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
@@ -1170,10 +1170,10 @@ Builds: `LongTermCareInsurance`.
 | `coverage_end_age` | integer (optional) | age | — | `Insurance.coverage_end_age` | Coverage end age (lifetime when unset). |
 | `premium_increase_pct` | number (optional) | percent | — | `Insurance.premium_increase_rate` | Yearly premium increase (configured default when unset). |
 | `max_claims_per_year` | integer (optional) |  | — | `Insurance.max_claims_per_year` | Claims allowed per year. |
-| `elimination_months` | integer | months | `3` | `LongTermCareInsurance.elimination_months` | Care months before benefits start (met once). |
-| `benefit_growth_pct` | number | percent | `0.0` | `LongTermCareInsurance.benefit_growth_pct` | Inflation rider; the annual benefit (coverage_amount) and the lifetime maximum grow by this percent a year, compounded. |
-| `lifetime_benefit_max` | number (optional) | money | — | `LongTermCareInsurance.lifetime_benefit_max` | The policy's lifetime benefit pool (unlimited when unset). |
-| `waive_premium_in_claim` | boolean |  | `True` | `LongTermCareInsurance.waive_premium_in_claim` | No premium for a year that starts while benefits are being paid. |
+| `elimination_months` | integer | months | `3` | `LongTermCareCoverage.elimination_months` | Care months before benefits start (met once). |
+| `benefit_growth_pct` | number | percent | `0.0` | `LongTermCareCoverage.benefit_growth_pct` | Inflation rider; the annual benefit (coverage_amount) and the lifetime maximum grow by this percent a year, compounded. |
+| `lifetime_benefit_max` | number (optional) | money | — | `LongTermCareCoverage.lifetime_benefit_max` | The policy's lifetime benefit pool (unlimited when unset). |
+| `waive_premium_in_claim` | boolean |  | `True` | `LongTermCareCoverage.waive_premium_in_claim` | No premium for a year that starts while benefits are being paid. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this policy; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the policy's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 

@@ -57,7 +57,6 @@ import warnings
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date
-from functools import partial
 from typing import Any, cast
 
 from ..config.financial_config import FinancialConfig
@@ -556,8 +555,8 @@ def _fractions(pcts: list[float] | None):
     return None if pcts is None else VestingSchedule([p / 100 for p in pcts])
 
 
-#: The terms only some kinds of policy have, each the spec field and the policy class's argument of the same name.
-POLICY_TERMS = (
+#: The terms only some kinds of policy have, each the spec field and the coverage class's argument of the same name.
+COVERAGE_TERMS = (
     "oop_max_annual",
     "coinsurance_pct",
     "benefit_pct",
@@ -1266,15 +1265,15 @@ class _Builder:
                 premiums_paid=policy.premiums_paid,
                 **_situs(policy),
             )
-        from ..insurance import general_insurance as g
+        from ..insurance.coverage import InsuranceType, coverage_for
+        from ..insurance.general_insurance import Insurance
 
-        own_classes = {"health": g.HealthInsurance, "disability": g.DisabilityInsurance, "ltc": g.LongTermCareInsurance}
-        make: Any = own_classes.get(policy.kind)
-        if make is None:
-            make = partial(g.Insurance, insurance_type=g.InsuranceType[policy.kind.upper()])
-        own = {name: getattr(policy, name) for name in POLICY_TERMS if name in type(policy).model_fields}
-        return make(
+        terms = {name: getattr(policy, name) for name in COVERAGE_TERMS if name in type(policy).model_fields}
+        terms |= self.build_stage("insurance", self.spec.person(person.spec_id), person, item=policy)
+        insurance_type = InsuranceType["LONG_TERM_CARE" if policy.kind == "ltc" else policy.kind.upper()]
+        return Insurance(
             owner=person,
+            coverage=coverage_for(insurance_type, **terms),
             company=policy.company,
             premium_annual=policy.premium_annual,
             coverage_amount=policy.coverage_amount,
@@ -1283,8 +1282,6 @@ class _Builder:
             coverage_end_age=policy.coverage_end_age,
             premium_increase_pct=policy.premium_increase_pct,
             max_claims_per_year=policy.max_claims_per_year,
-            **own,
-            **self.build_stage("insurance", self.spec.person(person.spec_id), person, item=policy),
             **_situs(policy),
         )
 

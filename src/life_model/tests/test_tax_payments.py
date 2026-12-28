@@ -20,7 +20,8 @@ from ..config.financial_config import default_financial_config
 from ..config.models import UnknownStateError
 from ..dependents.child import Child
 from ..dependents.dependent import Dependent
-from ..insurance.general_insurance import HealthInsurance
+from ..insurance.coverage import HealthCoverage
+from ..insurance.general_insurance import Insurance
 from ..invariants import check_model
 from ..model import LifeModel
 from ..people.family import Family
@@ -373,12 +374,12 @@ class TestPremiumTaxCredit(unittest.TestCase):
         b = _person(model, "Ben", age=59, family=family, state="TX", bank=None)
         a.get_married(b)
         _job(b, 50000, withholding=None)
-        HealthInsurance(
+        Insurance(
             a,
+            HealthCoverage(marketplace=MarketplaceCoverage(slcsp_monthly=1400)),
             "Marketplace",
             premium_annual=18000,
             coverage_amount=1e6,
-            marketplace=MarketplaceCoverage(slcsp_monthly=1400),
         )
         model.run()
         r = model.tax_returns[2025]

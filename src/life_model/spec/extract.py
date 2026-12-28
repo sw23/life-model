@@ -42,10 +42,10 @@ from . import fragments
 from . import schema as s
 from .builder import (
     ACCOUNT_KIND_ORDER,
+    COVERAGE_TERMS,
     DEBT_KIND_ORDER,
     HOUSING_KIND_ORDER,
     INSURANCE_KIND_ORDER,
-    POLICY_TERMS,
     _sorted,
     sorted_elections,
     sorted_pensions,
@@ -1250,7 +1250,7 @@ class _Extractor:
                         policy.premium_increase_rate, general_cfg.default_premium_increase_rate
                     ),
                     max_claims_per_year=_none_if(policy.max_claims_per_year, general_cfg.default_max_claims_per_year),
-                    **{name: getattr(policy, name) for name in POLICY_TERMS if name in model.model_fields},
+                    **{name: getattr(policy.coverage, name) for name in COVERAGE_TERMS if name in model.model_fields},
                     **self.situs(policy),
                     **self.fragment_fields("insurance", person, item=policy),
                 )

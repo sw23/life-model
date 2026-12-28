@@ -19,7 +19,7 @@ month (:func:`active_health_system`). It answers:
   (:class:`MeansTestedCare`: its means test, the person's share and what it records each month;
   :class:`~life_model.healthcare.long_term_care.LongTermCare` asks it), or None;
 * :meth:`~HealthSystem.advance_premium_credit`: the subsidy the system pays in advance toward a month's premium of
-  a private health policy bought with its subsidy (``Insurance(marketplace=...)``, bought in the system's country);
+  a private health policy bought with its subsidy (``HealthCoverage(marketplace=...)``, bought in the system's country);
   the person pays the rest.
 * :meth:`~HealthSystem.reimburse_medical`: money the system lets a household spend first, tax-free, on the year's
   medical costs when the month's bills exceed its bank (the U.S.: HSA qualified medical distributions).
@@ -135,7 +135,7 @@ class HealthSystem(Protocol):
 
     def advance_premium_credit(self, policy: Any, premium: float) -> float:
         """The subsidy paid in advance toward ``premium``, this month's premium of ``policy`` (a HEALTH ``Insurance``
-        bought here with this system's subsidy, ``policy.marketplace``), in the policy's currency. Called once for
+        bought here with this system's subsidy, ``policy.coverage.marketplace``), in the policy's currency. Called once for
         each covered month; the system records on the policy what its return needs."""
         ...
 

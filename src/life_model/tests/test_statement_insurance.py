@@ -23,7 +23,8 @@ from ..config.financial_config import FinancialConfig
 from ..dependents.child import Child
 from ..healthcare.medical_costs import MedicalCosts
 from ..insurance.annuity import Annuity, AnnuityType
-from ..insurance.general_insurance import DisabilityInsurance, HealthInsurance
+from ..insurance.coverage import DisabilityCoverage, HealthCoverage
+from ..insurance.general_insurance import Insurance
 from ..insurance.life_insurance import LifeInsurance, LifeInsuranceType
 from ..insurance.social_security import (
     SocialSecurity,
@@ -302,7 +303,7 @@ class TestHealthAndDisability(unittest.TestCase):
         model = _model(end_year=2026)
         person = _person(model, birth="1966-01")
         costs = MedicalCosts(person, annual_cost=24000)
-        HealthInsurance(person, "Plan", 6000, 1e7, deductible=2000, oop_max_annual=5000, coinsurance_pct=20)
+        Insurance(person, HealthCoverage(oop_max_annual=5000, coinsurance_pct=20), "Plan", 6000, 1e7, deductible=2000)
         model.step_year()
         # $24,000 of covered costs: $2,000 deductible + 20% of the rest would be $6,400; the cap is $5,000.
         self.assertAlmostEqual(costs.stat_medical_costs, 5000, places=6)
@@ -312,7 +313,7 @@ class TestHealthAndDisability(unittest.TestCase):
         model = _model(end_year=2026)
         person = _person(model, birth="1966-01")
         costs = MedicalCosts(person, annual_cost=6000)
-        HealthInsurance(person, "Plan", 6000, 1e7, deductible=1000, oop_max_annual=8000, coinsurance_pct=20)
+        Insurance(person, HealthCoverage(oop_max_annual=8000, coinsurance_pct=20), "Plan", 6000, 1e7, deductible=1000)
         model.step_year()
         self.assertAlmostEqual(costs.stat_medical_costs, 1000 + 0.2 * 5000, places=6)
 
@@ -320,24 +321,18 @@ class TestHealthAndDisability(unittest.TestCase):
         model = _model(end_year=2027, checks="strict")
         person = _person(model, birth="1981-01")
         Job(person, company="Co", role="Eng", salary=Salary(model, base_annual=120000))
-        policy = DisabilityInsurance(
-            person,
-            "Ins",
-            1500,
-            0,
-            benefit_pct=60,
-            benefit_max_monthly=5000,
-            elimination_months=3,
-            premiums_pretax=True,
+        coverage = DisabilityCoverage(
+            benefit_pct=60, benefit_max_monthly=5000, elimination_months=3, premiums_pretax=True
         )
+        Insurance(person, coverage, "Ins", 1500, 0)
         model.step()  # January's pay
-        policy.start_disability_claim()
+        coverage.open_claim()
         for job in person.jobs:
             job.retire()
         model.step_year()
         # Filed in February (after January's step): 60% of $10,000 a month capped at $5,000, from May
         # (three months' elimination): 8 payments.
-        self.assertAlmostEqual(policy.stat_disability_benefits, 40000, places=6)
+        self.assertAlmostEqual(coverage.benefits_paid, 40000, places=6)
         model.run()
 
 

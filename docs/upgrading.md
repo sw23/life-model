@@ -15,8 +15,9 @@ are gone.
 
 ### Engine classes hold only their own terms
 
-Health, disability and long-term care policies, a business of one's own and a stock purchase plan are classes of their
-own (`HealthInsurance`, `DisabilityInsurance`, `LongTermCareInsurance`, `SelfEmployment`, `ESPP`), and what U.S. rules
+The terms of a health, disability or long-term care policy are on the policy's coverage (`HealthCoverage`,
+`DisabilityCoverage`, `LongTermCareCoverage`), a business of one's own and a stock purchase plan are classes of their own
+(`SelfEmployment`, `ESPP`), and what U.S. rules
 count about a person is on their U.S. record. [Python code](migrating-specs.md#python-code) has the table of old and
 new names. Results are the same with one exception: a stock purchase plan that buys in January now pays that year's
 price, where it paid the price of the January before.

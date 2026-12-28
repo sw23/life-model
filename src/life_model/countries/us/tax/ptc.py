@@ -5,7 +5,7 @@
 
 """The ACA premium tax credit (IRC §36B; Form 8962).
 
-Marketplace coverage is a :class:`~life_model.insurance.general_insurance.HealthInsurance` policy with
+Marketplace coverage is a :class:`~life_model.insurance.coverage.HealthCoverage` with
 ``marketplace=MarketplaceCoverage(slcsp_monthly=..., advance_monthly=...)``: the policy's premium is paid a
 twelfth a month while coverage is active, net of any advance credit paid to the insurer. At settlement the
 return's credit is figured on Form 8962 from the year's coverage months:

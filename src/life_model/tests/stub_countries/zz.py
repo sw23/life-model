@@ -53,7 +53,7 @@ variant: a waiting period, a totalized pension).
 :data:`ZZ_HEALTH_PREMIUM` (1,200 ZZD) a year, charged under ``zz_health_premium``; it has no out-of-pocket curve. Its
 long-term-care program, :data:`ZZ_CARE_AID` (a :class:`ZZCareAid`), pays a care month of a resident whose cash and bank
 balances are at most :data:`ZZ_CARE_AID_LIMIT` (50,000 ZZD), less the resident's :data:`ZZ_CARE_AID_COPAY_PCT` (25%)
-co-payment. A private health policy bought in ZZ with a :class:`ZZSubsidy` (``Insurance(marketplace=)``) has its stated
+co-payment. A private health policy bought in ZZ with a :class:`ZZSubsidy` (``HealthCoverage(marketplace=)``) has its stated
 share of each covered month's premium paid in advance by ZZ. :data:`ZZ_MORTALITY_TABLE` is a stub table: ``q`` is
 :data:`ZZ_MORTALITY_Q` (1%) for men and half that for women below age 80, and 1.0 from 80 (a resident of 80 dies in the
 first month). ZZ has no property rules.
@@ -277,7 +277,7 @@ class ZZHealthSystem(HealthSystemDefaults):
         return ZZ_CARE_AID
 
     def advance_premium_credit(self, policy, premium):
-        return premium * policy.marketplace.pct / 100
+        return premium * policy.coverage.marketplace.pct / 100
 
 
 #: ZZ's health system.

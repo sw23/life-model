@@ -192,8 +192,9 @@ _SPEC_KINDS: tuple[tuple[int, int], dict[str, str]] = ((-1, -1), {})
 
 
 def _spec_kinds() -> dict[str, str]:
-    """The household spec ``kind`` of each core class a spec item builds (from ``CORE_CLASS``), read again after a
-    country or a spec fragment registers or leaves."""
+    """The household spec ``kind`` of each core class that one kind of spec item builds (from ``CORE_CLASS``; a class
+    several kinds build, such as ``Insurance``, has none), read again after a country or a spec fragment registers or
+    leaves."""
     global _SPEC_KINDS
     from typing import get_args
 
@@ -203,7 +204,7 @@ def _spec_kinds() -> dict[str, str]:
     key = (registry_generation(), fragments.generation())
     if _SPEC_KINDS[0] == key:
         return _SPEC_KINDS[1]
-    kinds: dict[str, str] = {}
+    found: dict[str, set[str]] = {}
     pending = [schema.SpecModel]
     while pending:
         model = pending.pop()
@@ -212,7 +213,8 @@ def _spec_kinds() -> dict[str, str]:
         field = model.model_fields.get("kind")
         values = get_args(field.annotation) if field is not None else ()
         if core is not None and len(values) == 1:
-            kinds[core] = values[0]
+            found.setdefault(core, set()).add(values[0])
+    kinds = {core: next(iter(names)) for core, names in found.items() if len(names) == 1}
     _SPEC_KINDS = (key, kinds)
     return kinds
 

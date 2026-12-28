@@ -5,10 +5,10 @@
 
 """The ACA marketplace's side of a marketplace health policy: each covered month's advance premium tax credit.
 
-A :class:`~life_model.insurance.general_insurance.HealthInsurance` policy bought on the marketplace carries
+The :class:`~life_model.insurance.coverage.HealthCoverage` of a policy bought on the marketplace has
 ``marketplace=MarketplaceCoverage(slcsp_monthly=..., advance_monthly=...)``. Each covered month the policy asks the
 U.S. health system for the month's advance credit (:meth:`~life_model.health_system.HealthSystem
-.advance_premium_credit`), which is :func:`advance_premium_credit` here: it records the month on the policy's
+.advance_premium_credit`), which is :func:`advance_premium_credit` here: it records the month on the coverage's
 ``ptc_months`` (Form 1095-A: enrollment premium, second-lowest-cost silver plan premium, advance credit), which the
 return's Form 8962 reads, and returns the advance credit; the person pays the rest of the premium.
 
@@ -23,28 +23,29 @@ __all__ = ["advance_premium_credit"]
 
 
 def advance_premium_credit(policy: Any, premium: float) -> float:
-    """Record ``policy``'s covered month at ``premium`` (its ``ptc_months``) and return the month's advance credit.
+    """Record ``policy``'s covered month at ``premium`` (its coverage's ``ptc_months``) and return the month's advance credit.
 
     The benchmark (second-lowest-cost silver plan) premium grows with the policy's premium.
     """
     growth = policy.annual_premium / policy.base_annual_premium if policy.base_annual_premium else 1.0
-    slcsp = policy.marketplace.slcsp_monthly * growth
+    slcsp = policy.coverage.marketplace.slcsp_monthly * growth
     advance = _advance_monthly(policy, premium, slcsp)
-    policy.ptc_months.append((premium, slcsp, advance))
+    policy.coverage.ptc_months.append((premium, slcsp, advance))
     return advance
 
 
 def _advance_monthly(policy: Any, premium: float, slcsp: float) -> float:
     """This month's advance premium tax credit (1095-A column C)."""
-    advance = policy.marketplace.advance_monthly
+    coverage = policy.coverage
+    advance = coverage.marketplace.advance_monthly
     if advance is None:
         return 0.0
     if advance != "estimate":
         return min(float(advance), premium)
     year = policy.model.year
-    if policy._advance_estimate is None or policy._advance_estimate[0] != year:
-        policy._advance_estimate = (year, _estimate_advance(policy, premium, slcsp))
-    return policy._advance_estimate[1]
+    if coverage._advance_estimate is None or coverage._advance_estimate[0] != year:
+        coverage._advance_estimate = (year, _estimate_advance(policy, premium, slcsp))
+    return coverage._advance_estimate[1]
 
 
 def _estimate_advance(policy: Any, premium: float, slcsp: float) -> float:

@@ -431,8 +431,12 @@ Code that builds specs as dicts can call `migrate_data(data)`, which returns the
 | `Home(pmi=, pmi_monthly=)` (engine) | `Mortgage(pmi=, pmi_monthly=)` |
 | `Mortgage(renewal_state=MortgageRenewalState(...))` | `Mortgage(original_schedule=OriginalSchedule(...), acquisition_debt=, grandfathered_debt=)` |
 | `Donation(tax_deductible=)` | `Donation(qualified_charity=)` |
-| `Insurance(person, InsuranceType.HEALTH, ...)` (engine), `DISABILITY` or `LONG_TERM_CARE` | `HealthInsurance(person, ...)`, `DisabilityInsurance`, `LongTermCareInsurance`, without the type |
-| `Insurance(benefits_taxable=)` | `DisabilityInsurance(premiums_pretax=)` |
+| `Insurance(person, insurance_type=InsuranceType.AUTO, ...)` (engine) | `Insurance(person, coverage=InsuranceType.AUTO, ...)`; the old name works for one release, with a warning |
+| `Insurance(person, InsuranceType.HEALTH, ..., oop_max_annual=)` (engine) | `Insurance(person, HealthCoverage(oop_max_annual=), ...)`: the terms of a health, disability or long-term care policy are on its coverage (`life_model.insurance.coverage`) |
+| `Insurance(benefits_taxable=)` | `DisabilityCoverage(premiums_pretax=)` |
+| `policy.marketplace`, `policy.elimination_months` and the other terms | `policy.coverage.marketplace`, `policy.coverage.elimination_months` |
+| `policy.start_disability_claim()`, `.disability_claim`, `.stat_disability_benefits` | `policy.coverage.open_claim()`, `.claim`, `.benefits_paid` |
+| `MedicalCosts.health_policy()` | `MedicalCosts.health_coverage()` |
 | `Job(kind="self_employed", ...)` | `SelfEmployment(...)`, a `Job` |
 | `StockPlan(job, espp=ESPP(contribution_pct=10))` | `ESPP(job, contribution_pct=10)`, read back as `job.espp` |
 | `Person(widowed_year=2025)` | `person.spouse_death_year = 2025` |
@@ -452,8 +456,7 @@ Code that builds specs as dicts can call `migrate_data(data)`, which returns the
 | `life_model.countries.us.cross_border.us_setting(person, name)` | `us_election(person, name, year)` |
 | `ForeignIncomeExclusion.elected(person, country)` | `ForeignIncomeExclusion.elected(person, country, year)` |
 
-The `Type` column of the agent frame is the class name, so it now reads `HealthInsurance`, `DisabilityInsurance`,
-`LongTermCareInsurance`, `SelfEmployment` or `ESPP` for those agents, where it read `Insurance`, `Job` or `StockPlan`. A
+The `Type` column of the agent frame is the class name, so it now reads `SelfEmployment` or `ESPP` for those agents, where it read `Job` or `StockPlan`. A
 filter on the old names needs the new ones too. A job with both grants and a purchase plan has a row for each.
 
 The engine's other names are unchanged: `person.social_security` on a built `Person` is still their Social Security agent,

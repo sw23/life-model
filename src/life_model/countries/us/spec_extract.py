@@ -172,7 +172,7 @@ def insurance_fields(context: Any) -> dict[str, Any]:
     """A health policy's ACA ``marketplace`` coverage."""
     from ...spec import schema as s
 
-    coverage = getattr(context.item, "marketplace", None)
+    coverage = getattr(context.item.coverage, "marketplace", None)
     if coverage is None:
         return {}
     return {

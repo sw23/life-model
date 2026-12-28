@@ -61,7 +61,7 @@ class USHealthSystem(HealthSystemDefaults):
 
         us_profile(person).health["left"] = tuple(month)
         for policy in person.model.registries.general_insurance_policies.get_items(person):
-            if getattr(policy, "marketplace", None) is not None and policy.is_active:
+            if getattr(policy.coverage, "marketplace", None) is not None and policy.is_active:
                 policy.cancel_policy()
 
     def on_enter(self, person: Any, month: tuple[int, int]) -> None:
@@ -124,7 +124,7 @@ class USHealthSystem(HealthSystemDefaults):
     def marketplace(person: Any) -> Any:
         """The person's ACA marketplace coverage (a ``MarketplaceCoverage`` on an active health policy), or None."""
         for policy in person.model.registries.general_insurance_policies.get_items(person):
-            found = getattr(policy, "marketplace", None)
+            found = getattr(policy.coverage, "marketplace", None)
             if found is not None and policy.is_coverage_active:
                 return found
         return None
@@ -137,7 +137,7 @@ class USHealthSystem(HealthSystemDefaults):
         return reimburse_medical(unit, shortfall)
 
     def advance_premium_credit(self, policy: Any, premium: float) -> float:
-        """A marketplace policy's advance premium tax credit for the month, recorded on the policy for Form 8962
+        """A marketplace policy's advance premium tax credit for the month, recorded on its coverage for Form 8962
         (:func:`~life_model.countries.us.agents.marketplace.advance_premium_credit`)."""
         from .agents.marketplace import advance_premium_credit
 

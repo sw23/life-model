@@ -38,7 +38,7 @@ class MedicalCosts(LifeModelAgent):
             annual_cost: The person's own yearly medical cost in the person's currency (start-year terms) instead of the
                 configured age bands (keyword-only), indexed by medical inflation.
 
-        A :class:`~life_model.insurance.general_insurance.HealthInsurance` policy with an out-of-pocket
+        A policy with a :class:`~life_model.insurance.coverage.HealthCoverage` with an out-of-pocket
         maximum or coinsurance caps the charge: the cost is then what the plan covers, and the person
         pays the deductible, the coinsurance share above it and nothing past the out-of-pocket maximum
         (tracked over the calendar year).
@@ -88,24 +88,25 @@ class MedicalCosts(LifeModelAgent):
         year = self.model.year if year is None else year
         return self._band_cost(self.person.age) * self._medical_inflation_factor(year)
 
-    def health_policy(self):
-        """The person's active health policy with cost sharing, if any."""
-        from ..insurance.general_insurance import HealthInsurance
+    def health_coverage(self):
+        """The coverage of the person's active health policy with cost sharing, if any."""
+        from ..insurance.coverage import HealthCoverage
 
         for policy in self.model.registries.general_insurance_policies.get_items(self.person):
-            if isinstance(policy, HealthInsurance) and policy.caps_medical_costs and policy.is_coverage_active:
-                return policy
+            coverage = policy.coverage
+            if isinstance(coverage, HealthCoverage) and coverage.caps_medical_costs and policy.is_coverage_active:
+                return coverage
         return None
 
     def _share_of(self, gross: float) -> float:
         """Record ``gross`` covered costs this year and return the person's share: all of it, or with a
         health policy the cost sharing (deductible, coinsurance, out-of-pocket maximum) on the year's total."""
-        policy = self.health_policy()
+        coverage = self.health_coverage()
         total = self.gross_costs_ytd + gross
         self.gross_costs_ytd = total
-        if policy is None:
+        if coverage is None:
             return gross
-        charged = policy.out_of_pocket(total) - self.oop_ytd
+        charged = coverage.out_of_pocket(total) - self.oop_ytd
         self.oop_ytd += charged
         return charged
 
@@ -132,7 +133,7 @@ class MedicalCosts(LifeModelAgent):
             return
         gross = self.annual_cost() / 12
         cost = self._share_of(gross)
-        self._month_charge = (self.model.period, gross, cost if self.health_policy() is not None else 0.0)
+        self._month_charge = (self.model.period, gross, cost if self.health_coverage() is not None else 0.0)
         if cost <= 0:
             return
         self.stat_medical_costs = snap_money(self.stat_medical_costs + cost)
