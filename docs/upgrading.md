@@ -42,6 +42,11 @@ country's region field), in place of a model per country. The entries themselves
   traditional IRA's already did. A retiree who takes a large withdrawal from a 401(k) no longer has the full minimum paid
   out, and taxed, on top of it. One who only draws for ordinary spending sees little change beyond less of it being
   reported as required.
+- **A specified service business** (`sstb: true` on a self-employed job: health, law, accounting, consulting and the
+  like) loses its qualified business income deduction as taxable income passes the year's threshold ($201,750, or
+  $403,500 on a joint return, in 2026), and gets none of it, nor the $400 minimum, above the range. The flag was
+  accepted but ignored, so these owners' tax was too low. On a return with several businesses, each is counted by its
+  own kind.
 
 ## Upgrading to 0.6.0
 

@@ -210,15 +210,38 @@ class TestQBI(unittest.TestCase):
         # Halfway through the $50,000 range with no W-2 wages or UBIA: 20% x 100,000 = 20,000 reduced by half.
         result = qbi_deduction(100000, 191950 + 25000, 0, S, params)
         self.assertAlmostEqual(result.deduction, 10000)
-        # An SSTB counts only half its QBI, then the same reduction: 10,000 - 5,000 = 5,000.
-        self.assertAlmostEqual(qbi_deduction(100000, 191950 + 25000, 0, S, params, sstb=True).deduction, 5000)
         self.assertEqual(qbi_deduction(100000, 300000, 0, S, params).deduction, 0)
+
+    def test_a_service_business_counts_a_shrinking_share(self):
+        params = year(2024).tax.federal.qbi
+
+        def deduction(before, sstb_qbi):
+            return qbi_deduction(100000, before, 0, S, params, sstb_qbi=sstb_qbi).deduction
+
+        # Under the threshold it is like any other business.
+        self.assertEqual(deduction(191950, 100000), 20000)
+        # Halfway through the range it counts only half its QBI (Form 8995-A Schedule A), then takes the same
+        # reduction: 10,000 - 5,000 = 5,000.
+        self.assertAlmostEqual(deduction(191950 + 25000, 100000), 5000)
+        # With another business: 60,000 + half of 40,000 = 80,000 counts; 16,000 less half.
+        result = qbi_deduction(100000, 191950 + 25000, 0, S, params, sstb_qbi=40000)
+        self.assertAlmostEqual(result.qbi, 80000)
+        self.assertAlmostEqual(result.deduction, 8000)
+
+    def test_a_service_loss_offsets_the_other_business_by_the_same_share(self):
+        params = year(2024).tax.federal.qbi
+        # A 50,000 profit and a 20,000 service loss, half of which counts: 40,000 x 20%, less half.
+        self.assertAlmostEqual(qbi_deduction(30000, 191950 + 25000, 0, S, params, sstb_qbi=-20000).deduction, 4000)
 
     def test_2026_minimum_deduction(self):
         params = year(2026).tax.federal.qbi
         # 20% x 1,500 = 300 -> the $400 minimum for at least $1,000 of active QBI (§199A(i), OBBBA).
         self.assertEqual(qbi_deduction(1500, 50000, 0, S, params).deduction, 400)
         self.assertEqual(qbi_deduction(900, 50000, 0, S, params).deduction, 180)
+        # Above the range a service business is not a qualified business (§199A(d)(1)(A)), so it earns no minimum;
+        # another business still does.
+        self.assertEqual(qbi_deduction(100000, 300000, 0, S, params, sstb_qbi=100000).deduction, 0)
+        self.assertEqual(qbi_deduction(100000, 300000, 0, S, params, sstb_qbi=99000).deduction, 400)
 
 
 class TestSelfEmploymentTax(unittest.TestCase):
