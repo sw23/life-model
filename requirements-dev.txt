@@ -1,9 +1,9 @@
 pytest-cov==7.1.0
-pytest-xdist>=3.8.0
-hypothesis>=6.175.0
+pytest-xdist>=3.9.0
+hypothesis>=6.177.1
 nbformat>=5.11.1
 nbconvert>=7.18.0
 ipykernel>=7.4.0
 jupyter_client>=8.10.0
 # Optional parquet export (life-model[parquet]); installed here so CI exercises RunResult/MonteCarloResult.to_parquet.
-pyarrow>=26.0.1
+pyarrow>=27.0.0
