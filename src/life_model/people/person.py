@@ -312,6 +312,11 @@ class Person(LifeModelAgent):
         self._widowed_year: int | None = None
         # A spouse who died this year: their income so far this year is on this person's joint return.
         self.deceased_spouse_this_year: Person | None = None
+        #: The people who died this year whose year of income this person settles, as the surviving spouse or the heir
+        #: their estate passed to (each on the survivor's joint return, or on a final return of their own).
+        self.final_returns: list[Person] = []
+        #: Who settles this person's final return (set at death), or None: alive, or with no one to inherit.
+        self.settled_by: Person | None = None
         self.debt = unpaid_bills_debt
         if self.debt:
             self.model.ledger.name_label(debt_label(self), f"{self.name}'s unpaid-bills debt")
@@ -1611,6 +1616,7 @@ class Person(LifeModelAgent):
                 record.on_widowhood_over()
             self._widowed_year = None
         self.deceased_spouse_this_year = None
+        self.final_returns = []
 
     def pre_step(self):
         if self.is_deceased:
@@ -1690,6 +1696,9 @@ class Person(LifeModelAgent):
           * A widowed spouse's records hear when the year of the death is over (``on_widowhood_over``; the U.S.
             files jointly in the death year, then as a qualifying surviving spouse for two years while a dependent
             child lives with them, else single or head of household).
+          * The spouse or heir the estate passes to settles the year's income received before the death: on a surviving
+            spouse's joint return, else on a final return of the deceased's own (:attr:`final_returns`). With no one
+            to inherit it goes untaxed.
           * Pensions with a survivor election continue a reduced stream to a surviving spouse;
             single-life pensions and life-only annuities simply stop; no state estate taxes.
           * The deceased's living budget ends with them, except the ``Spending.survivor_pct`` share that joins a
@@ -1751,15 +1760,19 @@ class Person(LifeModelAgent):
 
         if spouse is not None:
             self._apply_survivor_adjustments(spouse)
-        elif inheritor is not None:
-            # Income received this year before the death: a surviving spouse reports it on the year's
-            # joint return (the decedent stays on the survivor's tax unit until year end). Without
-            # one, the heir reports it (an approximation of the decedent's final return, which is not
-            # modeled); with no heir it goes untaxed.
-            inheritor.income.absorb(self.income)
+        if inheritor is not None:
+            self._pass_final_returns_to(inheritor)
 
         # 6. Remove the deceased (and any now-empty owned agents) from the simulation.
         self._remove_from_simulation()
+
+    def _pass_final_returns_to(self, inheritor: "Person") -> None:
+        """Leave this person's final return, and any they were settling for someone who died earlier this year, to
+        ``inheritor``."""
+        for decedent in (self, *self.final_returns):
+            decedent.settled_by = inheritor
+            inheritor.final_returns.append(decedent)
+        self.final_returns = []
 
     def _settle_joint_accounts(self) -> None:
         """Joint bank and brokerage accounts at this person's death: one titled to this person passes to the
