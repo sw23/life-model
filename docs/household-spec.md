@@ -440,9 +440,9 @@ Canadian fields of a job (jobs[].canada). Read by the feature each names; a spec
 
 ## SelfEmployment
 
-A business of the person's own (``kind: self_employed`` in ``jobs``): a sole proprietorship, built as a ``SelfEmployment``. A person has at most one. The net profit (gross receipts less expenses) is paid to the bank like wages, taxed as Schedule C income with self-employment tax (Schedule SE, sharing the Social Security wage base with W-2 wages), half of it deducted, the SEP / solo 401(k) contribution deducted, and the qualified business income deduction. Nothing is withheld from the profit: the household's ``estimated_payments`` prepay its tax, and any balance is paid when the year's tax is settled. A ``kind: 401k`` account whose ``job`` is this entry's ``id`` is a solo 401(k). What the business contributes to its owner's plan is a ``contribution_plans`` entry with ``profit_pct``.
+A business of the person's own (``kind: self_employed`` in ``jobs``): a sole proprietorship, built as a ``Job`` paying ``BusinessProfit``. A person has at most one. The net profit (gross receipts less expenses) is paid to the bank like wages, taxed as Schedule C income with self-employment tax (Schedule SE, sharing the Social Security wage base with W-2 wages), half of it deducted, the SEP / solo 401(k) contribution deducted, and the qualified business income deduction. Nothing is withheld from the profit: the household's ``estimated_payments`` prepay its tax, and any balance is paid when the year's tax is settled. A ``kind: 401k`` account whose ``job`` is this entry's ``id`` is a solo 401(k). What the business contributes to its owner's plan is a ``contribution_plans`` entry with ``profit_pct``.
 
-Builds: `SelfEmployment`.
+Builds: `Job + Salary + BusinessProfit`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
@@ -451,9 +451,9 @@ Builds: `SelfEmployment`.
 | `business` | string |  | **required** | `Job.company` | Business name. |
 | `net_profit_annual` | number (optional) | money/year | — | `Salary.base` | Schedule C net profit (line 31). Give it, or gross_receipts_annual and expenses_annual. |
 | `gross_receipts_annual` | number (optional) | money/year | — | `Salary.base` | Gross receipts (Schedule C line 1). |
-| `expenses_annual` | number | money/year | `0.0` | `SelfEmployment.expenses_annual` | Business expenses (Schedule C line 28); they grow with the receipts. |
+| `expenses_annual` | number | money/year | `0.0` | `BusinessProfit.expenses_annual` | Business expenses (Schedule C line 28); they grow with the receipts. |
 | `growth_pct` | number \\| `"economy"` | percent | `0.0` |  | Yearly growth of the receipts; 'economy' follows wage growth. |
-| `sstb` | boolean |  | `False` | `SelfEmployment.sstb` | A specified service trade or business (§199A(d)(2)). |
+| `sstb` | boolean |  | `False` | `BusinessProfit.sstb` | A specified service trade or business (§199A(d)(2)). |
 
 ## BankAccount
 
@@ -1095,7 +1095,7 @@ Builds: `LifeInsurance`.
 
 A health policy the person pays for themselves (a job's premiums are ``jobs[].payroll``).
 
-Builds: `Insurance`.
+Builds: `Insurance + HealthCoverage`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
@@ -1130,7 +1130,7 @@ Builds: `MarketplaceCoverage`.
 
 A disability policy: it replaces pay after a ``disability`` event.
 
-Builds: `Insurance`.
+Builds: `Insurance + DisabilityCoverage`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
@@ -1156,7 +1156,7 @@ Builds: `Insurance`.
 
 A long-term care policy: ``coverage_amount`` is the yearly benefit while the person needs care (``healthcare.long_term_care``).
 
-Builds: `Insurance`.
+Builds: `Insurance + LongTermCareCoverage`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
@@ -1317,7 +1317,7 @@ Builds: `ContributionPlan`.
 | `amount_annual` | number (optional) | money/year | — | `ContributionPlan.amount_annual` | Amount per year in the account's currency, spread over the months. |
 | `max_out` | boolean |  | `False` | `ContributionPlan.amount_annual` | Contribute the account's annual limit (instead of amount_annual / pay_pct). |
 | `pay_pct` | number (optional) | percent | — | `ContributionPlan.pct_of_pay` | Percent of gross pay. |
-| `profit_pct` | number (optional) | percent | — | `SelfEmployment.plan_contribution_percent` | Percent of the net profit of the person's own business, which contributes it as the employer with December's profit. The account is the business's plan: in the U.S. a traditional_ira (a SEP) or the 401k whose job is the business (its profit sharing), at most 25, and the contribution is rate / (1 + rate) of net profit less half of SE tax (Pub. 560), within the year's limits. The contribution events change the person's own contributions, not this. |
+| `profit_pct` | number (optional) | percent | — | `BusinessProfit.plan_contribution_percent` | Percent of the net profit of the person's own business, which contributes it as the employer with December's profit. The account is the business's plan: in the U.S. a traditional_ira (a SEP) or the 401k whose job is the business (its profit sharing), at most 25, and the contribution is rate / (1 + rate) of net profit less half of SE tax (Pub. 560), within the year's limits. The contribution events change the person's own contributions, not this. |
 | `source` | `"bank"` \\| `"payroll"` |  | `"bank"` | `ContributionPlan.source` | 'bank' (moved after the month's bills, never more than the bank holds) or 'payroll' (a 401k deferral, or a pre-tax HSA deferral). |
 | `bucket` | `"pretax"` \\| `"roth"` \\| `"after_tax"` (optional) |  | — | `ContributionPlan.bucket` | For a 401k: which bucket (default pretax). |
 | `months` | integer \\| list[integer] |  | `12` | `ContributionPlan.months` | Contribute in the first n months of each year (12: monthly), or in the listed months. |

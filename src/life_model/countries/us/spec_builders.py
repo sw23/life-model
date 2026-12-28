@@ -12,7 +12,7 @@
 
   * ``person``: the person's ``estimated_payments`` entry of the household;
   * ``job``: a W-2 job's payroll deductions and withholding (``jobs[].payroll``);
-  * ``work``: the person's business (``jobs[]``, ``kind: self_employed``), a ``SelfEmployment``;
+  * ``work``: the person's business (``jobs[]``, ``kind: self_employed``), a ``Job`` paying ``BusinessProfit``;
   * ``insurance``: a health policy's ACA marketplace coverage (``marketplace``);
   * ``plans``: the SEP IRA of a self-employed job with a plan rate and no solo 401(k);
   * ``healthcare``: Medicare (``healthcare.medicare``);
@@ -196,21 +196,17 @@ def job_arguments(context: Any) -> dict[str, Any]:
 
 
 def build_self_employment(context: Any) -> None:
-    """A sole proprietorship (``jobs[]``, ``kind: self_employed``): a ``SelfEmployment`` whose salary is the
-    gross receipts (its plan is attached once the accounts exist, :func:`attach_business_plan`)."""
-    from ...work.job import Salary, SelfEmployment
+    """A sole proprietorship (``jobs[]``, ``kind: self_employed``): a ``Job`` paying ``BusinessProfit``, whose
+    salary is the gross receipts (its plan is attached once the accounts exist, :func:`attach_business_plan`)."""
+    from ...work.job import Job, Salary
+    from ...work.pay import BusinessProfit
 
     if context.spec.business is None:
         return
     index, se = context.spec.business
     salary = Salary(context.model, base_annual=se.receipts, raise_pct=context.growth(se.growth_pct))
-    job = SelfEmployment(
-        context.person,
-        company=se.business,
-        salary=salary,
-        expenses_annual=se.expenses_annual,
-        sstb=se.sstb,
-    )
+    pay = BusinessProfit(expenses_annual=se.expenses_annual, sstb=se.sstb)
+    job = Job(context.person, company=se.business, salary=salary, pay=pay)
     context.register("jobs", index, se, job)
 
 
@@ -229,9 +225,9 @@ def attach_business_plan(context: Any) -> None:
         return
     index, se = p.business
     job, account = items[se.id or f"{p.id}.jobs[{index}]"], items[plan.account]
-    job.plan_contribution_percent = plan.profit_pct
+    job.pay.plan_contribution_percent = plan.profit_pct
     if account is not job.retirement_account:
-        job.sep_account = account
+        job.pay.sep_account = account
 
 
 # --- healthcare and Social Security ------------------------------------------------------------------

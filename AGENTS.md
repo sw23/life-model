@@ -133,7 +133,7 @@ fixtures use only synthetic names (a test enforces an allowlist). A pre-commit h
   held in `Person.tax_balances`).
   Filing statuses: head of household for a dependent child or a qualifying relative
   (`Dependent`), qualifying surviving spouse for two years after a spouse's death. Self-employment is
-  `SelfEmployment`, a `Job` (profit paid monthly; the SEP via `sep_account`, or a solo 401(k) via a
+  `Job(pay=BusinessProfit(...))` (profit paid monthly; the SEP via its `sep_account`, or a solo 401(k) via a
   `Job401kAccount` on the job, contributed with December's payment on the year's profit);
   ISO/NSO exercises are `StockPlan(options=[StockOption(...)])`. Every parameter is the year's
   (`tax_years`); a config without one leaves that feature off. Age tests use the age at the end of the
@@ -209,8 +209,12 @@ fixtures use only synthetic names (a test enforces an allowlist). A pre-commit h
   `PublicPensionClaim`; both register in `person.public_pension_claims`, and `claim_public_pension(program)` is the
   neutral claim (spec event; the spec event claims any registered program). See
   [docs/countries.md](docs/countries.md).
-- **Registries and stats.** Ownership links live in per-type registries (`registry.py`) keyed by
-  person `unique_id`, exposed as `Person` properties. Stats are `stat_*` attributes each agent class
+- **Parts, not subclasses.** Where one kind of thing varies (what a policy covers, how a job pays, what comes out of a
+  paycheck), the agent holds an object for that part and asks it: `Insurance.coverage` (`insurance/coverage.py`), `Job.pay`
+  (`work/pay.py`), the job's pay parts (`work/employer_plan.py`), an account's `kind`. A new variant is a new part; the
+  agent does not change. Do not subclass an agent to add terms, or to turn off or copy part of what it does.
+- **Registries and stats.** Ownership links live in per-type registries, one line each of `ModelRegistries`
+  (`registry.py`), keyed by person `unique_id` and exposed as `Person` properties. Stats are `stat_*` attributes each agent class
   declares in `STATS_OWNED`; model reporters sum only over owners (a suite-wide fixture rejects
   undeclared writes). A country's stat columns name the neutral classes that report them
   (`FrameColumn.owners`), which own those stats while the pack is registered.

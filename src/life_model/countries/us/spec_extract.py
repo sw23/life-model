@@ -127,21 +127,19 @@ def self_employment(context: Any) -> list[Any]:
     from ...spec import schema as s
 
     person, job_ids = context.person, context.job_ids
-    job = next((j for j in person.jobs if not j.retired and j.kind == "self_employed"), None)
+    job = next((j for j in person.jobs if not j.retired and j.self_employed), None)
     if job is None:
         return []
-    receipts_only = job.expenses_annual > 0
+    receipts_only = job.pay.expenses_annual > 0
     business = s.SelfEmployment(
         kind="self_employed",
         id=job_ids.get(job.unique_id),
         business=job.company,
         net_profit_annual=None if receipts_only else job.salary.base,
         gross_receipts_annual=job.salary.base if receipts_only else None,
-        expenses_annual=job.expenses_annual * (job.salary.base / job._receipts_at_start)
-        if receipts_only and job._receipts_at_start > 0
-        else job.expenses_annual,
+        expenses_annual=job.pay.expenses_this_year,
         growth_pct=context.growth(job.salary._yearly_increase_override),
-        sstb=job.sstb,
+        sstb=job.pay.sstb,
     )
     return [business]
 

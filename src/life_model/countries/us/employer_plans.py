@@ -11,8 +11,8 @@
   match follows the plan formula (match tiers, or the deprecated legacy percent) on the paycheck, or, with a true-up
   (``match_true_up``), in December on the year's totals less what was already matched, within the §415(c) annual
   additions limit. After-tax (non-Roth) contributions fill what §415(c) leaves. Pre-tax deferrals stay FICA wages.
-* :class:`USSelfEmployedPlan`: a self-employed owner's own plan, a SEP IRA (the job's ``sep_account``) or a solo 401(k)
-  (a ``Job401kAccount`` on the self-employed job), with the December payment: Pub. 560's Deduction Worksheet for
+* :class:`USSelfEmployedPlan`: a self-employed owner's own plan, a SEP IRA (the business's ``sep_account``) or a solo
+  401(k) (a ``Job401kAccount`` on the self-employed job), with the December payment: Pub. 560's Deduction Worksheet for
   Self-Employed on the year's profit (:func:`~life_model.countries.us.tax.self_employment.self_employed_plan_contribution`),
   half of SE tax figured with the year's W-2 Social Security wages (worksheet steps 1-3), the contribution limited to
   the cash on hand (bank plus the December profit). A SEP gives way to a solo 401(k) on the same job. SIMPLE IRAs are
@@ -129,7 +129,7 @@ class US401kPlan(EmployerPlan):
 
 
 class USSelfEmployedPlan(EmployerPlan):
-    """A self-employed owner's own plan on :attr:`account`: a SEP IRA (a ``TraditionalIRA``, the job's
+    """A self-employed owner's own plan on :attr:`account`: a SEP IRA (a ``TraditionalIRA``, the business's
     ``sep_account``) or a solo 401(k) (the job's ``retirement_account``). Its items are ``pretax`` and ``roth`` (a
     solo 401(k)'s elective deferrals) and ``match`` (the employer, SEP or profit-sharing, part), in December only."""
 
@@ -176,7 +176,7 @@ class USSelfEmployedPlan(EmployerPlan):
         plan = self_employed_plan_contribution(
             year_profit,
             se.deduction,
-            job.plan_contribution_percent,
+            job.pay.plan_contribution_percent,
             config,
             elective_pretax_wanted=account.pretax_contrib(compensation) if account is not None else 0.0,
             elective_roth_wanted=account.roth_contrib(compensation) if account is not None else 0.0,
@@ -255,7 +255,7 @@ def _w2_social_security_wages(job: Any) -> float:
     month's paycheck if not booked yet), for the wage base Schedule SE shares."""
     total = 0.0
     for other in job.owner.jobs:
-        if other is job or other.kind != "w2":
+        if other is job or other.self_employed:
             continue
         ytd = other.pay_this_year()
         total += ytd.gross - ytd.fsa

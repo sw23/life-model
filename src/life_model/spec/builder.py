@@ -809,8 +809,8 @@ class _Builder:
             start_year=job.start_year,
             end_year=job.end_year,
             remote_from=job.remote_from,
-            **({"detached": True} if job.detached else {}),
-            **({"covered_by_agreement": job.covered_by_agreement} if job.covered_by_agreement else {}),
+            detached=bool(job.detached),
+            covered_by_agreement=job.covered_by_agreement,
             **_situs(job),
         )
 

@@ -2593,7 +2593,7 @@ class InsurancePolicy(SpecModel):
 class HealthInsurance(InsurancePolicy):
     """A health policy the person pays for themselves (a job's premiums are ``jobs[].payroll``)."""
 
-    CORE_CLASS = "Insurance"
+    CORE_CLASS = "Insurance + HealthCoverage"
 
     kind: Literal["health"]
     oop_max_annual: NonNegativeMoney | None = spec_field(
@@ -2622,7 +2622,7 @@ class HealthInsurance(InsurancePolicy):
 class DisabilityInsurance(InsurancePolicy):
     """A disability policy: it replaces pay after a ``disability`` event."""
 
-    CORE_CLASS = "Insurance"
+    CORE_CLASS = "Insurance + DisabilityCoverage"
 
     kind: Literal["disability"]
     benefit_pct: NonNegativePercent | None = spec_field(
@@ -2661,7 +2661,7 @@ class LongTermCareInsurance(InsurancePolicy):
     """A long-term care policy: ``coverage_amount`` is the yearly benefit while the person needs care
     (``healthcare.long_term_care``)."""
 
-    CORE_CLASS = "Insurance"
+    CORE_CLASS = "Insurance + LongTermCareCoverage"
 
     kind: Literal["ltc"]
     elimination_months: int = spec_field(
@@ -3065,7 +3065,7 @@ class ContributionPlan(SpecModel):
         "less half of SE tax (Pub. 560), within the year's limits. The contribution events change the person's own "
         "contributions, not this.",
         unit="percent",
-        core="SelfEmployment.plan_contribution_percent",
+        core="BusinessProfit.plan_contribution_percent",
     )
     source: Literal["bank", "payroll"] = spec_field(
         "bank",
@@ -3188,7 +3188,7 @@ class RothConversion(SpecModel):
 
 class SelfEmployment(SpecModel):
     """A business of the person's own (``kind: self_employed`` in ``jobs``): a sole proprietorship, built as
-    a ``SelfEmployment``. A person has at most one.
+    a ``Job`` paying ``BusinessProfit``. A person has at most one.
 
     The net profit (gross receipts less expenses) is paid to the bank like wages, taxed as Schedule C income
     with self-employment tax (Schedule SE, sharing the Social Security wage base with W-2 wages), half of it
@@ -3199,7 +3199,7 @@ class SelfEmployment(SpecModel):
     its owner's plan is a ``contribution_plans`` entry with ``profit_pct``.
     """
 
-    CORE_CLASS = "SelfEmployment"
+    CORE_CLASS = "Job + Salary + BusinessProfit"
 
     kind: Literal["self_employed"]
     id: Identifier | None = _id_field("business (a solo 401k account names it as its job)")
@@ -3217,13 +3217,13 @@ class SelfEmployment(SpecModel):
         0.0,
         description="Business expenses (Schedule C line 28); they grow with the receipts.",
         unit="money/year",
-        core="SelfEmployment.expenses_annual",
+        core="BusinessProfit.expenses_annual",
     )
     growth_pct: GrowthPct = spec_field(
         0.0, description="Yearly growth of the receipts; 'economy' follows wage growth.", unit="percent"
     )
     sstb: bool = spec_field(
-        False, description="A specified service trade or business (§199A(d)(2)).", core="SelfEmployment.sstb"
+        False, description="A specified service trade or business (§199A(d)(2)).", core="BusinessProfit.sstb"
     )
 
     @model_validator(mode="after")

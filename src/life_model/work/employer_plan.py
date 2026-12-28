@@ -10,7 +10,7 @@ taxes withheld, comes from its **pay parts** (:class:`PayPart`):
 
 * its employer plans (:attr:`Job.plans <life_model.work.job.Job.plans>`): :class:`EmployerPlan`\\ s, each a
   retirement plan contributing to an account. An account that takes contributions from a job's pay attaches its plan
-  when it becomes the job's ``retirement_account`` or ``sep_account`` (``account.employer_plan(job)``), and any plan
+  when it becomes the job's ``retirement_account``, or its business's ``sep_account`` (``account.employer_plan(job)``), and any plan
   can be attached with :meth:`Job.add_plan <life_model.work.job.Job.add_plan>`;
 * the parts the job's payroll deductions supply (``Job(payroll=...)``: ``payroll.pay_parts(job)``);
 * the parts that book the owner's planned payroll contributions (``ContributionPlan(source="payroll")``): the

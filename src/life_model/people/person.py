@@ -387,7 +387,7 @@ class Person(LifeModelAgent):
         plans = [p for p in self._contribution_plans if p.source == "payroll" and not p.is_401k]
         if not plans:
             return ()
-        payer = next((j for j in self.jobs if j.kind == "w2" and not j.retired and j.pays_this_month), None)
+        payer = next((j for j in self.jobs if not j.self_employed and not j.retired and j.pays_this_month), None)
         return tuple(plans) if payer is job else ()
 
     @property

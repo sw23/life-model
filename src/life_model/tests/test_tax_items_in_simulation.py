@@ -28,7 +28,8 @@ from ..people.person import Person, Spending
 from ..tax.deductions import deductible_insurance_premiums
 from ..tax.federal import FilingStatus
 from ..tax.income import IncomeType
-from ..work.job import Job, Salary, SelfEmployment
+from ..work.job import Job, Salary
+from ..work.pay import BusinessProfit, Wages
 from ..work.payroll import PayrollDeductions
 from ..work.stock import StockOption, StockPlan
 
@@ -236,13 +237,12 @@ class TestSelfEmployment(unittest.TestCase):
         model = _model(2024, 2026, checks="strict")
         casey = _person(model, "Casey", 45, bank=50000, spending=60000)
         sep = TraditionalIRA(casey, balance=0, growth_pct=0)
-        SelfEmployment(
+        Job(
             casey,
             company="Example Consulting LLC",
             role="Owner",
             salary=Salary(model, base_annual=150000),
-            sep_account=sep,
-            plan_contribution_percent=25,
+            pay=BusinessProfit(sep_account=sep, plan_contribution_percent=25),
         )
         model.run()
         r = model.tax_returns[2024]
@@ -258,11 +258,12 @@ class TestSelfEmployment(unittest.TestCase):
         model = _model(2025)
         sam = _person(model, "Sam")
         _job(sam, 150000)
-        SelfEmployment(
+        Job(
             sam,
             company="Example Consulting LLC",
             role="Owner",
             salary=Salary(model, base_annual=100000),
+            pay=BusinessProfit(),
         )
         model.step_year()
         line = model.tax_returns[2025].fica[0]
@@ -272,15 +273,11 @@ class TestSelfEmployment(unittest.TestCase):
         model = _model(2024)
         sam = _person(model, "Sam")
         with self.assertRaises(TypeError):
-            Job(sam, company="Co", role="Analyst", salary=Salary(model, base_annual=1), expenses_annual=10)
-        with self.assertRaises(TypeError):
-            SelfEmployment(
-                sam,
-                company="Co",
-                role="Owner",
-                salary=Salary(model, base_annual=1),
-                payroll=PayrollDeductions(1000),
-            )
+            Wages(expenses_annual=10)
+        for own in ({"payroll": PayrollDeductions(1000)}, {"detached": True}, {"covered_by_agreement": ["US"]}):
+            with self.subTest(own), self.assertRaisesRegex(ValueError, "business"):
+                Job(sam, company="Co", salary=Salary(model, base_annual=1), pay=BusinessProfit(), **own)
+        self.assertEqual(sam.jobs, [])
 
 
 class TestDependentCareFSA(unittest.TestCase):
@@ -399,8 +396,8 @@ class TestSpecFields(unittest.TestCase):
             accounts=[{"kind": "bank", "balance": 20000}, {"kind": "traditional_ira", "id": "sep", "balance": 0}],
         )
         job = built.people["alex"].jobs[0]
-        self.assertEqual((job.kind, job.net_profit(), job.plan_contribution_percent), ("self_employed", 100000, 20))
-        self.assertIs(job.sep_account, built.items["sep"])
+        self.assertEqual((job.self_employed, job.pay.net_profit, job.pay.plan_contribution_percent), (True, 100000, 20))
+        self.assertIs(job.pay.sep_account, built.items["sep"])
         person = spec_from_model(built.model).people[0]
         (extracted,) = person.jobs
         self.assertEqual((extracted.gross_receipts_annual, extracted.expenses_annual), (120000, 20000))
@@ -474,12 +471,12 @@ class TestSolo401k(unittest.TestCase):
 
         model = _model(2024, checks="strict")
         casey = _person(model, "Casey", 45, bank=50000, spending=40000)
-        job = SelfEmployment(
+        job = Job(
             casey,
             company="Example Consulting LLC",
             role="Owner",
             salary=Salary(model, base_annual=200000),
-            plan_contribution_percent=25,
+            pay=BusinessProfit(plan_contribution_percent=25),
         )
         account = Job401kAccount(job, pretax_contrib_pct=20, growth_pct=0)
         SocialSecurity(casey, claim_age=67, earnings_history=[])
@@ -503,13 +500,12 @@ class TestMonthlyTiming(unittest.TestCase):
         model = _model(2024)
         casey = _person(model, "Casey", 45, bank=50000)
         sep = TraditionalIRA(casey, balance=0, growth_pct=0)
-        SelfEmployment(
+        Job(
             casey,
             company="Example Consulting LLC",
             role="Owner",
             salary=Salary(model, base_annual=120000),
-            sep_account=sep,
-            plan_contribution_percent=25,
+            pay=BusinessProfit(sep_account=sep, plan_contribution_percent=25),
         )
         for _ in range(11):
             model.step()

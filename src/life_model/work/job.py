@@ -14,6 +14,7 @@ from ..ledger import FlowKind, debt_label
 from ..model import Event, EventKind, LifeModel, LifeModelAgent, snap_money
 from ..people.person import Person
 from ..situs import assign_situs
+from .pay import PayArrangement, Wages
 
 if TYPE_CHECKING:
     from .employer_plan import EmployerPlan, PayPart
@@ -209,9 +210,11 @@ def _item_with(item, other, item_type, subtract: bool):
 
 
 class Job(LifeModelAgent):
-    """A job, paid monthly (a business of the person's own is a :class:`SelfEmployment`).
+    """A person's work, paid monthly: an employer's job, or a business of their own.
 
-    Each month the job pays a twelfth of the base salary (plus the bonus in the salary's ``bonus_month``). What
+    How it pays is its pay arrangement (:attr:`pay`, :mod:`life_model.work.pay`). An employee's :class:`Wages
+    <life_model.work.pay.Wages>`, the default, are a twelfth of the base salary a month (plus the bonus in the salary's
+    ``bonus_month``); a business pays its :class:`BusinessProfit <life_model.work.pay.BusinessProfit>`. What
     comes out of the paycheck before the take-home pay comes from the job's pay parts, which its country supplies
     (:mod:`life_model.work.employer_plan`): its employer plans (:attr:`plans`; a U.S. 401(k) defers per paycheck
     within the person's 402(g) room and posts the employer match, trued up in December), its payroll deductions'
@@ -226,16 +229,14 @@ class Job(LifeModelAgent):
     # salary changes are seen), before account growth (-10) and the month's bills (0).
     STEP_PRIORITY: ClassVar[dict[str, int]] = {"step": -30}
 
-    #: What the work is: ``"w2"``, an employee's job, or ``"self_employed"``, a :class:`SelfEmployment`.
-    kind: ClassVar[str] = "w2"
-
     def __init__(
         self,
         owner: Person,
         *,
         company: str,
-        role: str = "Employee",
+        role: str | None = None,
         salary: "Salary",
+        pay: PayArrangement | None = None,
         start_year: "int | str | None" = None,
         end_year: "int | str | None" = None,
         bonus: "Bonus | None" = None,
@@ -252,17 +253,14 @@ class Job(LifeModelAgent):
         Args:
             owner (Person): Person who owns the job.
             company (str): Company name.
-            role (str): Job title.
-            salary (Salary): Salary of the job.
+            role (str): Job title (default: "Employee", or "Owner" of a business).
+            salary (Salary): Salary of the job, or a business's gross receipts.
+            pay: How the job pays: :class:`~life_model.work.pay.Wages` (the default), or a business's
+                :class:`~life_model.work.pay.BusinessProfit`. A business takes none of ``bonus``, ``payroll``,
+                ``detached`` and ``covered_by_agreement``, which are an employer's.
             payroll: The job's payroll deductions: its country's record of what comes out of each
                 paycheck and of the withholding policy (``withholding``), which supplies the pay parts that book
                 them (``pay_parts(job)``; a U.S. job's :class:`~life_model.countries.us.payroll_deductions.PayrollDeductions`).
-            sep_account: The account receiving the self-employed owner's own plan contribution (a U.S. traditional IRA
-                as a SEP): it attaches its plan (``sep_account.employer_plan(job)``).
-            plan_contribution_percent: The self-employed owner's own plan rate (the SEP's, or a solo 401(k)'s profit
-                sharing), which the plan reads (the U.S. self-employment plans: at most 25%, figured with Pub. 560's
-                self-employed rate on the year's net earnings, with December's payment).
-            sstb: The business is a specified service trade or business (§199A(d)(2)).
             start_year: The first year (or ``"YYYY-MM"`` month) the job pays; default: now.
             end_year: The last year (its December, or the ``"YYYY-MM"`` month) the job pays. After it the
                 job retires (unvested match is forfeited; no further pay, match or vests).
@@ -284,6 +282,14 @@ class Job(LifeModelAgent):
 
         Every argument after ``owner`` is keyword-only.
         """
+        pay = Wages() if pay is None else pay
+        if getattr(pay, "job", None) is not None:
+            raise ValueError("a pay arrangement belongs to one job: make another for the second")
+        if pay.self_employed and (bonus is not None or payroll is not None or detached or covered_by_agreement):
+            raise ValueError(
+                "bonus, payroll, detached and covered_by_agreement are for an employee's job, not for a business"
+            )
+        role = pay.default_role if role is None else role
         super().__init__(owner.model)
         assign_situs(self, owner, jurisdiction=jurisdiction, currency=currency)
         #: The countries a move to keeps the job (worked remotely from there).
@@ -343,9 +349,17 @@ class Job(LifeModelAgent):
 
         # Register with the model registry
         self.model.registries.jobs.register(self.owner, self)
+        #: How the job pays: an employee's wages, or a business's profit.
+        self.pay = pay
+        pay.attach(self)
 
     def _repr_html_(self):
         return f"{html.escape(self.role)} at {html.escape(self.company)}"
+
+    @property
+    def self_employed(self) -> bool:
+        """Whether the job is a business of the owner's own, not an employer's."""
+        return self.pay.self_employed
 
     # --- the pay parts ---
 
@@ -396,7 +410,7 @@ class Job(LifeModelAgent):
                 unique.append(part)
         return tuple(sorted(unique, key=lambda part: part.order))
 
-    def _attach_account(self, old, new) -> None:
+    def attach_account(self, old, new) -> None:
         """Swap the plan of ``old`` (an account the job contributed to) for ``new``'s (``new.employer_plan(job)``)."""
         if old is not None:
             self._plans = [p for p in self._plans if getattr(p, "account", None) is not old]
@@ -416,7 +430,7 @@ class Job(LifeModelAgent):
         if account is old:
             return
         self._retirement_account = account
-        self._attach_account(old, account)
+        self.attach_account(old, account)
 
     @property
     def year_to_date(self) -> "Payroll":
@@ -530,17 +544,15 @@ class Job(LifeModelAgent):
 
     def _compute_payroll(self) -> "Payroll":
         """This month's paycheck at the current salary and the parts' elections (pure; moves no money): the gross
-        pay, then each pay part's items (:meth:`pay_parts`), then the taxes withheld.
+        pay (:meth:`PayArrangement.this_month <life_model.work.pay.PayArrangement.this_month>`), then each pay part's
+        items (:meth:`pay_parts`), then the taxes withheld.
 
         Each part is given what this job already booked this month, so recomputing after a mid-month change (see
         :meth:`step`) does not count the job's own earlier paycheck against a yearly limit.
         """
         self._start_year_to_date()
         booked = self._booked_this_month() or Payroll()
-        base = self.salary.base / 12
-        bonus = self.salary.bonus if self.model.month == self.salary.bonus_month else 0.0
-        bonus += self._signon_this_month()
-        payroll = Payroll(gross=base + bonus, bonus=bonus)
+        payroll = self.pay.this_month()
         for part in self.pay_parts():
             payroll = part.on_paycheck(self, payroll, booked)
         if self.withholds():
@@ -590,7 +602,10 @@ class Job(LifeModelAgent):
 
     def withholds(self) -> bool:
         """Whether a tax system takes anything from this job's pay (:meth:`TaxSystem.withholds_from
-        <life_model.tax_system.TaxSystem.withholds_from>`; for a U.S. job, a withholding policy)."""
+        <life_model.tax_system.TaxSystem.withholds_from>`; for a U.S. job, a withholding policy). Nothing is withheld
+        from a business's profit."""
+        if not self.pay.has_withholding:
+            return False
         work, home = self._tax_systems()
         if work is not None and work.withholds_from(self):
             return True
@@ -682,7 +697,7 @@ class Job(LifeModelAgent):
             amount = model.fx.convert(amount, currency, model.reporting_currency)
         model.payroll_withheld[model.year] = model.payroll_withheld.get(model.year, 0.0) + amount
 
-    def _signon_this_month(self) -> float:
+    def signon_this_month(self) -> float:
         """The sign-on bonus, paid with the job's first paycheck."""
         plan = getattr(self.salary, "bonus_plan", None)
         if plan is None or not plan.signon:
@@ -731,29 +746,23 @@ class Job(LifeModelAgent):
             )
 
     def _apply_payroll(self, delta: "Payroll") -> None:
-        """Move ``delta`` of payroll: each pay part's money (:meth:`PayPart.apply
-        <life_model.work.employer_plan.PayPart.apply>`), the taxes withheld, the take-home pay to the bank, the
-        wages to the income ledger (with the paycheck's parts in the entry's attributes) and the public pension
-        coverage records.
+        """Move ``delta`` of payroll: the gross pay in (:meth:`PayArrangement.post_gross
+        <life_model.work.pay.PayArrangement.post_gross>`), each pay part's money (:meth:`PayPart.apply
+        <life_model.work.employer_plan.PayPart.apply>`), the taxes withheld, the take-home pay to the bank, the pay to
+        the income ledger and the public pension coverage records.
 
         ``delta`` is a whole paycheck the first time, or the difference between a re-computed and
         the already-booked paycheck after a mid-month change (components may be negative).
         """
-        from ..tax.income import IncomeType
-
         owner = self.owner
-        ledger = self.model.ledger
         bank = owner.cash_destination
         pay_to = self._pay_account(bank)
-        true_up = self._booked_this_month() is not None
-        when = f"{self.model.year}-{self.model.month:02d}"
-        cause = f"{when} payroll true-up" if true_up else f"{when} payroll"
+        cause = f"{self.model.year}-{self.model.month:02d} {self.pay.payment}"
+        if self._booked_this_month() is not None:
+            cause += " true-up"
         # Gross pay arrives in the bank; the parts move their money on (amounts are negative when a mid-month change
         # claws pay back).
-        ledger.post(
-            delta.gross - delta.bonus, FlowKind.WAGE, to_account=pay_to, source=self.company, cause=cause, agent=owner
-        )
-        ledger.post(delta.bonus, FlowKind.BONUS, to_account=pay_to, source=self.company, cause=cause, agent=owner)
+        self.pay.post_gross(delta, pay_to, cause)
         for part in delta.parts:
             part.apply(self, delta, pay_to)
         if delta.withheld or any(item.employee for item in delta.withheld_items):
@@ -775,21 +784,10 @@ class Job(LifeModelAgent):
             # can't return is owed (the unit settles it with the month's bills).
             owner.add_debt(owner.deduct_from_bank_accounts(-take_home), to_account=pay_to, cause=cause)
 
-        # The wages: taxable wages are the gross pay less the parts' deferrals and exclusions, payroll wages the gross
-        # less the exclusions (a pre-tax deferral stays payroll wages), and the attributes carry the gross pay and each
-        # part's pre-tax items, so another system can characterize the pay by its own rules. Income tax is settled at
-        # the year end.
-        owner.income.add(
-            IncomeType.WAGES,
-            delta.taxable_wages,
-            delta.payroll_wages,
-            source="wages",
-            origin=self,
-            attributes=delta.breakdown(),
-        )
+        self.pay.book_income(delta)
         for part in delta.parts:
             part.book(self, delta)
-        self.record_coverage(delta.payroll_wages, items=delta.withheld_items)
+        self.pay.record_coverage(delta)
         self._ytd = self._ytd + delta
         self._add_stats(delta)
 
@@ -801,7 +799,7 @@ class Job(LifeModelAgent):
         if booked is None:
             if self._booked_year != self.model.year:
                 self.years_of_service += 1
-            if not self._signon_paid and self._signon_this_month():
+            if not self._signon_paid and self.signon_this_month():
                 self._signon_paid = True
                 self._signon_period = self.model.period
             self._apply_payroll(payroll)
@@ -860,149 +858,6 @@ class Job(LifeModelAgent):
                 **details,
             )
         )
-
-
-class SelfEmployment(Job):
-    """A business of the person's own: a sole proprietorship.
-
-    Its net profit (receipts less expenses) is paid to the bank a twelfth a month like wages, but it is business
-    income (Schedule C): no payroll contributions are withheld, and the U.S. return charges self-employment tax on
-    Schedule SE (sharing the Social Security wage base with the person's wages), deducts half of it and allows the
-    qualified business income deduction. Nothing is withheld: the tax is settled with the year's return, less any
-    estimated payments the owner makes.
-    """
-
-    kind: ClassVar[str] = "self_employed"
-
-    def __init__(
-        self,
-        owner: Person,
-        *,
-        company: str,
-        role: str = "Owner",
-        salary: "Salary",
-        start_year: "int | str | None" = None,
-        end_year: "int | str | None" = None,
-        raises: "Sequence[tuple[int, float]] | dict[int, float] | None" = None,
-        expenses_annual: float = 0.0,
-        sep_account: Any = None,
-        plan_contribution_percent: float = 0.0,
-        sstb: bool = False,
-        jurisdiction: "Jurisdiction | str | None" = None,
-        currency: str | None = None,
-        remote_from: "Sequence[str] | None" = None,
-    ):
-        """SelfEmployment
-
-        Args:
-            owner: The person whose business it is.
-            company: The business's name.
-            role: The owner's title.
-            salary: The business's gross receipts (raises and the bonus percentage grow and add to them).
-            expenses_annual: Business expenses, in start-year money; they scale with the receipts so the margin is
-                constant.
-            sep_account: The account receiving the owner's own plan contribution (a U.S. traditional IRA as a SEP): it
-                attaches its plan (``sep_account.employer_plan(job)``).
-            plan_contribution_percent: The owner's own plan rate (the SEP's, or a solo 401(k)'s profit sharing), which
-                the plan reads (the U.S. self-employment plans: at most 25%, figured with Pub. 560's self-employed
-                rate on the year's net earnings, with December's payment).
-            sstb: The business is a specified service trade or business (§199A(d)(2)).
-            start_year, end_year, raises, jurisdiction, currency, remote_from: As for a :class:`Job`.
-
-        Every argument after ``owner`` is keyword-only.
-        """
-        super().__init__(
-            owner,
-            company=company,
-            role=role,
-            salary=salary,
-            start_year=start_year,
-            end_year=end_year,
-            raises=raises,
-            jurisdiction=jurisdiction,
-            currency=currency,
-            remote_from=remote_from,
-        )
-        self.expenses_annual = expenses_annual
-        self._receipts_at_start = salary.base
-        self.plan_contribution_percent = plan_contribution_percent
-        self.sstb = sstb
-        self._sep_account = None
-        self.sep_account = sep_account
-
-    @property
-    def sep_account(self):
-        """The account receiving the owner's own plan contribution (a U.S. SEP IRA), or None. Setting it
-        attaches the account's plan (``account.employer_plan(job)``)."""
-        return self._sep_account
-
-    @sep_account.setter
-    def sep_account(self, account) -> None:
-        old = self._sep_account
-        if account is old:
-            return
-        self._sep_account = account
-        self._attach_account(old, account)
-
-    def net_profit(self) -> float:
-        """This year's net profit at the current receipts (Schedule C line 31): receipts
-        (base plus bonus) less expenses (which scale with the receipts)."""
-        receipts = self.salary.base + self.salary.bonus
-        return receipts - self._expenses_now()
-
-    def _expenses_now(self) -> float:
-        scale = self.salary.base / self._receipts_at_start if self._receipts_at_start > 0 else 1.0
-        return self.expenses_annual * scale
-
-    def _month_profit(self) -> float:
-        """This month's net profit: a twelfth of the receipts less a twelfth of the expenses, plus the bonus
-        (extra receipts) in the salary's ``bonus_month``."""
-        bonus = self.salary.bonus if self.model.month == self.salary.bonus_month else 0.0
-        return (self.salary.base - self._expenses_now()) / 12 + bonus
-
-    def _compute_payroll(self) -> "Payroll":
-        """A self-employed month: the month's net profit as ``gross`` (paid to the bank like wages, no
-        withholding), then the owner's own plans' items (their employer plans; the U.S. self-employment plans
-        contribute with the December payment, on the year's profit)."""
-        self._start_year_to_date()
-        booked = self._booked_this_month() or Payroll()
-        payroll = Payroll(gross=self._month_profit())
-        for part in self.pay_parts():
-            payroll = part.on_paycheck(self, payroll, booked)
-        return payroll
-
-    def _apply_payroll(self, delta: "Payroll") -> None:
-        """Move ``delta`` of a self-employed month: the net profit to the bank as business income, the owner's own
-        plan contributions on to the plans' accounts (:meth:`PayPart.apply
-        <life_model.work.employer_plan.PayPart.apply>`), the business income (and the plans' records) to the
-        income ledger, and the profit to the public pension coverage records."""
-        from ..tax.income import IncomeType
-
-        owner = self.owner
-        ledger = self.model.ledger
-        bank = owner.cash_destination
-        pay_to = self._pay_account(bank)
-        true_up = self._booked_this_month() is not None
-        when = f"{self.model.year}-{self.model.month:02d}"
-        cause = f"{when} business profit true-up" if true_up else f"{when} business profit"
-        ledger.post(
-            delta.gross, FlowKind.BUSINESS_INCOME, to_account=pay_to, source=self.company, cause=cause, agent=owner
-        )
-        for part in delta.parts:
-            part.apply(self, delta, pay_to)
-        take_home = delta.cash_left()
-        if pay_to is not bank:
-            self._remit(take_home, pay_to, cause)
-        elif take_home >= 0:
-            owner.deposit_into_bank_account(take_home, post=False)
-        else:
-            owner.add_debt(owner.deduct_from_bank_accounts(-take_home), to_account=pay_to, cause=cause)
-        owner.income.add(IncomeType.SELF_EMPLOYMENT, delta.gross, source="schedule_c", origin=self)
-        for part in delta.parts:
-            part.book(self, delta)
-        self.record_coverage(delta.gross, kind="self_employment")
-        self._ytd = self._ytd + delta
-        self._add_stats(delta)
 
 
 @dataclass(frozen=True)

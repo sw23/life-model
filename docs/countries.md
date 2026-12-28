@@ -682,7 +682,7 @@ attributes: `paycheck.pretax`) and the taxes withheld: its taxable wages are the
 
 - its **employer plans** (`job.plans`): an `EmployerPlan` contributes from the pay into an `account` and may limit
   elective deferrals (`elective_room(person, year)`). Attach one with `job.add_plan(plan)`. An account that takes a
-  job's contributions attaches its own plan when it becomes the job's `retirement_account` or `sep_account`
+  job's contributions attaches its own plan when it becomes the job's `retirement_account`, or its business's `sep_account`
   (`account.employer_plan(job)`);
 - the parts its **payroll deductions** supply (`Job(payroll=...)`, `payroll.pay_parts(job)`). One part that several
   things bring to a job is shared by key (`job.pay_part(key, make)`);

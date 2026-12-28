@@ -585,7 +585,7 @@ class ESPP(LifeModelAgent):
         months = tuple(sorted({int(m) for m in purchase_months}))
         if not months or any(not 1 <= m <= 12 for m in months):
             raise ValueError("ESPP purchase_months must be months 1-12")
-        if job.kind != "w2":
+        if job.self_employed:
             raise ValueError("an ESPP is for an employee's job")
         super().__init__(job.owner.model)
         self.job = job

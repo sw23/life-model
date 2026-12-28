@@ -60,7 +60,7 @@ Each spec entry, the core class the builder constructs, the fields you must give
 | Payroll | `PayrollDeductions` | — | `health_premium_monthly=0.0`, `dental_vision_monthly=0.0`, `fsa_annual=0.0`, `dependent_care_fsa_annual=0.0`, `hsa_employee_annual=0.0`, `hsa_employer_annual=0.0`, `commuter_monthly=0.0` |
 | Withholding | `W4 \| FlatWithholding` | — | — |
 | W4Spec | `W4` | — | `multiple_jobs=False`, `dependents_annual=0.0`, `other_income_annual=0.0`, `deductions_annual=0.0`, `extra_monthly=0.0` |
-| SelfEmployment (`kind: self_employed`) | `SelfEmployment` | `business` | `expenses_annual=0.0`, `growth_pct=0.0`, `sstb=False` |
+| SelfEmployment (`kind: self_employed`) | `Job + Salary + BusinessProfit` | `business` | `expenses_annual=0.0`, `growth_pct=0.0`, `sstb=False` |
 | BankAccount (`kind: bank`) | `BankAccount` | — | `company='Bank'`, `type='Checking'`, `balance=0.0`, `interest_pct='economy'`, `primary=False`, `reserve=False`, `joint=False` |
 | CashReserveAccount (`kind: cash_reserve`) | `CashReserve` | `balance`, `release_on` | `name='Earmarked cash'`, `interest_pct=0.0` |
 | FixedIncomeAccount (`kind: fixed_income`) | `FixedIncomeHolding` | `instrument`, `face`, `rate_pct` | `tax_exempt=False`, `early_withdrawal_penalty_months=0`, `reserve=True`, `accrued_interest=0.0` |
@@ -87,10 +87,10 @@ Each spec entry, the core class the builder constructs, the fields you must give
 | HomeExpenses | `HomeExpenses` | — | `property_tax_pct=0.0`, `insurance_pct=0.0`, `property_tax_growth_pct='economy'`, `insurance_growth_pct='economy'`, `maintenance_annual=0.0`, `maintenance_growth_pct=0.0`, `improvement_annual=0.0`, `improvement_growth_pct=0.0`, `hoa_monthly=0.0`, `hoa_growth_pct=0.0` |
 | Rental (`kind: rental`) | `Apartment` | `rent_monthly` | `name='Apartment'`, `rent_growth_pct=5.0` |
 | LifeInsurance (`kind: life`) | `LifeInsurance` | `policy`, `death_benefit`, `premium_monthly` | `premium_schedule='level'`, `group=False` |
-| HealthInsurance (`kind: health`) | `Insurance` | `premium_annual`, `coverage_amount` | `company='Insurer'`, `deductible=0.0` |
+| HealthInsurance (`kind: health`) | `Insurance + HealthCoverage` | `premium_annual`, `coverage_amount` | `company='Insurer'`, `deductible=0.0` |
 | Marketplace | `MarketplaceCoverage` | `slcsp_monthly` | — |
-| DisabilityInsurance (`kind: disability`) | `Insurance` | `premium_annual`, `coverage_amount` | `company='Insurer'`, `deductible=0.0`, `elimination_months=3`, `premiums_pretax=False` |
-| LongTermCareInsurance (`kind: ltc`) | `Insurance` | `premium_annual`, `coverage_amount` | `company='Insurer'`, `deductible=0.0`, `elimination_months=3`, `benefit_growth_pct=0.0`, `waive_premium_in_claim=True` |
+| DisabilityInsurance (`kind: disability`) | `Insurance + DisabilityCoverage` | `premium_annual`, `coverage_amount` | `company='Insurer'`, `deductible=0.0`, `elimination_months=3`, `premiums_pretax=False` |
+| LongTermCareInsurance (`kind: ltc`) | `Insurance + LongTermCareCoverage` | `premium_annual`, `coverage_amount` | `company='Insurer'`, `deductible=0.0`, `elimination_months=3`, `benefit_growth_pct=0.0`, `waive_premium_in_claim=True` |
 | GeneralInsurance (`kind: umbrella`) | `Insurance` | `premium_annual`, `coverage_amount` | `company='Insurer'`, `deductible=0.0` |
 | SocialSecurity | `SocialSecurity` | `program` | `spousal_benefit=False`, `fra_from_birth_year=False`, `earnings_test=True` |
 | Donation (`kind: donation`) | `Donation` | `charity`, `amount_annual` | `donation_type='cash'`, `qualified_charity=True`, `frequency_years=1` |
@@ -111,8 +111,8 @@ The owner argument links the object to its owner (a `Person`, a `Job`, or the `m
 | `Family` (life_model.people.family) | `model` | `model` | `*withdrawal_order=None`, `*withdrawal_floors=None`, `*shared_waterfall=None` |
 | `Person` (life_model.people.person) | `family` | `family`, `name`, `age`, `retirement_age`, `spending` | `*gender=GenderAtBirth.OTHER`, `*mortality_mode=MortalityMode.IMMORTAL`, `*death_age=None`, `*state=None`, `*country=None`, `*jurisdiction=None`, `*birth=None`, `*residency=None`, `*citizenships=None`, `*unpaid_bills_debt=0.0`, `*birth_day=None`, `*prior_residence=None` |
 | `Spending` (life_model.people.person) | `model` | `model` | `base_annual=0`, `growth_pct=0`, `*categories=None`, `*schedule=None`, `*jurisdiction=None`, `*currency=None`, `*survivor_pct=0.0` |
-| `Job` (life_model.work.job) | `owner` | `owner`, `*company`, `*salary` | `*role='Employee'`, `*start_year=None`, `*end_year=None`, `*bonus=None`, `*raises=None`, `*payroll=None`, `*jurisdiction=None`, `*currency=None`, `*remote_from=None`, `*detached=False`, `*covered_by_agreement=None` |
-| `SelfEmployment` (life_model.work.job) | `owner` | `owner`, `*company`, `*salary` | `*role='Owner'`, `*start_year=None`, `*end_year=None`, `*raises=None`, `*expenses_annual=0.0`, `*sep_account=None`, `*plan_contribution_percent=0.0`, `*sstb=False`, `*jurisdiction=None`, `*currency=None`, `*remote_from=None` |
+| `Job` (life_model.work.job) | `owner` | `owner`, `*company`, `*salary` | `*role=None`, `*pay=None`, `*start_year=None`, `*end_year=None`, `*bonus=None`, `*raises=None`, `*payroll=None`, `*jurisdiction=None`, `*currency=None`, `*remote_from=None`, `*detached=False`, `*covered_by_agreement=None` |
+| `BusinessProfit` (life_model.work.pay) |  | — | `*expenses_annual=0.0`, `*sep_account=None`, `*plan_contribution_percent=0.0`, `*sstb=False` |
 | `Salary` (life_model.work.job) | `model` | `model`, `*base_annual` | `*raise_pct=0`, `*bonus_pct=0`, `*bonus_month=None`, `*bonus=None`, `*raises=None` |
 | `StockPlan` (life_model.work.stock) | `job` | `job` | `*signon_value=0.0`, `*refresher_value=0.0`, `*refresher_start_year=1`, `*refresher_growth_pct=0.0`, `*schedule=None`, `*signon_schedule=None`, `*disposition='sell'`, `*growth_pct=None`, `*brokerage_account=None`, `*options=None`, `*existing_grants=None` |
 | `Bonus` (life_model.work.job) |  | — | `target_pct=0.0`, `fixed_annual=0.0`, `range_pct=None`, `signon=0.0` |

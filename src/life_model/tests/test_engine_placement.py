@@ -24,7 +24,8 @@ from ..insurance.general_insurance import Insurance
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
-from ..work.job import Job, Salary, SelfEmployment
+from ..work.job import Job, Salary
+from ..work.pay import BusinessProfit, Wages
 from ..work.stock import ESPP, StockPlan
 
 
@@ -91,17 +92,26 @@ class TestWork(unittest.TestCase):
         self.model = LifeModel(start_year=2026, end_year=2026)
         self.person = _person(self.model)
 
-    def test_a_business_is_a_job_with_expenses(self):
-        business = SelfEmployment(
-            self.person, company="Alex Shop", salary=Salary(self.model, base_annual=90_000), expenses_annual=30_000
-        )
-        self.assertIsInstance(business, Job)
-        self.assertEqual((business.kind, business.net_profit()), ("self_employed", 60_000))
-        self.assertNotIn("payroll", inspect.signature(SelfEmployment.__init__).parameters)
-        job = Job(self.person, company="Example Co", salary=Salary(self.model, base_annual=1))
-        self.assertEqual(job.kind, "w2")
+    def _job(self, base: float = 1, **kwargs) -> Job:
+        return Job(self.person, company="Example Co", salary=Salary(self.model, base_annual=base), **kwargs)
+
+    def test_a_job_is_one_class_however_it_pays(self):
+        business = self._job(90_000, pay=BusinessProfit(expenses_annual=30_000))
+        job = self._job()
+        self.assertEqual((type(business), type(job)), (Job, Job))
+        self.assertEqual(Job.__subclasses__(), [])
+        self.assertEqual((business.self_employed, business.role, business.pay.net_profit), (True, "Owner", 60_000))
+        self.assertEqual((job.self_employed, job.role, type(job.pay)), (False, "Employee", Wages))
         for name in ("expenses_annual", "sep_account", "sstb", "net_profit"):
             self.assertFalse(hasattr(job, name), name)
+            self.assertFalse(hasattr(job.pay, name), name)
+
+    def test_a_pay_arrangement_belongs_to_one_job(self):
+        pay = BusinessProfit()
+        self._job(pay=pay)
+        with self.assertRaisesRegex(ValueError, "one job"):
+            self._job(pay=pay)
+        self.assertEqual(len(self.person.jobs), 1)
 
     def test_a_stock_purchase_plan_is_apart_from_the_grants(self):
         job = Job(self.person, company="Example Co", salary=Salary(self.model, base_annual=1))
@@ -109,7 +119,7 @@ class TestWork(unittest.TestCase):
         self.assertIs(job.espp, espp)
         self.assertIsNone(job.stock_plan)
         self.assertIs(StockPlan(job).job, job)
-        business = SelfEmployment(self.person, company="Alex Shop", salary=Salary(self.model, base_annual=1))
+        business = self._job(pay=BusinessProfit())
         with self.assertRaisesRegex(ValueError, "employee"):
             ESPP(business, contribution_pct=5)
 

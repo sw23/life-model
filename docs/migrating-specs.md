@@ -437,7 +437,10 @@ Code that builds specs as dicts can call `migrate_data(data)`, which returns the
 | `policy.marketplace`, `policy.elimination_months` and the other terms | `policy.coverage.marketplace`, `policy.coverage.elimination_months` |
 | `policy.start_disability_claim()`, `.disability_claim`, `.stat_disability_benefits` | `policy.coverage.open_claim()`, `.claim`, `.benefits_paid` |
 | `MedicalCosts.health_policy()` | `MedicalCosts.health_coverage()` |
-| `Job(kind="self_employed", ...)` | `SelfEmployment(...)`, a `Job` |
+| `Job(kind="self_employed", expenses_annual=, sep_account=, plan_contribution_percent=, sstb=)` | `Job(pay=BusinessProfit(expenses_annual=, sep_account=, plan_contribution_percent=, sstb=))` (`life_model.work.pay`) |
+| `job.kind == "self_employed"`, `job.kind == "w2"` | `job.self_employed`, `not job.self_employed` |
+| `job.sep_account`, `job.net_profit()` and a business's other terms | `job.pay.sep_account`, `job.pay.net_profit` |
+| `life_model.registry.JobRegistry` and the other registry classes | `life_model.registry.PersonRegistry` |
 | `StockPlan(job, espp=ESPP(contribution_pct=10))` | `ESPP(job, contribution_pct=10)`, read back as `job.espp` |
 | `Person(widowed_year=2025)` | `person.spouse_death_year = 2025` |
 | `Person(estimated_payments=EstimatedPayments(...))` | `person.estimated_payments = EstimatedPayments(...)` |
@@ -456,8 +459,8 @@ Code that builds specs as dicts can call `migrate_data(data)`, which returns the
 | `life_model.countries.us.cross_border.us_setting(person, name)` | `us_election(person, name, year)` |
 | `ForeignIncomeExclusion.elected(person, country)` | `ForeignIncomeExclusion.elected(person, country, year)` |
 
-The `Type` column of the agent frame is the class name, so it now reads `SelfEmployment` or `ESPP` for those agents, where it read `Job` or `StockPlan`. A
-filter on the old names needs the new ones too. A job with both grants and a purchase plan has a row for each.
+The `Type` column of the agent frame is the class name, so it now reads `ESPP` for a stock purchase plan, which was part
+of a `StockPlan`. A job with both grants and a purchase plan has a row for each.
 
 The engine's other names are unchanged: `person.social_security` on a built `Person` is still their Social Security agent,
 and `person.filing_status` can still be read and set.

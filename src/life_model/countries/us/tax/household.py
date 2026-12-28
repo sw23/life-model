@@ -551,7 +551,7 @@ def active_participant(member: "Person") -> bool:
     for job in member.jobs:
         if job.retired:
             continue
-        if getattr(job, "retirement_account", None) is not None or getattr(job, "sep_account", None) is not None:
+        if job.retirement_account is not None or getattr(job.pay, "sep_account", None) is not None:
             return True
     return False
 
