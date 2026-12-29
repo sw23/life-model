@@ -972,7 +972,9 @@ class SocialSecurity(LifeModelAgent):
         start = self.entitlement_period
         if start > period or start >= self._fra_period():
             # All the credits count for a widow(er) at once, those of the year of the death too (20 CFR 404.313(e)(1)).
-            return pia * self._delayed_credit_factor(min(start, period)), math.inf
+            # The increase is cut to the dime before a reduction is taken from the sum (20 CFR 404.313(b)(1)). The PIA is
+            # a multiple of 10 cents, so cutting the sum does that.
+            return _to_the_dime(pia * self._delayed_credit_factor(min(start, period))), math.inf
         least = self.model.config.social_security.survivor_limit_percent / 100
         return pia, pia * max(self.claim_adjustment(), least)
 

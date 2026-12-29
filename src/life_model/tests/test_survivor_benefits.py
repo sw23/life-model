@@ -131,6 +131,14 @@ class TestAmount(unittest.TestCase):
         # Born July 1963, survivor FRA 67, starting at 63: 48 of 84 months x 28.5% off 3,600: 3,013.71.
         self.assertEqual(self._survivor("1957-05", 69, (2026, 5), (2027, 1), "1963-07", 63, b_survivor=63), 3013)
 
+    def test_the_delayed_credits_are_cut_to_the_dime_before_the_reduction(self):
+        # PIA 2,440, FRA 66 and 2 months, claimed at 70: 46 credits of 2/3% are 748.27, cut to 748.20 (20 CFR
+        # 404.313(b)(1)): 3,188.20. 48 of 84 months early x 28.5% is 519.22, raised to 519.30: 2,668.90, paid as 2,668.
+        people = [_person("a", "1955-02", 70, pia=2440), _person("b", "1963-03", 70, pia=300)]
+        checks = _run(people, 2026, _death(2026, 2))[1]
+        self.assertEqual(checks["a", 2026, 1], 3188)
+        self.assertEqual(checks["b", 2026, 3], 2668)
+
     def test_the_limit_caps_the_reduced_benefit(self):
         # Starting 12 of 84 months early, 95.93% of the PIA, is still over the limit of 82.5%.
         self.assertEqual(self._survivor("1963-11", 62 + 2 / 12, (2033, 11), (2034, 6), "1967-12", 70), 2475)
