@@ -136,13 +136,13 @@ Builds: `config.economy`.
 
 ## StochasticEconomy
 
-Distribution parameters for ``mode: stochastic`` (all optional; percentages).
+Distribution parameters for ``mode: stochastic`` (all optional; percentages). A mean is the average of single years, not a long-run compound growth rate: money typically grows by less, at a 15% volatility by about 1.2 points a year (docs/configuration.md, "Average return and growth").
 
 Builds: `config.economy.stochastic`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `equity_mean_pct` | number (optional) | percent | — |  | Mean equity return. |
+| `equity_mean_pct` | number (optional) | percent | — |  | Mean equity return: the average of single years. When your figure is a long-run compound growth rate, enter more: 8.2 for 7% a year at the packaged 15% volatility. |
 | `equity_vol_pct` | number (optional) | percent | — |  | Equity volatility. |
 | `bond_mean_pct` | number (optional) | percent | — |  | Mean bond return. |
 | `bond_vol_pct` | number (optional) | percent | — |  | Bond volatility. |
@@ -527,11 +527,11 @@ Builds: `BrokerageAccount`.
 | `id` | string (optional) |  | — |  | Optional identifier for this account, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `company` | string |  | `"Brokerage"` | `BrokerageAccount.company` | Brokerage name. |
 | `balance` | number (optional) | money | — | `BrokerageAccount.balance` | Balance, seeded as one lot with basis equal to the balance (no embedded gain). Mutually exclusive with lots. |
-| `lots` | list[[TaxLot](#taxlot)] (optional) |  | — | `BrokerageAccount.lots` | Opening tax lots (value, cost basis, acquired year and month). |
+| `lots` | list[[TaxLot](#taxlot)] (optional) |  | — | `BrokerageAccount.lots` | Opening tax lots (value, cost basis, acquired year and month), in any order: a sale takes the earliest acquired first (first in, first out), and lots of one month in the order listed. |
 | `security` | string (optional) |  | — | `BrokerageAccount.security` | The security the account holds (a fund's ticker), carried by its lots: a tax system that pools identical property (Canada's adjusted cost base) pools the person's accounts that name the same security. Unset: the account is its own fund. |
 | `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `BrokerageAccount.growth_pct` | Total annual return; 'economy' follows the equity return (and varies under stochastic runs). |
 | `dividend_yield_pct` | number (optional) | percent | — | `BrokerageAccount.dividend_yield_pct` | Qualified-dividend yield carved out of the total return (the rest is untaxed price growth). Unset: the configured accounts.brokerage.dividend_yield, which is 0 in the packaged defaults (pure price appreciation, no dividends); enter the fund's yield from the statement. |
-| `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
+| `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. In a brokerage account the yearly rebalancing shows no taxable gain: the account is taxed as one balanced fund, whose capital gain distributions are left out. For separate funds, enter one account per fund, each at 100% of its asset class (e.g. {bond: 100}): each fund's gains are then taxed from its own lots when it is sold, and nothing rebalances between the accounts. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
 | `reinvest_dividends` | boolean |  | `True` | `BrokerageAccount.reinvest_dividends` | False pays dividends to the bank instead. |
 | `joint` | boolean |  | `False` | `BrokerageAccount.joint_owner` | Owned jointly with this person's spouse (a marriage in relationships in effect at the start); list it once, under either spouse (that spouse's waterfall sells it). Dividends and realized gains are split half and half between the spouses' returns, and at a death it passes to the survivor outside the estate with the decedent's half of the basis moved to its value, or all of it when it is community_property. An account that is not joint is taken as its owner's separate property, in every state. |
@@ -548,7 +548,7 @@ One brokerage tax lot.
 | `value` | number | money | **required** |  | Market value at the as-of date. |
 | `cost_basis` | number | money | **required** |  | Cost basis. |
 | `acquired_year` | integer (optional) | year | — |  | Year acquired (long-term once held a year). Defaults to the start year. |
-| `acquired_month` | integer (optional) |  | — |  | Month acquired (defaults to January of an earlier year, else the first simulated month). |
+| `acquired_month` | integer (optional) |  | — |  | Month acquired (defaults to January of an earlier year, else the first simulated month). Lots are sold in order of year and month, so give the month of lots bought in one year. |
 
 ## Job401k
 

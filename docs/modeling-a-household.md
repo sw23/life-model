@@ -38,7 +38,7 @@ units are in [units-and-conventions.md](units-and-conventions.md).
 | Budget or bank history | `spending.amount_annual` (living costs, excluding housing, debt payments, taxes and the costs the model adds itself, such as children's cost bands), `growth_pct`; optional `categories` (`amount_annual` or `amount_monthly`, `essential`, `start_year`/`end_year`) and an age `schedule` (a retirement spending smile). **Spending is per person and adds up across the household**: give the whole budget on one spouse (leave the other's `spending` out) or split it. At a death the deceased's budget ends and the survivor keeps only their own, unless the deceased's `spending.survivor_pct` passes a share (two spouses with equal budgets at 40 leave the survivor 70% of the couple's spending; with the whole budget on one spouse, set it on that spouse) |
 | Bank statements | `accounts[]` `kind: bank`: `balance`, `interest_pct` (APR; `compounding: annual` for an APY), one `primary: true`; a joint account once, under either spouse, with `joint: true` (the other spouse then needs no bank account); an emergency fund as its own `reserve: true` account |
 | 401k statement | `kind: 401k`, `job:` (the job's `id`), `pretax_balance`, `roth_balance`, `pretax_contrib_pct`, `roth_contrib_pct`, `match_tiers` |
-| Brokerage statement | `kind: brokerage` with `lots` (`value`, `cost_basis`, `acquired_year`) or a single `balance`; `joint: true` for a joint account. At the first death half of a joint account's `cost_basis` moves to its value, or all of it in a community property state (AZ, CA, ID, LA, NV, NM, TX, WA, WI); set `community_property` when the state the couple lived in at the start does not tell. An account in one name is taken as that person's separate property in every state: list community property as `joint: true` |
+| Brokerage statement | `kind: brokerage` with `lots` (`value`, `cost_basis`, `acquired_year`, `acquired_month`: the oldest lot is sold first) or a single `balance`; separate stock and bond funds as one account per fund (see "Funds in a taxable account" below); `joint: true` for a joint account. At the first death half of a joint account's `cost_basis` moves to its value, or all of it in a community property state (AZ, CA, ID, LA, NV, NM, TX, WA, WI); set `community_property` when the state the couple lived in at the start does not tell. An account in one name is taken as that person's separate property in every state: list community property as `joint: true` |
 | Recurring contributions (a 529 from checking, an IRA) | `contribution_plans[]`: `account`, `amount_annual` / `pay_pct` / `max_out`, `start`, `end` or `until_age` (a 529 for a child stops the month before college unless `end` says otherwise); `stop_contribution` / `change_contribution` events |
 | IRA / HSA / 529 statements | `kind: traditional_ira`, `roth_ira`, `hsa`, `529` |
 | Mortgage statement | `housing[]` `kind: home`: `purchase_price`, `current_value`, `cost_basis`, `purchase_year`, `joint: false` when a married person owns it alone (a couple's home is otherwise taken as both spouses', which decides how its basis moves at a death), `mortgage` (`original_amount`, `rate_pct`, `term_years`, and `origination: YYYY-MM`, or the current `balance` with `remaining_months`; `payment_monthly` with `escrow_monthly` when the statement payment includes escrow, and `rate_compounding: semiannual` if the quoted annual rate compounds twice a year, and `pmi_monthly`, or `pmi: false` when there is none; `appraised_value` for a loan that refinanced an earlier one), `expenses` (property tax as `property_tax_annual` or % of an `assessed_value`, `insurance_annual`, maintenance, HOA) |
@@ -228,6 +228,38 @@ Every such heir gets the same ten years, which differs from the law in two cases
   model taxes them sooner than the law requires. For an account that is already inherited when the run starts, a larger `years` on the
   `inherited_pretax` entry comes closer.
 
+### Funds in a taxable account
+
+`allocation_pct` on a brokerage account (`{equity: 60, bond: 40}`) describes **one balanced fund**. The account
+returns to its target every December without a taxable gain, as inside such a fund, and a sale takes the
+account's oldest lots, whatever they are invested in. The capital gain distributions that a real balanced
+fund pays out, and that its holder is taxed on, are not modeled.
+
+If the household holds **separate funds**, enter one account per fund, each at 100% of its asset class and
+with its own lots:
+
+```yaml
+accounts:
+  - kind: brokerage
+    id: bond_fund
+    allocation_pct: {bond: 100}
+    lots:
+      - {value: 400000, cost_basis: 390000, acquired_year: 2021, acquired_month: 6}
+  - kind: brokerage
+    id: stock_fund
+    allocation_pct: {equity: 100}
+    lots:
+      - {value: 600000, cost_basis: 240000, acquired_year: 2012, acquired_month: 3}
+```
+
+Each fund's gains are then taxed from its own lots when it is sold. Nothing rebalances between the accounts, so
+their shares drift apart with the markets, and there is no event that sells one fund to buy another. When
+bills need a sale, the accounts are sold one after the other, in the alphabetical order of their `id`s: here all of
+the bond fund goes first.
+
+In a retirement account none of this matters: trades inside it are not taxed, so `allocation_pct` with several
+asset classes is right.
+
 ## 2. Validate
 
 ```bash
@@ -302,6 +334,11 @@ life-model compare my-models/household.yaml --set 'people[john].retirement_age=5
 The `stochastic` scenario draws correlated equity, bond and inflation rates every year; with
 `mortality: stochastic` lifespans vary too. The success rate is the share of trials in which the
 household never carried unpaid bills as new debt.
+
+The mean return of the random runs is an average of single years, so the median trial grows by less than
+the same figure does in a fixed run: about 5.8% a year for the packaged 7%. See
+[Average return and growth](configuration.md#average-return-and-growth) for what to enter when your figure
+is a long-run growth rate.
 
 ## 7. Reconcile against actuals
 

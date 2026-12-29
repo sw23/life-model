@@ -272,11 +272,20 @@ class Meta(SpecModel):
 
 
 class StochasticEconomy(SpecModel):
-    """Distribution parameters for ``mode: stochastic`` (all optional; percentages)."""
+    """Distribution parameters for ``mode: stochastic`` (all optional; percentages).
+
+    A mean is the average of single years, not a long-run compound growth rate: money typically grows by less, at a 15%
+    volatility by about 1.2 points a year (docs/configuration.md, "Average return and growth").
+    """
 
     CORE_CLASS = "config.economy.stochastic"
 
-    equity_mean_pct: Percent | None = spec_field(None, description="Mean equity return.", unit="percent")
+    equity_mean_pct: Percent | None = spec_field(
+        None,
+        description="Mean equity return: the average of single years. When your figure is a long-run compound growth "
+        "rate, enter more: 8.2 for 7% a year at the packaged 15% volatility.",
+        unit="percent",
+    )
     equity_vol_pct: NonNegativePercent | None = spec_field(None, description="Equity volatility.", unit="percent")
     bond_mean_pct: Percent | None = spec_field(None, description="Mean bond return.", unit="percent")
     bond_vol_pct: NonNegativePercent | None = spec_field(None, description="Bond volatility.", unit="percent")
@@ -975,6 +984,12 @@ _ALLOCATION_DESC = (
     "the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. "
     + _MARKET_DESC
 )
+_BROKERAGE_ALLOCATION_DESC = (
+    _ALLOCATION_DESC + " In a brokerage account the yearly rebalancing shows no taxable gain: the account is taxed as "
+    "one balanced fund, whose capital gain distributions are left out. For separate funds, enter one account per fund, "
+    "each at 100% of its asset class (e.g. {bond: 100}): each fund's gains are then taxed from its own lots when it is "
+    "sold, and nothing rebalances between the accounts."
+)
 _EXPENSE_DESC = "Fund expense ratio (percent a year), netted out of the return."
 
 
@@ -1142,7 +1157,9 @@ class TaxLot(SpecModel):
         None, description="Year acquired (long-term once held a year). Defaults to the start year.", unit="year"
     )
     acquired_month: Annotated[int, Field(ge=1, le=12)] | None = spec_field(
-        None, description="Month acquired (defaults to January of an earlier year, else the first simulated month)."
+        None,
+        description="Month acquired (defaults to January of an earlier year, else the first simulated month). Lots "
+        "are sold in order of year and month, so give the month of lots bought in one year.",
     )
 
 
@@ -1169,7 +1186,8 @@ class BrokerageAccount(SpecModel):
     )
     lots: list[TaxLot] | None = spec_field(
         None,
-        description="Opening tax lots (value, cost basis, acquired year and month).",
+        description="Opening tax lots (value, cost basis, acquired year and month), in any order: a sale takes the "
+        "earliest acquired first (first in, first out), and lots of one month in the order listed.",
         core="BrokerageAccount.lots",
     )
     security: str | None = spec_field(
@@ -1195,7 +1213,7 @@ class BrokerageAccount(SpecModel):
         core="BrokerageAccount.dividend_yield_pct",
     )
     allocation_pct: dict[AssetClass, float] | None = spec_field(
-        None, description=_ALLOCATION_DESC, unit="percent", core="Investment.allocation"
+        None, description=_BROKERAGE_ALLOCATION_DESC, unit="percent", core="Investment.allocation"
     )
     expense_ratio_pct: NonNegativePercent | None = spec_field(
         None, description=_EXPENSE_DESC, unit="percent", core="Investment.expense_ratio_pct"

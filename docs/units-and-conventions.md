@@ -49,7 +49,9 @@ month.
   whatever `compounding` says.
 - **Investment growth** (`growth_pct` on brokerage, IRAs, 401k, HSA, 529, trusts; the economy's
   returns): an effective annual rate (APY), applied monthly as `(1 + rate)^(1/12) - 1`, so twelve
-  months compound to the annual rate and money grows from the month it arrives.
+  months compound to the annual rate and money grows from the month it arrives. The means of random runs
+  (`economy.stochastic`) are averages of single years instead, and money typically grows by less: see
+  [Average return and growth](configuration.md#average-return-and-growth).
 
 ## Dollars: nominal vs real
 
@@ -272,7 +274,7 @@ children's ages for the credits. The qualified charitable distribution's 70½ is
 | Spending | A twelfth of base and of each annual category (monthly categories in full); one-time expenses in the month they are added; a schedule step in the month the age is reached; part of it charged to a card with `spending_charge_pct` | The base and categories escalate at year end |
 | Housing | A twelfth of property tax (a percent of the market or assessed value, or a dollar bill), insurance, upkeep, HOA and PMI (until 80% of the original value, which is the price or a refinance's appraisal, by balance, 78% by the original schedule, or the term's midpoint); one mortgage payment; rent | Home appreciation, the assessed value (capped), and the expense and rent escalators at year end |
 | Loans and cards | One payment each (amortization one period per month) plus any `extra_principal_monthly`; a home equity line's interest-only payment | Deferment interest capitalizes at year end (and repayment starts after `deferment_until`); a RAP payment, one for all of a borrower's loans on the plan, is set from the last return's AGI and dependents, and on a joint return from the borrower's share of the couple's federal student debt |
-| Investments | Growth at the month's rate (401k, IRAs, HSA, brokerage, 529, trusts, annuities), an allocation's blend drifting with the classes' returns, net of the expense ratio | Allocations rebalance at year end; a DAF's growth, fee and grant; the legacy yearly HSA employer contribution at year start (while employed) |
+| Investments | Growth at the month's rate (401k, IRAs, HSA, brokerage, 529, trusts, annuities), an allocation's blend drifting with the classes' returns, net of the expense ratio | Allocations rebalance at year end (in a brokerage account with no taxable gain: see "Funds in a taxable account" in [Modeling a household](modeling-a-household.md)); a DAF's growth, fee and grant; the legacy yearly HSA employer contribution at year start (while employed) |
 | Brokerage dividends | Quarterly (March, June, September, December), or monthly (`accounts.brokerage.dividend_frequency`) | |
 | Bank interest | Monthly | |
 | Social Security, pensions, annuities | One payment a month (from the claim or eligibility month; Social Security in whole dollars, each benefit cut down; a spousal benefit once both spouses claim; earnings-test withholding, from the checks after the test, takes whole checks); a pension's lump sum in its start month | Pension COLA and service credit at year end; Social Security's PIA (with COLAs, on the earnings through the year before) is set once a year, the early reduction again at FRA after months the earnings test charged, and the delayed credits of the year of the claim count from the next January or from 70; the earnings test at year end, or at FRA in that year |

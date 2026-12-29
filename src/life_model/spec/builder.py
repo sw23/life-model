@@ -275,20 +275,20 @@ def canonical(spec: s.HouseholdSpec) -> s.HouseholdSpec:
     ``dump(canonical(spec))`` is what :func:`~life_model.spec.extract.spec_from_model` reproduces
     for a freshly built model, and two specs that differ only in list order canonicalize equally.
     Collections of entities are sorted; ordered values keep their order (vesting schedules, trust
-    beneficiaries, marriage spouses), except brokerage lots, which are sold FIFO and so are put in
-    acquisition order.
+    beneficiaries, marriage spouses), except brokerage lots, which are sold FIFO and so are put in the
+    order they were acquired in (year and month; lots of one month keep their order).
     """
+    from ..account.brokerage import acquisition_date
+    from .residence import start_month
+
     by_id = {p.id: p for p in spec.people}
-    start = spec.meta.start_year
+    start = (spec.meta.start_year, start_month(spec.meta) % 12 + 1)
 
     def lots_in_acquisition_order(account):
-        # Lots are sold FIFO, so their canonical order is acquisition order (the real FIFO order).
+        # The order BrokerageAccount keeps them in, so that a built model extracts to the canonical spec.
         if not isinstance(account, s.BrokerageAccount) or not account.lots:
             return account
-        lots = sorted(
-            account.lots,
-            key=lambda lot: (lot.acquired_year if lot.acquired_year is not None else start, lot.cost_basis, lot.value),
-        )
+        lots = sorted(account.lots, key=lambda lot: acquisition_date(lot.acquired_year, lot.acquired_month, start))
         return account.model_copy(update={"lots": lots})
 
     people = []
@@ -919,24 +919,15 @@ class _Builder:
                 **_situs(account),
             )
         if kind == "brokerage":
-            from ..account.brokerage import BrokerageAccount, Lot
+            from ..account.brokerage import BrokerageAccount, Lot, acquisition_date
 
             lots = None
             if account.lots is not None:
-                lots = [
-                    Lot(
-                        lot.value,
-                        lot.cost_basis,
-                        None
-                        if lot.acquired_year is None
-                        else (
-                            f"{lot.acquired_year:04d}-{lot.acquired_month:02d}"
-                            if lot.acquired_month is not None
-                            else lot.acquired_year
-                        ),
-                    )
-                    for lot in account.lots
-                ]
+                now = (self.model.year, self.model.month)
+                lots = []
+                for lot in account.lots:
+                    year, month = acquisition_date(lot.acquired_year, lot.acquired_month, now)
+                    lots.append(Lot(lot.value, lot.cost_basis, f"{year:04d}-{month:02d}"))
             return BrokerageAccount(
                 person,
                 company=account.company,
