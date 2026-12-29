@@ -585,7 +585,9 @@ def finish_federal(
 
 def _round_ira_limit(amount: float, *, floor_200: bool = True) -> float:
     """§219(g)(2)(C) / §408A(c)(3)(A): a phased-down limit is rounded up to the next $10, and is at
-    least $200 while not fully phased out."""
+    least $200 while not fully phased out. The amount is taken to the cent first, so that floating-point residue does
+    not round a multiple of $10 up."""
+    amount = round(amount, 2)
     if amount <= 0:
         return 0.0
     rounded = -(-amount // 10) * 10

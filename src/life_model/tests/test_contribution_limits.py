@@ -17,6 +17,7 @@ import unittest
 from ..account.bank import BankAccount
 from ..config.financial_config import FinancialConfig
 from ..countries.us.agents.job401k import Job401kAccount
+from ..countries.us.tax.household import _round_ira_limit
 from ..countries.us.tax.self_employment import self_employed_plan_contribution, self_employment_tax
 from ..invariants import check_model
 from ..lifeevents import LifeEvent, LifeEvents
@@ -305,6 +306,15 @@ class TestRothCatchUp(unittest.TestCase):
         self.assertEqual([config.tax_year(y).roth_catch_up_wage_threshold for y in (2025, 2026)], [None, 150_000])
         # 26 CFR 1.414(v)-2(a)(3): an increase is rounded to the next lower multiple of 5,000.
         self.assertEqual(config.tax_year(2028, inflation_factor=1.06).roth_catch_up_wage_threshold, 155_000)
+
+
+class TestPhasedOutIRALimit(unittest.TestCase):
+    def test_an_exact_multiple_of_ten_stays(self):
+        # IRC §219(g)(2)(C); Pub. 590-A Worksheet 1-2: rounded up only when it is not a multiple of 10.
+        for amount, limit in ((3_500, 3_500), (3_500.0000000001, 3_500), (3_499.9999999999, 3_500), (3_500.01, 3_510)):
+            with self.subTest(amount=amount):
+                self.assertEqual(_round_ira_limit(amount), limit)
+        self.assertEqual([_round_ira_limit(amount) for amount in (0, 1e-10, 50)], [0, 0, 200])
 
 
 if __name__ == "__main__":

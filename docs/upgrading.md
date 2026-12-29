@@ -69,6 +69,7 @@ its owner, name and price can be given by position.
 - **High earners' catch-up deferrals** go into the Roth part of the 401(k) from 2026, as the law now requires when the
   employer paid more than $150,000 the year before. At 55 that is $8,000 a year that is taxed now and not in retirement. The
   rule needs the year before, so it does not apply in a run's first year.
+- **A phased-out IRA limit** that comes to an exact multiple of $10 is no longer rounded up by another $10.
 - **Several traditional IRAs** share one required minimum distribution. Each still figures its own, but a withdrawal from
   one now counts toward the total of all, so splitting the money into several IRAs no longer changes what is paid out. A
   qualified charitable distribution larger than one IRA's minimum counts for the others too. A Roth conversion from one
