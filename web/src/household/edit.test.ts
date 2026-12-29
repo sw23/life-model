@@ -288,6 +288,7 @@ describe("household edits", () => {
   it("removes the sale of a home with the event that buys it", () => {
     const bought = addEvent(newHousehold(2026), "buy_home", "CA") as Household;
     expect(housingChoices(bought, "home")).toHaveLength(1);
+    expect(bought.events?.[0].down_payment).toBe(60000);
     const sold = addEvent(bought, "sell_home", "CA") as Household;
     expect(removeEvent(sold, 0)).toEqual(newHousehold(2026));
   });

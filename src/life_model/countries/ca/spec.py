@@ -11,8 +11,9 @@ Canada contributes:
 * the public pension entry ``ca_cpp`` (the CPP statement), an item of ``people[].public_pensions`` (Old Age Security
   has none: it counts the person's residence, ``people[].prior_residence`` included);
 * the tax election ``pension_split``, an item of ``tax_elections``;
-* the blocks on a home (``housing[].canada``, ``CanadaHome``: the first-time buyer, the municipality) and on a job
-  (``jobs[].canada``, ``CanadaJob``: the pension adjustment), delivered to the built home or job;
+* the blocks on a home (``housing[].canada``, ``CanadaHome``: the municipality), on a home purchase (a ``buy_home``
+  event's ``canada``, ``CanadaHomePurchase``: the first-time buyer) and on a job (``jobs[].canada``, ``CanadaJob``: the
+  pension adjustment), delivered to the built home, its purchase or the job;
 * the registered account kinds ``rrsp``, ``spousal_rrsp``, ``rrif``, ``tfsa``, ``fhsa``, ``lira`` and ``rpp_dc``,
   written ``{kind: <code>, country: CA}``;
 * the events ``convert_rrsp_to_rrif`` and ``hbp_withdrawal``, with their builders
@@ -46,7 +47,7 @@ def fragment() -> Any:
         country="CA",
         region_help=REGION_HELP,
         block_field="canada",
-        item_blocks={"Home": m.CanadaHome, "Job": m.CanadaJob},
+        item_blocks={"Home": m.CanadaHome, "BuyHomeEvent": m.CanadaHomePurchase, "Job": m.CanadaJob},
         account_kinds=tuple(kind.code for kind in CA_ACCOUNT_KINDS),
         events=(m.ConvertRrspToRrifEvent, m.HbpWithdrawalEvent),
         event_builders=EVENT_BUILDERS,

@@ -88,7 +88,6 @@ class TestRegistry(unittest.TestCase):
             name="Test House",
             purchase_price=400000,
             value_growth_pct=3.0,
-            down_payment=100000,
             mortgage=mortgage,
             expenses=expenses,
         )

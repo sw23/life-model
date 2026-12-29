@@ -2377,7 +2377,8 @@ class HomeExpenses(SpecModel):
 
 @situs_fields("home")
 class Home(SpecModel):
-    """An owned home (optionally with a mortgage)."""
+    """An owned home (optionally with a mortgage). One in ``housing`` is owned when the run starts; a ``buy_home`` event
+    buys one, and has what the purchase costs."""
 
     CORE_CLASS = "Home"
 
@@ -2396,15 +2397,6 @@ class Home(SpecModel):
         unit="percent",
         core="Home.value_yearly_increase",
         typical_above_one=True,
-    )
-    down_payment: NonNegativeMoney = spec_field(
-        0.0, description="Down payment.", unit="money", core="Home.down_payment"
-    )
-    purchase: bool = spec_field(
-        False,
-        description="True: bought at the start (down payment and closing costs are paid from the owner's accounts). "
-        "False: already owned, no cash changes hands.",
-        core="Home.purchase",
     )
     mortgage: Mortgage | None = spec_field(None, description="The mortgage, if any.")
     expenses: HomeExpenses = spec_field(description="Recurring ownership costs.")
@@ -2426,12 +2418,6 @@ class Home(SpecModel):
         "home owned before the start: the test passes).",
         unit="year",
         core="Home.purchase_year",
-    )
-    closing_cost_pct: NonNegativePercent | None = spec_field(
-        None,
-        description="Closing costs of a purchase, percent of the price (configured default when unset).",
-        unit="percent",
-        core="Home.closing_cost_percent",
     )
 
 
@@ -3632,10 +3618,19 @@ class HomeCashFunding(SpecModel):
 
 
 class BuyHomeEvent(EventBase):
-    """Buy a home: down payment and closing costs are paid from the person's accounts."""
+    """Buy a home: the down payment and closing costs are paid from the household's accounts."""
 
     action: Literal["buy_home"]
-    home: Home = spec_field(description="The home bought ('purchase' is forced true).")
+    home: Home = spec_field(description="The home bought, with the mortgage that pays for the rest of the price.")
+    down_payment: NonNegativeMoney = spec_field(
+        0.0, description="Down payment.", unit="money", core="HomePurchase.down_payment"
+    )
+    closing_cost_pct: NonNegativePercent | None = spec_field(
+        None,
+        description="Closing costs, percent of the price (configured default when unset).",
+        unit="percent",
+        core="HomePurchase.closing_cost_pct",
+    )
     cash_funding: HomeCashFunding | None = spec_field(
         None, description="Optional rule that sets the down payment, closing costs and mortgage from bank cash."
     )
@@ -3645,8 +3640,8 @@ class BuyHomeEvent(EventBase):
         funding = self.cash_funding
         if funding is None:
             return self
-        if self.home.down_payment or self.home.mortgage is not None or self.home.closing_cost_pct is not None:
-            raise ValueError("cash_funding supplies home.down_payment, home.mortgage and home.closing_cost_pct")
+        if self.down_payment or self.home.mortgage is not None or self.closing_cost_pct is not None:
+            raise ValueError("cash_funding supplies down_payment, closing_cost_pct and home.mortgage")
         price = Decimal(str(self.home.purchase_price))
         if not price.is_finite() or price <= 0 or price != price.quantize(Decimal("0.01")):
             raise ValueError("A cash-funded purchase needs a positive price in whole cents")

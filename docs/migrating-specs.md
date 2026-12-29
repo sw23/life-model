@@ -28,8 +28,8 @@ life-model validate my-models/household.yaml
 - Comments and layout are kept: a comment moves with the field it is on. The script checks that the edited text reads
   back as exactly the migrated data. When it cannot edit a layout (a person written on one line, YAML anchors), it
   writes the file out again without comments, and says so.
-- The migration does not change results. Every shipped example and golden household gives identical output in both
-  formats.
+- The migration does not change results, with one exception: a home with `purchase: true`
+  (see "Buying a home" below). Every shipped example and golden household gives identical output in both formats.
 - A file of actual records (`reconcile --actuals FILE`) is migrated by the same command.
 - A file that is already in format 2 is left as it is, so running the command twice is safe.
 
@@ -68,6 +68,10 @@ uses one of the moved fields.
 | `filing_status: joint` | Nothing: a married couple files jointly without an election |
 | `housing[].pmi`, `housing[].pmi_monthly` | The same field on `housing[].mortgage` |
 | `housing[].mortgage.start_year` | `housing[].mortgage.origination` (`YYYY-MM`), where it had an effect |
+| `housing[]` with `purchase: true` | A `buy_home` event in the first month |
+| `home.down_payment`, `home.closing_cost_pct` of a `buy_home` event | The same field of the event |
+| `home.canada.first_time_buyer` of a `buy_home` event | `canada.first_time_buyer` of the event |
+| `down_payment`, `closing_cost_pct` and `purchase: false` of a home already owned | Gone: they set nothing |
 | `jobs[].stock_plan.espp_*` | `jobs[].espp`, without the prefix |
 | `accounts[].company_match_pct: 50` | `accounts[].match_tiers: [{match_pct: 50, up_to_pay_pct: 100}]` |
 | `accounts[].match_on_bonus` | `accounts[].bonus_is_plan_pay` |
@@ -257,6 +261,50 @@ people:
 `start_year` was read only when the mortgage gave no balance, no `payments_made` and no `origination`. There the script
 writes January of that year as the `origination`, which is what it meant. Anywhere else it set nothing, and the script
 drops it and says so. If the statement has the origination month, add it.
+
+### Buying a home
+
+```yaml
+# Format 1
+meta: {start_year: 2026}
+people:
+  - id: alex
+    housing:
+      - {kind: home, id: house, purchase_price: 300000, purchase: true, down_payment: 60000, closing_cost_pct: 3,
+         expenses: {property_tax_pct: 1}}
+events:
+  - action: buy_home
+    person: alex
+    at: {year: 2030}
+    home: {kind: home, id: cabin, purchase_price: 100000, down_payment: 100000, expenses: {property_tax_pct: 1}}
+
+# Format 2
+meta: {start_year: 2026}
+people:
+  - id: alex
+events:
+  - action: buy_home
+    person: alex
+    at: {year: 2026}
+    home: {kind: home, id: house, purchase_price: 300000, expenses: {property_tax_pct: 1}}
+    down_payment: 60000
+    closing_cost_pct: 3
+  - action: buy_home
+    person: alex
+    at: {year: 2030}
+    home: {kind: home, id: cabin, purchase_price: 100000, expenses: {property_tax_pct: 1}}
+    down_payment: 100000
+```
+
+A home in `housing` is one the person already owns, so what it once cost to buy is not asked. `purchase_price` and
+`purchase_year` stay on the home: mortgage insurance and the tax on a sale depend on them.
+
+**Results can change for a home with `purchase: true`.** Format 1 paid for it while the household was still being set
+up, before the spouse's accounts were there, so it could draw on the buyer's retirement account, with its tax and
+penalty, while the spouse had cash. The event pays from the accounts of both.
+
+The script stops when a HELOC or a bridge line in `debts` is on a home with `purchase: true`: the line cannot come
+before the home. Write the home as already owned, without `purchase`, and lower the bank balance by what was paid.
 
 ### What a business puts in its owner's plan
 
@@ -458,6 +506,10 @@ Code that builds specs as dicts can call `migrate_data(data)`, which returns the
 | `Marriage(filing_status="separate")` (spec) | `spec.tax_elections`, an election of `married_filing_separately` |
 | `GeneralInsurance(kind="health")` (spec), `"disability"` or `"ltc"` | `HealthInsurance`, `DisabilityInsurance`, `LongTermCareInsurance` |
 | `Home(pmi=, pmi_monthly=)` (engine) | `Mortgage(pmi=, pmi_monthly=)` |
+| `Home(down_payment=60000, purchase=True, closing_cost_percent=3, cash_only=True)` (engine) | `Home(purchase=HomePurchase(down_payment=60000, closing_cost_pct=3, cash_only=True))`; without `purchase`, the home is already owned |
+| `Home(person, "House", 300000, 3.0, 60000, mortgage, expenses)` | `Home(person, "House", 300000, value_growth_pct=3.0, mortgage=mortgage, expenses=expenses)`: only the first three can go without a name |
+| `home.down_payment`, `home.closing_cost_percent` | `home.purchase.down_payment`, `home.purchase.closing_cost_pct` (`home.purchase` is None for a home not bought in the run) |
+| `spec.people[0].housing[0].down_payment`, `.closing_cost_pct`, `.purchase` | `BuyHomeEvent(down_payment=, closing_cost_pct=)` |
 | `Mortgage(renewal_state=MortgageRenewalState(...))` | `Mortgage(original_schedule=OriginalSchedule(...), acquisition_debt=, grandfathered_debt=)` |
 | `Donation(tax_deductible=)` | `Donation(qualified_charity=)` |
 | `Insurance(person, insurance_type=InsuranceType.AUTO, ...)` (engine) | `Insurance(person, coverage=InsuranceType.AUTO, ...)`; the old name works for one release, with a warning |

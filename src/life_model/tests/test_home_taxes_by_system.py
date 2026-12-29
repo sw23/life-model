@@ -57,7 +57,7 @@ def _owner(model: LifeModel, country: str | None, citizenships: list[str] | None
 
 def _sell(person: Person, price: float, value: float) -> Home:
     """A home bought before the run for ``price``, sold now at ``value`` with no selling costs."""
-    home = Home(person, "House", price, 0.0, price, None, _expenses(person.model))
+    home = Home(person, "House", price, value_growth_pct=0.0, mortgage=None, expenses=_expenses(person.model))
     home.home_value = value
     home.sell(selling_cost_percent=0.0)
     return home
@@ -148,7 +148,14 @@ class TestPropertyTaxInTheUSDeduction(unittest.TestCase):
         register_stub_countries(self)
         model = _model()
         abe = _owner(model, "ZZ", ["US", "ZZ"], "ZZD")
-        home = Home(abe, "House", 1_000_000, 0.0, 1_000_000, None, _expenses(model, property_tax_pct=1.0))
+        home = Home(
+            abe,
+            "House",
+            1_000_000,
+            value_growth_pct=0.0,
+            mortgage=None,
+            expenses=_expenses(model, property_tax_pct=1.0),
+        )
         self.assertEqual((home.currency, home.property_tax_for_year), ("ZZD", 10_000))
         self.assertAlmostEqual(salt_paid(abe), 2_500, places=6)
         self.assertAlmostEqual(salt_paid(abe, 1_000), 3_500, places=6)
@@ -157,7 +164,9 @@ class TestPropertyTaxInTheUSDeduction(unittest.TestCase):
     def test_a_dollar_home_s_property_tax_is_unchanged(self):
         model = LifeModel(start_year=2026, end_year=2027)
         lee = _owner(model, None, None, "USD")
-        home = Home(lee, "House", 400_000, 0.0, 400_000, None, _expenses(model, property_tax_pct=1.0))
+        home = Home(
+            lee, "House", 400_000, value_growth_pct=0.0, mortgage=None, expenses=_expenses(model, property_tax_pct=1.0)
+        )
         self.assertEqual(salt_paid(lee), home.property_tax_for_year)
 
 

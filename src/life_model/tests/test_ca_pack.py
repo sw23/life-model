@@ -258,6 +258,18 @@ class TestCountryDataIncomplete(unittest.TestCase):
         ]
         self.assertEqual(set(incomplete(validate_spec(data))), {"cross_border"})
 
+    def test_canadian_fields_of_a_non_residents_home_purchase_need_cross_border(self):
+        home = {"kind": "home", "id": "flat", "purchase_price": 500000, "expenses": {}}
+        event = {"action": "buy_home", "person": "alex", "at": {"year": 2026}, "home": home, "down_payment": 500000}
+        for block in (
+            {"canada": {"first_time_buyer": True}},
+            {"home": {**home, "canada": {"municipality": "Toronto"}}},
+        ):
+            with self.subTest(block=block):
+                data = minimal()
+                data["events"] = [{**event, **block}]
+                self.assertEqual(set(incomplete(validate_spec(data))), {"cross_border"})
+
     def test_a_home_block_reaches_the_home(self):
         """``housing[].canada`` is delivered to the built home, where the housing feature reads it."""
         from ..countries import item_block
@@ -268,9 +280,8 @@ class TestCountryDataIncomplete(unittest.TestCase):
             "id": "flat",
             "name": "Flat",
             "purchase_price": 500000,
-            "down_payment": 500000,
             "expenses": {"property_tax_pct": 0, "insurance_pct": 0},
-            "canada": {"first_time_buyer": True, "municipality": "Toronto"},
+            "canada": {"municipality": "Toronto"},
         }
         spec = loads(_minimal(person={"housing": [home]}))
         self.assertNotIn("country_data_incomplete", codes(validate_spec(spec)))
@@ -278,9 +289,7 @@ class TestCountryDataIncomplete(unittest.TestCase):
 
         model = build_model(spec, seed=1, check=False)
         flat = next(a for a in model.agents if getattr(a, "spec_id", None) == "flat")
-        self.assertEqual(
-            (item_block(flat, "CA").first_time_buyer, item_block(flat, "CA").municipality), (True, "Toronto")
-        )
+        self.assertEqual(item_block(flat, "CA").municipality, "Toronto")
 
     def test_a_non_resident_with_a_canadian_account_needs_cross_border(self):
         data = minimal()

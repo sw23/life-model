@@ -49,7 +49,6 @@ people:
     name: House
     purchase_price: 650000
     value_growth_pct: 0
-    purchase: false
     mortgage:
       original_amount: 520000
       balance: 480000

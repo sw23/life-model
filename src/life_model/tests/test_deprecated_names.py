@@ -63,7 +63,7 @@ class TestRemovedConstructorNames(unittest.TestCase):
             "Mortgage(start_date=)": lambda: Mortgage(original_amount=1, start_date=2026, term_years=1, rate_pct=1),
             "CreditCard(yearly_interest_rate=)": lambda: CreditCard(p, card_name="C", yearly_interest_rate=20),
             "HomeExpenses(hoa_amount=)": lambda: HomeExpenses(m, hoa_amount=1200),
-            "Home(person=)": lambda: Home(person=p, name="H", purchase_price=1, down_payment=0, mortgage=None),
+            "Home(person=)": lambda: Home(person=p, name="H", purchase_price=1, mortgage=None),
             "Apartment(monthly_rent=)": lambda: Apartment(p, name="A", monthly_rent=1500),
             "LifeInsurance(monthly_premium=)": lambda: LifeInsurance(
                 p, policy_type=LifeInsuranceType.TERM, death_benefit=1, monthly_premium=30

@@ -407,7 +407,7 @@ class TestAZYDMortgagePayoff(unittest.TestCase):
             model=model, property_tax_pct=0.0, insurance_pct=0.0, maintenance_annual=0, maintenance_growth_pct=0.0,
             improvement_annual=0, improvement_growth_pct=0.0, hoa_annual=0, hoa_growth_pct=0.0,
         )  # fmt: skip
-        Home(mia, "ZY House", 1_000_000, 0.0, 200_000, mortgage, expenses, purchase=False)
+        Home(mia, "ZY House", 1_000_000, value_growth_pct=0.0, mortgage=mortgage, expenses=expenses)
         self.assertEqual(mortgage.currency, "ZYD")
         owed = mortgage.principal
         self.assertAlmostEqual(owed, 800_000 - 11 * 800_000 / 360, places=4)

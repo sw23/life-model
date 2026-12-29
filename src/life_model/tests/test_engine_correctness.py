@@ -42,7 +42,6 @@ def _make_home(person, purchase_price=400000, mortgage_rate=4.5, appreciation=0.
         name="Test House",
         purchase_price=purchase_price,
         value_growth_pct=appreciation,
-        down_payment=100000,
         mortgage=mortgage,
         expenses=expenses,
     )

@@ -6,10 +6,10 @@
 import html
 import math
 from calendar import monthrange
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import ROUND_CEILING, ROUND_DOWN, Decimal
-from typing import TYPE_CHECKING, ClassVar, Literal
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from ..base_classes import Loan
 from ..countries import get_country
@@ -36,9 +36,27 @@ def _bridge_draw_amount(gap: float) -> float:
     return float(Decimal(str(gap)).quantize(Decimal("0.01"), rounding=ROUND_CEILING))
 
 
-def _closing_costs(model: LifeModel, price: float, percent: float | None) -> float:
-    rate = model.base_config.housing.closing_cost_percent if percent is None else percent
-    return price * (rate / 100)
+@dataclass
+class HomePurchase:
+    """Buying a home: what is paid on the day, besides what the mortgage lends. A :class:`Home` built with one is bought
+    then; one built without is already owned.
+
+    ``down_payment`` is the amount, and ``closing_cost_pct`` the closing costs in percent of the price (the configured
+    default when None). ``cash_only`` requires bank cash for both: too little raises
+    :class:`~life_model.housing.closing.ClosingShortfall` before the home is registered. ``country_blocks`` are the
+    countries' own facts about the purchase, by country code (:func:`life_model.countries.item_block`)."""
+
+    down_payment: float = 0.0
+    closing_cost_pct: float | None = None
+    cash_only: bool = False
+    country_blocks: dict[str, Any] = field(default_factory=dict)
+
+    def closing_costs(self, model: LifeModel, price: float) -> float:
+        """The closing costs on a home of ``price``."""
+        rate = (
+            model.base_config.housing.closing_cost_percent if self.closing_cost_pct is None else self.closing_cost_pct
+        )
+        return price * (rate / 100)
 
 
 @dataclass(frozen=True)
@@ -67,17 +85,14 @@ class Home(LifeModelAgent):
         owner: Person,
         name: str,
         purchase_price: float,
-        value_growth_pct: float | None,
-        down_payment: float,
-        mortgage: "Mortgage",
-        expenses: "HomeExpenses",
-        purchase: bool = False,
         *,
+        value_growth_pct: float | None = None,
+        mortgage: "Mortgage | None" = None,
+        expenses: "HomeExpenses",
+        purchase: HomePurchase | None = None,
         current_value: float | None = None,
         cost_basis: float | None = None,
         purchase_year: int | None = None,
-        closing_cost_percent: float | None = None,
-        cash_only: bool = False,
         jurisdiction: "Jurisdiction | str | None" = None,
         currency: str | None = None,
     ):
@@ -89,12 +104,11 @@ class Home(LifeModelAgent):
             purchase_price (float): Purchase price of the home (its "original value" for PMI).
             value_growth_pct (float): Percentage of yearly home value appreciation. Pass None to
                 appreciate with the economy's home-appreciation rate each year.
-            down_payment (float): Amount of down payment.
-            mortgage (Mortgage): Mortgage associated with the home.
+            mortgage (Mortgage, optional): Mortgage associated with the home.
             expenses (HomeExpenses): Home expenses associated with the home.
-            purchase (bool, optional): When True, the home is being bought now: the down payment
-                and closing costs are withdrawn from the owner's accounts. Defaults to False (the
-                home is already owned at the start of the simulation, so no cash changes hands).
+            purchase (HomePurchase, optional): The home is being bought now: the down payment and
+                closing costs are withdrawn from the household's accounts. Defaults to None (the
+                home is already owned, so no cash changes hands).
             current_value (float, optional): Market value today, for a home bought before the run
                 (keyword-only). Defaults to ``purchase_price``.
             cost_basis (float, optional): The §121 cost basis (price plus improvements so far).
@@ -102,21 +116,17 @@ class Home(LifeModelAgent):
             purchase_year (int, optional): Year bought, for the §121 two-year ownership test. Unknown
                 (None) for a home owned before the run passes the test; a home bought in the run uses
                 its purchase month.
-            closing_cost_percent (float, optional): Closing costs on a purchase, percent of the price
-                (configured default when None).
-            cash_only (bool, optional): Require bank cash for the down payment and closing costs
-                on a purchase. Insufficient cash raises before the purchase registers any agents.
         """
         person = owner
-        if purchase and cash_only:
+        if purchase is not None and purchase.cash_only:
             from .closing import check_cash_purchase, closing_transfer_tax
 
             check_cash_purchase(
                 owner,
                 price=purchase_price,
-                down_payment=down_payment,
+                down_payment=purchase.down_payment,
                 principal=mortgage.principal if mortgage is not None else 0,
-                closing_costs=round_money(_closing_costs(owner.model, purchase_price, closing_cost_percent)),
+                closing_costs=round_money(purchase.closing_costs(owner.model, purchase_price)),
                 current_value=current_value,
                 transfer_tax=closing_transfer_tax(owner, purchase_price, jurisdiction=jurisdiction),
             )
@@ -128,7 +138,8 @@ class Home(LifeModelAgent):
         self.name = name
         self.purchase_price = purchase_price
         self._value_yearly_increase_override = value_growth_pct
-        self.down_payment = down_payment
+        #: What was paid when it was bought (None: it was not bought in the run).
+        self.purchase = purchase
         self.mortgage = mortgage
         self.expenses = expenses
         self.expenses.home = self
@@ -142,11 +153,9 @@ class Home(LifeModelAgent):
         self.cost_basis: float = self.purchase_price if cost_basis is None else float(cost_basis)
         self.total_improvements: float = 0.0
         self.sold: bool = False
-        self.closing_cost_percent = closing_cost_percent
-        self._cash_only = purchase and cash_only
         #: ``(year, month)`` the home was bought (None: owned before the run, date unknown).
         self.purchase_period: tuple[int, int] | None = None if purchase_year is None else (int(purchase_year), 1)
-        if purchase:
+        if purchase is not None:
             self.purchase_period = (self.model.year, self.model.month)
         self.expenses._init_assessment()
 
@@ -163,8 +172,8 @@ class Home(LifeModelAgent):
         # Register with the model registry
         self.model.registries.homes.register(person, self)
 
-        if purchase:
-            self.buy()
+        if purchase is not None:
+            self.buy(purchase)
         else:
             # A home that simply appears mid-run (not bought) brings its value and its mortgage.
             self.model.ledger.post_opening(self, self.home_value)
@@ -270,10 +279,10 @@ class Home(LifeModelAgent):
         )
         return gain - first
 
-    def buy(self):
+    def buy(self, purchase: HomePurchase) -> None:
         """Withdraw the down payment and closing costs from the owner's household.
 
-        Used when a home is purchased during the simulation (``purchase=True``). The cash comes
+        Used when a home is bought during the simulation (``purchase=``). The cash comes
         through the household waterfall (:meth:`PaymentUnit.pay_bills`): both spouses' banks, then
         brokerage, Roth basis, pre-tax accounts and the remaining Roth money; the gains, ordinary
         income and penalties it creates are taxed when the year settles. Any amount the household
@@ -281,10 +290,10 @@ class Home(LifeModelAgent):
         """
         from ..people.payment_unit import PaymentUnit
 
-        closing_costs = _closing_costs(self.model, self.purchase_price, self.closing_cost_percent)
-        if self._cash_only:
+        closing_costs = purchase.closing_costs(self.model, self.purchase_price)
+        if purchase.cash_only:
             closing_costs = round_money(closing_costs)
-        cash_needed = self.down_payment + closing_costs
+        cash_needed = purchase.down_payment + closing_costs
         # A transfer tax at closing is the home's country's (the U.S. has none).
         transfer = None if self.property_rules is None else self.property_rules.transfer_tax(self, self.purchase_price)
         if transfer is not None and transfer.amount > 0:
@@ -292,19 +301,18 @@ class Home(LifeModelAgent):
         ledger = self.model.ledger
         cause = f"purchase of {self.name}"
         unit = PaymentUnit.for_member(self.person)
-        if self._cash_only:
 
-            def pay(amount: float, **post) -> float:
+        def pay(amount: float, **post: Any) -> float:
+            if purchase.cash_only:
                 # Bank cash was checked to the cent before the purchase, so only float residue can remain.
                 return snap_money(unit.pay_from_banks(amount, **post))
+            return unit.pay_bills(amount, **post)
 
-        else:
-            pay = unit.pay_bills
         # The down payment buys equity (a transfer into the home); the mortgage lends the rest of
         # the price (borrowed into the home); closing costs are spent. Anything left unpaid is
         # carried as debt.
         with ledger.caused_by(cause):
-            unpaid = pay(self.down_payment, kind=FlowKind.HOUSING, to_account=self, cause=cause)
+            unpaid = pay(purchase.down_payment, kind=FlowKind.HOUSING, to_account=self, cause=cause)
             self.person.add_debt(unpaid, to_account=self, cause=cause)
             unpaid = pay(closing_costs, kind=FlowKind.HOUSING, sink="closing costs", cause=cause)
             self.person.add_debt(unpaid, kind=FlowKind.HOUSING, sink="closing costs", cause=cause)
@@ -315,9 +323,9 @@ class Home(LifeModelAgent):
         principal = self.mortgage.principal if self.mortgage is not None else 0.0
         if self.mortgage is not None:
             ledger.post_transfer(principal, self.mortgage, self, FlowKind.BORROW, cause=cause, agent=self.person)
-            self._finance_premium(principal, cause)
+            self._finance_premium(self.mortgage, cause)
         # A price not covered by the down payment plus the mortgage is value from outside the model.
-        gap = self.home_value - self.down_payment - principal
+        gap = self.home_value - purchase.down_payment - principal
         if abs(gap) > 0.005:
             ledger.post(
                 gap,
@@ -340,18 +348,17 @@ class Home(LifeModelAgent):
             )
         )
 
-    def _finance_premium(self, loan: float, cause: str) -> None:
-        """Add the home's country's mortgage default insurance premium at closing to the mortgage's principal
+    def _finance_premium(self, mortgage: "Mortgage", cause: str) -> None:
+        """Add the home's country's mortgage default insurance premium at closing to the ``mortgage``'s principal
         (:meth:`~life_model.property_rules.PropertyRules.financed_premium`), re-amortized over its term: the premium is
         borrowed from the mortgage and paid to the insurer."""
         rules = self.property_rules
-        premium = None if rules is None else rules.financed_premium(self, self.purchase_price, loan)
+        premium = None if rules is None else rules.financed_premium(self, self.purchase_price, mortgage.principal)
         if premium is None or premium.amount <= 0:
             return
         amount = premium.amount
-        if premium.currency != self.mortgage.currency:
-            amount = self.model.fx.convert(amount, premium.currency, self.mortgage.currency)
-        mortgage = self.mortgage
+        if premium.currency != mortgage.currency:
+            amount = self.model.fx.convert(amount, premium.currency, mortgage.currency)
         mortgage.principal += amount
         mortgage.loan_amount += amount
         mortgage.monthly_payment = mortgage.calculate_monthly_payment()
@@ -367,7 +374,7 @@ class Home(LifeModelAgent):
         currency = PaymentUnit.for_member(self.person).currency
         if transfer.currency != currency:
             amount = self.model.fx.convert(amount, transfer.currency, currency)
-        return round_money(amount) if self._cash_only else amount
+        return round_money(amount) if self.purchase is not None and self.purchase.cash_only else amount
 
     def sell(self, selling_cost_percent: float | None = None, *, when: date | None = None) -> float:
         """Sell the home: pay off the mortgage, realize equity to cash, and tax the gain.

@@ -11,7 +11,7 @@ import {
 import type { EventTime, Household, Housing, LifeEvent } from "../household/types";
 import { AddMenu, Entry } from "./Entry";
 import type { EditorProps } from "./HouseholdEditor";
-import { BoughtHomeFields, RentalFields } from "./HousingFields";
+import { PurchaseFields, RentalFields } from "./HousingFields";
 import { NumberField, SelectField, YearField } from "./fields";
 
 export function EventsCard({ household, catalog, onChange, onRemove, onNotice, onEditText }: EditorProps) {
@@ -182,10 +182,7 @@ function Details({ household, catalog, event, onChange, onEditText }: FieldsProp
       return <JobChange {...{ household, event, onChange, onEditText }} />;
     case "buy_home":
       return typeof event.home === "object" ? (
-        <BoughtHomeFields
-          item={event.home}
-          onChange={(change) => onChange({ home: { ...(event.home as Housing), ...change } })}
-        />
+        <PurchaseFields event={event} home={event.home} onChange={onChange} />
       ) : null;
     case "sell_home":
       return (

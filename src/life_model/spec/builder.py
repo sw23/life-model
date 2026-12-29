@@ -57,7 +57,7 @@ import warnings
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from ..config.financial_config import FinancialConfig
 from ..countries import default_country, get_country, parse_jurisdiction, require_supported
@@ -68,6 +68,9 @@ from ..people.family import Family
 from . import fragments
 from . import schema as s
 from .residence import default_region_country, residence_country, residences
+
+if TYPE_CHECKING:
+    from ..housing.home import HomePurchase
 
 
 class SpecValidationError(ValueError):
@@ -1140,7 +1143,8 @@ class _Builder:
             )
         raise NotImplementedError(f"debt kind {debt.kind!r} is not supported by the builder")
 
-    def build_home(self, person, home: s.Home, *, purchase: bool | None = None, cash_only: bool = False):
+    def build_home(self, person, home: s.Home, *, purchase: "HomePurchase | None" = None):
+        """The home, already owned, or bought now with a ``purchase``."""
         from ..housing.home import Home, HomeExpenses, Mortgage, OriginalSchedule
 
         mortgage = None
@@ -1193,15 +1197,12 @@ class _Builder:
             name=home.name,
             purchase_price=home.purchase_price,
             value_growth_pct=_growth(home.value_growth_pct),
-            down_payment=home.down_payment,
-            mortgage=cast(Mortgage, mortgage),  # core accepts None (no mortgage)
+            mortgage=mortgage,
             expenses=expenses,
-            purchase=home.purchase if purchase is None else purchase,
+            purchase=purchase,
             current_value=home.current_value,
             cost_basis=home.cost_basis,
             purchase_year=home.purchase_year,
-            closing_cost_percent=home.closing_cost_pct,
-            cash_only=cash_only,
             **_situs(home),
         )
 

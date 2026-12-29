@@ -8,7 +8,7 @@
 import unittest
 
 from ..account.bank import BankAccount
-from ..housing.home import Home, HomeExpenses, Mortgage
+from ..housing.home import Home, HomeExpenses, HomePurchase, Mortgage
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
@@ -80,10 +80,9 @@ class TestHomePurchase(unittest.TestCase):
             name="New House",
             purchase_price=400000,
             value_growth_pct=0.0,
-            down_payment=80000,
             mortgage=mortgage,
             expenses=_expenses(model),
-            purchase=True,
+            purchase=HomePurchase(down_payment=80000),
         )
         expected_cash_out = 80000 + 400000 * (closing_pct / 100)
         self.assertAlmostEqual(person.bank_account_balance, 500000 - expected_cash_out, places=2)
@@ -97,7 +96,6 @@ class TestHomePurchase(unittest.TestCase):
             name="Existing House",
             purchase_price=400000,
             value_growth_pct=0.0,
-            down_payment=80000,
             mortgage=mortgage,
             expenses=_expenses(model),
         )
@@ -114,7 +112,6 @@ class TestHomeSale(unittest.TestCase):
             name="House",
             purchase_price=200000,
             value_growth_pct=0.0,
-            down_payment=0.0,
             mortgage=mortgage,
             expenses=_expenses(model),
         )
@@ -135,7 +132,6 @@ class TestHomeSale(unittest.TestCase):
             name="House",
             purchase_price=200000,
             value_growth_pct=0.0,
-            down_payment=0.0,
             mortgage=None,
             expenses=_expenses(model),
         )
@@ -154,7 +150,6 @@ class TestHomeSale(unittest.TestCase):
             name="House",
             purchase_price=200000,
             value_growth_pct=0.0,
-            down_payment=0.0,
             mortgage=None,
             expenses=_expenses(model),
         )
@@ -176,7 +171,6 @@ class TestPMI(unittest.TestCase):
             name="House",
             purchase_price=400000,
             value_growth_pct=0.0,
-            down_payment=40000,
             mortgage=mortgage,
             expenses=_expenses(model),
         )

@@ -1,5 +1,5 @@
 import { merge } from "../household/edit";
-import type { HomeExpenses, Housing, Mortgage } from "../household/types";
+import type { HomeExpenses, Housing, LifeEvent, Mortgage } from "../household/types";
 import { NumberField, TextField } from "./fields";
 
 interface Props {
@@ -89,17 +89,27 @@ export function OwnedHomeFields({ item, onChange }: Props) {
   );
 }
 
-/** A home that an event buys. The loan is whatever the down payment does not cover. */
-export function BoughtHomeFields({ item, onChange }: Props) {
-  const { mortgage, purchase_price: price = 0, down_payment: down = 0 } = item;
+interface PurchaseProps {
+  event: LifeEvent;
+  /** The home the event buys. */
+  home: Housing;
+  onChange(change: Partial<LifeEvent>): void;
+}
+
+/** The purchase of a home. The loan is whatever the down payment does not cover. */
+export function PurchaseFields({ event, home, onChange: onChangeEvent }: PurchaseProps) {
+  const { mortgage, purchase_price: price = 0 } = home;
+  const { down_payment: down = 0 } = event;
+  const onChange = (change: Partial<Housing>) => onChangeEvent({ home: merge(home, change) });
   const finance = (purchase_price: number, down_payment: number) => {
     const loan = Math.max(0, purchase_price - down_payment);
     const terms = mortgage ?? { rate_pct: 6, term_years: 30 };
-    onChange({ purchase_price, down_payment, mortgage: loan > 0 ? { ...terms, original_amount: loan } : undefined });
+    const financed = { purchase_price, mortgage: loan > 0 ? { ...terms, original_amount: loan } : undefined };
+    onChangeEvent({ down_payment, home: merge(home, financed) });
   };
   return (
     <>
-      <TextField label="Home" value={item.name ?? ""} onChange={(name) => onChange({ name })} />
+      <TextField label="Home" value={home.name ?? ""} onChange={(name) => onChange({ name })} />
       <div className="row">
         <NumberField label="Price" prefix="$" value={price} onChange={(value) => finance(value, down)} />
         <NumberField label="Down payment" prefix="$" value={down} onChange={(value) => finance(price, value)} />
@@ -123,7 +133,7 @@ export function BoughtHomeFields({ item, onChange }: Props) {
           )}
         </div>
       )}
-      <ExpenseFields item={item} onChange={onChange} />
+      <ExpenseFields item={home} onChange={onChange} />
     </>
   );
 }

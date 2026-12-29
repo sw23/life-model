@@ -39,8 +39,18 @@ country's region field), in place of a model per country. `Person(state=, countr
 - A country pack drops `SpecFragment(residence=)`: its region field comes from `Country.region_field`, and
   `region_help` adds to the field's description.
 
+### A home purchase is an event
+
+What a purchase costs is on the `buy_home` event (`down_payment`, `closing_cost_pct`), and a home in `housing` is always
+one that is already owned. `life-model migrate` moves the fields, and turns a home with `purchase: true` into a
+`buy_home` event in the first month. In Python, `Home(purchase=HomePurchase(down_payment=...))` buys the home, and only
+its owner, name and price can be given by position.
+
 ### Corrected rules in 0.7.0
 
+- **A home bought at the start of a run** (`purchase: true`, now a `buy_home` event in the first month) is paid for from
+  both spouses' accounts. It was bought before the spouse's accounts were set up, and could take the down payment from the
+  buyer's retirement account, with tax and a penalty, while the spouse had cash.
 - **A loan behind or ahead of its schedule** can be saved part way through a run (`spec_from_model`) and loaded again. A
   student loan that had been deferred or was on an income-driven plan, and a loan paid off early, were refused, or came
   back owing a different amount. They are now written with `schedule: statement`, which may carry fewer

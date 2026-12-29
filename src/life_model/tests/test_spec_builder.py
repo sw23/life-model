@@ -201,7 +201,6 @@ class TestFieldMapping(unittest.TestCase):
                 "kind": "home",
                 "id": "house",
                 "purchase_price": 400000,
-                "down_payment": 80000,
                 "mortgage": {"original_amount": 320000, "balance": 300000, "rate_pct": 6, "term_years": 30},
                 "expenses": {"property_tax_pct": 1, "insurance_pct": 0.5, "hoa_monthly": 125},
             }
@@ -545,14 +544,13 @@ class TestEventActions(unittest.TestCase):
             "kind": "home",
             "id": "new",
             "purchase_price": 250000,
-            "down_payment": 50000,
             "expenses": {"property_tax_pct": 1, "insurance_pct": 0.5},
         }
         events = [
             {"at": 2027, "person": "alex", "action": "move", "state": "TX"},
             {"at": 2027, "person": "alex", "action": "end_rental", "rental": "flat"},
             {"at": 2027, "person": "alex", "action": "sell_home", "home": "old"},
-            {"at": 2028, "person": "alex", "action": "buy_home", "home": new_home},
+            {"at": 2028, "person": "alex", "action": "buy_home", "home": new_home, "down_payment": 50000},
             {
                 "at": 2029,
                 "person": "alex",

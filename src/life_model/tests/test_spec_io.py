@@ -355,7 +355,6 @@ def _kitchen_sink() -> dict:
             "id": "house",
             "purchase_price": 500000,
             "value_growth_pct": 3,
-            "down_payment": 100000,
             "mortgage": {
                 "original_amount": 400000,
                 "balance": 380000,

@@ -206,7 +206,6 @@ def _add_home(person, loan_amount=300000, rate=5.0, property_tax_percent=1.0, pu
         name="House",
         purchase_price=purchase_price,
         value_growth_pct=0.0,
-        down_payment=100000,
         mortgage=mortgage,
         expenses=expenses,
     )
