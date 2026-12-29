@@ -42,7 +42,7 @@ is exhausted (the ``reserve`` step); ``reserve=False`` puts it in the ``fixed_in
 the bank.
 """
 
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, ClassVar, NamedTuple
 
 from ..base_classes import FinancialAccount
 from ..economy import annual_to_monthly
@@ -72,6 +72,20 @@ def _parse_month(value: "str | int | None") -> "tuple[int, int] | None":
     if isinstance(value, int) or (isinstance(value, str) and value.isdigit()):
         return int(value), 12
     return parse_year_month(value)
+
+
+#: The ledger source of the interest an early CD redemption forfeits.
+_PENALTY_SOURCE = "early_withdrawal_penalty"
+
+
+class Redemption(NamedTuple):
+    """What an early redemption takes from a holding and books (:meth:`FixedIncomeHolding.quote`)."""
+
+    taken: float  #: Off the holding's value.
+    lost: float  #: Of that, the forfeited interest; the rest is the owner's cash.
+    interest: float  #: Off the accrued interest not yet taxed.
+    basis: float  #: Off a bond fund's cost basis.
+    income: "tuple[tuple[IncomeType, float, str], ...]"  #: ``(income type, amount, source)`` of each entry.
 
 
 class FixedIncomeHolding(FinancialAccount):
@@ -302,42 +316,57 @@ class FixedIncomeHolding(FinancialAccount):
             return 0.0
         return self.balance
 
-    def redeem(self, amount: float) -> float:
-        """Cash up to ``amount`` of the holding's value early: posts the CD penalty (and its deduction),
-        the I bond's forfeited interest and deferred interest, or the fund's realized gain. Returns the
-        cash the owner receives (the caller moves and posts it as a transfer from this holding)."""
+    def quote(self, amount: float) -> Redemption:
+        """What :meth:`redeem` of ``amount`` would do now, without doing it."""
         take = min(amount, self.redeemable)
         if take <= 0:
-            return 0.0
+            return Redemption(0.0, 0.0, 0.0, 0.0, ())
         fraction = take / self.balance if self.balance > 0 else 1.0
-        self.balance -= take
-        lost = 0.0
+        lost = interest = basis = 0.0
+        income: list[tuple[IncomeType, float, str]] = []
         if self.kind == "cd" and self.accrued_interest > 0:
             interest = self.accrued_interest * fraction
-            self.accrued_interest -= interest
-            self.person.income.add(self.income_type, interest, source="cd_interest", origin=self)
+            income.append((self.income_type, interest, "cd_interest"))
         if self.kind == "cd" and not self.is_mature_now and self.early_withdrawal_penalty_months:
             lost = min(take, take * self.rate_pct / 12 / 100 * self.early_withdrawal_penalty_months)
             if lost > 0:
-                # The forfeited interest is deductible: negative ordinary income in the holding's currency.
-                self.person.income.add(
-                    IncomeType.ORDINARY, -lost, source="early_withdrawal_penalty", currency=self.currency
-                )
+                # The forfeited interest is deductible: negative ordinary income.
+                income.append((IncomeType.ORDINARY, -lost, _PENALTY_SOURCE))
         elif self.kind == "i_bond":
             interest = self.accrued_interest * fraction
             if self.months_held < I_BOND_PENALTY_YEARS * 12:
                 lost = min(take, sum(self._recent_interest) * fraction)
-            self.accrued_interest -= interest
             if interest - lost > 0:
-                self.person.income.add(self.income_type, interest - lost, source="i_bond_interest", origin=self)
+                income.append((self.income_type, interest - lost, "i_bond_interest"))
         elif self.kind == "bond_fund":
             basis = self.cost_basis * fraction
-            self.cost_basis -= basis
             gain = take - basis
             if gain != 0:
                 long_term = self.months_held >= 12
                 income_type = IncomeType.LONG_TERM_CAPITAL_GAIN if long_term else IncomeType.SHORT_TERM_CAPITAL_GAIN
-                self.person.income.add(income_type, gain, source="bond_fund_sale", origin=self)
+                income.append((income_type, gain, "bond_fund_sale"))
+        return Redemption(take, lost, interest, basis, tuple(income))
+
+    def book_income(self, redemption: Redemption) -> None:
+        """Book the income of ``redemption`` on the owner's ledger."""
+        for income_type, amount, source in redemption.income:
+            if source == _PENALTY_SOURCE:  # a deduction, in the holding's currency, from no country
+                self.person.income.add(income_type, amount, source=source, currency=self.currency)
+            else:
+                self.person.income.add(income_type, amount, source=source, origin=self)
+
+    def redeem(self, amount: float) -> float:
+        """Cash up to ``amount`` of the holding's value early: posts the CD penalty (and its deduction),
+        the I bond's forfeited interest and deferred interest, or the fund's realized gain. Returns the
+        cash the owner receives (the caller moves and posts it as a transfer from this holding)."""
+        redemption = self.quote(amount)
+        take, lost = redemption.taken, redemption.lost
+        if take <= 0:
+            return 0.0
+        self.balance -= take
+        self.accrued_interest -= redemption.interest
+        self.cost_basis -= redemption.basis
+        self.book_income(redemption)
         if lost > 0:
             self.model.ledger.post(
                 lost,

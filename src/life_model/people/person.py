@@ -1368,13 +1368,33 @@ class Person(LifeModelAgent):
         """Balances of this person's emergency-reserve bank accounts."""
         return sum(a.balance for a in self.bank_accounts if getattr(a, "reserve", False))
 
-    def redeem_fixed_income(self, amount: float, *, reserve: bool, max_reduction: float | None = None) -> float:
-        """Redeem up to ``amount`` of cash from this person's reserve (or non-reserve) holdings into the
-        bank (shortest maturity first). Returns the cash raised."""
-        holdings = sorted(
+    def _redemption_order(self, reserve: bool) -> list:
+        return sorted(
             (h for h in self.fixed_income_holdings if h.reserve == reserve and h.redeemable > 0),
             key=lambda h: (h.maturity or (9999, 12), h.name, h.unique_id),
         )
+
+    def preview_redemption(self, amount: float, *, reserve: bool) -> float:
+        """The cash :meth:`redeem_fixed_income` of ``amount`` would raise. No money moves, but the income it would
+        realize is booked on this person's ledger: call it under :func:`~life_model.tax.income.preserved_income`."""
+        ledger, destination = self.model.ledger, self.cash_destination
+        holdings = self._redemption_order(reserve)
+        if self.model.multi_currency:  # the bank's currency first, as the draw does
+            home = ledger.currency_of(destination)
+            holdings.sort(key=lambda h: (ledger.currency_of(h) or home) != home)
+        remaining = amount
+        for holding in holdings:
+            if remaining <= 0:
+                break
+            redemption = holding.quote(ledger.source_amount_for(remaining, holding, destination))
+            holding.book_income(redemption)
+            remaining -= ledger.received_for(redemption.taken - redemption.lost, holding, destination)
+        return amount - remaining
+
+    def redeem_fixed_income(self, amount: float, *, reserve: bool, max_reduction: float | None = None) -> float:
+        """Redeem up to ``amount`` of cash from this person's reserve (or non-reserve) holdings into the
+        bank (shortest maturity first). Returns the cash raised."""
+        holdings = self._redemption_order(reserve)
         return self._draw_to_bank(
             [(h, h.redeem) for h in holdings],
             amount,

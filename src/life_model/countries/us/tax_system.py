@@ -16,7 +16,7 @@ The engine reaches it through each payment unit's :class:`~life_model.tax_coordi
 ``get_income_taxes_due``, they re-record the taxable share of Social Security for the income they tax
 (hypothetical additions included), so a caller previewing a hypothetical computes again without one
 afterwards, as the waterfall does. ``compute`` does not net capital gains and losses: that is a settlement
-step (:meth:`USTaxSystem.realize_gains`); ``preview`` of a sale nets the previewed gains as settlement will.
+step (:meth:`USTaxSystem.realize_gains`); ``preview`` nets them as settlement will, a previewed sale's included.
 """
 
 from dataclasses import dataclass
@@ -266,16 +266,14 @@ class USTaxSystem(TaxSystemDefaults):
     # ----------------------------------------------------------------------------------------------
 
     def preview(self, unit: FilingUnit, year: int, inputs: TaxInputs) -> float:
-        """The year's total U.S. tax with ``inputs.hypothetical`` added: ``get_income_taxes_due``'s total, the
-        float the waterfall sizes against. A previewed sale (long- and short-term gains only) is netted as
-        settlement will net it (``USFilingUnit.taxes_with_sale``); other additions map onto the keywords as in
-        :meth:`us_return`."""
+        """The year's total U.S. tax with ``inputs.hypothetical`` added, the float the waterfall sizes against: the
+        year's gains and losses, a previewed sale's included, are netted as settlement will net them
+        (``USFilingUnit.taxes_with_sale``); other additions map onto the keywords as in :meth:`us_return`."""
         tax_unit = self._tax_unit(unit, year)
         self._check_inputs(inputs, tax_unit)
-        hypothetical = inputs.hypothetical
-        if hypothetical and all(entry.income_type in _SALE_TYPES for _, entry in hypothetical):
-            return tax_unit.taxes_with_sale(hypothetical)
-        return tax_unit.get_income_taxes_due(**self._additions(tax_unit, inputs)).total
+        sale = [(member, entry) for member, entry in inputs.hypothetical if entry.income_type in _SALE_TYPES]
+        additions = self._additions(tax_unit, inputs)
+        return tax_unit.taxes_with_sale(sale, additional_income=additions.get("additional_income", 0.0))
 
     def prepare_year_end(self, unit: FilingUnit, year: int) -> None:
         """The year-end adjustments posted once before the waterfall (``USFilingUnit.prepare_year_end``)."""
