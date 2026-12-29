@@ -827,7 +827,7 @@ def build(seed):
 
 result = MonteCarlo(build, n=1000, seed=42).run()
 result.success_rate(lambda row: row["Bank Balance"] > 0)  # probability of not running out
-result.percentiles("Bank Balance", [10, 50, 90])  # fan-chart frames
+result.percentiles("Bank Balance", [10, 50, 90])  # fan-chart frames: columns p10, p50, p90 (p97.5 for 97.5)
 result.fan_chart("Bank Balance")  # matplotlib fan chart
 ```
 

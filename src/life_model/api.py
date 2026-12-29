@@ -770,9 +770,11 @@ def run_montecarlo(
 
 
 def montecarlo_summary(result: "MonteCarloResult", *, percentiles: Sequence[float] = (10, 50, 90)) -> dict:
-    """Success rate (share of trials with no shortfall year), final-year net worth percentiles and
-    whether the trials differed at all."""
+    """Success rate (share of trials with no shortfall year), final-year net worth percentiles (keys ``p10``,
+    ``p2.5``, ...) and whether the trials differed at all."""
     import numpy as np
+
+    from .montecarlo import percentile_label
 
     final = np.array([_number(frame["Net Worth"].iloc[-1]) for frame in result.frames])
     if result.events is not None:
@@ -785,7 +787,7 @@ def montecarlo_summary(result: "MonteCarloResult", *, percentiles: Sequence[floa
         "years": [result.years[0], result.years[-1]],
         "success_rate": successes / result.num_trials,
         "success_definition": "share of trials in which the household never carried unpaid bills as new debt",
-        "final_net_worth": {f"p{int(p)}": float(np.percentile(final, p)) for p in percentiles},
+        "final_net_worth": {percentile_label(p): float(np.percentile(final, p)) for p in percentiles},
         "trials_differ": bool(final.size > 1 and np.ptp(final) > 0),
     }
     _name_currency(summary, getattr(result, "reporting_currency", None))

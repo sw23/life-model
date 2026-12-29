@@ -99,6 +99,10 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   employer paid more than $150,000 the year before. At 55 that is $8,000 a year that is taxed now and not in retirement. The
   rule needs the year before, so it does not apply in a run's first year.
 - **A phased-out IRA limit** that comes to an exact multiple of $10 is no longer rounded up by another $10.
+- **Percentiles that are not whole numbers** keep their name: the 97.5th is the column `p97.5`, not `p97`, in
+  `MonteCarloResult.percentiles`, `fan_chart` and `montecarlo_summary`. Asking for 99 and 99.9 returned one column, `p99`,
+  with the figures of the 99.9th. Read `p2.5` where your code reads `p2`; whole numbers (`p10`) are named as before. The
+  fan chart calls its line the median only when it is the 50th percentile.
 - **Several traditional IRAs** share one required minimum distribution. Each still figures its own, but a withdrawal from
   one now counts toward the total of all, so splitting the money into several IRAs no longer changes what is paid out. A
   qualified charitable distribution larger than one IRA's minimum counts for the others too. A Roth conversion from one
