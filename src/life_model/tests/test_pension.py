@@ -8,8 +8,9 @@ import unittest
 from ..account.bank import BankAccount
 from ..account.pension import Pension
 from ..model import LifeModel
+from ..mortality_table import monthly_hazard, mortality_table_for
 from ..people.family import Family
-from ..people.person import Person, Spending
+from ..people.person import GenderAtBirth, Person, Spending
 from ..tax.income import IncomeType
 from .helpers import run_months
 
@@ -123,6 +124,84 @@ class TestPension(unittest.TestCase):
         person = self._person(age=66, retirement_age=65)
         with self.assertRaises(ValueError):
             Pension(person, company="MegaCorp", vesting_years=5, benefit_multiplier_pct=1.5)
+
+
+class TestCostOfLivingAdjustmentIsValued(unittest.TestCase):
+    """A benefit that rises is worth more than a level one: its increases are part of the accrued benefit a lump sum must
+    be worth (IRC §417(e)(3), §411(a)(7)), and of the present values an actuarial reduction makes equal."""
+
+    def _present_value(self, person, monthly, cola, *, rate, first=12, **joint):
+        """The payments month by month, on the life table of the U.S. pack."""
+        table = mortality_table_for("US")
+
+        def survival(age, gender):
+            alive, out = 1.0, []
+            for month in range(12 * (120 - age)):
+                out.append(alive)
+                alive *= 1 - monthly_hazard(table.annual_probability(age + month // 12, gender))
+            return out
+
+        own = survival(person.age, person.gender)
+        other = survival(joint["age"], joint["gender"]) if joint else [0.0] * len(own)
+        value = 0.0
+        for month in range(max(len(own), len(other))):
+            mine = own[month] if month < len(own) else 0.0
+            theirs = other[month] if month < len(other) else 0.0
+            paid = mine + (1 - mine) * theirs * joint.get("share", 0.0)
+            raises = (month - first) // 12 + 1 if month >= first else 0
+            value += monthly * paid * (1 + cola / 100) ** raises / (1 + rate / 100) ** (month / 12)
+        return value
+
+    def _couple(self, start="2027-01"):
+        model = LifeModel(start=start, end_year=2028)
+        family = Family(model)
+        ann, bob = (
+            Person(family, name, 65, 60, Spending(model, 0), gender=gender, birth=f"{2027 - 65}-01")
+            for name, gender in (("Ann", GenderAtBirth.FEMALE), ("Bob", GenderAtBirth.MALE))
+        )
+        BankAccount(ann, company="Bank", balance=0, interest_pct=0)
+        ann.get_married(bob)
+        return ann, bob
+
+    def test_the_lump_sum(self):
+        for start, first in (("2027-01", 12), ("2027-10", 3)):
+            for cola in (0.0, 2.0):
+                with self.subTest(start=start, cola=cola):
+                    ann, _ = self._couple(start)
+                    pension = Pension(
+                        ann,
+                        company="Plan",
+                        vesting_years=5,
+                        benefit_annual=24000,
+                        start_age=65,
+                        cola_pct=cola,
+                        lump_sum=True,
+                        lump_sum_rate_pct=4.0,
+                    )
+                    ann.model.step()
+                    expected = self._present_value(ann, 2000, cola, rate=4.0, first=first)
+                    self.assertAlmostEqual(pension.stat_pension_income / expected, 1, places=4)
+
+    def test_the_survivor_reduction(self):
+        for cola in (0.0, 2.0):
+            with self.subTest(cola=cola):
+                ann, bob = self._couple()
+                pension = Pension(
+                    ann,
+                    company="Plan",
+                    vesting_years=5,
+                    benefit_annual=24000,
+                    start_age=65,
+                    cola_pct=cola,
+                    survivor_pct=100,
+                    survivor_reduction="actuarial",
+                )
+                rate = ann.model.base_config.insurance.pension.lump_sum_interest_rate
+                both = {"age": 65, "gender": bob.gender, "share": 1.0}
+                expected = self._present_value(ann, 1, cola, rate=rate) / self._present_value(
+                    ann, 1, cola, rate=rate, **both
+                )
+                self.assertAlmostEqual(pension.survivor_factor(), expected, places=4)
 
 
 if __name__ == "__main__":
