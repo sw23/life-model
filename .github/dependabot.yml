@@ -60,3 +60,6 @@ updates:
       web-dependencies:
         patterns:
           - "*"
+        # It is the Python that the live site runs, so a new version gets a pull request of its own.
+        exclude-patterns:
+          - "pyodide"

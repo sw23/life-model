@@ -65,6 +65,19 @@ export interface Catalog {
   rates: Partial<Record<Rate, number>>;
 }
 
+/** A household and what it comes to. */
+export interface Run {
+  household: Household;
+  outcome: RunOutcome;
+}
+
+/** What `scripts/warm_start.mjs` prepared for the page to show while the simulator starts. */
+export interface WarmStart {
+  catalog: Catalog;
+  /** An unedited new household, starting in each of the years that visitors may start in. */
+  runs: Run[];
+}
+
 /** A household, or null and why there is none. */
 export interface Read {
   household: Household | null;

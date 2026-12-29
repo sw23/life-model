@@ -5,9 +5,9 @@ import { Results } from "./components/Results";
 import { TextEditor } from "./components/TextEditor";
 import { YearDetail } from "./components/YearDetail";
 import { type EngineStatus, startBrowserEngine } from "./engine/browser";
-import type { Catalog, Engine } from "./engine/types";
+import type { Catalog, Engine, WarmStart } from "./engine/types";
 import { newHousehold } from "./household/edit";
-import { loadSaved, save } from "./household/storage";
+import { loadResults, loadSaved, save, saveResults } from "./household/storage";
 import { supportsAgents, useAgentTools } from "./useAgentTools";
 import type { Household } from "./household/types";
 import { useSimulation } from "./useSimulation";
@@ -18,6 +18,12 @@ interface Notice {
   message: string;
   /** The household to go back to. */
   undo?: Household;
+}
+
+const sameHousehold = (one: Household, other: Household) => JSON.stringify(one) === JSON.stringify(other);
+
+async function fetchWarmStart(): Promise<WarmStart> {
+  return (await fetch(`${import.meta.env.BASE_URL}wheels/start.json`)).json();
 }
 
 function useEngine() {
@@ -48,7 +54,22 @@ export function App() {
   const [notice, setNotice] = useState<Notice | null>(null);
   const file = useRef<HTMLInputElement>(null);
   const simulation = useSimulation(upgraded ? engine : null, household);
+  // Results to show until the simulator has run: those of the last visit, or those the site has for a new household.
+  const [early, setEarly] = useState(() => {
+    const outcome = loadResults(household);
+    return outcome && { household, outcome };
+  });
 
+  useEffect(() => {
+    // Without the file, as in development, the page waits for the simulator.
+    fetchWarmStart().then(({ catalog, runs }) => {
+      setCatalog((known) => (known.examples.length > 0 ? known : catalog));
+      setEarly((known) => known ?? runs.find((run) => sameHousehold(run.household, household)) ?? null);
+    }, () => {});
+  }, []);
+  useEffect(() => {
+    if (simulation.completed) saveResults(simulation.completed);
+  }, [simulation.completed]);
   useEffect(() => {
     engine?.catalog().then(setCatalog, () => {}); // a failed start is shown by its status
   }, [engine]);
@@ -131,7 +152,14 @@ export function App() {
     // JSON is YAML too, and shows a household that does not match the schema.
     attemptTo(async (engine) => setText(await engine.toYaml(household).catch(() => JSON.stringify(household, null, 2))));
 
-  const summary = startYearMoney ? simulation.results?.real : simulation.results?.nominal;
+  const shown = simulation.completed ?? early;
+  const stale =
+    shown !== null &&
+    (simulation.completed
+      ? shown.household !== household
+      : simulation.outcome !== null || !sameHousehold(shown.household, household));
+  const findings = simulation.outcome?.findings ?? (stale ? [] : (shown?.outcome.findings ?? []));
+  const summary = startYearMoney ? shown?.outcome.real : shown?.outcome.nominal;
   const shownYear = summary && year !== null && year >= summary.years[0] && year <= summary.years[1] ? year : null;
   const failures = summary?.conservation_failures ?? [];
 
@@ -180,12 +208,18 @@ export function App() {
         <HouseholdEditor household={household} catalog={catalog} onChange={edit} onNotice={say} onEditText={editText} />
         <div className="results">
           {status.state === "loading" && (
-            <section className="card status" role="status">
+            <section className={shown ? "card status over" : "card status"} role="status">
               <span className="spinner" aria-hidden="true" />
-              <p>
-                <strong>{status.message}…</strong> The first visit downloads about 16 MB. You can edit the household
-                meanwhile.
-              </p>
+              {shown ? (
+                <p>
+                  <strong>{status.message}…</strong> Edits show in the results once it has started.
+                </p>
+              ) : (
+                <p>
+                  <strong>{status.message}…</strong> The first visit downloads about 22 MB. You can edit the household
+                  meanwhile.
+                </p>
+              )}
             </section>
           )}
           {status.state === "failed" && (
@@ -203,9 +237,9 @@ export function App() {
               <p>{simulation.error}</p>
             </section>
           )}
-          {simulation.outcome && <Findings findings={simulation.outcome.findings} />}
-          {summary && simulation.results && engine && (
-            <div className={simulation.stale ? "output stale" : "output"} aria-busy={simulation.stale}>
+          <Findings findings={findings} />
+          {summary && shown && (
+            <div className={stale ? "output stale" : "output"} aria-busy={stale}>
               <fieldset className="filters">
                 <legend>Show money in</legend>
                 <label>
@@ -222,13 +256,13 @@ export function App() {
                   ⚠ Money did not add up in {failures.join(", ")}. This is a bug in the simulator.
                 </p>
               )}
-              <Results summary={summary} deaths={simulation.results.deaths} selected={shownYear} onSelect={setYear}>
+              <Results summary={summary} deaths={shown.outcome.deaths} selected={shownYear} onSelect={setYear}>
               {shownYear === null ? (
                 <p className="note">Click a year on a chart to see what happened in it.</p>
               ) : (
                 <YearDetail
-                  engine={engine}
-                  outcome={simulation.results}
+                  engine={simulation.completed && engine}
+                  outcome={shown.outcome}
                   year={shownYear}
                   years={summary.years}
                   onSelect={setYear}

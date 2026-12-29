@@ -14,6 +14,7 @@ You need Python 3.12 or later and Node 22.18 or later. From `web/`:
 ```bash
 npm install
 python scripts/build_wheels.py   # builds life-model from this checkout; repeat after changing src/life_model
+npm run warm-start               # optional: lets the app start sooner; repeat after build_wheels.py
 npm run dev
 ```
 
@@ -61,5 +62,19 @@ browsers show the page as usual, without the tools.
 - `src/components/` is the interface.
 - `src/agentTools.ts` has the tools for AI agents, and `src/useAgentTools.ts` offers them to the browser.
 
+## How it starts
+
+A page load starts Python again, which takes seconds. `scripts/warm_start.mjs` prepares what shortens that, in the
+Pyodide that the browser runs:
+
+- the modules the app imports, already compiled, so that the browser does not compile them on each load;
+- what the form offers and the results of a new household, which the page shows while Python starts.
+
+The page also saves its last results in the browser, and shows them on the next visit if the household and the build
+are the same.
+
+Pyodide's version is exact in `package.json`, and the CDN never changes the files of a version, so the live site keeps
+the one it was built and tested with. Dependabot proposes a new version in a pull request of its own.
+
 The worker replaces SciPy with a stand-in: Mesa imports it for spatial grids that life-model does not use, and it is a
-14 MB download.
+14 MB download. NetworkX, which Mesa can do without, is left out.
