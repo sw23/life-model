@@ -25,6 +25,7 @@ capital gains and losses realized by then netted and at most the year's limit of
 Security benefits, figured in the order of Pub. 590-A's Appendix B worksheets (:func:`_apply_ira_phaseouts`).
 """
 
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -668,6 +669,50 @@ def _ira_contributions(member: "Person", kind: str) -> float:
     return sum(a.contributions_ytd for a in accounts)
 
 
+def _ira_deducted(member: "Person") -> float:
+    """The traditional IRA contributions deducted on ``member``'s ledger."""
+    return sum(
+        -e.amount
+        for e in member.income.legacy_entries()
+        if e.income_type == IncomeType.ORDINARY and e.source == "ira_deduction"
+    )
+
+
+def _agi_before_ira_deduction(unit: "USFilingUnit") -> tuple[float, float]:
+    """AGI without the IRA deduction and the taxable Social Security, and the benefits taxable on it (Pub. 590-A,
+    Appendix B, Worksheet 1)."""
+    deducted = sum(_ira_deducted(m) for m in unit.members)
+    # Without whatever taxable share of the benefits a last computation recorded; the traditional phase-out's add-backs
+    # leave it unchanged.
+    base = unit.agi() - sum(ledger_taxable_social_security(m.income) for m in unit.members) + deducted
+    return base, unit.taxable_social_security(additional_income=deducted)
+
+
+def _ira_deduction_allowed(
+    unit: "USFilingUnit", member: "Person", contributed: float, limit: float, magi: float
+) -> float:
+    """The part of ``member``'s traditional IRA contributions deductible at ``magi`` (§219(g)), ``limit`` being the most
+    they may contribute."""
+    params, status = unit.config.tax.federal.ira_phaseouts, unit.filing_status
+    spouse_covered = any(active_participant(m) for m in unit.members if m is not member)
+    if active_participant(member):
+        range_ = (
+            params.separate
+            if status == FilingStatus.MARRIED_FILING_SEPARATELY
+            else params.traditional_joint
+            if status.joint_rates
+            else params.traditional_single
+        )
+    elif spouse_covered and status == FilingStatus.MARRIED_FILING_JOINTLY:
+        range_ = params.traditional_spouse_covered
+    elif spouse_covered and status == FilingStatus.MARRIED_FILING_SEPARATELY:
+        range_ = params.separate
+    else:
+        return contributed
+    fraction = range_.fraction_allowed(magi)
+    return min(contributed, _round_ira_limit(limit * fraction)) if fraction > 0 else 0.0
+
+
 def _apply_ira_phaseouts(unit: "USFilingUnit") -> None:
     """Traditional IRA deduction (§219(g)) and Roth contribution (§408A(c)(3)) phase-outs.
 
@@ -684,17 +729,8 @@ def _apply_ira_phaseouts(unit: "USFilingUnit") -> None:
     if params is None:
         return
     status = unit.filing_status
-    deducted = sum(
-        -e.amount
-        for m in unit.members
-        for e in m.income.legacy_entries()
-        if e.income_type == IncomeType.ORDINARY and e.source == "ira_deduction"
-    )
-    # AGI before any IRA deduction, without whatever taxable share of the benefits a last computation recorded; the
-    # traditional phase-out's add-backs leave it unchanged.
     with unit.capital_losses_netted():
-        base = unit.agi() - sum(ledger_taxable_social_security(m.income) for m in unit.members) + deducted
-        benefits_before = unit.taxable_social_security(additional_income=deducted)  # Worksheet 1
+        base, benefits_before = _agi_before_ira_deduction(unit)
     from ..agents.traditional_ira import ira_contribution_limit
 
     abroad = getattr(unit, "abroad", None)
@@ -717,30 +753,10 @@ def _apply_ira_phaseouts(unit: "USFilingUnit") -> None:
                 _return_excess_traditional(member, contributed - limit)
                 contributed = limit
         if contributed > 0:
-            spouse_covered = any(active_participant(m) for m in unit.members if m is not member)
-            if active_participant(member):
-                range_ = (
-                    params.separate
-                    if status == FilingStatus.MARRIED_FILING_SEPARATELY
-                    else params.traditional_joint
-                    if status.joint_rates
-                    else params.traditional_single
-                )
-            elif spouse_covered and status == FilingStatus.MARRIED_FILING_JOINTLY:
-                range_ = params.traditional_spouse_covered
-            elif spouse_covered and status == FilingStatus.MARRIED_FILING_SEPARATELY:
-                range_ = params.separate
-            else:
-                range_ = None
-            if range_ is not None:
-                fraction = range_.fraction_allowed(magi)
-                allowed = min(contributed, _round_ira_limit(limit * fraction)) if fraction > 0 else 0.0
-                nondeductible = contributed - allowed
-                if nondeductible > 0:
-                    member.income.add(
-                        IncomeType.ORDINARY, nondeductible, source="ira_deduction", currency=US_TAX_CURRENCY
-                    )
-                    _add_nondeductible_basis(member, nondeductible)
+            nondeductible = contributed - _ira_deduction_allowed(unit, member, contributed, limit, magi)
+            if nondeductible > 0:
+                member.income.add(IncomeType.ORDINARY, nondeductible, source="ira_deduction", currency=US_TAX_CURRENCY)
+                _add_nondeductible_basis(member, nondeductible)
         roth = _ira_contributions(member, "roth")
         if roth > 0:
             roth_contributions.append((member, limit, roth))
@@ -840,11 +856,12 @@ def _return_excess_roth(member: "Person", excess: float) -> None:
         remaining -= take
 
 
-def _student_loan_deduction(unit: "USFilingUnit") -> None:
+def _student_loan_deduction(unit: "USFilingUnit", *, losses_netted: bool = False) -> None:
     """§221: student loan interest paid, at most the cap per return, phased out by MAGI; not allowed on a
     separate return. The MAGI (Form 1040 instructions, Student Loan Interest Deduction Worksheet; §221(b)(2)(C)) is
     the AGI before this deduction, with the taxable Social Security of the return (whose worksheet leaves this
-    deduction out), plus the foreign earned income excluded."""
+    deduction out), plus the foreign earned income excluded. ``losses_netted``: the ledgers already hold the return's
+    netted capital losses."""
     if unit.filing_status == FilingStatus.MARRIED_FILING_SEPARATELY:
         return
     interest = {m.unique_id: sum(sl.interest_paid_this_year for sl in m.student_loans) for m in unit.members}
@@ -856,7 +873,7 @@ def _student_loan_deduction(unit: "USFilingUnit") -> None:
     params = unit.config.tax.federal.student_loan_phaseout
     if params is not None:
         range_ = params.joint if unit.filing_status == FilingStatus.MARRIED_FILING_JOINTLY else params.single
-        with unit.capital_losses_netted():
+        with nullcontext() if losses_netted else unit.capital_losses_netted():
             recorded = sum(ledger_taxable_social_security(m.income) for m in unit.members)
             magi = unit.agi() - recorded + unit.taxable_social_security()
         abroad = getattr(unit, "abroad", None)
@@ -910,6 +927,42 @@ def post_year_end_adjustments(unit: "USFilingUnit") -> None:
     unit.post_net_operating_loss()
     _apply_ira_phaseouts(unit)
     _student_loan_deduction(unit)
+
+
+def refigure_income_limited_deductions(unit: "USFilingUnit", *, settled: bool) -> None:
+    """Figure again, on the members' ledgers as they stand, the deductions the return's income limits: the IRA deduction
+    and, on ledgers with the year-end adjustments (``settled``), the net operating loss and student loan interest.
+
+    For ledgers that stand for another income than the return's (a full year's, :meth:`USFilingUnit.annual_agi
+    <life_model.countries.us.filing_unit.USFilingUnit.annual_agi>`) and are put back afterwards. Only the ledgers change:
+    no contribution is returned and no basis recorded, as :func:`post_year_end_adjustments` did on the return."""
+    if settled:
+        for member in unit.members:
+            interest = sum(e.amount for e in member.income.legacy_entries() if e.source == STUDENT_LOAN_INTEREST_SOURCE)
+            if interest:
+                member.income.add(
+                    IncomeType.ORDINARY, -interest, source=STUDENT_LOAN_INTEREST_SOURCE, currency=US_TAX_CURRENCY
+                )
+        unit.post_net_operating_loss()
+    if unit.config.tax.federal.ira_phaseouts is not None:
+        from ..agents.traditional_ira import ira_contribution_limit
+
+        magi = sum(_agi_before_ira_deduction(unit))
+        abroad = getattr(unit, "abroad", None)
+        if abroad is not None:
+            magi += abroad.excluded
+        for member in unit.members:
+            contributed = _ira_contributions(member, "traditional")
+            if contributed <= 0:
+                continue
+            limit = ira_contribution_limit(member, member.model.year)
+            if abroad is not None and abroad.excluded > 0:
+                limit = min(limit, abroad.compensation_limit(member))
+            change = _ira_deducted(member) - _ira_deduction_allowed(unit, member, contributed, limit, magi)
+            if change:
+                member.income.add(IncomeType.ORDINARY, change, source="ira_deduction", currency=US_TAX_CURRENCY)
+    if settled:
+        _student_loan_deduction(unit, losses_netted=True)
 
 
 # --------------------------------------------------------------------------------------------------

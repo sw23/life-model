@@ -29,7 +29,7 @@ def _borrower(prior_agi: float | None = 40000):
     return model, person
 
 
-def _loan(person, amount=50000.0, rate=6.0, loan_type=StudentLoanType.FEDERAL_UNSUBSIDIZED):
+def _loan(person, amount=50000.0, rate=6.0, loan_type=StudentLoanType.FEDERAL_UNSUBSIDIZED, extra=0.0):
     return StudentLoan(
         person,
         loan_type=loan_type,
@@ -38,6 +38,7 @@ def _loan(person, amount=50000.0, rate=6.0, loan_type=StudentLoanType.FEDERAL_UN
         term_years=10,
         school_name="State U",
         repayment_plan=RAP,
+        extra_principal_monthly=extra,
     )
 
 
@@ -190,6 +191,87 @@ class TestRapOnePaymentForAllLoans(unittest.TestCase):
         _model, person = _borrower(60_000)
         loans = [_loan(person, 20_000), _loan(person, 20_000)]
         self.assertAlmostEqual(sum(loan.service_year() for loan in loans), 3_000, delta=60)
+
+
+class TestRapExtraPrincipal(unittest.TestCase):
+    """A borrower may pay more than the plan asks (20 U.S.C. 1087e(q)(1)(A)). The excess goes to accrued interest, then
+    principal (34 CFR 685.211(a)), and counts toward the principal match: at most $50, less what reached principal."""
+
+    def test_the_worked_figures(self):
+        # 30,000 at 6%: 150.00 of interest in the first month. (AGI, extra, paid, interest paid, the balance falls by)
+        for agi, extra, paid, interest, fall in (
+            (20_000, 0, 16.67, 16.67, 16.67),  # 133.33 waived, 16.67 matched
+            (20_000, 100, 116.67, 116.67, 50.00),  # 33.33 waived, 50 matched
+            (20_000, 400, 416.67, 150.00, 266.67),  # nothing waived or matched
+            (40_000, 0, 100.00, 100.00, 50.00),
+            (40_000, 70, 170.00, 150.00, 50.00),  # 20 of principal, 30 matched
+            (40_000, 100, 200.00, 150.00, 50.00),  # 50 of principal: no match
+            (84_000, 400, 960.00, 150.00, 810.00),
+        ):
+            with self.subTest(agi=agi, extra=extra):
+                loan = _loan(_borrower(agi)[1], 30_000, extra=extra)
+                self.assertAlmostEqual(loan.service_month(), paid, places=2)
+                self.assertAlmostEqual(loan.interest_paid_this_year, interest, places=2)
+                self.assertAlmostEqual(30_000 - loan.principal, fall, places=2)
+                self.assertEqual(loan.qualifying_payments, 1)
+
+    def test_a_year_of_it(self):
+        balances = []
+        for extra in (0, 400):
+            loan = _loan(_borrower(84_000)[1], 30_000, extra=extra)
+            for _ in range(12):
+                loan.service_month()
+            balances.append(loan.principal)
+        self.assertAlmostEqual(balances[0] - balances[1], 400 * (1.005**12 - 1) / 0.005, places=6)  # 4,934.22
+
+    def test_in_simulation_the_bank_pays_it(self):
+        model, person = _borrower(84_000)
+        _loan(person, 30_000, extra=400)
+        model.step()
+        self.assertAlmostEqual(person.bank_account_balance, 100_000 - 960, places=6)
+
+    def test_several_loans_pay_their_extras_as_one_payment(self):
+        # 100 a month and 60 + 40 of extra, against 250 of interest on both: all of it is interest.
+        _model, person = _borrower(40_000)
+        loans = [_loan(person, 30_000, extra=60), _loan(person, 20_000, extra=40)]
+        self.assertAlmostEqual(sum(loan.service_month() for loan in loans), 200.00, places=6)
+        self.assertAlmostEqual(sum(loan.interest_paid_this_year for loan in loans), 200.00, places=6)
+        self.assertAlmostEqual(50_000 - sum(loan.principal for loan in loans), 50.00, places=6)
+
+    def test_each_spouse_pays_their_own(self):
+        model = LifeModel(start_year=2027, end_year=2028)
+        family = Family(model)
+        ann, bob = (Person(family, name, age=30, retirement_age=67, spending=Spending(model, 0)) for name in "AB")
+        ann.get_married(bob)
+        for person in (ann, bob):
+            person.agi_history[2026] = 105_000
+        loans = [_loan(ann, 20_000, extra=100), _loan(bob, 20_000)]
+        # 875.00 for the couple, half each.
+        self.assertAlmostEqual(loans[0].service_month(), 537.50, places=6)
+        self.assertAlmostEqual(loans[1].service_month(), 437.50, places=6)
+
+    def test_the_last_payment_is_what_is_owed(self):
+        loan = _loan(_borrower(84_000)[1], 800, extra=400)
+        self.assertAlmostEqual(loan.service_month(), 804.00, places=6)
+        self.assertEqual(loan.principal, 0.0)
+        self.assertEqual(loan.service_month(), 0.0)
+
+    def test_a_loan_in_deferment_or_repaid_adds_no_extra(self):
+        _model, person = _borrower(60_000)
+        deferred, repaid = _loan(person, 20_000, extra=100), _loan(person, 20_000, extra=30)
+        deferred.in_deferment = True
+        self.assertEqual(deferred.service_month(), 0.0)
+        self.assertAlmostEqual(repaid.service_month(), 280.00, places=6)
+        deferred.in_deferment, deferred.principal = False, 0.0
+        self.assertAlmostEqual(repaid.service_month(), 280.00, places=6)
+
+    def test_a_month_counts_once_toward_forgiveness(self):
+        loan = _loan(_borrower(40_000)[1], 30_000, extra=100)
+        loan.qualifying_payments = 358
+        loan.service_month()
+        self.assertEqual((loan.qualifying_payments, loan.forgiven_amount), (359, 0.0))
+        loan.service_month()
+        self.assertAlmostEqual(loan.forgiven_amount, 29_899.75, places=2)  # 149.75 of interest, 50.25 of principal
 
 
 class TestRapSpouses(unittest.TestCase):

@@ -1866,7 +1866,7 @@ class Annuity(SpecModel):
     exclusion_pct: NonNegativePercent | None = spec_field(
         None,
         description="Untaxed share of each payout, fixed when the payments began (until the basis is recovered); "
-        "defaults to the basis over the payouts expected.",
+        "defaults to the basis over the payouts expected, for a U.S. contract for one life by the Treasury's tables.",
         unit="percent",
         core="Annuity.exclusion_pct",
         le=100,
@@ -2123,7 +2123,8 @@ class StudentLoan(_LoanTerms):
     repayment_plan: Literal["standard", "repayment_assistance_plan"] = spec_field(
         "standard",
         description="Standard amortization or the income-driven RAP (federal only). The RAP has one payment for all "
-        "of a person's loans on it; spouses on a joint return share it by their federal student debt.",
+        "of a person's loans on it; spouses on a joint return share it by their federal student debt. Extra principal "
+        "is paid with it, to the interest due first.",
         core="StudentLoan.repayment_plan",
     )
     deferment_until: Year | None = spec_field(

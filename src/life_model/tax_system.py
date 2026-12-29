@@ -1155,6 +1155,13 @@ class TaxSystem(Protocol):
         default records nothing."""
         ...
 
+    def annuity_exclusion_ratio(self, annuity: Any) -> float | None:
+        """The part (0 to 1) of each payment of ``annuity`` that recovers its basis untaxed, figured by the tables this
+        system's law prescribes when the payments begin (or, for a contract already paying, at the start of the run); the
+        U.S.: Treas. Reg. §1.72-9 for a contract for one life. Asked of the contract's country only. The default is None:
+        the basis over the payments expected on the life table that prices the contract."""
+        ...
+
     def adjusted_income(self, person: Any, year: int) -> float | None:
         """The income ``person``'s income-tested programs measure in ``year``, in this system's currency: the last
         return filed before ``year``, else an estimate from ``year``'s income so far (the U.S.: adjusted gross income,
@@ -1327,6 +1334,9 @@ class TaxSystemDefaults:
         return None
 
     def annuity_withdrawal(self, annuity: Any, taxable: float) -> None:
+        return None
+
+    def annuity_exclusion_ratio(self, annuity: Any) -> float | None:
         return None
 
     def adjusted_income(self, person: Any, year: int) -> float | None:

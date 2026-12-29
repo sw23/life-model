@@ -9,14 +9,15 @@ ZZ's table has ``q`` = 1% for men and 0.5% for women below 80, and 1.0 from 80; 
 annuity functions read ``OTHER`` on the female column and an unknown gender (None) on the blend. Worked figures
 (the projection horizon is 120, the survival cutoff 0.001):
 
-* life expectancy at 79 in ZZ: a man lives 0.99 of a year (he survives 79 with 0.99 and dies at 80), a woman (and
-  ``OTHER``) 0.995, the blend 1 - 0.0075 = 0.9925;
+* life expectancy at 79 in ZZ, half a year for whoever dies in one: a man lives 0.99 + 0.01 / 2 of the first year and
+  0.99 / 2 of the second (nobody survives 80), 1.49 years; a woman (and ``OTHER``) 0.9975 + 0.4975 = 1.495, the blend
+  (``q`` = 0.75%) 0.99625 + 0.49625 = 1.4925;
 * in ZY, nobody dies before the horizon: at 70 the life expectancy is 120 - 70 = 50 years and a life annuity's factor
   at 0% is 50 x 12 = 600 payments;
 * a ZZ man of 79, life only at 0%: each month at 79 he survives with s = 0.99^(1/12), so twelve months give the table's
   0.99, and nobody outlives a month at 80 (``q`` = 1). He is paid at 79 and once at 80, so the factor is the expected
   number of payments, sum(s^m, m = 0..12) = (1 - s^13) / (1 - s), about 12.93; 99,000 ZZD buys 99,000 / 12.93, about
-  7,654 ZZD a month, and the exclusion ratio expects 0.99 x 12 = 11.88 payments;
+  7,654 ZZD a month, and the exclusion ratio expects the same 12.93 payments (at 0% there is no gain to tax);
 * a joint-and-survivor factor at 0% whose second life is a ZY resident pays in full until the horizon: (120 - 79) x 12 =
   492 payments; with no survivor share it is the first life's factor;
 * a ZZ pensioner of 79 taking a lump sum of a 12,000 ZZD a year pension at 0% gets 1,000 x 12.93 ZZD.
@@ -66,10 +67,10 @@ class TestPricingFunctions(unittest.TestCase):
         self.assertAlmostEqual(ZZ_FACTOR_79, 12.93, places=2)
 
     def test_life_expectancy_reads_the_countrys_table(self):
-        self.assertAlmostEqual(calculate_life_expectancy(79, GenderAtBirth.MALE, country="ZZ"), 0.99, places=12)
-        self.assertAlmostEqual(calculate_life_expectancy(79, GenderAtBirth.FEMALE, country="ZZ"), 0.995, places=12)
-        self.assertAlmostEqual(calculate_life_expectancy(79, GenderAtBirth.OTHER, country="ZZ"), 0.995, places=12)
-        self.assertAlmostEqual(calculate_life_expectancy(79, None, country="ZZ"), 0.9925, places=12)
+        self.assertAlmostEqual(calculate_life_expectancy(79, GenderAtBirth.MALE, country="ZZ"), 1.49, places=12)
+        self.assertAlmostEqual(calculate_life_expectancy(79, GenderAtBirth.FEMALE, country="ZZ"), 1.495, places=12)
+        self.assertAlmostEqual(calculate_life_expectancy(79, GenderAtBirth.OTHER, country="ZZ"), 1.495, places=12)
+        self.assertAlmostEqual(calculate_life_expectancy(79, None, country="ZZ"), 1.4925, places=12)
         self.assertEqual(calculate_life_expectancy(70, GenderAtBirth.MALE, country="ZY"), 50.0)
 
     def test_annuity_factor_reads_the_countrys_table(self):
@@ -109,8 +110,8 @@ class TestAnnuityAndPension(unittest.TestCase):
         annuity = Annuity(person, annuity_type=AnnuityType.IMMEDIATE, balance=99000, rate_pct=0.0)
         self.assertTrue(annuity.annuitize())
         self.assertAlmostEqual(annuity.monthly_payout, 99000 / ZZ_FACTOR_79, places=6)
-        self.assertAlmostEqual(annuity._expected_payout_months(), 0.99 * 12, places=9)
-        self.assertEqual(annuity.exclusion_ratio, 1.0)
+        self.assertAlmostEqual(annuity._expected_payout_months(), ZZ_FACTOR_79, places=9)
+        self.assertAlmostEqual(annuity.exclusion_ratio, 1.0, places=12)
 
     def test_a_us_annuitant_of_the_same_age_is_priced_on_the_us_table(self):
         model = _model()

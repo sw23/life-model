@@ -182,6 +182,21 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   off. Only the borrower's own children under 18 did.
 - **An income less than a dollar above a step of the Repayment Assistance Plan** pays the higher percent: $20,000.50 pays
   2%, $400 a year, not 1%.
+- **Extra principal on the Repayment Assistance Plan** (`extra_principal_monthly`) is paid. It was ignored: $30,000 at 6%
+  with an income of $84,000 and $400 extra pays $960 a month, not $560. The extra goes to the interest due first, then to
+  principal, and lowers the government's principal match.
+- **Deductions after a mid-year start.** The full year's income that programs read for a first return on part of a year
+  allows the deductions for student loan interest and an IRA that a full year's pay allows. It kept those of the shorter
+  return, which shows less pay: with $140,000 a year from July and a $160,000 loan, the Repayment Assistance Plan
+  payment of the second year is $1,166.67 a month, not $1,145.83. Medicare surcharges, the marketplace's estimate, the
+  529 plan's reserve and the `safe_harbor` estimated tax change the same way.
+- **The untaxed share of an annuity for one life** is worked out with the Treasury's tables (Treas. Reg. §1.72-9). The
+  expected payments left out about half a year and came from the life table that sets the payout. For a man of 65 who
+  pays $100,000 at 5%, 56.3% of each payment is untaxed, not 63.9%: $3,885 of the first year is taxed, not $3,208. A
+  period certain lowers the share more. A stated `exclusion_pct` is kept, and joint contracts are
+  [as before](countries.md#health-mortality-death-and-property).
+- **An annuity paid out over the life expectancy** (`payout_type: lump_sum`) counts half a year for the year of death, as the
+  published life expectancies do. $100,000 at 5% pays a man of 65 $691 for 218 months, not $704 for 212.
 - **Medicare surcharges and the marketplace's `advance_monthly: estimate`** also use a year's income at the current rate
   in a run's first year. Before, a high earner on Medicare paid the base premium that year, and a marketplace plan got no advance credit. A 529 plan
   no longer keeps tuition back that year for an education credit the household earns too much to claim.

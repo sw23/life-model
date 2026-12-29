@@ -154,6 +154,26 @@ class TestZZ(unittest.TestCase):
         self.assertEqual(owner, person.unique_id)
         self.assertGreater(taxable, 0)
 
+    def test_an_annuity_s_untaxed_share_is_its_country_s(self):
+        system = self._register()
+        for share in (None, 0.25):
+            system.annuity_share = share
+            model = _model()
+            for owner, contract in (("ZZ", "ZZ"), ("US", "ZZ"), ("ZZ", "US")):
+                with self.subTest(share=share, owner=owner, contract=contract):
+                    annuity = Annuity(
+                        _person(model, country=owner), annuity_type=AnnuityType.IMMEDIATE, payout_monthly=1_000,
+                        basis=100_000, in_payout=True, jurisdiction=contract, currency=f"{contract}D",
+                    )  # fmt: skip
+                    if contract == "US":
+                        # Treas. Reg. §1.72-9, Table V: 42.5 years at 40.
+                        self.assertAlmostEqual(annuity.exclusion_ratio, 100_000 / (12_000 * 42.5), places=12)
+                    elif share is None:
+                        expected = 100_000 / (1_000 * annuity._expected_payout_months())
+                        self.assertAlmostEqual(annuity.exclusion_ratio, expected, places=12)
+                    else:
+                        self.assertEqual(annuity.exclusion_ratio, share)
+
     def test_the_adjusted_income_is_the_last_zz_return_s(self):
         system = self._register(settles_next_year=False)
         model = _model()
