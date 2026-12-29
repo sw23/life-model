@@ -1202,6 +1202,8 @@ tax_years:
     # vintage: 2022, source: IRS Rev. Proc. 2021-45 (the 2022 inflation adjustments) (IRC §911(b)(2)(D), foreign earned income exclusion)
     foreign_earned_income_exclusion: 112000
     rmd_start_age: 73
+    # vintage: 2022, source: IRS Notice 2021-61 (§401(a)(17) compensation limit)
+    compensation_limit: 305000
     # vintage: 2022, source: IRS Rev. Proc. 2021-45 §3.03 (MFS set explicitly: its 15% bound is not always half the
     # joint one)
     capital_gains:
@@ -1263,6 +1265,8 @@ tax_years:
     # vintage: 2023, source: IRS Rev. Proc. 2022-38 (IRC §911(b)(2)(D), foreign earned income exclusion)
     foreign_earned_income_exclusion: 120000
     rmd_start_age: 73
+    # vintage: 2023, source: IRS Notice 2022-55 (§401(a)(17) compensation limit)
+    compensation_limit: 330000
     # vintage: 2023, source: IRS Rev. Proc. 2022-38 §3.03 (MFS set explicitly: its 15% bound is not always half the
     # joint one)
     capital_gains:
@@ -1650,6 +1654,9 @@ tax_years:
                          {max_age: 70, limit: 4960}, {max_age: 200, limit: 6200}]
     # vintage: 2026, source: IRS Notice 2025-67 (§401(a)(17) compensation limit)
     compensation_limit: 360000
+    # vintage: 2026, source: IRS Notice 2025-67 (IRC §414(v)(7): 2025 wages above it make 2026 catch-ups Roth; not
+    # applied before 2026, IRS Notice 2023-62)
+    roth_catch_up_wage_threshold: 150000
     # vintage: 2026, source: IRS Pub. 15-T (2026) Worksheet 1A (Step 1g) and the annual percentage method tables
     # (standard and Form W-4 Step 2 checkbox; rows [column A, column C, column D]); Pub. 15 (2026) section 7
     # (supplemental wages 22%, 37% over $1,000,000); Additional Medicare Tax withheld over $200,000 per employer.

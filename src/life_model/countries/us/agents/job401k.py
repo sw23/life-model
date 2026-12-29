@@ -107,7 +107,8 @@ class Job401kAccount(RetirementAccount):
             pretax_contrib_pct (float, optional): Pre-tax deferral, percent of plan pay. Defaults to 0.
             roth_contrib_pct (float, optional): Roth deferral, percent of plan pay. Defaults to 0.
             after_tax_contrib_pct (float, optional): After-tax (non-Roth) contributions, percent of plan
-                pay: out of take-home pay, outside the 402(g) limit but inside 415(c). Defaults to 0.
+                pay: out of take-home pay, outside the 402(g) limit but inside 415(c), where the deferrals and
+                the match come first. Defaults to 0.
             growth_pct (float, optional): Annual growth rate (percent). Defaults to None, which defers to the economy's equity return.
             company_match_percent (float, optional): **Deprecated.** The legacy formula: a match of
                 this percent *of the employee's deferral*, capped at this percent of salary (so
@@ -254,7 +255,8 @@ class Job401kAccount(RetirementAccount):
 
         A dollar amount is a percent of the year's plan pay. ``"max"`` is the year's room left before this month's
         paycheck (the 402(g) limit with the owner's catch-up less the elective deferrals already made this year, or for
-        the after-tax bucket the 415(c) limit less this plan's annual additions) over the plan pay of the job's
+        the after-tax bucket what the 415(c) limit leaves after this plan's annual additions so far and the deferrals and
+        match expected in the rest of the year) over the plan pay of the job's
         paychecks left this year, this month's included (:meth:`~life_model.work.job.Job.pay_months_left`): set in
         January it is the limit over the year's pay, set later it still reaches the limit by December when pay allows,
         as a ``max`` IRA or HSA plan spreads its remaining room over the remaining months."""
@@ -270,10 +272,11 @@ class Job401kAccount(RetirementAccount):
         # This month's paycheck is re-booked at the new election when it was already booked (a true-up), so what it
         # deferred is room again.
         booked = job._booked_this_month()
-        prior = job.year_to_date - booked if booked is not None else job.year_to_date
         if bucket == "after_tax":
-            made = prior.pretax + prior.roth + prior.match + prior.after_tax
-            room = year_config.get_job_401k_annual_additions_limit() - made
+            from ....work.job import Payroll
+            from ..employer_plans import US401kPlan
+
+            room = US401kPlan(self).after_tax_room(job, booked or Payroll())
         else:
             deferred = elective_deferrals_ytd(owner) - (booked.pretax + booked.roth if booked is not None else 0.0)
             room = year_config.get_job_401k_contrib_limit(owner.age_in(owner.model.year)) - deferred

@@ -345,6 +345,8 @@ class Job(LifeModelAgent):
         self._ytd_compensation = 0.0
         self._ytd_year: int | None = None
         self._booked_month_compensation = 0.0
+        # Payroll wages paid, by year (see ``payroll_wages_in``).
+        self._payroll_wages: dict[int, float] = {}
 
         self.stat_gross_income = 0
         self.stat_retirement_contrib = 0
@@ -452,6 +454,12 @@ class Job(LifeModelAgent):
         """This year's plan pay (:meth:`~life_model.work.employer_plan.PayPart.plan_pay`) of the paychecks booked
         before this month's."""
         return self._ytd_compensation - self._booked_compensation()
+
+    def payroll_wages_in(self, year: int) -> float:
+        """The payroll wages this employer paid in ``year`` of the run: the paychecks' (:attr:`Payroll.payroll_wages`)
+        and those paid another way (a stock vest). 0 for a year before the run, whose wages are not known, and for a
+        business, whose profit is not wages."""
+        return self._payroll_wages.get(year, 0.0)
 
     def _plan_pay(self, paycheck: "Payroll") -> float:
         """``paycheck``'s plan pay: the first plan's that has one, else the gross pay."""
@@ -592,7 +600,11 @@ class Job(LifeModelAgent):
         """Write one payment's public pension coverage to the owner's records: the work system's
         :meth:`TaxSystem.covered_earnings <life_model.tax_system.TaxSystem.covered_earnings>` of ``wages`` (payroll
         wages, or the self-employment profit with ``kind="self_employment"``) and of the system's payroll ``items``
-        on the payment. Every payment is recorded, with or without a withholding policy."""
+        on the payment. Every payment is recorded, with or without a withholding policy, and wages also count toward
+        the year's :meth:`payroll_wages_in`."""
+        if kind == "wages":
+            year = self.model.year
+            self._payroll_wages[year] = self._payroll_wages.get(year, 0.0) + wages
         work = self._work_tax_system()
         if work is None:
             return
