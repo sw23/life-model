@@ -52,6 +52,7 @@ from ....ledger import FlowKind
 from ....model import Event, LifeModelAgent, snap_money
 from ....people.person import Person
 from ....public_pension import CoveredYear
+from ..ages import attained_period
 from ..income_rules import (
     ledger_benefit_test_income,
     ledger_fica_wages,
@@ -391,6 +392,8 @@ class PiaBasis(NamedTuple):
     credits: int
     #: The highest years averaged.
     years: int
+    #: ``(year, month)`` of the worker's death, for a survivor's benefit.
+    died: tuple[int, int] | None = None
 
 
 #: Before any month of a run: the month of insured status of somebody whose record does not show it.
@@ -580,11 +583,18 @@ class SocialSecurity(LifeModelAgent):
         self.withholding_due = 0.0
         #: The ``(year, month)`` of each benefit the earnings test has charged excess earnings to, in full or in part.
         self.months_charged: list[tuple[int, int]] = []
+        #: The same of each spousal benefit charged with the excess earnings of the spouse it is paid on.
+        self.spousal_months_charged: list[tuple[int, int]] = []
         #: The first year with a month of benefits and little or no work, whose months without work are not charged.
         self.grace_year: int | None = None
-        # This year, by month: the earnings to date, the benefit before withholding, and the months with a business.
+        # The last year whose earnings test was made.
+        self._tested_year: int | None = None
+        # This year, by month: the earnings to date, the benefit before withholding, the spousal part of it, what a
+        # spouse's excess earnings have taken of that part, and the months with a business.
         self._earnings_by_month: dict[int, float] = {}
         self._benefits_by_month: dict[int, float] = {}
+        self._spousal_by_month: dict[int, float] = {}
+        self._charged_by_month: dict[int, float] = {}
         self._self_employed_months: set[int] = set()
         self.stat_benefits_withheld = 0.0
 
@@ -796,7 +806,7 @@ class SocialSecurity(LifeModelAgent):
         415(b)(2)-(3); 20 CFR 404.110, 404.211, 404.212)."""
         full = self._retirement_basis
         elapsed = period[0] - self._attained_period(21)[0] - 1
-        return PiaBasis(period[0], min(max(6, elapsed), full.credits), min(max(2, elapsed - 5), full.years))
+        return PiaBasis(period[0], min(max(6, elapsed), full.credits), min(max(2, elapsed - 5), full.years), period)
 
     def get_aime(
         self,
@@ -810,10 +820,15 @@ class SocialSecurity(LifeModelAgent):
         basis = basis or self._retirement_basis
 
         # Make sure the person has enough credits to be eligible (those of a year after ``through`` count too: a credit
-        # insures from the quarter it is earned in)
+        # insures from the quarter it is earned in), and that no quarter that begins after a death is one of coverage
+        # (20 CFR 404.146(b)).
         history = self.income_history if history is None else history
         config = self.model.config
-        if sum(get_credits_by_year(history, config, economy=self.model.economy).values()) < basis.credits:
+        credits = get_credits_by_year(history, config, economy=self.model.economy)
+        if basis.died is not None and basis.died[0] in credits:
+            year, month = basis.died
+            credits[year] = min(credits[year], (month + 2) // 3)
+        if sum(credits.values()) < basis.credits:
             return 0
         if through is not None:
             history = [x for x in history if x.year <= through]
@@ -901,12 +916,8 @@ class SocialSecurity(LifeModelAgent):
         return person.birth_year - 1 if first_of_january else person.birth_year
 
     def _attained_period(self, age: float) -> tuple[int, int]:
-        """``(year, month)`` the person attains ``age``: the month the exact age reaches it, or the month before for a
-        birthday on the 1st (an age is attained the day before the birthday, 20 CFR 404.2(c)(4))."""
-        year, month = self.person.get_period_at_age(age)
-        if getattr(self.person, "birth_day", None) == 1:
-            return (year - 1, 12) if month == 1 else (year, month - 1)
-        return year, month
+        """``(year, month)`` the person attains ``age`` (20 CFR 404.2(c)(4))."""
+        return attained_period(self.person, age)
 
     def _fra_period(self) -> tuple[int, int]:
         """``(year, month)`` the person reaches full retirement age."""
@@ -1044,7 +1055,7 @@ class SocialSecurity(LifeModelAgent):
         figured on the year of the death or, when that gives more, as of the year the survivor turns 60 (the year the
         person would have turned 62, if sooner), by which wages may have outgrown prices (42 U.S.C. 402(e)(2)(B))."""
         if period >= self._attained_period(62):
-            return self._pia_on(self._retirement_basis, year, period[0])
+            return self._pia_on(self._retirement_basis._replace(died=period), year, period[0])
         basis = self._death_basis(period)
         later = min(self._attained_period(62)[0], max(period[0], survivor_60[0]))
         pia = self._pia_on(basis, year, period[0])
@@ -1120,7 +1131,8 @@ class SocialSecurity(LifeModelAgent):
         fra = self._fra_period()
         months_early = max(0, (fra[0] * 12 + fra[1]) - (start[0] * 12 + start[1]))
         if (self.model.year, self.model.month) >= fra:
-            months_early -= self.months_charged_in(start, fra)  # as in ``claim_adjustment``
+            # As in ``claim_adjustment``, and the months charged with the worker's excess earnings.
+            months_early -= self.months_charged_in(start, fra, spousal=True)
         return _to_the_dollar(max(0.0, excess) * spousal_reduction_factor(months_early))
 
     def _pia_of_the_year(self) -> float:
@@ -1165,12 +1177,12 @@ class SocialSecurity(LifeModelAgent):
             return
         if self.person.age_years_fractional < self.model.config.social_security.survivor_min_age:
             self._early_spouse = self.person.spouse
-        if (self.model.year, self.model.month) == self._fra_period():
-            self.charge_excess_earnings()
+        self._make_earnings_tests(year_end=False)
         self._note_entitlement()
         if self.is_claiming or any(b.is_payable for b in self.survivor_benefits):
             benefit = self.monthly_benefit()
             self._benefits_by_month[self.model.month] = benefit
+            self._spousal_by_month[self.model.month] = self.spousal_amount()
             if self.withholding_due > 0:
                 withheld = min(benefit, self.withholding_due)
                 self.withholding_due = snap_money(max(0.0, self.withholding_due - withheld))
@@ -1194,6 +1206,8 @@ class SocialSecurity(LifeModelAgent):
     def on_year_start(self):
         self._earnings_by_month = {}
         self._benefits_by_month = {}
+        self._spousal_by_month = {}
+        self._charged_by_month = {}
         self._self_employed_months = set()
 
     @property
@@ -1202,9 +1216,11 @@ class SocialSecurity(LifeModelAgent):
         part, which stop counting as early at that age."""
         return self.months_charged_in(self.entitlement_period, self._fra_period())
 
-    def months_charged_in(self, start: tuple[int, int], end: tuple[int, int]) -> int:
-        """How many of :attr:`months_charged` are from ``start`` to before ``end`` (``(year, month)``)."""
-        return sum(start <= period < end for period in self.months_charged)
+    def months_charged_in(self, start: tuple[int, int], end: tuple[int, int], spousal: bool = False) -> int:
+        """How many of :attr:`months_charged`, and for the ``spousal`` benefit of :attr:`spousal_months_charged`, are from
+        ``start`` to before ``end`` (``(year, month)``)."""
+        charged = {*self.months_charged, *(self.spousal_months_charged if spousal else ())}
+        return sum(start <= period < end for period in charged)
 
     def _is_work_month(self, month: int, exempt: float) -> bool:
         """Whether the person worked in ``month`` of this year by the monthly test: for wages over a twelfth of the
@@ -1215,7 +1231,8 @@ class SocialSecurity(LifeModelAgent):
     def charge_excess_earnings(self) -> None:
         """The year's earnings test, at the year's end or, in the year of full retirement age, on reaching it: charge the
         excess earnings to the year's benefits before that age, from the first on, and withhold as much from the next
-        checks (42 U.S.C. 403(b), (f); 20 CFR 404.415, 404.430, 404.434).
+        checks (42 U.S.C. 403(b), (f); 20 CFR 404.415, 404.430, 404.434). They are charged to the person's benefits and
+        the spousal benefit paid on their record together (404.415(b), 404.434(b)(1)).
 
         In the first year with a month of benefits and little or no work (the grace year), the months without work are
         not charged (20 CFR 404.435). The run's own years are looked at, not those before it."""
@@ -1238,12 +1255,23 @@ class SocialSecurity(LifeModelAgent):
         # The earnings to the end of the year, or to the month before full retirement age.
         earnings = self._earnings_by_month[max(m for m in self._earnings_by_month if (year, m) < fra)]
         excess = _to_the_dollar(max(0.0, earnings - exempt) / ratio)  # (f)(3)
-        withheld = 0.0
+        withheld = shared = 0.0
+        spouse = self._spouse_on_this_record()
         for month, benefit in sorted(benefits.items()):
-            if withheld >= excess:
+            if excess <= 0:
                 break
-            withheld += min(benefit, excess - withheld)
+            own = benefit - self._charged_by_month.get(month, 0.0)
+            theirs = 0.0 if spouse is None else spouse._spousal_by_month.get(month, 0.0)
+            if own + theirs <= 0:
+                continue
+            own_part, their_part = self._charge_month(own, theirs, min(excess, own + theirs))
+            excess -= own + theirs
+            withheld += own_part
             self.months_charged.append((year, month))
+            if spouse is not None and theirs > 0:
+                shared += their_part
+                spouse._charged_by_month[month] = their_part
+                spouse.spousal_months_charged.append((year, month))
         if withheld > 0:
             self.withholding_due += withheld
             self.model.event_log.add(
@@ -1252,10 +1280,50 @@ class SocialSecurity(LifeModelAgent):
                     f"{self.model.format_money(withheld)} of benefits withheld from the next checks"
                 )
             )
+        if spouse is not None and shared > 0:
+            spouse.withholding_due += shared
+            self.model.event_log.add(
+                Event(
+                    f"{self.person.name}'s {year} earnings exceed the Social Security earnings test: "
+                    f"{self.model.format_money(shared)} of {spouse.person.name}'s spousal benefit withheld from the next checks"
+                )
+            )
+
+    def _spouse_on_this_record(self) -> "SocialSecurity | None":
+        """The claim of a living spouse who was paid a spousal benefit this year."""
+        spouse = self.person.spouse
+        claim = None if spouse is None or spouse.is_deceased else spouse.social_security
+        return claim if claim is not None and any(claim._spousal_by_month.values()) else None
+
+    def _charge_month(self, own: float, spousal: float, charge: float) -> tuple[float, float]:
+        """What a ``charge`` of excess earnings takes of a month's benefits, the person's ``own`` and the ``spousal`` one on
+        their record. What is left is paid in the proportion of the full benefits, a primary insurance amount and the
+        spouse's percentage of it, each at most what is payable without the charge, in whole dollars (20 CFR 404.439,
+        404.440)."""
+        left = own + spousal - charge
+        if spousal <= 0 or left <= 0:
+            return own - left, spousal
+        percent = self.model.config.social_security.spousal_benefit_percent
+        to_spouse = min(spousal, max(left - own, left * percent / (100 + percent)))
+        return own - _to_the_dollar(left - to_spouse), spousal - _to_the_dollar(to_spouse)
+
+    def _make_earnings_tests(self, year_end: bool) -> None:
+        """Make the year's earnings test if it is due, at the year's end or in the month of full retirement age, and the
+        spouse's if theirs is: the withholding can fall on both, so it must not depend on whose turn comes first. The one
+        a spousal benefit is paid on goes first (20 CFR 404.434(b)(3))."""
+        year, month = self.model.year, self.model.month
+        spouse = self.person.spouse
+        claims = [
+            claim for claim in (self, spouse.social_security if spouse is not None else None) if claim is not None
+        ]
+        for claim in sorted(claims, key=lambda claim: any(claim._spousal_by_month.values())):
+            fra = claim._fra_period()
+            if claim._tested_year != year and (year < fra[0] if year_end else (year, month) == fra):
+                claim._tested_year = year
+                claim.charge_excess_earnings()
 
     def on_year_end(self):
-        if self.model.year < self._fra_period()[0]:
-            self.charge_excess_earnings()
+        self._make_earnings_tests(year_end=True)
 
     def _taxable_benefit_portion(self, annual_benefit: float) -> float:
         """Taxable portion of ``annual_benefit`` on this person's own ledger (IRS Pub. 915).

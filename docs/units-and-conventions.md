@@ -234,13 +234,16 @@ simulated month of the year (January). In a household spec, `at: {year: 2030, mo
 
 A person has a birth month: `Person(birth="1966-07")`, or `Person(age=40)` with the birth month
 taken to be January of the year that makes them 40 now (the validator warns about the assumption
-in a spec). An optional day of birth (`Person(birth_day=)`, spec `birth_day`) matters only where a
-rule counts the months a person has an age throughout: Social Security retirement benefits start in
+in a spec). An optional day of birth (`Person(birth_day=)`, spec `birth_day`) matters where a U.S. rule counts an age
+from the day before the birthday: Social Security retirement benefits start in
 the first month the person is 62 throughout, the birth month for a birthday on the 1st or 2nd and
 the month after otherwise (the month after when the day is not given), and a person born on the 1st
 reaches full retirement age and 70 in the month before the birth month (born on January 1st: the
 previous birth year's full retirement age, and 60 and 62 in the year before, for the wages and the formula of the
-benefit). The credit for the elderly also counts a person born on January 1st as 65 at the end of the year before.
+benefit). Medicare starts in the month before the birth month for a birthday on the 1st. On a federal return a person
+born on January 1st is 65 at the end of the year before (the additional standard deduction, the senior deduction and
+the credit for the elderly), and somebody who died in the year has the age reached by then. The state packs, required
+minimum distributions and catch-up contributions go by the age reached during the year.
 
 | API | Meaning |
 | --- | --- |
@@ -278,7 +281,7 @@ children's ages for the credits. The qualified charitable distribution's 70½ is
 | Investments | Growth at the month's rate (401k, IRAs, HSA, brokerage, 529, trusts, annuities), an allocation's blend drifting with the classes' returns, net of the expense ratio | Allocations rebalance at year end (in a brokerage account with no taxable gain: see "Funds in a taxable account" in [Modeling a household](modeling-a-household.md)); a DAF's growth, fee and grant; the legacy yearly HSA employer contribution at year start (while employed) |
 | Brokerage dividends | Quarterly (March, June, September, December), or monthly (`accounts.brokerage.dividend_frequency`) | |
 | Bank interest | Monthly | |
-| Social Security, pensions, annuities | One payment a month (from the claim or eligibility month; Social Security in whole dollars, each benefit cut down; a spousal benefit once both spouses claim; earnings-test withholding, from the checks after the test, takes whole checks); a pension's lump sum in its start month | Pension COLA and service credit at year end; Social Security's PIA (with COLAs, on the earnings through the year before) is set once a year, the early reduction again at FRA after months the earnings test charged, and the delayed credits of the year of the claim count from the next January or from 70; the earnings test at year end, or at FRA in that year |
+| Social Security, pensions, annuities | One payment a month (from the claim or eligibility month; Social Security in whole dollars, each benefit cut down; a spousal benefit once both spouses claim; earnings-test withholding, from the checks after the test, takes whole checks, and a worker's excess earnings take the spousal benefit on their record too, and a spouse who reaches full retirement age in such a year gets its months back from the next January; the Medicare premium is a bill of its own, where the law takes Part B off before the cut to the dollar, so what is left can differ by up to a dollar a month); a pension's lump sum in its start month | Pension COLA and service credit at year end; Social Security's PIA (with COLAs, on the earnings through the year before) is set once a year, the early reduction again at FRA after months the earnings test charged, and the delayed credits of the year of the claim count from the next January or from 70; the earnings test at year end, or at FRA in that year |
 | RMDs | A twelfth of the year's RMD; at most what the RMD still lacks after the year's other distributions: from any of the owner's traditional IRAs for an IRA, of pre-tax money from that plan for a 401(k) | The amount is set at year start from the prior year-end balance, less any qualified charitable distribution made then (owner 70½ by exact age); a run that starts mid-year takes the twelfths of the months it simulates. When the owner dies, a spouse goes on with the twelfths; any other heir gets the rest of the year's at once, if the owner had reached April 1 of the year after the start age |
 | Inherited 401(k)s and IRAs (10-year rule) | Growth; the household's bills when they need it | Pre-tax: the year's even slice at year start (it can differ from the legal minimum: see "Accounts left to someone other than a spouse" in [Modeling a household](modeling-a-household.md)). Roth: what is left, in December of the tenth year |
 | Healthcare | Medical costs (capped by a health policy's deductible, coinsurance and out-of-pocket maximum over the calendar year), Medicare premiums (from 65), long-term-care costs while in care; disability benefits after the elimination period | LTC: the onset hazard is drawn each month and an episode lasts whole months (a twelfth of the setting's yearly cost each month; with `healthcare.medicaid`, Medicaid pays once countable assets are spent down); the insurance claim is filed at year end, or at death |

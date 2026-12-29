@@ -2952,7 +2952,8 @@ class SocialSecurity(SpecModel):
         description="Withhold benefits claimed before full retirement age while earnings exceed the year's exempt "
         "amount ($1 per $2; $1 per $3 in the year of FRA), recomputing the reduction at FRA without the months charged. "
         "In the run's first year with a month of benefits and little or no work, only the months of work are charged: "
-        "those with wages over a twelfth of the exempt amount, or with a business.",
+        "those with wages over a twelfth of the exempt amount, or with a business. A spouse's spousal_benefit on this "
+        "record is withheld with it.",
         core="SocialSecurity.earnings_test",
     )
     survivor_claim_age: AgeFloat | None = spec_field(
@@ -3543,7 +3544,8 @@ class Person(SpecModel):
         "Social Security retirement benefits can start in the first month the person is 62 throughout, the birth "
         "month for a birthday on the 1st or 2nd, else the month after (unset: the month after); a birthday on the 1st "
         "reaches full retirement age and 70 a month before the birth month, and January 1st takes the previous birth "
-        "year's full retirement age.",
+        "year's full retirement age. Medicare starts a month earlier for a birthday on the 1st, and a U.S. return counts "
+        "a person born on January 1st as 65 the year before.",
         core="Person.birth_day",
         ge=1,
         le=31,

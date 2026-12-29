@@ -262,8 +262,9 @@ self-employment tax (Massachusetts). The tax is the flat rate or brackets
 (`bracket_base_tax` for a schedule with jumps, Ohio's) less nonrefundable
 credits (`personal_credit`, `senior_credit`, `dependent_credit`,
 `other_dependent_credit`, phased out by `credit_phaseout`). State income tax
-paid joins property tax in the federal SALT itemized deduction, subject to the
-year's SALT cap (see below). The `DEFAULT` pack applies a single flat `tax_rate`
+joins property tax in the federal SALT itemized deduction, subject to the
+year's SALT cap (see below). It is the year's own tax, not what was withheld, so a
+state refund the next April was never deducted and is not income. The `DEFAULT` pack applies a single flat `tax_rate`
 to the federal AGI base.
 
 **Federal deductions a state does not allow.** The income a state starts from is
@@ -413,7 +414,8 @@ SSA publishes a year's Social Security amounts in October, before the IRS amount
 Security tables (`social_security.avg_wage_index` through 2025, `cost_of_living_adj` through 2026, `bend_points` and
 `earnings_test.exempt_amounts` through 2027) are kept apart from `tax_years` for that reason, and
 `social_security.wage_base` holds the wage base of the years with no entry: 1951 to 2021, which cap an earnings record,
-and 2027 ($192,300). Years after the last published one grow from it (the bend points from 1979's, as the law has it),
+and 2027 ($192,300). Years after the last published one grow from it (the bend points from 1979's with the wage index, as the law has it, so a
+scenario that changes only the last published pair does not move later years),
 and a year's `ss_wage_base` replaces its amount once there is an entry.
 
 ### Credits, deductions and regimes

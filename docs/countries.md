@@ -1238,7 +1238,7 @@ no U.S. config, makes no U.S. record for anyone, writes no U.S. column and shows
 | `accounts.py`, `treatment.py`, `agents/` | The account kinds and their limits, their U.S. treatments, and the classes: `base.py`, `job401k.py`, `traditional_ira.py`, `roth_ira.py`, `hsa.py`, `inherited.py`, `plan529.py`, `social_security.py` (the claim), `medicare.py` and `marketplace.py`. |
 | `social_security.py`, `health.py`, `medicaid.py`, `mortality.py`, `annuity_tables.py`, `property.py`, `estate.py` | Social Security as a public pension program, the health system (Medicare, the ACA marketplace, Medicaid's long-term care), the SSA life table, the Treasury's tables for the untaxed share of an annuity, the property rules (PMI) and the estate tax. |
 | `cross_border.py`, `validate.py` | The U.S. side of a life across borders ([moving-between-countries.md](moving-between-countries.md)) and its checks. |
-| `profile.py`, `person_rules.py`, `tax_unit.py` | A person's U.S. record (`USProfile`, `us_profile`, `us_record`), the return helpers and named draws as functions of a person, and `TaxUnit`. |
+| `profile.py`, `person_rules.py`, `ages.py`, `tax_unit.py` | A person's U.S. record (`USProfile`, `us_profile`, `us_record`), the return helpers and named draws as functions of a person, when a person attains an age, and `TaxUnit`. |
 | `config.py`, `data/financial_defaults.yaml`, `tree.py` | The U.S. config models (`USConfigModel`) and data, and the config tree's legacy accessors. |
 | `spec.py`, `spec_builders.py`, `spec_extract.py`, `checks.py` | The spec fragment, its builders, its extractors and its validator checks. |
 | `frame.py`, `invariants.py`, `reconcile/` | The U.S. model-frame columns, invariants and reconciler. |

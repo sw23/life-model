@@ -33,12 +33,19 @@ U.S. residence, so a marketplace policy ends when the person leaves the U.S.
 from typing import Any
 
 from ...health_system import Coverage, HealthSystemDefaults
+from .ages import attained_period
 from .medicaid import US_MEDICAID, USMedicaid
 
-__all__ = ["MEDICARE", "US_HEALTH_SYSTEM", "US_MEDICAID", "USHealthSystem", "USMedicaid"]
+__all__ = ["MEDICARE", "US_HEALTH_SYSTEM", "US_MEDICAID", "USHealthSystem", "USMedicaid", "medicare_from"]
 
 #: Medicare coverage (its premiums are charged under the ``medicare_premium`` spending category).
 MEDICARE = Coverage("US", "medicare", "medicare_premium")
+
+
+def medicare_from(person: Any) -> tuple[int, int]:
+    """``(year, month)`` Medicare starts: the month the person attains the eligibility age, 65, which for a birthday on
+    the 1st is the month before (42 CFR 407.10(a)(2)(i))."""
+    return attained_period(person, person.model.config.healthcare.medicare.eligibility_age)
 
 
 class USHealthSystem(HealthSystemDefaults):
@@ -72,16 +79,15 @@ class USHealthSystem(HealthSystemDefaults):
         left = health.pop("left", None)
         if left is None:
             return
-        eligible = person.get_period_at_age(person.model.config.healthcare.medicare.eligibility_age)
-        start = max(tuple(left), tuple(eligible))
+        start = max(tuple(left), medicare_from(person))
         months = (month[0] * 12 + month[1]) - (start[0] * 12 + start[1])
         periods = months // 12 if months > 0 else 0
         if periods:
             health["part_b_penalty_pct"] = health.get("part_b_penalty_pct", 0.0) + self.part_b_penalty_pct * periods
 
     def coverage(self, person: Any, year: int, month: int) -> Coverage | None:
-        """Medicare from the eligibility age (exact age), while living in the U.S."""
-        if person.age_years_fractional < person.model.config.healthcare.medicare.eligibility_age:
+        """Medicare from the month of the eligibility age (:func:`medicare_from`), while living in the U.S."""
+        if (year, month) < medicare_from(person):
             return None
         if person.residence_at(year, month).country != self.country:
             return None
@@ -112,7 +118,8 @@ class USHealthSystem(HealthSystemDefaults):
             from ...model import Event
 
             state["medicare_enrolled"] = month
-            person.model.event_log.add(Event(f"{person.name} enrolled in Medicare at age {person.age}"))
+            age = max(person.age, person.model.config.healthcare.medicare.eligibility_age)
+            person.model.event_log.add(Event(f"{person.name} enrolled in Medicare at age {age}"))
 
     def out_of_pocket_bands(self, model: Any):
         return model.config.healthcare.medical_cost_bands

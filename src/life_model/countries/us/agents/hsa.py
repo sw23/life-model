@@ -11,6 +11,7 @@ from ....ledger import FlowKind
 from ....parts import PartAttribute
 from ....people.person import Person
 from ..accounts import US_HSA
+from ..health import medicare_from
 from ..income_rules import EMPLOYER_HSA_MEMO, add_deduction
 from ..person_rules import withdraw_from_hsas
 from .base import TaxAdvantagedAccount
@@ -129,8 +130,7 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
         owner reaches the Medicare eligibility age when the household gives them Medicare (``Person.medicare``)."""
         end = self.hdhp_end
         if self.person.medicare:
-            age = self.model.config.healthcare.medicare.eligibility_age
-            year_of, month_of = self.person.get_period_at_age(age)
+            year_of, month_of = medicare_from(self.person)
             last = (year_of - 1, 12) if month_of == 1 else (year_of, month_of - 1)
             end = last if end is None else min(end, last)
         if self.hdhp_start is None and end is None:

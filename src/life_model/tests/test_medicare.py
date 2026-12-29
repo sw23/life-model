@@ -76,6 +76,28 @@ class TestMedicare(unittest.TestCase):
         self.assertEqual(medicare.stat_medical_costs, 0.0)
         self.assertEqual(person.stat_money_spent, 0.0)
 
+    def test_a_birthday_on_the_1st_starts_it_the_month_before(self):
+        # 42 CFR 407.10(a)(2)(i): 65 is attained the day before the birthday.
+        for birth, day, months in (
+            ("1961-07", 15, 6),
+            ("1961-07", 1, 7),
+            ("1961-07", None, 6),
+            ("1962-01", 1, 1),
+            ("1962-01", 2, 0),
+        ):
+            with self.subTest(birth=birth, day=day):
+                model = _flat_model()
+                person = Person(Family(model), "P", None, 90, Spending(model, 0), birth=birth, birth_day=day)
+                BankAccount(owner=person, company="Bank", balance=100_000, interest_pct=0)
+                medicare = Medicare(person)
+                yearly = medicare.annual_premium()
+                eligible = 0
+                for _ in range(12):
+                    eligible += medicare.is_eligible
+                    model.step()
+                self.assertAlmostEqual(medicare.stat_medical_costs, yearly * months / 12, places=2)
+                self.assertEqual(eligible, months)
+
     def test_below_threshold_pays_base_premium(self):
         """MAGI below the first IRMAA threshold pays base Part B + Part D only."""
         model = _flat_model()

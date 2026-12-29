@@ -77,8 +77,10 @@ class ReturnFacts:
     tentative_minimum_tax: float = 0.0
     #: Earned income per member (W-2 box 1 wages plus net self-employment earnings less half of SE tax).
     earned_income: list[float] = field(default_factory=list)
-    #: Members' ages (end of year).
+    #: The age each member attained by the end of the year or their death (the EIC's 25, the saver's credit's 18).
     ages: list[int] = field(default_factory=list)
+    #: Their age at their last birthday by then (the EIC's 65); without it, ``ages``.
+    birthday_ages: list[int] = field(default_factory=list)
     #: §32(i) investment income: interest (incl. tax-exempt), dividends and net capital gain.
     investment_income: float = 0.0
     #: Children qualifying for the child tax credit (under 17).
@@ -358,6 +360,9 @@ def earned_income_credit_line(facts: ReturnFacts, config: "FinancialConfig") -> 
     if not facts.eitc_allowed:
         return CreditLine("earned_income_credit")
     statute = config.tax.federal.credits
+    # 25 is reached the day before the birthday, 65 on the birthday (IRS Pub. 596, rule 11).
+    by_birthday = facts.birthday_ages or facts.ages
+    ages = [b if a > statute.eitc_max_age_no_children else a for a, b in zip(facts.ages, by_birthday, strict=True)]
     credit = earned_income_credit(
         sum(facts.earned_income),
         facts.agi,
@@ -365,7 +370,7 @@ def earned_income_credit_line(facts: ReturnFacts, config: "FinancialConfig") -> 
         facts.filing_status,
         config.tax.federal.eitc,
         investment_income=facts.investment_income,
-        ages=facts.ages,
+        ages=ages,
         min_age=statute.eitc_min_age_no_children,
         max_age=statute.eitc_max_age_no_children,
     )
