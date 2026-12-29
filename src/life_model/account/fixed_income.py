@@ -28,6 +28,15 @@ interest is ordinary income); it keeps each instrument's own rules:
   average cost (Treas. Reg. §1.1012-1(e)); a sale realizes the gain, long-term once the holding is a
   year old.
 
+The inflation and the bond return are those of the holding's own currency (``economy.currencies``). In a currency the
+economy has no series for (the spec validator's ``missing_fixed_income_series`` warning) an I bond earns its fixed rate
+alone, and a bond fund without a ``growth_pct`` its distribution yield, at an unchanged price.
+
+At the owner's death a holding passes to the heir as it is. A bond fund's basis moves to its value (IRC §1014); the
+others have no gain to step up, only interest, which is income of the heir when it is paid (income in respect of a
+decedent, §§691 and 1014(c)): an I bond's untaxed interest is taxed to the heir at redemption, as when no one reports it
+on the final return (Pub. 550, "Decedent who postponed reporting interest").
+
 ``reserve=True`` (the default) keeps a holding out of the household waterfall until every other source
 is exhausted (the ``reserve`` step); ``reserve=False`` puts it in the ``fixed_income`` step, right after
 the bank.
@@ -120,7 +129,8 @@ class FixedIncomeHolding(FinancialAccount):
                 on the statement) does not include, added to the holding's value and taxed when it is paid
                 (at maturity or an early redemption). Defaults to 0.
             cost_basis: A bond fund's cost basis (defaults to ``face``: no embedded gain).
-            growth_pct: A bond fund's total return (percent a year); None follows the economy's bond return.
+            growth_pct: A bond fund's total return (percent a year); None follows the economy's bond return in the
+                holding's currency.
         """
         if kind not in FIXED_INCOME_KINDS:
             raise ValueError(f"Unknown fixed-income kind {kind!r}; expected one of {FIXED_INCOME_KINDS}")
@@ -189,7 +199,9 @@ class FixedIncomeHolding(FinancialAccount):
 
     def i_bond_composite_rate(self) -> float:
         """The I bond's composite rate (percent a year) for the current six-month period."""
-        semiannual_inflation = self.model.economy.inflation(self.model.year) / 2 / 100
+        economy = self.model.economy
+        known = economy.has_series(self.currency)
+        semiannual_inflation = economy.inflation(self.model.year, currency=self.currency) / 2 / 100 if known else 0.0
         fixed = self.rate_pct / 100
         return max(0.0, fixed + 2 * semiannual_inflation + fixed * semiannual_inflation) * 100
 
@@ -243,11 +255,13 @@ class FixedIncomeHolding(FinancialAccount):
         self.model.ledger.post(interest, FlowKind.INTEREST, to_account=self, source=self.name, agent=self.person)
 
     def _step_bond_fund(self) -> None:
-        total = (
-            annual_to_monthly(self._growth_override)
-            if self._growth_override is not None
-            else self.model.economy.monthly_rate("bond_return")
-        )
+        economy = self.model.economy
+        if self._growth_override is not None:
+            total = annual_to_monthly(self._growth_override)
+        elif economy.has_series(self.currency):
+            total = economy.monthly_rate("bond_return", currency=self.currency)
+        else:
+            total = self.rate_pct / 12
         distribution = self.balance * self.rate_pct / 12 / 100
         price_change = self.balance * total / 100 - distribution
         self.balance += price_change
@@ -334,6 +348,13 @@ class FixedIncomeHolding(FinancialAccount):
                 agent=self.person,
             )
         return take - lost
+
+    def step_up_basis_at_death(self, fraction: float = 1.0) -> None:
+        """Move a bond fund's basis ``fraction`` of the way to its value at the owner's death (IRC §1014); all the way,
+        the holding also counts as held for a year (§1223(9))."""
+        self.cost_basis += (self.balance - self.cost_basis) * fraction
+        if fraction >= 1.0 and self.months_held < 12:
+            self.purchased = (self.model.year - 1, self.model.month)
 
     def buy(self, amount: float) -> None:
         """Add ``amount`` to the holding (a sweep's purchase; the caller debits and posts the transfer)."""

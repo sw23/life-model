@@ -511,7 +511,7 @@ Builds: `FixedIncomeHolding`.
 | `early_withdrawal_penalty_months` | integer |  | `0` | `FixedIncomeHolding.early_withdrawal_penalty_months` | CD penalty in months of interest. |
 | `reserve` | boolean |  | `True` | `FixedIncomeHolding.reserve` | Not drawn by the waterfall unless all else is exhausted (false: drawn right after the bank). |
 | `accrued_interest` | number | money | `0.0` | `FixedIncomeHolding.accrued_interest` | An I bond's interest included in face (taxed at redemption). A CD's interest earned before the start that face (the statement's principal) leaves out, e.g. from the purchase month to the start: added to the value and taxed when paid (at maturity). |
-| `cost_basis` | number (optional) | money | — | `FixedIncomeHolding.cost_basis` | A bond fund's cost basis (defaults to face). |
+| `cost_basis` | number (optional) | money | — | `FixedIncomeHolding.cost_basis` | A bond fund's cost basis (defaults to face). It moves to the fund's value at the owner's death. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this holding; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the holding's amounts; default: the country's currency. It may be another currency than the country's (an account held abroad or in a foreign-currency deposit). |
 

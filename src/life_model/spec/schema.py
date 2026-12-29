@@ -1145,7 +1145,7 @@ class FixedIncomeAccount(SpecModel):
     )
     cost_basis: NonNegativeMoney | None = spec_field(
         None,
-        description="A bond fund's cost basis (defaults to face).",
+        description="A bond fund's cost basis (defaults to face). It moves to the fund's value at the owner's death.",
         unit="money",
         core="FixedIncomeHolding.cost_basis",
     )

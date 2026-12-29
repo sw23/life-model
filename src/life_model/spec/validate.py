@@ -367,6 +367,7 @@ class _SpecChecker:
         self.check_fx_series()
         self.check_markets()
         self.check_bank_yields()
+        self.check_fixed_income_series()
         self.check_currency_coverage()
         self.check_births()
         self.check_people()
@@ -1154,6 +1155,28 @@ class _SpecChecker:
                 f"add economy.currencies.{held} with a cash_yield_pct, or give the account an interest_pct (0 for one "
                 "that pays nothing).",
                 "missing_cash_yield",
+            )
+
+    def check_fixed_income_series(self) -> None:
+        """Warn about a bond fund or an I bond in a currency the economy has no series for: the fund earns no more than
+        its distribution yield, the I bond no more than its fixed rate (``missing_fixed_income_series``)."""
+        earns = {
+            "bond_fund": ("bond return", "bond_return_pct", "its distribution yield"),
+            "i_bond": ("inflation", "inflation_pct", "its fixed rate"),
+        }
+        for path, item, owner_country in self._situs_items():
+            if not isinstance(item, s.FixedIncomeAccount) or item.instrument not in earns:
+                continue
+            held = self._held_currency(item, owner_country)
+            if held is None or held in self._economy_coverage()[1]:
+                continue
+            series, field, alone = earns[item.instrument]
+            self.warn(
+                path,
+                f"{item.name or item.instrument} is in {held} and follows the economy's {series}, but the economy has no "
+                f"series for {held}, so it earns only {alone}.",
+                f"add economy.currencies.{held} with {field}.",
+                "missing_fixed_income_series",
             )
 
     def check_markets(self) -> None:
