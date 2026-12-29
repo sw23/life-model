@@ -113,7 +113,7 @@ class RepaymentAssistance(Amortizing):
         others = [
             plan
             for plan in loan._plans(loan.person)
-            if plan is not self and plan.debt.principal > 0 and not plan.debt.in_deferment
+            if plan is not self and plan.payment_due and plan.debt.principal > 0 and not plan.debt.in_deferment
         ]
         plans = [self, *others]
         yearly = self._year_payment
@@ -264,14 +264,14 @@ class StudentLoan(Loan):
         return StudentLoanRepaymentPlan.STANDARD
 
     def service_year(self) -> float:
-        """Service the loan for one year (twelve :meth:`service_month` payments, then the year-end
+        """Service the loan for one year (twelve monthly payments, then the year-end
         capitalization of deferred interest). For direct callers; the engine services it monthly."""
         self.on_year_start()
-        paid = sum(self.service_month() for _ in range(12))
+        paid = sum(self._service_due_month() for _ in range(12))
         self.on_year_end()
         return paid
 
-    def service_month(self) -> float:
+    def _service_due_month(self) -> float:
         """Make this month's payment, unless the loan is in deferment.
 
         In deferment no borrower payment is made (no interest is *paid*); unsubsidized interest
@@ -282,7 +282,7 @@ class StudentLoan(Loan):
             if self.loan_type is not StudentLoanType.FEDERAL_SUBSIDIZED:
                 self.deferred_interest += self.get_interest_amount("month")
             return 0.0
-        return super().service_month()
+        return super()._service_due_month()
 
     def on_year_end(self):
         if self.deferred_interest:

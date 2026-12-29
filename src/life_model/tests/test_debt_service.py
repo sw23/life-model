@@ -21,7 +21,7 @@ from ..services.debt_service import DebtService
 
 def _loan(amount: float) -> CarLoan:
     person = Mock(spec=Person)
-    person.model = Mock()
+    person.model = Mock(period=0, current_stage=None)  # not begun
     return CarLoan(owner=person, original_amount=amount, term_years=5, rate_pct=6.0, name="Car")
 
 

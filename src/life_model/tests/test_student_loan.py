@@ -15,7 +15,7 @@ class TestStudentLoan(unittest.TestCase):
         """Set up test fixtures before each test method."""
         # Create a mock person with required attributes
         self.mock_person = Mock(spec=Person)
-        self.mock_person.model = Mock()
+        self.mock_person.model = Mock(period=0, current_stage=None)  # not begun
 
         # Create a student loan for testing
         self.student_loan = StudentLoan(

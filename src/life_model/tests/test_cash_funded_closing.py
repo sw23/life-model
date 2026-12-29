@@ -71,8 +71,9 @@ class TestCashFundedClosing(unittest.TestCase):
         home = built.items["new_home"]
         self.assertEqual(home.purchase.down_payment, 130000)
         self.assertEqual(home.mortgage.loan_amount, 370000)
-        self.assertAlmostEqual(home.mortgage.principal, 370000 - 370000 / 300, places=6)
-        self.assertAlmostEqual(owner.usable_bank_balance, 30000 - 370000 / 300, places=6)
+        # The first payment is due in February, so January leaves the whole loan and the whole cash floor.
+        self.assertAlmostEqual(home.mortgage.principal, 370000, places=6)
+        self.assertAlmostEqual(owner.usable_bank_balance, 30000, places=6)
         self.assertEqual((owner.debt, built.items["investments"].balance), (0, 100000))
         assert_conservation(built.model, monthly=True)
         self.assertEqual(account_residuals(built.model, 2026, month=1), {})
@@ -147,10 +148,10 @@ class TestCashFundedClosing(unittest.TestCase):
         built.model.checks = "strict"
         built.model.run()
         home = built.items["new_home"]
-        # The $60,615 of tax is held back; only December's first mortgage payment, paid from the bank after
-        # the closing, reaches the brokerage account (all available cash put down sold $61,614).
+        # The $60,615 of tax is held back, and the mortgage's first payment is not due until January, so the brokerage
+        # account is left alone (all available cash put down sold $61,614).
         sales = sum(e.amount for e in built.model.event_log.of_kind("forced_sale"))
-        self.assertLessEqual(sales, home.mortgage.monthly_payment)
+        self.assertLessEqual(sales, 1.0)
         self.assertEqual(home.purchase.down_payment, 279280)
         assert_conservation(built.model, monthly=True)
 

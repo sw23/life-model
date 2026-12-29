@@ -110,6 +110,9 @@ class Amortizing(Repayment):
     payments_made: int = 0
     #: Origination ``(year, month)`` when known (None: unknown).
     origination: tuple[int, int] | None = None
+    #: The month of the run ``(year, month)`` the loan was made in, at its end: nothing is due until the month after
+    #: (None: it was made before the run). A refinance or renewal keeps it, since a payment is due that month as ever.
+    made_in: tuple[int, int] | None = None
     #: Extra principal paid with every scheduled payment.
     extra_principal_monthly: float = 0.0
     #: Which inputs define the schedule: ``"contract"`` (the original terms) or ``"statement"``.
@@ -119,6 +122,12 @@ class Amortizing(Repayment):
     def remaining_months(self) -> int:
         """Scheduled payments left to maturity (a prepaid loan pays off sooner)."""
         return max(0, self.term_months - self.payments_made)
+
+    @property
+    def payment_due(self) -> bool:
+        """Whether a payment, with a month's interest, is due this month: not yet in the month the loan is made."""
+        model = self.debt.model
+        return self.made_in is None or (model.year, model.month) > self.made_in
 
     def level_payment(self) -> float:
         """The payment that retires the loan amount over the whole term (at any rate, 0% included)."""

@@ -1868,9 +1868,10 @@ _LOAN_STATEMENT = (
     "origination month (or payments_made) give today's balance and payment with no other input; or give the "
     "current balance with the months remaining (or the payment). Any three of balance / months remaining / "
     "payment determine the fourth; inputs that contradict each other are a validation error naming the field. "
-    "The first payment is in the month after origination; a balance below the original schedule is a prepaid "
-    "loan (it pays off early at the contract payment). A balance above it (a loan behind on its payments) needs "
-    "schedule: statement."
+    "The first payment is in the month after origination, also when that is the first month of the run (a loan "
+    "without an origination is owed already, and pays in the first month); a balance below the original schedule is "
+    "a prepaid loan (it pays off early at the contract payment). A balance above it (a loan behind on its payments) "
+    "needs schedule: statement."
 )
 
 
@@ -3639,7 +3640,8 @@ class HomeCashFunding(SpecModel):
 
 
 class BuyHomeEvent(EventBase):
-    """Buy a home: the down payment and closing costs are paid from the household's accounts."""
+    """Buy a home: the down payment and closing costs are paid from the household's accounts. The mortgage's first
+    payment is in the month after."""
 
     action: Literal["buy_home"]
     home: Home = spec_field(description="The home bought, with the mortgage that pays for the rest of the price.")

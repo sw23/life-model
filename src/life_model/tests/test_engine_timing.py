@@ -184,8 +184,9 @@ class TestEventsStage(unittest.TestCase):
         self.assertGreater(df.loc[2027, "Capital Gains"], (60000 + closing) / 2 - 1)
         self.assertGreater(df.loc[2027, "Taxes"], 0)
         self.assertEqual(df.loc[2026, "Taxes"], 0)
-        # First-year housing costs were paid in the purchase year (12 mortgage payments + expenses).
-        expected_housing_2027 = 12 * home.mortgage.monthly_payment + 2000 + 300000 * 0.01
+        # First-year housing costs were paid in the purchase year: the year's expenses, and the mortgage's first 11
+        # payments (bought in January, it is first due in February).
+        expected_housing_2027 = 11 * home.mortgage.monthly_payment + 2000 + 300000 * 0.01
         self.assertAlmostEqual(df.loc[2027, "Housing"], expected_housing_2027, delta=1.0)
         # The purchase year was a full year of use, so the escalators run at its end like any other
         # year's (2027 and 2028 increases).

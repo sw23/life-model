@@ -123,11 +123,17 @@ Defaults differ between the spec and the core: the spec's spending `growth_pct` 
   `current_balance` (spec: `balance`) with `remaining_months` (or the payment). Any three of balance /
   months remaining / payment determine the fourth; inputs that contradict each other raise
   `LoanTermsError` (a spec validation error) naming the field. The first payment is in the month after
-  origination (a loan originated 2024-03 has made 21 payments by January 2026). An original amount
+  origination (a loan originated 2024-03 has made 21 payments by January 2026). A loan made in a month of the
+  run counts as made at the end of it: no payment, interest or PMI that month, and the first payment, with one
+  month's interest, the month after. That is a loan whose `origination` is the run's first month, the mortgage of
+  a `buy_home` event (unless it states an earlier `origination` or `payments_made`, so it is taken over from the
+  seller), and a new loan constructed in Python during a run. A loan entered at the start without an `origination`
+  is owed already and pays in the first month. A refinance has a payment in its own month, since the old loan
+  was last paid the month before. An original amount
   given with only the balance and the months remaining is kept for the record: the balance over
   those months sets the payment. A balance below the original schedule is a prepaid loan: it keeps
   the contract payment and pays off early. Without any of these, `current_balance=None` means a
-  brand-new loan and `payment_monthly=None` the computed amortizing payment. Terms are in months
+  loan with no payments made yet and `payment_monthly=None` the computed amortizing payment. Terms are in months
   (`term_months`; `term_years` is sugar). The last scheduled payment settles the loan: it also takes
   what is left when that is less than another payment (a payment rounded to the cent leaves a
   little). A mortgage's `escrow_monthly` is subtracted from a statement payment that includes it

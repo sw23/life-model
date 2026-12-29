@@ -170,6 +170,11 @@ class Loan(Debt, ABC):
     the rest and rejects inputs that contradict each other. ``extra_principal_monthly`` is paid with
     every scheduled payment. ``schedule="statement"`` trusts a current balance above the original schedule
     (a loan behind on its payments) and amortizes from it.
+
+    A loan made in a month counts as made at the end of it: its first payment, with one month's interest, is the month
+    after (:attr:`payment_due`). That is a loan whose ``origination`` is the current month, a mortgage that buys a home,
+    and a new loan (one with none of the inputs of a loan in progress) constructed during a run. One constructed before
+    the run starts without an origination is owed already, and pays from the first month.
     """
 
     interest: MonthlyInterest
@@ -182,6 +187,7 @@ class Loan(Debt, ABC):
     origination = PartAttribute("repayment")
     extra_principal_monthly = PartAttribute("repayment")
     schedule = PartAttribute("repayment")
+    payment_due = PartAttribute("repayment")
 
     def __init__(
         self,
@@ -202,9 +208,13 @@ class Loan(Debt, ABC):
         currency: str | None = None,
     ):
         super().__init__(owner, jurisdiction=jurisdiction, currency=currency)
+        as_of = (self.model.year, self.model.month)
+        in_progress = (current_balance, origination, payments_made, remaining_months)
+        if self._run_started and all(given is None for given in in_progress):
+            origination = as_of
         self._set_terms(
             schedule=schedule,
-            as_of=(self.model.year, self.model.month),
+            as_of=as_of,
             loan_amount=original_amount,
             interest=None if rate_pct is None else MonthlyInterest(rate_pct),
             length_years=term_years,
@@ -230,6 +240,11 @@ class Loan(Debt, ABC):
         self._principal_paid_this_year = 0.0
         self._paid_off_this_year = 0.0
         self._repaid_this_year: dict[tuple[int, int] | None, float] = {}
+
+    @property
+    def _run_started(self) -> bool:
+        """Whether the model has begun its first month (a loan constructed since is taken out during the run)."""
+        return self.model.current_stage is not None or self.model.period > 0
 
     #: How resolution errors name the arguments (the constructor's names).
     TERM_NAMES: ClassVar[dict[str, str]] = {"monthly_payment": "payment_monthly"}
@@ -284,6 +299,7 @@ class Loan(Debt, ABC):
             monthly_payment=terms.monthly_payment,
             payments_made=terms.payments_made,
             origination=terms.origination,
+            made_in=as_of if terms.is_new(as_of) else None,
             extra_principal_monthly=float(extra_principal_monthly),
             schedule=schedule,
         ).attach(self)
@@ -436,6 +452,14 @@ class Loan(Debt, ABC):
         self.stat_yearly_principal_payment_history.append(principal_this_year)
         self.stat_yearly_interest_payment_history.append(interest_this_year)
         return total_paid
+
+    def service_month(self) -> float:
+        """Make this month's payment, once the first is due (:attr:`payment_due`)."""
+        return self._service_due_month() if self.payment_due else 0.0
+
+    def _service_due_month(self) -> float:
+        """:meth:`service_month` in a month with a payment due."""
+        return super().service_month()
 
     def service_year(self) -> float:
         """Service this loan for one simulated year at its scheduled payment (twelve payments)."""

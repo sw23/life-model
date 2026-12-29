@@ -15,9 +15,11 @@ Conventions (see docs/units-and-conventions.md):
 * Rates are APRs in percent; the monthly rate is ``APR / 12``.
 * The first payment is in the month after origination, so a loan originated in 2024-03 has made 21
   payments (April 2024 through December 2025) when a run starts in January 2026, and the run's first
-  month makes payment 22.
+  month makes payment 22. A loan originated in the as-of month itself counts as made at the end of it: it
+  has no payment and no interest in that month (:meth:`LoanTerms.is_new`).
 * ``payments_made`` counts scheduled payments; ``remaining_months`` counts the scheduled payments left
-  to maturity, including the current month's.
+  to maturity, including the current month's when one is due.
+* Without an origination, the balance is owed at the start of the as-of month and that month has a payment.
 * A current balance and the months remaining set the payment when the original term is not known (no term, origination
   or payments made); an original amount is then kept for the record.
 * A current balance below the original schedule is a prepaid loan (it pays off early at the contract
@@ -73,6 +75,10 @@ class LoanTerms:
     @property
     def remaining_months(self) -> int:
         return max(0, self.term_months - self.payments_made)
+
+    def is_new(self, as_of: tuple[int, int] | None) -> bool:
+        """Whether the loan is made in the ``as_of`` month, so that its first payment is the month after."""
+        return self.origination is not None and self.origination == as_of and self.payments_made == 0
 
 
 def monthly_rate(rate_pct: float) -> float:
