@@ -467,7 +467,7 @@ FIELD_DOCS: dict[str, str] = {
     "qbi_deduction": "Qualified business income deduction (Form 8995).",
     "kiddie_tax": "Form 8814 tax on a child's interest and dividends (part of line 16).",
     "alternative_minimum_taxable_income": "Form 6251 line 4.",
-    "tentative_minimum_tax": "Form 6251 line 9.",
+    "tentative_minimum_tax": "Form 6251 line 7 (line 9 without a foreign tax credit).",
     "amt_credit_generated": "Minimum tax credit this year's AMT creates for later years (Form 8801).",
     "credits_nonrefundable": "The nonrefundable part of each credit.",
     "credits_refundable": "The refundable part of each credit.",

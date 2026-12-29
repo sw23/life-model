@@ -36,6 +36,14 @@ ZY credits foreign tax by category (passive: dividends and interest); ZY runs fi
   268.21 of its limit unused; on the dividend 2,375.83 / 8 = 296.98, all credited, 44.70 unused (both kept for a
   carryback). Credit **27,961.09**, U.S. tax **$312.91**: the excess ZY tax on the wages does not shelter the
   re-sourced income. No FICA: the ZY job is a foreign employer's.
+* **The minimum tax credit** (Forms 6251 and 8801). Tentative minimum tax: 165,500 less the $90,100 exemption = 75,400;
+  26% x 73,400 + 15% x 2,000 = 19,384. The foreign tax credit against it: the limits 19,384 x 151,500 / 165,500 =
+  17,744.26, 1,405.51 on the IRA and 234.25 on the dividend, all below ZY's tax: 19,384, so line 9 is 0. A credit of
+  $5,000 carried in is allowed up to the regular tax after its foreign tax credit, 28,274 - 27,961.09 = **312.91**,
+  less 0. With a held incentive option's spread of $200,000 instead: 275,400 of excess, 28% x 273,400 - 4,890 + 300 =
+  71,962 of tentative minimum tax, 43,688 over the regular tax; ZY's tax is within every limit, 45,221.15 + 1,781.87 +
+  296.98 = 47,300.00: line 9 is **24,662.00**, the AMT 24,662.00 - 312.91 = **24,349.09**. On exclusion items it is
+  0 - 312.91, none, so all of the AMT is a credit for later years.
 * **U.S., Form 2555 instead**: the $132,900 limit (2026, twelve months abroad) excludes 132,900 of the wages. Income
   165,500 - 132,900 = 32,600, taxable 16,500 (14,500 ordinary). Stacked: tax(14,500 + 132,900) - tax(132,900) =
   27,974 - 24,494 = **3,480**, plus 300 on the dividends: **3,780**. The wage tax on the excluded 132,900/150,000 is
@@ -294,7 +302,9 @@ class TestAZYCitizenMovesToTheUSInJuly(unittest.TestCase):
 
 
 class TestAUSCitizenInZY(unittest.TestCase):
-    def _run(self, *, feie: bool = False, roth: bool = False, wages: float = 1_200_000):
+    def _run(
+        self, *, feie: bool = False, roth: bool = False, wages: float = 1_200_000, spread: float = 0, carried: float = 0
+    ):
         _, zy = register_stub_countries(
             self,
             zy=ZYTaxSystem(
@@ -321,6 +331,10 @@ class TestAUSCitizenInZY(unittest.TestCase):
             while (model.year, model.month) < (2026, 6):
                 model.step()
             sam.withdraw_from_traditional_iras(96_000)  # $12,000, asked for in the bank's ZYD
+            if spread:
+                sam.income.add_memo("iso_spread", spread)
+            if carried:
+                sam.profile("US").amt_credit_carryforward = carried
             if account is not None:
                 account.contribute(7_000)
         _run(self, model)
@@ -348,6 +362,28 @@ class TestAUSCitizenInZY(unittest.TestCase):
         self.assertEqual(set(unused), {resourced_category("general", "ZY"), resourced_category("passive", "ZY")})
         self.assertAlmostEqual(unused[resourced_category("general", "ZY")][2026], 268.21, places=2)
         self.assertAlmostEqual(unused[resourced_category("passive", "ZY")][2026], 44.70, places=2)
+
+    def _with_minimum_tax(self, *, spread=0.0, carried=0.0):
+        """Sam's 2026 return with a held incentive option's ``spread`` or a minimum tax credit ``carried`` in."""
+        model, sam, *_ = self._run(spread=spread, carried=carried)
+        return model.tax_returns[(2026, sam.unique_id)], sam.profile("US")
+
+    def test_the_minimum_tax_credit_reads_both_taxes_after_the_foreign_tax_credit(self):
+        # Worksheet, "The minimum tax credit".
+        us, profile = self._with_minimum_tax(carried=5_000.0)
+        self.assertAlmostEqual(us.tentative_minimum_tax, 19_384.0, places=6)
+        self.assertAlmostEqual(us.credits["foreign_tax_credit"], 27_961.09, places=2)
+        self.assertAlmostEqual(us.credits["minimum_tax_credit"], 312.91, places=2)
+        self.assertAlmostEqual(us.federal_tax, 0.0, places=2)
+        self.assertAlmostEqual(profile.amt_credit_carryforward, 5_000.0 - 312.91, places=2)
+
+    def test_the_minimum_tax_credit_of_a_year_with_a_foreign_tax_credit(self):
+        us, profile = self._with_minimum_tax(spread=200_000.0)
+        self.assertAlmostEqual(us.amt, 43_688.0, places=6)
+        self.assertAlmostEqual(us.credits["foreign_tax_credit"], 47_300.00, places=2)
+        self.assertAlmostEqual(us.federal_tax, 24_662.00, places=2)
+        self.assertAlmostEqual(us.amt_credit_generated, 24_349.09, places=2)
+        self.assertAlmostEqual(profile.amt_credit_carryforward, 24_349.09, places=2)
 
     def test_the_foreign_earned_income_exclusion_instead(self):
         model, sam, _zy, _ = self._run(feie=True)
