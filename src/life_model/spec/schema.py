@@ -2761,7 +2761,9 @@ class SocialSecurity(SpecModel):
     earnings_test: bool = spec_field(
         True,
         description="Withhold benefits claimed before full retirement age while earnings exceed the year's exempt "
-        "amount ($1 per $2; $1 per $3 in the year of FRA), recomputing the reduction at FRA.",
+        "amount ($1 per $2; $1 per $3 in the year of FRA), recomputing the reduction at FRA without the months charged. "
+        "In the run's first year with a month of benefits and little or no work, only the months of work are charged: "
+        "those with wages over a twelfth of the exempt amount, or with a business.",
         core="SocialSecurity.earnings_test",
     )
     survivor_claim_age: AgeFloat | None = spec_field(
