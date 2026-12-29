@@ -34,12 +34,11 @@ from .income_rules import (
     CAPITAL_LOSS_DEDUCTION_SOURCE,
     US_TAX_CURRENCY,
     early_distributions,
+    ledger_benefit_test_income,
     ledger_ordinary_taxable,
     ledger_preferential_income,
     ledger_retirement_income,
     ledger_social_security_benefits,
-    ledger_tax_exempt_interest,
-    ledger_taxable_social_security,
     net_investment_income,
     set_net_operating_loss,
     set_taxable_social_security,
@@ -587,7 +586,7 @@ class USFilingUnit:
         short-term gain being sized) or preferential income. So a joint return pools the spouse's
         wages, RSU vests and the year's gains count whenever they were booked, and a withdrawal the
         solver sizes raises the taxable share it is sized against (the "tax torpedo"). The foreign earned income
-        excluded counts too (§86(b)(2)(A)).
+        excluded counts too, and the student loan interest deduction does not lower it (§86(b)(2)(A)).
         """
         from .social_security import taxable_social_security
 
@@ -596,13 +595,7 @@ class USFilingUnit:
             return 0.0
         other_income = additional_income + additional_preferential
         for member in self.members:
-            ledger = member.income
-            other_income += (
-                ledger_ordinary_taxable(ledger)
-                - ledger_taxable_social_security(ledger)
-                + ledger_preferential_income(ledger)
-                + ledger_tax_exempt_interest(ledger)
-            )
+            other_income += ledger_benefit_test_income(member.income)
         if self.abroad is not None and self.abroad.excluded:
             other_income += self.abroad.excluded
         return taxable_social_security(benefits, other_income, self.filing_status, self.config)
@@ -827,6 +820,21 @@ class USFilingUnit:
                 us_profile(member).capital_loss_carryforward = carried
 
     def _capital_gain_totals(self, member: "Person") -> "dict[IncomeType, float]":
+    @contextmanager
+    def capital_losses_netted(self) -> "Iterator[None]":
+        """The members' ledgers as the return will read them for the gains and losses realized so far: netted, with at
+        most the year's limit of a net loss deducted (IRC §1211(b)) and the net operating loss deduction figured on
+        that income. Put back afterwards, with the carryforwards: settlement nets them for good after its last sale."""
+        carried = [(us_profile(m), us_profile(m).capital_loss_carryforward) for m in self.members]
+        try:
+            with preserved_income(self.members):
+                self._apply_capital_loss_netting()
+                self.post_net_operating_loss()
+                yield
+        finally:
+            for profile, amount in carried:
+                profile.capital_loss_carryforward = amount
+
         """Short- and long-term realized capital gains for ``member`` this year.
 
         Qualified dividends are excluded: they are taxed at the same preferential rates but are not

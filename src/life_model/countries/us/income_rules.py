@@ -41,6 +41,8 @@ __all__ = [
     "PREFERENTIAL_TYPES",
     "RETIREMENT_INCOME_TYPES",
     "STATE_EXEMPT_TYPES",
+    "STUDENT_LOAN_INTEREST_SOURCE",
+    "UNTAXED_DISTRIBUTIONS",
     "US_TAX_CURRENCY",
     "add_deduction",
     "early_distributions",
@@ -72,6 +74,13 @@ NON_TAXABLE_TYPES = frozenset({IncomeType.TAX_EXEMPT_INTEREST})
 #: The source of the net capital loss deducted against other income (Schedule D line 21), posted as negative ordinary
 #: income.
 CAPITAL_LOSS_DEDUCTION_SOURCE = "capital_loss_deduction"
+
+#: The source of the student loan interest deduction (Schedule 1 line 21), posted as negative ordinary income.
+STUDENT_LOAN_INTEREST_SOURCE = "student_loan_interest"
+
+#: The ledger memo (:meth:`~life_model.tax.income.IncomeLedger.add_memo`) of what 401(k)s and IRAs paid out untaxed: Roth
+#: money, after-tax contributions and nondeductible basis. The saver's credit counts it (Form 8880 line 4).
+UNTAXED_DISTRIBUTIONS = "untaxed_retirement_distributions"
 
 #: Income types that make up net investment income for the §1411 surtax: interest, dividends, and
 #: capital gains. Defined by inclusion rather than by subtracting excluded categories, so a new
@@ -229,6 +238,18 @@ def ledger_social_security_benefits(ledger: "IncomeLedger") -> float:
 def ledger_taxable_social_security(ledger: "IncomeLedger") -> float:
     """The currently recorded taxable portion of this year's Social Security benefits."""
     return sum(e.amount for e in ledger.legacy_entries() if e.income_type == IncomeType.SS_BENEFIT)
+
+
+def ledger_benefit_test_income(ledger: "IncomeLedger") -> float:
+    """The income besides the benefits themselves that decides their taxable share (§86(b)(2)): ordinary and
+    preferential income and tax-exempt interest, before the student loan interest deduction (§86(b)(2)(A))."""
+    return (
+        ledger_ordinary_taxable(ledger)
+        - ledger_taxable_social_security(ledger)
+        + ledger_preferential_income(ledger)
+        + ledger_tax_exempt_interest(ledger)
+        - sum(e.amount for e in ledger.legacy_entries() if e.source == STUDENT_LOAN_INTEREST_SOURCE)
+    )
 
 
 def set_taxable_social_security(ledger: "IncomeLedger", taxable: float) -> None:

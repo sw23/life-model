@@ -19,9 +19,10 @@ return-level rules it applies live here so they stay with the rest of the tax co
   (minimum tax credit, charitable property carryover, AOTC years, saver's-credit distributions).
 
 MAGI for the IRA, Roth and student-loan phase-outs is the return's AGI at the start of settlement,
-before the year's waterfall draws (a draw sized later in the year does not move these deductions). The IRA and
-Roth MAGIs include the taxable part of the year's Social Security benefits, figured in the order of Pub. 590-A's
-Appendix B worksheets (:func:`_apply_ira_phaseouts`).
+before the year's waterfall draws (a draw sized later in the year does not move these deductions), with the
+capital gains and losses realized by then netted and at most the year's limit of a net loss deducted
+(``USFilingUnit.capital_losses_netted``). The IRA and Roth MAGIs include the taxable part of the year's Social
+Security benefits, figured in the order of Pub. 590-A's Appendix B worksheets (:func:`_apply_ira_phaseouts`).
 """
 
 from dataclasses import dataclass
@@ -29,6 +30,9 @@ from typing import TYPE_CHECKING, Any
 
 from ....tax.income import IncomeType
 from ..income_rules import (
+    RETIREMENT_INCOME_TYPES,
+    STUDENT_LOAN_INTEREST_SOURCE,
+    UNTAXED_DISTRIBUTIONS,
     US_TAX_CURRENCY,
     ledger_fica_wages,
     ledger_self_employment_income,
@@ -636,7 +640,9 @@ def _apply_ira_phaseouts(unit: "USFilingUnit") -> None:
     )
     # AGI before any IRA deduction, without whatever taxable share of the benefits a last computation recorded; the
     # traditional phase-out's add-backs leave it unchanged.
-    base = unit.agi() - sum(ledger_taxable_social_security(m.income) for m in unit.members) + deducted
+    with unit.capital_losses_netted():
+        base = unit.agi() - sum(ledger_taxable_social_security(m.income) for m in unit.members) + deducted
+        benefits_before = unit.taxable_social_security(additional_income=deducted)  # Worksheet 1
     from ..agents.traditional_ira import ira_contribution_limit
 
     abroad = getattr(unit, "abroad", None)
@@ -644,7 +650,7 @@ def _apply_ira_phaseouts(unit: "USFilingUnit") -> None:
         abroad = None
     if abroad is not None:
         base += abroad.excluded  # §219(g)(3)(A)(ii), and §408A(c)(3)(B)(i) through it
-    magi = base + unit.taxable_social_security(additional_income=deducted)  # Worksheet 1
+    magi = base + benefits_before
     roth_contributions = []
     for member in unit.members:
         # The phase-out reduces the member's own limit, the age-50 catch-up included (Pub. 590-A worksheets).
@@ -688,7 +694,9 @@ def _apply_ira_phaseouts(unit: "USFilingUnit") -> None:
             roth_contributions.append((member, limit, roth))
     if not roth_contributions:
         return
-    roth_magi = base + unit.taxable_social_security() - _roth_ira_conversion_income(unit)  # Worksheet 3, then 2-1
+    with unit.capital_losses_netted():
+        benefits_after = unit.taxable_social_security()  # Worksheet 3
+    roth_magi = base + benefits_after - _roth_ira_conversion_income(unit)  # Worksheet 2-1
     for member, limit, roth in roth_contributions:
         range_ = (
             params.separate
@@ -796,8 +804,9 @@ def _student_loan_deduction(unit: "USFilingUnit") -> None:
     params = unit.config.tax.federal.student_loan_phaseout
     if params is not None:
         range_ = params.joint if unit.filing_status == FilingStatus.MARRIED_FILING_JOINTLY else params.single
-        recorded = sum(ledger_taxable_social_security(m.income) for m in unit.members)
-        magi = unit.agi() - recorded + unit.taxable_social_security()
+        with unit.capital_losses_netted():
+            recorded = sum(ledger_taxable_social_security(m.income) for m in unit.members)
+            magi = unit.agi() - recorded + unit.taxable_social_security()
         abroad = getattr(unit, "abroad", None)
         if abroad is not None and abroad.excluded > 0:
             magi += abroad.excluded
@@ -810,7 +819,9 @@ def _student_loan_deduction(unit: "USFilingUnit") -> None:
     for member in unit.members:
         share = deduction * interest[member.unique_id] / total
         if share > 0:
-            member.income.add(IncomeType.ORDINARY, -share, source="student_loan_interest", currency=US_TAX_CURRENCY)
+            member.income.add(
+                IncomeType.ORDINARY, -share, source=STUDENT_LOAN_INTEREST_SOURCE, currency=US_TAX_CURRENCY
+            )
 
 
 def post_year_end_adjustments(unit: "USFilingUnit") -> None:
