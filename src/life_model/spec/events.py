@@ -53,6 +53,7 @@ from ..lifeevents import LifeEvent
 from ..model import Event
 from . import fragments
 from . import schema as s
+from .residence import household_default, residence_country, residences
 
 if TYPE_CHECKING:
     from .builder import _Builder
@@ -458,15 +459,11 @@ def _change_job(builder: "_Builder", person, event: s.ChangeJobEvent) -> None:
 
 def _spec_involves_countries(spec) -> int:
     """How many countries the spec's people live in, at the start or by a residency entry or a move event."""
-    default = spec.meta.default_country
-    countries = set()
-    for person in spec.people:
-        countries.add(getattr(person, "country", None) or default)
-        for entry in getattr(person, "residency", None) or ():
-            countries.add(getattr(entry, "country", None) or default)
+    default = household_default(spec.meta)
+    countries = {place.country for person in spec.people for place in residences(person, spec.meta)}
     for event in spec.events:
         if getattr(event, "action", None) == "move":
-            countries.add(getattr(event, "country", None) or default)
+            countries.add(residence_country(event.country, fragments.region_values(event), default))
     return len(countries)
 
 

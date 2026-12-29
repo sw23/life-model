@@ -114,7 +114,7 @@ people:
     birth: '1968-01'
     gender: male
     retirement_age: 70
-    country: ZZ
+    residency: [{country: ZZ}]
     citizenship: [ZZ]
     mortality: fixed_age
     death_age: 67
@@ -142,7 +142,7 @@ people:
     birth: '1970-01'
     gender: female
     retirement_age: 70
-    country: ZZ
+    residency: [{country: ZZ}]
     citizenship: [ZZ]
     spending: {amount_annual: 12000, growth_pct: 0}
     jobs:

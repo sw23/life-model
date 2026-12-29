@@ -191,7 +191,7 @@ class TestCanada(unittest.TestCase):
 
         data = household()
         for person in data["people"]:
-            person.update(country="CA", province="ON")
+            person["residency"] = [{"country": "CA", "province": "ON"}]
         data["events"] = []
         spec = s.HouseholdSpec.model_validate(data)
         self.assertIn("cost_levels", needed_features(spec))

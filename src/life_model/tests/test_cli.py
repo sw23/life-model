@@ -266,7 +266,7 @@ class TestValidate(CliTestCase):
 
     def test_invalid_spec_lists_findings_on_stdout(self):
         data = self.spec_data()
-        data["people"][0]["state"] = "ZZ"
+        data["people"][0]["residency"] = [{"state": "ZZ"}]
         code, out, _err = invoke("validate", str(self.write_spec(data)))
         self.assertEqual(code, cli.EXIT_INVALID)
         self.assertIn("no state tax pack", out)

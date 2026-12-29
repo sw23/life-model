@@ -718,7 +718,7 @@ people:
     name: Hal
     age: 50
     retirement_age: 65
-    country: ZY
+    residency: [{country: ZY}]
     citizenship: [ZY]
     spending: {amount_annual: 12000, growth_pct: 0}
     accounts:
@@ -754,7 +754,7 @@ people:
     name: Cy
     age: 50
     retirement_age: 65
-    country: ZZ
+    residency: [{country: ZZ}]
     citizenship: [ZZ, ZY]
     spending: {amount_annual: 12000, growth_pct: 0}
     accounts:

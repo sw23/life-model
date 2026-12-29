@@ -22,7 +22,7 @@ people:
   age: 38
   birth: '1987-05'
   retirement_age: 62
-  state: TX
+  residency: [{state: TX}]
   spending:
     amount_annual: 48000
     growth_pct: economy

@@ -60,7 +60,7 @@ def household(country: str | None = None) -> dict:
             "accounts": [{"kind": "bank", "balance": balance}],
         }
         if country:
-            entry["country"] = country
+            entry["residency"] = [{"country": country}]
         return entry
 
     alex = person("alex", "Alex", "1990-03", 90000, 60000)

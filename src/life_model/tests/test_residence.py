@@ -23,6 +23,7 @@ from ..people.family import Family
 from ..people.person import Person, Spending
 from ..spec import build_model, spec_from_model, validate_spec
 from ..spec import schema as s
+from ..spec.residence import residences
 from .spec_helpers import minimal, spec_of
 from .stub_currency_household import stub_config
 from .stub_residence import register_stubland
@@ -47,7 +48,7 @@ def _codes(findings, level=None) -> list[str]:
 
 def _couple(**overrides) -> dict:
     """Two married people (Alex, the head, and Sam), both in California unless overridden."""
-    data = minimal(state="CA")
+    data = minimal(residency=[{"state": "CA"}])
     sam = copy.deepcopy(data["people"][0])
     sam.update(id="sam", name="Sam", jobs=[], accounts=[{"kind": "bank", "balance": 1000}])
     sam.pop("spending")
@@ -220,24 +221,27 @@ class TestSpecResidence(unittest.TestCase):
         return build_model(spec_of(data))
 
     def test_state_ca_stays_california(self):
-        for fields in ({"state": "CA"}, {"state": "CA", "country": "US"}):
-            with self.subTest(**fields):
-                built = self.build(minimal(**fields))
+        for place in ({"state": "CA"}, {"state": "CA", "country": "US"}):
+            with self.subTest(**place):
+                built = self.build(minimal(residency=[place]))
                 person = built.household.people["alex"]
                 self.assertEqual(person.residence, US_CA)
                 self.assertEqual(person.citizenships, (Citizenship("US"),))
-        # the object form of a U.S. residence, and the pair form, are both U.S. states
-        data = minimal(state="CA", residency=[["2027-01", "TX"], {"from": "2028-01", "country": "US", "state": "CA"}])
+        # an entry with the country, and one without, are both U.S. states
+        moves = [{"from": "2027-01", "state": "TX"}, {"from": "2028-01", "country": "US", "state": "CA"}]
+        data = minimal(residency=[{"state": "CA"}, *moves])
         person = self.build(data).household.people["alex"]
         self.assertEqual(person.residence_at(2027, 6), Jurisdiction("US", "TX"))
         self.assertEqual(person.residence_at(2028, 1), US_CA)
 
     def test_us_specs_dump_no_new_keys(self):
-        spec = spec_of(minimal(state="CA", residency=[["2027-01", "TX"]]))
-        dumped = spec.model_dump(mode="json")
-        self.assertNotIn("country", dumped["people"][0])
-        self.assertNotIn("citizenship", dumped["people"][0])
-        self.assertNotIn("district", dumped["people"][0])
+        places = [{"state": "CA"}, {"from": "2027-01", "state": "TX"}]
+        spec = spec_of(minimal(residency=places))
+        for by_alias in (False, True):
+            dumped = spec.model_dump(mode="json", by_alias=by_alias)
+            self.assertEqual(dumped["people"][0]["residency"], places)
+            self.assertNotIn("citizenship", dumped["people"][0])
+        self.assertNotIn("residency", spec_of(minimal()).model_dump(mode="json")["people"][0])
         move = spec_of(
             {**minimal(), "events": [{"action": "move", "person": "alex", "at": {"year": 2027}, "state": "TX"}]}
         )
@@ -246,15 +250,16 @@ class TestSpecResidence(unittest.TestCase):
 
     def test_stub_country_residence_builds_and_round_trips(self):
         data = minimal(
-            country="ZZ",
-            district="N",
-            residency=[{"from": "2027-04", "country": "ZZ", "district": "S"}, ["2028-01", "TX"]],
+            residency=[
+                {"country": "ZZ", "district": "N"},
+                {"from": "2027-04", "country": "ZZ", "district": "S"},
+                {"from": "2028-01", "state": "TX"},
+            ],
             citizenship=["ZZ", {"country": "US", "from": "2028-01"}],
         )
         spec = spec_of(data)
-        self.assertIsInstance(spec.people[0].residency[0], s.Residence)
         self.assertEqual(spec_of(json.loads(json.dumps(spec.model_dump(mode="json")))), spec)
-        self.assertIn("district", s.json_schema()["$defs"]["Person"]["properties"])
+        self.assertIn("district", s.json_schema()["$defs"]["Residence"]["properties"])
         # The 2028-01 entry moves Alex to Texas, which converts the ZZD budget: it needs a USD/ZZD rate.
         built = self.build({**data, "economy": {"fx": {"pairs": {"USD/ZZD": {"rate": 4.0}}}}})
         person = built.household.people["alex"]
@@ -263,17 +268,24 @@ class TestSpecResidence(unittest.TestCase):
         self.assertEqual(person.residence_at(2028, 1), Jurisdiction("US", "TX"))
         self.assertEqual(person.citizenships, (Citizenship("ZZ"), Citizenship("US", start="2028-01")))
         extracted = spec_from_model(built).people[0]
-        self.assertEqual((extracted.country, extracted.district, extracted.state), ("ZZ", "N", None))
         self.assertEqual(extracted.residency, spec.people[0].residency)
         self.assertEqual(extracted.citizenship, spec.people[0].citizenship)
 
     def test_region_field_error_names_the_right_field(self):
         cases = (
-            (minimal(country="ZZ", state="N"), "people[0]", "Stubland (ZZ) uses 'district', not 'state'"),
-            (minimal(district="N"), "people[0]", "United States (US) uses 'state', not 'district'"),
             (
-                minimal(residency=[{"from": "2027-01", "country": "ZZ", "district": "N"}], country="ZZ", state="N"),
-                "people[0]",
+                minimal(residency=[{"country": "ZZ", "state": "N"}]),
+                "people[0].residency[0]",
+                "Stubland (ZZ) uses 'district', not 'state'",
+            ),
+            (
+                minimal(residency=[{"district": "N"}]),
+                "people[0].residency[0]",
+                "United States (US) uses 'state', not 'district'",
+            ),
+            (
+                minimal(residency=[{"state": "CA"}, {"from": "2027-01", "country": "ZZ", "state": "N"}]),
+                "people[0].residency[1]",
                 "'district'",
             ),
             (
@@ -294,23 +306,23 @@ class TestSpecResidence(unittest.TestCase):
                 self.assertIn(message, found[0].message)
 
     def test_unknown_region_and_country(self):
-        found = validate_spec(minimal(country="ZZ", district="Q"))
+        found = validate_spec(minimal(residency=[{"country": "ZZ", "district": "Q"}]))
         self.assertIn("unknown_region", _codes(found))
         found = validate_spec(minimal(residency=[{"from": "2027-01", "country": "ZZ", "district": "Q"}]))
         self.assertEqual([f.path for f in found if f.code == "unknown_region"], ["people[0].residency[0]"])
-        found = validate_spec(minimal(country="ZQ"))
-        self.assertEqual([f.path for f in found if f.code == "unknown_country"], ["people[0].country"])
+        found = validate_spec(minimal(residency=[{"country": "ZQ"}]))
+        self.assertEqual([f.path for f in found if f.code == "unknown_country"], ["people[0].residency[0].country"])
         found = validate_spec(minimal(citizenship=["zz"]))
         self.assertEqual([f.path for f in found if f.code == "unknown_country"], ["people[0].citizenship[0]"])
         # a U.S. state without a pack stays unknown_state, without a second error
-        found = validate_spec(minimal(country="US", state="ZZ"))
+        found = validate_spec(minimal(residency=[{"country": "US", "state": "ZZ"}]))
         self.assertEqual([c for c in _codes(found) if c.startswith("unknown")], ["unknown_state"])
 
     def test_real_non_us_country_is_rejected(self):
-        data = minimal(country="ZZ", district="N")
+        data = minimal(residency=[{"country": "ZZ", "district": "N"}])
         with _real_country("ZZ"):
             found = [f for f in validate_spec(data) if f.code == "unsupported_country"]
-            self.assertEqual([f.path for f in found], ["people[0].country"])
+            self.assertEqual([f.path for f in found], ["people[0].residency[0].country"])
             self.assertIn("cannot be simulated", found[0].message)
             with self.assertRaisesRegex(UnsupportedCountryError, "cannot be simulated"):
                 build_model(spec_of(data), check=False)
@@ -322,14 +334,64 @@ class TestSpecResidence(unittest.TestCase):
                 build_model(spec_of(move), check=False)
 
     def test_citizenship_unspecified_warns_only_with_more_than_one_country(self):
-        self.assertNotIn("citizenship_unspecified", _codes(validate_spec(minimal(state="CA"))))
-        data = minimal(state="CA", residency=[{"from": "2027-01", "country": "ZZ", "district": "N"}])
+        self.assertNotIn("citizenship_unspecified", _codes(validate_spec(minimal(residency=[{"state": "CA"}]))))
+        data = minimal(residency=[{"state": "CA"}, {"from": "2027-01", "country": "ZZ", "district": "N"}])
         found = [f for f in validate_spec(data) if f.code == "citizenship_unspecified"]
         self.assertEqual([(f.level, f.path) for f in found], [("warning", "people[0].citizenship")])
         self.assertNotIn(
             "citizenship_unspecified",
             _codes(validate_spec({**data, "people": [{**data["people"][0], "citizenship": ["US"]}]})),
         )
+
+
+class TestTheResidencyTimeline(unittest.TestCase):
+    """``people[].residency``: one list says where a person lives, from the first month on."""
+
+    def places(self, *residency, **meta):
+        data = minimal(residency=list(residency))
+        data["meta"].update(meta)
+        spec = spec_of(data)
+        return [
+            (f"{p.month // 12}-{p.month % 12 + 1:02d}", p.regions.get("state"), p.path(0))
+            for p in residences(spec.people[0], spec.meta)
+        ]
+
+    def test_without_an_entry_for_the_first_month_the_household_default_holds(self):
+        self.assertEqual(self.places(), [("2026-01", None, "people[0]")])
+        self.assertEqual(
+            self.places({"from": "2027-07", "state": "NY"}),
+            [("2026-01", None, "people[0]"), ("2027-07", "NY", "people[0].residency[0]")],
+        )
+        data = minimal(residency=[{"from": "2027-07", "state": "NY"}])
+        data["meta"]["default_state"] = "CA"
+        alex = build_model(spec_of(data)).household.people["alex"]
+        self.assertEqual(alex.residency, [("2026-01", "CA"), ("2027-07", "NY")])
+
+    def test_the_last_entry_to_start_by_the_first_month_is_the_first_residence(self):
+        history = [{"from": "2019-05", "state": "TX"}, {"from": "2026-04", "state": "NY"}]
+        self.assertEqual(
+            self.places({"state": "CA"}, *history),
+            [("2026-01", "TX", "people[0].residency[1]"), ("2026-04", "NY", "people[0].residency[2]")],
+        )
+        self.assertEqual(self.places(*history, start="2026-04"), [("2026-04", "NY", "people[0].residency[1]")])
+
+    def test_the_run_reads_the_same_timeline(self):
+        spec = spec_of(minimal(residency=[{"from": "2019-05", "state": "TX"}, {"from": "2027-04", "state": "NY"}]))
+        alex = build_model(spec).household.people["alex"]
+        self.assertEqual(alex.residency, [("2026-01", "TX"), ("2027-04", "NY")])
+        written = [entry.model_dump() for entry in spec_from_model(alex.model).people[0].residency]
+        self.assertEqual(written, [{"state": "TX"}, {"from": "2027-04", "state": "NY"}])
+
+    def test_the_schema_refuses_an_unclear_timeline(self):
+        cases = (
+            ([{"state": "CA"}, {"state": "NY"}], r"residency\[1\] needs a 'from'"),
+            ([{"from": "2028-01", "state": "CA"}, {"from": "2027-01", "state": "NY"}], "not after the one before it"),
+            ([{"from": "2027-01", "state": "CA"}, {"from": "2027-01", "state": "NY"}], "not after the one before it"),
+            ([{"from": "2027-01"}], "a residence needs a place: give one of country, state, province"),
+        )
+        for residency, message in cases:
+            with self.subTest(residency=residency), self.assertRaisesRegex(ValueError, message):
+                spec_of(minimal(residency=residency))
 
 
 class TestResidenceFollowsTheDefaultCountry(unittest.TestCase):
@@ -384,7 +446,7 @@ class TestResidenceFollowsTheDefaultCountry(unittest.TestCase):
         return data
 
     def test_spec_people_and_moves_without_a_country_follow_meta_default_country(self):
-        data = self.default_zz(residency=[{"from": "2027-01", "country": "ZZ", "district": "S"}, ["2028-01", "TX"]])
+        data = self.default_zz(residency=[{"from": "2027-01", "district": "S"}, {"from": "2028-01", "state": "TX"}])
         data["events"] = [{"action": "move", "person": "alex", "at": {"year": 2029}, "district": "N"}]
         data["economy"] = {"currencies": {"USD": {}}, "fx": {"pairs": {"USD/ZZD": {"rate": 4.0}}}}
         self.assertEqual(
@@ -398,11 +460,10 @@ class TestResidenceFollowsTheDefaultCountry(unittest.TestCase):
         self.assertEqual(person.residence_at(2028, 1), Jurisdiction("US", "TX"))
         self.assertEqual(person.citizenships, (Citizenship("ZZ"),))
         extracted = spec_from_model(built).people[0]
-        self.assertEqual((extracted.country, extracted.state, extracted.district), (None, None, None))
-        self.assertEqual(
-            [e if isinstance(e, list | tuple) else e.model_dump(by_alias=True) for e in extracted.residency],
+        self.assertEqual(  # the first residence is the default country's, so only the moves are written
+            [entry.model_dump() for entry in extracted.residency],
             [
-                {"from": "2027-01", "country": "ZZ", "district": "S"},
+                {"from": "2027-01", "district": "S"},
                 {"from": "2028-01", "country": "US", "state": "TX"},
             ],
         )
@@ -410,16 +471,20 @@ class TestResidenceFollowsTheDefaultCountry(unittest.TestCase):
         self.assertEqual(person.residence_at(2029, 1), ZZ_N)  # the move's district is the default country's
 
     def test_a_us_state_without_a_country_stays_in_the_us_whatever_the_default(self):
-        data = self.default_zz(state="CA")
+        data = self.default_zz(residency=[{"state": "CA"}])
         data["economy"] = {"currencies": {"USD": {}}, "fx": {"pairs": {"USD/ZZD": {"rate": 4.0}}}}
         built = build_model(spec_of(data))
         self.assertEqual(built.household.people["alex"].residence, US_CA)
         extracted = spec_from_model(built).people[0]
-        self.assertEqual((extracted.country, extracted.state), ("US", "CA"))
-        found = [f for f in validate_spec(self.default_zz(district="N")) if f.code == "wrong_region_field"]
+        self.assertEqual([entry.model_dump() for entry in extracted.residency], [{"country": "US", "state": "CA"}])
+        found = [
+            f for f in validate_spec(self.default_zz(residency=[{"district": "N"}])) if f.code == "wrong_region_field"
+        ]
         self.assertEqual(found, [])  # the default country's own field
-        found = [f for f in validate_spec(minimal(district="N")) if f.code == "wrong_region_field"]
-        self.assertEqual([f.path for f in found], ["people[0]"])  # not a legacy field: it goes with its country
+        found = [f for f in validate_spec(minimal(residency=[{"district": "N"}])) if f.code == "wrong_region_field"]
+        self.assertEqual(
+            [f.path for f in found], ["people[0].residency[0]"]
+        )  # not a legacy field: it goes with its country
 
     def test_a_model_given_its_default_country_writes_it_to_the_spec(self):
         model = LifeModel(start_year=2026, end_year=2027, default_country="ZZ")
@@ -430,14 +495,16 @@ class TestResidenceFollowsTheDefaultCountry(unittest.TestCase):
         from ..tools import jurisdictions
 
         self.assertEqual(list(jurisdictions(self.default_zz())), ["ZZ"])
-        self.assertEqual(list(jurisdictions(self.default_zz(state="CA"))), ["US"])
-        self.assertEqual(list(jurisdictions(minimal(residency=[["2027-01", "TX"]], country="ZZ"))), ["ZZ", "US"])
+        self.assertEqual(list(jurisdictions(self.default_zz(residency=[{"state": "CA"}]))), ["US"])
+        self.assertEqual(
+            list(jurisdictions(self.default_zz(residency=[{"from": "2027-01", "state": "TX"}]))), ["ZZ", "US"]
+        )
         self.assertEqual(list(jurisdictions(minimal())), ["US"])
 
 
 class TestASecondCountryWithTheStateField(unittest.TestCase):
     """A second country whose region field is also ``state``: the U.S. spellings keep naming the U.S. (the country whose
-    spec fragment keeps ``people[].state``), and a spelling both countries could claim is an error naming both."""
+    spec fragment keeps the field for its residences), and a spelling both countries could claim is an error naming both."""
 
     def register_xland(self) -> None:
         xland = countries.Country(
@@ -473,7 +540,7 @@ class TestASecondCountryWithTheStateField(unittest.TestCase):
             self.register_xland()
             with_xland = run_spec(example_spec("married_homeowners"), seed=1, years=3).model_frame
         self.assertTrue(with_xland.equals(without))
-        data = minimal(state=None, residency=[["2027-01", "TX"]])
+        data = minimal(residency=[{"from": "2027-01", "state": "TX"}])
         data["meta"]["default_state"] = "CA"
         self.assertEqual(_codes(validate_spec(data), "error"), [])
         person = build_model(spec_of(data)).household.people["alex"]
@@ -483,19 +550,21 @@ class TestASecondCountryWithTheStateField(unittest.TestCase):
 
     def test_a_state_both_countries_could_claim_is_an_error_naming_both(self):
         self.register_xland()
-        data = minimal(state="WA")
+        data = minimal(residency=[{"state": "WA"}])
         data["meta"]["default_country"] = "ZX"
         found = [f for f in validate_spec(data) if f.code == "ambiguous_region"]
-        self.assertEqual([(f.level, f.path) for f in found], [("error", "people[0].state")])
+        self.assertEqual([(f.level, f.path) for f in found], [("error", "people[0].residency[0].state")])
         self.assertIn("United States (US)", found[0].message)
         self.assertIn("Xland (ZX)", found[0].message)
         self.assertEqual(found[0].fix, "add country: US or country: ZX.")
         for country in ("US", "ZX"):
             with self.subTest(country=country):
                 named = copy.deepcopy(data)
-                named["people"][0]["country"] = country
+                named["people"][0]["residency"][0]["country"] = country
                 self.assertNotIn("ambiguous_region", _codes(validate_spec(named)))
-        self.assertNotIn("ambiguous_region", _codes(validate_spec(minimal(state="WA"))))  # a U.S. default: Washington
+        self.assertNotIn(
+            "ambiguous_region", _codes(validate_spec(minimal(residency=[{"state": "WA"}])))
+        )  # a U.S. default: Washington
         with self.assertRaisesRegex(ValueError, r"United States \(US\) or of Xland \(ZX\)"):
             _person(LifeModel(start_year=2026, end_year=2027, default_country="ZX"), state="WA")
 
@@ -504,8 +573,11 @@ class TestASecondCountryWithTheStateField(unittest.TestCase):
 
         self.register_xland()
         before = s.json_schema()
-        with self.assertRaisesRegex(fragments.FragmentRegistrationError, r"'people\[\]\.state' is already US's"):
-            fragments.register_fragment(fragments.SpecFragment("ZX", legacy_fields=("people[].state",)), test_only=True)
+        with self.assertRaisesRegex(
+            fragments.FragmentRegistrationError, r"'people\[\]\.residency\[\]\.state' is already US's"
+        ):
+            fields = ("people[].residency[].state",)
+            fragments.register_fragment(fragments.SpecFragment("ZX", legacy_fields=fields), test_only=True)
         self.assertIsNone(fragments.fragment_for("ZX"))
         self.assertEqual(s.json_schema(), before)
 
@@ -535,7 +607,10 @@ class TestSpousesInDifferentCountries(unittest.TestCase):
 
     def test_spouses_apart_is_a_known_limitation(self):
         data = _couple(
-            sam={"residency": [{"from": "2028-04", "country": "ZZ", "district": "N"}], "citizenship": ["US"]}
+            sam={
+                "residency": [{"state": "CA"}, {"from": "2028-04", "country": "ZZ", "district": "N"}],
+                "citizenship": ["US"],
+            }
         )
         found = [f for f in validate_spec(data) if f.code == "spouses_in_different_countries"]
         self.assertEqual([(f.level, f.path) for f in found], [("error", "relationships.marriages[0]")])
@@ -545,14 +620,14 @@ class TestSpousesInDifferentCountries(unittest.TestCase):
 
     def test_apart_before_marrying_or_after_divorcing_is_fine(self):
         apart_then_together = _couple(
-            sam={"country": "ZZ", "state": None, "district": "N", "residency": [["2028-01", "CA"]]}
+            sam={"residency": [{"country": "ZZ", "district": "N"}, {"from": "2028-01", "state": "CA"}]}
         )
         apart_then_together["relationships"]["marriages"][0]["year"] = 2029
         self.assertNotIn("spouses_in_different_countries", _codes(validate_spec(apart_then_together)))
         divorced = _couple(sam={"residency": [{"from": "2029-01", "country": "ZZ", "district": "N"}]})
         divorced["events"] = [{"action": "divorce", "person": "alex", "spouse": "sam", "at": {"year": 2028}}]
         self.assertNotIn("spouses_in_different_countries", _codes(validate_spec(divorced)))
-        married_apart = _couple(sam={"country": "ZZ", "state": None, "district": "N"})
+        married_apart = _couple(sam={"residency": [{"country": "ZZ", "district": "N"}]})
         found = [f for f in validate_spec(married_apart) if f.code == "spouses_in_different_countries"]
         self.assertIn("from 2026-01", found[0].message)
 

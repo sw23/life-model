@@ -55,11 +55,11 @@ class TestSpecErrors(unittest.TestCase):
         self.assertIn("credit_card", validate_spec(data)[0].path)
 
     def test_unknown_state(self):
-        data = minimal(state="ZZ")
+        data = minimal(residency=[{"state": "ZZ"}])
         data["meta"]["default_state"] = "WY"  # no tax pack
         findings = validate_spec(data)
         self.assertEqual(codes(findings), ["unknown_state", "unknown_state"])
-        self.assertEqual({f.path for f in findings}, {"meta.default_state", "people[0].state"})
+        self.assertEqual({f.path for f in findings}, {"meta.default_state", "people[0].residency[0].state"})
 
     def test_person_without_bank_account(self):
         self.assertEqual(codes(validate_spec(minimal(accounts=[]))), ["no_bank_account"])

@@ -106,8 +106,7 @@ people:
     age: 70
     birth: '1956-01'
     retirement_age: 65
-    country: CA
-    province: 'ON'
+    residency: [{country: CA, province: 'ON'}]
     spending: {amount_annual: 12000, growth_pct: 0}
     accounts:
       - {kind: bank, id: bank, company: Lakeshore Bank, balance: 50000, interest_pct: 0}

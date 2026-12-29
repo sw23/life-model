@@ -398,8 +398,8 @@ class TestValidator(unittest.TestCase):
     SPEC = """
 meta: {name: Hooks, start_year: 2026, end_year: 2027}
 people:
-  - {id: a, name: Ann, age: 50, retirement_age: 65, country: COUNTRY, mortality: MODE, spending: {amount_annual: 0}}
-  - {id: b, name: Ben, age: 50, retirement_age: 65, country: COUNTRY, mortality: MODE, spending: {amount_annual: 0}}
+  - {id: a, name: Ann, age: 50, retirement_age: 65, residency: [{country: COUNTRY}], mortality: MODE, spending: {amount_annual: 0}}
+  - {id: b, name: Ben, age: 50, retirement_age: 65, residency: [{country: COUNTRY}], mortality: MODE, spending: {amount_annual: 0}}
 """
 
     def _codes(self, country, mode="immortal"):

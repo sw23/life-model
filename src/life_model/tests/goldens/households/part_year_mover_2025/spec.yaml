@@ -17,10 +17,7 @@ people:
   spending:
     amount_annual: 30000
     growth_pct: 0
-  state: CA
-  residency:
-  - - 2025-07
-    - TX
+  residency: [{state: CA}, {from: 2025-07, state: TX}]
   jobs:
   - id: alex_job
     company: Example Analytics

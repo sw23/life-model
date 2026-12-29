@@ -5,7 +5,7 @@
 
 """The United States spec fragment.
 
-The U.S. fields of the neutral models sit outside a country block (``people[].state``, ``estimated_payments``, ...;
+The U.S. fields of the neutral models sit outside a country block (``people[].residency[].state``, ``estimated_payments``, ...;
 :data:`LEGACY_FIELDS`). It registers the U.S. account kinds (a 401(k), the IRAs, an HSA, a 529, an inherited pre-tax
 account) and events (``convert_to_roth``, ``claim_social_security``, ``expatriate``), and places them among the core
 fragment's where they have always been (:data:`AFTER`), so the assembled unions, the JSON Schema and
@@ -35,8 +35,7 @@ EXPATRIATION_NOT_MODELED = (
 #: job's payroll).
 LEGACY_FIELDS = (
     "meta.default_state",
-    "people[].state",
-    "people[].residency",
+    "people[].residency[].state",
     "people[].healthcare.medicare",
     "people[].healthcare.medicaid",
     "people[].roth_conversion",

@@ -160,7 +160,7 @@ def _person_spec(prefix: str, kwargs: dict[str, Any]) -> dict[str, Any] | None:
         # January of the year that makes them age at the start (the engine's default birth month).
         "birth": f"{int(start_year) - int(g('age')):04d}-01",
         "retirement_age": g("retirement_age"),
-        "state": _state_value(kwargs.get("state")),
+        "residency": [{"state": _state_value(kwargs.get("state"))}],
         "spending": {
             "amount_annual": g("spending"),
             "growth_pct": _get(kwargs, "spending_increase", SHARED_DEFAULTS["spending_increase"]),
@@ -273,7 +273,7 @@ def _scenario_value(raw: Any) -> str | None:
 
 
 def _state_value(raw: Any) -> str:
-    """Map the state dropdown selection to a Person ``state``.
+    """Map the state dropdown selection to the state people live in.
 
     With nothing selected the person gets ``DEFAULT`` (the flat-rate pack), passed explicitly rather than left to
     the config's default state."""

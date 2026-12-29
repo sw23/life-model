@@ -84,8 +84,8 @@ keeping U.S. outputs byte-identical, and the pack then fills it.
    in the model's default country (`Person(country=None)`; in a spec, `meta.default_country`, else the registry's),
    except that a region field a spec fragment keeps in its legacy placement names that fragment's country
    (`spec/residence.py`, shared by the builder, the validator, the extractor and `tools`). The legacy U.S. spellings
-   (`people[].state`, a bare `[YYYY-MM, state]` residency pair, `meta.default_state`, `Person(state=)`, `state_at`,
-   `states_in_year`) name the country whose fragment keeps the field (`spec.residence.legacy_owner(path)`), not the
+   (`people[].residency[].state` without a `country`, `meta.default_state`, `Person(state=)`, `state_at`,
+   `states_in_year`) name the country whose fragment keeps the field (`spec.residence.region_owner(field)`), not the
    country whose region field is `state`, so another pack may use `state` as its region field too. `state: CA` is
    California under any default whose region field is not `state`. Under a default country whose region field is
    also `state`, a residence that gives `state:` without `country:` could be in either country: the validator error
@@ -265,7 +265,7 @@ is empty by default.
 | `elections` | Tax election models with an `election` literal (`schema.ElectionBase`), items of `tax_elections`. |
 | `documents` | Tax document models with a `form` literal, items of `actuals.<year>.documents`, which the country's `reconciler` reads. |
 | `after` | `{kind or action: the kind or action it follows}`: where the fragment's models go in the assembled unions. Unnamed ones follow everything assembled before them. |
-| `legacy_fields` | Spec paths of the country's fields at the top level or on a neutral model (`people[].state`, `people[].healthcare.medicare`), shown in its docs section. A path another registered fragment keeps refuses the registration, so `spec.residence.legacy_owner(path)` names one country. |
+| `legacy_fields` | Spec paths of the country's fields at the top level or on a neutral model (`people[].residency[].state`, `people[].healthcare.medicare`), shown in its docs section. A path another registered fragment keeps refuses the registration, so `spec.residence.legacy_owner(path)` names one country. |
 | `person_builders` | `{stage: (PersonBuild) -> keyword arguments or None}`, by `BUILD_STAGES`: `person`, `job`, `work`, `insurance`, `plans`, `healthcare`, `public_pensions`, `policies`, `marriage` (whose `item` is the spec's marriage entry or `marry` event). |
 | `extractors` | `{stage: (PersonExtract) -> fields, entries or None}`, by `EXTRACT_STAGES`: `meta`, `policy_accounts`, `job`, `work` (a business in `jobs`), `accounts`, `insurance`, `healthcare`, `public_pensions` (without one, the entries the profile holds are written back), `person`, `marriage`, `household` (last: household-level fields such as `estimated_payments`). |
 | `checks` | Validator checks `(spec, config) -> findings`, run after the neutral ones. |
@@ -1240,8 +1240,7 @@ lacks.
   `result.json` keeps its shape. Its balance labels are the bare `TaxDue:<id>` and `TaxRefund:<id>`. The
   dollar-named spellings stay beside the neutral ones: `RunResult.real_dollars()` and `--real-dollars`.
 - **Spec keys.** The U.S. fields of the neutral models (`legacy_fields`, listed in the spec reference's United States
-  section): `meta.default_state`, `people[].state`, `people[].residency` (whose bare `[YYYY-MM, state]` pairs are U.S.
-  residences), `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].roth_conversion`,
+  section): `meta.default_state`, `people[].residency[].state`, `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].roth_conversion`,
   `people[].jobs[].payroll`, a business's `sstb` and `estimated_payments`.
 - **Attribute names** (permanent, from the alias table `countries/us/aliases.py`): on `Person` the U.S. record's
   attributes (`filing_status`, `agi_history`, the carryforwards, `estate_exemption_used`, ...), the return helpers

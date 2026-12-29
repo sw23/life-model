@@ -37,7 +37,7 @@ from typing import Any, Literal, cast
 from ..account.bank import COMPOUNDING_PERIODS
 from ..config.financial_config import FinancialConfig
 from ..countries import default_country, get_country
-from ..jurisdiction import Citizenship
+from ..jurisdiction import Citizenship, Jurisdiction
 from . import fragments
 from . import schema as s
 from .builder import (
@@ -50,7 +50,7 @@ from .builder import (
     sorted_elections,
     sorted_pensions,
 )
-from .residence import default_region_country, pair_country
+from .residence import ambiguous_region, default_region_country
 
 
 def _growth(override: float | None) -> float | Literal["economy"]:
@@ -155,45 +155,32 @@ class _Extractor:
     def _first_period(self) -> tuple[int, int]:
         return self.start, self.model.month
 
-    def residency(self, person) -> "list[Any] | None":
-        """The moves still ahead of the spec's start (the residency timeline after the first month): a region of the
-        default country, when that is the country of the bare pairs (a U.S. state), as the ``[YYYY-MM, state]`` pair,
-        any other residence as its country's object entry."""
+    def residency(self, person, default_state: str | None) -> "list[s.Residence] | None":
+        """The residence in the first month (left out where the household's defaults give it) and the moves after it."""
         from ..model import month_index
 
         first = month_index(*self._first_period())
-        default = self.model.default_country
-        bare = pair_country(default)
-        moves: list[Any] = []
-        abroad = person.residence_at(*self._first_period()).country != default
-        for index, place in getattr(person, "_residency", []):
-            if index <= first:
-                continue
-            when = f"{index // 12}-{index % 12 + 1:02d}"
-            if place.country != default or place.country != bare:
-                moves.append(_residence_entry(when, place))
-                abroad = True
-            elif place.region is not None:
-                moves.append((when, place.region))
-            elif abroad:  # back to the default state from abroad
-                moves.append(_residence_entry(when, place))
-        return moves or None
+        place = person.residence_at(*self._first_period())
+        places: list[s.Residence] = []
+        given = default_state if place.country == default_region_country() else None
+        if place.country != self.model.default_country or place.region not in (None, given):
+            region = None if place.region == given else place.region
+            places.append(self._residence(None, Jurisdiction(place.country, region)))
+        for index, place in person._residency:
+            if index > first:
+                places.append(self._residence(f"{index // 12}-{index % 12 + 1:02d}", place))
+        return places or None
 
-    @staticmethod
-    def residence(person, first: "tuple[int, int]", default_state: str | None, default: str) -> dict[str, Any]:
-        """The spec person's ``state`` / ``country`` / region field for the residence in the first month: ``country``
-        only when it is not ``default`` (the model's default country), and no region where ``meta.default_state``
-        gives it."""
-        place = person.residence_at(*first)
-        region = place.region
-        if region is not None and region == default_state and place.country == default_region_country():
-            region = None
-        fields: dict[str, Any] = {"state": None}
-        if place.country != default:
-            fields["country"] = place.country
-        if region is not None:
-            fields[fragments.region_field(place.country)] = region
-        return fields
+    def _residence(self, when: str | None, place) -> s.Residence:
+        """``place`` as a spec residence from ``when``, its ``country`` left out where it is the default one and the
+        region says so."""
+        if fragments.fragment_for(place.country) is None:
+            raise ValueError(f"{place.country} has no part in the spec, so {place} cannot be written")
+        default = self.model.default_country
+        regions = {} if place.region is None else {fragments.region_field(place.country): place.region}
+        clear = regions and place.country == default and ambiguous_region(None, regions, default) is None
+        country = None if clear else place.country
+        return s.Residence.model_validate({"from": when, "country": country, **regions})
 
     @staticmethod
     def citizenship(person, first: "tuple[int, int]") -> "list[str | s.Citizenship] | None":
@@ -467,8 +454,7 @@ class _Extractor:
             birth_day=getattr(person, "birth_day", None),
             gender=person.gender.value,
             retirement_age=person.retirement_age,
-            **self.residence(person, self._first_period(), default_state, self.model.default_country),
-            residency=self.residency(person),
+            residency=self.residency(person, default_state),
             prior_residence=self.prior_residence(person),
             citizenship=self.citizenship(person, self._first_period()),
             mortality=mortality,
@@ -1468,13 +1454,3 @@ def _invest(account) -> dict:
 def spec_from_model(model) -> s.HouseholdSpec:
     """Read a :class:`~life_model.spec.schema.HouseholdSpec` off ``model`` (see the module docstring)."""
     return _Extractor(model).run()
-
-
-def _residence_entry(when: str, place) -> s.Residence:
-    """``place`` as a spec residence (``{from, country, <region field>}``)."""
-    if fragments.fragment_for(place.country) is None:
-        raise ValueError(f"{place.country} has no part in the spec, so {place} cannot be written")
-    data: dict[str, Any] = {"from": when, "country": place.country}
-    if place.region is not None:
-        data[fragments.region_field(place.country)] = place.region
-    return s.Residence.model_validate(data)

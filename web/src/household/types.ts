@@ -27,7 +27,8 @@ export interface Person {
   /** YYYY-MM. */
   birth?: string;
   retirement_age: number;
-  state?: string;
+  /** Where the person lives when the simulation starts, then each move. */
+  residency?: Residence[];
   spending?: { amount_annual: number; [field: string]: unknown };
   jobs?: Job[];
   accounts?: Account[];
@@ -38,6 +39,14 @@ export interface Person {
   savings_policy?: SavingsPolicy;
   healthcare?: Healthcare;
   insurance?: InsurancePolicy[];
+  [field: string]: unknown;
+}
+
+export interface Residence {
+  /** YYYY-MM. */
+  from?: string;
+  country?: string;
+  state?: string;
   [field: string]: unknown;
 }
 

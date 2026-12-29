@@ -62,8 +62,7 @@ def ca_person(**overrides) -> dict:
         "age": 40,
         "birth": "1986-01",
         "retirement_age": 65,
-        "country": "CA",
-        "province": "ON",
+        "residency": [{"country": "CA", "province": "ON"}],
         "spending": {"amount_annual": 12000, "growth_pct": 2},
         "accounts": [{"kind": "bank", "id": "bank", "company": "Lakeshore Bank", "balance": 20000}],
     }
@@ -125,20 +124,24 @@ class TestTheSpecFragment(unittest.TestCase):
         found = codes(validate_spec(ca_spec()))
         for code in ("unknown_country", "unsupported_country", "wrong_region_field", "unknown_region"):
             self.assertNotIn(code, found)
-        entry = ca_spec(country=None, province=None, residency=[{"from": "2026-01", "country": "CA", "province": "ON"}])
+        entry = ca_spec(residency=[{"from": "2026-01", "country": "CA", "province": "ON"}])
         self.assertNotIn("wrong_region_field", codes(validate_spec(entry)))
 
     def test_state_with_country_ca_names_province(self):
-        findings = validate_spec(ca_spec(province=None, state="ON"))
+        findings = validate_spec(ca_spec(residency=[{"country": "CA", "state": "ON"}]))
         (wrong,) = [f for f in findings if f.code == "wrong_region_field"]
         self.assertIn("'province'", wrong.message)
         self.assertIn("province", wrong.fix)
 
     def test_a_province_without_a_pack_and_a_missing_province_are_errors(self):
-        (no_pack,) = [f for f in validate_spec(ca_spec(province="BC")) if f.code == "unknown_region"]
+        (no_pack,) = [
+            f
+            for f in validate_spec(ca_spec(residency=[{"country": "CA", "province": "BC"}]))
+            if f.code == "unknown_region"
+        ]
         self.assertIn("British Columbia (BC)", no_pack.message)
         self.assertIn("Ontario (ON)", no_pack.message)
-        self.assertIn("missing_region", codes(validate_spec(ca_spec(province=None))))
+        self.assertIn("missing_region", codes(validate_spec(ca_spec(residency=[{"country": "CA"}]))))
 
     def test_the_pensions_election_kinds_and_events_are_registered(self):
         spec = loads(

@@ -8,7 +8,7 @@
 Each runs at the check point where its findings belong (:data:`~life_model.spec.fragments.CHECK_POINTS`) and reads
 the U.S. config only when the spec gives it something to check:
 
-* ``run:countries``: every state named (``meta.default_state``, ``people[].state``, a residency entry or a move in the
+* ``run:countries``: every state named (``meta.default_state``, a residency entry or a move in the
   U.S.) needs a state tax pack (``unknown_state``);
 * ``person:retirement_age``: the Social Security claim age is not below the earliest (``ss_claim_too_early``);
 * ``person:policies``: the standing Roth conversion names a traditional IRA or 401(k) and a Roth IRA of the person;
@@ -79,13 +79,9 @@ def check_states(checker: Any) -> None:
 
     check(checker.spec.meta.default_state, "meta.default_state")
     for i, p in enumerate(checker.spec.people):
-        if p.country in (None, US):  # another country's 'state' is a region-field error (check_residence)
-            check(p.state, f"people[{i}].state")
         for k, entry in enumerate(p.residency or ()):
-            if not isinstance(entry, s.Residence):
-                check(entry[1], f"people[{i}].residency[{k}]")
-            elif getattr(entry, "country", None) == US:
-                check(getattr(entry, "state", None), f"people[{i}].residency[{k}].state")
+            if entry.country in (None, US):  # another country's 'state' is a region-field error (check_residence)
+                check(entry.state, f"people[{i}].residency[{k}].state")
     for i, event in enumerate(checker.spec.events):
         if isinstance(event, s.MoveEvent) and event.country in (None, US):
             check(event.state, f"events[{i}].state")

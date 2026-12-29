@@ -27,20 +27,20 @@ if TYPE_CHECKING:
 
 
 #: The region field of ``Person(state=)``, the bare residency entries and the ``state_at`` / ``states_in_year``
-#: spellings: they name the country whose spec fragment keeps ``people[].state`` in its legacy placement (the U.S.).
+#: spellings: they name the country whose spec fragment keeps the field for its residences (the U.S.).
 _STATE_FIELD = "state"
 
 
 def _legacy_region_country(field: str) -> str | None:
-    """The country whose spec fragment keeps ``people[].<field>`` in its legacy placement, or None (importing the spec
+    """The country whose spec fragment keeps the residences' region ``field`` in its legacy placement, or None (importing the spec
     package loads the fragments)."""
-    from ..spec.residence import legacy_owner
+    from ..spec.residence import region_owner
 
-    return legacy_owner(f"people[].{field}")
+    return region_owner(field)
 
 
 def _state_country() -> str:
-    """The country the bare ``state`` spellings name: the one whose spec fragment keeps ``people[].state``."""
+    """The country the bare ``state`` spellings name: the one whose spec fragment keeps the field."""
     code = _legacy_region_country(_STATE_FIELD)
     if code is None:
         raise ValueError(f"no country's spec fragment keeps the region field {_STATE_FIELD!r} in its legacy placement")
@@ -49,7 +49,7 @@ def _state_country() -> str:
 
 def _as_jurisdiction(place: "str | Jurisdiction | None") -> Jurisdiction:
     """A residence entry as a :class:`Jurisdiction`: a bare code (or None) is a region of the country whose spec
-    fragment keeps ``people[].state`` (a U.S. state)."""
+    fragment keeps the ``state`` field (a U.S. state)."""
     if isinstance(place, Jurisdiction):
         return place
     if place is None or isinstance(place, str):

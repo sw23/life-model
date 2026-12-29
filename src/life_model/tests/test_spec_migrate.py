@@ -584,6 +584,34 @@ class TestTheText(unittest.TestCase):
                 again = migrate_text(result.text)
                 self.assertEqual((again.text, again.changes), (result.text, []))
 
+    def test_where_a_person_lives_is_one_list(self):
+        head = "spec_version: 2\nmeta: {name: x, start_year: 2026}\npeople:\n"
+        for old, new in {
+            "  - id: a\n    # Home.\n    state: CA  # west\n    age: 40\n": (
+                "  - id: a\n    # Home.\n    residency: [{state: CA}]  # west\n    age: 40\n"
+            ),
+            "  - id: a\n    state: CA  # west\n    age: 40\n    residency:\n      - ['2027-07', NY]  # work\n    jobs: []\n": (
+                "  - id: a\n    # work\n    residency: [{state: CA}, {from: 2027-07, state: NY}]  # west\n    age: 40\n"
+                "    jobs: []\n"
+            ),
+            "  - state: CA\n    residency: [['2027-07', NY]]\n    id: a\n": (
+                "  - residency: [{state: CA}, {from: 2027-07, state: NY}]\n    id: a\n"
+            ),
+            "  - {id: a, country: CA, province: BC, residency: [{from: 2028-01, country: US}]}\n": (
+                "  - {id: a, residency: [{country: CA, province: BC}, {from: 2028-01, country: US}]}\n"
+            ),
+            # As format 1 read it: an entry of the first month replaces the state, and one before it did nothing.
+            "  - {id: a, state: CA, residency: [['2028-01', TX], ['2026-01', NY], ['2020-01', NJ]]}\n": (
+                "  - {id: a, residency: [{from: 2026-01, state: NY}, {from: 2028-01, state: TX}]}\n"
+            ),
+            "  - {id: a, state: null, age: 40}\n": "  - {id: a, age: 40}\n",
+        }.items():
+            with self.subTest(old=old):
+                result = migrate_text(head + old)
+                self.assertEqual((result.text, result.comments_kept), (head + new, True))
+                self.assertIsNotNone(outdated(yaml.safe_load(head + old)))
+                self.assertIsNone(outdated(yaml.safe_load(result.text)))
+
     def test_the_result_is_a_spec(self):
         spec = loads(migrate_text(OLD).text)
         self.assertEqual(spec.person("alex").public_pension("social_security").claim_age, 67)
@@ -710,6 +738,8 @@ class TestTheData(unittest.TestCase):
             (_person(accounts=[{"match_on_bonus": True, "bonus_is_plan_pay": False}]), "bonus_is_plan_pay and match"),
             (_person(housing=[{"pmi": True, "mortgage": {"pmi": False}}]), "on the home and on its mortgage"),
             (_person(self_employment=5), "self_employment is not a mapping"),
+            (_person(state="CA", residency=[{"state": "NY"}]), "gives state and a residency without a 'from'"),
+            ({**_person(state="CA"), "meta": {"name": "x"}}, "meta gives no start_year"),
             (
                 _person(
                     jobs=[{"kind": "self_employed", "sep_ira_contrib_pct": 5}],

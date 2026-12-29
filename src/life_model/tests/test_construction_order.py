@@ -471,8 +471,8 @@ class TestHeadOfUnitIndependence(unittest.TestCase):
                 frames = []
                 for swap in (False, True):
                     spec = _head_swap_spec(name, swap)
-                    states = {p.state for p in spec.people}
-                    self.assertEqual(len(states), 1, "the unit files in the head's state: keep spouses in one state")
+                    homes = {str(p.residency) for p in spec.people}
+                    self.assertEqual(len(homes), 1, "the unit files in the head's state: keep spouses in one state")
                     with warnings.catch_warnings():
                         warnings.simplefilter("ignore", UserWarning)
                         model = build_model(spec)

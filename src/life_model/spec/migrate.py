@@ -36,6 +36,8 @@ Format 1 (``people[]``)                                   Format 2
 ``insurance[].benefits_taxable``                          ``premiums_pretax``
 ``giving[].tax_deductible``                               ``qualified_charity``
 ``unpaid_bills_debt``                                     ``debts[]``, ``kind: unpaid_bills_debt``
+``state``, ``country``, ``province``                      ``residency[]``, its first entry
+``residency[]`` as ``[YYYY-MM, state]``                   ``residency[]`` as ``{from, state}``
 ``jobs[].sep_ira_contrib_pct``, ``jobs[].sep_account``    ``contribution_plans[]``: ``account``, ``profit_pct``
 ``housing[].mortgage.renewal_state``                      ``original_schedule``
 ``renewal_state.acquisition_cap``                         the mortgage's ``acquisition_debt``
@@ -57,6 +59,7 @@ import json
 import re
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any
 
 import yaml
@@ -410,6 +413,18 @@ class _Set:
 
 
 @dataclass(frozen=True)
+class _Replace:
+    """Put the field ``new: value`` where the field ``key`` of the mapping at ``path`` is. ``sources``: the other fields
+    it is made of, whose comments it takes."""
+
+    path: _Path
+    key: str
+    new: str
+    value: Any
+    sources: tuple[_Path, ...] = ()
+
+
+@dataclass(frozen=True)
 class _Insert:
     """Put ``item`` after item ``after`` of the list ``key`` of the mapping at ``path``. ``sources``: as for
     :class:`_Add`."""
@@ -720,6 +735,50 @@ def _plan_people(data: Mapping) -> "Iterator[_Move]":
             yield _Move(_text(source), new, (_Append(path, "debts", item, source), _Remove(path, source[-1])))
 
 
+def _plan_residency(data: Mapping) -> "Iterator[_Move]":
+    """Where each person lives, which format 1 kept in ``state`` / ``country`` / a region field and ``residency``: one
+    ``residency``, the first residence first."""
+    from ..countries import known_countries
+    from .residence import start_month
+
+    place_fields = {"country", *(c.region_field for c in known_countries() if c.region_field is not None)}
+    for i, person in _items(data, "people"):
+        path: _Path = ("people", i)
+        old = [key for key in person if key in place_fields]
+        given = {key: person[key] for key in old if person[key] is not None}
+        dated = person.get("residency") or []
+        if not old and not any(isinstance(entry, (list, tuple)) for entry in dated):
+            continue
+        if not given and not dated:
+            for key in old:
+                yield _drop(path, key, "it is unset")
+            continue
+        entries = [{"from": e[0], "state": e[1]} if isinstance(e, (list, tuple)) else dict(e) for e in dated]
+        if any("from" not in entry for entry in entries):
+            raise MigrationError(f"{_text(path)} gives {old[0]} and a residency without a 'from': keep one")
+        meta = data.get("meta") or {}
+        if meta.get("start") is None and meta.get("start_year") is None:
+            raise MigrationError("meta gives no start_year, which says where each person lives when the run starts")
+        first = start_month(SimpleNamespace(start=meta.get("start"), start_year=meta.get("start_year")))
+        start = f"{first // 12:04d}-{first % 12 + 1:02d}"
+        # As format 1 read it: the residence at the start, replaced by an entry of that very month; entries before it
+        # did nothing, and of two for one month the later one counted.
+        timeline = {start: given} if given else {}
+        timeline.update({entry["from"]: entry for entry in entries if entry["from"] >= start})
+        value = [timeline[when] for when in sorted(timeline)]
+        sources = [key for key in person if key in old or key == "residency"]
+        if not value:
+            yield _drop(path, "residency", "it ends before the run starts")
+            continue
+        anchor, *others = sources
+        steps = [_Replace(path, anchor, "residency", value, tuple((*path, key) for key in others))]
+        yield _Move(
+            ", ".join(_text((*path, key)) for key in sources),
+            _text((*path, "residency")) + (f"[0] to [{len(value) - 1}]" if len(value) > 1 else "[0]"),
+            (*steps, *(_Remove(path, key) for key in others if key != "residency")),
+        )
+
+
 def _plan_jobs(data: Mapping) -> "Iterator[_Move]":
     for path, job in _placed(data, "jobs", {"change_job": ("new_job",)}):
         plan = job.get("stock_plan")
@@ -870,7 +929,13 @@ def _plan_filing_status(data: Mapping) -> "Iterator[_Move]":
 
 
 #: The second pass, a stage at a time: each plans its moves from the data as the stages before it left them.
-_STAGES: "tuple[Callable[[Mapping], Iterator[_Move]], ...]" = (_plan_moves, _plan, _plan_business_plans, _plan_actuals)
+_STAGES: "tuple[Callable[[Mapping], Iterator[_Move]], ...]" = (
+    _plan_moves,
+    _plan,
+    _plan_business_plans,
+    _plan_residency,
+    _plan_actuals,
+)
 
 
 def _apply(spec: dict, step: Any) -> None:
@@ -890,6 +955,15 @@ def _apply(spec: dict, step: Any) -> None:
         renamed = {step.new if key == step.key else key: value for key, value in holder.items()}
         holder.clear()
         holder.update(renamed)
+    elif isinstance(step, _Replace):
+        replaced = {}
+        for key, value in holder.items():
+            if key == step.key:
+                replaced[step.new] = copy.deepcopy(step.value)
+            elif key != step.new:
+                replaced[key] = value
+        holder.clear()
+        holder.update(replaced)
     elif isinstance(step, _Insert):
         holder[step.key].insert(step.after + 1, copy.deepcopy(step.item))
     else:
@@ -1241,6 +1315,8 @@ def _apply_to_text(text: str, step: Any) -> str:
         return editor.rename(step)
     if isinstance(step, _Set):
         return editor.set(step)
+    if isinstance(step, _Replace):
+        return editor.replace(step)
     if isinstance(step, _Insert):
         return editor.insert(step)
     return editor.append(step)
@@ -1355,6 +1431,51 @@ class _StepText(_YamlText):
     def set(self, step: _Set) -> str:
         value = next(value for key, value in self.node(step.path).value if key.value == step.key)
         return self.text[: value.start_mark.index] + _flow(step.value) + self.text[value.end_mark.index :]
+
+    def replace(self, step: _Replace) -> str:
+        node = self.node(step.path)
+        key, value = next((key, value) for key, value in node.value if key.value == step.key)
+        # An old field of the new name goes first, from the bottom up, so the lines above it stay.
+        same = next((source for source in step.sources if source[-1] == step.new), None)
+        if node.flow_style:
+            if step.sources and "#" in self.text[node.start_mark.index : node.end_mark.index]:
+                raise _Unhandled
+            text = (
+                f"{self.text[: key.start_mark.index]}{step.new}: {_flow(step.value)}{self.text[value.end_mark.index :]}"
+            )
+            return (
+                text
+                if same is None
+                else _StepText(self.remove(_Remove(step.path, step.new))).replace(
+                    _Replace(step.path, step.key, step.new, step.value)
+                )
+            )
+        entry = self.entry((*step.path, step.key))
+        above, after = self.source_comments(step.sources)
+        above += [after.strip()] if after else []
+        beside = ""
+        if entry.first == entry.last:
+            beside = self.comments(entry)[1]
+        else:  # a block: every comment in it, as its lines are not kept
+            above = [c for line in range(entry.first, entry.last + 1) for c in self.comment_on(line)] + above
+        lines = _field(step.new, step.value, entry.column)
+        if len(lines) == 1:
+            lines[0] += beside
+        elif beside:
+            above.append(beside.strip())
+        head = self.lines[entry.first][: entry.column]
+        pad = " " * _column(head) if head.strip() else head  # the first field, beside its item's dash
+        lines[0] = head + lines[0][entry.column :]
+        lines = [*(pad + comment for comment in above), *lines]
+        if same is None:
+            return self.spliced(entry.first, entry.last, lines)
+        gone = self.entry(same)
+        if _column(self.lines[gone.first]) != gone.column:
+            raise _Unhandled
+        kept = list(self.lines)
+        for first, last, new in sorted([(entry.first, entry.last, lines), (gone.lead, gone.last, [])], reverse=True):
+            kept[first : last + 1] = new
+        return "\n".join(kept)
 
     def insert(self, step: _Insert) -> str:
         items = self.node((*step.path, step.key))
