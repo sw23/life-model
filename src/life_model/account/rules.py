@@ -493,7 +493,7 @@ class Conversion:
 ROLLOVER = "rollover"
 #: A surviving spouse continues the account as successor holder (the TFSA).
 SUCCESSOR_HOLDER = "successor_holder"
-#: The heir receives an inherited account that pays out over ``distribution_years``.
+#: The heir receives an inherited account that is empty after ``distribution_years``.
 INHERITED = "inherited"
 #: The balance passes through the estate.
 ESTATE = "estate"
@@ -574,6 +574,9 @@ class AccountKind:
     #: Where the kind's money is drawn within each waterfall class it falls in: a person's accounts of a class are
     #: drawn by rank, lowest first (``account.classes.class_draws``). None ranks after every kind with a rank.
     draw_rank: int | None = None
+    #: Whether the kind's money is drawn before any other money of its waterfall class, whoever of the household holds
+    #: it: money that never carries a penalty and has to be paid out by a certain year (a U.S. inherited account).
+    drawn_first: bool = False
     #: How the kind takes planned contributions through payroll (:class:`PayrollContribution`); None: it takes none.
     payroll: PayrollContribution | None = None
 

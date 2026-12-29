@@ -32,11 +32,13 @@ from ..account.classes import (
     class_balance,
     class_value,
     draw_penalty,
+    draw_turns,
     floor_class,
     legacy_source_name,
     prospective_entries,
     prospective_taxable,
     sizes_as_one_entry,
+    steps_balance,
     withdraw_from_class,
 )
 from ..ledger import FlowKind, debt_label
@@ -403,13 +405,13 @@ class PaymentUnit:
         return list(seen.values())
 
     def withdraw_from_class(self, treatment_class: str, amount: float) -> float:
-        """Withdraw ``amount`` from the members' money in ``treatment_class``, member by member (:meth:`_members_for`),
+        """Withdraw ``amount`` from the members' money in ``treatment_class``, turn by turn (:meth:`_turns`),
         each member's accounts by rank (:func:`~life_model.account.classes.withdraw_from_class`). Returns the amount
-        not withdrawn. This member order is what the sizing of a tax-deferred draw predicts."""
-        for member in self._members_for(treatment_class):
+        not withdrawn. This order is what the sizing of a tax-deferred draw predicts."""
+        for member, steps in self._turns(treatment_class):
             if amount <= 0:
                 break
-            amount -= withdraw_from_class(member, treatment_class, amount)
+            amount -= withdraw_from_class(member, treatment_class, amount, steps=steps)
         return amount
 
     def pay_bills(
@@ -467,6 +469,11 @@ class PaymentUnit:
     def _members_for(self, source: str) -> "list[Person]":
         """The order members are drawn in by a non-bank waterfall step (:func:`members_in_draw_order`)."""
         return members_in_draw_order(self.members, source)
+
+    def _turns(self, source: str) -> list:
+        """The ``(member, steps)`` turns of a step that draws kinded accounts: the members in order, after the money
+        that is drawn first whoever holds it (:func:`~life_model.account.classes.draw_turns`)."""
+        return draw_turns(self._members_for(source), source)
 
     def pay_from_banks(
         self, amount: float, *, kind=None, sink=None, to_account=None, cause=None, paid_from=None, currency=None
@@ -669,7 +676,8 @@ class PaymentUnit:
         remaining_reduction = available
         model = self.members[0].model
         multi = model.multi_currency
-        for member in self._members_for(source):
+        kinded = source in ("tax_deferred", "tax_free_basis", "tax_free_earnings")
+        for member, steps in self._turns(source) if kinded else [(m, None) for m in self._members_for(source)]:
             if raised >= amount or (remaining_reduction is not None and remaining_reduction < 0.005):
                 break
             want = amount - raised
@@ -680,8 +688,8 @@ class PaymentUnit:
             got = 0.0
             if source == "taxable":
                 got = member.withdraw_from_brokerage_accounts(want)
-            elif source in ("tax_deferred", "tax_free_basis", "tax_free_earnings"):
-                got = withdraw_from_class(member, source, want)
+            elif kinded:
+                got = withdraw_from_class(member, source, want, steps=steps)
             elif source == "fixed_income":
                 member_before = self._source_balance(member, source)
                 got = member.redeem_fixed_income(want, reserve=False, max_reduction=remaining_reduction)
@@ -1533,11 +1541,11 @@ class PaymentUnit:
         currency = self.currency if self.members[0].model.multi_currency else None
         entries = []
         remaining = gross
-        for member in self._members_for("tax_deferred"):
+        for member, steps in self._turns("tax_deferred"):
             if remaining <= 0:
                 break
-            take = min(remaining, class_balance(member, "tax_deferred"))
-            entries.extend(prospective_entries(member, take, currency=currency))
+            take = min(remaining, steps_balance(steps))
+            entries.extend(prospective_entries(member, take, currency=currency, steps=steps))
             remaining -= take
         if remaining > 0:
             entries.append((self.members[0], IncomeEntry(IncomeType.PRETAX_DISTRIBUTION, remaining, currency=currency)))
@@ -1556,11 +1564,11 @@ class PaymentUnit:
         :meth:`withdraw_from_class` takes it (``gross`` itself unless a source holds basis)."""
         taxable = 0.0
         remaining = gross
-        for member in self._members_for("tax_deferred"):
+        for member, steps in self._turns("tax_deferred"):
             if remaining <= 0:
                 break
-            take = min(remaining, class_balance(member, "tax_deferred"))
-            taxable += prospective_taxable(member, take)
+            take = min(remaining, steps_balance(steps))
+            taxable += prospective_taxable(member, take, steps=steps)
             remaining -= take
         return taxable + max(0.0, remaining)
 

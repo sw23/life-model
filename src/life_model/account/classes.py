@@ -25,12 +25,13 @@ treatment_class)``, a classmethod given the person's accounts of that type: its 
 that class. A step is one part of one kind (a kind's whole balance, or one bucket of it) for one person, drawn in one
 go across the person's accounts of the part. :func:`class_draws` gathers a person's steps from every account type
 they hold and orders them by rank: the kind's ``draw_rank`` (:data:`DEFAULT_DRAW_RANK` without one), then the part.
+A household's members take turns (:func:`draw_turns`): member by member, after the kinds that are ``drawn_first``.
 :func:`withdraw_from_class` draws them in that order; :func:`class_balance`, :func:`class_value` and
 :func:`class_accounts` read them, and :func:`prospective_taxable` and :func:`prospective_entries` walk their
 sizing sources (:class:`DrawSource`).
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -57,6 +58,7 @@ __all__ = [
     "combine_classes",
     "draw_penalty",
     "draw_rank",
+    "draw_turns",
     "floor_class",
     "in_class",
     "kind_classes",
@@ -66,6 +68,7 @@ __all__ = [
     "prospective_entries",
     "prospective_taxable",
     "sizes_as_one_entry",
+    "steps_balance",
     "taxing_systems",
     "withdraw_from_class",
 ]
@@ -228,6 +231,8 @@ class ClassDraw:
     * ``sources()`` the sizing sources (:class:`DrawSource`), in draw order;
     * ``held()`` ``(balance, currency)`` per account, for the class's value in another currency (an account whose
       parts are several steps of one class is held by the first).
+
+    ``first``: the step comes before the other steps of every member of the household (the kind is ``drawn_first``).
     """
 
     rank: tuple[int, int]
@@ -236,6 +241,7 @@ class ClassDraw:
     balances: Callable[[], list[float]]
     sources: Callable[[], list[DrawSource]] = field(default=_no_parts)
     held: Callable[[], list[tuple[float, str]]] = field(default=_no_parts)
+    first: bool = False
 
 
 def draw_rank(kind: Any) -> int:
@@ -273,11 +279,34 @@ def class_draws(person: Any, treatment_class: str) -> list[ClassDraw]:
     return steps
 
 
-def withdraw_from_class(person: Any, treatment_class: str, amount: float) -> float:
+def draw_turns(members: "Iterable[Any]", treatment_class: str) -> "list[tuple[Any, list[ClassDraw]]]":
+    """The turns a household's ``members`` (in the order given) are drawn in for ``treatment_class``, as ``(member,
+    steps)``: first each member's steps of kinds that are ``drawn_first``, then each member's other steps. Without such
+    a kind every member has one turn."""
+    first, others = [], []
+    for member in members:
+        steps = class_draws(member, treatment_class)
+        early = [step for step in steps if step.first]
+        if early:
+            first.append((member, early))
+            steps = [step for step in steps if not step.first]
+        others.append((member, steps))
+    return first + others
+
+
+def steps_balance(steps: "list[ClassDraw]") -> float:
+    """What the ``tax_deferred`` ``steps`` hold, in each account's currency."""
+    return sum([balance for step in steps for balance in step.balances()])
+
+
+def withdraw_from_class(
+    person: Any, treatment_class: str, amount: float, *, steps: "list[ClassDraw] | None" = None
+) -> float:
     """Draw up to ``amount`` from ``person``'s money in ``treatment_class`` into their bank, step by step in rank
-    order, each step asked for what the earlier ones did not raise. Returns the amount that arrived."""
+    order (``steps``: only these, one of their turns), each step asked for what the earlier ones did not raise. Returns
+    the amount that arrived."""
     withdrawn = 0.0
-    for step in class_draws(person, treatment_class):
+    for step in class_draws(person, treatment_class) if steps is None else steps:
         if amount - withdrawn > 0:
             withdrawn += step.draw(amount - withdrawn)
     return withdrawn
@@ -312,12 +341,13 @@ def class_accounts(person: Any, treatment_class: str) -> list:
     return list(seen.values())
 
 
-def prospective_taxable(person: Any, amount: float) -> float:
-    """The taxable income a ``tax_deferred`` draw of ``amount`` from ``person`` would produce, walking the sizing
-    sources in draw order (side-effect free): ``amount`` itself unless a source holds basis."""
+def prospective_taxable(person: Any, amount: float, *, steps: "list[ClassDraw] | None" = None) -> float:
+    """The taxable income a ``tax_deferred`` draw of ``amount`` from ``person`` (``steps``: from one of their turns)
+    would produce, walking the sizing sources in draw order (side-effect free): ``amount`` itself unless a source holds
+    basis."""
     taxable = 0.0
     remaining = amount
-    for step in class_draws(person, "tax_deferred"):
+    for step in class_draws(person, "tax_deferred") if steps is None else steps:
         for source in step.sources():
             if remaining <= 0:
                 break
@@ -333,18 +363,20 @@ def sizes_as_one_entry(person: Any) -> bool:
     return all(source.entries is None for step in class_draws(person, "tax_deferred") for source in step.sources())
 
 
-def prospective_entries(person: Any, amount: float, *, currency: str | None = None) -> list:
-    """The ``(person, IncomeEntry)`` pairs a ``tax_deferred`` draw of ``amount`` from ``person`` would book, walking
-    the sizing sources in draw order (side-effect free): the sources sized as plain pre-tax income folded into one
-    pre-tax entry in ``currency`` (with any part beyond every balance), then each other source's own entries (its
-    part converted from ``currency`` into the source's at this month's rate). The one entry is left out when it is
-    zero and other entries were booked."""
+def prospective_entries(
+    person: Any, amount: float, *, currency: str | None = None, steps: "list[ClassDraw] | None" = None
+) -> list:
+    """The ``(person, IncomeEntry)`` pairs a ``tax_deferred`` draw of ``amount`` from ``person`` (``steps``: from one of
+    their turns) would book, walking the sizing sources in draw order (side-effect free): the sources sized as plain
+    pre-tax income folded into one pre-tax entry in ``currency`` (with any part beyond every balance), then each other
+    source's own entries (its part converted from ``currency`` into the source's at this month's rate). The one entry is
+    left out when it is zero and other entries were booked."""
     from ..tax.income import IncomeEntry, IncomeType
 
     taxable = 0.0
     remaining = amount
     booked: list = []
-    for step in class_draws(person, "tax_deferred"):
+    for step in class_draws(person, "tax_deferred") if steps is None else steps:
         for source in step.sources():
             if remaining <= 0:
                 break
@@ -364,7 +396,8 @@ def prospective_entries(person: Any, amount: float, *, currency: str | None = No
 
 def draw_penalty(person: Any, amount: float = 100.0) -> float:
     """The penalty on a ``tax_deferred`` withdrawal of ``amount`` by ``person`` now, by the rule of the first-ranked
-    ``tax_deferred`` kind of their country of residence (its own treatment); 0.0 when that country has none. The
+    ``tax_deferred`` kind of their country of residence that is not ``drawn_first`` (its own treatment); 0.0 when that
+    country has none. The
     waterfall takes first the members whose withdrawal carries no penalty. A kind whose treatment the pack has not
     filled in yet is passed over (only an ordering is asked here)."""
     from ..countries import CountryRuleMissing, get_country
@@ -376,6 +409,8 @@ def draw_penalty(person: Any, amount: float = 100.0) -> float:
         return 0.0
     year = person.model.year
     for kind in sorted(account_kinds(country), key=draw_rank):
+        if kind.drawn_first:
+            continue
         try:
             treatment = system.treatment(kind, person, year)
         except CountryRuleMissing:
