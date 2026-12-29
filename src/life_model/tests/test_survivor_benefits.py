@@ -299,12 +299,13 @@ class TestEarningsTest(unittest.TestCase):
             _person("a", "1961-03", 70, pia=3000),
             _person("b", "1964-07", 70, pia=900, job=200_000, earnings_test=True),
         ]
-        _, checks = _run(people, 2031, _death(2026, 6))
-        # Entitled from July 2026, 60 of 84 months early. The pay is far over the exempt amount, so each year's checks are
-        # due back from the next year's: 6 in 2027, 12 a year in 2028 to 2030, and 6 of 2031 before FRA in July.
+        _, checks = _run(people, 2032, _death(2026, 6))
+        # Entitled from July 2026, 60 of 84 months early. The pay is far over the exempt amount, so each year's checks to
+        # the end of 2030, 54 of them, are due back from the next year's.
         self.assertFalse([key for key in checks if key[:2] == ("b", 2028)])
-        # From FRA those 48 months no longer count as early, which leaves 12 of 84: 3,000 x (1 - 28.5% x 12 / 84).
-        self.assertEqual(checks["b", 2031, 12], 2877.8)
+        # In 2031, the year of FRA (July), $1 for $3 over the higher amount takes (100,000 - 67,920) / 3 = 10,693, which is
+        # charged to 5 of the 6 checks of 2,389.20. From FRA the 59 months do not count as early: 3,000 x (1 - 28.5% / 84).
+        self.assertEqual(checks["b", 2032, 12], 2989.8)
 
     def test_withheld_survivor_months_do_not_raise_the_own_benefit(self):
         people = [
