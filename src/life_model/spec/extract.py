@@ -1232,6 +1232,8 @@ class _Extractor:
                     current_value=_none_if(home.home_value, home.purchase_price),
                     cost_basis=_none_if(basis, home.purchase_price),
                     purchase_year=None if home.purchase_period is None else home.purchase_period[0],
+                    joint=home.joint,
+                    community_property=self.community_property(home, home.joint),
                     **self.situs(home),
                     **self.item_blocks(home, "Home"),
                 )

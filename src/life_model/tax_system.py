@@ -1076,9 +1076,10 @@ class TaxSystem(Protocol):
         ...
 
     def basis_at_death(self, asset: Any, *, share: float = 1.0) -> float | None:
-        """How far the decedent's ``share`` of ``asset`` moves its basis toward its value at the death: the fraction
-        (1.0: to the full value, the U.S. §1014 step-up; 0.5 for a spouse's half of a joint account), or None to
-        carry the basis over."""
+        """How far ``asset`` (an account or a home) moves its basis toward its value at the death: the fraction (1.0: to
+        the full value, the U.S. §1014 step-up), or None to carry the basis over. ``share`` is the part the decedent
+        owned: 0.5 of what they owned jointly with their spouse, whoever it is titled to. A rule may answer more (the
+        U.S. moves both halves of community property)."""
         ...
 
     def estate_tax(self, estate: "Estate") -> "Charge | None":

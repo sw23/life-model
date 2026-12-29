@@ -945,8 +945,8 @@ class _Builder:
                 reinvest_dividends=account.reinvest_dividends,
                 joint_owner=joint_owner,
                 security=account.security,
-                **invest,
                 community_property=account.community_property,
+                **invest,
                 **_situs(account),
             )
         if kind == "pension":
@@ -1208,6 +1208,8 @@ class _Builder:
             current_value=home.current_value,
             cost_basis=home.cost_basis,
             purchase_year=home.purchase_year,
+            joint=home.joint,
+            community_property=home.community_property,
             **_situs(home),
         )
 

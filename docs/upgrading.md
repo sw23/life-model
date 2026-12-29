@@ -251,6 +251,13 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   Security: a single retiree of 70 with a $17,000 pension owes $7.50 for 2024 in place of $45. From 2025 the larger
   deductions for people of 65 leave almost no one who can use it. The same credit for people under 65 with a permanent
   disability is not modeled.
+- **A home's cost basis** moves to its value when its owner dies, as an account's does, up or down. It kept the price the
+  deceased had paid, so the survivor or heir was taxed on gains from before the death. A married person's home is taken as
+  both spouses': half of its basis moves at the first death, whichever spouse dies, and all of it in a community property
+  state. A widow(er) in North Carolina who sells a $1,200,000 house bought for $200,000 after three years owes $16,560 in
+  place of $118,852. Set `joint: false` for a home that one spouse owns alone, and `community_property` where the state the
+  couple lived in does not tell. An heir other than the spouse counts as the owner from the death, so a sale within two
+  years gets no exclusion.
 - **A joint brokerage account in a community property state** (Arizona, California, Idaho, Louisiana, Nevada, New Mexico,
   Texas, Washington, Wisconsin) has its whole basis moved to its value at the first death, not half. A couple in Texas with
   $1,000,000 of shares bought for $200,000 leaves the survivor no gain in place of $400,000, on which selling cost $57,460.

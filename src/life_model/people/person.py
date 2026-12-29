@@ -1937,15 +1937,15 @@ class Person(LifeModelAgent):
 
         return death_tax_systems(self, self.model.year, self.model.month)
 
-    def _step_up_basis(self, account, share: float, systems: "list | None") -> list:
-        """Move ``account``'s basis toward its value by the first death tax system with a rule for it
+    def _step_up_basis(self, account, share: float, systems: "list | None", **details) -> list:
+        """Move the basis of ``account`` (or a home) toward its value by the first death tax system with a rule for it
         (:meth:`~life_model.tax_system.TaxSystem.basis_at_death`; the decedent's ``share``); the systems, for reuse."""
         if systems is None:
             systems = self._death_tax_systems()
         for system in systems:
             fraction = system.basis_at_death(account, share=share)
             if fraction is not None:
-                account.step_up_basis_at_death(fraction)
+                account.step_up_basis_at_death(fraction, **details)
                 break
         return systems
 
@@ -1964,6 +1964,11 @@ class Person(LifeModelAgent):
             system.on_death(self, month)
         for acct in self._owned_financial_agents():
             self._step_up_basis(acct, 1.0, systems)
+        spouse = self.spouse if (self.spouse is not None and not self.spouse.is_deceased) else None
+        for home in [*self.homes, *(spouse.homes if spouse is not None else ())]:
+            share = home.share_of(self)
+            if share > 0:
+                self._step_up_basis(home, share, systems, decedent=self)
 
     def _transfer_estate(self, inheritor: "Person", is_spouse: bool):
         """Move the estate to ``inheritor``.
@@ -1996,6 +2001,8 @@ class Person(LifeModelAgent):
 
         if not is_spouse:
             self._inherit_deferred(inheritor, self._owned_financial_agents())
+            for home in self.homes:
+                home.pass_to_heir()
 
         self._reassign_owned_agents(inheritor)
         self._pass_cash_and_debt_to(inheritor)

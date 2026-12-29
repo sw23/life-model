@@ -2436,6 +2436,7 @@ class Home(SpecModel):
     buys one, and has what the purchase costs."""
 
     CORE_CLASS = "Home"
+    _OMIT_WHEN_NONE = ("community_property",)
 
     kind: Literal["home"]
     id: Identifier | None = _id_field("home")
@@ -2474,6 +2475,27 @@ class Home(SpecModel):
         unit="year",
         core="Home.purchase_year",
     )
+    joint: bool = spec_field(
+        True,
+        description="While this person is married, the home belongs to both spouses, whichever of them lists it: half of "
+        "its cost basis moves to its value when either dies. False: it is this person's alone; all of the basis moves at "
+        "their death, none at the spouse's. An unmarried owner's home moves whole either way.",
+        core="Home.joint",
+    )
+    community_property: bool | None = spec_field(
+        None,
+        description="Whether a joint home is community property: the whole basis moves at the first death, not half. "
+        "Unset: true when the couple lived in one of the nine community property states (see a brokerage account's "
+        "community_property) at the start, or when they bought it in the run. Set it for a home in another state than "
+        "the one they lived in.",
+        core="Home.community_property",
+    )
+
+    @model_validator(mode="after")
+    def _community_property_is_joint(self) -> "Home":
+        if self.community_property and not self.joint:
+            raise ValueError("community_property: true is for a home that both spouses own: remove joint: false")
+        return self
 
 
 @situs_fields("rental")

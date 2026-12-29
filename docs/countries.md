@@ -993,8 +993,10 @@ order:
 
 1. **each tax system's death rules**: every system that taxes the decedent as a resident or citizen in the death month
    (`death_tax_systems`: residence systems first) gets `on_death(person, month)`, then each asset's basis moves toward
-   its value by `basis_at_death(asset, share=)` (the fraction, or None to carry it over; the U.S. §1014 step-up, half
-   way on a spouse's joint account);
+   its value by `basis_at_death(asset, share=)` (the fraction, or None to carry it over). It is asked for each account
+   of the decedent and each home the decedent owned or shared (`Home.share_of`), with the decedent's `share`: 0.5 of
+   what the spouses own jointly, whoever it is titled to. The U.S. rule is §1014: the share, or all of it for
+   community property. An account or a home has one basis, so the first system with a rule for it moves it for all;
 2. the transfers: an account passing to someone other than the spouse goes first through its kind's country's
    `inherit_deferred(decedent, beneficiary, accounts)` (each country's accounts together);
 3. **estate taxes**: each death tax system's `estate_tax(estate)`, then that of each other system that taxes a
@@ -1019,9 +1021,9 @@ Property rules belong to the property's country. `Country.property_rules` is a `
 | `transfer_tax(home, price)` | A transfer tax at closing, a `Charge` or None (in the closing cash checks too, `housing/closing.py`). |
 | `financed_premium(home, price, loan)` | A mortgage default insurance premium charged at a purchase and added to the mortgage's principal (re-amortized over its term), a `Charge` or None. |
 | `probate(estate_in_country)` | A probate fee or estate administration tax on the estate in the country. |
+| `community_property(region)` | Whether what spouses acquire while living in the region is community property (the U.S.: nine states). `is_community_property(asset)` asks it for the place a joint account or home was acquired in, unless the household says (`community_property`). Default: False. |
 
 How a home is taxed is each system's `housing_items`, in that system's currency. At a sale, every system taxing the
-| `community_property(region)` | Whether what spouses acquire while living in the region is community property (the U.S.: nine states). `is_community_property(asset)` asks it for the place a joint account or home was acquired in, unless the household says (`community_property`). Default: False. |
 seller that year gives its `sale_exclusion` (`Home.sale_exclusions()`, by country code, each converted into the
 home's currency at the sale month's rate), and each system taxes the gain less its own part, as with a pension's
 basis (see "Income" under [The protocol](#the-protocol)). When every system excludes the same part, the gain entry
