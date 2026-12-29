@@ -448,9 +448,12 @@ def schedule_lines(r: "TaxReturn") -> dict[str, dict[str, float]]:
     if r.capital_loss_deduction > 0:
         schedules["D"] = {"21": -r.capital_loss_deduction}
     else:
+        # Lines 7 and 15 are before the two terms are netted. A carryforward is part of them, but the engine keeps no
+        # term for it, so with one they are what is left after it.
+        carried = r.capital_loss_carryforward_used > 0
         schedules["D"] = {
-            "7": r.short_term_gains,
-            "15": r.long_term_gains,
+            "7": r.short_term_gains if carried else r.short_term_gains_realized,
+            "15": r.long_term_gains if carried else r.long_term_gains_realized,
             "16": r.short_term_gains + r.long_term_gains,
         }
     total_other = r.niit + r.additional_medicare_tax + r.total_penalties + r.self_employment_tax

@@ -750,7 +750,7 @@ class USFilingUnit:
         gains, in the waterfall's member order) were realized now, after the year's capital-gain netting.
 
         Settlement nets gains and losses (and applies prior-year carryforwards) only after the
-        brokerage sale. When that netting would change anything (a carryforward, or a net loss) the
+        brokerage sale. When that netting would change anything (a carryforward, or a net loss of either term) the
         sale's previewed gains are booked on a scratch copy of the members' ledgers, netted exactly
         as settlement will net them, taxed, and rolled back. Sizing against the plain preview would
         tax gains a carryforward is about to cancel, over-selling and leaving the excess in the bank
@@ -773,8 +773,12 @@ class USFilingUnit:
                 raise NotImplementedError(f"a sale preview holds capital gains only, not {entry.income_type.value!r}")
             previews[member.unique_id] = (member_long, member_short)
         carryforward = sum(us_profile(m).capital_loss_carryforward for m in self.members)
-        realized = sum(sum(self._capital_gain_totals(m).values()) for m in self.members)
-        if carryforward == 0 and realized + long_term + short_term >= 0:
+        realized = self._unit_gains({m.unique_id: self._capital_gain_totals(m) for m in self.members})
+        if (
+            carryforward == 0
+            and realized[IncomeType.LONG_TERM_CAPITAL_GAIN] + long_term >= 0
+            and realized[IncomeType.SHORT_TERM_CAPITAL_GAIN] + short_term >= 0
+        ):
             # Netting will leave the ledger untouched: the plain preview is exact.
             return self.get_income_taxes_due(additional_preferential=long_term, additional_short_term=short_term).total
         saved = [(m, len(m.income.entries), us_profile(m).capital_loss_carryforward) for m in self.members]
@@ -812,11 +816,21 @@ class USFilingUnit:
             IncomeType.LONG_TERM_CAPITAL_GAIN: totals[IncomeType.LONG_TERM_CAPITAL_GAIN],
         }
 
+    @staticmethod
+    def _unit_gains(gains_by_member: "dict[int, dict[IncomeType, float]]") -> "dict[IncomeType, float]":
+        """The return's net gain or loss of each term (Schedule D lines 7 and 15, before a carryforward)."""
+        return {
+            term: sum(gains[term] for gains in gains_by_member.values())
+            for term in (IncomeType.SHORT_TERM_CAPITAL_GAIN, IncomeType.LONG_TERM_CAPITAL_GAIN)
+        }
+
     def _apply_capital_loss_netting(self) -> None:
         """Net capital gains and losses for the unit, then offset and carry forward the remainder.
 
-        Losses first cancel the year's gains. Whatever loss remains offsets ordinary income up to
-        the statutory annual limit, and anything still left carries forward on the members.
+        Losses first cancel the year's gains: those of their own term, then the other's, so that only the
+        net long-term gain over a net short-term loss gets the preferential rates (IRC §1222(11)). Whatever loss
+        remains offsets ordinary income up to the statutory annual limit, and anything still left carries forward on
+        the members.
 
         Both members' carryforwards are applied to the joint netting, but a *new* carryforward is
         attributed to members in proportion to the loss each of them personally realized. That
@@ -832,19 +846,19 @@ class USFilingUnit:
         raw_net = sum(sum(g.values()) for g in gains_by_member.values())
         carryforward = sum(us_profile(m).capital_loss_carryforward for m in self.members)
 
-        # The overwhelmingly common case: no prior losses and no losses this year, so there is
-        # nothing to net and the ledger is left untouched.
-        if carryforward == 0 and raw_net >= 0:
+        net = raw_net - carryforward
+        if net >= 0:
+            # A net gain. In the overwhelmingly common case there is no loss to net, and nothing is posted.
+            self._net_terms(gains_by_member)
+            if carryforward > 0:
+                # The carryforward is fully absorbed by this year's gains; reduce them by that amount.
+                for member in self.members:
+                    us_profile(member).capital_loss_carryforward = 0.0
+                self._reduce_gains(gains_by_member, carryforward)
             return
 
         for member in self.members:
             us_profile(member).capital_loss_carryforward = 0.0
-
-        net = raw_net - carryforward
-        if net >= 0:
-            # The carryforward is fully absorbed by this year's gains; reduce them by that amount.
-            self._reduce_gains(gains_by_member, carryforward)
-            return
 
         # Everything nets to a loss. Every capital entry leaves the gain bases — the gains are
         # consumed by the loss and the loss itself is recognized only through the allowance below.
@@ -869,6 +883,25 @@ class USFilingUnit:
                 # that nobody realized this year; keep it with the head.
                 share = 1.0 if member is self.members[0] else 0.0
             us_profile(member).capital_loss_carryforward = remaining * share
+
+    def _net_terms(self, gains_by_member: "dict[int, dict[IncomeType, float]]") -> None:
+        """Set a net loss of one term against the other term's net gain, on the members' ledgers and in
+        ``gains_by_member``. The return's gain is unchanged; its split between the terms is not."""
+        unit = self._unit_gains(gains_by_member)
+        loss_term, gain_term = sorted(unit, key=lambda term: unit[term])
+        overlap = min(-unit[loss_term], unit[gain_term])
+        if overlap < 0.005:  # none, or what is left of a sale at cost in binary
+            return
+        for term, sign in ((loss_term, 1), (gain_term, -1)):
+            remaining = overlap
+            for member in self.members:
+                gains = gains_by_member[member.unique_id]
+                # Only a loss of the losing term, or a gain of the gaining one, is used up.
+                take = min(remaining, max(0.0, -sign * gains[term]))
+                if take > 0:
+                    member.income.add(term, sign * take, source="capital_loss_netting", currency=US_TAX_CURRENCY)
+                    gains[term] += sign * take
+                    remaining -= take
 
     def _zero_out_capital_gains(self, gains_by_member: "dict[int, dict[IncomeType, float]]") -> None:
         """Remove every realized capital gain and loss from the members' tax bases."""
