@@ -1,0 +1,18 @@
+/* sphinx-design's buttons and cards in the theme's colors, in light and dark mode. */
+body {
+  --sd-color-primary: var(--color-brand-primary);
+  --sd-color-primary-highlight: var(--color-brand-content);
+  --sd-color-primary-text: var(--color-background-primary);
+  --sd-color-card-border-hover: var(--color-brand-primary);
+}
+
+/* The buttons at the top of the home page, side by side where they fit. */
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin: 1rem 0;
+}
+.buttons p {
+  margin: 0;
+}

@@ -9,3 +9,5 @@ API documentation for the ``life_model`` package, generated from source.
    :recursive:
 
    life_model
+
+Every name is in the :ref:`general index <genindex>`, and every module in the :ref:`module index <modindex>`.
