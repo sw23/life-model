@@ -194,6 +194,22 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
     were taxed at 26% or 28%;
   - an advance premium tax credit repaid counts as regular tax, for the minimum tax credit too. A household that owed the
     alternative minimum tax paid it twice: $67,301 of that tax in place of $63,151 after repaying $4,150.
+- **The premium tax credit under the poverty line** is allowed when part of it was paid in advance. A household whose
+  income ended the year below 100% of the line lost the whole credit and repaid the advance: with $13,000 of income in
+  2026 and $600 a month in advance, it now gets $1,200 where it owed $7,200. Without an advance there is still no credit.
+- **The saver's credit** counts contributions less the distributions that Form 8880 lists. Pensions, Roth withdrawals and
+  other untaxed withdrawals now reduce it: a worker of 62 who defers $900 and draws a $6,000 pension gets nothing in place
+  of $450. Roth conversions and inherited accounts no longer do: converting $1,500 leaves a $575 credit where it left
+  nothing. A withdrawal that pays the year's tax is sized with the credit it takes away, where the difference was left
+  as debt.
+- **The student loan interest deduction** no longer lowers the taxable part of Social Security: $8,648 of the benefits is
+  taxed in place of $6,523 for a single retiree with a $24,000 pension, $29,760 of benefits and the full $2,500 deduction.
+- **A capital loss** lowers the income that phases out the student loan interest deduction, the traditional IRA deduction
+  and the Roth IRA limit by at most the $3,000 the return deducts, not by the whole loss: with $93,000 of pay and a
+  $30,000 loss in 2025, $1,667.50 of student loan interest is deducted in place of $2,500. A loss carried from earlier
+  years now counts too.
+- **The child and dependent care credit** counts up to $6,000 of costs with two children under 13, even when only one
+  of them had costs: $1,200 in place of $600 for $6,000 of care at the 20% rate.
 - **A business loss** now lowers later years' tax. What the year's wages and other business income do not absorb is a net
   operating loss, deducted from up to 80% of each later year's taxable income (Schedule 1 line 8a) until it is used up;
   before, it was lost at the year end. A loss also reduces the income that later years' qualified business income
