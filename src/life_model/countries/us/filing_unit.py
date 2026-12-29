@@ -302,7 +302,11 @@ class USFilingUnit:
     @property
     def net_investment_income(self) -> float:
         """The return's §1411 net investment income: one member's loss lowers the others' income."""
-        return net_investment_income(e for m in self.members for e in m.income.legacy_entries())
+        return self._net_investment_income()
+
+    def _net_investment_income(self, previewed_gains: float = 0.0) -> float:
+        """:attr:`net_investment_income` with the gains of a sale being sized."""
+        return net_investment_income((e for m in self.members for e in m.income.legacy_entries()), previewed_gains)
 
     @property
     def total_itemized_deductions(self) -> float:
@@ -889,7 +893,7 @@ class USFilingUnit:
             self.config,
             state_tax=state_tax,
             preferential_income=preferential,
-            net_investment_income=self.net_investment_income + additional_preferential + additional_short_term,
+            net_investment_income=self._net_investment_income(additional_preferential + additional_short_term),
             se_incomes=se_profits(self),
             ss_wage_incomes=ss_wages(self),
             magi_addition=self.abroad.excluded if self.abroad is not None else 0.0,

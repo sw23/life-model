@@ -123,6 +123,9 @@ earned about 0.7%. Three-month Treasury bills averaged 3.4% from 1934 to Novembe
   traditional IRA's already did. A retiree who takes a large withdrawal from a 401(k) no longer has the full minimum paid
   out, and taxed, on top of it. One who only draws for ordinary spending sees little change beyond less of it being
   reported as required.
+- **The December sale for the year's taxes** counts a loss realized earlier in the year against the 3.8% tax on investment
+  income. It sold too much, by 3.8% of the loss: $456 left in the bank after a loss of $12,000. Only incomes over the
+  threshold of that tax ($200,000, or $250,000 for a couple) are affected.
 - **Catch-up 401(k) deferrals** no longer use up the limit on all of a plan's contributions ($72,000 in 2026). At 52, with
   $32,500 deferred, an employer can add up to $47,500, where it was $39,500. The same holds for a solo 401(k).
 - **After-tax 401(k) contributions** come after the deferrals and the employer match in that limit. A high percentage, or

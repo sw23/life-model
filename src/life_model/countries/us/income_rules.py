@@ -134,17 +134,14 @@ def preferential_income(entries: "Iterable[IncomeEntry]") -> float:
     return sum(e.amount for e in entries if e.income_type in PREFERENTIAL_TYPES)
 
 
-def net_investment_income(entries: "Iterable[IncomeEntry]") -> float:
+def net_investment_income(entries: "Iterable[IncomeEntry]", previewed_gains: float = 0.0) -> float:
     """Net investment income for the §1411 surtax base (never negative), less the net capital loss deducted against
-    other income (Form 8960 line 5a; Treas. Reg. §1.1411-4(d)(3)(ii), Example 1)."""
-    return max(
-        0.0,
-        sum(
-            e.amount
-            for e in entries
-            if e.income_type in NET_INVESTMENT_TYPES or e.source == CAPITAL_LOSS_DEDUCTION_SOURCE
-        ),
+    other income (Form 8960 line 5a; Treas. Reg. §1.1411-4(d)(3)(ii), Example 1). ``previewed_gains`` are gains a sale
+    being sized would add: a loss already realized comes off them, as it will once the sale is made."""
+    realized = sum(
+        e.amount for e in entries if e.income_type in NET_INVESTMENT_TYPES or e.source == CAPITAL_LOSS_DEDUCTION_SOURCE
     )
+    return max(0.0, realized + previewed_gains)
 
 
 def fica_wages(entries: "Iterable[IncomeEntry]") -> float:
