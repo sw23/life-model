@@ -1937,8 +1937,7 @@ class Person(LifeModelAgent):
                     )
                 )
             else:
-                pensions.unregister(self, pension)
-                pension.remove()
+                pension.end_at_death()
 
     def _owned_financial_agents(self) -> list["LifeModelAgent"]:
         """All balance-holding accounts (bank, brokerage, IRAs, HSA, 401k) owned by this person."""

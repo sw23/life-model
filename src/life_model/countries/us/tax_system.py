@@ -625,6 +625,15 @@ class USTaxSystem(TaxSystemDefaults):
 
         return exclusion_ratio(annuity)
 
+    def unrecovered_basis(self, contract: Any, amount: float) -> None:
+        """An itemized deduction of the recipient's for the year (IRC §72(b)(3); for a pension by §72(d)(1)(B)(ii)), in
+        dollars at the month's rate: ``USProfile.unrecovered_annuity_basis``."""
+        person = contract.person
+        deductions = us_profile(person).unrecovered_annuity_basis
+        year = person.model.year
+        amount = person.model.fx.convert(amount, contract.currency, self.currency)
+        deductions[year] = deductions.get(year, 0.0) + amount
+
     def adjusted_income(self, person: Any, year: int) -> float | None:
         """The AGI of the last year before ``year`` the person filed a return for, else an estimate for a year; also an
         estimate when it was a joint return with a spouse who has died since

@@ -409,6 +409,8 @@ class ZZTaxSystem(TaxSystemDefaults):
     payment_units: list = field(default_factory=list)
     #: Each annuity withdrawal ZZ was told of: ``(owner id, taxable part)``.
     annuity_withdrawals: list = field(default_factory=list)
+    #: Each contract whose payments ended before they recovered its basis: ``(recipient id, amount)``.
+    unrecovered: list = field(default_factory=list)
     #: The untaxed share of a ZZ annuity's payments for one life (None: the engine's own figure).
     annuity_share: float | None = None
 
@@ -651,6 +653,10 @@ class ZZTaxSystem(TaxSystemDefaults):
     def annuity_withdrawal(self, annuity, taxable):
         """Record the call: ZZ levies nothing more on an annuity's withdrawal."""
         self.annuity_withdrawals.append((annuity.person.unique_id, taxable))
+
+    def unrecovered_basis(self, contract, amount):
+        """Record the call: ZZ allows no deduction for it."""
+        self.unrecovered.append((contract.person.unique_id, amount))
 
     def annuity_exclusion_ratio(self, annuity):
         """:attr:`annuity_share`, whoever owns the contract."""

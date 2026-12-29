@@ -86,6 +86,9 @@ class USProfile(CountryProfile):
         self.amt_credit_carryforward: float = 0.0
         #: Taxable retirement distributions by year, for the saver's-credit testing period (Form 8880).
         self.retirement_distribution_history: dict[int, float] = {}
+        #: What annuities and pensions that ended with a life had left of their after-tax money, by the year it is
+        #: deducted in (IRC §72(b)(3)).
+        self.unrecovered_annuity_basis: dict[int, float] = {}
         #: The fourth estimated-tax installment decided at December's settlement, ``(tax year, amount)``,
         #: paid in January.
         self.estimated_q4: tuple[int, float] | None = None

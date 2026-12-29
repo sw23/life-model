@@ -430,6 +430,7 @@ def schedule_lines(r: "TaxReturn") -> dict[str, dict[str, float]]:
             "11": r.itemized_components.get("charity", 0.0),
             "12": r.itemized_components.get("charity_noncash", 0.0),
             "14": r.itemized_components.get("charity", 0.0) + r.itemized_components.get("charity_noncash", 0.0),
+            "16": r.itemized_components.get("unrecovered_annuity_basis", 0.0),
             "17": r.itemized_deductions,
         },
         "B": {"2": r.taxable_interest, "4": r.taxable_interest, "6": r.ordinary_dividends},

@@ -428,6 +428,18 @@ class Pension(Benefit):
         self.paid_out = True
         self.stat_pension_income = snap_money(self.stat_pension_income + amount)
 
+    def end_at_death(self) -> None:
+        """The benefit ends with its recipient: tell each system that was recovering the employee's basis what it had left
+        (``TaxSystem.unrecovered_basis``; the U.S. allows it as a deduction, IRC §72(b)(3) and (d)(1)(B)(ii)), and leave
+        the model."""
+        for system in self._taxing_systems() if self.monthly_exclusions else ():
+            unrecovered = self.remaining_bases.get(system.country, 0.0)
+            if unrecovered >= 0.005:
+                system.unrecovered_basis(self, unrecovered)
+        self.remaining_bases = dict.fromkeys(self.remaining_bases, 0.0)
+        self.model.registries.pensions.unregister(self.person, self)
+        self.remove()
+
     def _withhold(self, amount: float, category: str) -> None:
         """The tax the plan's country withholds from a payment of ``amount`` to an owner abroad (a source country's
         non-resident tax), paid from the owner's bank to the system."""

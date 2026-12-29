@@ -414,7 +414,8 @@ FIELD_DOCS: dict[str, str] = {
     "(0 for MFS when the spouse itemizes).",
     "itemized_deductions": "Itemized deductions (after the 2026+ §68 limit), whether or not the return takes them.",
     "itemized_components": "Itemized deductions by component before the §68 limit (mortgage interest, SALT after the "
-    "cap, medical, charity in cash and charity_noncash, each after the 2026+ 0.5% floor).",
+    "cap, medical, charity in cash and charity_noncash, each after the 2026+ 0.5% floor, and the after-tax money an "
+    "annuity or pension had not returned when a death ended its payments).",
     "deduction_taken": "``standard`` or ``itemized``: the one that gives the lowest total tax, the larger one when the "
     "totals are equal. Spouses filing separately take the same kind, the one with the lowest tax on both returns.",
     "senior_deduction": "OBBBA senior deduction (added on top of either deduction).",
