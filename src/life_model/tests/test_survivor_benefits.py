@@ -179,6 +179,22 @@ class TestDeathBefore62(unittest.TestCase):
         short = _person("a", "2003-03", 67, earnings_history={2025: 60_000})
         self.assertEqual(self._paid(short), 500)  # 4 credits
 
+    def test_no_credit_for_a_quarter_after_the_one_of_the_death(self):
+        # 20 CFR 404.146(b). 6 credits are needed, 4 are from 2025. The pay of 2026 to the death in March is worth four
+        # ($1,890 each), but only one quarter has begun: 5. By a death in April it is 6. (A death is in the birth month.)
+        for month in (3, 4):
+            young = _person("a", f"2003-0{month}", 67, job=60_000, earnings_history={2025: 60_000})
+            with self.subTest(month=month):
+                self.assertEqual(self._paid(young, death=(2026, month)) > 500, month == 4)
+
+    def test_nor_after_a_death_at_62_or_later(self):
+        # 39 credits to 2025 (3 in 2016, at $1,260): the first quarter of 2026 is the 40th. With 38, the second one is.
+        for first_year, month in ((4_000, 2), (2_600, 2), (2_600, 4)):
+            history = {2016: first_year, **{year: 40_000 for year in range(2017, 2026)}}
+            worker = _person("a", f"1963-0{month}", 70, job=60_000, earnings_history=history)
+            with self.subTest(first_year=first_year, month=month):
+                self.assertEqual(self._paid(worker, death=(2026, month)) > 500, (first_year, month) != (2_600, 2))
+
     def test_a_statement_benefit_is_not_grown_past_the_death(self):
         for birth in ("1966-03", "1976-03", "1986-03"):
             self.assertEqual(self._paid(_person("a", birth, 67, pia=2500)), 2500)

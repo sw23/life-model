@@ -392,6 +392,8 @@ class PiaBasis(NamedTuple):
     credits: int
     #: The highest years averaged.
     years: int
+    #: ``(year, month)`` of the worker's death, for a survivor's benefit.
+    died: tuple[int, int] | None = None
 
 
 #: Before any month of a run: the month of insured status of somebody whose record does not show it.
@@ -797,7 +799,7 @@ class SocialSecurity(LifeModelAgent):
         415(b)(2)-(3); 20 CFR 404.110, 404.211, 404.212)."""
         full = self._retirement_basis
         elapsed = period[0] - self._attained_period(21)[0] - 1
-        return PiaBasis(period[0], min(max(6, elapsed), full.credits), min(max(2, elapsed - 5), full.years))
+        return PiaBasis(period[0], min(max(6, elapsed), full.credits), min(max(2, elapsed - 5), full.years), period)
 
     def get_aime(
         self,
@@ -811,10 +813,15 @@ class SocialSecurity(LifeModelAgent):
         basis = basis or self._retirement_basis
 
         # Make sure the person has enough credits to be eligible (those of a year after ``through`` count too: a credit
-        # insures from the quarter it is earned in)
+        # insures from the quarter it is earned in), and that no quarter that begins after a death is one of coverage
+        # (20 CFR 404.146(b)).
         history = self.income_history if history is None else history
         config = self.model.config
-        if sum(get_credits_by_year(history, config, economy=self.model.economy).values()) < basis.credits:
+        credits = get_credits_by_year(history, config, economy=self.model.economy)
+        if basis.died is not None and basis.died[0] in credits:
+            year, month = basis.died
+            credits[year] = min(credits[year], (month + 2) // 3)
+        if sum(credits.values()) < basis.credits:
             return 0
         if through is not None:
             history = [x for x in history if x.year <= through]
@@ -1041,7 +1048,7 @@ class SocialSecurity(LifeModelAgent):
         figured on the year of the death or, when that gives more, as of the year the survivor turns 60 (the year the
         person would have turned 62, if sooner), by which wages may have outgrown prices (42 U.S.C. 402(e)(2)(B))."""
         if period >= self._attained_period(62):
-            return self._pia_on(self._retirement_basis, year, period[0])
+            return self._pia_on(self._retirement_basis._replace(died=period), year, period[0])
         basis = self._death_basis(period)
         later = min(self._attained_period(62)[0], max(period[0], survivor_60[0]))
         pia = self._pia_on(basis, year, period[0])

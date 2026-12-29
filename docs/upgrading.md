@@ -84,6 +84,9 @@ earned about 0.7%. Three-month Treasury bills averaged 3.4% from 1934 to Novembe
   use each year's own base ($61,200 in 1995, $137,700 in 2020), so benefits of high earners are lower: by $1,036 a month
   at full retirement age for a career synthesized from a $300,000 salary. The validator warns of a year over its base
   (`ss_earnings_over_wage_base`). Runs that start in 2020 or 2021 also stop the 6.2% tax at those years' bases.
+- **A death early in the year** gives a worker no credits for the quarters after it. A year's pay could count for four
+  credits by March, and a survivor's benefit was paid on the record of a worker who was short of credits: $1,745 a month
+  after the death of a 23-year-old with one year and three months of work, where nothing is due.
 - **The age of 65 on a federal return** is the age at death for somebody who died in the year, and is reached on
   December 31 by a birth on January 1 (`birth_day: 1`). A widow(er) whose spouse died a few months short of 65 took the
   spouse's additional standard deduction ($1,650 in 2026) and senior deduction ($6,000); a person born on January 1, 1962 did not have theirs
