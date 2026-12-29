@@ -305,6 +305,16 @@ def _kitchen_sink() -> dict:
         {"kind": "hsa", "coverage": "family", "balance": 500, "employer_contribution_annual": 1000},
         {"kind": "inherited_pretax", "balance": 50000, "decedent_name": "Aunt", "years": 8},
         {
+            "kind": "inherited_pretax",
+            "balance": 40000,
+            "decedent_name": "Uncle",
+            "first_year": 2027,
+            "basis": 5000,
+            "allocation_pct": {"equity": 60, "bond": 40},
+            "expense_ratio_pct": 0.2,
+        },
+        {"kind": "inherited_roth", "balance": 30000, "decedent_name": "Uncle", "years": 6, "growth_pct": 3},
+        {
             "kind": "pension",
             "company": "City",
             "vesting_years": 5,

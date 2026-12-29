@@ -106,7 +106,7 @@ def assert_discriminated(case: unittest.TestCase) -> None:
 #: The account kinds and event actions of the core and U.S. fragments, in assembled order.
 ACCOUNT_KINDS = (
     "bank", "cash_reserve", "fixed_income", "brokerage", "401k", "traditional_ira", "roth_ira", "hsa", "529",
-    "inherited_pretax", "pension", "annuity", "daf", "trust",
+    "inherited_pretax", "inherited_roth", "pension", "annuity", "daf", "trust",
 )  # fmt: skip
 EVENT_ACTIONS = (
     "marry", "divorce", "retire", "change_job", "move", "buy_home", "sell_home",
@@ -150,7 +150,8 @@ class TestUSFragment(unittest.TestCase):
         self.assertIs(fr.fragments()[1], us)
         self.assertIs(get_country("US").spec_fragment().__class__, fr.SpecFragment)
         self.assertEqual(
-            _values(us.accounts, "kind"), ("401k", "traditional_ira", "roth_ira", "hsa", "529", "inherited_pretax")
+            _values(us.accounts, "kind"),
+            ("401k", "traditional_ira", "roth_ira", "hsa", "529", "inherited_pretax", "inherited_roth"),
         )
         self.assertEqual(_values(us.events, "action"), ("convert_to_roth", "claim_social_security", "expatriate"))
         self.assertEqual(_values(fr.union_members("accounts", "kind"), "kind")[: len(ACCOUNT_KINDS)], ACCOUNT_KINDS)

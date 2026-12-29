@@ -550,9 +550,9 @@ class USTaxSystem(TaxSystemDefaults):
     # ----------------------------------------------------------------------------------------------
 
     def inherit_deferred(self, decedent: Any, beneficiary: Any, accounts: list) -> None:
-        """A 401(k)'s pre-tax money and a traditional IRA passing to someone other than the spouse are distributed
-        under ``estate.inherited_pretax_mode`` (the SECURE Act ten-year account, or a lump sum;
-        :func:`~life_model.countries.us.person_rules.inherit_deferred`)."""
+        """A 401(k) and an IRA passing to someone other than the spouse: the pre-tax and after-tax money goes under
+        ``estate.inherited_pretax_mode`` (the SECURE Act ten-year account, or a lump sum), the Roth money into an
+        inherited Roth account (:func:`~life_model.countries.us.person_rules.inherit_deferred`)."""
         from .person_rules import inherit_deferred
 
         inherit_deferred(decedent, beneficiary, accounts)

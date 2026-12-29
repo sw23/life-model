@@ -197,7 +197,6 @@ def accounts(context: Any) -> list:
     """The person's U.S. accounts: 401(k)s, traditional and Roth IRAs, HSAs, inherited pre-tax accounts and 529
     plans (an HSA's and a 529's limits and employer contribution omitted at the U.S. config's defaults)."""
     from ...spec import schema as s
-    from .agents.inherited import InheritedPretaxAccount
 
     extractor, person, job_ids = context.extractor, context.person, context.job_ids
     cfg = extractor.model.config
@@ -277,18 +276,36 @@ def accounts(context: Any) -> list:
                 **situs(account),
             )
         )
-    for agent in extractor.model.agents:
-        if isinstance(agent, InheritedPretaxAccount) and agent.person is person:
-            out.append(
-                s.InheritedPretaxAccount(
-                    kind="inherited_pretax",
-                    id=item_id(agent),
-                    balance=agent.balance,
-                    decedent_name=agent.decedent_name,
-                    years=agent.years_remaining,
-                    **situs(agent),
-                )
+    registries = extractor.model.registries
+    for account in registries.inherited_pretax_accounts.get_items(person):
+        out.append(
+            s.InheritedPretaxAccount(
+                kind="inherited_pretax",
+                id=item_id(account),
+                balance=account.balance,
+                decedent_name=account.decedent_name,
+                years=account.years_remaining,
+                # Once the year's slice is paid, the next one is due when the next year starts.
+                first_year=account.next_year if account.next_year > extractor.start else None,
+                basis=account.basis or None,
+                growth_pct=growth(account._growth_rate_override),
+                **invest(account),
+                **situs(account),
             )
+        )
+    for account in registries.inherited_roth_accounts.get_items(person):
+        out.append(
+            s.InheritedRothAccount(
+                kind="inherited_roth",
+                id=item_id(account),
+                balance=account.balance,
+                decedent_name=account.decedent_name,
+                years=account.years_remaining,
+                growth_pct=growth(account._growth_rate_override),
+                **invest(account),
+                **situs(account),
+            )
+        )
     for plan in person.plan_529s:
         plan_cfg = cfg.accounts.plan_529
         beneficiary = None

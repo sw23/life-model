@@ -19,7 +19,7 @@ the builder then constructs, for all people at each step:
    ``CountryProfile.elect``);
 3. bank accounts (the ``primary`` one first), then jobs (``Salary``, ``Job``), then 401ks, then
    stock plans;
-4. other accounts in kind order: brokerage, traditional_ira, roth_ira, hsa, inherited_pretax,
+4. other accounts in kind order: brokerage, traditional_ira, roth_ira, hsa, inherited_pretax, inherited_roth,
    pension, annuity, daf, trust;
 5. debts (car, student, credit_card), housing (homes, then rentals), home equity lines (they need
    their home), insurance (life, then general policies);
@@ -188,6 +188,7 @@ ACCOUNT_KIND_ORDER = (
     "roth_ira",
     "hsa",
     "inherited_pretax",
+    "inherited_roth",
     "pension",
     "annuity",
     "daf",

@@ -39,7 +39,7 @@ involves no country (no people) carries every country's columns. The data collec
 | Bank Balance | `stat_bank_balance` | STATS | Person | sum | yes |  |  | Bank account balances at year end, after December's bills and the taxes. |
 | Brokerage Balance | `stat_brokerage_balance` | STATS | Person | sum | yes |  |  | Taxable brokerage balances at year end. |
 | 401k Balance | `stat_401k_balance` |  | Job401kAccount | sum | yes |  | US | 401k balances (pre-tax plus Roth) at year end. |
-| Useable Balance | `stat_useable_balance` |  | BankAccount, InheritedPretaxAccount, RetirementAccount | sum | yes |  | US | Balances usable without penalty (banks, 401ks past 59.5). |
+| Useable Balance | `stat_useable_balance` |  | BankAccount, InheritedAccount, RetirementAccount | sum | yes |  | US | Balances usable without penalty (banks, 401ks past 59.5). |
 | Debt | `stat_debt` | STATS | Family | sum | yes |  |  | Unpaid-bills debt plus outstanding loan and mortgage balances. |
 | Taxes | `stat_taxes_paid` |  | Person | sum | yes | yes | US | All taxes paid in the year: federal, state, payroll, NIIT, net of credits. |
 | Spending | `stat_money_spent` | STATS | Person | sum | yes | yes |  | Living expenses plus one-time expenses charged in the year. |
@@ -73,7 +73,7 @@ involves no country (no people) carries every country's columns. The data collec
 | HSA Balance | `stat_hsa_balance` |  | HealthSavingsAccount | sum | yes |  | US | Health savings account balances at year end. |
 | 529 Balance | `stat_529_balance` |  | Plan529 | sum | yes |  | US | 529 education plan balances at year end. |
 | Fixed Income Balance | `stat_fixed_income_balance` | EXTRA_STATS | FixedIncomeHolding | sum | yes |  |  | CDs, Treasuries, I bonds and bond funds (fixed-income holdings) at year end. |
-| Inherited IRA Balance | `stat_inherited_ira_balance` |  | InheritedPretaxAccount | sum | yes |  | US | Inherited (10-year rule) IRA balances. |
+| Inherited IRA Balance | `stat_inherited_ira_balance` |  | InheritedAccount | sum | yes |  | US | Balances of accounts inherited from someone other than a spouse (10-year rule), pre-tax and Roth. |
 | Cash Reserve Balance | `stat_cash_reserve_balance` | EXTRA_STATS | CashReserve | sum | yes |  |  | Earmarked cash held until its release date (counted in net worth, not in Bank Balance). |
 | Annuity Balance | `stat_annuity_balance` | EXTRA_STATS | Annuity | sum | yes |  |  | Annuity accumulation balances, plus the reserves of annuities paid over a fixed time (one paying for life has none). |
 | DAF Balance | `stat_daf_balance` | EXTRA_STATS | DonorAdvisedFund | sum | yes |  |  | Donor-advised fund balances (not counted in net worth). |

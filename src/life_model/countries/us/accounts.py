@@ -6,11 +6,11 @@
 """The United States account kinds and their product rules.
 
 Each U.S. account class is an assembler: ``Job401kAccount``, ``TraditionalIRA``, ``RothIRA``,
-``HealthSavingsAccount``, ``Plan529`` and ``InheritedPretaxAccount`` keep their constructors and carry ``kind``
+``HealthSavingsAccount``, ``Plan529`` and the two inherited accounts keep their constructors and carry ``kind``
 (one of the :class:`~life_model.account.rules.AccountKind`\\ s below) and ``rules``. Their limits, required minimum
 distributions and successors come from these rules; their penalties from the U.S. treatment
 (:mod:`life_model.countries.us.treatment`). The kind codes are the spec's ``kind`` literals. Each kind's
-``account_class`` (``"pension"`` for the 401(k), the IRAs and the inherited pre-tax account, ``"education"`` for the
+``account_class`` (``"pension"`` for the 401(k), the IRAs and the inherited accounts, ``"education"`` for the
 529 plan; the HSA has none) is what another country's treaty can recognize as deferred.
 
 The functions here are the old ``life_model.countries.us.accounts`` and the IRA limit of ``account.traditional_IRA``, which keep
@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from ...config.financial_config import FinancialConfig
 
 __all__ = [
+    "INHERITED_ACCOUNT_YEARS",
     "INHERITED_PRETAX_YEARS",
     "IRA_CATCH_UP_AGE",
     "US_401K",
@@ -48,6 +49,7 @@ __all__ = [
     "US_HSA",
     "US_HSA_LIMIT",
     "US_INHERITED_PRETAX",
+    "US_INHERITED_ROTH",
     "US_IRA_LIMIT",
     "US_RMD",
     "US_ROTH_IRA",
@@ -274,11 +276,15 @@ US_529_ROOM = AnnualAndLifetime(
 # The kinds
 # --------------------------------------------------------------------------------------------------
 
-#: Years over which a non-spouse heir's inherited pre-tax balance is paid out (the SECURE Act 10-year rule).
-INHERITED_PRETAX_YEARS = 10
+#: The years after the death by whose end a non-spouse heir's inherited account is empty (the SECURE Act 10-year rule,
+#: IRC §401(a)(9)(H)(i)).
+INHERITED_ACCOUNT_YEARS = 10
+INHERITED_PRETAX_YEARS = INHERITED_ACCOUNT_YEARS
 
-#: Pre-tax retirement money: a spouse rolls it over, anyone else inherits it under the 10-year rule.
-_PRETAX_SUCCESSOR = Successor(spouse=ROLLOVER, others=INHERITED, distribution_years=INHERITED_PRETAX_YEARS)
+#: Retirement money: a spouse rolls it over, anyone else inherits it under the 10-year rule. For a Roth IRA the owner
+#: counts as having died before the required beginning date (Treas. Reg. §1.408-8(b)(1)(ii)), so nothing is due before
+#: the tenth year.
+_RETIREMENT_SUCCESSOR = Successor(spouse=ROLLOVER, others=INHERITED, distribution_years=INHERITED_ACCOUNT_YEARS)
 _USD = ("USD",)
 
 
@@ -297,14 +303,16 @@ US_HSA_PAYROLL = PayrollContribution(part=_hsa_payroll_part)
 
 # The draw ranks order the kinds within a waterfall class: in tax_deferred the 401(k) (its pre-tax bucket, then its
 # after-tax bucket), the traditional IRA, then the HSA; in tax_free_earnings the 401(k)'s Roth bucket, then the Roth
-# IRA. Kinds of other countries without a rank are drawn after them.
+# IRA. Kinds of other countries without a rank are drawn after them. The inherited accounts come before all of them,
+# whichever member of the household holds them (``drawn_first``): they never carry a penalty, and they are emptied in ten
+# years while the household's own accounts can go on deferring.
 US_401K = AccountKind(
     "401k",
     "US",
     AccountRules(
         room=US_401K_ELECTIVE_LIMIT,
         required_withdrawals=US_RMD,
-        successor=_PRETAX_SUCCESSOR,
+        successor=_RETIREMENT_SUCCESSOR,
         currencies=_USD,
         accepts_rollovers=True,
     ),
@@ -319,7 +327,7 @@ US_TRADITIONAL_IRA = AccountKind(
     AccountRules(
         room=US_IRA_LIMIT,
         required_withdrawals=US_RMD,
-        successor=_PRETAX_SUCCESSOR,
+        successor=_RETIREMENT_SUCCESSOR,
         currencies=_USD,
         accepts_rollovers=True,
     ),
@@ -330,7 +338,7 @@ US_TRADITIONAL_IRA = AccountKind(
 US_ROTH_IRA = AccountKind(
     "roth_ira",
     "US",
-    AccountRules(room=US_IRA_LIMIT, successor=Successor(spouse=ROLLOVER), currencies=_USD),
+    AccountRules(room=US_IRA_LIMIT, successor=_RETIREMENT_SUCCESSOR, currencies=_USD),
     name="Roth IRA",
     account_class="pension",
     draw_rank=40,
@@ -347,8 +355,23 @@ US_529 = AccountKind(
     "529", "US", AccountRules(room=US_529_ROOM, currencies=_USD), name="529 plan", account_class="education"
 )
 US_INHERITED_PRETAX = AccountKind(
-    "inherited_pretax", "US", AccountRules(currencies=_USD), name="Inherited pre-tax", account_class="pension"
+    "inherited_pretax",
+    "US",
+    AccountRules(currencies=_USD),
+    name="Inherited pre-tax",
+    account_class="pension",
+    draw_rank=5,
+    drawn_first=True,
+)
+US_INHERITED_ROTH = AccountKind(
+    "inherited_roth",
+    "US",
+    AccountRules(currencies=_USD),
+    name="Inherited Roth",
+    account_class="pension",
+    draw_rank=5,
+    drawn_first=True,
 )
 
 #: Every U.S. kind with its own rules, in spec order (``Country.account_kinds``).
-US_ACCOUNT_KINDS = (US_401K, US_TRADITIONAL_IRA, US_ROTH_IRA, US_HSA, US_529, US_INHERITED_PRETAX)
+US_ACCOUNT_KINDS = (US_401K, US_TRADITIONAL_IRA, US_ROTH_IRA, US_HSA, US_529, US_INHERITED_PRETAX, US_INHERITED_ROTH)

@@ -44,6 +44,7 @@ _US_ACCOUNT_MODELS = (
     "HealthSavingsAccount",
     "Plan529",
     "InheritedPretaxAccount",
+    "InheritedRothAccount",
 )
 #: Features that warn rather than block: a benefit a household may receive, but need not.
 _WARN_ONLY = frozenset({"gst_credit"})

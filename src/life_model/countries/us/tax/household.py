@@ -273,11 +273,13 @@ def savers_contributions(unit: "USFilingUnit", additional_distribution: float = 
     """Form 8880 line 5 per member: elective deferrals and IRA contributions less the distributions of
     the testing period (this year and the two before; both spouses' on a joint return). The law's period runs on to the
     due date of the return (§25B(d)(2)(B)(iii)); the return is figured in December, before those months are known.
-    ``additional_distribution`` is a withdrawal being sized."""
+    ``additional_distribution`` is a withdrawal being sized; what it takes from inherited accounts does not count."""
     from .. import person_rules
 
     year = unit.members[0].model.year
     distributions = additional_distribution
+    if additional_distribution > 0:
+        distributions -= sum(unit.prospective_inherited_allocation(additional_distribution).values())
     for member in unit.members:
         history = _distribution_history(member)
         distributions += retirement_distributions(member) + history.get(year - 1, 0.0) + history.get(year - 2, 0.0)

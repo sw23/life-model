@@ -164,6 +164,9 @@ class ModelRegistries:
     #: Dependents other than children (a parent).
     qualifying_relatives: PersonRegistry[Dependent] = field(default_factory=PersonRegistry)
     pensions: PersonRegistry[Pension] = field(default_factory=PersonRegistry)
+    #: Retirement accounts inherited from someone other than a spouse.
+    inherited_pretax_accounts: PersonRegistry[Any] = field(default_factory=PersonRegistry)
+    inherited_roth_accounts: PersonRegistry[Any] = field(default_factory=PersonRegistry)
     #: CDs, Treasuries, I bonds and bond funds.
     fixed_income: PersonRegistry[FixedIncomeHolding] = field(default_factory=PersonRegistry)
     #: The generic accounts of a country's registered kinds.
@@ -171,7 +174,7 @@ class ModelRegistries:
     #: Trusts, by their grantor. They do not pass with the rest of an estate: a revocable trust pays out and an
     #: irrevocable one survives its grantor (``Person.die``).
     trusts: PersonRegistry[Trust] = field(default_factory=PersonRegistry, metadata=_NOT_IN_ESTATE)
-    #: Every account of a kind (the U.S. tax-advantaged classes, 529s, inherited pre-tax and registered accounts), by
+    #: Every account of a kind (the U.S. tax-advantaged classes, 529s, inherited and registered accounts), by
     #: kind. It is not by owner, so not in :meth:`iter_registries`.
     accounts_by_kind: KindRegistry = field(default_factory=KindRegistry)
 

@@ -19,14 +19,15 @@ legacy names (``person.itemized_deductions(...)``, ``person.withdraw_from_pretax
   return sizes a draw with (:func:`_pretax_draw_sources`) and the early-withdrawal penalty (IRC §72(t)).
 * **HSA medical reimbursement** (:func:`reimburse_medical`, the U.S. health system's ``reimburse_medical``): this
   year's medical costs paid tax-free from HSAs before the waterfall draws anything.
-* **Inherited pre-tax money** (:func:`inherit_deferred`, the U.S. tax system's ``inherit_deferred``): a 401(k)'s
-  pre-tax money and a traditional IRA passing to someone other than the spouse, under
-  ``estate.inherited_pretax_mode`` (the SECURE Act ten-year account or a lump sum).
+* **Inherited retirement money** (:func:`inherit_deferred`, the U.S. tax system's ``inherit_deferred``): a 401(k) or
+  an IRA passing to someone other than the spouse: the pre-tax and after-tax money under
+  ``estate.inherited_pretax_mode`` (the SECURE Act ten-year account or a lump sum), the Roth money into an inherited
+  Roth account.
 * **The retirement-age event** (:func:`retirement_event_age`, ``Country.retirement_event_age``): the federal
   retirement age, 59.5.
 """
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ...ledger import FlowKind
 from ...tax.income import IncomeType
@@ -459,9 +460,9 @@ def _pretax_sources(person: "Person") -> list[tuple[float, float]]:
 
 
 def _pretax_draw_sources(person: "Person") -> list[tuple[float, float, float]]:
-    """``(balance, taxable_fraction, penalty_rate)`` for each pre-tax source, in draw order: pre-tax
-    401ks, after-tax 401k buckets (the earnings share is taxable), Traditional IRAs (pro rata to
-    basis; 10% before 59.5), then HSAs as non-medical distributions (20% before 65)."""
+    """``(balance, taxable_fraction, penalty_rate)`` for each pre-tax source, in draw order: inherited
+    accounts (:func:`_inherited_draw_sources`), pre-tax 401ks, after-tax 401k buckets (the earnings share is taxable),
+    Traditional IRAs (pro rata to basis; 10% before 59.5), then HSAs as non-medical distributions (20% before 65)."""
     from .agents.traditional_ira import ira_basis_ratio
 
     # Each source's penalty rate is its kind's treatment's (the U.S.: §72(t) before 59.5, §223(f)(4) before 65).
@@ -474,6 +475,7 @@ def _pretax_draw_sources(person: "Person") -> list[tuple[float, float, float]]:
     after_tax = sum(a.after_tax_balance for a in accounts)
     after_tax_earnings = sum(a.after_tax_balance * a.after_tax_earnings_fraction for a in accounts)
     sources = [
+        *_inherited_draw_sources(person),
         (sum(a.pretax_balance for a in accounts), 1.0, retirement_penalty),
         (after_tax, after_tax_earnings / after_tax if after_tax > 0 else 0.0, retirement_penalty),
         (sum(a.balance for a in iras), 1.0 - ira_basis_ratio(person), ira_penalty),
@@ -483,6 +485,20 @@ def _pretax_draw_sources(person: "Person") -> list[tuple[float, float, float]]:
     for account in person.registered_in("tax_deferred"):
         sources.append(_registered_source(account, person, person.model.year))
     return sources
+
+
+def _inherited_draw_sources(person: "Person") -> list[tuple[float, float, float]]:
+    """:func:`_pretax_draw_sources` for the person's inherited pre-tax accounts: drawn before any other pre-tax money of
+    the household, without a penalty."""
+    from .agents.inherited import InheritedPretaxAccount
+
+    accounts = person.model.registries.inherited_pretax_accounts.get_items(person)
+    return [(balance, fraction, 0.0) for balance, fraction in InheritedPretaxAccount.draw_sources(accounts)]
+
+
+def inherited_taxable_capacity(person: "Person") -> float:
+    """The part of :func:`pretax_taxable_capacity` in the person's inherited accounts."""
+    return sum(balance * fraction for balance, fraction, _penalty in _inherited_draw_sources(person))
 
 
 def prospective_penalty(person: "Person", amount: float) -> float:
@@ -501,14 +517,19 @@ def prospective_penalty(person: "Person", amount: float) -> float:
 
 
 def withdraw_from_pretax_accounts(person: "Person", amount: float) -> float:
-    """Withdraw from pre-tax 401ks, then Traditional IRAs, then HSAs (non-medical), into the bank.
+    """Withdraw from inherited accounts, then pre-tax 401ks, then Traditional IRAs, then HSAs (non-medical), into the
+    bank.
 
     This is the order the tax unit's settlement solver assumes when it sizes a pre-tax draw.
 
     Returns:
         float: Amount actually withdrawn.
     """
-    withdrawn = withdraw_from_pretax_401ks(person, amount)
+    from .agents.inherited import InheritedPretaxAccount
+
+    withdrawn = InheritedPretaxAccount.withdraw_for(person, amount)
+    if amount - withdrawn > 0:
+        withdrawn += withdraw_from_pretax_401ks(person, amount - withdrawn)
     if amount - withdrawn > 0:
         withdrawn += withdraw_from_after_tax_401ks(person, amount - withdrawn)
     if amount - withdrawn > 0:
@@ -707,100 +728,105 @@ def reimburse_medical(unit: "PaymentUnit", shortfall: float) -> float:
 
 
 # --------------------------------------------------------------------------------------------------
-# Inherited pre-tax money
+# Inherited retirement money
 # --------------------------------------------------------------------------------------------------
 
 
-def inherit_deferred(decedent: "Person", beneficiary: "Person", accounts: "list[Any]") -> None:
-    """Pass the pre-tax money of ``accounts`` (the decedent's U.S. accounts going to ``beneficiary``, who is not the
-    surviving spouse) under ``estate.inherited_pretax_mode``.
+class Bequest(NamedTuple):
+    """Money leaving one of a decedent's accounts for an heir: the ``amount`` and the after-tax contributions in it."""
 
-    Under ``"ten_year"`` (default) the balance moves into an
-    :class:`~life_model.countries.us.agents.inherited.InheritedPretaxAccount` that spreads the distribution (and its
-    tax) over ten years per the SECURE Act. Under ``"lump_sum"`` the whole balance is distributed and taxed to the
-    beneficiary in the death year (a simplification, kept as an option to compare against). A 401(k)'s pre-tax
-    bucket and a traditional IRA's balance pass this way; the other money (a Roth or after-tax bucket, an HSA) passes
-    with the account.
+    account: Any
+    amount: float
+    basis: float = 0.0
+
+
+def inherit_deferred(decedent: "Person", beneficiary: "Person", accounts: "list[Any]") -> None:
+    """Pass the retirement money of ``accounts`` (the decedent's U.S. accounts going to ``beneficiary``, who is not the
+    surviving spouse) on under the SECURE Act 10-year rule. The accounts pass with nothing left in them.
+
+    * Pre-tax money, a traditional IRA's or a 401(k)'s, goes the way of ``estate.inherited_pretax_mode``
+      (:func:`distribute_inherited_pretax`), with the nondeductible contributions (Form 8606) and the 401(k)'s after-tax
+      bucket.
+    * Roth money, a Roth IRA's or a 401(k)'s Roth bucket, goes to an
+      :class:`~life_model.countries.us.agents.inherited.InheritedRothAccount` in either mode.
+
+    Any other account (an HSA, an account the decedent had inherited) passes as it is.
     """
+    from .agents.inherited import InheritedRothAccount
     from .agents.job401k import Job401kAccount
+    from .agents.roth_ira import RothIRA
     from .agents.traditional_ira import TraditionalIRA
 
-    total_pretax = 0.0
-    sources = []
-    for acct in accounts:
-        if isinstance(acct, Job401kAccount):
-            sources.append((acct, acct.pretax_balance))
-            total_pretax += acct.pretax_balance
-            acct.pretax_balance = 0.0
-        elif isinstance(acct, TraditionalIRA):
-            sources.append((acct, acct.balance))
-            total_pretax += acct.balance
-            acct.balance = 0.0
-    distribute_inherited_pretax(decedent, total_pretax, beneficiary, sources)
+    pretax: list[Bequest] = []
+    roth: list[Bequest] = []
+    for account in accounts:
+        if isinstance(account, Job401kAccount):
+            after_tax, earnings = account.after_tax.take(account.after_tax_balance)
+            pretax.append(
+                Bequest(account, account.deduct_pretax(account.pretax_balance) + after_tax, after_tax - earnings)
+            )
+            roth.append(Bequest(account, account.deduct_roth(account.roth_balance)))
+        elif isinstance(account, TraditionalIRA):
+            pretax.append(Bequest(account, account.balance, account.nondeductible_basis))
+            account.balance = account.nondeductible_basis = 0.0
+        elif isinstance(account, RothIRA):
+            roth.append(Bequest(account, account.empty()))
+    distribute_inherited_pretax(decedent, sum(b.amount for b in pretax), beneficiary, pretax)
+    for account, amount, _ in roth:
+        if amount > 0:
+            inherited = InheritedRothAccount.pass_on(account, beneficiary, decedent, amount)
+            _post_bequest(decedent, account, amount, inherited, beneficiary)
 
 
 def distribute_inherited_pretax(
-    decedent: "Person", amount: float, beneficiary: "Person", sources: "list[tuple[object, float]] | None" = None
+    decedent: "Person", amount: float, beneficiary: "Person", sources: "Sequence[tuple[Any, ...]]"
 ) -> None:
     """Pass ``amount`` of the decedent's pre-tax money to a non-spouse ``beneficiary`` per the configured
-    ``estate.inherited_pretax_mode`` (see :func:`inherit_deferred`). ``sources`` are the ``(account, amount)`` pairs it
-    was taken from (posted as the inheritance's origin)."""
+    ``estate.inherited_pretax_mode``. ``sources`` are the bequests it is made of (:class:`Bequest`, or ``(account,
+    amount)`` pairs).
+
+    Under ``"ten_year"`` (default) the money of each account moves into an
+    :class:`~life_model.countries.us.agents.inherited.InheritedPretaxAccount`, which spreads it (and its tax) over ten
+    years. Under ``"lump_sum"`` everything is distributed to the beneficiary in the year of the death and taxed, less the
+    after-tax contributions (a simplification, kept as an option to compare against).
+    """
     if amount <= 0:
-        return
-    sources = [(account, taken) for account, taken in (sources or []) if taken > 0]
-    cause = f"estate of {decedent.name}"
-    mode = decedent.model.config.estate.inherited_pretax_mode
-    if decedent.model.multi_currency and sources:
-        _distribute_inherited_pretax_converting(decedent, sources, beneficiary, mode, cause)
-        return
-    if mode == "lump_sum":
-        beneficiary.income.add(IncomeType.PRETAX_DISTRIBUTION, amount, source="inherited", currency=decedent.currency)
-        destination = beneficiary.cash_destination
-        beneficiary.receive_cash(amount, source=f"inherited retirement from {decedent.name}", post=False)
-    else:  # "ten_year"
-        from .agents.inherited import InheritedPretaxAccount
-
-        with decedent.model.ledger.moving_balances():
-            destination = InheritedPretaxAccount(beneficiary, balance=amount, decedent_name=decedent.name)
-    for account, taken in sources:
-        decedent.model.ledger.post_transfer(
-            taken, account, destination, FlowKind.INHERITANCE, cause=cause, agent=beneficiary
-        )
-
-
-def _distribute_inherited_pretax_converting(
-    decedent: "Person", sources, beneficiary: "Person", mode: str, cause: str
-) -> None:
-    """:func:`distribute_inherited_pretax` in a model with more than one currency: a lump sum lands in the
-    beneficiary's bank converted (the income is the decedent's accounts' amounts, in their currency); the ten-year
-    accounts are one per source currency, so the money stays in the currency it was held in."""
-    ledger = decedent.model.ledger
-    if mode == "lump_sum":
-        destination = beneficiary.cash_destination
-        arrived = 0.0
-        for account, taken in sources:
-            beneficiary.income.add(IncomeType.PRETAX_DISTRIBUTION, taken, source="inherited", origin=account)
-            arrived += ledger.post_transfer(
-                taken, account, destination, FlowKind.INHERITANCE, cause=cause, agent=beneficiary
-            )
-        beneficiary.receive_cash(arrived, source=f"inherited retirement from {decedent.name}", post=False)
         return
     from .agents.inherited import InheritedPretaxAccount
 
-    by_currency: dict[str, list] = {}
-    for account, taken in sources:
-        by_currency.setdefault(ledger.currency_of(account) or decedent.currency, []).append((account, taken))
-    for currency, parts in by_currency.items():
-        with ledger.moving_balances():
-            destination = InheritedPretaxAccount(
-                beneficiary,
-                balance=sum(taken for _, taken in parts),
-                decedent_name=decedent.name,
-                jurisdiction=getattr(parts[0][0], "jurisdiction", None),
-                currency=currency,
-            )
-        for account, taken in parts:
-            ledger.post_transfer(taken, account, destination, FlowKind.INHERITANCE, cause=cause, agent=beneficiary)
+    bequests = [bequest for bequest in (Bequest(*source) for source in sources) if bequest.amount > 0]
+    if decedent.model.config.estate.inherited_pretax_mode == "lump_sum":
+        _pay_lump_sum(decedent, beneficiary, bequests)
+        return
+    for account, taken, basis in bequests:
+        inherited = InheritedPretaxAccount.pass_on(account, beneficiary, decedent, taken, basis=basis)
+        _post_bequest(decedent, account, taken, inherited, beneficiary)
+
+
+def _pay_lump_sum(decedent: "Person", beneficiary: "Person", bequests: "list[Bequest]") -> None:
+    """Pay the beneficiary ``bequests`` in cash: income but for the after-tax contributions, which come back over all of
+    them pro rata. In a model with more than one currency each account's income is in its own currency and the cash
+    arrives converted."""
+    total = sum(bequest.amount for bequest in bequests)
+    taxable = 1.0 - min(1.0, sum(bequest.basis for bequest in bequests) / total)
+    if not decedent.model.multi_currency:
+        beneficiary.income.add(
+            IncomeType.PRETAX_DISTRIBUTION, total * taxable, source="inherited", currency=decedent.currency
+        )
+    destination = beneficiary.cash_destination
+    arrived = 0.0
+    for account, amount, _ in bequests:
+        if decedent.model.multi_currency:
+            beneficiary.income.add(IncomeType.PRETAX_DISTRIBUTION, amount * taxable, source="inherited", origin=account)
+        arrived += _post_bequest(decedent, account, amount, destination, beneficiary)
+    beneficiary.receive_cash(arrived, source=f"inherited retirement from {decedent.name}", post=False)
+
+
+def _post_bequest(decedent: "Person", account: Any, amount: float, destination: Any, beneficiary: "Person") -> float:
+    """Post ``amount`` moving from the decedent's ``account`` to ``destination``. Returns what arrives."""
+    return decedent.model.ledger.post_transfer(
+        amount, account, destination, FlowKind.INHERITANCE, cause=f"estate of {decedent.name}", agent=beneficiary
+    )
 
 
 # --------------------------------------------------------------------------------------------------
@@ -818,7 +844,7 @@ def unit_withdraw_from_pretax_401ks(unit: "PaymentUnit", amount: float) -> float
 
 
 def unit_withdraw_from_pretax_accounts(unit: "PaymentUnit", amount: float) -> float:
-    """``withdraw_from_class("tax_deferred", amount)``: the members' pre-tax 401(k)s, then after-tax 401(k)
+    """``withdraw_from_class("tax_deferred", amount)``: the members' inherited accounts, pre-tax 401(k)s, then after-tax 401(k)
     buckets, traditional IRAs, HSAs and any other tax-deferred money. Returns the amount not withdrawn."""
     return unit.withdraw_from_class("tax_deferred", amount)
 

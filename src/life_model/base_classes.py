@@ -611,6 +611,15 @@ class Investment(FinancialAccount, ABC):
         self.allocation = {name: value / 100 for name, value in allocation.items() if value > 0}
         self._weights = dict(self.allocation)
 
+    def invest_as(self, other: "Investment") -> None:
+        """Hold what ``other`` holds now: its return, its allocation with the weights it has drifted to, and its expense
+        ratio."""
+        self._growth_rate_override = other._growth_rate_override
+        self.asset_class = other.asset_class
+        self.allocation = None if other.allocation is None else dict(other.allocation)
+        self._weights = dict(other._weights)
+        self.expense_ratio_pct = other.expense_ratio_pct
+
     @property
     def allocation_pct(self) -> "dict[str, float] | None":
         """The target allocation in percent (None without one)."""

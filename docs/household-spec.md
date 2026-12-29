@@ -59,7 +59,7 @@ The account kinds and events every country shares come from the core fragment (`
 Region field: `state`. Currency: USD.
 
 - Fields of the neutral models: `meta.default_state`, `people[].residency[].state`, `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].roth_conversion`, `people[].jobs[].payroll`, `people[].jobs[].sstb`, `estimated_payments`.
-- Account kinds: `401k`, `traditional_ira`, `roth_ira`, `hsa`, `529`, `inherited_pretax`.
+- Account kinds: `401k`, `traditional_ira`, `roth_ira`, `hsa`, `529`, `inherited_pretax`, `inherited_roth`.
 - Public pensions (`people[].public_pensions`): `social_security`.
 - Tax elections (`tax_elections`): `foreign_earned_income_exclusion`, `nonresident_spouse_as_resident`, `married_filing_separately`.
 - Tax documents (`actuals.<year>.documents`): `1040`, `W-2`, `1099-INT`, `1099-DIV`, `1099-B`, `1099-R`, `SSA-1099`, `1098`, `1098-E`, `5498`, `8606`.
@@ -223,7 +223,7 @@ Builds: `Person`.
 | `death_age` | integer (optional) | age | — | `Person.death_age` | Age of death for mortality 'fixed_age'. |
 | `spending` | [Spending](#spending) (optional) |  | — |  | This person's living spending. Spending is per person and adds across the household: the household's budget is the sum of every person's amount_annual, so give the whole household budget on one spouse (and leave the other spouse's spending out, or 0) or split it between them, never the full budget on each. Required for a person without a spouse (relationships.marriages) whose spending holds the budget; a spouse who leaves it out spends nothing of their own. |
 | `jobs` | list[[Job](#job) \\| [SelfEmployment](#selfemployment)] |  | [] |  | The person's work: W-2 jobs, and a business of their own (kind: self_employed). |
-| `accounts` | list[one of: [BankAccount](#bankaccount), [CashReserveAccount](#cashreserveaccount), [FixedIncomeAccount](#fixedincomeaccount), [BrokerageAccount](#brokerageaccount), [Job401k](#job401k), [TraditionalIRA](#traditionalira), [RothIRA](#rothira), [HealthSavingsAccount](#healthsavingsaccount), [Plan529](#plan529), [InheritedPretaxAccount](#inheritedpretaxaccount), [Pension](#pension), [Annuity](#annuity), [DonorAdvisedFund](#donoradvisedfund), [Trust](#trust), [RegisteredAccount](#registeredaccount)] |  | [] |  | Accounts, discriminated by 'kind'. |
+| `accounts` | list[one of: [BankAccount](#bankaccount), [CashReserveAccount](#cashreserveaccount), [FixedIncomeAccount](#fixedincomeaccount), [BrokerageAccount](#brokerageaccount), [Job401k](#job401k), [TraditionalIRA](#traditionalira), [RothIRA](#rothira), [HealthSavingsAccount](#healthsavingsaccount), [Plan529](#plan529), [InheritedPretaxAccount](#inheritedpretaxaccount), [InheritedRothAccount](#inheritedrothaccount), [Pension](#pension), [Annuity](#annuity), [DonorAdvisedFund](#donoradvisedfund), [Trust](#trust), [RegisteredAccount](#registeredaccount)] |  | [] |  | Accounts, discriminated by 'kind'. |
 | `debts` | list[one of: [CarLoan](#carloan), [StudentLoan](#studentloan), [CreditCard](#creditcard), [HomeEquityLine](#homeequityline), [BridgeLine](#bridgeline), [UnpaidBills](#unpaidbills)] |  | [] |  | Debts (car, student, credit_card, heloc, bridge_line, unpaid_bills_debt). |
 | `housing` | list[one of: [Home](#home), [Rental](#rental)] |  | [] |  | Homes and rentals. |
 | `insurance` | list[one of: [LifeInsurance](#lifeinsurance), [HealthInsurance](#healthinsurance), [DisabilityInsurance](#disabilityinsurance), [LongTermCareInsurance](#longtermcareinsurance), [GeneralInsurance](#generalinsurance)] |  | [] |  | Insurance policies. |
@@ -673,7 +673,7 @@ Builds: `Plan529`.
 
 ## InheritedPretaxAccount
 
-An inherited pre-tax account drawn down under the SECURE Act 10-year rule.
+A traditional IRA or 401(k) inherited from someone other than a spouse, paid out over ten years (SECURE Act 10-year rule): an even slice each January, and more when the household's bills need it, without the 10% penalty.
 
 Builds: `InheritedPretaxAccount`.
 
@@ -682,8 +682,33 @@ Builds: `InheritedPretaxAccount`.
 | `kind` | `"inherited_pretax"` |  | **required** |  |  |
 | `id` | string (optional) |  | — |  | Optional identifier for this account, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `balance` | number | USD | **required** | `InheritedPretaxAccount.balance` | Balance. |
-| `decedent_name` | string |  | **required** | `InheritedPretaxAccount.decedent_name` | Name of the decedent. |
-| `years` | integer | years | `10` | `InheritedPretaxAccount.years` | Distribution window. |
+| `decedent_name` | string |  | **required** | `InheritedPretaxAccount.decedent_name` | Name of the owner who died. Accounts with the same name count as inherited from one person, whose after-tax money comes back over all of them. |
+| `years` | integer | years | `10` | `InheritedPretaxAccount.years` | Years over which the balance is paid out. |
+| `first_year` | integer (optional) | year | — | `InheritedPretaxAccount.first_year` | First of the `years`: the year after the death. It may be before the run. Unset: the run's first year, so `years` are the years that are left. |
+| `basis` | number (optional) | USD | — | `InheritedPretaxAccount.basis` | After-tax money in the balance: the owner's nondeductible IRA contributions (Form 8606, line 14) and after-tax 401(k) contributions. Each payment returns a share of it untaxed. Unset: 0. |
+| `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `InheritedPretaxAccount.growth_pct` | Annual return; 'economy' follows the equity return. |
+| `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
+| `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the owner's country of residence when it is created. Fixed after. |
+| `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
+
+## InheritedRothAccount
+
+A Roth IRA or Roth 401(k) inherited from someone other than a spouse (SECURE Act 10-year rule): free of tax and penalty at any age, drawn when the household's bills need it, and paid into the bank at the end of the last year.
+
+Builds: `InheritedRothAccount`.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `kind` | `"inherited_roth"` |  | **required** |  |  |
+| `id` | string (optional) |  | — |  | Optional identifier for this account, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
+| `balance` | number | USD | **required** | `InheritedRothAccount.balance` | Balance. |
+| `decedent_name` | string |  | **required** | `InheritedRothAccount.decedent_name` | Name of the owner who died. |
+| `years` | integer | years | `10` | `InheritedRothAccount.years` | Years by whose end the account is empty. |
+| `first_year` | integer (optional) | year | — | `InheritedRothAccount.first_year` | First of the `years`: the year after the death. It may be before the run. Unset: the run's first year, so `years` are the years that are left. |
+| `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `InheritedRothAccount.growth_pct` | Annual return; 'economy' follows the equity return. |
+| `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
+| `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
@@ -1666,7 +1691,7 @@ Open an account.
 | `person` | string |  | **required** |  | Person the event applies to. |
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"add_account"` |  | **required** |  |  |
-| `account` | [BankAccount](#bankaccount) \\| [CashReserveAccount](#cashreserveaccount) \\| [FixedIncomeAccount](#fixedincomeaccount) \\| [BrokerageAccount](#brokerageaccount) \\| [Job401k](#job401k) \\| [TraditionalIRA](#traditionalira) \\| [RothIRA](#rothira) \\| [HealthSavingsAccount](#healthsavingsaccount) \\| [Plan529](#plan529) \\| [InheritedPretaxAccount](#inheritedpretaxaccount) \\| [Pension](#pension) \\| [Annuity](#annuity) \\| [DonorAdvisedFund](#donoradvisedfund) \\| [Trust](#trust) \\| [RegisteredAccount](#registeredaccount) |  | **required** |  | The account opened. |
+| `account` | [BankAccount](#bankaccount) \\| [CashReserveAccount](#cashreserveaccount) \\| [FixedIncomeAccount](#fixedincomeaccount) \\| [BrokerageAccount](#brokerageaccount) \\| [Job401k](#job401k) \\| [TraditionalIRA](#traditionalira) \\| [RothIRA](#rothira) \\| [HealthSavingsAccount](#healthsavingsaccount) \\| [Plan529](#plan529) \\| [InheritedPretaxAccount](#inheritedpretaxaccount) \\| [InheritedRothAccount](#inheritedrothaccount) \\| [Pension](#pension) \\| [Annuity](#annuity) \\| [DonorAdvisedFund](#donoradvisedfund) \\| [Trust](#trust) \\| [RegisteredAccount](#registeredaccount) |  | **required** |  | The account opened. |
 
 ## ReserveCashEvent
 

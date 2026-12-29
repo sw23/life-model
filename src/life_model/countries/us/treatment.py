@@ -14,7 +14,7 @@ withdrawal. The penalties of the U.S. classes are these treatments' :meth:`~Acco
 * Roth IRA earnings and young conversions: the same additional tax, before 59.5;
 * HSA non-medical distributions: IRC §223(f)(4), 20% before 65;
 * 529 non-qualified earnings: IRC §529(c)(6), 10% at any age;
-* inherited pre-tax money: none (the death exception).
+* inherited accounts, pre-tax and Roth: none (the death exception, IRC §72(t)(2)(A)(ii)).
 
 Foreign kinds' U.S. treatment is not modeled.
 """
@@ -28,6 +28,7 @@ __all__ = [
     "AFTER_TAX_401K_TREATMENT",
     "HSA_TREATMENT",
     "INHERITED_PRETAX_TREATMENT",
+    "INHERITED_ROTH_TREATMENT",
     "PLAN_529_TREATMENT",
     "PRETAX_401K_TREATMENT",
     "ROTH_401K_TREATMENT",
@@ -40,6 +41,7 @@ __all__ = [
     "hsa_non_medical_penalty",
     "hsa_non_medical_penalty_free_age",
     "hsa_non_medical_penalty_rate",
+    "inherited_roth_classes",
     "plan_529_penalty",
     "roth_ira_penalty",
     "roth_qualified",
@@ -112,6 +114,13 @@ def hsa_non_medical_penalty_free_age(person: Any, year: int | None = None) -> fl
 def plan_529_penalty(amount: float, person: Any, year: int | None = None) -> float:
     """The 10% additional tax on the earnings of a non-qualified 529 withdrawal (IRC §529(c)(6))."""
     return amount * (person.model.config.accounts.plan_529.qualified_expense_penalty / 100)
+
+
+def inherited_roth_classes(person: Any, year: int | None = None) -> tuple[str, ...]:
+    """The waterfall class of an inherited Roth account, all of which comes out free at any age: where the heir's own
+    Roth money that comes out free is drawn. Before 59.5 that is ``tax_free_basis``, ahead of the pre-tax money that
+    carries a penalty; from 59.5 it is ``tax_free_earnings``, after the pre-tax money."""
+    return ("tax_free_earnings",) if roth_qualified(person, year) else ("tax_free_basis",)
 
 
 _PRETAX_WITHDRAWAL = WithdrawalTax(basis=EXEMPT, earnings=ORDINARY)
@@ -206,7 +215,8 @@ PLAN_529_TREATMENT = AccountTreatment(
     withdrawal=WithdrawalTax(basis=EXEMPT, earnings=ORDINARY),
     penalty_rule=plan_529_penalty,
 )
-#: Inherited pre-tax money: each distribution is ordinary income, with no additional tax (the death exception).
+#: Inherited pre-tax money: each distribution is ordinary income but for the share that returns the owner's after-tax
+#: contributions (IRC §408(d), §72), with no additional tax (the death exception).
 INHERITED_PRETAX_TREATMENT = AccountTreatment(
     system="US",
     kind="inherited_pretax",
@@ -214,6 +224,17 @@ INHERITED_PRETAX_TREATMENT = AccountTreatment(
     contribution_deductible=False,
     growth_taxed_annually=False,
     withdrawal=_PRETAX_WITHDRAWAL,
+)
+#: An inherited Roth account: a payment to a beneficiary after the owner's death is qualified, so it is free at any age
+#: (IRC §408A(d)(2)(A)(ii); the owner's five-year rule is not modeled).
+INHERITED_ROTH_TREATMENT = AccountTreatment(
+    system="US",
+    kind="inherited_roth",
+    treatment_classes=("tax_free_basis", "tax_free_earnings"),
+    contribution_deductible=False,
+    growth_taxed_annually=False,
+    withdrawal=WithdrawalTax(basis=EXEMPT, earnings=EXEMPT),
+    classes_rule=inherited_roth_classes,
 )
 
 #: The U.S. treatment of each U.S. kind, by code.
@@ -226,6 +247,7 @@ US_TREATMENTS: dict[str, AccountTreatment] = {
         HSA_TREATMENT,
         PLAN_529_TREATMENT,
         INHERITED_PRETAX_TREATMENT,
+        INHERITED_ROTH_TREATMENT,
     )
 }
 

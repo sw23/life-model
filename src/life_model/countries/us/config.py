@@ -1276,7 +1276,10 @@ class EstateConfig(StrictModel):
       :class:`~life_model.countries.us.agents.inherited.InheritedPretaxAccount` that keeps growing and pays out
       an even slice each year over ten years, spreading (and deferring) the beneficiary's tax.
     * ``"lump_sum"`` — the lump-sum simplification: the whole pre-tax balance is distributed to the
-      beneficiary and taxed in the death year. An option for comparing against the simpler treatment.
+      beneficiary and taxed in the death year, less the owner's after-tax contributions. An option for comparing
+      against the simpler treatment.
+
+    Roth money passes to an :class:`~life_model.countries.us.agents.inherited.InheritedRothAccount` in both modes.
     """
 
     inherited_pretax_mode: Literal["ten_year", "lump_sum"] = "ten_year"
