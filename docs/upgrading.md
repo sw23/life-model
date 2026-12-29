@@ -107,6 +107,27 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   investment income, and a couple's limits go by the older spouse.
 - **A withdrawal sized in December** counts toward the state's retirement exclusion while it is sized. In Michigan it was
   sized as if the state taxed it, so a little more was withdrawn than the year needed.
+- **Pay deferred into a 401(k)** is taxed by Pennsylvania, which allows no deduction for it, and is part of the pay its
+  withholding is figured on. On $90,000 of pay with $20,000 deferred the tax was $614 too low.
+- **Federal deductions a state does not allow** are added back to its income: a traditional IRA contribution, half of
+  self-employment tax and a net capital loss in Pennsylvania, New Jersey and Massachusetts (which lets $2,000 of the loss
+  offset interest and dividends), HSA contributions in California and New Jersey, the employer's too in California,
+  and student loan interest in New Jersey. A sole proprietor with $60,000 of profit in Pennsylvania pays $130 more.
+- **A sole proprietor's own retirement plan** is not deducted by Pennsylvania and Massachusetts, nor a SEP IRA by New
+  Jersey, which does allow a solo 401(k). A SEP contribution of $11,152 lowered Pennsylvania's tax by $342.
+- **Massachusetts** has the $6,800 exemption of a head of household, $1,000 for each dependent, $700 for each filer of 65
+  or over, and the deduction of up to $2,000 a person of Social Security and Medicare tax. A head of household with two
+  children and $60,000 of wages pays $2,460 instead of $2,780. Short-term gains are taxed at 8.5%, not 5%, and the
+  exemptions on a separate return no longer reach interest, dividends and gains.
+- **Missouri** taxes qualified dividends, which were left out together with capital gains: $564 on $12,000. Its standard
+  deduction has the federal addition at 65, worth $94 to a single filer.
+- **Arizona** leaves out a quarter of a long-term gain, and subtracts the federal deduction for seniors: $250 less tax on
+  a gain of $40,000, and $150 less for someone of 67 with $60,000 of wages.
+- **Illinois** has its exemption for each dependent, and $1,000 for each filer of 65 or over: a couple with three
+  children pays $423 less. It taxes municipal interest, $446 on $9,000.
+- **A qualifying surviving spouse** no longer gets a couple's state amounts in Arizona, Georgia, Illinois, Massachusetts,
+  Michigan, Missouri, New Jersey and Virginia. With one child and $90,000 of wages, Georgia's tax rises from $3,218 to
+  $3,841. In California they get both personal exemption credits.
 - **A specified service business** (`sstb: true` on a self-employed job: health, law, accounting, consulting and the
   like) loses its qualified business income deduction as taxable income passes the year's threshold ($201,750, or
   $403,500 on a joint return, in 2026), and gets none of it, nor the $400 minimum, above the range. The flag was
@@ -116,8 +137,20 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   to read. The plan measured one month's income as if it were the year's, so most borrowers paid the $10 monthly
   minimum until the first return was filed. It now uses a year's income at the current rate: regular pay and pensions for
   twelve months, and a bonus, stock vest or other one-time income once.
-- **Medicare surcharges and the marketplace's `advance_monthly: estimate`** use the same estimate in a run's first year.
-  Before, a high earner on Medicare paid the base premium that year, and a marketplace plan got no advance credit. A 529 plan
+- **Several loans on the Repayment Assistance Plan** share one payment. Each loan was charged the borrower's whole
+  payment, so two loans at an income of $60,000 took $500 a month where the plan asks $250. The dependent credit, the $10
+  minimum and the $50 principal match are also given once. The payment covers the interest on every loan first, then
+  principal by balance. Forgiveness still counts each loan's own payments.
+- **Spouses with federal student loans who file jointly** each pay their share of the couple's Repayment Assistance Plan
+  payment, by what each owes on federal loans (on any plan). Each paid all of it: with equal debts and an income of
+  $105,000, $875 a month instead of $437.50.
+- **Dependents under the Repayment Assistance Plan** are those on the return the payment is figured from: a child entered
+  under either spouse of a joint return, a child of 18, a student and a supported parent count too. Each takes $50 a month
+  off. Only the borrower's own children under 18 did.
+- **An income less than a dollar above a step of the Repayment Assistance Plan** pays the higher percent: $20,000.50 pays
+  2%, $400 a year, not 1%.
+- **Medicare surcharges and the marketplace's `advance_monthly: estimate`** also use a year's income at the current rate
+  in a run's first year. Before, a high earner on Medicare paid the base premium that year, and a marketplace plan got no advance credit. A 529 plan
   no longer keeps tuition back that year for an education credit the household earns too much to claim.
 - **A run that starts mid-year** files its first return on part of a year. Medicare, the marketplace, the Repayment
   Assistance Plan and the 529 plan read that return as a full year's income, where they took the part for the whole. The

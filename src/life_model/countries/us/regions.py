@@ -27,10 +27,11 @@ import warnings
 from typing import TYPE_CHECKING
 
 from ...tax.income import IncomeType
-from .income_rules import totals_by_type_and_month
+from .income_rules import federal_deductions_by_month, totals_by_type_and_month
 
 if TYPE_CHECKING:
     from ...tax_system import RegionPack
+    from .config import StateTaxPack
     from .filing_unit import USFilingUnit
     from .tax.federal import FilingStatus
     from .tax.state import StateHousehold, StateTaxDetail
@@ -50,13 +51,17 @@ STATE_STATUS_KEYS = {
     "MARRIED_FILING_JOINTLY": ("married_filing_jointly", "single"),
     "HEAD_OF_HOUSEHOLD": ("head_of_household", "single"),
     "MARRIED_FILING_SEPARATELY": ("married_filing_separately", "single"),
-    # A qualifying surviving spouse files with the joint schedule where a state has one.
+    # A qualifying surviving spouse files with the joint schedule, unless the state's pack says otherwise.
     "QUALIFYING_SURVIVING_SPOUSE": ("married_filing_jointly", "single"),
 }
 
 
-def status_keys(filing_status: "FilingStatus") -> tuple[str, ...]:
-    """The pack table keys ``filing_status`` reads, in the order tried (``single`` for an unknown status)."""
+def status_keys(filing_status: "FilingStatus", pack: "StateTaxPack | None" = None) -> tuple[str, ...]:
+    """The pack table keys ``filing_status`` reads, in the order tried (``single`` for an unknown status). With a
+    ``pack``, a qualifying surviving spouse reads amounts of their own where a table has them, then those of the
+    pack's ``surviving_spouse_files_as``."""
+    if pack is not None and filing_status.name == "QUALIFYING_SURVIVING_SPOUSE":
+        return ("qualifying_surviving_spouse", pack.surviving_spouse_files_as, "single")
     return STATE_STATUS_KEYS.get(filing_status.name, ("single",))
 
 
@@ -105,6 +110,18 @@ def state_allocations(
     return allocations
 
 
+def _disallowed_by_region(unit: "USFilingUnit", year: int, key) -> "dict[str | None, dict[str, float]]":
+    """The members' federal deductions that a state may not allow, by kind, for each region: ``key(month)`` names the
+    one of a month (as the income they were taken from is allocated)."""
+    out: dict[str | None, dict[str, float]] = {}
+    for member in unit.members:
+        for month, kinds in federal_deductions_by_month(member.income).items():
+            bucket = out.setdefault(key(month), {})
+            for kind, amount in kinds.items():
+                bucket[kind] = bucket.get(kind, 0.0) + amount
+    return out
+
+
 def state_tax_detail(
     unit: "USFilingUnit",
     year: int,
@@ -142,6 +159,9 @@ def state_tax_detail(
             unit.config,
             household=household,
             final_state=unit.config.tax.state.resolve_state_code(unit.state),
+            federal_deductions=_disallowed_by_region(
+                unit, year, lambda month: unit.state if month is None else head.region_at("US", year, month)
+            ),
         )
     return _state_tax.state_income_tax_detail(
         totals, unit.filing_status, unit.state, legacy_agi, unit.config, household=household
@@ -212,6 +232,9 @@ def _abroad_state_tax_detail(unit, year, states, legacy_agi, household, prospect
         household=household,
         final_state=unit.config.tax.state.resolve_state_code(states[-1]),
         untaxed=(_ABROAD,),
+        federal_deductions=_disallowed_by_region(
+            unit, year, lambda month: _region_key(head, year, head.model.month if month is None else month)
+        ),
     )
 
 

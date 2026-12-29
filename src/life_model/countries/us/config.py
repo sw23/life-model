@@ -17,7 +17,7 @@ every name here under its legacy import path.
 """
 
 import math
-from typing import Any, ClassVar, Literal, Self
+from typing import Annotated, Any, ClassVar, Literal, Self
 
 from pydantic import Field, model_validator
 
@@ -647,12 +647,14 @@ DEFAULT_STATE_KEY = "DEFAULT"
 
 class StateStandardDeductionConfig(StrictModel):
     """State standard deduction by filing status (defaults to 0 — no deduction). Head of household and
-    married filing separately fall back to ``single`` when not given."""
+    married filing separately fall back to ``single`` when not given, a qualifying surviving spouse to the pack's
+    ``surviving_spouse_files_as``."""
 
     single: int = Field(default=0, ge=0)
     married_filing_jointly: int = Field(default=0, ge=0)
     head_of_household: int | None = Field(default=None, ge=0)
     married_filing_separately: int | None = Field(default=None, ge=0)
+    qualifying_surviving_spouse: int | None = Field(default=None, ge=0)
 
 
 class StateFilerAge(StrictModel):
@@ -718,8 +720,25 @@ class StateCreditPhaseout(StrictModel):
     step_separate: float | None = None
 
 
+#: Federal deductions and exclusions a state may not allow (:attr:`StateTaxPack.federal_deductions_disallowed`):
+#: a W-2 job's pre-tax 401(k) deferral, a traditional IRA contribution, the owner's HSA contributions (by payroll or
+#: not) and the employer's, half of self-employment tax, a sole proprietor's own SEP IRA or solo 401(k), student loan
+#: interest, and a net capital loss against other income.
+StateDisallowedDeduction = Literal[
+    "401k_deferral",
+    "ira",
+    "hsa",
+    "employer_hsa",
+    "self_employment_tax",
+    "sep_ira",
+    "solo_401k",
+    "student_loan_interest",
+    "capital_loss",
+]
+
 #: Filing-status keys a state pack's brackets may define (missing ones fall back: head of household and
-#: married filing separately to ``single``, a qualifying surviving spouse to ``married_filing_jointly``).
+#: married filing separately to ``single``, a qualifying surviving spouse to the pack's
+#: ``surviving_spouse_files_as``).
 STATE_BRACKET_STATUSES = frozenset(
     {"single", "married_filing_jointly", "head_of_household", "married_filing_separately"}
 )
@@ -731,7 +750,8 @@ class StateTaxPack(StrictModel):
     Exactly one of ``flat_rate`` or ``brackets`` must be set. ``flat_rate`` of ``0`` models a
     no-income-tax state (TX/FL/WA). ``brackets`` mirrors the federal ``[lower, upper, rate]`` shape,
     keyed by filing status (``single`` required; head of household and married filing separately fall
-    back to ``single``, a qualifying surviving spouse to ``married_filing_jointly``).
+    back to ``single``, a qualifying surviving spouse to ``surviving_spouse_files_as``). The other tables by status
+    are read the same way, and may give ``qualifying_surviving_spouse`` amounts of their own.
 
     ``years`` holds a full pack per tax year (each validated like a pack); a simulated year
     uses the latest entry at or before it (the earliest before the table, the latest after it: state
@@ -757,21 +777,46 @@ class StateTaxPack(StrictModel):
     income_limits_on: Literal["federal_agi", "state_income"] = "federal_agi"
     # Whether Social Security benefits are taxed by the state. Most states exempt them.
     ss_taxable: bool = False
-    # Whether capital gains and qualified dividends are taxed by the state. The large majority of
-    # states tax them as ordinary income, so this defaults to True and only the exceptions set it.
+    # Whether capital gains are taxed by the state (qualified dividends always are: they are not capital gains). The
+    # large majority of states tax them as ordinary income, so this defaults to True and only the exceptions set it.
     capital_gains_taxable: bool = True
+    #: The share of a net long-term capital gain the state leaves out (Arizona, 25%).
+    long_term_gain_exclusion: float = Field(default=0.0, ge=0, le=1)
+    #: Percentage points a net short-term gain is taxed at above the pack's rates (Massachusetts: 8.5% instead of 5%).
+    #: Deductions and exemptions are used against the return's other income first, except a long-term gain.
+    short_term_gain_extra_rate: float = Field(default=0.0, ge=0, le=100)
+    #: Whether municipal interest is taxed. Most states exempt their own bonds, and the model takes them to be the
+    #: resident's; Illinois taxes most of its own too.
+    municipal_interest_taxable: bool = False
+    #: What the federal return deducts or leaves out and this state taxes: added back to its income.
+    federal_deductions_disallowed: list[StateDisallowedDeduction] = Field(default_factory=list)
+    #: How much of a disallowed ``capital_loss`` still offsets interest and dividends (Massachusetts, $2,000).
+    capital_loss_against_interest_and_dividends: float = Field(default=0.0, ge=0)
+    #: Whether the federal deduction for seniors (IRC 151(d)(5)(C)), taken after AGI, is subtracted too (Arizona).
+    federal_senior_deduction: bool = False
+    #: Deduction of the Social Security, Medicare and self-employment tax each filer pays, up to this much a person.
+    payroll_tax_deduction: float = Field(default=0.0, ge=0)
+    #: The status whose amounts a qualifying surviving spouse gets.
+    surviving_spouse_files_as: Literal["single", "married_filing_jointly", "head_of_household"] = (
+        "married_filing_jointly"
+    )
     # Exemptions (subtracted with the standard deduction) and nonrefundable credits, per filer / dependent.
     personal_exemption: float = Field(default=0.0, ge=0)
     dependent_exemption: float = Field(default=0.0, ge=0)
     personal_credit: float = Field(default=0.0, ge=0)
+    #: Personal credits a qualifying surviving spouse gets (California, two).
+    surviving_spouse_personal_credits: int = Field(default=1, ge=1)
     dependent_credit: float = Field(default=0.0, ge=0)
     #: Credit for a dependent who is not a child under 17 (None: ``dependent_credit``).
     other_dependent_credit: float | None = Field(default=None, ge=0)
     #: Credit per filer 65 or older (California's senior exemption credit).
     senior_credit: float = Field(default=0.0, ge=0)
     credit_phaseout: StateCreditPhaseout | None = None
-    #: Extra exemption per filer 65 or older.
-    additional_exemption_65: float = Field(default=0.0, ge=0)
+    #: Extra exemption (or additional standard deduction) per filer 65 or older, one amount or one by status.
+    additional_exemption_65: "Annotated[float, Field(ge=0)] | dict[str, float]" = 0.0
+    #: Whether a separate filer's exemptions and standard deduction reach interest, dividends and capital gains
+    #: (not in Massachusetts).
+    separate_exemptions_cover_investments: bool = True
     #: Exemptions by income band, per status: ``[[income_max, amount], ...]`` (replaces the flat amounts).
     exemption_by_agi: dict[str, list[list[float]]] | None = None
     #: A deduction per child under 17 by income band, per status: ``[[income_low, income_high, amount], ...]``.
@@ -1138,15 +1183,17 @@ class InsuranceConfig(BaseInsuranceConfig):
 class RepaymentAssistancePlanConfig(StrictModel):
     """The Repayment Assistance Plan (RAP), the income-driven plan for federal loans from July 2026.
 
-    Annual payment = ``rate_step_percent`` percent x AGI for each full ``income_step`` of AGI, capped at
-    ``max_rate_percent`` percent (1% for $10,001-20,000 ... 10% above $100,000), with ``minimum_annual``
-    at or below the first step; less ``dependent_credit_monthly`` per dependent per month, floored
-    at ``minimum_monthly``. Interest the payment doesn't cover is waived; if principal falls by less
-    than ``principal_match_monthly`` in a month, the government makes up the difference (up to the
-    payment). The balance left after ``forgiveness_years`` of payments is forgiven.
+    A borrower has one payment for all their loans on the plan. Annual payment = ``rate_step_percent`` percent x AGI
+    for each ``income_step`` that AGI is above, capped at ``max_rate_percent`` percent (1% above $10,000, 2% above
+    $20,000 ... 10% above $100,000), with ``minimum_annual`` at or below the first step; less
+    ``dependent_credit_monthly`` per month for each dependent on the return. On a joint return the borrower pays their
+    share of it, by what each spouse owes on federal loans. It is never under ``minimum_monthly``. Interest the payment
+    doesn't cover is waived; if the loans' principal falls by less than ``principal_match_monthly`` in a month, the
+    government makes up the difference (up to the payment). The balance left on a loan after ``forgiveness_years`` of
+    payments is forgiven.
     """
 
-    # vintage: 2026, source: One Big Beautiful Bill Act (Repayment Assistance Plan), studentaid.gov
+    # vintage: 2026, source: 20 U.S.C. 1087e(q) (One Big Beautiful Bill Act), 34 CFR 685.209 (91 FR 23887)
     income_step: int = Field(default=10000, gt=0)
     rate_step_percent: float = Field(default=1.0, ge=0)
     max_rate_percent: float = Field(default=10.0, ge=0, le=100)
