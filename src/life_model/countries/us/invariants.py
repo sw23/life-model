@@ -45,10 +45,10 @@ def _contributions_by(ctx: YearContext) -> dict[str, dict[int, float]]:
 
 def contribution_limits(ctx: YearContext) -> list[Violation]:
     """Contributions stay within the year's limits: 402(g) elective deferrals (plus the age-50
-    catch-up) across a person's 401(k)s, 415(c) annual additions per plan (without the catch-up), the shared IRA limit (plus
-    the age-50 catch-up) and the HSA limit for the coverage (plus the age-55 catch-up), a twelfth of each for every
+    catch-up) across a person's 401(k)s, 415(c) annual additions per employer (the dollar limit, without the
+    catch-up), the shared IRA limit (plus the age-50 catch-up) and the HSA limit for the coverage (plus the age-55 catch-up), a twelfth of each for every
     month of HDHP coverage."""
-    from .accounts import regular_401k_deferrals
+    from .accounts import job_401k_catch_up_limit, regular_401k_deferrals
     from .agents.hsa import HealthSavingsAccount, HSAType
     from .agents.job401k import Job401kAccount
     from .agents.roth_ira import RothIRA
@@ -61,13 +61,21 @@ def contribution_limits(ctx: YearContext) -> list[Violation]:
     deferrals: dict[int, float] = {}
     ira: dict[int, float] = {}
     hsa: dict[int, tuple[float, list[tuple[float, int]]]] = {}
-    additions: dict[str, float] = {}
+    # By employer (a job's employer record, or a plan of its own): the 401(k)s, their deferrals and the other additions.
+    additions: dict[int | str, tuple[list[str], float, float]] = {}
+
+    def add_to_plan(label: str, deferred: float, other: float) -> None:
+        job = getattr(agents.get(label), "job", None)
+        employer = label if job is None else id(job.employer_pay)
+        labels, deferrals_there, others_there = additions.get(employer, ([], 0.0, 0.0))
+        labels = labels if label in labels else [*labels, label]
+        additions[employer] = (labels, deferrals_there + deferred, others_there + other)
+
     for label, by_person in _contributions_by(ctx).items():
         account = agents.get(label)
         total = sum(by_person.values())
         if isinstance(account, Job401kAccount):
-            # Catch-up deferrals are outside 415(c).
-            additions[label] = additions.get(label, 0.0) + regular_401k_deferrals(total, config)
+            add_to_plan(label, total, 0.0)
             for person_id, amount in by_person.items():
                 deferrals[person_id] = deferrals.get(person_id, 0.0) + amount
         elif isinstance(account, (TraditionalIRA, RothIRA)):
@@ -88,7 +96,7 @@ def contribution_limits(ctx: YearContext) -> list[Violation]:
             and entry.cause in (SELF_EMPLOYED_EMPLOYER_CAUSE, AFTER_TAX_401K_CAUSE)
         )
         if employer and entry.to_account is not None:
-            additions[entry.to_account] = additions.get(entry.to_account, 0.0) + entry.amount
+            add_to_plan(entry.to_account, 0.0, entry.amount)
 
     violations = []
 
@@ -114,10 +122,18 @@ def contribution_limits(ctx: YearContext) -> list[Violation]:
         limit = config.get_job_401k_contrib_limit(age if age is not None else 0)
         over(person_id, paid, limit, "401(k) elective deferrals (402(g))")
     annual_additions = config.get_job_401k_annual_additions_limit()
-    for label, paid in additions.items():
-        account = agents.get(label)
-        owner = getattr(getattr(account, "person", None), "unique_id", None)
-        over(owner, paid, annual_additions, f"{ctx.model.ledger.describe(label)} annual additions (415(c))", label)
+    for labels, deferred, other in additions.values():
+        person = getattr(agents.get(labels[0]), "person", None)
+        # Catch-up deferrals are outside 415(c).
+        catch_up = 0 if person is None else job_401k_catch_up_limit(person.age_in(ctx.year), config)
+        names = " and ".join(ctx.model.ledger.describe(label) for label in labels)
+        over(
+            getattr(person, "unique_id", None),
+            regular_401k_deferrals(deferred, catch_up) + other,
+            annual_additions,
+            f"{names} annual additions (415(c))",
+            labels[0] if len(labels) == 1 else None,
+        )
     for person_id, paid in ira.items():
         age = age_of(person_id)
         limit = config.retirement.ira.contribution_limit + (params.limit_ira_catch_up if age and age >= 50 else 0)

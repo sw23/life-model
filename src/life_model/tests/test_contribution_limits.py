@@ -7,7 +7,10 @@
 Notice 2025-67: deferrals 24,500, catch-up 8,000 or 11,250 at 60-63, annual additions 72,000, plan pay 360,000, Roth
 catch-up wages 150,000) and the rules:
 
-* IRC §414(v)(3)(A): a catch-up contribution does not count toward the §415(c) limit;
+* IRC §414(v)(3)(A): a catch-up contribution does not count toward the §415(c) limit; 26 CFR 1.414(v)-1(b)(1)(i): a
+  deferral that would pass that limit is one;
+* IRC §415(c)(1)(B): the limit is never more than the year's pay; 26 CFR 1.415(f)-1(a)(2): it is one for all the plans of
+  an employer;
 * Rev. Proc. 2021-30 §6.06(2): over the §415(c) limit, after-tax money is the first to go back;
 * IRC §401(a)(17): an employer matches at most the year's compensation limit of pay;
 * IRC §414(v)(7): the catch-up of someone the employer paid over the threshold the year before is Roth."""
@@ -96,6 +99,169 @@ class TestCatchUpOutsideAnnualAdditions(unittest.TestCase):
     def _add_match(model, account, amount):
         account.receive_match(amount)
         model.ledger.post(amount, "match", to_account=account, source="Co", cause="employer match")
+
+
+class TestDeferralsOverTheLimitAreCatchUp(unittest.TestCase):
+    """24,500 deferred is within the 402(g) limit, and part of it still becomes a catch-up contribution when the year's
+    additions would pass 72,000."""
+
+    def test_room_for_the_match(self):
+        # 300% of 24,500 is 73,500. 72,000 + the catch-up limit - 24,500 is left for it.
+        for age, match in ((45, 47_500), (52, 55_500), (61, 58_750)):
+            with self.subTest(age=age):
+                model, _, _ = _worker(age, 245_000, pretax_contrib_pct=10, match_tiers=[(300, 10)])
+                model.run()
+                self.assertEqual(_year(model), (24_500, 0, match, 0))
+
+    def test_room_for_after_tax_money(self):
+        for age, defer, after_tax in (
+            (45, 10, 72_000 - 24_500 - 9_800),
+            (52, 10, 80_000 - 24_500 - 9_800),
+            (52, 2, 72_000 - 4_900),  # all of the 4,900 deferred is catch-up; the match is 4,900
+        ):
+            with self.subTest(age=age, defer=defer):
+                model, _, _ = _worker(
+                    age, 245_000, pretax_contrib_pct=defer, after_tax_contrib_pct=50, match_tiers=[(100, 4)]
+                )
+                model.run()
+                self.assertEqual(_year(model), (245 * 10 * defer, 0, 2_450 * min(defer, 4), after_tax))
+
+    def test_a_high_earners_only_when_they_are_roth(self):
+        # IRC §414(v)(7)(A): their catch-up contributions have to be Roth.
+        for pretax, roth, room in ((10, 0, 72_000), (8, 2, 72_000 + 4_900), (5, 5, 80_000)):
+            with self.subTest(roth=roth):
+                model, _, _ = _worker(
+                    52, 245_000, start=2025, pretax_contrib_pct=pretax, roth_contrib_pct=roth, after_tax_contrib_pct=50
+                )
+                model.run()
+                self.assertEqual(_year(model), (2_450 * pretax, 2_450 * roth, 0, room - 24_500))
+
+    def test_a_solo_401k(self):
+        config = FinancialConfig()
+        config = config.year_view(config.tax_year(2026))
+        for catch_up, employer in ((0, 47_500), (8_000, 55_500)):
+            with self.subTest(catch_up=catch_up):
+                plan = self_employed_plan_contribution(
+                    385_000, 20_000, 25, config, elective_pretax_wanted=24_500, elective_room=24_500, catch_up=catch_up
+                )
+                self.assertEqual((plan.elective_pretax, plan.employer), (24_500, employer))
+
+
+class TestNoMoreThanThePay(unittest.TestCase):
+    def test_after_tax_money_leaves_room_for_the_match(self):
+        # 60,000 of pay: 24,500 deferred, 3,000 matched, 32,500 left. With a 6,000 bonus, 66,000 - 24,500 - 3,300.
+        for bonus, match, after_tax in ((0, 3_000, 32_500), (10, 3_300, 38_200)):
+            with self.subTest(bonus=bonus):
+                model, _, _ = _worker(
+                    45,
+                    60_000,
+                    bonus_pct=bonus,
+                    bonus_is_plan_pay=True,
+                    pretax_contrib_pct=50,
+                    after_tax_contrib_pct=100,
+                    match_tiers=[(100, 5)],
+                )
+                model.run()
+                self.assertEqual(_year(model), (24_500, 0, match, after_tax))
+
+    def test_a_part_time_job_deferred_whole(self):
+        # At 45 the deferrals are all of the 20,000. At 52, 8,000 of them is catch-up, which leaves room for the match.
+        for age, match in ((45, 0), (52, 1_000)):
+            with self.subTest(age=age):
+                model, _, _ = _worker(age, 20_000, pretax_contrib_pct=100, match_tiers=[(100, 5)])
+                model.run()
+                self.assertEqual(_year(model), (20_000, 0, match, 0))
+
+    def test_a_job_of_half_a_year(self):
+        # Six months at 5,000 are the year's pay: 30,000.
+        model, person, _ = _worker(45, 0)
+        job = Job(person, company="Half", salary=Salary(model, base_annual=60_000), end_year="2026-06")
+        Job401kAccount(job, pretax_contrib_pct=50, after_tax_contrib_pct=100, match_tiers=[(100, 5)], growth_pct=0)
+        model.run()
+        self.assertEqual(_year(model), (15_000, 0, 1_500, 13_500))
+
+    def test_the_worksheet_of_the_self_employed(self):
+        # Pub. 560 with 30,000 of net earnings (step 3): 24,500 deferred (step 9) leaves 5,500 (11), half of it 2,750 (12)
+        # for the employer's part, less than 20% of 30,000 (7). The most in all is 27,250 (19), not 30,000.
+        config = FinancialConfig()
+        config = config.year_view(config.tax_year(2026))
+        plan = self_employed_plan_contribution(
+            30_000, 0, 25, config, elective_pretax_wanted=30_000, elective_room=24_500, catch_up=0
+        )
+        self.assertEqual((plan.elective_pretax, plan.employer), (24_500, 2_750))
+        # At 52 the catch-up is outside that half, and all of it together is not more than the earnings.
+        plan = self_employed_plan_contribution(
+            30_000, 0, 25, config, elective_pretax_wanted=24_500, elective_room=32_500, catch_up=8_000
+        )
+        self.assertEqual((plan.elective_pretax, plan.employer), (24_500, 5_500))
+
+
+class TestOneEmployer(unittest.TestCase):
+    """A person's jobs at the same company are one employer."""
+
+    @staticmethod
+    def _second_job(model, person, salary, *, company="Co", start=None, **plan):
+        job = Job(person, company=company, salary=Salary(model, base_annual=salary), start_year=start)
+        return Job401kAccount(job, growth_pct=0, **plan)
+
+    def test_the_wages_of_all_jobs_count_for_the_roth_catch_up(self):
+        # 26 CFR 1.414(v)-2(b)(4)(i): 85,000 until June 2025 and 100,000 after a promotion are over 150,000 in all.
+        for company, catch_up in (("Co", 8_000), ("Other", 0)):
+            with self.subTest(company=company):
+                model, person, first = _worker(55, 170_000, start=2025, pretax_contrib_pct=20)
+                first.job.end = (2025, 6)
+                self._second_job(model, person, 200_000, company=company, start="2025-07", pretax_contrib_pct=20)
+                model.run()
+                self.assertEqual(_year(model), (32_500 - catch_up, catch_up, 0, 0))
+
+    def test_the_pretax_deferrals_of_all_jobs_count_for_it(self):
+        # 24,500 deferred by June: the rest of the year is catch-up, in the second plan too.
+        model, person, first = _worker(55, 245_000, start=2025, pretax_contrib_pct=20)
+        first.job.end = (2026, 6)
+        second = self._second_job(model, person, 245_000, start="2026-07", pretax_contrib_pct=20)
+        model.run()
+        self.assertEqual((second.pretax_balance, second.roth_balance), (0, 8_000))
+
+    def test_one_limit_for_both_plans(self):
+        plan = {"pretax_contrib_pct": 10, "after_tax_contrib_pct": 60, "match_tiers": [(100, 4)]}
+        for start, end, match in (("2026-07", (2026, 6), 12_000), (None, None, 24_000)):
+            for company, limits in (("Co", 1), ("Other", 2)):
+                with self.subTest(start=start, company=company):
+                    model, person, first = _worker(45, 300_000, **plan)
+                    first.job.end = end
+                    self._second_job(model, person, 300_000, company=company, start=start, **plan)
+                    model.run()
+                    paid = _year(model)
+                    self.assertEqual(paid[0], 24_500)
+                    self.assertEqual(paid[3], limits * 72_000 - 24_500 - paid[2])
+                    if start is not None:
+                        self.assertEqual(paid[2], match)
+
+    def test_after_tax_money_goes_back_from_the_first_plan(self):
+        # Nobody expects the second job, and the first plan has taken 72,000 by June. The second then takes 24,500 of
+        # deferrals and matches 6,000.
+        model, person, first = _worker(45, 300_000, after_tax_contrib_pct=60)
+
+        def change_jobs():
+            first.job.retire()
+            self._second_job(model, person, 300_000, pretax_contrib_pct=50, match_tiers=[(100, 4)])
+
+        LifeEvents(model, [LifeEvent(2026, "promotion", change_jobs, month=7)])
+        model.run()
+        self.assertEqual(_year(model), (24_500, 0, 6_000, 72_000 - 24_500 - 6_000))
+        self.assertAlmostEqual(first.after_tax_balance, 41_500, places=2)
+
+    def test_the_checker_adds_them_up(self):
+        model, person, _ = _worker(45, 300_000, checks="off", after_tax_contrib_pct=60)
+        self._second_job(model, person, 300_000)
+        second = person.jobs[-1].retirement_account
+        LifeEvents(
+            model,
+            [LifeEvent(2026, "extra", TestCatchUpOutsideAnnualAdditions._add_match, model, second, 500, month=12)],
+        )
+        model.run()
+        (over,) = [v for v in check_model(model) if v.invariant == "contribution_limits"]
+        self.assertEqual((round(over.amount, 2), over.account), (500, None))
 
 
 class TestAfterTaxMoneyComesLast(unittest.TestCase):

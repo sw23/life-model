@@ -882,7 +882,14 @@ class RunResult:
                 lines.append(f"- this year's {whose}balance due, payable next {month}: {in_system(accrued)}")
             elif accrued < 0:
                 lines.append(f"- this year's {whose}refund, due next {month}: {in_system(-accrued)}")
-        contributions = transfers[transfers["kind"].isin(["contribution", "rmd"])]
+        # What an inherited account pays out by its schedule, whether or not the bills need it (a draw for the bills is
+        # an event above).
+        scheduled = (
+            (transfers["kind"] == "withdrawal")
+            & transfers["from_account"].fillna("").str.match(r"^Inherited(Pretax|Roth)Account:")
+            & transfers["cause"].fillna("").str.endswith(" distribution")
+        )
+        contributions = transfers[transfers["kind"].isin(["contribution", "rmd"]) | scheduled]
         if not contributions.empty:
             lines += ["", "## Savings moves"]
             contributions = contributions.assign(_to=name_of(contributions, "to_name"))

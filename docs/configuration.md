@@ -545,19 +545,23 @@ Contribution limits are enforced per person per year and reset at year end:
 - `retirement.job_401k_contrib_limit` — the 402(g) elective-deferral limit (`base`, plus
   `catch_up_amount` from `catch_up_age`, or the larger `super_catch_up_amount` at ages 60-63), shared
   across all of a person's jobs, and the 415(c) `annual_additions_limit` that caps employee plus
-  employer money (including after-tax contributions) per plan. Catch-up deferrals, those into a plan
-  above `base`, are outside the 415(c) limit (§414(v)(3)(A)). The rest share it in this order: the
-  deferrals, the match, then after-tax contributions, which leave room for the deferrals and the match
+  employer money (including after-tax contributions) per employer, at no more than the year's pay there. Catch-up
+  deferrals are outside the 415(c) limit (§414(v)(3)(A)): from `catch_up_age`, those above `base` and those that
+  the 415(c) limit has no room for, together up to the year's catch-up amount (26 CFR 1.414(v)-1(b)(1)). The rest share
+  it in this order: the deferrals, the match, then after-tax contributions, which leave room for the deferrals and the match
   still to come that year at the current pay and elections. If more of them come (a deferral raised late in
   the year), after-tax money is returned. A `max` election is the room the year has left over the plan pay
   of the job's paychecks left (this month's included): set in January it is the limit over the year's pay,
   set mid-year it still reaches the limit by December when pay allows.
 - The employer match counts the year's plan pay up to `compensation_limit`. Without a true-up it stops with the
   paycheck in which the year's pay reaches the limit; the deferrals go on.
-- From 2026 the catch-up of someone whose job paid more than `roth_catch_up_wage_threshold` in payroll wages the year
+- Jobs with the same `company` are one employer, with one 415(c) limit and one wage test for the Roth catch-up. Jobs with
+  different `company` names count as separate employers, also where the law treats related companies, or two businesses
+  with one owner, as one (§414(b), (c)): give such jobs the same `company`.
+- From 2026 the catch-up of someone whose employer paid more than `roth_catch_up_wage_threshold` in payroll wages the year
   before is Roth: their pre-tax deferrals into the plan stop at `base`, and the rest goes to the Roth bucket, as a plan
   treats it (26 CFR 1.414(v)-2(c)(3)(i)(B)). Every modeled 401(k) takes Roth deferrals. (In a plan that does not, the law
-  allows these employees no catch-up: give them a contribution within `base`.) The wages are those the job paid in the
+  allows these employees no catch-up: give them a contribution within `base`.) The wages are those the employer paid in the
   run, so the rule starts in a run's second year, as in the second year with a new employer; a run that starts mid-year
   counts only the months it simulated. A solo 401(k) is not affected, since a business's profit is not wages.
 - `retirement.ira.contribution_limit` — one limit shared by a person's Roth and Traditional

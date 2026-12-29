@@ -105,15 +105,18 @@ def self_employed_plan_contribution(
     elective_pretax_wanted: float = 0.0,
     elective_roth_wanted: float = 0.0,
     elective_room: float = 0.0,
+    catch_up: float | None = None,
 ) -> PlanContribution:
     """Pub. 560's Deduction Worksheet for Self-Employed (SEP, or a solo 401(k) with deferrals).
 
     The employer contribution is the plan rate reduced for the self-employed (rate / (1 + rate): 25% ->
     20%) times net earnings after the SE-tax deduction (step 3), limited to the plan rate times the
-    §401(a)(17) compensation limit (step 6) and, with any elective deferrals, the §415(c) limit (step 8
-    and steps 9-21). Elective deferrals (a solo 401(k)) are limited to ``elective_room`` (the person's
-    402(g) room, catch-up included) and to the compensation; those above the 402(g) limit are catch-up contributions,
-    which the §415(c) limit does not count (§414(v)(3)(A); steps 16-19).
+    §401(a)(17) compensation limit (step 6). Elective deferrals (a solo 401(k)) come first, limited to
+    ``elective_room`` (the person's 402(g) room, catch-up included) and to the compensation. The employer contribution is
+    then limited by §415(c), to what the deferrals leave of the dollar limit (step 10) and to half of what they leave of
+    the compensation (steps 11 and 12: 100% of the pay, which the employer contribution itself lowers). Catch-up
+    contributions do not count for either (§414(v)(3)(A)): the deferrals above the 402(g) limit, and as much of
+    ``catch_up`` as would pass the §415(c) limit (26 CFR 1.414(v)-1(b)(1)(i)).
 
     Args:
         net_profit: Schedule C net profit (step 1).
@@ -123,6 +126,7 @@ def self_employed_plan_contribution(
         elective_pretax_wanted: Pre-tax deferral the owner elects (solo 401(k) only).
         elective_roth_wanted: Roth deferral the owner elects (solo 401(k) only).
         elective_room: Remaining 402(g) room for the person this year.
+        catch_up: The person's catch-up limit this year. When None: what is deferred above the 402(g) limit.
     """
     fin = _fin(config)
     compensation = max(0.0, net_profit - se_deduction)
@@ -135,10 +139,13 @@ def self_employed_plan_contribution(
     comp_limit = fin.tax.federal.compensation_limit
     if comp_limit is not None:
         employer = min(employer, comp_limit * rate)
-    additions_limit = fin.retirement.job_401k_contrib_limit.annual_additions_limit
-    room = max(0.0, min(elective_room, compensation - employer))
+    limits = fin.retirement.job_401k_contrib_limit
+    room = max(0.0, min(elective_room, compensation))
     pretax = min(max(elective_pretax_wanted, 0.0), room)
     roth = min(max(elective_roth_wanted, 0.0), room - pretax)
+    deferred = pretax + roth
+    regular = regular_401k_deferrals(deferred, max(0.0, deferred - limits.base) if catch_up is None else catch_up)
     # §415(c): employer money plus the regular deferrals.
-    employer = max(0.0, min(employer, additions_limit - regular_401k_deferrals(pretax + roth, fin)))
+    largest = min(limits.annual_additions_limit - regular, (compensation - regular) / 2, compensation - deferred)
+    employer = max(0.0, min(employer, largest))
     return PlanContribution(compensation=compensation, employer=employer, elective_pretax=pretax, elective_roth=roth)

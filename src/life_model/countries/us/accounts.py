@@ -60,6 +60,7 @@ __all__ = [
     "get_rmd_distribution_periods",
     "ira_contribution_limit",
     "job_401k_annual_additions_limit",
+    "job_401k_catch_up_limit",
     "job_401k_contrib_limit",
     "regular_401k_deferrals",
     "required_min_distrib",
@@ -83,10 +84,18 @@ def job_401k_annual_additions_limit(config: "FinancialConfig | None" = None) -> 
     return _fin(config).get_job_401k_annual_additions_limit()
 
 
-def regular_401k_deferrals(deferred: float, config: "FinancialConfig | None" = None) -> float:
-    """The part of a year's elective deferrals into one plan that counts toward its 415(c) limit: up to the 402(g) limit
-    without the catch-up. What is above it is a catch-up contribution, which 415(c) leaves out (IRC §414(v)(3)(A))."""
-    return min(deferred, _fin(config).retirement.job_401k_contrib_limit.base)
+def job_401k_catch_up_limit(age: int, config: "FinancialConfig | None" = None) -> int:
+    """The year's 414(v) catch-up limit for someone who reaches ``age`` (0 under 50)."""
+    fin = _fin(config)
+    return fin.get_job_401k_contrib_limit(age) - fin.retirement.job_401k_contrib_limit.base
+
+
+def regular_401k_deferrals(deferred: float, catch_up: float) -> float:
+    """The least of a year's elective deferrals with one employer that counts toward the 415(c) limit: all but the
+    ``catch_up`` the owner may have. A deferral is a catch-up contribution, which 415(c) leaves out (IRC §414(v)(3)(A)),
+    when it is above the 402(g) limit or when the year's additions would pass 415(c) with it (26 CFR
+    1.414(v)-1(b)(1)(i))."""
+    return max(0.0, deferred - catch_up)
 
 
 def federal_retirement_age(config: "FinancialConfig | None" = None) -> float:
@@ -201,8 +210,13 @@ US_RMD = RequiredWithdrawals(
 def died_with_minimums_due(owner, year: int, month: int) -> bool:
     """Whether a death of ``owner`` in ``month`` of ``year`` leaves that year's required minimum due (Treas. Reg.
     §1.401(a)(9)-5(c)(1)): only from the required beginning date on, April 1 of the year after the one in which they
-    reached the start age (§1.401(a)(9)-2(b)(1)). An owner who dies before it owes no minimum at all, whatever they
-    had already received (§1.401(a)(9)-2(a)(3)(ii)). A plan's later date for an employee who still works is not modeled."""
+    reached the start age (§1.401(a)(9)-2(b)(1)), which was 70½ for those born before July 1949 ((b)(2)(ii)). An owner
+    who dies before it owes no minimum at all, whatever they had already received (§1.401(a)(9)-2(a)(3)(ii)). A plan's
+    later date for an employee who still works is not modeled."""
+
+    if (owner.birth_year, owner.birth_month) < (1949, 7):
+        reached = owner.birth_year + 70 + (owner.birth_month > 6)
+        return (year, month) >= (reached + 1, 4)
 
     def reached_start_age_by(when: int) -> bool:
         return owner.age_in(when) >= US_RMD.start_age(owner, when)

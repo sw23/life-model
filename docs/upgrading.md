@@ -156,6 +156,20 @@ earned about 0.7%. Three-month Treasury bills averaged 3.4% from 1934 to Novembe
   one now counts toward the total of all, so splitting the money into several IRAs no longer changes what is paid out. A
   qualified charitable distribution larger than one IRA's minimum counts for the others too. A Roth conversion from one
   IRA first pays out what the total still lacks, not only that IRA's share. A 401(k)'s minimum stays its own.
+- **Deferrals that the 415(c) limit has no room for** count as catch-up from age 50, as those above the 402(g) limit do.
+  Someone of 52 who defers $24,500 and gets a large match, or makes after-tax contributions, can reach $80,000 in 2026; the
+  model stopped at $72,000. Someone who must make their catch-up as Roth gets the room only for Roth deferrals.
+- **Contributions to a 401(k)** are never more than the year's pay from that employer. On $60,000 of pay, half of it
+  deferred, with a 5% match and after-tax contributions as high as possible, $62,000 went in; now $60,000 does.
+- **A solo 401(k)** follows the IRS worksheet for the self-employed: the business adds at most half of what is left of the
+  earnings after the deferral. Net earnings of $30,000 with a deferral of $24,500 allow $27,250 in total instead of $30,000.
+- **Jobs with the same `company`** share one 415(c) limit ($72,000 in 2026, not that for each job), and the wages of all of
+  them decide whether the catch-up must be Roth. After a promotion in the middle of a year, each job was tested alone.
+- **An owner born before July 1949** had to start their minimum distributions by April 1 of the year after they turned
+  70½. If one born in March 1949 dies in February 2022, the heir now receives the rest of that year's minimum.
+- **`ira_distributions_gross`** on the tax return includes after-tax and Roth money, as line 4a of Form 1040 does. It
+  showed only the taxable part, plus charitable distributions. No tax changes.
+- **`explain`** lists what an inherited account pays out on its ten-year schedule, under "Savings moves".
 - **An employer's pension** is no longer taxed by Illinois or Pennsylvania. Only withdrawals from accounts were exempt, so
   a retiree in Illinois with a $48,000 pension paid $2,235 in 2025, and pays nothing now.
 - **Withdrawals before 59½** are taxed by Pennsylvania, and by Michigan even where the owner's birth year would allow its

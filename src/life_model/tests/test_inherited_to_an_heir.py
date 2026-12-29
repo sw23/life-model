@@ -25,9 +25,16 @@ from ..countries.us.agents.job401k import Job401kAccount
 from ..countries.us.agents.roth_ira import RothIRA
 from ..countries.us.agents.traditional_ira import TraditionalIRA
 from ..countries.us.filing_unit import USFilingUnit
-from ..countries.us.person_rules import distribute_inherited_pretax, inherited_taxable_capacity
+from ..countries.us.person_rules import (
+    distribute_inherited_pretax,
+    inherited_taxable_capacity,
+    withdraw_from_roth_iras,
+    withdraw_from_traditional_iras,
+)
+from ..countries.us.policies import convert_to_roth
 from ..countries.us.reconcile.reconciliation import reconcile
 from ..countries.us.tax.federal import FilingStatus
+from ..countries.us.tax.household import retirement_distributions
 from ..ledger import FlowKind
 from ..model import EventKind, LifeModel
 from ..people.family import Family
@@ -516,6 +523,51 @@ class TestReconciliation(unittest.TestCase):
         report = reconcile(HouseholdSpec.model_validate(data), 2026)
         boxes = [(item.line, item.simulated) for item in report.lines if "1099-R" in item.section]
         self.assertEqual([round(v) for _, v in boxes], [10_000, 8_000, 10_000, 8_000, 50_000, 0])
+
+
+class TestReportedInFull(unittest.TestCase):
+    """Form 1040 line 4a is the whole distribution, line 4b its taxable part; explain() names the money."""
+
+    def _heir(self):
+        model = _model(end=2027)
+        kim = _person(Family(model), "Kim", 45, spending=10_000, cash=100_000)
+        InheritedPretaxAccount(kim, 500_000, "Pat", basis=200_000, growth_pct=0)
+        InheritedRothAccount(kim, 30_000, "Pat", years=1, growth_pct=0)
+        return kim, model.run()
+
+    def test_the_untaxed_part_is_in_the_gross(self):
+        # A slice of 50,000, 60% of it taxable, and 30,000 of Roth money. None of it lowers a saver's credit.
+        kim, result = self._heir()
+        frame = result.tax_returns_frame().set_index("year")
+        self.assertAlmostEqual(frame.loc[2026, "ira_distributions_gross"], 80_000)
+        self.assertAlmostEqual(frame.loc[2026, "ira_distributions_taxable"], 30_000)
+        self.assertAlmostEqual(retirement_distributions(kim), 0)
+
+    def test_explain_lists_the_slice_and_the_last_payment(self):
+        text = self._heir()[1].explain(2026)
+        self.assertIn("- withdrawal: inherited IRA 10-year distribution → Kim's BankAccount (Bank): $50,000", text)
+        self.assertIn("- withdrawal: inherited Roth IRA final distribution → Kim's BankAccount (Bank): $30,000", text)
+
+    def test_the_owners_own(self):
+        # 40% of a traditional IRA is after-tax money: of 10,000 withdrawn and 20,000 converted, 18,000 is income.
+        model = _model(end=2026)
+        kim = _person(Family(model), "Kim", 65)
+        ira = TraditionalIRA(kim, balance=100_000, nondeductible_basis=40_000, growth_pct=0)
+        withdraw_from_traditional_iras(kim, 10_000)
+        convert_to_roth(kim, 20_000)
+        withdraw_from_roth_iras(kim, 5_000)
+        filed = model.run().tax_returns_frame().iloc[0]
+        self.assertAlmostEqual(filed["ira_distributions_gross"], 35_000)
+        self.assertAlmostEqual(filed["ira_distributions_taxable"], 18_000)
+        self.assertAlmostEqual(ira.balance, 70_000)
+
+    def test_a_lump_sum(self):
+        model, kim, pat = _estate(end=2026, mode="lump_sum")
+        TraditionalIRA(pat, balance=500_000, nondeductible_basis=200_000, growth_pct=0)
+        model.run()
+        (filed,) = [r for r in model.tax_returns.values() if kim.name in r.member_names]
+        self.assertAlmostEqual(filed.ira_distributions_gross, 500_000)
+        self.assertAlmostEqual(filed.ira_distributions_taxable, 300_000)
 
 
 if __name__ == "__main__":

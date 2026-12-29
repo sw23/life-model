@@ -36,7 +36,12 @@ from typing import TYPE_CHECKING, Any
 
 from ....tax.income import IncomeType
 from ....tax_returns import TaxReturns  # noqa: F401  (importable from here too)
-from ..income_rules import ledger_fica_wages, ledger_self_employment_income
+from ..income_rules import (
+    OTHER_UNTAXED_DISTRIBUTIONS,
+    UNTAXED_DISTRIBUTIONS,
+    ledger_fica_wages,
+    ledger_self_employment_income,
+)
 
 if TYPE_CHECKING:
     from ....tax_system import TaxResult
@@ -386,9 +391,9 @@ FIELD_DOCS: dict[str, str] = {
     "tax_exempt_interest": "Tax-exempt (municipal) interest; not in total income.",
     "ordinary_dividends": "Ordinary dividends (the model's dividends are all qualified).",
     "qualified_dividends": "Qualified dividends (taxed on the preferential schedule).",
-    "ira_distributions_gross": "IRA / 401k / inherited-account distributions, gross (qualified charitable "
-    "distributions included).",
-    "ira_distributions_taxable": "Taxable part of those distributions (all but qualified charitable distributions).",
+    "ira_distributions_gross": "IRA / 401k / inherited-account distributions, gross: after-tax and Roth money "
+    "and qualified charitable distributions included.",
+    "ira_distributions_taxable": "Taxable part of those distributions.",
     "pensions_and_annuities": "Taxable pension income and the taxable part of annuity payments.",
     "social_security_gross": "Social Security benefits received.",
     "social_security_taxable": "Taxable part of the benefits (IRC §86).",
@@ -551,7 +556,12 @@ def build_tax_return(unit: "USFilingUnit", taxes: "TaxesDue", payments: "dict | 
     distributions = sum(
         e.amount for e in entries if e.income_type == IncomeType.PRETAX_DISTRIBUTION and e.source != "hsa"
     )
-    # Qualified charitable distributions: on line 4a (gross) but not taxable (line 4b).
+    # On line 4a (gross) but not taxable (line 4b): qualified charitable distributions, after-tax and Roth money.
+    untaxed_distributions = sum(
+        member.income.memos.get(memo, 0.0)
+        for member in members
+        for memo in (UNTAXED_DISTRIBUTIONS, OTHER_UNTAXED_DISTRIBUTIONS)
+    )
     qcd = sum(e.gross for e in entries if e.income_type == IncomeType.PRETAX_DISTRIBUTION and e.source == "qcd")
     hsa_distributions = sum(
         e.amount for e in entries if e.income_type == IncomeType.PRETAX_DISTRIBUTION and e.source == "hsa"
@@ -667,7 +677,7 @@ def build_tax_return(unit: "USFilingUnit", taxes: "TaxesDue", payments: "dict | 
         tax_exempt_interest=tax_exempt_interest,
         ordinary_dividends=qualified_dividends,
         qualified_dividends=qualified_dividends,
-        ira_distributions_gross=distributions + qcd,
+        ira_distributions_gross=distributions + qcd + untaxed_distributions,
         ira_distributions_taxable=distributions,
         pensions_and_annuities=pensions,
         social_security_gross=ss_gross,
