@@ -128,13 +128,14 @@ Defaults differ between the spec and the core: the spec's spending `growth_pct` 
   those months sets the payment. A balance below the original schedule is a prepaid loan: it keeps
   the contract payment and pays off early. Without any of these, `current_balance=None` means a
   brand-new loan and `payment_monthly=None` the computed amortizing payment. Terms are in months
-  (`term_months`; `term_years` is sugar). A mortgage's `escrow_monthly` is subtracted from a
-  statement payment that includes it (the home's expenses pay the tax and insurance). A balance
-  **above** the original schedule (late payments, a deferral) is an error under the default
-  `schedule: contract`; when the statement is right, `schedule: statement` trusts the balance and
-  amortizes it at `payment_monthly`, else over `remaining_months`, else at the contract payment of
-  the original amount and term (paying off after the original maturity). The error's Fix names the
-  field combinations that validate.
+  (`term_months`; `term_years` is sugar). The last scheduled payment settles the loan: it also takes
+  what is left when that is less than another payment (a payment rounded to the cent leaves a
+  little). A mortgage's `escrow_monthly` is subtracted from a statement payment that includes it
+  (the home's expenses pay the tax and insurance). A balance **above** the original schedule (late
+  payments, a deferral) is an error under the default `schedule: contract`; when the statement is
+  right, `schedule: statement` trusts the balance and amortizes it at `payment_monthly`, else over
+  `remaining_months`, else at the contract payment of the original amount and term (paying off after
+  the original maturity). The error's Fix names the field combinations that validate.
 - **`seed=None`**: draw a fresh seed (reported as `RunResult.seed`); deterministic households give
   the same numbers either way.
 

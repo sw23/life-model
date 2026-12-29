@@ -253,6 +253,47 @@ class TestLoansInMonths(unittest.TestCase):
         payment = amortizing_payment(30000, 7.0, 72)
         self.assertAlmostEqual(loan.principal, scheduled_balance(30000, 7.0, payment, 12), places=6)
 
+    def _pay_off(self, loan):
+        payments = []
+        while loan.principal > 0:
+            payments.append(loan.service_month())
+        return payments
+
+    def test_the_last_payment_settles_what_rounding_the_payment_left(self):
+        """A note is due in full at maturity. 400,000 at 7.125% over 480 months is 2,522.125... a month; paid at
+        2,522.12, the last payment also takes the 14.49 the missing half cents grew to."""
+        for terms in ({"original_amount": 400000, "term_months": 480}, {"current_balance": 400000}):
+            with self.subTest(**terms):
+                loan = CarLoan(
+                    _person(_model()), rate_pct=7.125, payment_monthly=2522.12, remaining_months=480, **terms
+                )
+                payments = self._pay_off(loan)
+                self.assertEqual(len(payments), 480)
+                self.assertEqual({round(p, 2) for p in payments[:-1]}, {2522.12})
+                growth = 1.0059375**480
+                left = 400000 * growth - 2522.12 * (growth - 1) / 0.0059375
+                self.assertAlmostEqual(left, 14.49, places=2)
+                self.assertAlmostEqual(payments[-1], 2522.12 + left, places=4)
+                self.assertAlmostEqual(loan.stat_principal_payment_history[-1], payments[-1] / 1.0059375, places=4)
+
+    def test_a_payment_rounded_up_still_ends_with_a_smaller_one(self):
+        loan = CarLoan(_person(_model()), original_amount=25000, rate_pct=7.49, term_months=60, payment_monthly=500.85)
+        payments = self._pay_off(loan)
+        self.assertEqual(len(payments), 60)
+        self.assertLess(payments[-1], 500.85)
+
+    def test_a_loan_owing_more_than_a_payment_at_maturity_goes_on(self):
+        # 8.65 a month short of 1,798.65: the shortfall grows to about 8,700, some five payments.
+        loan = CarLoan(_person(_model()), original_amount=300000, rate_pct=6, term_months=360, payment_monthly=1790)
+        payments = self._pay_off(loan)
+        self.assertEqual(len(payments), 365)
+        self.assertEqual(round(max(payments), 2), 1790)
+
+    def test_a_smaller_payment_made_by_hand_is_not_raised(self):
+        loan = CarLoan(_person(_model()), original_amount=5000, rate_pct=6, term_months=1)
+        self.assertEqual(loan.make_payment(1000), 1000)
+        self.assertAlmostEqual(loan.principal, 4025, places=6)
+
     def test_length_years_and_term_months_must_agree(self):
         model = _model()
         with self.assertRaises(ValueError):
