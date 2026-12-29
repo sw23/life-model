@@ -11,8 +11,8 @@ The amounts shown come from one version of the package. Yours can differ a littl
 updated between releases.
 
 :::{tip}
-To fill in a form instead, use the [web app](https://sw23.github.io/life-model/), which has the same example under
-"Start from". Its "Open file" and "Save file" buttons read and write the file that this page works with.
+To fill in a form instead, [use the web app](web-app.md), which has the same example. With life-model 0.7.0 or later,
+the files it saves work with the commands on this page.
 :::
 
 ## 1. Copy an example household

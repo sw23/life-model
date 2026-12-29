@@ -26,7 +26,8 @@ with nothing to install. The simulation runs in your browser, and the household 
 
 [![The web app, with a household's form beside its results](https://raw.githubusercontent.com/sw23/life-model/main/img/web-app.png)](https://sw23.github.io/life-model/)
 
-It saves a household as a YAML file, which the command line and Python below can run too.
+[Using the web app][web-app] explains the form and the results. A household saved from it also runs with the command
+line and Python below, from version 0.7.0 on.
 
 ## Features
 
@@ -104,6 +105,7 @@ The full documentation, with the API reference, is at [life-model.readthedocs.io
 
 | Guide | What it covers |
 |---|---|
+| [Using the web app][web-app] | Filling in the form, reading the results and trying a change |
 | [Modeling a household][modeling-a-household] | The whole workflow, from statements to results |
 | [Command line, Python and MCP][cli] | Every command, function and tool |
 | [Household spec][household-spec] | Every field, with units and defaults |
@@ -138,6 +140,7 @@ If you use this package in your research, please cite it with the version you ra
 
 <!-- Full addresses: PyPI shows this file too, and relative links break there. -->
 [features]: https://github.com/sw23/life-model/blob/main/docs/features.md
+[web-app]: https://github.com/sw23/life-model/blob/main/docs/web-app.md
 [upgrading]: https://github.com/sw23/life-model/blob/main/docs/upgrading.md
 [household-spec]: https://github.com/sw23/life-model/blob/main/docs/household-spec.md
 [cli]: https://github.com/sw23/life-model/blob/main/docs/cli.md

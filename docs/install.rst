@@ -2,7 +2,7 @@
 Installation
 ============
 
-The `web app <https://sw23.github.io/life-model/>`_ needs no installation. This page is for using life-model from
+The :doc:`web app <web-app>` needs no installation. This page is for using life-model from
 the command line or Python.
 
 The package needs Python 3.12 or newer. Install the latest release from PyPI:

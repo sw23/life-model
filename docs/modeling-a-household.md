@@ -5,8 +5,8 @@ any year and a comparison of a decision. It uses only the `life-model` command l
 [cli.md](cli.md)); the same steps work from Python with `life_model.run/validate/explain/compare`.
 The example is the synthetic `married_homeowners` household that ships with the package.
 
-The [web app](https://sw23.github.io/life-model/) is another way to start a spec: fill in its form and choose "Save file".
-The form covers the common cases, and the saved file can be completed by hand with the fields below.
+The [web app](web-app.md) is another way to start a spec: fill in its form and choose "Save file". The form covers the
+common cases, and the saved file, which needs life-model 0.7.0 or later, can be completed by hand with the fields below.
 
 ## Where files go
 

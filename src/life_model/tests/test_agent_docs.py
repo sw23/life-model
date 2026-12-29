@@ -6,7 +6,7 @@
 """The docs that travel with the repo stay true.
 
 * every scenario name used in docs, the README and docstrings resolves via ``list_scenarios()``;
-* docs/configuration.md lists every packaged scenario;
+* docs/configuration.md lists every packaged scenario, and docs/web-app.md names controls that the web app has;
 * the generated constructor cheat sheet is current, and so are the support matrix and feature tables in
   docs/countries.md;
 * AGENTS.md, llms.txt and the docs link only to files that exist;
@@ -83,6 +83,16 @@ class TestScenarioNames(unittest.TestCase):
         section = configuration.split("## Authoring scenarios", 1)[1].split("\n## ", 1)[0]
         missing = [name for name in list_scenarios() if f"`{name}`" not in section]
         self.assertEqual(missing, [])
+
+
+class TestWebAppGuide(unittest.TestCase):
+    def test_the_controls_it_names_exist(self):
+        """Every bold phrase in docs/web-app.md is text that the web app shows."""
+        named = set(re.findall(r"\*\*(.+?)\*\*", (REPO_ROOT / "docs" / "web-app.md").read_text(encoding="utf-8")))
+        self.assertIn("Save file", named)
+        sources = [p for p in (REPO_ROOT / "web" / "src").rglob("*.ts*") if ".test." not in p.name]
+        app = "\n".join(p.read_text(encoding="utf-8") for p in sources)
+        self.assertEqual(sorted(name for name in named if name not in app), [])
 
 
 class TestGeneratedCheatsheet(unittest.TestCase):

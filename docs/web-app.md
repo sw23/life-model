@@ -1,0 +1,102 @@
+# Using the web app
+
+The [web app](https://sw23.github.io/life-model/) builds a household in a form and simulates it as you type. There is
+nothing to install and no account to make: the simulation runs in your browser, and your household is never uploaded.
+
+The first visit downloads about 22 MB, so the simulator takes a moment to start. You can edit the household meanwhile.
+
+![The web app, with a household's form beside charts of its net worth, income and costs](../img/web-app.png)
+
+## 1. Start a household
+
+The app opens with a new household: one person, with a job, a bank account and a brokerage account. Replace its numbers
+with yours, or choose an example under **Start from…** to look around first.
+
+The form is on the left, and the results are on the right. Every edit runs the simulation again.
+
+## 2. Fill in the form
+
+**Household** has the years to simulate, and **Yearly growth**: how fast investments, prices, pay and home values rise.
+Small changes to these rates make a large difference over decades.
+
+Each person has a card of their own. Use **+ Add a person** for a spouse or partner, then tick the box under Household
+if they are married, since that changes their taxes. These fields are easy to get wrong:
+
+| Field | What to enter |
+|---|---|
+| **Yearly spending** | Living costs only. Housing, debt payments, taxes, medical costs, health insurance and children are added from their own fields. Each person's spending adds up, so split the household's budget or give it all to one person. |
+| **State** | Your state. **Other** uses a flat rate, for states the model does not have yet. |
+| **Social Security at** | The age when benefits start, from 62 to 70. |
+| **Social Security at full retirement age** | The monthly amount on your statement from [ssa.gov](https://www.ssa.gov/myaccount/). Left empty, it is estimated from the person's pay. |
+| **Spare cash goes to** | Where money that is not spent goes. In the bank it hardly grows. |
+| **Their own insurance** | What health insurance costs between retirement and Medicare at 65. Without it, an early retirement looks better than it is. |
+
+**Events** are what changes along the way: buying or selling a home, a new salary, a move to another state, or a large
+expense. Each happens in a year or at an age.
+
+## 3. Read the results
+
+The figures at the top sum up the whole simulation, and the charts below show each year.
+
+- **Years with unpaid bills** is the one to look at first. If it is 0, the household can pay for everything under these
+  assumptions. If the money runs out for good, a notice says in which year, and the charts stop there.
+- **Show money in** switches between the first year's dollars and each year's own. The first year's dollars are easier to
+  judge: $6.7 million in 2072 is worth $1.7 million in 2026.
+- A line such as "2 assumptions to check" appears when the simulator had to assume something that matters. Open it to
+  see what, and how to replace the assumption.
+- **All years as a table** has the exact amounts.
+
+Click a year on a chart to see what happened in it: where the money came from, which bills it paid, and how the tax was
+worked out. These details are always in that year's own dollars.
+
+![The charts with 2035 selected, and the start of what happened in that year](../img/web-app-year.png)
+
+## 4. Try a change
+
+To see what a decision costs, note the results, change one field, and look again. In the "Married homeowners" example,
+change John's **Retires at** from 60 to 58:
+
+| In 2026 dollars | Retires at 60 | Retires at 58 |
+|---|---|---|
+| Net worth in 2072 | $1,732,850 | $1,654,203 |
+| Taxes paid | $334.2K | $306.2K |
+| Years with unpaid bills | 0 | 0 |
+
+The figures at the top are rounded, and show $1.7M both times, so take the net worth from the table. Your amounts can
+differ a little, since tax data and rules are updated.
+
+The app shows one household at a time and has no undo for your own edits. Use **Save file** before a larger change, and
+**Open file** to go back.
+
+:::{note}
+The simulation uses the same growth every year unless the household says otherwise, and real markets do not. A plan
+that only just works here may fail in practice. The command line's `montecarlo` tests a saved household against
+[uncertain markets](quickstart.md#6-test-it-against-uncertain-markets).
+:::
+
+## Save your household
+
+The app keeps your household in this browser, so it is there on your next visit. Clearing the browser's data deletes it,
+and some private windows do not keep it at all. **Save file** downloads a copy, which **Open file** reads on any computer.
+The file holds everything you entered, so store it as you would a bank statement.
+
+## Go beyond the form
+
+The form covers the common cases. **Edit as text** shows the whole household as YAML, where you can add what the form has
+no field for, such as a pension, life insurance or stock compensation. The [household spec](household-spec.md) describes
+every field. The form keeps what you add there.
+
+The saved file also works with the [command line and Python](cli.md), which need life-model 0.7.0 or later to read it:
+
+```bash
+life-model run married-homeowners.yaml
+life-model compare married-homeowners.yaml --set 'people[john].retirement_age=58'
+```
+
+The app opens files made for older versions too, and converts them.
+
+## Use it with an AI agent
+
+In a browser with [WebMCP](https://developer.chrome.com/docs/ai/webmcp), an AI agent that you run can read the household
+and its results, explain a year, and make changes, which you can undo. What the agent reads goes to its provider.
+[More about the tools](https://github.com/sw23/life-model/blob/main/web/README.md#ai-agents).

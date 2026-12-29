@@ -40,7 +40,7 @@ browser, with nothing to install. The household stays on your computer.
    :alt: The web app, with a household's form beside charts of its net worth, income and costs
    :target: https://sw23.github.io/life-model/
 
-"Save file" writes the household as YAML, which the command line and Python can run too.
+:doc:`web-app` explains the form and the results, and how to try a change.
 
 A first run with the package
 ============================
@@ -140,7 +140,7 @@ If you use life-model in your research, please cite it with the version you ran,
    :hidden:
    :caption: Getting started
 
-   Web app <https://sw23.github.io/life-model/>
+   Using the web app <web-app>
    Installation <install>
    Quickstart <quickstart>
    What life-model covers <features>
