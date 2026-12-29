@@ -3,9 +3,9 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""Put the wheels the web app runs in ``web/public/wheels``: life-model, built from this checkout, Mesa and NetworkX.
+"""Put the wheels the web app runs in ``web/public/wheels``: life-model, built from this checkout, and Mesa.
 
-The other dependencies come with Pyodide, whose own NetworkX would bring matplotlib (10 MB) with it. Run it with Python 3.12 or later: ``python web/scripts/build_wheels.py``.
+The other dependencies come with Pyodide. NetworkX is left out: Mesa does without it, and life-model does not use it. Run it with Python 3.12 or later: ``python web/scripts/build_wheels.py``.
 """
 
 import json
@@ -16,7 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 WHEELS = ROOT / "web" / "public" / "wheels"
-DOWNLOADED = ("mesa==3.5.5", "networkx==3.6.1")
+DOWNLOADED = ("mesa==3.5.5",)
 
 
 def pip(*args: str) -> None:
@@ -31,7 +31,7 @@ def main() -> None:
     pip("wheel", "--quiet", "--no-deps", "--wheel-dir", str(WHEELS), str(ROOT))
     pip("download", "--quiet", "--no-deps", "--only-binary=:all:", "--dest", str(WHEELS), *DOWNLOADED)
     names = sorted(path.name for path in WHEELS.glob("*.whl"))
-    (WHEELS / "manifest.json").write_text(json.dumps(names, indent=2) + "\n", encoding="utf-8")
+    (WHEELS / "manifest.json").write_text(json.dumps({"wheels": names}, indent=2) + "\n", encoding="utf-8")
     print("\n".join(names))
 
 

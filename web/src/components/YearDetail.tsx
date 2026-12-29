@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import type { Engine, RunOutcome } from "../engine/types";
 
 interface Props {
-  engine: Engine;
+  /** Null until the simulator has run the household. */
+  engine: Engine | null;
   /** The run on screen: a new one is explained again. */
   outcome: RunOutcome;
   year: number;
@@ -19,6 +20,7 @@ export function YearDetail({ engine, outcome, year, years, onSelect }: Props) {
     section.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, []);
   useEffect(() => {
+    if (!engine) return setText("The details appear here once the simulator has started.");
     let current = true;
     engine.explain(year).then(
       (explanation) => current && setText(explanation),

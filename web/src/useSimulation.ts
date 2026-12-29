@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Engine, RunOutcome } from "./engine/types";
+import type { Engine, Run, RunOutcome } from "./engine/types";
 import type { Household } from "./household/types";
 
 const DELAY_MS = 350;
@@ -9,17 +9,15 @@ export interface Simulation {
   household: Household | null;
   /** The newest outcome, which may be a list of errors. */
   outcome: RunOutcome | null;
-  /** The newest outcome that has results. */
-  results: RunOutcome | null;
+  /** The newest run that has results. */
+  completed: Run | null;
   error: string | null;
-  /** Whether `results` is from an earlier version of the household. */
-  stale: boolean;
 }
 
 /** Simulate the household a moment after each edit. Edits made during a run are simulated once, at the latest. */
 export function useSimulation(engine: Engine | null, household: Household): Simulation {
   const [last, setLast] = useState<{ household: Household; outcome: RunOutcome | null; error: string | null } | null>(null);
-  const [good, setGood] = useState<{ household: Household; outcome: RunOutcome } | null>(null);
+  const [completed, setCompleted] = useState<Run | null>(null);
   const next = useRef<Household | null>(null);
   const busyWith = useRef<Engine | null>(null);
 
@@ -35,7 +33,7 @@ export function useSimulation(engine: Engine | null, household: Household): Simu
         try {
           const outcome = await engine.run(current);
           setLast({ household: current, outcome, error: null });
-          if (outcome.nominal) setGood({ household: current, outcome });
+          if (outcome.nominal) setCompleted({ household: current, outcome });
         } catch (error) {
           setLast({ household: current, outcome: null, error: (error as Error).message });
         }
@@ -48,8 +46,7 @@ export function useSimulation(engine: Engine | null, household: Household): Simu
   return {
     household: last?.household ?? null,
     outcome: last?.outcome ?? null,
-    results: good?.outcome ?? null,
+    completed,
     error: last?.error ?? null,
-    stale: good !== null && good.household !== household,
   };
 }

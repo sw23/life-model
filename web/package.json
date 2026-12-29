@@ -5,6 +5,7 @@
   "license": "MIT",
   "scripts": {
     "wheels": "python3 scripts/build_wheels.py",
+    "warm-start": "node scripts/warm_start.mjs",
     "dev": "vite",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -13,7 +14,7 @@
     "smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {
-    "pyodide": "^314.0.8",
+    "pyodide": "314.0.8",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
