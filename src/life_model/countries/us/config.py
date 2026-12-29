@@ -525,7 +525,8 @@ class FederalTaxConfig(StrictModel):
     # ordinary ``[lower, upper, rate]`` bracket shape so the same marginal engine applies.
     capital_gains: TaxBracketsConfig = Field(default_factory=_default_capital_gains_brackets)
     niit: NIITConfig = Field(default_factory=NIITConfig)
-    # Capital loss deductible against ordinary income each year; the remainder carries forward.
+    # Capital loss deductible against ordinary income each year (half on a separate return); the remainder carries
+    # forward.
     # vintage: statutory, source: IRC §1211(b) / IRS Topic 409 (not inflation-indexed since 1978)
     capital_loss_ordinary_offset: int = Field(default=3000, ge=0)
     # Itemized-deduction limits (defaults let existing configs load without these keys).

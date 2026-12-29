@@ -286,10 +286,60 @@ class TestNIIT(unittest.TestCase):
         self.assertEqual(person.income.net_investment_income, 12500)
 
 
+class TestNetInvestmentIncomeWithALoss(unittest.TestCase):
+    """The net capital loss deducted against other income (§1211(b)) lowers net investment income: Treas. Reg.
+    §1.1411-4(d)(3)(ii), Example 1; Form 8960 line 5a takes the loss from Form 1040 line 7a."""
+
+    LT = IncomeType.LONG_TERM_CAPITAL_GAIN
+
+    def setUp(self):
+        self.model = LifeModel(start_year=2025, end_year=2025)
+
+    def _niit(self, status, *people):
+        from ..countries.us.filing_unit import USFilingUnit
+
+        unit = USFilingUnit(list(people), status)
+        unit._apply_capital_loss_netting()
+        return unit.get_income_taxes_due().niit
+
+    def _earner(self, wages, interest, *gains):
+        person = _person(self.model)
+        person.income.add_wages(ordinary_amount=wages, fica_wages=wages)
+        person.income.add(IncomeType.INTEREST, interest)
+        for gain in gains:
+            person.income.add(self.LT, gain)
+        return person
+
+    def test_the_example_in_the_regulation(self):
+        # Wages 300,000, interest 5,000, a 40,000 loss and a 10,000 gain: 3.8% x (5,000 - 3,000).
+        person = self._earner(300000, 5000, -40000, 10000)
+        self.assertAlmostEqual(self._niit(FilingStatus.SINGLE, person), 76.0, places=6)
+
+    def test_a_separate_filer(self):
+        person = self._earner(300000, 5000, -40000)
+        self.assertAlmostEqual(self._niit(FilingStatus.MARRIED_FILING_SEPARATELY, person), 0.038 * 3500, places=6)
+
+    def test_never_below_zero(self):
+        person = self._earner(300000, 1000, -40000)
+        self.assertEqual(self._niit(FilingStatus.SINGLE, person), 0)
+
+    def test_one_spouses_loss_lowers_the_others_investment_income(self):
+        a, b = self._earner(300000, 0, -40000), self._earner(0, 20000)
+        a.get_married(b)
+        self.assertAlmostEqual(self._niit(FilingStatus.MARRIED_FILING_JOINTLY, a, b), 0.038 * 17000, places=6)
+
+    def test_one_spouses_loss_lowers_the_others_gain(self):
+        a, b = self._earner(300000, 0, -10000), self._earner(0, 0, 15000)
+        a.get_married(b)
+        self.assertAlmostEqual(self._niit(FilingStatus.MARRIED_FILING_JOINTLY, a, b), 0.038 * 5000, places=6)
+
+
 class TestCapitalLosses(unittest.TestCase):
     """Losses net against gains, offset $3,000 of ordinary income, and carry forward."""
 
-    def _settle(self, person: Person) -> TaxUnit:
+    def _settle(self, person: Person, status: FilingStatus | None = None) -> TaxUnit:
+        if status is not None:
+            person.filing_status = status
         unit = TaxUnit([person])
         unit._apply_capital_loss_netting()
         return unit
@@ -307,6 +357,28 @@ class TestCapitalLosses(unittest.TestCase):
         # Exactly $3,000 offsets ordinary income; the other $7,000 carries forward.
         self.assertAlmostEqual(self.person.income.ordinary_taxable, 97000.0, places=6)
         self.assertAlmostEqual(self.person.capital_loss_carryforward, 7000.0, places=6)
+
+    def test_a_separate_filer_deducts_half_as_much(self):
+        # IRC §1211(b)(1): $1,500 for a married individual filing a separate return (Schedule D line 21).
+        self.person.income.add_wages(ordinary_amount=100000, fica_wages=100000)
+        self.person.income.add(IncomeType.LONG_TERM_CAPITAL_GAIN, -10000)
+        self._settle(self.person, FilingStatus.MARRIED_FILING_SEPARATELY)
+        self.assertAlmostEqual(self.person.income.ordinary_taxable, 98500.0, places=6)
+        self.assertAlmostEqual(self.person.capital_loss_carryforward, 8500.0, places=6)
+
+    def test_a_state_that_starts_from_federal_income_follows_a_separate_filers_limit(self):
+        from ..countries.us.filing_unit import USFilingUnit
+
+        for state in ("CA", "NY", "IL", "OH", "GA", "NC", "MI", "VA", "AZ", "IN", "MO", "MD"):
+            with self.subTest(state=state):
+                model = LifeModel(start_year=2025, end_year=2025)
+                person = _person(model)
+                person.state = state
+                person.income.add_wages(ordinary_amount=60000, fica_wages=60000)
+                person.income.add(IncomeType.LONG_TERM_CAPITAL_GAIN, -20000)
+                unit = USFilingUnit([person], FilingStatus.MARRIED_FILING_SEPARATELY)
+                unit._apply_capital_loss_netting()
+                self.assertAlmostEqual(unit.get_income_taxes_due().state_detail.income, 58500)
 
     def test_losses_cancel_the_years_gains_first(self):
         self.person.income.add(IncomeType.LONG_TERM_CAPITAL_GAIN, 4000)
@@ -437,18 +509,26 @@ class TestShortAndLongTermNetting(unittest.TestCase):
 
         self.person.income.add_wages(ordinary_amount=90000, fica_wages=90000)
         self.person.income.add(IncomeType.QUALIFIED_DIVIDEND, 10000)
-        for realized, sale in (((0, 0), (-20000, 50000)), ((-20000, 0), (0, 50000)), ((0, 0), (50000, -20000))):
-            with self.subTest(realized=realized, sale=sale):
+        single, separate = FilingStatus.SINGLE, FilingStatus.MARRIED_FILING_SEPARATELY
+        for status, realized, sale in (
+            (single, (0, 0), (-20000, 50000)),
+            (single, (-20000, 0), (0, 50000)),
+            (single, (0, 0), (50000, -20000)),
+            (separate, (0, 0), (0, -20000)),
+        ):
+            with self.subTest(status=status, realized=realized, sale=sale):
+                self.person.filing_status = status
                 before = len(self.person.income.entries)
                 for kind, amount in zip((self.ST, self.LT), realized):
                     self.person.income.add(kind, amount)
                 entries = [(self.person, IncomeEntry(kind, amount)) for kind, amount in zip((self.ST, self.LT), sale)]
-                preview = USFilingUnit([self.person], FilingStatus.SINGLE).taxes_with_sale(entries)
+                preview = USFilingUnit([self.person], status).taxes_with_sale(entries)
                 for kind, amount in zip((self.ST, self.LT), sale):
                     self.person.income.add(kind, amount)
                 self._net()
-                settled = USFilingUnit([self.person], FilingStatus.SINGLE).get_income_taxes_due().total
+                settled = USFilingUnit([self.person], status).get_income_taxes_due().total
                 self.assertAlmostEqual(preview, settled, places=6)
+                self.person.capital_loss_carryforward = 0
                 del self.person.income.entries[before:]
                 self.person.income.touch()
 

@@ -107,6 +107,13 @@ def capital_gains_tax(
     return min(preferential_tax, at_ordinary_rates)
 
 
+def capital_loss_limit(filing_status: FilingStatus, config: "FinancialConfig | None" = None) -> float:
+    """The net capital loss a return deducts against other income in a year (IRC §1211(b)(1), Schedule D line 21):
+    half as much on a separate return."""
+    limit = _fin(config).tax.federal.capital_loss_ordinary_offset
+    return limit / 2 if filing_status == FilingStatus.MARRIED_FILING_SEPARATELY else limit
+
+
 def net_investment_income_tax(
     net_investment_income: float,
     magi: float,
@@ -121,7 +128,7 @@ def net_investment_income_tax(
     fiscal drag that creates is a genuine feature of the statute, not a modeling shortcut.
 
     Args:
-        net_investment_income: Interest, dividends, and capital gains for the year.
+        net_investment_income: Interest, dividends and capital gains for the year, less the net capital loss deducted.
         magi: Modified adjusted gross income (a pre-deduction figure).
         filing_status: Filing status of the unit.
         config: Per-model config. Defaults to the packaged defaults.

@@ -412,7 +412,7 @@ leaves them fixed even where the year table carries them:
 - `senior_deduction_amount` — $6,000 per person 65+, 2025–2028 only (the sunset years are
   `tax.federal.senior_deduction.first_year`/`last_year`).
 - `tax.federal.capital_loss_ordinary_offset` — the $3,000 annual capital-loss
-  deduction against ordinary income, unchanged since 1978.
+  deduction against ordinary income, unchanged since 1978. A separate return gets half.
 
 The SALT cap follows its own statute past the table (`tax.federal.salt_cap_statute`):
 OBBBA §70120 raises the cap and the phase-down threshold 1% a year through 2029, and from

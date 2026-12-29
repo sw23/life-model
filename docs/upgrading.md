@@ -107,6 +107,12 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
 - **A separate return's cap on state and local taxes** is half of what the income phase-down leaves of the full cap.
   The phase-down came off half the cap, so it fell twice as fast: with $300,000 of income in 2025 the cap was $5,000 in
   place of $12,500.
+- **A separate return deducts up to $1,500 of net capital loss** a year against other income, not $3,000. The rest carries
+  forward, so a $30,000 loss leaves $28,500 for later years where it left $27,000. State tax follows where the state
+  starts from federal income.
+- **The net investment income tax** counts the net capital loss that the return deducts: a high earner with $20,000 of
+  interest and a large loss pays it on $17,000, $646 in place of $760. On a joint return, one spouse's loss now also
+  lowers the other's investment income.
 - **Long-term gains and qualified dividends** are never taxed above the ordinary rates. The 15% rate starts a little
   below the end of the 12% bracket, so gains between the two paid up to $57 too much on a joint return in 2026.
 - **A business loss** now lowers later years' tax. What the year's wages and other business income do not absorb is a net

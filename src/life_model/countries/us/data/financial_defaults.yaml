@@ -74,7 +74,8 @@ tax:
       single: 200000
       married_filing_jointly: 250000
       head_of_household: 200000
-    # vintage: statutory, source: IRC §1211(b) / IRS Topic 409 (not inflation-indexed since 1978)
+    # vintage: statutory, source: IRC §1211(b) / IRS Topic 409 (not inflation-indexed since 1978);
+    # half on a separate return
     capital_loss_ordinary_offset: 3000
     # vintage: 2026, source: IRC §163(h)(3) (TCJA acquisition-debt limit)
     mortgage_interest_debt_limit: 750000
