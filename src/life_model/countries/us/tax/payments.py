@@ -10,7 +10,10 @@
   :class:`FlatWithholding` (a percent of taxable wages or dollars a month). Federal income tax uses IRS Pub.
   15-T's percentage method for automated payroll (Worksheet 1A) on each monthly paycheck's taxable wages
   (gross less pre-tax deferrals and cafeteria-plan items), with bonuses and RSU vests withheld as
-  supplemental wages (Pub. 15 section 7: 22%, 37% over $1,000,000 of the year's supplemental wages). Social
+  supplemental wages (Pub. 15 section 7: 22%, 37% over $1,000,000 of the year's supplemental wages). The 22% needs
+  income tax withheld by the employer from the employee's regular wages this year or last; without it the bonus is
+  withheld on as one paycheck with the month's salary, less the tax on the salary alone (the aggregate method). In a
+  run's first year only that year is known. Social
   Security (6.2% up to the wage base) and Medicare (1.45%, plus 0.9% on the employer's wages over
   $200,000) are withheld per employer, so two employers can over-withhold Social Security (credited on
   Schedule 3 line 11). State income tax is withheld where the state pack has a rate or brackets: the pack's
@@ -27,6 +30,7 @@
 """
 
 import datetime
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -131,7 +135,7 @@ def derived_withholding_table(config: "FinancialConfig", status: str, *, checkbo
     """The Pub. 15-T annual percentage method table built from the year's brackets and standard deduction
     (how the published tables are made: the standard schedule is the rate schedule shifted up by the
     standard deduction less Step 1g's amount; the Step 2 checkbox schedule is the rate schedule halved,
-    shifted by half the standard deduction). Used for projected years; it reproduces the published 2024-2026
+    shifted by half the standard deduction). Used for projected years; it reproduces the published 2022-2026
     tables (thresholds of the checkbox schedules rounded to the dollar)."""
     from .federal import FilingStatus
 
@@ -203,16 +207,37 @@ def federal_withholding(
     return per_period + policy.extra_monthly * 12 / periods  # 4a-4b
 
 
-def supplemental_withholding(amount: float, supplemental_ytd: float, config: "FinancialConfig") -> float:
-    """Federal withholding on ``amount`` of supplemental wages (a bonus, an RSU vest) when the employee has
-    already been paid ``supplemental_ytd`` of them this year (Pub. 15 section 7: the optional flat rate, and
-    the mandatory rate on the year's supplemental wages over $1,000,000)."""
+def supplemental_withholding(
+    amount: float,
+    supplemental_ytd: float,
+    config: "FinancialConfig",
+    *,
+    aggregate: Callable[[float], float] | None = None,
+) -> float:
+    """Federal withholding on ``amount`` of supplemental wages (a bonus, an RSU vest) when the employer has
+    already paid the employee ``supplemental_ytd`` of them this year (Pub. 15 section 7): the mandatory rate on the
+    part of the year's supplemental wages over $1,000,000, and the optional flat rate on the rest, or
+    ``aggregate(rest)`` (:func:`aggregate_withholding`) where the flat rate is not allowed."""
     params = config.tax.federal.withholding
     if params is None or amount <= 0:
         return 0.0
     threshold = params.supplemental_threshold
     below = max(0.0, min(amount, threshold - supplemental_ytd))
-    return below * params.supplemental_rate / 100 + (amount - below) * params.supplemental_over_1m_rate / 100
+    if aggregate is None:
+        rest = below * params.supplemental_rate / 100
+    else:
+        rest = aggregate(below) if below > 0 else 0.0
+    return rest + (amount - below) * params.supplemental_over_1m_rate / 100
+
+
+def aggregate_withholding(
+    amount: float, month_wages: float, policy: WithholdingPolicy, status: str, config: "FinancialConfig"
+) -> float:
+    """Federal withholding on ``amount`` of supplemental wages by the aggregate procedure (Pub. 15 section 7, method 1b;
+    26 CFR 31.3402(g)-1(a)(6)): the tax on them and the ``month_wages`` already paid or paid with them (regular, and
+    earlier supplemental) as one paycheck, less the tax on ``month_wages``."""
+    together = federal_withholding(month_wages + amount, policy, status, config)
+    return together - federal_withholding(month_wages, policy, status, config)
 
 
 def state_withholding_monthly(
@@ -320,6 +345,8 @@ class TaxPayments:
     state_withheld: float = 0.0
     #: Federal withholding by employer (W-2 box 2), and the state withholding by employer (box 17).
     federal_by_employer: dict[str, float] = field(default_factory=dict)
+    #: The federal withholding on regular wages by employer (box 2 less what was withheld on bonuses and vests).
+    federal_on_regular_by_employer: dict[str, float] = field(default_factory=dict)
     state_by_employer: dict[str, float] = field(default_factory=dict)
     ss_by_employer: dict[str, float] = field(default_factory=dict)
     medicare_by_employer: dict[str, float] = field(default_factory=dict)
@@ -334,7 +361,10 @@ class TaxPayments:
     def withheld_total(self) -> float:
         return self.federal_withheld + self.social_security_withheld + self.medicare_withheld + self.state_withheld
 
-    def add_withholding(self, employer: str, *, federal=0.0, ss=0.0, medicare=0.0, additional=0.0, state=0.0) -> None:
+    def add_withholding(
+        self, employer: str, *, federal=0.0, ss=0.0, medicare=0.0, additional=0.0, state=0.0, federal_on_regular=0.0
+    ) -> None:
+        """Add one payment's withholding by ``employer`` (``federal`` includes ``federal_on_regular``)."""
         self.federal_withheld += federal
         self.social_security_withheld += ss
         self.medicare_withheld += medicare + additional
@@ -342,6 +372,7 @@ class TaxPayments:
         self.state_withheld += state
         for book, amount in (
             (self.federal_by_employer, federal),
+            (self.federal_on_regular_by_employer, federal_on_regular),
             (self.state_by_employer, state),
             (self.ss_by_employer, ss),
             (self.medicare_by_employer, medicare + additional),

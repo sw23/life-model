@@ -14,6 +14,7 @@ from ..ledger import FlowKind, debt_label
 from ..model import Event, EventKind, LifeModel, LifeModelAgent, snap_money
 from ..people.person import Person
 from ..situs import assign_situs
+from .employer_pay import EmployerPayment, employer_pay_for
 from .pay import PayArrangement, Wages
 
 if TYPE_CHECKING:
@@ -255,7 +256,8 @@ class Job(LifeModelAgent):
 
         Args:
             owner (Person): Person who owns the job.
-            company (str): Company name.
+            company (str): Company name. The owner's jobs with the same name in the same country are one employer
+                (:attr:`employer_pay`).
             role (str): Job title (default: "Employee", or "Owner" of a business).
             salary (Salary): Salary of the job, or a business's gross receipts.
             pay: How the job pays: :class:`~life_model.work.pay.Wages` (the default), or a business's
@@ -357,6 +359,11 @@ class Job(LifeModelAgent):
         #: How the job pays: an employee's wages, or a business's profit.
         self.pay = pay
         pay.attach(self)
+        #: What the employer has paid the owner this year, shared by the owner's jobs at the same company
+        #: (:class:`~life_model.work.employer_pay.EmployerPay`).
+        self.employer_pay = employer_pay_for(self)
+        # This month's paycheck in that record, once it is booked.
+        self._paycheck: EmployerPayment | None = None
 
     def _repr_html_(self):
         return f"{html.escape(self.role)} at {html.escape(self.company)}"
@@ -567,7 +574,7 @@ class Job(LifeModelAgent):
         for part in self.pay_parts():
             payroll = part.on_paycheck(self, payroll, booked)
         if self.withholds():
-            payroll = self._with_withholding(payroll, booked)
+            payroll = self._with_withholding(payroll)
         return payroll
 
     @property
@@ -626,18 +633,11 @@ class Job(LifeModelAgent):
             return True
         return home is not None and home is not work and home.withholds_from(self)
 
-    def _withholding_year(self) -> dict:
-        """This year's withholding bookkeeping beyond the paychecks: supplemental wages and payroll wages paid
-        through other channels (RSU vests) by this employer."""
-        book = getattr(self, "_wh_book", None)
-        if book is None or book["year"] != self.model.year:
-            book = self._wh_book = {"year": self.model.year, "supplemental": 0.0, "payroll_wages": 0.0}
-        return book
-
-    def withhold(self, regular: float, supplemental: float, payroll_wages: float, prior_payroll_wages: float) -> tuple:
+    def withhold(self, regular: float, supplemental: float, payroll_wages: float, *, separate: bool = False) -> tuple:
         """What the tax systems withhold from a payment by this employer: ``regular`` and ``supplemental``
-        taxable wages, ``payroll_wages`` of payroll wages with the year's payroll wages paid before it
-        ``prior_payroll_wages``. The work system gives the payroll contributions
+        taxable wages, and ``payroll_wages`` of payroll wages. The payment is this month's paycheck, or with ``separate``
+        one made now beside it (a stock vest); what the employer paid before it is read from :attr:`employer_pay`. The
+        work system gives the payroll contributions
         (:meth:`TaxSystem.payroll <life_model.tax_system.TaxSystem.payroll>`) and the owner's residence system
         the income tax (:meth:`TaxSystem.withholding <life_model.tax_system.TaxSystem.withholding>`). Returns the
         :class:`~life_model.tax_system.PayrollItem` records in posting order: the national income tax, the
@@ -645,8 +645,20 @@ class Job(LifeModelAgent):
         from ..tax_system import Pay
 
         work, home = self._tax_systems()
-        book = self._withholding_year()
-        pay = Pay(regular, supplemental, payroll_wages, prior_payroll_wages, book["supplemental"], self.currency)
+        booked = self._booked_this_month() is not None
+        before = self.employer_pay.before(self._paycheck if booked and not separate else None, currency=self.currency)
+        month = self.employer_pay.this_month(self) if separate else []
+        pay = Pay(
+            regular,
+            supplemental,
+            payroll_wages,
+            before.payroll_wages,
+            before.supplemental,
+            self.currency,
+            separate=separate,
+            month_regular=sum(payment.regular for payment in month),
+            month_supplemental=sum(payment.supplemental for payment in month),
+        )
         taxes = home.withholding(self, pay) if home is not None and home.withholds_from(self) else None
         items = []
         if taxes is not None and taxes.national is not None:
@@ -657,19 +669,28 @@ class Job(LifeModelAgent):
             items.append(taxes.regional)
         return tuple(items)
 
-    def _with_withholding(self, payroll: "Payroll", booked: "Payroll") -> "Payroll":
-        """Add this paycheck's withholding: the bonus is supplemental wages, the rest regular."""
+    @staticmethod
+    def _regular_and_supplemental(payroll: "Payroll") -> "tuple[float, float]":
+        """A paycheck's taxable wages: the bonus is supplemental wages, the rest regular."""
         taxable = payroll.taxable_wages
         supplemental = max(0.0, min(payroll.bonus, taxable))
-        regular = max(0.0, taxable - supplemental)
-        prior = self._ytd - booked
-        prior_wages = prior.payroll_wages + self._withholding_year()["payroll_wages"]
-        items = self.withhold(regular, supplemental, payroll.payroll_wages, prior_wages)
-        return replace(payroll, withheld_items=items)
+        return max(0.0, taxable - supplemental), supplemental
 
-    def post_withholding(
-        self, items: tuple, pay_to, cause: str, *, supplemental: float = 0.0, payroll_wages: float = 0.0
-    ) -> float:
+    def _with_withholding(self, payroll: "Payroll") -> "Payroll":
+        """Add this paycheck's withholding."""
+        regular, supplemental = self._regular_and_supplemental(payroll)
+        return replace(payroll, withheld_items=self.withhold(regular, supplemental, payroll.payroll_wages))
+
+    def _record_paycheck(self, payroll: "Payroll", *, first: bool) -> None:
+        """Record this month's paycheck in :attr:`employer_pay`, or bring its record up to date with a true-up."""
+        if first:
+            self._paycheck = self.employer_pay.add(EmployerPayment(self, self.model.period))
+        paycheck = self._paycheck
+        assert paycheck is not None
+        paycheck.regular, paycheck.supplemental = self._regular_and_supplemental(payroll)
+        paycheck.payroll_wages = payroll.payroll_wages
+
+    def post_withholding(self, items: tuple, pay_to, cause: str) -> float:
         """Post the withheld ``items`` (from :meth:`withhold` or a paycheck delta) out of ``pay_to`` and record them
         with the systems they were withheld for. Returns the total withheld."""
         from ..countries import get_country
@@ -694,9 +715,6 @@ class Job(LifeModelAgent):
                 system.record_withholding(self, tuple(mine))
                 if not getattr(system, "payroll_on_return", False):
                     self._book_payroll_contributions(system, mine)
-        book = self._withholding_year()
-        book["supplemental"] += supplemental
-        book["payroll_wages"] += payroll_wages
         return sum(item.employee for item in items)
 
     def _book_payroll_contributions(self, system, items) -> None:
@@ -781,12 +799,7 @@ class Job(LifeModelAgent):
         for part in delta.parts:
             part.apply(self, delta, pay_to)
         if delta.withheld or any(item.employee for item in delta.withheld_items):
-            self.post_withholding(
-                delta.withheld_items,
-                pay_to,
-                cause,
-                supplemental=max(0.0, min(delta.bonus, delta.taxable_wages)),
-            )
+            self.post_withholding(delta.withheld_items, pay_to, cause)
 
         take_home = delta.cash_left() - delta.withheld
         if pay_to is not bank:
@@ -824,6 +837,7 @@ class Job(LifeModelAgent):
             self._ytd_compensation += compensation - self._booked_compensation()
         else:
             payroll = booked
+        self._record_paycheck(payroll, first=booked is None)
         self._booked = payroll
         self._booked_month_compensation = compensation
         self._booked_period = self.model.period

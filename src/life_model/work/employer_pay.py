@@ -1,0 +1,94 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""What one employer pays a person in a year (:class:`EmployerPay`), payment by payment.
+
+A payroll maximum or threshold goes by what an employer has paid the person so far in the year, whichever job it was paid
+for: a yearly maximum starts again with another employer, not with another job at the same one. So a person's jobs
+with the same company name in the same country are one employer and share one record (:attr:`Job.employer_pay
+<life_model.work.job.Job.employer_pay>`). A business of the person's own is no employer and shares with nobody.
+
+The payments stay in the order they were first made, and a paycheck trued up later in its month keeps its place. What was
+paid *before* a payment is therefore the same however often it is figured: never the payment itself, nor anything paid
+after it.
+"""
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, NamedTuple
+
+if TYPE_CHECKING:
+    from .job import Job
+
+__all__ = ["EmployerPay", "EmployerPayment", "PaidBefore", "employer_pay_for"]
+
+
+@dataclass(eq=False)
+class EmployerPayment:
+    """One payment for ``job`` in the month ``period``, in the job's currency: its taxable ``regular`` and
+    ``supplemental`` wages, and the ``payroll_wages`` payroll contributions are figured on."""
+
+    job: "Job"
+    period: int
+    regular: float = 0.0
+    supplemental: float = 0.0
+    payroll_wages: float = 0.0
+
+
+class PaidBefore(NamedTuple):
+    """What an employer paid earlier in the year."""
+
+    payroll_wages: float
+    supplemental: float
+
+
+class EmployerPay:
+    """An employer's payments to one person in the current year, in the order they were made."""
+
+    def __init__(self, model: Any):
+        self.model = model
+        self._year: int | None = None
+        self._payments: list[EmployerPayment] = []
+
+    def _this_year(self) -> list[EmployerPayment]:
+        if self._year != self.model.year:
+            self._year = self.model.year
+            self._payments = []
+        return self._payments
+
+    def add(self, payment: EmployerPayment) -> EmployerPayment:
+        """Record ``payment``, made now. Its amounts may be changed later in the month (a paycheck's true-up)."""
+        self._this_year().append(payment)
+        return payment
+
+    def before(self, payment: EmployerPayment | None = None, *, currency: str | None = None) -> PaidBefore:
+        """The year's payments made before ``payment`` (all of them when it is None or not recorded this year), in
+        ``currency`` at this month's rate (default: as paid)."""
+        payroll_wages = supplemental = 0.0
+        for earlier in self._this_year():
+            if earlier is payment:
+                break
+            paid_in = earlier.job.currency
+            rate = 1.0 if currency is None or paid_in == currency else self.model.fx.rate(paid_in, currency)
+            payroll_wages += earlier.payroll_wages * rate
+            supplemental += earlier.supplemental * rate
+        return PaidBefore(payroll_wages, supplemental)
+
+    def this_month(self, job: "Job") -> list[EmployerPayment]:
+        """The payments made for ``job`` this month."""
+        return [p for p in self._this_year() if p.job is job and p.period == self.model.period]
+
+
+def employer_pay_for(job: "Job") -> EmployerPay:
+    """The record ``job`` shares with its owner's other jobs at the same employer, or a new one."""
+    if not job.self_employed:
+        for other in job.owner.jobs:
+            if (
+                other is not job
+                and not other.self_employed
+                and other.company == job.company
+                and other.jurisdiction.country == job.jurisdiction.country
+            ):
+                return other.employer_pay
+    return EmployerPay(job.model)

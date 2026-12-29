@@ -1282,8 +1282,8 @@ healthcare:
 # Year-indexed tax parameters (published values, 2022-2026). Accessed via
 # config.tax_year(year). Every year carries the brackets, standard deduction, contribution limits,
 # wage base, capital-gains brackets, Child Tax Credit amounts, SALT cap, senior deduction, NIIT
-# thresholds and §63(f) amounts; 2024-2026 also carry the credit, phase-out, AMT, QBI, kiddie-tax,
-# QCD, LTC-premium, withholding and premium-tax-credit parameters. 2022-2026 verified 2026-10-18
+# thresholds, §63(f) amounts and withholding tables; 2024-2026 also carry the credit, phase-out, AMT, QBI, kiddie-tax,
+# QCD, LTC-premium and premium-tax-credit parameters. 2022-2026 verified 2026-10-18
 # against Rev. Procs. 2021-45, 2022-38, 2023-34, 2024-40 and 2025-32, OBBBA (P.L. 119-21, govinfo),
 # and IRS Notices 2022-55/2023-75/2024-80/2025-67. Years outside the table are projected: earliest
 # entry for prior years, the latest entry (indexed by inflation when the model projects) for future
@@ -1360,6 +1360,22 @@ tax_years:
            married_filing_separately: 125000}
     # vintage: 2022, source: IRS Rev. Proc. 2021-45 §3.15(3) (§63(f), per person 65+)
     additional_standard_deduction: {married: 1400, unmarried: 1750}
+    # vintage: 2022, source: IRS Pub. 15-T (2022) Worksheet 1A (Step 1g) and the annual percentage method tables
+    # (standard and Form W-4 Step 2 checkbox; rows [column A, column C, column D]); Pub. 15 (2022) section 7
+    # (supplemental wages 22%, 37% over $1,000,000); Additional Medicare Tax withheld over $200,000 per employer.
+    withholding:
+      step1g_joint: 12900
+      step1g_other: 8600
+      standard:
+        married_filing_jointly: [[0, 0, 0], [13000, 0, 10], [33550, 2055, 12], [96550, 9615, 22], [191150, 30427, 24], [353100, 69295, 32], [444900, 98671, 35], [660850, 174253.5, 37]]
+        single: [[0, 0, 0], [4350, 0, 10], [14625, 1027.5, 12], [46125, 4807.5, 22], [93425, 15213.5, 24], [174400, 34647.5, 32], [220300, 49335.5, 35], [544250, 162718, 37]]
+        head_of_household: [[0, 0, 0], [10800, 0, 10], [25450, 1465, 12], [66700, 6415, 22], [99850, 13708, 24], [180850, 33148, 32], [226750, 47836, 35], [550700, 161218.5, 37]]
+      checkbox:
+        married_filing_jointly: [[0, 0, 0], [12950, 0, 10], [23225, 1027.5, 12], [54725, 4807.5, 22], [102025, 15213.5, 24], [183000, 34647.5, 32], [228900, 49335.5, 35], [336875, 87126.75, 37]]
+        single: [[0, 0, 0], [6475, 0, 10], [11613, 513.75, 12], [27363, 2403.75, 22], [51013, 7606.75, 24], [91500, 17323.75, 32], [114450, 24667.75, 35], [276425, 81359, 37]]
+        head_of_household: [[0, 0, 0], [9700, 0, 10], [17025, 732.5, 12], [37650, 3207.5, 22], [54225, 6854, 24], [94725, 16574, 32], [117675, 23918, 35], [279650, 80609.25, 37]]
+      supplemental_rate: 22
+      supplemental_over_1m_rate: 37
   2023:
     standard_deduction:
       single: 13850
@@ -1423,6 +1439,22 @@ tax_years:
            married_filing_separately: 125000}
     # vintage: 2023, source: IRS Rev. Proc. 2022-38 §3.15(3) (§63(f), per person 65+)
     additional_standard_deduction: {married: 1500, unmarried: 1850}
+    # vintage: 2023, source: IRS Pub. 15-T (2023) Worksheet 1A (Step 1g) and the annual percentage method tables
+    # (standard and Form W-4 Step 2 checkbox; rows [column A, column C, column D]); Pub. 15 (2023) section 7
+    # (supplemental wages 22%, 37% over $1,000,000); Additional Medicare Tax withheld over $200,000 per employer.
+    withholding:
+      step1g_joint: 12900
+      step1g_other: 8600
+      standard:
+        married_filing_jointly: [[0, 0, 0], [14800, 0, 10], [36800, 2200, 12], [104250, 10294, 22], [205550, 32580, 24], [379000, 74208, 32], [477300, 105664, 35], [708550, 186601.5, 37]]
+        single: [[0, 0, 0], [5250, 0, 10], [16250, 1100, 12], [49975, 5147, 22], [100625, 16290, 24], [187350, 37104, 32], [236500, 52832, 35], [583375, 174238.25, 37]]
+        head_of_household: [[0, 0, 0], [12200, 0, 10], [27900, 1570, 12], [72050, 6868, 22], [107550, 14678, 24], [194300, 35498, 32], [243450, 51226, 35], [590300, 172623.5, 37]]
+      checkbox:
+        married_filing_jointly: [[0, 0, 0], [13850, 0, 10], [24850, 1100, 12], [58575, 5147, 22], [109225, 16290, 24], [195950, 37104, 32], [245100, 52832, 35], [360725, 93300.75, 37]]
+        single: [[0, 0, 0], [6925, 0, 10], [12425, 550, 12], [29288, 2573.5, 22], [54613, 8145, 24], [97975, 18552, 32], [122550, 26416, 35], [295988, 87119.13, 37]]
+        head_of_household: [[0, 0, 0], [10400, 0, 10], [18250, 785, 12], [40325, 3434, 22], [58075, 7339, 24], [101450, 17749, 32], [126025, 25613, 35], [299450, 86311.75, 37]]
+      supplemental_rate: 22
+      supplemental_over_1m_rate: 37
   2024:
     standard_deduction:
       single: 14600

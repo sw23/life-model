@@ -353,10 +353,17 @@ each state's own withholding formula.
 ## Withholding, estimated tax and the premium tax credit
 
 `tax_years.<year>.withholding` holds IRS Pub. 15-T's Worksheet 1A amounts and
-annual percentage method tables (2024-2026; projected years derive the tables
-from the year's brackets and standard deduction, which reproduces the published
-2024 and 2026 tables; the 2025 tables were published before OBBBA's 2025
-standard deduction) and Pub. 15's supplemental rates (22%, 37% over $1,000,000).
+annual percentage method tables (2022-2026, 2022's for earlier years; projected
+years derive the tables from the year's brackets and standard deduction, which
+reproduces the published tables except those of 2025, published before OBBBA's
+2025 standard deduction) and Pub. 15's supplemental rates (22%, 37% over
+$1,000,000). The 22% applies where the employer withheld income tax from the
+employee's regular wages in the year of the payment or the year before. Where it
+did not, a bonus or vest is withheld on by the aggregate method (Pub. 15
+section 7): the tax on the month's pay with it, less the tax on the pay without it.
+A run's first year goes by that year alone. The wage base, the $200,000 at which the
+Additional Medicare Tax starts to be withheld and the $1,000,000 go by employer: a
+person's jobs with the same `company` in the same country are one employer.
 `tax.federal.estimated_tax` holds Form 2210's rules (90% / 100% / 110% over
 $150,000 of prior-year AGI, the $1,000 threshold) and the IRS underpayment rates
 by quarter (later quarters reuse the latest). `tax_years.<year>.premium_tax_credit`

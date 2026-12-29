@@ -121,7 +121,8 @@ fixtures use only synthetic names (a test enforces an allowlist). A pre-commit h
   8962, for `HealthCoverage(marketplace=MarketplaceCoverage(...))`), `payments.py` (withholding by IRS
   Pub. 15-T, estimated payments, Form 2210), `state.py` (year-keyed state packs, part-year returns).
   Tax payments are opt-in: `PayrollDeductions(withholding="w4_default" | W4(...) |
-  FlatWithholding(...))` withholds federal, FICA (per employer) and state tax from each paycheck (bonuses and
+  FlatWithholding(...))` withholds federal, FICA (per employer: a person's jobs with the same `company` and country
+  share `Job.employer_pay`, `work/employer_pay.py`) and state tax from each paycheck (bonuses and
   RSU vests as supplemental wages), `person.estimated_payments = EstimatedPayments(...)` pays quarterly; such a
   unit's December settlement figures the return and accrues the balance due (`TaxDue:<id>`, a liability) or
   refund (`TaxRefund:<id>`, an asset), paid in April. Without either the year settles as a December lump.

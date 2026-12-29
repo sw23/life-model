@@ -979,7 +979,9 @@ Annuity pricing reads the same tables: an annuity's payout, its expected payment
 pension's computed lump sum and actuarial survivor reduction are priced on the table of the country each life lives
 in when the payout is fixed (`calculate_annuity_factor(..., country=, joint_country=)` and
 `calculate_life_expectancy(..., country=)`; no country means the default country). A country without a table prices
-with `q = 0` up to the projection horizon. Pricing reads `OTHER` on the female rates and an unknown gender on the
+with `q = 0` up to the projection horizon. The price is the expected present value of the payments, with the engine's
+own monthly conversions of the interest rate and of `q` (see [units and conventions](units-and-conventions.md)), and
+with an annuity's yearly increase (`cola_pct`). Pricing reads `OTHER` on the female rates and an unknown gender on the
 blend.
 
 ### Death and estate
