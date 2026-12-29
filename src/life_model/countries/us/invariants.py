@@ -9,8 +9,8 @@
 * ``contribution_limits`` (after ``no_draw_above_cash_floor``): 401(k) elective deferrals (402(g) + catch-up),
   415(c) annual additions per plan, IRA and HSA contributions stay within the year's limits;
 * ``rmd_minimum`` (after ``payroll_maximums``): from the start age, each pre-tax IRA/401(k) paid out at least the
-  prior year-end pre-tax balance over the Uniform Lifetime Table divisor (from the year-start snapshot of the pre-tax
-  balances, :func:`pretax_balances`);
+  prior year-end pre-tax balance over the Uniform Lifetime Table (or joint life) divisor (from the year-start snapshot
+  of the pre-tax balances, :func:`pretax_balances`);
 * ``taxes_non_negative``: no tax line is negative, and federal tax is negative only by refundable credits;
 * ``deduction_choice``: an itemized return itemizes at least the standard deduction, and every return deducts the
   larger of the two (plus the senior deduction);
@@ -133,14 +133,16 @@ def contribution_limits(ctx: YearContext) -> list[Violation]:
 
 def pretax_balances(model: "LifeModel") -> dict[str, Any]:
     """The year-start snapshot ``rmd_minimum`` reads: ``{"pretax": {account label: (owner id, balance)}, "iras":
-    {account label}}``, the prior year-end pre-tax balance of each living owner's 401(k) and traditional IRA, and which
-    are IRAs."""
+    {account label}, "spouses": {account label: age}}``, the prior year-end pre-tax balance of each living owner's
+    401(k) and traditional IRA, which are IRAs, and the age this year of a spouse who is the account's beneficiary."""
+    from ...account.required import spouse_beneficiary
     from ...ledger import account_label
     from .agents.job401k import Job401kAccount
     from .agents.traditional_ira import TraditionalIRA
 
     pretax = {}
     iras = set()
+    spouses = {}
     for agent in model.agents:
         if isinstance(agent, Job401kAccount):
             balance = agent.pretax_balance
@@ -153,14 +155,18 @@ def pretax_balances(model: "LifeModel") -> dict[str, Any]:
             pretax[account_label(agent)] = (person.unique_id, balance)
             if isinstance(agent, TraditionalIRA):
                 iras.add(account_label(agent))
-    return {"pretax": pretax, "iras": iras}
+            spouse = spouse_beneficiary(agent)
+            if spouse is not None:
+                spouses[account_label(agent)] = spouse.age_in(model.year)
+    return {"pretax": pretax, "iras": iras, "spouses": spouses}
 
 
 @snapshots_at_year_start(pretax_balances)
 def rmd_minimum(ctx: YearContext) -> list[Violation]:
     """From the RMD start age, each 401(k), and the owner's traditional IRAs together, paid out at least the prior
-    year-end pre-tax balance divided by the Uniform Lifetime Table period for the owner's age this year, times the share
-    of the year simulated (needs the year-start snapshot; skipped on a finished run without one)."""
+    year-end pre-tax balance divided by the Uniform Lifetime Table period for the owner's age this year (the joint life
+    expectancy with a spouse more than ten years younger who is the beneficiary), times the share of the year simulated
+    (needs the year-start snapshot; skipped on a finished run without one)."""
     if not ctx.snapshot:
         return []
     from .accounts import required_min_distrib, rmd_start_age
@@ -178,6 +184,7 @@ def rmd_minimum(ctx: YearContext) -> list[Violation]:
     share = ctx.model.months_in_year(ctx.year) / 12
     # What each minimum covers: one 401(k), or all of an owner's IRAs.
     iras = ctx.snapshot.get("iras", ())
+    spouses = ctx.snapshot.get("spouses", {})
     groups: dict[Any, list[tuple[str, int, float]]] = {}
     for label, (owner_id, pretax_balance) in ctx.snapshot.get("pretax", {}).items():
         groups.setdefault(("iras", owner_id) if label in iras else label, []).append((label, owner_id, pretax_balance))
@@ -190,7 +197,10 @@ def rmd_minimum(ctx: YearContext) -> list[Violation]:
             continue
         age = person.age_in(ctx.year)
         start = rmd_start_age(ctx.year - age, config=ctx.model.config, year=ctx.year)
-        required = required_min_distrib(age, pretax_balance, config=ctx.model.config, start_age=start) * share
+        required = share * sum(
+            required_min_distrib(age, balance, config=ctx.model.config, start_age=start, spouse_age=spouses.get(each))
+            for each, _, balance in accounts
+        )
         taken = sum(paid.get(each, 0.0) for each, _, _ in accounts)
         names = " and ".join(ctx.model.ledger.describe(each) for each, _, _ in accounts)
         if required > 0 and taken < required - MONEY_TOLERANCE:

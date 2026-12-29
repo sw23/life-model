@@ -106,7 +106,7 @@ SENIOR = {2025: 6000, 2026: 6000}
 MEDICARE_2026 = {
     "part_b": 202.90,
     "part_d": 34.50,
-    "tier2_part_b": 284.06,
+    "tier2_part_b": 284.10,
     "tier2_part_d_add": 14.50,
     "tier2_mfj": 218000,
 }
@@ -2023,7 +2023,7 @@ def write(name: str, year: int, info: dict) -> None:
         ]
     if name == "retiree_couple" and year == 2026:
         # Medicare: the 2024 joint MAGI on file was $230,000 (synthetic), over the $218,000 2026 IRMAA
-        # threshold, so both pay the second tier: (Part B $284.06 + Part D base $34.50 + IRMAA $14.50) x 12.
+        # threshold, so both pay the second tier: (Part B $284.10 + Part D base $34.50 + IRMAA $14.50) x 12.
         m = MEDICARE_2026
         premium = cents(2 * 12 * (m["tier2_part_b"] + m["part_d"] + m["tier2_part_d_add"]))
         expected["actuals"]["spending"] = {"medicare_premiums_annual": premium}

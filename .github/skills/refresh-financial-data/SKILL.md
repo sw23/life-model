@@ -41,7 +41,7 @@ there — don't add live values to it.
 | `tax.federal.estimated_tax.underpayment_rates` | IRS individual underpayment rate per quarter (append quarters) | IRS quarterly interest-rate news releases (IRC §6621(a)(2)) |
 | static mirrors | `tax.federal.standard_deduction` / `tax_brackets` / `capital_gains`, `tax.fica.social_security_max_income`, `retirement.*`, `accounts.hsa.*` | same as the latest `tax_years` entry |
 | `social_security` | AWI, COLA, bend points — **append** the new year, never overwrite history; the `last_*_year` markers; `wage_base` for a year without a `tax_years` entry yet (drop it when the entry is added) | ssa.gov OACT (AWI series, COLA, bend points) |
-| `healthcare.medicare` | `part_b_base_monthly_premium`, `part_d_base_monthly_premium`, every `irmaa_tiers` row (single + joint thresholds, Part B, Part D surcharge) | CMS Medicare Parts B premiums fact sheet (Nov); CMS Part D national base beneficiary premium (Jul); SSA POMS HI 01101.020 |
+| `healthcare.medicare` | `part_b_base_monthly_premium`, `part_d_base_monthly_premium`, every `irmaa_tiers` row (single + joint thresholds, Part B, Part D surcharge; copy the published totals, they are not exact multiples of the base premium), `irmaa_mfs_top_threshold` | CMS Medicare Parts B premiums fact sheet (Nov); CMS Part D national base beneficiary premium (Jul); SSA POMS HI 01101.020 |
 | `healthcare.long_term_care` | `annual_cost`, `mean_duration_years`, incidence hazard bands | Genworth/CareScout Cost of Care Survey; ASPE LTC risk studies |
 | `healthcare.funeral_cost`, `final_year_medical_multiplier`, `medical_cost_bands`, `medical_inflation_premium` | end-of-life and age-banded medical costs | NFDA General Price List study (funeral); CMS NHE / MEPS (medical) |
 | `tax.state.packs.<STATE>.years.<year>` | brackets or flat rate per status, state standard deduction, exemptions/credits, retirement-income and Social Security treatment, capital gains | each state's department of revenue (every pack is stamped with its sources); clear `TODO(verify)` items once the state publishes |
@@ -54,6 +54,7 @@ there — don't add live values to it.
 | Config path | Values | Source |
 |---|---|---|
 | `retirement.rmd_distribution_periods` | Uniform Lifetime Table (the only copy; `limits.py` reads it from config) | IRS Pub. 590-B |
+| `countries/us/joint_life_table.py` | Joint and Last Survivor Table, for a spouse more than ten years younger | 26 CFR 1.401(a)(9)-9(d) (IRS Pub. 590-B, Table II) |
 | `tax.federal.senior_deduction` | first/last year of OBBBA's $6,000 deduction (2025-2028; the amount is `tax_years.<year>.senior_deduction_amount`) | OBBBA (IRC §151(d)(5)(C)) — drop or extend if Congress acts |
 | `tax.federal.salt_cap_statute` | the cap's 1%/yr rise through 2029, the $10k floor, the 2030 reversion (applies past the table) | OBBBA §70120, IRC §164(b)(6) |
 | `tax.federal.charitable`, `credits.education`, `credits.savers_credit_last_year` | 60% cash / 30% appreciated-property limits, carryover, non-itemizer deduction, 0.5% floor, §68 limit; §25A phase-outs; saver's credit sunset | IRC §170, §68, §25A; OBBBA; SECURE 2.0 §103 |
