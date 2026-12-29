@@ -30,7 +30,7 @@ country, even through one item (see **Tools** under [Outputs](#outputs)).
 | Country | Currency | Region field | Can be lived in | Parts | Law and data |
 |---|---|---|---|---|---|
 | United States (`US`) | USD | `state` | yes | tax system, `social_security`, health, property, life table, account kinds, spec fragment | complete |
-| Canada (`CA`) | CAD | `province` | yes | tax system, `ca_cpp`, `ca_oas`, health, property, life table, account kinds, spec fragment | a scaffold: 0 of 20 features done (see [Canada](#canada)) |
+| Canada (`CA`) | CAD | `province` | yes | tax system, `ca_cpp`, `ca_oas`, health, property, life table, account kinds, spec fragment | a scaffold: 3 of 20 features done (see [Canada](#canada)) |
 
 | Tool | `US` | `CA` |
 |---|---|---|
@@ -1421,8 +1421,8 @@ The features and their status (generated from `features.py` by `scripts/generate
 
 | Feature | Status | What it covers | Needed by |
 |---|---|---|---|
-| `federal_tax` (Federal income tax (T1)) | missing | Net and taxable income, the federal brackets, the non-refundable credits at the lowest rate (basic personal amount and its phase-down, age, spouse, pension income, Canada employment, CPP and EI, medical expenses, charitable gifts), the dividend gross-up and credit, the capital-gain inclusion rate, the household pass (credit transfers, pension splitting, spousal RRSP attribution) and the federal AMT trigger test. | Every Canadian resident. |
-| `ontario_tax` (Ontario income tax (ON428)) | missing | The Ontario brackets and credits on federal taxable income, the surtax, the Ontario dividend credit, the Ontario Health Premium and the Ontario tax reduction. | Every Ontario resident. |
+| `federal_tax` (Federal income tax (T1)) | done | Net and taxable income, the federal brackets, the non-refundable credits at the lowest rate (basic personal amount and its phase-down, age, spouse, pension income, Canada employment, CPP and EI), charitable gifts and their carry-forward, the top-up tax credit, the dividend gross-up and credit, the capital-gain inclusion rate, net capital losses carried forward, the household pass (the spouse amount, transfers of the age and pension amounts, pension splitting) and the alternative minimum tax with its carryover. | Every Canadian resident. |
+| `ontario_tax` (Ontario income tax (ON428)) | done | The Ontario brackets and credits on federal taxable income, the surtax, the Ontario dividend credit, the Ontario Health Premium, the Ontario tax reduction, the low-income (LIFT) credit and Ontario's part of the minimum tax. | Every Ontario resident. |
 | `payroll` (Payroll contributions and withholding) | missing | CPP (base and first additional), CPP2 and EI on each paycheque with the employer's share, the refund of over-contributions across employers on the return, self-employed CPP, income tax withholding (a flat rate, then the T4127 formulas), the payer's withholding on a pension, and instalments. | A Canadian resident with a job, self-employment or a pension paid in Canada. |
 | `rrsp` (Registered Retirement Savings Plan) | missing | RRSP and spousal RRSP room (earned income, the pension adjustment, carry-forward, the over-contribution allowance and its monthly tax), the deduction, withholding on withdrawals, spousal attribution, and defined-contribution registered pension plans. | An rrsp, spousal_rrsp or rpp_dc account; jobs[].canada.pension_adjustment. |
 | `rrif` (Registered Retirement Income Fund) | missing | The conversion of an RRSP by the end of the year the owner reaches the conversion age, the minimum withdrawal by age (with the younger-spouse election), withholding above the minimum, and the locked-in LIRA and its conversion to a LIF. | An rrif or lira account; an RRSP (which must convert); a convert_rrsp_to_rrif event. |
@@ -1439,7 +1439,7 @@ The features and their status (generated from `features.py` by `scripts/generate
 | `health` (Health) | missing | OHIP, the Ontario Drug Benefit, out-of-pocket cost bands, long-term care co-payments and the medical expense credit's inputs. | Health costs for a Canadian resident (people[].healthcare). |
 | `cost_levels` (Cost levels) | missing | What a household in Canada costs unless the spec enters its own, in CAD: the child cost bands and their ages, the long-term care costs and hazards, and the funeral cost and final-year medical multiplier. | A Canadian resident's child; long-term care (people[].healthcare.long_term_care); healthcare costs charged at a death (people[].healthcare). |
 | `life_table` (Life table) | missing | The Statistics Canada period life table, for stochastic mortality and annuity pricing while living in Canada. | Stochastic mortality, an annuity, or a pension's computed lump sum or actuarial survivor reduction for a Canadian resident. |
-| `indexation` (Indexation) | missing | Projecting the year table past its last published year by the CAD CPI, each amount rounded as its statute says. | A run past the last year in tax_years (once the table has a year). |
+| `indexation` (Indexation) | done | Projecting the year table past its last published year by the CAD CPI, each indexed amount rounded to its multiple. | A run past the last year in tax_years (once the table has a year). |
 | `cross_border` (Cross-border) | missing | Part-year and non-resident returns, the departure and arrival rules, Canada's view of foreign registered plans, and the foreign tax credit. | A Canadian connection in a month the person does not live in Canada (an account there, a citizenship, or a move); a Canadian resident's U.S. account, U.S. job or Social Security; a non-resident's claim on ca_cpp or ca_oas. |
 
 <!-- END: Canada feature status -->

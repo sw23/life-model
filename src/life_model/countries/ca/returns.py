@@ -70,7 +70,9 @@ class TaxPart:
       Premium);
     * ``credits_refundable``: refundable credits, which reduce the total and may make it negative;
     * ``marginal_rate``: the part's marginal rate, percent;
-    * ``lines``: the form lines the part fills, by ``"<form>:<line>"`` (``"T1:26000"``, ``"ON428:42"``).
+    * ``lines``: the form lines the part fills, by ``"<form>:<line>"`` (``"T1:26000"``, ``"ON428:61500"``);
+    * ``detail``: the part's own record, for the parts and the settlement that read it (the federal part's
+      :class:`~life_model.countries.ca.t1.T1Return`).
 
     The part's contribution to the year's tax is :attr:`total`.
     """
@@ -81,6 +83,7 @@ class TaxPart:
     other_taxes: float = 0.0
     marginal_rate: float = 0.0
     lines: Mapping[str, float] = field(default_factory=dict)
+    detail: Any = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "lines", MappingProxyType(dict(self.lines)))

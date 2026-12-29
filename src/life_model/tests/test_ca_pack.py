@@ -22,6 +22,7 @@ import ast
 import fnmatch
 import re
 import unittest
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from unittest import mock
@@ -88,6 +89,14 @@ def incomplete(findings) -> dict[str, str]:
         if f.code == "country_data_incomplete":
             found[re.match(r"Canada's '(\w+)' feature", f.message).group(1)] = f.message
     return found
+
+
+@contextmanager
+def unfilled(code: str):
+    """The features with ``code`` not filled in."""
+    replaced = tuple(replace(f, status=features.MISSING) if f.code == code else f for f in features.FEATURES)
+    with mock.patch.object(features, "FEATURES", replaced):
+        yield
 
 
 class TestRegistration(unittest.TestCase):
@@ -198,8 +207,19 @@ class TestCountryDataIncomplete(unittest.TestCase):
         self.assertIn("CONTRIBUTING.md", tfsa.fix)
 
     def test_every_resident_needs_the_federal_and_provincial_parts(self):
-        self.assertEqual(set(incomplete(validate_spec(ca_spec()))), {"federal_tax", "ontario_tax"})
+        for code in ("federal_tax", "ontario_tax"):
+            with self.subTest(code), unfilled(code):
+                self.assertEqual(set(incomplete(validate_spec(ca_spec()))), {code})
+        self.assertEqual(incomplete(validate_spec(ca_spec())), {})  # both are filled in
         self.assertIn("country_feature_not_modeled", codes(validate_spec(ca_spec())))  # the GST/HST credit
+
+    def test_a_run_before_the_first_published_year_is_an_error(self):
+        spec = ca_spec()
+        spec["meta"]["start_year"] = 2025
+        (early,) = [f for f in validate_spec(spec) if f.code == "country_year_not_published"]
+        self.assertEqual(early.path, "meta.start_year")
+        self.assertIn("2026", early.message)
+        self.assertNotIn("country_year_not_published", codes(validate_spec(ca_spec())))
 
     def test_what_each_input_needs(self):
         cases = {
@@ -224,7 +244,7 @@ class TestCountryDataIncomplete(unittest.TestCase):
             "cross_border": {"public_pensions": [{"program": "social_security", "claim_age": 67}]},
         }
         for feature, overrides in cases.items():
-            with self.subTest(feature=feature):
+            with self.subTest(feature=feature), unfilled(feature.strip()):
                 self.assertIn(feature.strip(), incomplete(validate_spec(ca_spec(**overrides))))
 
     def test_an_annuity_or_a_priced_pension_needs_the_life_table(self):
@@ -342,7 +362,10 @@ class TestCountryDataIncomplete(unittest.TestCase):
     def test_the_year_table_needs_indexation_past_its_last_year(self):
         from ..countries.ca import validate as ca_validate
 
-        with mock.patch.object(ca_validate, "_packaged_config", lambda: CAConfigModel(tax_years={2026: CATaxYear()})):
+        only_2026 = mock.patch.object(
+            ca_validate, "_packaged_config", lambda: CAConfigModel(tax_years={2026: CATaxYear()})
+        )
+        with only_2026, unfilled("indexation"):
             self.assertIn("indexation", incomplete(validate_spec(ca_spec())))
             spec = ca_spec()
             spec["meta"]["end_year"] = 2026
@@ -387,10 +410,8 @@ class TestTheCodeRaisesUntilFilled(unittest.TestCase):
             (lambda: person.profile("CA").acb_pools.record(None), "non_registered_acb"),
             (lambda: CA_TAX_SYSTEM.on_emigrate(person, (2026, 1)), "cross_border"),
             (lambda: CA_TAX_SYSTEM.payment_withholding(None, person, 100.0, "pension"), "payroll"),
-            (lambda: CA_TAX_SYSTEM.household_pass((), 2026, ()), "federal_tax"),
             (lambda: get_country("CA").account_kinds()[4].rules.transfers[0].allowed(None, None, 2026), "fhsa"),
             (lambda: CA_TAX_SYSTEM.payment_withholding(CA_OAS, person, 100.0, "public_pension"), "oas"),
-            (lambda: CAConfigModel(tax_years={2026: CATaxYear()}).for_year(2027), "indexation"),
         ):
             with self.subTest(feature=feature):
                 with self.assertRaises(CountryFeatureMissing) as caught:
@@ -449,7 +470,8 @@ class TestATestOnlyFillRunsAHousehold(unittest.TestCase):
 
     def test_filling_only_the_federal_part_leaves_ontario_named(self):
         fill(self, "federal_tax", "payroll")
-        self.assertEqual(set(incomplete(validate_spec(loads(MINIMAL_SPEC)))), {"ontario_tax"})
+        with unfilled("ontario_tax"):
+            self.assertEqual(set(incomplete(validate_spec(loads(MINIMAL_SPEC)))), {"ontario_tax"})
 
     def test_the_minimal_household_runs(self):
         fill(self, *MINIMAL_FEATURES)
@@ -486,22 +508,30 @@ class TestPublicPensionIncome(unittest.TestCase):
 
 
 class TestTheData(unittest.TestCase):
-    def test_the_packaged_defaults_are_empty_and_name_their_sources(self):
+    def test_the_packaged_defaults_name_their_sources(self):
         text = (PACK / "data" / "financial_defaults.yaml").read_text(encoding="utf-8")
-        self.assertEqual(yaml.safe_load(text), {"tax_years": {}})
         for source in ("CRA", "Finance Canada", "ESDC / Service Canada", "Ontario Ministry of Finance"):
             self.assertIn(source, text)
         self.assertIn("# source:", text)
         config = CAConfigModel.load_defaults()
-        self.assertEqual(config.published_years(), ())
-        self.assertIsNone(config.for_year(2026).this_year)
+        years = config.published_years()
+        self.assertEqual(years[0], 2026)
+        self.assertEqual(list(years), list(range(years[0], years[-1] + 1)))
+        # Every section of every year has a "# vintage: <year>, source: <document>" comment above it.
+        table = text[text.index("\ntax_years:\n") : text.index("\nindexation:\n")]
+        for year in years:
+            block = table[table.index(f"\n  {year}:\n") :].split(f"\n  {year + 1}:\n")[0]
+            sections = re.findall(r"^    (\w+):$", block, flags=re.MULTILINE)
+            self.assertTrue(sections)
+            with self.subTest(year=year):
+                self.assertEqual(block.count(f"    # vintage: {year}, source: "), len(sections))
 
     def test_the_sections_have_the_fields_their_features_fill(self):
-        """The typed, optional fields a feature fills (nothing is set: the packaged year table is empty)."""
+        """The typed, optional fields a feature fills (none has a default: a value left out of the year table is None)."""
         from ..countries.ca import config
 
         expected = {
-            config.CAFederalYear: ("charitable_high_income_rate_pct", "spouse_amount"),
+            config.CAFederalYear: ("charitable_high_income_rate_pct", "pension_split_max_pct"),
             config.CAOntarioYear: (
                 "age_amount",
                 "pension_income_amount",
@@ -534,8 +564,8 @@ class TestTheData(unittest.TestCase):
 
     def test_no_number_in_the_pack_looks_like_law(self):
         """The pack's code holds no amounts or rates: every numeric literal is a structural one (months, the
-        benefit year, the settlement date) or the pack's registry order."""
-        allowed = {0, 1, 2, 4, 7, 11, 12, 13, 14, 30, 50}
+        benefit year, the settlement date, 100 to turn a percent into a fraction) or the pack's registry order."""
+        allowed = {0, 1, 2, 4, 7, 11, 12, 13, 14, 30, 50, 100}
         for path in sorted(PACK.glob("*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"))
             order = {id(node.value) for node in ast.walk(tree) if isinstance(node, ast.keyword) and node.arg == "order"}
@@ -565,8 +595,8 @@ class TestTheFeatures(unittest.TestCase):
         raised |= set(KIND_FEATURES.values()) | {p.tax_feature for p in PROVINCES.values() if p.tax_feature}
         raised |= {CA_CPP.feature, CA_OAS.feature}
         self.assertLessEqual(raised, known)
-        # Every feature has an extension point in the code that raises until it is filled in.
-        self.assertEqual(known - raised, set())
+        # Every missing feature has an extension point in the code that raises until it is filled in.
+        self.assertEqual({f.code for f in features.FEATURES if f.status == features.MISSING} - raised, set())
 
     def test_every_config_key_names_a_config_field(self):
         """Each feature's ``config_keys`` is a path into :class:`CAConfigModel`: ``tax_years.<year>`` then sections and

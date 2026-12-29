@@ -21,6 +21,8 @@ the year view is the model with :attr:`CAConfigModel.year` and :attr:`CAConfigMo
 A feature may rename a field or add one within its own section; keep the descriptions current.
 """
 
+import math
+
 from pydantic import Field
 
 from ...config.models import CountryConfigModel, StrictModel
@@ -35,6 +37,7 @@ __all__ = [
     "CAFederalYear",
     "CAHealthYear",
     "CAHousingYear",
+    "CAIndexation",
     "CAOntarioYear",
     "CAPayrollYear",
     "CAPensionsYear",
@@ -62,14 +65,24 @@ class CAFederalYear(StrictModel):
     lowest_rate_pct: float | None = _field(
         "The rate non-refundable credits are worth (a blended rate in a year the lowest bracket rate changes)."
     )
-    basic_personal_amount: float | None = _field("The basic personal amount at its maximum.")
+    top_up_rate_pct: float | None = _field(
+        "The rate the top-up tax credit keeps for the credits on amounts above the first bracket (None: no credit)."
+    )
+    basic_personal_amount: float | None = _field(
+        "The basic personal amount at its maximum. It is also the spouse or common-law partner amount before the "
+        "partner's net income is taken off."
+    )
     basic_personal_amount_minimum: float | None = _field("The basic personal amount after its full phase-down.")
     bpa_phase_down_start: float | None = _field("Net income at which the basic personal amount starts to fall.")
     bpa_phase_down_end: float | None = _field("Net income at which it reaches its minimum.")
+    senior_age: int | None = _field(
+        "The age, reached by December 31, from which the age amount applies and RRIF income is eligible pension income."
+    )
     age_amount: float | None = _field("The age amount.")
     age_amount_threshold: float | None = _field("Net income above which the age amount is reduced.")
     age_amount_reduction_pct: float | None = _field("The reduction, percent of net income above the threshold.")
     pension_income_amount: float | None = _field("The maximum pension income amount.")
+    pension_split_max_pct: float | None = _field("The most eligible pension income a couple may split, percent.")
     canada_employment_amount: float | None = _field("The maximum Canada employment amount.")
     medical_expense_threshold: float | None = _field("The dollar cap of the medical-expense threshold.")
     medical_expense_threshold_pct: float | None = _field("The threshold as a percent of net income.")
@@ -78,14 +91,22 @@ class CAFederalYear(StrictModel):
     charitable_high_income_rate_pct: float | None = _field(
         "The higher credit rate on gifts above the first tier to the extent of taxable income in the top bracket."
     )
-    spouse_amount: float | None = _field("The spouse or common-law partner amount at its maximum.")
+    charitable_income_limit_pct: float | None = _field("The most gifts a year may claim, percent of net income.")
+    charitable_final_income_limit_pct: float | None = _field("The same limit in the year of death.")
+    charitable_carryforward_years: int | None = _field("The years an unclaimed gift may be carried forward.")
     eligible_dividend_gross_up_pct: float | None = _field("The gross-up of eligible dividends.")
     eligible_dividend_credit_pct: float | None = _field("The federal dividend tax credit on eligible dividends.")
     non_eligible_dividend_gross_up_pct: float | None = _field("The gross-up of other than eligible dividends.")
     non_eligible_dividend_credit_pct: float | None = _field("The federal credit on other than eligible dividends.")
     capital_gain_inclusion_pct: float | None = _field("The share of a capital gain included in income.")
-    amt_exemption: float | None = _field("The federal AMT exemption (the AMT trigger test).")
+    amt_exemption: float | None = _field("The federal AMT exemption (the start of the fourth bracket).")
     amt_rate_pct: float | None = _field("The federal AMT rate.")
+    amt_deduction_disallowed_pct: float | None = _field(
+        "The share of the CPP and other listed deductions added back to the AMT base."
+    )
+    amt_credit_pct: float | None = _field("The share of the non-refundable credits allowed against the minimum amount.")
+    amt_charitable_credit_pct: float | None = _field("The share of the donations credit allowed against it.")
+    amt_carryforward_years: int | None = _field("The years minimum tax may be carried forward against regular tax.")
 
 
 class CAOntarioYear(StrictModel):
@@ -107,6 +128,7 @@ class CAOntarioYear(StrictModel):
     age_amount_reduction_pct: float | None = _field("Its reduction, percent of net income above the threshold.")
     pension_income_amount: float | None = _field("The maximum Ontario pension income amount.")
     spouse_amount: float | None = _field("The Ontario spouse or common-law partner amount at its maximum.")
+    spouse_amount_threshold: float | None = _field("The partner's net income above which the spouse amount falls.")
     medical_expense_threshold: float | None = _field("The dollar cap of the Ontario medical-expense threshold.")
     charitable_first_tier: float | None = _field("Gifts credited at Ontario's lower donation rate.")
     charitable_first_tier_rate_pct: float | None = _field("The Ontario credit rate on the first tier of gifts.")
@@ -120,8 +142,12 @@ class CAOntarioYear(StrictModel):
     lift_reduction_pct: float | None = _field("The LIFT reduction, percent of income above the threshold.")
     tax_reduction_basic: float | None = _field("The Ontario tax reduction's basic amount.")
     tax_reduction_per_dependant: float | None = _field("The reduction's amount per eligible dependant.")
+    tax_reduction_dependant_age: int | None = _field("The age, on December 31, under which a child is a dependant.")
     eligible_dividend_credit_pct: float | None = _field("The Ontario credit on eligible dividends.")
     non_eligible_dividend_credit_pct: float | None = _field("The Ontario credit on other than eligible dividends.")
+    amt_pct_of_federal: float | None = _field(
+        "Ontario's additional tax for minimum tax purposes, and its carryover, percent of the federal amounts."
+    )
 
 
 # --------------------------------------------------------------------------------------------------
@@ -307,6 +333,52 @@ class CATaxYear(StrictModel):
 
 
 # --------------------------------------------------------------------------------------------------
+# Indexation
+# --------------------------------------------------------------------------------------------------
+
+
+class CAIndexation(StrictModel):
+    """What grows with prices past the last published year (feature ``indexation``).
+
+    ``rounding`` maps a section of :class:`CATaxYear` (a nested one with a dot, ``"accounts.tfsa"``) to its indexed
+    fields, each with the multiple it is rounded to. In a list of rows, every amount (a column that is not a rate) is
+    indexed. ``fixed_brackets`` lists, by section, the bracket thresholds the statute does not index. A field not named
+    here keeps its last published value."""
+
+    rounding: dict[str, dict[str, float]] = Field(
+        default_factory=dict, description="The indexed fields by section, each with its rounding multiple."
+    )
+    fixed_brackets: dict[str, list[float]] = Field(
+        default_factory=dict, description="The bracket thresholds that are not indexed, by section."
+    )
+
+
+def _indexed(section: StrictModel, rounding: "dict[str, float]", fixed: "list[float]", factor: float) -> StrictModel:
+    """``section`` with each field of ``rounding`` grown by ``factor`` and rounded to its multiple."""
+
+    def grow(amount: float | None, multiple: float) -> float | None:
+        if amount is None or amount in fixed:
+            return amount
+        return math.floor(amount * factor / multiple + _HALF) * multiple
+
+    changes = {}
+    for name, multiple in rounding.items():
+        value = getattr(section, name)
+        if name == "brackets":
+            value = [(grow(low, multiple), grow(high, multiple), rate) for low, high, rate in value]
+        elif name == "surtax_tiers":
+            value = [(grow(above, multiple), rate) for above, rate in value]
+        else:
+            value = grow(value, multiple)
+        changes[name] = value
+    return section.model_copy(update=changes)
+
+
+#: Half a multiple: an amount is rounded to the nearest one, halves up.
+_HALF = 1 / 2
+
+
+# --------------------------------------------------------------------------------------------------
 # The model
 # --------------------------------------------------------------------------------------------------
 
@@ -317,6 +389,9 @@ class CAConfigModel(CountryConfigModel):
     data_package = "life_model.countries.ca"
 
     tax_years: dict[int, CATaxYear] = Field(default_factory=dict, description="The published years, by tax year.")
+    indexation: CAIndexation = Field(
+        default_factory=lambda: CAIndexation(), description="What is indexed past the last published year, and how."
+    )
     #: The year this view is for (set by :meth:`for_year`; None on the packaged config).
     year: int | None = None
     #: That year's table entry, or None when the table has none for it (set by :meth:`for_year`).
@@ -338,14 +413,30 @@ class CAConfigModel(CountryConfigModel):
         raise missing("cost_levels")
 
     def for_year(self, year: int, inflation_factor: float = 1.0) -> "CAConfigModel":
-        """The config with ``year`` in effect: its table entry, or None when the table has no entry for it (an empty
-        table, or a year before the first one).
+        """The config with ``year`` in effect: its table entry, None for a year before the first one, or for a year
+        after the last one, that one's entry with the amounts :attr:`indexation` names grown by ``inflation_factor``
+        (the growth of the CAD consumer price index since the last published year) and rounded.
 
-        Raises:
-            CountryFeatureMissing: ``year`` is after the last published year (feature ``indexation``: the projection
-                rule is not filled in yet).
-        """
+        The statutes index each amount from the year before; growing the last published amount by the whole factor
+        differs from that by the rounding only. One price index is used for the federal and the Ontario amounts."""
         published = self.published_years()
+        entry = self.tax_years.get(year)
         if published and year > published[-1]:
-            raise missing("indexation")
-        return self.model_copy(update={"year": year, "this_year": self.tax_years.get(year)})
+            entry = self._projected(self.tax_years[published[-1]], inflation_factor)
+        return self.model_copy(update={"year": year, "this_year": entry})
+
+    def _projected(self, last: CATaxYear, factor: float) -> CATaxYear:
+        projected = last
+        for path, rounding in self.indexation.rounding.items():
+            fixed = self.indexation.fixed_brackets.get(path, [])
+            names = path.split(".")
+            sections: list = [projected]
+            for name in names:
+                sections.append(None if sections[-1] is None else getattr(sections[-1], name))
+            if sections[-1] is None:
+                continue
+            section = _indexed(sections[-1], rounding, fixed, factor)
+            for parent, name in zip(reversed(sections[:-1]), reversed(names), strict=True):
+                section = parent.model_copy(update={name: section})
+            projected = section
+        return projected

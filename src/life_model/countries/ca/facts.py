@@ -1,0 +1,161 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""From a simulated person to the facts of their Canadian return.
+
+:func:`t1_facts` sorts a year's :class:`~life_model.countries.ca.returns.CAIncome` onto the lines of the T1 and adds
+what the profile carries (:class:`Carryforwards`: gifts, net capital losses and minimum tax of earlier years).
+:func:`carry_forward` is what a settled return leaves for the next year.
+"""
+
+from dataclasses import dataclass, replace
+from typing import Any
+
+from ...tax.income import IncomeType
+from .config import CATaxYear
+from .features import missing
+from .t1 import T1Facts, T1Return
+
+__all__ = ["NO_CARRYFORWARDS", "Carryforwards", "carry_forward", "t1_facts", "year_law"]
+
+#: Interest of any kind is taxed alike in Canada.
+_INTEREST = frozenset({IncomeType.INTEREST, IncomeType.TREASURY_INTEREST, IncomeType.TAX_EXEMPT_INTEREST})
+_GAINS = frozenset({IncomeType.LONG_TERM_CAPITAL_GAIN, IncomeType.SHORT_TERM_CAPITAL_GAIN})
+#: The registered kinds whose withdrawals are eligible pension income from the senior age (a RRIF's; a locked-in
+#: account's, paid through its life income fund), and those reported as RRSP income.
+_FUND_KINDS = frozenset({"rrif", "lira"})
+_RRSP_KINDS = frozenset({"rrsp", "spousal_rrsp"})
+
+
+@dataclass(frozen=True)
+class Carryforwards:
+    """What earlier returns leave a year, in CAD."""
+
+    #: Unclaimed gifts as ``(year given, amount)``, oldest first.
+    gifts: tuple[tuple[int, float], ...] = ()
+    #: Net capital losses, before the inclusion rate.
+    capital_losses: float = 0.0
+    #: Minimum tax as ``(year paid, amount)``, oldest first.
+    minimum_tax: tuple[tuple[int, float], ...] = ()
+
+
+NO_CARRYFORWARDS = Carryforwards()
+
+
+def year_law(member: Any, year: int) -> CATaxYear:
+    """The values of ``year`` with its federal and Ontario sections.
+
+    Raises:
+        LookupError: the year is before the first one in the pack's table (later years are projected).
+    """
+    config = member.model.year_config_for("CA", year)
+    law = config.this_year
+    if law is None or law.federal is None or law.ontario is None:
+        published = config.published_years()
+        first = published[0] if published else None
+        raise LookupError(
+            f"Canada's tax_years table has no federal and Ontario values for {year}: it starts in {first}"
+        )
+    return law
+
+
+def _given(member: Any, year: int) -> float:
+    """The gifts to charities ``member`` made this year, in CAD (a gift of shares at its value)."""
+    model = member.model
+    if year != model.year:
+        return 0.0
+    total = 0.0
+    for donation in member.donations:
+        cash = donation.get_tax_deduction_amount()
+        if cash:
+            total += model.fx.convert(cash, donation.cash_currency or member.currency, "CAD")
+        if donation.get_property_deduction_amount():
+            total += sum(model.fx.convert(v, code, "CAD") for code, v in donation.property_by_currency.items())
+    return total
+
+
+def _dependants(member: Any, year: int, age: int) -> int:
+    """The couple's (or the person's) children under ``age`` on December 31 of ``year``."""
+    people = {id(person): person for person in (member, getattr(member, "spouse", None)) if person is not None}
+    children = {id(child): child for person in people.values() for child in getattr(person, "children", ()) or ()}
+    return sum(0 <= year - child.birth_year < age for child in children.values())
+
+
+def t1_facts(member: Any, year: int, income: Any, law: CATaxYear, carried: Carryforwards) -> T1Facts:
+    """``member``'s facts for ``year`` from the ``income`` booked so far (see the module docstring)."""
+    amounts: dict[str, float] = {}
+
+    def add(name: str, amount: float) -> None:
+        amounts[name] = amounts.get(name, 0.0) + amount
+
+    for item in income.items:
+        kind, source = item.income_type, item.entry.source
+        if kind is IncomeType.WAGES:
+            add("employment", item.amount)
+        elif kind is IncomeType.SELF_EMPLOYMENT:
+            add("self_employment", item.amount)
+        elif kind is IncomeType.PENSION:
+            add("pension" if _periodic(item.entry) else "other_income", item.amount)
+        elif kind is IncomeType.SS_BENEFIT:
+            if source != "ca_cpp":
+                raise missing("oas" if source == "ca_oas" else "cross_border")
+            add("cpp_benefits", item.amount)
+        elif kind is IncomeType.QUALIFIED_DIVIDEND:
+            if item.entry.source_country not in (None, "CA"):
+                add("interest", item.amount)
+            elif (item.entry.attributes or {}).get("eligible", True):
+                add("eligible_dividends", item.amount)
+            else:
+                add("other_dividends", item.amount)
+        elif kind in _INTEREST:
+            add("interest", item.amount)
+        elif kind in _GAINS:
+            add("capital_gains", item.amount)
+        elif kind is IncomeType.PRETAX_DISTRIBUTION and source in _FUND_KINDS:
+            add("fund_payments", item.amount)
+        elif kind is IncomeType.PRETAX_DISTRIBUTION and source in _RRSP_KINDS:
+            add("rrsp_income", item.amount)
+        else:
+            add("other_income", item.amount)
+    return T1Facts(
+        age=member.age_in(year),
+        gifts=_given(member, year) + sum(amount for _, amount in carried.gifts),
+        capital_losses_carried=carried.capital_losses,
+        minimum_tax_carried=sum(amount for _, amount in carried.minimum_tax),
+        dependants=_dependants(member, year, law.ontario.tax_reduction_dependant_age),
+        **amounts,
+    )
+
+
+def _periodic(entry: Any) -> bool:
+    """Whether a pension payment is one of a lifetime pension's (a lump sum is not eligible pension income)."""
+    return (entry.attributes or {}).get("payment", "periodic") == "periodic"
+
+
+def carry_forward(year: int, facts: T1Facts, result: T1Return, carried: Carryforwards, law: CATaxYear) -> Carryforwards:
+    """What the return for ``year`` leaves the next one: gifts not claimed (the oldest are claimed first, and lapse after
+    the carry-forward years), capital losses not used with the year's own, and minimum tax not recovered with the
+    year's own."""
+    federal = law.federal
+    brought = sum(amount for _, amount in carried.gifts)
+    gifts = _use_oldest((*carried.gifts, (year, facts.gifts - brought)), result.gifts_first_tier + result.gifts_above)
+    minimum = _use_oldest((*carried.minimum_tax, (year, result.minimum_tax_excess)), result.minimum_tax_applied)
+    return replace(
+        carried,
+        gifts=tuple((when, left) for when, left in gifts if year - when < federal.charitable_carryforward_years),
+        capital_losses=carried.capital_losses - result.capital_losses_applied + max(0.0, -facts.capital_gains),
+        minimum_tax=tuple((when, left) for when, left in minimum if year - when < federal.amt_carryforward_years),
+    )
+
+
+def _use_oldest(entries: "tuple[tuple[int, float], ...]", used: float) -> "list[tuple[int, float]]":
+    """``entries`` after taking ``used`` from the oldest first; empty ones are dropped."""
+    left = []
+    for when, amount in entries:
+        taken = min(amount, used)
+        used -= taken
+        if amount - taken > 0:
+            left.append((when, amount - taken))
+    return left

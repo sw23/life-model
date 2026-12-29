@@ -12,7 +12,7 @@ It implements every :class:`~life_model.tax_system.TaxSystem` method. What does 
   person never connected to Canada has no connection, so a household without a Canadian link never reaches this
   code past that check.
 * **Filing.** Everyone files their own return: one ``FilingUnit`` per person, kind ``"individual"``. The household
-  interactions (credit transfers, pension splitting) are the ``federal_tax`` feature's.
+  interactions (credit transfers, pension splitting) are settled first, by :meth:`household_pass`.
 * **The calendar.** The calendar year, settled on April 30 of the next year
   (:data:`~life_model.countries.ca.calendar.CA_TAX_CALENDAR`); benefits over the July-to-June benefit year that a
   return determines (:meth:`benefits`).
@@ -54,11 +54,15 @@ from ...tax_system import (
 )
 from .accounts import KIND_FEATURES
 from .calendar import CA_TAX_CALENDAR, benefit_year_months
-from .features import missing
+from .couple import settle_couple
+from .facts import carry_forward, t1_facts, year_law
+from .features import MISSING, feature, missing
+from .on428 import ontario_return
 from .pensions import CA_OAS
 from .profile import ca_profile
 from .provinces import PROVINCES, require_pack
 from .returns import NO_PART, CAIncome, CAIncomeItem, CAReturn, TaxPart
+from .t1 import SINGLE, federal_return
 
 __all__ = ["CA_TAX_SYSTEM", "PAY_TYPES", "CATaxSystem", "spread_over_benefit_year"]
 
@@ -220,12 +224,23 @@ class CATaxSystem(TaxSystemDefaults):
         )
 
     def federal_tax(self, member: Any, year: int, income: CAIncome, inputs: TaxInputs) -> TaxPart:
-        """The federal part of ``member``'s T1 for ``year``: tax on taxable income less the non-refundable credits,
-        the OAS recovery tax, and the T1 lines it fills.
+        """The federal part of ``member``'s T1 for ``year`` (:func:`~life_model.countries.ca.t1.federal_return`, on the
+        terms the household pass settled), whose ``detail`` is the :class:`~life_model.countries.ca.t1.T1Return`.
 
-        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``federal_tax`` feature is
-        filled in."""
-        raise missing("federal_tax")
+        Raises:
+            CountryFeatureMissing: the income needs a feature that is not filled in (Old Age Security's, ``oas``).
+            LookupError: ``year`` is before the first one in the year table.
+        """
+        law = year_law(member, year)
+        facts = t1_facts(member, year, income, law, ca_profile(member).carried_into(year))
+        figured = federal_return(facts, inputs.household.get("terms", SINGLE), law.federal)
+        return TaxPart(
+            tax=figured.tax,
+            credits_nonrefundable=figured.credits_used,
+            marginal_rate=figured.marginal_rate,
+            lines=figured.lines,
+            detail=figured,
+        )
 
     def provincial_tax(
         self, province: str, member: Any, year: int, income: CAIncome, federal: TaxPart, inputs: TaxInputs
@@ -237,12 +252,20 @@ class CATaxSystem(TaxSystemDefaults):
         raise AssertionError(f"province {province} has a pack but no part in provincial_tax")
 
     def ontario_tax(self, member: Any, year: int, income: CAIncome, federal: TaxPart, inputs: TaxInputs) -> TaxPart:
-        """The ON428 part of ``member``'s return for ``year``, figured on federal taxable income (``federal.lines``):
-        Ontario tax less its credits, the surtax, the Ontario Health Premium and the Ontario tax reduction.
-
-        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``ontario_tax`` feature is
-        filled in."""
-        raise missing("ontario_tax")
+        """The ON428 part of ``member``'s return for ``year`` (:func:`~life_model.countries.ca.on428.ontario_return`),
+        figured on the federal part (``federal.detail``). The Ontario Health Premium is its ``other_taxes``."""
+        law = year_law(member, year)
+        facts = t1_facts(member, year, income, law, ca_profile(member).carried_into(year))
+        terms = inputs.household.get("terms", SINGLE)
+        figured = ontario_return(facts, terms, federal.detail, law.federal.senior_age, law.ontario)
+        return TaxPart(
+            tax=figured.tax,
+            other_taxes=figured.health_premium,
+            credits_nonrefundable=figured.credits_used,
+            marginal_rate=figured.marginal_rate,
+            lines=figured.lines,
+            detail=figured,
+        )
 
     def payroll_settlement(self, member: Any, year: int, income: CAIncome) -> TaxPart:
         """The payroll contributions settled on ``member``'s return for ``year``: the refund of CPP and EI
@@ -260,7 +283,13 @@ class CATaxSystem(TaxSystemDefaults):
 
         (member,) = unit.members
         result = self.compute(unit, year, inputs)
-        ca_profile(member).returns[year] = result
+        profile = ca_profile(member)
+        profile.returns[year] = result
+        federal = result.detail.federal.detail
+        if federal is not None:
+            law, carried = year_law(member, year), profile.carried_into(year)
+            facts = t1_facts(member, year, result.detail.income, law, carried)
+            profile.carryforwards[year + 1] = carry_forward(year, facts, federal, carried, law)
         owed = result.balance_due if paid_as_you_go else result.total
         line = BillLine(owed, FlowKind.TAX, member, f"{year} Canadian income tax", sink="CA: Canada Revenue Agency")
         return YearEndSettlement(self.currency, result.total, [line], result=result)
@@ -269,12 +298,21 @@ class CATaxSystem(TaxSystemDefaults):
         self, units: "tuple[FilingUnit, ...]", year: int, inputs: "tuple[TaxInputs, ...]"
     ) -> "list[Any] | None":
         """A couple's interactions between their two returns (each unit is one spouse's): the transfer of unused
-        credits (age, pension, disability, tuition) to a spouse, pension income splitting by the members'
-        ``pension_split`` election for the year (``auto``: the split giving the lowest combined tax), and the spouse amount.
-
-        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``federal_tax`` feature is
-        filled in."""
-        raise missing("federal_tax")
+        age and pension amounts to a spouse, pension income splitting by the members' ``pension_split`` election for
+        the year (``auto``: the split giving the lowest combined tax), and the spouse amount. Each return's answer is
+        its :class:`~life_model.countries.ca.t1.CoupleTerms`, as ``{"terms": terms}``
+        (:func:`~life_model.countries.ca.couple.settle_couple`)."""
+        members = [unit.members[0] for unit in units]
+        if len(members) != 2 or getattr(members[0], "spouse", None) is not members[1]:
+            return None
+        law = year_law(members[0], year)
+        facts = [
+            t1_facts(who, year, self.income(who, year, asked), law, ca_profile(who).carried_into(year))
+            for who, asked in zip(members, inputs, strict=True)
+        ]
+        elections = tuple(ca_profile(who).election("pension_split", year, "auto") for who in members)
+        settled = settle_couple((facts[0], facts[1]), elections, law)
+        return [{"terms": terms} for terms in settled.terms]
 
     def expected_unpaid(self, unit: FilingUnit, year: int, inputs: TaxInputs | None = None) -> float:
         """The year's tax on the income so far, less what was withheld and paid in instalments (never negative)."""
@@ -426,7 +464,8 @@ class CATaxSystem(TaxSystemDefaults):
         payments = []
         if any(list(getattr(member, "children", ()) or ()) for member in household.members):
             payments += self.ccb(units, year, household)
-        payments += self.gst_credit(units, year, household)
+        if feature("gst_credit").status != MISSING:  # the validator warned that the credit is left out
+            payments += self.gst_credit(units, year, household)
         return payments
 
     def benefit_recipient(self, payment: ScheduledPayment, recipient: Any, when: tuple[int, int]) -> Any:

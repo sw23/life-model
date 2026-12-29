@@ -1,7 +1,7 @@
 # Packaged defaults of the Canadian pack (CAConfigModel, countries/ca/config.py).
 #
-# Nothing is filled in yet. Each feature adds its values here as it lands (the feature list and each feature's
-# status are in countries/ca/features.py and docs/countries.md), following these rules:
+# Each feature adds its values here as it lands (the feature list and each feature's status are in
+# countries/ca/features.py and docs/countries.md), following these rules:
 #
 #   * Every value comes from a primary source: the CRA, Finance Canada, ESDC / Service Canada, the Ontario
 #     Ministry of Finance, Statistics Canada, the Bank of Canada or CMHC. Never from memory or a secondary site.
@@ -32,4 +32,231 @@
 #     health:    # source: Ontario Ministry of Health, Ontario Drug Benefit; Ontario Ministry of Long-Term Care,
 #                #   co-payment rates
 
-tax_years: {}
+tax_years:
+  2026:
+    # vintage: 2026, source: CRA, "Adjustment of the personal income tax and benefit amounts" (page of 2026-12-14:
+    #   brackets, basic personal amount, age amount, medical ceiling), T4127 Payroll Deductions Formulas (124th edition,
+    #   Tables 8.1, 8.2, 8.22 and 8.23: rates, Canada employment amount)
+    federal:
+      brackets:
+        - [0, 58523, 14.0]
+        - [58523, 117045, 20.5]
+        - [117045, 181440, 26.0]
+        - [181440, 258482, 29.0]
+        - [258482, null, 33.0]
+      lowest_rate_pct: 14.0
+      # Budget 2025, Tax Measures: Supplementary Information, "Top-Up Tax Credit": tax years 2025 to 2030.
+      top_up_rate_pct: 15.0
+      basic_personal_amount: 16452
+      basic_personal_amount_minimum: 14829
+      # The phase-down runs over the fourth bracket (T1 line 30000).
+      bpa_phase_down_start: 181440
+      bpa_phase_down_end: 258482
+      senior_age: 65
+      age_amount: 9208
+      age_amount_threshold: 46432
+      age_amount_reduction_pct: 15.0
+      # Not indexed: T1 (5000-R, 2025) line 31400; Form T1032 line 20 for the split.
+      pension_income_amount: 2000
+      pension_split_max_pct: 50.0
+      canada_employment_amount: 1501
+      medical_expense_threshold: 2890
+      medical_expense_threshold_pct: 3.0
+      # Schedule 9 (5000-S9, 2025); CRA, "Donations and gifts" (deceased persons) for the final return's limit.
+      charitable_first_tier: 200
+      charitable_top_rate_pct: 29.0
+      charitable_high_income_rate_pct: 33.0
+      charitable_income_limit_pct: 75.0
+      charitable_final_income_limit_pct: 100.0
+      charitable_carryforward_years: 5
+      # CRA, lines 12000 and 40425 (Guide 5000-G, 2025; T1 Final Statistics, 2024 tax year): the gross-ups and credits.
+      eligible_dividend_gross_up_pct: 38.0
+      eligible_dividend_credit_pct: 15.0198
+      non_eligible_dividend_gross_up_pct: 15.0
+      non_eligible_dividend_credit_pct: 9.0301
+      # CRA, Guide T4037 (2025), "Inclusion rate".
+      capital_gain_inclusion_pct: 50.0
+      # Form T691 (2025): the exemption is the start of the fourth bracket (2025: $177,882); lines 79, 96, 98 and 99.
+      amt_exemption: 181440
+      amt_rate_pct: 20.5
+      amt_deduction_disallowed_pct: 50.0
+      amt_credit_pct: 50.0
+      amt_charitable_credit_pct: 80.0
+      # Form T691 (2025), Part 8: the carryover from 2018 to 2024.
+      amt_carryforward_years: 7
+    # vintage: 2026, source: CRA, T4127 (124th edition, Tables 8.22 and 8.23: brackets, surtax), Form TD1ON (2026: basic, age,
+    #   spouse and pension amounts), T4127, factor S (the tax reduction)
+    ontario:
+      brackets:
+        - [0, 53891, 5.05]
+        - [53891, 107785, 9.15]
+        - [107785, 150000, 11.16]
+        - [150000, 220000, 12.16]
+        - [220000, null, 13.16]
+      lowest_rate_pct: 5.05
+      basic_personal_amount: 12989
+      surtax_tiers:
+        - [5818, 20.0]
+        - [7446, 36.0]
+      # Form ON428 (2025), line 89, and T4127 (factor V2): not indexed.
+      health_premium:
+        - [20000, 0, 6.0, 300]
+        - [36000, 300, 6.0, 450]
+        - [48000, 450, 25.0, 600]
+        - [72000, 600, 25.0, 750]
+        - [200000, 750, 25.0, 900]
+      age_amount: 6342
+      age_amount_threshold: 47210
+      age_amount_reduction_pct: 15.0
+      pension_income_amount: 1796
+      spouse_amount: 11029
+      spouse_amount_threshold: 1103
+      # Form ON428 (2025), lines 47 and 48.
+      charitable_first_tier: 200
+      charitable_first_tier_rate_pct: 5.05
+      charitable_top_rate_pct: 11.16
+      # Schedule ON428-A (2025). The amounts are not indexed; the 2026 schedule is not published yet.
+      lift_maximum: 875
+      lift_employment_income_rate_pct: 5.05
+      lift_individual_threshold: 32500
+      lift_family_threshold: 65000
+      lift_reduction_pct: 5.0
+      tax_reduction_basic: 300
+      # Form ON428 (2025), line 75, is $544; indexed by the 1.9% of T4127 (Table 8.23) it is $554, the amount T4127's
+      # factor Y had for January 2026. The T4032-ON tables (January 2026) print $575, which matches neither.
+      tax_reduction_per_dependant: 554
+      tax_reduction_dependant_age: 19
+      # Worksheet ON428 (2025), line 61520.
+      eligible_dividend_credit_pct: 10.0
+      non_eligible_dividend_credit_pct: 2.9863
+      # Form ON428 (2025), line 59, and Worksheet ON428, line 72.
+      amt_pct_of_federal: 24.63
+  2027:
+    # vintage: 2027, source: CRA, "Adjustment of the personal income tax and benefit amounts" (page of 2026-12-14:
+    #   brackets, basic personal amount, age amount, medical ceiling), T4127 Payroll Deductions Formulas (124th edition,
+    #   Tables 8.1, 8.2, 8.22 and 8.23: rates, Canada employment amount).
+    #   The CRA gives the 2027 amounts as announced to date, before every measure is enacted.
+    federal:
+      brackets:
+        - [0, 60044, 14.0]
+        - [60044, 120088, 20.5]
+        - [120088, 186157, 26.0]
+        - [186157, 265203, 29.0]
+        - [265203, null, 33.0]
+      lowest_rate_pct: 14.0
+      # Budget 2025, Tax Measures: Supplementary Information, "Top-Up Tax Credit": tax years 2025 to 2030.
+      top_up_rate_pct: 15.0
+      basic_personal_amount: 16879
+      basic_personal_amount_minimum: 15214
+      # The phase-down runs over the fourth bracket (T1 line 30000).
+      bpa_phase_down_start: 186157
+      bpa_phase_down_end: 265203
+      senior_age: 65
+      age_amount: 9448
+      age_amount_threshold: 47639
+      age_amount_reduction_pct: 15.0
+      # Not indexed: T1 (5000-R, 2025) line 31400; Form T1032 line 20 for the split.
+      pension_income_amount: 2000
+      pension_split_max_pct: 50.0
+      canada_employment_amount: 1540
+      medical_expense_threshold: 2966
+      medical_expense_threshold_pct: 3.0
+      # Schedule 9 (5000-S9, 2025); CRA, "Donations and gifts" (deceased persons) for the final return's limit.
+      charitable_first_tier: 200
+      charitable_top_rate_pct: 29.0
+      charitable_high_income_rate_pct: 33.0
+      charitable_income_limit_pct: 75.0
+      charitable_final_income_limit_pct: 100.0
+      charitable_carryforward_years: 5
+      # CRA, lines 12000 and 40425 (Guide 5000-G, 2025; T1 Final Statistics, 2024 tax year): the gross-ups and credits.
+      eligible_dividend_gross_up_pct: 38.0
+      eligible_dividend_credit_pct: 15.0198
+      non_eligible_dividend_gross_up_pct: 15.0
+      non_eligible_dividend_credit_pct: 9.0301
+      # CRA, Guide T4037 (2025), "Inclusion rate".
+      capital_gain_inclusion_pct: 50.0
+      # Form T691 (2025): the exemption is the start of the fourth bracket (2025: $177,882); lines 79, 96, 98 and 99.
+      amt_exemption: 186157
+      amt_rate_pct: 20.5
+      amt_deduction_disallowed_pct: 50.0
+      amt_credit_pct: 50.0
+      amt_charitable_credit_pct: 80.0
+      # Form T691 (2025), Part 8: the carryover from 2018 to 2024.
+      amt_carryforward_years: 7
+    # vintage: 2027, source: CRA, T4127 (124th edition, Tables 8.1 and 8.2: brackets, surtax), Form TD1ON (2027: basic, age,
+    #   spouse and pension amounts), T4127, factor S (the tax reduction)
+    ontario:
+      brackets:
+        - [0, 55023, 5.05]
+        - [55023, 110049, 9.15]
+        - [110049, 150000, 11.16]
+        - [150000, 220000, 12.16]
+        - [220000, null, 13.16]
+      lowest_rate_pct: 5.05
+      basic_personal_amount: 13261
+      surtax_tiers:
+        - [5940, 20.0]
+        - [7603, 36.0]
+      # Form ON428 (2025), line 89, and T4127 (factor V2): not indexed.
+      health_premium:
+        - [20000, 0, 6.0, 300]
+        - [36000, 300, 6.0, 450]
+        - [48000, 450, 25.0, 600]
+        - [72000, 600, 25.0, 750]
+        - [200000, 750, 25.0, 900]
+      age_amount: 6475
+      age_amount_threshold: 48202
+      age_amount_reduction_pct: 15.0
+      pension_income_amount: 1834
+      spouse_amount: 11261
+      spouse_amount_threshold: 1126
+      # Form ON428 (2025), lines 47 and 48.
+      charitable_first_tier: 200
+      charitable_first_tier_rate_pct: 5.05
+      charitable_top_rate_pct: 11.16
+      # Schedule ON428-A (2025). The amounts are not indexed; the 2027 schedule is not published yet.
+      lift_maximum: 875
+      lift_employment_income_rate_pct: 5.05
+      lift_individual_threshold: 32500
+      lift_family_threshold: 65000
+      lift_reduction_pct: 5.0
+      tax_reduction_basic: 306
+      tax_reduction_per_dependant: 566
+      tax_reduction_dependant_age: 19
+      # Worksheet ON428 (2025), line 61520; 2026 Ontario Budget, Annex: the credit on
+      # other than eligible dividends falls from 2.9863% on January 1, 2027.
+      eligible_dividend_credit_pct: 10.0
+      non_eligible_dividend_credit_pct: 1.9863
+      # Form ON428 (2025), line 59, and Worksheet ON428, line 72.
+      amt_pct_of_federal: 24.63
+
+# What is indexed past the last published year, and the multiple each amount is rounded to: the amounts that T4127
+# (124th edition, Tables 8.2 and 8.23) and the CRA's indexation page show growing by the year's indexing factor, each
+# to the dollar. Ontario's two highest thresholds, its health premium and its LIFT
+# credit are not indexed, nor are the pension income amount and the first tier of gifts.
+indexation:
+  rounding:
+    federal:
+      brackets: 1
+      basic_personal_amount: 1
+      basic_personal_amount_minimum: 1
+      bpa_phase_down_start: 1
+      bpa_phase_down_end: 1
+      age_amount: 1
+      age_amount_threshold: 1
+      canada_employment_amount: 1
+      medical_expense_threshold: 1
+      amt_exemption: 1
+    ontario:
+      brackets: 1
+      basic_personal_amount: 1
+      surtax_tiers: 1
+      age_amount: 1
+      age_amount_threshold: 1
+      pension_income_amount: 1
+      spouse_amount: 1
+      spouse_amount_threshold: 1
+      tax_reduction_basic: 1
+      tax_reduction_per_dependant: 1
+  fixed_brackets:
+    ontario: [150000, 220000]

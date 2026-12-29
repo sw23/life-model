@@ -15,6 +15,7 @@ reports each one that is not filled in:
   none has to (so it does not block a run);
 * ``missing_region`` and ``unknown_region`` (errors) for a Canadian residence without a province, or in a province
   without a tax pack;
+* ``country_year_not_published`` (an error) for a run that starts before the first year of the ``tax_years`` table;
 * ``unknown_reference`` (an error) for a ``convert_rrsp_to_rrif`` or ``hbp_withdrawal`` event whose ``account`` is
   not an RRSP (``rrsp`` or ``spousal_rrsp``) of the event's person.
 
@@ -304,7 +305,7 @@ def check_spec(spec, config) -> list:
         return references
     from ...spec.validate import ERROR, WARNING, Finding
 
-    findings = list(_region_findings(spec))
+    findings = [*_region_findings(spec), *_first_year_findings(spec, config)]
     for code, uses in needed_features(spec, config).items():
         found = feature(code)
         if found.status == DONE:
@@ -346,6 +347,23 @@ def check_spec(spec, config) -> list:
                 )
             )
     return findings + references
+
+
+def _first_year_findings(spec, config) -> Iterator:
+    """A Canadian resident's run must start in a year the table has (later years are projected, earlier ones are not)."""
+    from ...spec.validate import ERROR, Finding
+
+    published = _country_config(config).published_years()
+    if not published or spec.meta.start_year >= published[0]:
+        return
+    if any(country == CA for person in spec.people for _, (country, _) in _residences(spec, person)):
+        yield Finding(
+            ERROR,
+            "meta.start_year",
+            f"Canada's tax rules start in {published[0]}, so a run cannot start in {spec.meta.start_year}.",
+            f"start the run in {published[0]} or later.",
+            "country_year_not_published",
+        )
 
 
 def _event_account_findings(spec) -> Iterator:

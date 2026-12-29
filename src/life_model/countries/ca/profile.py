@@ -13,6 +13,8 @@ It holds what Canada keeps about a person across years, and stays with them afte
 * :attr:`CAProfile.payments`: what was paid toward each tax year during it (income tax withheld, instalments,
   payroll contributions), recorded as it is paid;
 * :attr:`CAProfile.returns`: each settled year's ``TaxResult``;
+* :attr:`CAProfile.carryforwards`: the gifts, net capital losses and minimum tax each settled return left for later
+  ones;
 * :attr:`CAProfile.acb_pools`: the adjusted cost base of the person's holdings outside registered plans, in CAD
   (:class:`ACBPools`): one pool per security across all of their accounts (the accounts naming the same
   ``security``; an account without one is its own pool). This is the Canadian tax system's own record of basis
@@ -31,6 +33,7 @@ from typing import TYPE_CHECKING, Any
 
 from ...cross_border import PoolBasis
 from ...people.country_profile import CountryProfile
+from .facts import NO_CARRYFORWARDS, Carryforwards
 from .features import missing
 
 if TYPE_CHECKING:
@@ -84,8 +87,15 @@ class CAProfile(CountryProfile):
         self.payments: dict[int, CAPayments] = {}
         #: Each settled year's ``TaxResult``, by year.
         self.returns: dict[int, Any] = {}
+        #: What each settled return left for later ones, by the first year it is for (:meth:`carried_into`).
+        self.carryforwards: dict[int, Carryforwards] = {}
         #: The adjusted cost base of the holdings outside registered plans, by security.
         self.acb_pools = ACBPools()
+
+    def carried_into(self, year: int) -> Carryforwards:
+        """The gifts, capital losses and minimum tax that returns before ``year`` left it."""
+        first = max((since for since in self.carryforwards if since <= year), default=None)
+        return NO_CARRYFORWARDS if first is None else self.carryforwards[first]
 
     def payments_for(self, year: int) -> CAPayments:
         """The payments toward tax year ``year`` (created empty the first time)."""

@@ -91,21 +91,25 @@ FEATURES: tuple[Feature, ...] = (
         "federal_tax",
         "Federal income tax (T1)",
         "Net and taxable income, the federal brackets, the non-refundable credits at the lowest rate (basic personal "
-        "amount and its phase-down, age, spouse, pension income, Canada employment, CPP and EI, medical expenses, "
-        "charitable gifts), the dividend gross-up and credit, the capital-gain inclusion rate, the household pass "
-        "(credit transfers, pension splitting, spousal RRSP attribution) and the federal AMT trigger test.",
+        "amount and its phase-down, age, spouse, pension income, Canada employment, CPP and EI), charitable gifts and "
+        "their carry-forward, the top-up tax credit, the dividend gross-up and credit, the capital-gain inclusion "
+        "rate, net capital losses carried forward, the household pass (the spouse amount, transfers of the age and "
+        "pension amounts, pension splitting) and the alternative minimum tax with its carryover.",
         "Every Canadian resident.",
         ("tax_years.<year>.federal",),
         ("CATaxSystem.federal_tax", "CATaxSystem.household_pass"),
+        DONE,
     ),
     Feature(
         "ontario_tax",
         "Ontario income tax (ON428)",
         "The Ontario brackets and credits on federal taxable income, the surtax, the Ontario dividend credit, the "
-        "Ontario Health Premium and the Ontario tax reduction.",
+        "Ontario Health Premium, the Ontario tax reduction, the low-income (LIFT) credit and Ontario's part of the "
+        "minimum tax.",
         "Every Ontario resident.",
         ("tax_years.<year>.ontario",),
         ("CATaxSystem.ontario_tax",),
+        DONE,
     ),
     Feature(
         "payroll",
@@ -309,11 +313,12 @@ FEATURES: tuple[Feature, ...] = (
     Feature(
         "indexation",
         "Indexation",
-        "Projecting the year table past its last published year by the CAD CPI, each amount rounded as its "
-        "statute says.",
+        "Projecting the year table past its last published year by the CAD CPI, each indexed amount rounded "
+        "to its multiple.",
         "A run past the last year in tax_years (once the table has a year).",
-        ("tax_years",),
+        ("indexation",),
         ("CAConfigModel.for_year",),
+        DONE,
     ),
     Feature(
         "cross_border",
