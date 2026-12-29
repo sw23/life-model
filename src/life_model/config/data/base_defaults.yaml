@@ -98,6 +98,7 @@ economy:
     home_appreciation_vol: 6.0
     wage_growth_mean: 3.0
     wage_growth_vol: 1.0
+    # Correlations of the monthly shocks (-1..1). The three must fit together (a positive semidefinite matrix).
     equity_bond_correlation: 0.1
     equity_inflation_correlation: -0.1
     bond_inflation_correlation: -0.2

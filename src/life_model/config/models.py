@@ -22,6 +22,8 @@ from typing import Any, ClassVar, Literal, Self
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from ..correlation import CORRELATION_NAMES, correlation_problem
+
 #: The U.S. config models this module answers under their legacy import path (:mod:`life_model.countries.us.config`).
 _US_MODELS = frozenset(
     {
@@ -262,7 +264,9 @@ class StochasticEconomyConfig(StrictModel):
     mean (``(1 + mean)^(1/12) - 1``) with ``vol / sqrt(12)``. Defaults reproduce the
     ``fixed``-mode means with historically typical volatilities. ``autocorrelation`` adds an
     AR(1) term per series (``{"equity_return": 0.1}``; default none), since independent monthly
-    draws understate how bad months cluster.
+    draws understate how bad months cluster. The three correlations are those of the monthly shocks and must fit
+    together (a positive semidefinite matrix); 1 and -1 are allowed. Series with different autocorrelations correlate
+    less than their shocks do.
     """
 
     equity_mean: float = 7.0
@@ -289,6 +293,21 @@ class StochasticEconomyConfig(StrictModel):
             if not -1 < phi < 1:
                 raise ValueError(f"autocorrelation of {name!r} must be in (-1, 1), got {phi}")
         return value
+
+    @model_validator(mode="after")
+    def _correlations_fit(self) -> Self:
+        problem = correlation_problem(
+            [getattr(self, name) for name in CORRELATION_NAMES], packaged=self.packaged_correlations()
+        )
+        if problem is not None:
+            raise ValueError(str(problem))
+        return self
+
+    @classmethod
+    def packaged_correlations(cls) -> tuple[float, float, float]:
+        """The packaged values of the three correlations, in the order of ``CORRELATION_NAMES``."""
+        equity_bond, equity_inflation, bond_inflation = (cls.model_fields[name].default for name in CORRELATION_NAMES)
+        return equity_bond, equity_inflation, bond_inflation
 
 
 class MortgageRateConfig(StrictModel):

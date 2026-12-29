@@ -154,7 +154,7 @@ Builds: `config.economy.stochastic`.
 | `home_appreciation_vol_pct` | number (optional) | percent | — |  | Home appreciation volatility. |
 | `wage_growth_mean_pct` | number (optional) | percent | — |  | Mean wage growth. |
 | `wage_growth_vol_pct` | number (optional) | percent | — |  | Wage growth volatility. |
-| `equity_bond_correlation` | number (optional) |  | — |  | Equity/bond correlation (-1..1, unitless). |
+| `equity_bond_correlation` | number (optional) |  | — |  | Equity/bond correlation of the monthly shocks (-1..1, unitless). The three correlations must fit together, the packaged ones left in place included (validator: impossible_correlations). |
 | `equity_inflation_correlation` | number (optional) |  | — |  | Equity/inflation correlation (-1..1, unitless). |
 | `bond_inflation_correlation` | number (optional) |  | — |  | Bond/inflation correlation (-1..1, unitless). |
 

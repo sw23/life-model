@@ -295,7 +295,11 @@ class StochasticEconomy(SpecModel):
         None, description="Wage growth volatility.", unit="percent"
     )
     equity_bond_correlation: float | None = spec_field(
-        None, description="Equity/bond correlation (-1..1, unitless).", ge=-1, le=1
+        None,
+        description="Equity/bond correlation of the monthly shocks (-1..1, unitless). The three correlations must "
+        "fit together, the packaged ones left in place included (validator: impossible_correlations).",
+        ge=-1,
+        le=1,
     )
     equity_inflation_correlation: float | None = spec_field(
         None, description="Equity/inflation correlation (-1..1, unitless).", ge=-1, le=1

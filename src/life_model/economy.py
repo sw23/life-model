@@ -35,6 +35,7 @@ import math
 import random
 from typing import TYPE_CHECKING, ClassVar
 
+from .correlation import CORRELATION_NAMES, correlation_factor, correlation_matrix, correlation_problem
 from .currency import get_currency
 from .model import LifeModelAgent
 
@@ -55,6 +56,8 @@ DRAWN_RATE_NAMES = (
 #: The market mortgage rate: a spread over the long rate the bond series implies (see
 #: :meth:`CurrencyEconomy.mortgage_rates`). It draws nothing of its own, so the drawn series are unchanged by it.
 MORTGAGE_RATE = "mortgage_rate"
+#: The series whose shocks are correlated with each other, in the order of the correlation matrix.
+CORRELATED_RATE_NAMES = ("equity_return", "bond_return", "inflation")
 #: Every rate the economy provides.
 RATE_NAMES = (*DRAWN_RATE_NAMES, MORTGAGE_RATE)
 
@@ -114,11 +117,14 @@ class CurrencyEconomy:
         self.monthly_by_year: dict[int, dict[str, list[float]]] = {}
         #: year -> the twelve standardized equity shocks (stochastic mode), for correlated FX draws.
         self.equity_shocks: dict[int, list[float]] = {}
-        # The standardized AR(1) state of each series (stochastic mode).
+        # The standardized AR(1) state of each autocorrelated series (stochastic mode); empty until the first draw.
         self.ar_state: dict[str, float] = {}
         # The long rate's gap from its level at the end of the last month resolved (see mortgage_rates).
         self.long_rate_gap = 0.0
-        self._cholesky = None
+        # The factors that correlate a month's equity, bond and inflation draws: the first month's, and every later
+        # month's (stochastic mode, see _shock_factors).
+        self._factors: tuple[list[list[float]], list[list[float]]] | None = None
+        self._drawn = False
         # Optional ``(year, annual_rates) -> annual_rates`` hook (see EconomyModel.set_year_adjuster).
         self.year_adjuster = None
 
@@ -233,6 +239,9 @@ class CurrencyEconomy:
             if name not in DRAWN_RATE_NAMES:
                 raise ValueError(f"Unknown autocorrelation rate {name!r}; expected one of {DRAWN_RATE_NAMES}")
         rng = self._random()
+        if self._factors is None:
+            self._factors = self._shock_factors()
+        first_factor, factor = self._factors
         sqrt12 = math.sqrt(12)
         params = {
             "inflation": (s.inflation_mean, s.inflation_vol),
@@ -245,11 +254,11 @@ class CurrencyEconomy:
         monthly: dict[str, list[float]] = {name: [] for name in DRAWN_RATE_NAMES}
         equity_shocks: list[float] = []
         for _month in range(12):
-            # Correlated equity/bond/inflation shocks via a Cholesky factor of the correlation matrix,
-            # then the independent series, in a fixed order (the seeded stream is reproducible).
-            equity_z, bond_z, inflation_z = self._correlated_normals(
-                rng, s.equity_bond_correlation, s.equity_inflation_correlation, s.bond_inflation_correlation
-            )
+            # Correlated equity/bond/inflation shocks, then the independent series, in a fixed order (the seeded
+            # stream is reproducible).
+            first = not self._drawn
+            self._drawn = True
+            equity_z, bond_z, inflation_z = self._correlated_normals(rng, first_factor if first else factor)
             shocks = {
                 "equity_return": equity_z,
                 "bond_return": bond_z,
@@ -264,8 +273,9 @@ class CurrencyEconomy:
                 rho = phi.get(name, 0.0)
                 if rho:
                     # Stationary AR(1) on the standardized shock: the series keeps its volatility
-                    # but bad months cluster.
-                    z = rho * self.ar_state.get(name, 0.0) + math.sqrt(1 - rho * rho) * z
+                    # but bad months cluster. The first month is a draw from the stationary distribution.
+                    if not first:
+                        z = rho * self.ar_state[name] + math.sqrt(1 - rho * rho) * z
                     self.ar_state[name] = z
                 if name == "equity_return":
                     equity_shocks.append(z)
@@ -276,30 +286,36 @@ class CurrencyEconomy:
         self.equity_shocks[year] = equity_shocks
         return monthly
 
-    def _correlated_normals(self, rng: random.Random, eq_bond: float, eq_inf: float, bond_inf: float) -> list[float]:
-        """Return three correlated standard normals drawn from ``rng`` (the series' seeded generator).
+    def _shock_factors(self) -> "tuple[list[list[float]], list[list[float]]]":
+        """``(first month's factor, later months' factor)`` of the equity, bond and inflation draws.
 
-        Independent normals are combined through the Cholesky factor of the correlation matrix so
-        the draw is reproducible under the model seed without a second RNG.
+        The configured correlations are those of the monthly shocks. An AR(1) series accumulates its shocks, so two
+        series with autocorrelations ``a`` and ``b`` correlate ``r * sqrt((1 - a^2)(1 - b^2)) / (1 - a * b)`` in the
+        long run (``r`` when ``a == b``). The first month is drawn from that long-run distribution, so every month has
+        the same volatilities and correlations.
         """
-        if self._cholesky is None:
-            import numpy as np
+        s = self.config.stochastic
+        values = [getattr(s, name) for name in CORRELATION_NAMES]
+        problem = correlation_problem(values, packaged=s.packaged_correlations())
+        if problem is not None:
+            raise ValueError(f"economy.stochastic: {problem}")
+        shocks = correlation_matrix(values)
+        phi = [s.autocorrelation.get(name, 0.0) for name in CORRELATED_RATE_NAMES]
+        series = [
+            [
+                r if a == b else r * math.sqrt((1 - a * a) * (1 - b * b)) / (1 - a * b)
+                for b, r in zip(phi, row, strict=True)
+            ]
+            for a, row in zip(phi, shocks, strict=True)
+        ]
+        return correlation_factor(series), correlation_factor(shocks)
 
-            corr = np.array(
-                [
-                    [1.0, eq_bond, eq_inf],
-                    [eq_bond, 1.0, bond_inf],
-                    [eq_inf, bond_inf, 1.0],
-                ]
-            )
-            try:
-                factor = np.linalg.cholesky(corr)
-            except np.linalg.LinAlgError:
-                # Not positive-definite (inconsistent correlations); fall back to independent draws.
-                factor = np.eye(3)
-            self._cholesky = factor.tolist()
+    @staticmethod
+    def _correlated_normals(rng: random.Random, factor: list[list[float]]) -> list[float]:
+        """Three correlated standard normals: independent ones drawn from ``rng`` (the series' seeded generator)
+        combined through ``factor`` (:func:`~life_model.correlation.correlation_factor`)."""
         z = [rng.gauss(0, 1) for _ in range(3)]
-        return [sum(row[j] * z[j] for j in range(3)) for row in self._cholesky]
+        return [sum(row[j] * z[j] for j in range(3)) for row in factor]
 
 
 class EconomyModel(LifeModelAgent):
@@ -320,7 +336,8 @@ class EconomyModel(LifeModelAgent):
     * ``stochastic`` — each month is drawn: equity/bond/inflation as correlated normals (the
       configured correlation matrix) and the remaining series independently, with the annual mean
       converted to its monthly equivalent and the annual volatility scaled by ``1/sqrt(12)``, plus an
-      optional AR(1) term per series (``economy.stochastic.autocorrelation``), using the model's
+      optional AR(1) term per series (``economy.stochastic.autocorrelation``) that starts from its long-run
+      distribution, using the model's
       seeded RNG so runs are reproducible: the reporting currency draws from the main stream
       (``model.random``), any other currency from its own child generator (``model.rng_for``).
 

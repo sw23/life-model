@@ -103,6 +103,12 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   4%, where it earned $4,074.15, because the yield, an effective yearly rate, was compounded a second time. In a
   stochastic economy the account now also earns each month's own yield instead of the year's average. An `interest_pct`
   you state is still an APR, and nothing changes at the default yield of 0%.
+- **A correlation of exactly 1 or -1** in `economy.stochastic` is drawn as asked. It gave independent series, as did any
+  three correlations that no series can have together. Such a set is now an error that names the values, the packaged
+  ones you left in place included: with those, `equity_bond_correlation` can be from -0.9548 to 0.9948
+  (`impossible_correlations`).
+- **An autocorrelated series** (`economy.stochastic.autocorrelation`) has its full volatility from the first month. It
+  started too calm: at 0.8, the first month of equity with 15% volatility varied by 2.60% instead of 4.33%.
 - **Percentiles that are not whole numbers** keep their name: the 97.5th is the column `p97.5`, not `p97`, in
   `MonteCarloResult.percentiles`, `fan_chart` and `montecarlo_summary`. Asking for 99 and 99.9 returned one column, `p99`,
   with the figures of the 99.9th. Read `p2.5` where your code reads `p2`; whole numbers (`p10`) are named as before. The

@@ -38,13 +38,15 @@ CASES = {
 }
 #: sha256 (first 16 hex digits) of every monthly value and annual rate of the six drawn series, 2026-2065, each
 #: rounded to 10 decimals, then the model's next ``random()``: what an economy without ``mortgage_rate`` resolves.
+#: ``stochastic_ar`` starts from the series' long-run distribution: its values are those of a start at zero plus
+#: ``phi^n`` times the difference of the two first months.
 FINGERPRINTS = {
     "stochastic:1": "161788b03f7ead0e",
     "stochastic:7": "991f46282c8f5160",
     "stochastic:42": "061f01a82211f38c",
-    "stochastic_ar:1": "5e1a294e80795387",
-    "stochastic_ar:7": "e87884d8e41ddff8",
-    "stochastic_ar:42": "b7620f58ba703009",
+    "stochastic_ar:1": "cc69557669163151",
+    "stochastic_ar:7": "9746d2243413d0d5",
+    "stochastic_ar:42": "5713a721b590d614",
     "fixed:1": "03d0452bebcbf750",
     "fixed:7": "b033b4cbaa7f6256",
     "fixed:42": "48b6c72085319433",

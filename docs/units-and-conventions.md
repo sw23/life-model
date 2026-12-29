@@ -222,7 +222,8 @@ simulated month of the year (January). In a household spec, `at: {year: 2030, mo
 * `EconomyModel.rate(name, year)` is a year's rate (the compound of its months);
   `EconomyModel.monthly_rate(name, year, month)` a month's (percent for the month). Path tables
   take `"YYYY-MM"` keys for single months; stochastic mode draws each month (`vol / sqrt(12)`, an
-  optional AR(1) term per series in `economy.stochastic.autocorrelation`).
+  optional AR(1) term per series in `economy.stochastic.autocorrelation`, started from its long-run
+  distribution, so the first month is as volatile as any other).
 * Annual amounts (a salary's `base`, `Spending(base_annual=)`, a pension's `benefit_annual`) are paid a
   twelfth a month.
 
