@@ -293,6 +293,8 @@ class Person(LifeModelAgent):
         #: person. (In the U.S. they file as a qualifying surviving spouse for the two years after while a dependent
         #: child lives with them, IRC §2(a).)
         self.spouse_death_year: int | None = None
+        #: The month of that death (None: not known).
+        self.spouse_death_month: int | None = None
         #: The balances due and refunds receivable on other tax systems' returns, by balance label
         #: (``TaxDue:<id>:<cc>``, ``TaxRefund:<id>:<cc>``), each in its system's currency.
         self.tax_balances: dict[str, float] = {}
@@ -1518,7 +1520,7 @@ class Person(LifeModelAgent):
         for record in self._records():
             record.on_marriage(spouse)
         # Remarrying ends qualifying-surviving-spouse status (IRC §2(a)(2)(A)).
-        self.spouse_death_year = None
+        self.spouse_death_year = self.spouse_death_month = None
         if link_spouse:
             # Merge the spouse's family into this person's family so the couple settles as a
             # single joint tax unit (otherwise each spouse could sit in a separate family and
@@ -2333,6 +2335,7 @@ class Person(LifeModelAgent):
         spouse.spouse = None
         spouse._widowed_year = self.model.year
         spouse.spouse_death_year = self.model.year
+        spouse.spouse_death_month = self.model.month
         spouse.deceased_spouse_this_year = self
         # Public pension survivor benefits, in each program both spouses have a claim on (started or not).
         for program, claim in self.public_pension_claims.items():

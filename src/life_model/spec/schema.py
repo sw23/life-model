@@ -3590,8 +3590,17 @@ class Widowed(SpecModel):
     survivor files as a qualifying surviving spouse for the two following years while a dependent child lives with
     them."""
 
+    _OMIT_WHEN_NONE = ("month",)
+
     person: Identifier = spec_field(description="The surviving spouse.")
     year: Year = spec_field(description="The year the spouse died.", unit="year", core="Person.spouse_death_year")
+    month: Annotated[int, Field(ge=1, le=12)] | None = spec_field(
+        None,
+        description="The month the spouse died (1-12). In the U.S. a home sold up to two years after the death still gets "
+        "a couple's $500,000 exclusion; without the month the two years count from January.",
+        unit="month",
+        core="Person.spouse_death_month",
+    )
 
 
 class Relationships(SpecModel):

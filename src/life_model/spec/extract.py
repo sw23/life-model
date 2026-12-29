@@ -1376,7 +1376,7 @@ class _Extractor:
             if isinstance(source, s.Marriage):
                 marriages.append(source)
         widowed = [
-            s.Widowed(person=self.pid(person), year=person.spouse_death_year)
+            s.Widowed(person=self.pid(person), year=person.spouse_death_year, month=person.spouse_death_month)
             for person in people
             if person.spouse_death_year is not None and person.spouse is None
         ]

@@ -685,9 +685,10 @@ class _Builder:
         )
         person.spec_id = p.id
         self.built.people[p.id] = person
-        person.spouse_death_year = next(
-            (w.year for w in self.spec.relationships.widowed or () if w.person == p.id), None
-        )
+        for widowed in self.spec.relationships.widowed or ():
+            if widowed.person == p.id:
+                person.spouse_death_year, person.spouse_death_month = widowed.year, widowed.month
+                break
         self.build_stage("person", p, person)
         self.deliver_pension_entries(person, p)
         self.make_elections(person, p)

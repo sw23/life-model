@@ -3,10 +3,11 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The basis of a home and of a joint brokerage account at a death.
+"""The basis of a home and of a joint brokerage account at a death, and the exclusion of a surviving spouse who sells.
 
 The figures are worked from the statute. 26 USC 1014(a)(1) gives property acquired from a decedent its value at the
 death; (b)(9) with 2040(b) makes that half of what spouses own jointly, and (b)(6) both halves of community property.
+26 USC 121(b)(4) gives an unmarried surviving spouse $500,000 for two years after the death.
 
 The house of the examples was bought for $200,000 and is worth $1,200,000; a sale costs 6% ($72,000).
 """
@@ -15,6 +16,7 @@ import copy
 import unittest
 
 from ..account.brokerage import BrokerageAccount, Lot
+from ..countries.us.tax.federal import FilingStatus
 from ..housing.home import Home, HomeExpenses, Mortgage
 from ..lifeevents import LifeEvent, LifeEvents
 from ..model import LifeModel
@@ -40,7 +42,7 @@ STOCKS = {
 
 def _spec(state="NC", *, married=True, end_year=2031, house=None, stocks=None) -> dict:
     """Ann (who holds the house and the stocks) and Bob, both 70, with nothing growing."""
-    people = [
+    people: list[dict] = [
         {
             "id": name.lower(),
             "name": name,
@@ -179,6 +181,54 @@ class TestAHomeAtAnOwnersDeath(unittest.TestCase):
         self.assertEqual(home.section_121_exclusion(), 250_000)
 
 
+class TestTheSurvivingSpousesExclusion(unittest.TestCase):
+    """26 USC 121(b)(4): $500,000 for a sale at most two years after the death."""
+
+    def test_the_two_years(self):
+        # Half stepped up, a gain of 428,000: nothing is taxed inside the two years, 178,000 after them.
+        self.assertEqual(_home_sale("ann", sale=(2027, 6))[2], 0)
+        self.assertEqual(_home_sale("ann", sale=(2028, 12))[2], 0)
+        self.assertEqual(_home_sale("ann", sale=(2029, 1))[2], 178_000)
+        # Ann's own house, Bob dies: 928,000 less 500,000.
+        self.assertEqual(_home_sale("bob", sale=(2028, 12), joint=False)[2], 428_000)
+
+    def test_the_couple_must_have_met_the_two_years_of_ownership_before_the_death(self):
+        # Bought in January 2025, sold in November 2028: owned for two years at the sale. At a death in December 2026 it
+        # had been owned for 23 months, at one in January 2027 for 24.
+        late = {"purchase_year": 2025, "sale": (2028, 11), "joint": False}
+        self.assertEqual(_home_sale("bob", death=(2026, 12), **late)[2], 678_000)
+        self.assertEqual(_home_sale("bob", death=(2027, 1), **late)[2], 428_000)
+
+    def test_not_for_another_heir(self):
+        self.assertEqual(_home_sale("bob", married=False, sale=(2027, 6))[2], 678_000)
+
+    def _widowed(self, year, month=None, *, sale=(2026, 6), purchase_year=1990):
+        data = _spec(house={"purchase_year": purchase_year}, married=False)
+        data["relationships"] = {"widowed": [{"person": "ann", "year": year, **({"month": month} if month else {})}]}
+        model = _build(data)
+        while (model.year, model.month) < sale:
+            model.step()
+        return model.household.items["house"].section_121_exclusion()
+
+    def test_a_death_before_the_run(self):
+        self.assertEqual(self._widowed(2024, 6), 500_000)
+        self.assertEqual(self._widowed(2024, 5), 250_000)
+        # Without a month the death counts as in January, so the larger amount is never given wrongly.
+        self.assertEqual(self._widowed(2024), 250_000)
+        self.assertEqual(self._widowed(2025), 500_000)
+        self.assertEqual(self._widowed(2025, 12, purchase_year=2024), 250_000)
+
+    def test_a_new_marriage_ends_it(self):
+        data = _spec(house={}, married=False)
+        data["relationships"] = {"widowed": [{"person": "ann", "year": 2025, "month": 12}]}
+        model = _build(data)
+        ann, bob = (model.household.people[k] for k in ("ann", "bob"))
+        ann.get_married(bob)
+        self.assertEqual((ann.spouse_death_year, ann.spouse_death_month), (None, None))
+        ann.filing_status = FilingStatus.MARRIED_FILING_SEPARATELY
+        self.assertEqual(model.household.items["house"].section_121_exclusion(), 250_000)
+
+
 class TestAJointAccountInACommunityPropertyState(unittest.TestCase):
     """A couple's shares, bought for $200,000 and worth $1,000,000 at the first death."""
 
@@ -312,7 +362,9 @@ class TestTheSpecFields(unittest.TestCase):
 
     def test_they_round_trip(self):
         couple = _spec("TX", house={"joint": True, "community_property": False}, stocks={"community_property": False})
-        for data in (couple,):
+        widow = _spec("TX", house={"joint": False}, married=False)
+        widow["relationships"] = {"widowed": [{"person": "ann", "year": 2025, "month": 7}]}
+        for data in (couple, widow):
             del data["economy"]
             for person in data["people"]:
                 del person["healthcare"]
@@ -324,6 +376,16 @@ class TestTheSpecFields(unittest.TestCase):
         self.assertTrue(any("community_property" in f.message for f in validate_spec(data)))
         data = _spec(house={"joint": False, "community_property": True})
         self.assertTrue(any("community_property" in f.message for f in validate_spec(data)))
+
+    def test_a_death_in_the_run_is_written_with_its_month(self):
+        model = _build(_spec(house={}))
+        while model.month < 5:
+            model.step()
+        model.household.people["bob"].die()
+        while model.year < 2027:
+            model.step()
+        (widowed,) = spec_from_model(model).relationships.widowed
+        self.assertEqual((widowed.person, widowed.year, widowed.month), ("ann", 2026, 5))
 
 
 if __name__ == "__main__":

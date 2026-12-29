@@ -258,6 +258,9 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   place of $118,852. Set `joint: false` for a home that one spouse owns alone, and `community_property` where the state the
   couple lived in does not tell. An heir other than the spouse counts as the owner from the death, so a sale within two
   years gets no exclusion.
+- **A surviving spouse who sells the home within two years of the death** may exclude $500,000 of gain, as the couple could,
+  in place of $250,000. For a death before the run, give its `month` in `relationships.widowed`; without it the two years
+  count from January.
 - **A joint brokerage account in a community property state** (Arizona, California, Idaho, Louisiana, Nevada, New Mexico,
   Texas, Washington, Wisconsin) has its whole basis moved to its value at the first death, not half. A couple in Texas with
   $1,000,000 of shares bought for $200,000 leaves the survivor no gain in place of $400,000, on which selling cost $57,460.

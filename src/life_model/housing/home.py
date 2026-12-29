@@ -257,7 +257,8 @@ class Home(LifeModelAgent):
         of each system's :meth:`~life_model.tax_system.TaxSystem.housing_items`, in the system's currency, returned in
         the home's at this month's rate. For the U.S. it is the §121 exclusion: the filing status's maximum, or 0 when
         the home was bought less than two years ago (the ownership test, IRC §121(a); the use test is assumed met, and
-        the reduced exclusion of §121(c) is not modeled); a home owned before the run with no purchase year passes."""
+        the reduced exclusion of §121(c) is not modeled); a home owned before the run with no purchase year passes. A
+        surviving spouse has a couple's maximum for two years after the death (§121(b)(4))."""
         from ..account.classes import taxing_systems
 
         exclusions = {}
