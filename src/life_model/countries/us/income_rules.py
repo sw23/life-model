@@ -10,8 +10,9 @@ and lives here:
 
 * :data:`PREFERENTIAL_TYPES`: taxed on the capital-gains rate schedule (long-term gains, qualified dividends);
 * :data:`NON_TAXABLE_TYPES`: outside both income-tax bases (municipal interest);
-* :data:`NET_INVESTMENT_TYPES`: the §1411 net investment income base;
+* :data:`NET_INVESTMENT_TYPES`: the §1411 net investment income base (with the net capital loss deducted);
 * :data:`RETIREMENT_INCOME_TYPES`: a state's retirement-income exclusion base;
+* :func:`federal_deductions_by_month`: the federal deductions a state may not allow;
 * :data:`STATE_EXEMPT_TYPES` and :func:`state_exempt_interest`: interest no state may tax (U.S. Treasury
   interest, 31 U.S.C. §3124).
 
@@ -35,6 +36,8 @@ if TYPE_CHECKING:
     from ...tax.income import IncomeLedger
 
 __all__ = [
+    "CAPITAL_LOSS_DEDUCTION_SOURCE",
+    "EMPLOYER_HSA_MEMO",
     "NET_INVESTMENT_TYPES",
     "NON_TAXABLE_TYPES",
     "PREFERENTIAL_TYPES",
@@ -44,6 +47,7 @@ __all__ = [
     "add_deduction",
     "early_distributions",
     "entry_in_usd",
+    "federal_deductions_by_month",
     "fica_wages",
     "net_investment_income",
     "ordinary_taxable",
@@ -58,6 +62,9 @@ __all__ = [
 #: The currency the U.S. return is figured in: every U.S. total of a ledger is in it.
 US_TAX_CURRENCY = "USD"
 
+#: The ledger memo of the year's employer contributions to a person's HSAs.
+EMPLOYER_HSA_MEMO = "employer_hsa_contributions"
+
 #: Income types taxed under the preferential capital-gains rate schedule rather than the ordinary
 #: brackets. These are excluded from :func:`ordinary_taxable` and surfaced separately as
 #: :func:`preferential_income` so the stacking computation can see both bases.
@@ -67,6 +74,10 @@ PREFERENTIAL_TYPES = frozenset({IncomeType.LONG_TERM_CAPITAL_GAIN, IncomeType.QU
 #: Income types that are not part of either income-tax base (ordinary or preferential). They are
 #: still recorded, because some rules look at them (Social Security provisional income).
 NON_TAXABLE_TYPES = frozenset({IncomeType.TAX_EXEMPT_INTEREST})
+
+#: The source of the net capital loss deducted against other income (Schedule D line 21), posted as negative ordinary
+#: income.
+CAPITAL_LOSS_DEDUCTION_SOURCE = "capital_loss_deduction"
 
 #: Income types that make up net investment income for the §1411 surtax: interest, dividends, and
 #: capital gains. Defined by inclusion rather than by subtracting excluded categories, so a new
@@ -104,8 +115,16 @@ def preferential_income(entries: "Iterable[IncomeEntry]") -> float:
 
 
 def net_investment_income(entries: "Iterable[IncomeEntry]") -> float:
-    """Net investment income for the §1411 surtax base (never negative)."""
-    return max(0.0, sum(e.amount for e in entries if e.income_type in NET_INVESTMENT_TYPES))
+    """Net investment income for the §1411 surtax base (never negative), less the net capital loss deducted against
+    other income (Form 8960 line 5a; Treas. Reg. §1.1411-4(d)(3)(ii), Example 1)."""
+    return max(
+        0.0,
+        sum(
+            e.amount
+            for e in entries
+            if e.income_type in NET_INVESTMENT_TYPES or e.source == CAPITAL_LOSS_DEDUCTION_SOURCE
+        ),
+    )
 
 
 def fica_wages(entries: "Iterable[IncomeEntry]") -> float:
@@ -142,7 +161,7 @@ def ledger_ordinary_taxable(ledger: "IncomeLedger") -> float:
 def ledger_preferential_income(ledger: "IncomeLedger") -> float:
     """Net long-term capital gains plus qualified dividends (the preferential-rate base).
 
-    May be negative in a net capital-loss year; loss netting and the $3,000 ordinary offset are
+    May be negative in a net capital-loss year; loss netting and the yearly ordinary offset are
     applied at settlement, so this is a raw figure rather than a clamped one (:func:`preferential_income`).
     """
     return preferential_income(ledger.legacy_entries())
@@ -200,6 +219,51 @@ def early_distributions(person: "Person") -> dict[str, float]:
         elif annuity and getattr(entry.origin, "is_annuitized", False):
             kind = "annuity"
         out[kind] = out.get(kind, 0.0) + entry.amount
+    return out
+
+
+#: The kind (:data:`~life_model.countries.us.config.StateDisallowedDeduction`) of each federal deduction the ledger holds
+#: as negative ordinary income, by its ``source``, and of the pre-tax items a paycheck's entry leaves out of its amount.
+_DEDUCTION_KINDS = {
+    "ira_deduction": "ira",
+    "hsa_deduction": "hsa",
+    "se_tax_deduction": "self_employment_tax",
+    "student_loan_interest": "student_loan_interest",
+    CAPITAL_LOSS_DEDUCTION_SOURCE: "capital_loss",
+}
+_PAY_ITEM_KINDS = {"deferral:401k": "401k_deferral", "section_125:hsa": "hsa"}
+
+
+def _federal_deductions_in(entry: "IncomeEntry") -> "dict[str, float]":
+    """What the federal return leaves out of or deducts from its income with ``entry``, by kind."""
+    attributes = entry.attributes or {}
+    if entry.income_type is IncomeType.ORDINARY:
+        kind = _DEDUCTION_KINDS.get(entry.source or "")
+        if entry.source == "self_employed_plan":
+            kind = attributes.get("plan")
+        return {kind: -entry.amount} if kind else {}
+    if entry.income_type is not IncomeType.WAGES or "gross" not in attributes:
+        return {}
+    # The items are in the paycheck's own currency and size; the entry's amount may be converted, or a share of it.
+    items = sum(value for key, value in attributes.items() if key.startswith(("deferral:", "section_")))
+    paid = attributes["gross"] - items
+    scale = entry.amount / paid if paid else 1.0
+    return {kind: attributes[key] * scale for key, kind in _PAY_ITEM_KINDS.items() if attributes.get(key)}
+
+
+def federal_deductions_by_month(ledger: "IncomeLedger") -> "dict[int | None, dict[str, float]]":
+    """The federal deductions and exclusions a state may not allow
+    (:data:`~life_model.countries.us.config.StateDisallowedDeduction`) in the ledger, by the month booked and by kind.
+    The employer's HSA contributions, which are never on the ledger as income, are spread over the year."""
+    out: dict[int | None, dict[str, float]] = {}
+    for entry in ledger.legacy_entries():
+        for kind, amount in _federal_deductions_in(entry).items():
+            month = out.setdefault(entry.month, {})
+            month[kind] = month.get(kind, 0.0) + amount
+    employer = ledger.memos.get(EMPLOYER_HSA_MEMO, 0.0)
+    if employer:
+        for number in range(1, 13):
+            out.setdefault(number, {})["employer_hsa"] = employer / 12
     return out
 
 

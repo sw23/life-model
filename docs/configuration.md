@@ -198,6 +198,7 @@ tax:
         flat_rate: 3.07                # EITHER flat_rate ...
         retirement_income_taxable: false   # exempt 401k/IRA distributions, RMDs & pensions
         early_distributions_taxed: [withdrawal, annuity]   # but not these before 59 1/2
+        federal_deductions_disallowed: [401k_deferral, ira, ...]   # taxed though the federal return does not
         ss_taxable: false                  # exempt the taxable portion of Social Security
       NJ:
         years:                         # one full pack per tax year
@@ -234,26 +235,62 @@ or before it (the earliest entry before the table, the latest after it: state
 amounts are not inflation-projected). The year's config view resolves it.
 
 **Filing statuses.** `head_of_household` and `married_filing_separately` fall
-back to `single` (brackets and standard deduction); a qualifying surviving
-spouse uses `married_filing_jointly`.
+back to `single`. A qualifying surviving spouse gets the amounts of the pack's
+`surviving_spouse_files_as` (default `married_filing_jointly`): one person's in
+Georgia, Illinois, Michigan and Virginia, a head of household's in Arizona and
+Massachusetts. A table by status can also have a `qualifying_surviving_spouse`
+row of its own (Missouri's deduction, New Jersey's pension exclusion), and
+`surviving_spouse_personal_credits` counts their personal credits (two in
+California).
 
 **The base.** The state taxable-income base starts from the unit's income and
 subtracts what the pack exempts (pre-tax retirement distributions and employer
 pensions when `retirement_income_taxable: false`; the Social Security taxable
-portion unless `ss_taxable: true`; gains with `capital_gains_taxable: false`; a
-partial `retirement_exclusion` of distributions and pensions, or an age deduction
+portion unless `ss_taxable: true`; gains, but not qualified dividends, with
+`capital_gains_taxable: false`; the `long_term_gain_exclusion` share of a net
+long-term gain, and the federal deduction for seniors with
+`federal_senior_deduction: true`, both Arizona's; municipal interest unless
+`municipal_interest_taxable: true`, Illinois's; a partial `retirement_exclusion` of distributions and pensions, or an age deduction
 against any income with `applies_to: any` and `phaseout_start`; a
 `senior_deduction` against any income, or investment income, where it is larger
 than the retirement exclusion, Michigan's), then the standard
 deduction and exemptions (`personal_exemption`, `dependent_exemption`,
-`additional_exemption_65`, `exemption_by_agi` bands, a per-child
-`child_deduction` by AGI band). The tax is the flat rate or brackets
+`additional_exemption_65`, one amount or one by status, `exemption_by_agi`
+bands, a per-child `child_deduction` by AGI band) and up to
+`payroll_tax_deduction` of each filer's Social Security, Medicare and
+self-employment tax (Massachusetts). The tax is the flat rate or brackets
 (`bracket_base_tax` for a schedule with jumps, Ohio's) less nonrefundable
 credits (`personal_credit`, `senior_credit`, `dependent_credit`,
 `other_dependent_credit`, phased out by `credit_phaseout`). State income tax
 paid joins property tax in the federal SALT itemized deduction, subject to the
 year's SALT cap (see below). The `DEFAULT` pack applies a single flat `tax_rate`
 to the federal AGI base.
+
+**Federal deductions a state does not allow.** The income a state starts from is
+after the deductions of the federal return. `federal_deductions_disallowed` lists
+the ones a state adds back:
+
+| Item | Not allowed by |
+|---|---|
+| `401k_deferral`: pre-tax pay into a job's 401(k) | PA |
+| `ira`: a traditional IRA contribution | PA, NJ, MA |
+| `hsa`: the owner's HSA contributions, by payroll or not | CA, NJ |
+| `employer_hsa`: the employer's HSA contributions | CA |
+| `self_employment_tax`: half of self-employment tax | PA, NJ, MA |
+| `sep_ira`: a sole proprietor's own SEP IRA | PA, NJ, MA |
+| `solo_401k`: a sole proprietor's own 401(k) | PA, MA |
+| `student_loan_interest` | NJ |
+| `capital_loss`: a net capital loss against other income | PA, NJ, MA |
+
+Massachusetts still lets `capital_loss_against_interest_and_dividends`, $2,000,
+offset interest and dividends.
+
+**Massachusetts's investment income.** `short_term_gain_extra_rate` is added to
+the pack's rates on net short-term gains (8.5% in all), after deductions have come
+off the other income except long-term gains. With
+`separate_exemptions_cover_investments: false`, the deductions of a separate
+return do not reach interest, dividends and gains. All interest is taken to be
+from outside Massachusetts banks.
 
 **Early distributions.** `early_distributions_taxed` lists what a state does not
 treat as retirement income before the owner is 59 1/2: `withdrawal` from an
@@ -297,14 +334,19 @@ charge no tax, Maryland's subtraction for couples with two incomes, Indiana's
 $500 more at 65 under $40,000 of income and $1,500 more in a child's first
 year, Missouri's federal income tax deduction and per-spouse computation (its
 joint rows double the thresholds), Arizona's dependent credit phase-out and
-public pension subtraction, Maryland's 2% capital gain surtax. Georgia's
+public pension subtraction, Maryland's 2% capital gain surtax, California's tax
+on what an HSA earns, New Jersey's on benefits other than an HSA bought by salary
+reduction, and Pennsylvania's and New Jersey's rule that a business loss offsets
+no other income. Arizona's share of a long-term gain is taken of what a
+short-term loss leaves of it, where the form does not net the two. Georgia's
 retirement exclusion is applied to retirement income only (the state also lets
 it cover investment income and $5,000 of wages). Pack items marked
 `TODO(verify)` in the YAML are 2026 amounts the states had not published by
 October 2026.
 
 **State withholding** (with `payroll.withholding`): the pack's tax on each
-paycheck's taxable wages annualized, a twelfth a month; bonuses and RSU vests at
+paycheck's taxable wages annualized (with the 401(k) deferral where the state
+taxes it), a twelfth a month; bonuses and RSU vests at
 the flat rate or the marginal rate at the annualized wages. An approximation of
 each state's own withholding formula.
 
@@ -361,7 +403,7 @@ The 2024-2026 entries also carry (each stamped with its Rev. Proc., IRS notice o
 | `savers_credit` | §25B AGI ceilings of the 50/20/10% tiers | IRS notices (Notice 2025-67 for 2026) |
 | `ira_phaseouts` | traditional IRA deduction (covered single / joint / spouse covered) and Roth contribution ranges; the MAGI each is read at includes the taxable Social Security benefits, figured in Pub. 590-A Appendix B's order (before the IRA deduction for the deduction, after it for the Roth limit), and the Roth limit's MAGI leaves out the year's conversions to a Roth IRA | IRS notices; Pub. 590-A; IRC §408A(c)(3)(B) |
 | `student_loan_phaseout` | §221 MAGI range (single, joint); the MAGI is the AGI before the deduction with the return's taxable Social Security, plus excluded foreign earned income | Rev. Proc.; Form 1040 instructions (Student Loan Interest Deduction Worksheet) |
-| `amt` | exemption, phase-out start and rate (25%; 50% from 2026), 26/28% breakpoint | Rev. Proc.; OBBBA §70107 |
+| `amt` | exemption, phase-out start and rate (25%; 50% from 2026; also the rate of a separate return's addition to its income once the exemption is gone, §55(d)(2)), 26/28% breakpoint | Rev. Proc.; OBBBA §70107 |
 | `qbi` | §199A thresholds, phase-in widths (75k/150k and the $400 minimum from 2026) | Rev. Proc.; OBBBA §70105 |
 | `kiddie_tax` | §1(g) base amount (Form 8814) | Rev. Proc. |
 | `qcd_limit` | §408(d)(8) qualified charitable distribution limit | IRS notices |
@@ -442,13 +484,14 @@ leaves them fixed even where the year table carries them:
 - `senior_deduction_amount` — $6,000 per person 65+, 2025–2028 only (the sunset years are
   `tax.federal.senior_deduction.first_year`/`last_year`).
 - `tax.federal.capital_loss_ordinary_offset` — the $3,000 annual capital-loss
-  deduction against ordinary income, unchanged since 1978.
+  deduction against ordinary income, unchanged since 1978. A separate return gets half.
 
 The SALT cap follows its own statute past the table (`tax.federal.salt_cap_statute`):
 OBBBA §70120 raises the cap and the phase-down threshold 1% a year through 2029, and from
 2030 the cap is $10,000 with no phase-down. The cap is per return (a joint return caps the
 spouses' combined state and local taxes once), reduced by 30% of MAGI over the threshold
-but not below $10,000; a separate return gets half of each. The Child Tax Credit amounts
+but not below $10,000. A separate return measures its MAGI against half of the threshold and
+gets half of the cap that leaves. The Child Tax Credit amounts
 are indexed (rounded down to $100, §24(i)); its $200k/$400k phase-out is not.
 
 ## Capital gains and dividends
@@ -457,7 +500,7 @@ are indexed (rounded down to $100, §24(i)); its $200k/$400k phase-out is not.
 capital gains and qualified dividends, in the same `[lower, upper, rate]` shape as
 the ordinary brackets. The gain is stacked *above* ordinary income: ordinary income
 fills the 0% and 15% bands first, and the gain is taxed only in the band space that
-remains.
+remains, never at more than the ordinary rates would charge.
 
 `accounts.brokerage.dividend_yield` splits a brokerage account's return into untaxed
 price appreciation and a taxable qualified dividend that is reinvested at full basis.
@@ -469,7 +512,7 @@ packaged defaults, which keeps accounts pure-appreciation. A spec brokerage acco
 scenario changes it).
 
 States tax capital gains as ordinary income by default; set `capital_gains_taxable:
-false` on a state pack for the exceptions.
+false` on a state pack for the exceptions. Qualified dividends are taxed either way.
 
 ## Retirement and health accounts
 

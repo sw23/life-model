@@ -74,6 +74,7 @@ __all__ = [
     "PayrollCheck",
     "PayrollItem",
     "RegionPack",
+    "ReturnHousehold",
     "ScheduledPayment",
     "Segment",
     "TaxCalendar",
@@ -725,6 +726,16 @@ class PayrollCheck:
     rule: str = "payroll_maximums"
 
 
+@dataclass(frozen=True)
+class ReturnHousehold:
+    """The people an earlier return covers (:meth:`TaxSystem.return_household`)."""
+
+    #: Whose income is on the return: one person, or a couple who filed together.
+    filers: tuple[Any, ...]
+    #: How many dependents it claims.
+    dependents: int = 0
+
+
 # --------------------------------------------------------------------------------------------------
 # Account treatments
 # --------------------------------------------------------------------------------------------------
@@ -1139,6 +1150,12 @@ class TaxSystem(Protocol):
         country's system. The default is None: no such measure."""
         ...
 
+    def return_household(self, person: Any, year: int) -> ReturnHousehold:
+        """Who is on the return :meth:`adjusted_income` reads for ``person`` and ``year``, and the dependents claimed on
+        it (the U.S.: both spouses of a joint return); asked with it by a student loan's income-driven repayment plan.
+        The default is the person alone, without dependents."""
+        ...
+
 
 class TaxSystemDefaults:
     """The protocol's optional methods, for a tax system class to inherit: moving is a no-op, there are no
@@ -1302,6 +1319,9 @@ class TaxSystemDefaults:
 
     def adjusted_income(self, person: Any, year: int) -> float | None:
         return None
+
+    def return_household(self, person: Any, year: int) -> ReturnHousehold:
+        return ReturnHousehold((person,))
 
     def record_basis(self, change: BasisChange) -> None:
         return None

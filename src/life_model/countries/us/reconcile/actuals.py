@@ -225,7 +225,7 @@ _SCHEDULE_D = {
     "14": "Long-term capital loss carryover",
     "15": "Net long-term capital gain or (loss)",
     "16": "Combine lines 7 and 15",
-    "21": "Capital loss allowed (up to $3,000)",
+    "21": "Capital loss allowed (up to $3,000; $1,500 filing separately)",
 }
 _SCHEDULE_1A_2025 = {
     "13": "Qualified tips deduction",

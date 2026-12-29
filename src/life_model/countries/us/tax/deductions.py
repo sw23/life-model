@@ -117,18 +117,18 @@ def salt_cap(filing_status: FilingStatus, magi: float, config: "FinancialConfig"
 
     ``config`` is the year's view (``model.config_for_year``): its cap, and from 2025 (OBBBA) the
     phase-down by ``salt_phaseout_rate`` percent of MAGI over ``salt_phaseout_threshold``, not below
-    ``salt_cap_floor``. A separate return gets half of the cap, the threshold and the floor (the
-    floor's halving is a reading of §164(b)(7)(B), which states the floor for the full limit only).
+    ``salt_cap_floor``. A separate return measures MAGI against half of the threshold and gets half of
+    what the phase-down leaves (Schedule A's State and Local Tax Deduction Worksheet, lines 1-10).
     MAGI is AGI here (foreign-income exclusions are not modeled).
     """
     federal = config.tax.federal
     share = 0.5 if filing_status == FilingStatus.MARRIED_FILING_SEPARATELY else 1.0
-    cap = federal.salt_deduction_cap * share
+    cap = federal.salt_deduction_cap
     threshold = federal.salt_phaseout_threshold
     if threshold is None:
-        return cap
+        return cap * share
     reduced = cap - federal.salt_phaseout_rate / 100 * max(0.0, magi - threshold * share)
-    return max(min(cap, federal.salt_cap_floor * share), reduced)
+    return max(min(cap, federal.salt_cap_floor), reduced) * share
 
 
 def charitable_cap(agi: float, config: "FinancialConfig") -> float:

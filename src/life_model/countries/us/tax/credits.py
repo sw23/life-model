@@ -69,9 +69,9 @@ class ReturnFacts:
     filing_status: FilingStatus
     #: Adjusted gross income.
     agi: float
-    #: Form 1040 line 18: regular tax (line 16) plus AMT.
+    #: Form 1040 line 18: regular tax (line 16) plus Schedule 2 line 3 (AMT and the advance premium credit repaid).
     tax_before_credits: float
-    #: Form 1040 line 16 (regular tax), for the minimum tax credit limit.
+    #: Form 1040 line 16 plus Schedule 2 line 1z (regular tax), for the minimum tax credit limit (Form 8801 line 22).
     regular_tax: float = 0.0
     #: Form 6251 line 9 this year (tentative minimum tax).
     tentative_minimum_tax: float = 0.0

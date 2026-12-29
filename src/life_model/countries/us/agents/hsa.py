@@ -11,7 +11,7 @@ from ....ledger import FlowKind
 from ....parts import PartAttribute
 from ....people.person import Person
 from ..accounts import US_HSA
-from ..income_rules import add_deduction
+from ..income_rules import EMPLOYER_HSA_MEMO, add_deduction
 from ..person_rules import withdraw_from_hsas
 from .base import TaxAdvantagedAccount
 
@@ -203,6 +203,7 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
             cause="employer HSA contribution",
             agent=self.person,
         )
+        self.person.income.add_memo(EMPLOYER_HSA_MEMO, employer_room)
         return employer_room
 
     def on_year_start(self):
