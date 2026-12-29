@@ -1403,8 +1403,9 @@ class MedicalCostBandConfig(StrictModel):
 class MedicareIRMAATierConfig(StrictModel):
     """One IRMAA tier: the MAGI lower bounds and the resulting monthly premiums.
 
-    The tier applies when two-year-lookback MAGI *exceeds* the filing-status lower bound. The base
-    tier uses a lower bound of 0 and carries the standard (unsurcharged) Part B premium.
+    The tier applies when two-year-lookback MAGI *exceeds* the filing-status lower bound; the last tier
+    also at the bound itself. The base tier uses a lower bound of 0 and carries the standard
+    (unsurcharged) Part B premium.
     """
 
     magi_min_single: float = Field(ge=0)
@@ -1416,7 +1417,8 @@ class MedicareIRMAATierConfig(StrictModel):
 class MedicareConfig(StrictModel):
     eligibility_age: int = Field(default=65, ge=0)
     # A separate filer who lived with their spouse skips the middle IRMAA tiers: above the first
-    # single threshold they pay the second-highest tier, and the highest tier from this MAGI.
+    # single threshold they pay the second-highest tier, and the highest tier from this MAGI: the top
+    # single threshold less the first one (42 USC 1395r(i)(3)(C)(iii)), whose projections move it.
     # vintage: 2026, source: SSA POMS HI 01101.020 / CMS 2026 Part B premiums ($391,000)
     irmaa_mfs_top_threshold: float = Field(default=391000, ge=0)
     # Part A is premium-free for people with sufficient work history (documented simplification).
@@ -1434,7 +1436,7 @@ class MedicareConfig(StrictModel):
             MedicareIRMAATierConfig(
                 magi_min_single=109000,
                 magi_min_married_filing_jointly=218000,
-                part_b_monthly=284.06,
+                part_b_monthly=284.10,
                 part_d_monthly_surcharge=14.50,
             ),
             MedicareIRMAATierConfig(
@@ -1446,19 +1448,19 @@ class MedicareConfig(StrictModel):
             MedicareIRMAATierConfig(
                 magi_min_single=171000,
                 magi_min_married_filing_jointly=342000,
-                part_b_monthly=527.54,
+                part_b_monthly=527.50,
                 part_d_monthly_surcharge=60.40,
             ),
             MedicareIRMAATierConfig(
                 magi_min_single=205000,
                 magi_min_married_filing_jointly=410000,
-                part_b_monthly=649.28,
+                part_b_monthly=649.20,
                 part_d_monthly_surcharge=83.30,
             ),
             MedicareIRMAATierConfig(
                 magi_min_single=500000,
                 magi_min_married_filing_jointly=750000,
-                part_b_monthly=690.06,
+                part_b_monthly=689.90,
                 part_d_monthly_surcharge=91.00,
             ),
         ]
