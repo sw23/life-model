@@ -95,7 +95,11 @@ class Repayment:
 
 @dataclass(eq=False)
 class Amortizing(Repayment):
-    """A level payment that retires a loan over its term."""
+    """A level payment that retires a loan over its term.
+
+    What is owed at maturity is due then, so the last scheduled payment settles the loan: it also takes what is left when
+    that is less than another payment (a payment rounded to the cent, or a balance a little above the schedule). A loan
+    further behind goes on at the same payment."""
 
     #: The amount the schedule starts from.
     loan_amount: float
@@ -127,6 +131,14 @@ class Amortizing(Repayment):
         self.payments_made = 0
         self.origination = origination
         self.monthly_payment = self.level_payment()
+
+    def apply(self, payment_amount: float, extra_to_principal: float = 0) -> float:
+        if self.remaining_months == 1 and payment_amount >= self.monthly_payment:
+            debt = self.debt
+            left = debt.principal + debt.get_interest_amount("month") - payment_amount - extra_to_principal
+            if 0.005 <= left < self.monthly_payment:
+                payment_amount += left
+        return super().apply(payment_amount, extra_to_principal)
 
     def _payment_made(self) -> float:
         self.payments_made += 1

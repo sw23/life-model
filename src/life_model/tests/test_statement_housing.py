@@ -116,6 +116,27 @@ class TestLoanTerms(unittest.TestCase):
             resolve_loan_terms(rate_pct=6.5, current_balance=470376.60, remaining_months=339, monthly_payment=2500)
         self.assertEqual(caught.exception.field, "monthly_payment")
 
+    def test_the_balance_and_months_left_set_the_payment_when_the_term_is_unknown(self):
+        """300,000 at 6% over 30 years, after 60 payments: the original amount changes nothing about what is left."""
+        statement = {"rate_pct": 6, "current_balance": 279163.07, "remaining_months": 300}
+        for known in ({}, {"original_amount": 300000}, {"original_amount": 300000, "term_months": 360}):
+            with self.subTest(**known):
+                terms = resolve_loan_terms(**statement, **known)
+                self.assertAlmostEqual(terms.monthly_payment, 1798.65, places=2)
+                self.assertEqual((terms.current_balance, terms.remaining_months), (279163.07, 300))
+        self.assertEqual(terms.original_amount, 300000)
+
+    def test_a_prepaid_loan_keeps_its_contract_payment_when_the_term_is_known(self):
+        statement = {"rate_pct": 6, "original_amount": 300000, "current_balance": 240000, "remaining_months": 300}
+        # 240,000 over 300 months; 300,000 over 360 once the payments made give the term.
+        self.assertAlmostEqual(resolve_loan_terms(**statement).monthly_payment, 1546.32, places=2)
+        self.assertAlmostEqual(resolve_loan_terms(**statement, payments_made=60).monthly_payment, 1798.65, places=2)
+
+    def test_a_new_loan_may_give_its_term_as_the_months_left(self):
+        terms = resolve_loan_terms(rate_pct=6, original_amount=300000, remaining_months=360)
+        self.assertAlmostEqual(terms.monthly_payment, 1798.65, places=2)
+        self.assertEqual(terms.current_balance, 300000)
+
     def test_future_origination_is_an_error(self):
         with self.assertRaises(LoanTermsError):
             resolve_loan_terms(rate_pct=5, as_of=(2026, 1), original_amount=1000, term_months=12, origination="2027-01")
@@ -232,6 +253,47 @@ class TestLoansInMonths(unittest.TestCase):
         payment = amortizing_payment(30000, 7.0, 72)
         self.assertAlmostEqual(loan.principal, scheduled_balance(30000, 7.0, payment, 12), places=6)
 
+    def _pay_off(self, loan):
+        payments = []
+        while loan.principal > 0:
+            payments.append(loan.service_month())
+        return payments
+
+    def test_the_last_payment_settles_what_rounding_the_payment_left(self):
+        """A note is due in full at maturity. 400,000 at 7.125% over 480 months is 2,522.125... a month; paid at
+        2,522.12, the last payment also takes the 14.49 the missing half cents grew to."""
+        for terms in ({"original_amount": 400000, "term_months": 480}, {"current_balance": 400000}):
+            with self.subTest(**terms):
+                loan = CarLoan(
+                    _person(_model()), rate_pct=7.125, payment_monthly=2522.12, remaining_months=480, **terms
+                )
+                payments = self._pay_off(loan)
+                self.assertEqual(len(payments), 480)
+                self.assertEqual({round(p, 2) for p in payments[:-1]}, {2522.12})
+                growth = 1.0059375**480
+                left = 400000 * growth - 2522.12 * (growth - 1) / 0.0059375
+                self.assertAlmostEqual(left, 14.49, places=2)
+                self.assertAlmostEqual(payments[-1], 2522.12 + left, places=4)
+                self.assertAlmostEqual(loan.stat_principal_payment_history[-1], payments[-1] / 1.0059375, places=4)
+
+    def test_a_payment_rounded_up_still_ends_with_a_smaller_one(self):
+        loan = CarLoan(_person(_model()), original_amount=25000, rate_pct=7.49, term_months=60, payment_monthly=500.85)
+        payments = self._pay_off(loan)
+        self.assertEqual(len(payments), 60)
+        self.assertLess(payments[-1], 500.85)
+
+    def test_a_loan_owing_more_than_a_payment_at_maturity_goes_on(self):
+        # 8.65 a month short of 1,798.65: the shortfall grows to about 8,700, some five payments.
+        loan = CarLoan(_person(_model()), original_amount=300000, rate_pct=6, term_months=360, payment_monthly=1790)
+        payments = self._pay_off(loan)
+        self.assertEqual(len(payments), 365)
+        self.assertEqual(round(max(payments), 2), 1790)
+
+    def test_a_smaller_payment_made_by_hand_is_not_raised(self):
+        loan = CarLoan(_person(_model()), original_amount=5000, rate_pct=6, term_months=1)
+        self.assertEqual(loan.make_payment(1000), 1000)
+        self.assertAlmostEqual(loan.principal, 4025, places=6)
+
     def test_length_years_and_term_months_must_agree(self):
         model = _model()
         with self.assertRaises(ValueError):
@@ -287,6 +349,43 @@ class TestRefinance(unittest.TestCase):
         self.assertAlmostEqual(mortgage.grandfathered_cap, balance, places=6)
         model.step_year()
         self.assertAlmostEqual(qualified_residence_interest(person), mortgage.interest_paid_this_year, places=6)
+
+    def _insured(self, balance, value):
+        """A home bought for 300,000 that is now worth ``value``, with ``balance`` owed at 7%."""
+        mortgage = Mortgage(original_amount=balance, term_years=30, rate_pct=7.0)
+        return _home(_person(_model()), mortgage, price=300000, current_value=value)
+
+    def test_mortgage_insurance_follows_the_refinance_appraisal(self):
+        """12 U.S.C. 4901(12): the original value of a refinance is the appraisal it was approved on."""
+        home = self._insured(270000, value=500000)
+        self.assertAlmostEqual(home.make_monthly_payment() - home.mortgage.monthly_payment, 112.5, places=2)
+        home.mortgage.refinance(6.0, term_years=30)  # 54% of 500,000
+        self.assertEqual(home.original_value, 500000)
+        self.assertFalse(home.pmi_active())
+        self.assertNotIn("pmi", (home.make_monthly_payment(), home.year_payment)[1])
+
+    def test_a_cash_out_is_insured_until_80_percent_of_the_appraisal(self):
+        home = self._insured(270000, value=500000)
+        home.mortgage.refinance(6.0, term_years=30, cash_out=140000)
+        self.assertAlmostEqual(home.loan_to_value, 82.0, places=6)
+        self.assertTrue(home.pmi_active())
+        home.mortgage.principal = 400000
+        self.assertFalse(home.pmi_active())
+
+    def test_a_home_that_lost_value_needs_insurance_after_a_refinance(self):
+        home = self._insured(230000, value=250000)
+        self.assertFalse(home.pmi_active())  # 77% of the price
+        home.mortgage.refinance(6.0, term_years=30)  # 92% of the appraisal
+        self.assertTrue(home.pmi_active())
+
+    def test_a_loan_refinanced_before_the_run_gives_its_appraisal(self):
+        mortgage = Mortgage(original_amount=270000, term_years=30, rate_pct=6.0, appraised_value=400000)
+        home = _home(_person(_model()), mortgage, price=300000, current_value=500000)
+        self.assertEqual(home.original_value, 400000)
+        self.assertFalse(home.pmi_active())
+        # A renewal is not a new loan: it keeps the value the loan was made on.
+        mortgage.renew(rate_pct=5.0)
+        self.assertEqual(home.original_value, 400000)
 
 
 class TestHomeEquityLine(unittest.TestCase):

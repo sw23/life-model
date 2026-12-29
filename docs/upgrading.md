@@ -70,6 +70,16 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   student loan that had been deferred or was on an income-driven plan, and a loan paid off early, were refused, or came
   back owing a different amount. They are now written with `schedule: statement`, which may carry fewer
   `payments_made` than the months since `origination`.
+- **Mortgage insurance after a refinance** is measured against the home's value when it was refinanced, not the purchase
+  price. A home bought for $300,000 and worth $500,000, refinanced at $270,000, stops paying $112.50 a month; one that
+  has lost value can start to pay it. For a loan refinanced before the run, enter the appraisal as the mortgage's new
+  `appraised_value`.
+- **A loan entered with its original amount, balance and `remaining_months`** (and no term, origination or
+  `payments_made`) pays the balance off over the months remaining. The payment was figured from the original amount:
+  $1,932.90 a month instead of $1,798.65 on $300,000 borrowed at 6%, with $279,163.07 left and 300 months to go. For a
+  loan paid ahead of its schedule, give the term or `payment_monthly` as well to keep the contract's payment.
+- **A loan's last scheduled payment** also takes a remainder smaller than another payment. A `payment_monthly` rounded
+  down to the cent left one, paid a month after the loan's maturity: $14.58 on $400,000 at 7.125% over 40 years.
 - **A 401(k)'s required minimum distribution** counts the year's other pre-tax withdrawals from the plan, as a
   traditional IRA's already did. A retiree who takes a large withdrawal from a 401(k) no longer has the full minimum paid
   out, and taxed, on top of it. One who only draws for ordinary spending sees little change beyond less of it being
@@ -107,6 +117,27 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   investment income, and a couple's limits go by the older spouse.
 - **A withdrawal sized in December** counts toward the state's retirement exclusion while it is sized. In Michigan it was
   sized as if the state taxed it, so a little more was withdrawn than the year needed.
+- **Pay deferred into a 401(k)** is taxed by Pennsylvania, which allows no deduction for it, and is part of the pay its
+  withholding is figured on. On $90,000 of pay with $20,000 deferred the tax was $614 too low.
+- **Federal deductions a state does not allow** are added back to its income: a traditional IRA contribution, half of
+  self-employment tax and a net capital loss in Pennsylvania, New Jersey and Massachusetts (which lets $2,000 of the loss
+  offset interest and dividends), HSA contributions in California and New Jersey, the employer's too in California,
+  and student loan interest in New Jersey. A sole proprietor with $60,000 of profit in Pennsylvania pays $130 more.
+- **A sole proprietor's own retirement plan** is not deducted by Pennsylvania and Massachusetts, nor a SEP IRA by New
+  Jersey, which does allow a solo 401(k). A SEP contribution of $11,152 lowered Pennsylvania's tax by $342.
+- **Massachusetts** has the $6,800 exemption of a head of household, $1,000 for each dependent, $700 for each filer of 65
+  or over, and the deduction of up to $2,000 a person of Social Security and Medicare tax. A head of household with two
+  children and $60,000 of wages pays $2,460 instead of $2,780. Short-term gains are taxed at 8.5%, not 5%, and the
+  exemptions on a separate return no longer reach interest, dividends and gains.
+- **Missouri** taxes qualified dividends, which were left out together with capital gains: $564 on $12,000. Its standard
+  deduction has the federal addition at 65, worth $94 to a single filer.
+- **Arizona** leaves out a quarter of a long-term gain, and subtracts the federal deduction for seniors: $250 less tax on
+  a gain of $40,000, and $150 less for someone of 67 with $60,000 of wages.
+- **Illinois** has its exemption for each dependent, and $1,000 for each filer of 65 or over: a couple with three
+  children pays $423 less. It taxes municipal interest, $446 on $9,000.
+- **A qualifying surviving spouse** no longer gets a couple's state amounts in Arizona, Georgia, Illinois, Massachusetts,
+  Michigan, Missouri, New Jersey and Virginia. With one child and $90,000 of wages, Georgia's tax rises from $3,218 to
+  $3,841. In California they get both personal exemption credits.
 - **A specified service business** (`sstb: true` on a self-employed job: health, law, accounting, consulting and the
   like) loses its qualified business income deduction as taxable income passes the year's threshold ($201,750, or
   $403,500 on a joint return, in 2026), and gets none of it, nor the $400 minimum, above the range. The flag was
@@ -163,6 +194,22 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
     were taxed at 26% or 28%;
   - an advance premium tax credit repaid counts as regular tax, for the minimum tax credit too. A household that owed the
     alternative minimum tax paid it twice: $67,301 of that tax in place of $63,151 after repaying $4,150.
+- **The premium tax credit under the poverty line** is allowed when part of it was paid in advance. A household whose
+  income ended the year below 100% of the line lost the whole credit and repaid the advance: with $13,000 of income in
+  2026 and $600 a month in advance, it now gets $1,200 where it owed $7,200. Without an advance there is still no credit.
+- **The saver's credit** counts contributions less the distributions that Form 8880 lists. Pensions, Roth withdrawals and
+  other untaxed withdrawals now reduce it: a worker of 62 who defers $900 and draws a $6,000 pension gets nothing in place
+  of $450. Roth conversions and inherited accounts no longer do: converting $1,500 leaves a $575 credit where it left
+  nothing. A withdrawal that pays the year's tax is sized with the credit it takes away, where the difference was left
+  as debt.
+- **The student loan interest deduction** no longer lowers the taxable part of Social Security: $8,648 of the benefits is
+  taxed in place of $6,523 for a single retiree with a $24,000 pension, $29,760 of benefits and the full $2,500 deduction.
+- **A capital loss** lowers the income that phases out the student loan interest deduction, the traditional IRA deduction
+  and the Roth IRA limit by at most the $3,000 the return deducts, not by the whole loss: with $93,000 of pay and a
+  $30,000 loss in 2025, $1,667.50 of student loan interest is deducted in place of $2,500. A loss carried from earlier
+  years now counts too.
+- **The child and dependent care credit** counts up to $6,000 of costs with two children under 13, even when only one
+  of them had costs: $1,200 in place of $600 for $6,000 of care at the 20% rate.
 - **A business loss** now lowers later years' tax. What the year's wages and other business income do not absorb is a net
   operating loss, deducted from up to 80% of each later year's taxable income (Schedule 1 line 8a) until it is used up;
   before, it was lost at the year end. A loss also reduces the income that later years' qualified business income

@@ -22,8 +22,9 @@ return's credit is figured on Form 8962 from the year's coverage months:
   2026, OBBBA §71305).
 
 Outside the eligible range (below 100% of the poverty line; above 400% from 2026) the credit is zero and
-any advance payments are repaid. A married couple filing separately gets no credit (the domestic-abuse
-exceptions are not modeled).
+any advance payments are repaid, except that a household below 100% keeps the credit when some of it was paid in
+advance: the marketplace pays an advance only when it expects at least 100% (26 CFR 1.36B-2(b)(6)). A married
+couple filing separately gets no credit (the domestic-abuse exceptions are not modeled).
 """
 
 from dataclasses import dataclass
@@ -111,7 +112,7 @@ def premium_tax_credit(
     eligible = (
         months
         and filing_status.name != "MARRIED_FILING_SEPARATELY"
-        and percent >= params.min_fpl_pct
+        and (percent >= params.min_fpl_pct or advance > 0)
         and percent <= params.max_fpl_pct
     )
     allowed = 0.0

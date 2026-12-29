@@ -19,9 +19,10 @@ return-level rules it applies live here so they stay with the rest of the tax co
   (minimum tax credit, charitable property carryover, AOTC years, saver's-credit distributions).
 
 MAGI for the IRA, Roth and student-loan phase-outs is the return's AGI at the start of settlement,
-before the year's waterfall draws (a draw sized later in the year does not move these deductions). The IRA and
-Roth MAGIs include the taxable part of the year's Social Security benefits, figured in the order of Pub. 590-A's
-Appendix B worksheets (:func:`_apply_ira_phaseouts`).
+before the year's waterfall draws (a draw sized later in the year does not move these deductions), with the
+capital gains and losses realized by then netted and at most the year's limit of a net loss deducted
+(``USFilingUnit.capital_losses_netted``). The IRA and Roth MAGIs include the taxable part of the year's Social
+Security benefits, figured in the order of Pub. 590-A's Appendix B worksheets (:func:`_apply_ira_phaseouts`).
 """
 
 from dataclasses import dataclass
@@ -29,6 +30,9 @@ from typing import TYPE_CHECKING, Any
 
 from ....tax.income import IncomeType
 from ..income_rules import (
+    RETIREMENT_INCOME_TYPES,
+    STUDENT_LOAN_INTEREST_SOURCE,
+    UNTAXED_DISTRIBUTIONS,
     US_TAX_CURRENCY,
     ledger_fica_wages,
     ledger_self_employment_income,
@@ -108,10 +112,12 @@ def qualifies_for_head_of_household(dependent: "Dependent") -> bool:
 def dependent_counts(unit: "USFilingUnit") -> dict[str, int]:
     """Children by the credit they qualify for: ``ctc`` (under 17), ``other`` (credit for other
     dependents: 17-18, a student under 24, or a qualifying relative), ``eitc`` (under 19, or a student
-    under 24), ``care`` (under 13 with care expenses this year) and ``relatives`` (qualifying relatives, a
-    supported parent: in ``other``, not EITC children)."""
+    under 24), ``care`` (every child under 13, when any of them had care expenses this year: §21(c) counts the
+    qualifying children, not those with costs) and ``relatives`` (qualifying relatives, a supported parent: in
+    ``other``, not EITC children)."""
     dep = unit.config.dependents
-    ctc = other = eitc = care = 0
+    ctc = other = eitc = under_13 = 0
+    care_paid = False
     for child in _children(unit):
         age = child.age
         dependent = _is_dependent_child(child, dep)
@@ -121,8 +127,10 @@ def dependent_counts(unit: "USFilingUnit") -> dict[str, int]:
             other += 1
         if dependent:
             eitc += 1
-        if age < 13 and getattr(child, "care_expenses_this_year", 0.0) > 0:
-            care += 1
+        if age < 13:
+            under_13 += 1
+            care_paid = care_paid or getattr(child, "care_expenses_this_year", 0.0) > 0
+    care = under_13 if care_paid else 0
     relatives = len(qualifying_relatives(unit))
     return {"ctc": ctc, "other": other + relatives, "eitc": eitc, "care": care, "relatives": relatives}
 
@@ -202,26 +210,39 @@ def amt_credit_carryforward(member: "Person") -> float:
     return us_profile(member).amt_credit_carryforward
 
 
+#: Sources of pre-tax distributions that the saver's credit does not count (:func:`retirement_distributions`).
+_NOT_SAVERS_DISTRIBUTIONS = frozenset({"hsa", "roth_conversion", "inherited"})
+
+
 def _distribution_history(member: "Person") -> dict:
     return us_profile(member).retirement_distribution_history
 
 
 def retirement_distributions(member: "Person") -> float:
-    """Taxable retirement-plan and IRA distributions this year (Form 8880 line 4; HSA excluded)."""
-    return sum(
-        e.amount
+    """The year's distributions, taxed or not, from retirement plans and IRAs (Form 8880 line 4; IRC §25B(d)(2)): 401(k)
+    and IRA withdrawals, Roth ones included, and pensions and qualified annuities. An HSA is not such a plan; conversions
+    (§25B(d)(2)(C)(ii)) and accounts inherited from somebody other than a spouse are left out, as the form says, and so is
+    a plan of another country. A military pension would be left out too, but a pension does not say that it is one."""
+    taxed = sum(
+        # A pension's payment can hold the employee's own after-tax money.
+        e.received if e.income_type is IncomeType.PENSION else e.amount
         for e in member.income.legacy_entries()
-        if e.income_type == IncomeType.PRETAX_DISTRIBUTION and e.source != "hsa"
+        if e.income_type in RETIREMENT_INCOME_TYPES
+        and e.source not in _NOT_SAVERS_DISTRIBUTIONS
+        and e.source_country in (None, "US")
     )
+    return taxed + member.income.memos.get(UNTAXED_DISTRIBUTIONS, 0.0)
 
 
-def savers_contributions(unit: "USFilingUnit") -> list[float]:
+def savers_contributions(unit: "USFilingUnit", additional_distribution: float = 0.0) -> list[float]:
     """Form 8880 line 5 per member: elective deferrals and IRA contributions less the distributions of
-    the testing period (this year and the two before; both spouses' on a joint return)."""
+    the testing period (this year and the two before; both spouses' on a joint return). The law's period runs on to the
+    due date of the return (§25B(d)(2)(B)(iii)); the return is figured in December, before those months are known.
+    ``additional_distribution`` is a withdrawal being sized."""
     from .. import person_rules
 
     year = unit.members[0].model.year
-    distributions = 0.0
+    distributions = additional_distribution
     for member in unit.members:
         history = _distribution_history(member)
         distributions += retirement_distributions(member) + history.get(year - 1, 0.0) + history.get(year - 2, 0.0)
@@ -467,11 +488,12 @@ def finish_federal(
     plan: DeductionPlan,
     salt: float,
     *,
+    additional_income: float = 0.0,
     additional_preferential: float = 0.0,
     additional_short_term: float = 0.0,
 ) -> None:
     """Add the Form 8814 tax, the excess advance premium credit repaid and AMT to ``taxes.federal``, then apply every
-    credit."""
+    credit. ``additional_income`` is the prospective pre-tax withdrawal in ``agi``."""
     config = unit.config
     status = unit.filing_status
     kiddie = form_8814_tax(unit)
@@ -544,7 +566,7 @@ def finish_federal(
         care_expenses=expenses,
         excluded_care_benefits=excluded,
         students=students(unit),
-        savers_contributions=savers_contributions(unit),
+        savers_contributions=savers_contributions(unit, additional_income),
         payroll_taxes_withheld=sum(taxes.ss_by_worker) + sum(taxes.medicare_by_worker),
         se_tax_deduction=sum(se.deduction for se in taxes.se_by_worker),
         amt_credit_carryforward=carryforward,
@@ -632,7 +654,9 @@ def _apply_ira_phaseouts(unit: "USFilingUnit") -> None:
     )
     # AGI before any IRA deduction, without whatever taxable share of the benefits a last computation recorded; the
     # traditional phase-out's add-backs leave it unchanged.
-    base = unit.agi() - sum(ledger_taxable_social_security(m.income) for m in unit.members) + deducted
+    with unit.capital_losses_netted():
+        base = unit.agi() - sum(ledger_taxable_social_security(m.income) for m in unit.members) + deducted
+        benefits_before = unit.taxable_social_security(additional_income=deducted)  # Worksheet 1
     from ..agents.traditional_ira import ira_contribution_limit
 
     abroad = getattr(unit, "abroad", None)
@@ -640,7 +664,7 @@ def _apply_ira_phaseouts(unit: "USFilingUnit") -> None:
         abroad = None
     if abroad is not None:
         base += abroad.excluded  # §219(g)(3)(A)(ii), and §408A(c)(3)(B)(i) through it
-    magi = base + unit.taxable_social_security(additional_income=deducted)  # Worksheet 1
+    magi = base + benefits_before
     roth_contributions = []
     for member in unit.members:
         # The phase-out reduces the member's own limit, the age-50 catch-up included (Pub. 590-A worksheets).
@@ -684,7 +708,9 @@ def _apply_ira_phaseouts(unit: "USFilingUnit") -> None:
             roth_contributions.append((member, limit, roth))
     if not roth_contributions:
         return
-    roth_magi = base + unit.taxable_social_security() - _roth_ira_conversion_income(unit)  # Worksheet 3, then 2-1
+    with unit.capital_losses_netted():
+        benefits_after = unit.taxable_social_security()  # Worksheet 3
+    roth_magi = base + benefits_after - _roth_ira_conversion_income(unit)  # Worksheet 2-1
     for member, limit, roth in roth_contributions:
         range_ = (
             params.separate
@@ -792,8 +818,9 @@ def _student_loan_deduction(unit: "USFilingUnit") -> None:
     params = unit.config.tax.federal.student_loan_phaseout
     if params is not None:
         range_ = params.joint if unit.filing_status == FilingStatus.MARRIED_FILING_JOINTLY else params.single
-        recorded = sum(ledger_taxable_social_security(m.income) for m in unit.members)
-        magi = unit.agi() - recorded + unit.taxable_social_security()
+        with unit.capital_losses_netted():
+            recorded = sum(ledger_taxable_social_security(m.income) for m in unit.members)
+            magi = unit.agi() - recorded + unit.taxable_social_security()
         abroad = getattr(unit, "abroad", None)
         if abroad is not None and abroad.excluded > 0:
             magi += abroad.excluded
@@ -806,7 +833,9 @@ def _student_loan_deduction(unit: "USFilingUnit") -> None:
     for member in unit.members:
         share = deduction * interest[member.unique_id] / total
         if share > 0:
-            member.income.add(IncomeType.ORDINARY, -share, source="student_loan_interest", currency=US_TAX_CURRENCY)
+            member.income.add(
+                IncomeType.ORDINARY, -share, source=STUDENT_LOAN_INTEREST_SOURCE, currency=US_TAX_CURRENCY
+            )
 
 
 def post_year_end_adjustments(unit: "USFilingUnit") -> None:

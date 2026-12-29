@@ -53,12 +53,9 @@ from ....model import Event, LifeModelAgent, snap_money
 from ....people.person import Person
 from ....public_pension import CoveredYear
 from ..income_rules import (
+    ledger_benefit_test_income,
     ledger_fica_wages,
-    ledger_ordinary_taxable,
-    ledger_preferential_income,
     ledger_self_employment_income,
-    ledger_tax_exempt_interest,
-    ledger_taxable_social_security,
 )
 from ..profile import us_profile
 from ..social_security import US_SOCIAL_SECURITY, taxable_social_security
@@ -1266,15 +1263,11 @@ class SocialSecurity(LifeModelAgent):
         the person's filing status. The engine taxes benefits at settlement from the whole tax
         unit's income instead (see :meth:`TaxUnit.taxable_social_security`).
         """
-        ledger = self.person.income
-        other_income = (
-            ledger_ordinary_taxable(ledger)
-            - ledger_taxable_social_security(ledger)
-            + ledger_preferential_income(ledger)
-            + ledger_tax_exempt_interest(ledger)
-        )
         return taxable_social_security(
-            annual_benefit, other_income, us_profile(self.person).filing_status, self.model.config
+            annual_benefit,
+            ledger_benefit_test_income(self.person.income),
+            us_profile(self.person).filing_status,
+            self.model.config,
         )
 
     @property

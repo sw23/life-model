@@ -18,6 +18,8 @@ Conventions (see docs/units-and-conventions.md):
   month makes payment 22.
 * ``payments_made`` counts scheduled payments; ``remaining_months`` counts the scheduled payments left
   to maturity, including the current month's.
+* A current balance and the months remaining set the payment when the original term is not known (no term, origination
+  or payments made); an original amount is then kept for the record.
 * A current balance below the original schedule is a prepaid loan (it pays off early at the contract
   payment); a balance above it is an error (the terms are wrong, or payments were missed) unless the
   statement is trusted over the contract (``schedule="statement"``).
@@ -227,6 +229,7 @@ def resolve_loan_terms(
         )
 
     # Months: payments made + remaining = term (one month of slack for the first-payment convention).
+    term_known = term_months is not None or payments_made is not None
     if remaining_months is not None:
         if term_months is not None and payments_made is not None:
             if abs(payments_made + remaining_months - term_months) > 1:
@@ -249,9 +252,10 @@ def resolve_loan_terms(
             f"{payments_made} payments made exceed the {term_months}-month term: the loan is already paid off",
         )
 
-    # The contract payment, from the loan as originated.
+    # The contract payment, from the loan as originated. With a balance and the months remaining but nothing to tell the
+    # original term, it is unknown: the balance over those months sets the payment.
     contract_payment = None
-    if original_amount is not None and term_months is not None:
+    if original_amount is not None and term_months is not None and (term_known or current_balance is None):
         contract_payment = amortizing_payment(original_amount, rate_pct, term_months)
 
     payment = monthly_payment

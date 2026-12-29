@@ -12,6 +12,7 @@ and lives here:
 * :data:`NON_TAXABLE_TYPES`: outside both income-tax bases (municipal interest);
 * :data:`NET_INVESTMENT_TYPES`: the §1411 net investment income base (with the net capital loss deducted);
 * :data:`RETIREMENT_INCOME_TYPES`: a state's retirement-income exclusion base;
+* :func:`federal_deductions_by_month`: the federal deductions a state may not allow;
 * :data:`STATE_EXEMPT_TYPES` and :func:`state_exempt_interest`: interest no state may tax (U.S. Treasury
   interest, 31 U.S.C. §3124).
 
@@ -36,15 +37,19 @@ if TYPE_CHECKING:
 
 __all__ = [
     "CAPITAL_LOSS_DEDUCTION_SOURCE",
+    "EMPLOYER_HSA_MEMO",
     "NET_INVESTMENT_TYPES",
     "NON_TAXABLE_TYPES",
     "PREFERENTIAL_TYPES",
     "RETIREMENT_INCOME_TYPES",
     "STATE_EXEMPT_TYPES",
+    "STUDENT_LOAN_INTEREST_SOURCE",
+    "UNTAXED_DISTRIBUTIONS",
     "US_TAX_CURRENCY",
     "add_deduction",
     "early_distributions",
     "entry_in_usd",
+    "federal_deductions_by_month",
     "fica_wages",
     "net_investment_income",
     "ordinary_taxable",
@@ -59,6 +64,9 @@ __all__ = [
 #: The currency the U.S. return is figured in: every U.S. total of a ledger is in it.
 US_TAX_CURRENCY = "USD"
 
+#: The ledger memo of the year's employer contributions to a person's HSAs.
+EMPLOYER_HSA_MEMO = "employer_hsa_contributions"
+
 #: Income types taxed under the preferential capital-gains rate schedule rather than the ordinary
 #: brackets. These are excluded from :func:`ordinary_taxable` and surfaced separately as
 #: :func:`preferential_income` so the stacking computation can see both bases.
@@ -72,6 +80,13 @@ NON_TAXABLE_TYPES = frozenset({IncomeType.TAX_EXEMPT_INTEREST})
 #: The source of the net capital loss deducted against other income (Schedule D line 21), posted as negative ordinary
 #: income.
 CAPITAL_LOSS_DEDUCTION_SOURCE = "capital_loss_deduction"
+
+#: The source of the student loan interest deduction (Schedule 1 line 21), posted as negative ordinary income.
+STUDENT_LOAN_INTEREST_SOURCE = "student_loan_interest"
+
+#: The ledger memo (:meth:`~life_model.tax.income.IncomeLedger.add_memo`) of what 401(k)s and IRAs paid out untaxed: Roth
+#: money, after-tax contributions and nondeductible basis. The saver's credit counts it (Form 8880 line 4).
+UNTAXED_DISTRIBUTIONS = "untaxed_retirement_distributions"
 
 #: Income types that make up net investment income for the §1411 surtax: interest, dividends, and
 #: capital gains. Defined by inclusion rather than by subtracting excluded categories, so a new
@@ -216,6 +231,51 @@ def early_distributions(person: "Person") -> dict[str, float]:
     return out
 
 
+#: The kind (:data:`~life_model.countries.us.config.StateDisallowedDeduction`) of each federal deduction the ledger holds
+#: as negative ordinary income, by its ``source``, and of the pre-tax items a paycheck's entry leaves out of its amount.
+_DEDUCTION_KINDS = {
+    "ira_deduction": "ira",
+    "hsa_deduction": "hsa",
+    "se_tax_deduction": "self_employment_tax",
+    "student_loan_interest": "student_loan_interest",
+    CAPITAL_LOSS_DEDUCTION_SOURCE: "capital_loss",
+}
+_PAY_ITEM_KINDS = {"deferral:401k": "401k_deferral", "section_125:hsa": "hsa"}
+
+
+def _federal_deductions_in(entry: "IncomeEntry") -> "dict[str, float]":
+    """What the federal return leaves out of or deducts from its income with ``entry``, by kind."""
+    attributes = entry.attributes or {}
+    if entry.income_type is IncomeType.ORDINARY:
+        kind = _DEDUCTION_KINDS.get(entry.source or "")
+        if entry.source == "self_employed_plan":
+            kind = attributes.get("plan")
+        return {kind: -entry.amount} if kind else {}
+    if entry.income_type is not IncomeType.WAGES or "gross" not in attributes:
+        return {}
+    # The items are in the paycheck's own currency and size; the entry's amount may be converted, or a share of it.
+    items = sum(value for key, value in attributes.items() if key.startswith(("deferral:", "section_")))
+    paid = attributes["gross"] - items
+    scale = entry.amount / paid if paid else 1.0
+    return {kind: attributes[key] * scale for key, kind in _PAY_ITEM_KINDS.items() if attributes.get(key)}
+
+
+def federal_deductions_by_month(ledger: "IncomeLedger") -> "dict[int | None, dict[str, float]]":
+    """The federal deductions and exclusions a state may not allow
+    (:data:`~life_model.countries.us.config.StateDisallowedDeduction`) in the ledger, by the month booked and by kind.
+    The employer's HSA contributions, which are never on the ledger as income, are spread over the year."""
+    out: dict[int | None, dict[str, float]] = {}
+    for entry in ledger.legacy_entries():
+        for kind, amount in _federal_deductions_in(entry).items():
+            month = out.setdefault(entry.month, {})
+            month[kind] = month.get(kind, 0.0) + amount
+    employer = ledger.memos.get(EMPLOYER_HSA_MEMO, 0.0)
+    if employer:
+        for number in range(1, 13):
+            out.setdefault(number, {})["employer_hsa"] = employer / 12
+    return out
+
+
 def ledger_wages(ledger: "IncomeLedger") -> float:
     """W-2 box 1 wages (ordinary wage entries, net of pre-tax deferrals and excluded benefits)."""
     return sum(e.amount for e in ledger.legacy_entries() if e.income_type == IncomeType.WAGES)
@@ -229,6 +289,18 @@ def ledger_social_security_benefits(ledger: "IncomeLedger") -> float:
 def ledger_taxable_social_security(ledger: "IncomeLedger") -> float:
     """The currently recorded taxable portion of this year's Social Security benefits."""
     return sum(e.amount for e in ledger.legacy_entries() if e.income_type == IncomeType.SS_BENEFIT)
+
+
+def ledger_benefit_test_income(ledger: "IncomeLedger") -> float:
+    """The income besides the benefits themselves that decides their taxable share (§86(b)(2)): ordinary and
+    preferential income and tax-exempt interest, before the student loan interest deduction (§86(b)(2)(A))."""
+    return (
+        ledger_ordinary_taxable(ledger)
+        - ledger_taxable_social_security(ledger)
+        + ledger_preferential_income(ledger)
+        + ledger_tax_exempt_interest(ledger)
+        - sum(e.amount for e in ledger.legacy_entries() if e.source == STUDENT_LOAN_INTEREST_SOURCE)
+    )
 
 
 def set_taxable_social_security(ledger: "IncomeLedger", taxable: float) -> None:

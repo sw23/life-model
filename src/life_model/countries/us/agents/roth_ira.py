@@ -11,6 +11,7 @@ from ....parts import PartAttribute
 from ....people.person import Person
 from ....tax.income import IncomeType
 from ..accounts import US_ROTH_IRA
+from ..income_rules import UNTAXED_DISTRIBUTIONS
 from ..person_rules import withdraw_tax_free_from_roth_iras
 from .base import TaxAdvantagedAccount
 
@@ -173,7 +174,9 @@ class RothIRA(TaxAdvantagedAccount):
         year = self.model.year
         earnings_withdrawn, penalized = self.conversions.withdraw(self.basis.withdraw(withdrawn), year)
         treatment = self.treatment()
-        if not treatment.withdrawal.qualified(self.person, year):
+        qualified = treatment.withdrawal.qualified(self.person, year)
+        self.person.income.add_memo(UNTAXED_DISTRIBUTIONS, withdrawn - (0.0 if qualified else earnings_withdrawn))
+        if not qualified:
             if earnings_withdrawn > 0:
                 self.person.income.add(
                     IncomeType.PRETAX_DISTRIBUTION, earnings_withdrawn, source="roth_ira_earnings", origin=self
