@@ -182,6 +182,9 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   off. Only the borrower's own children under 18 did.
 - **An income less than a dollar above a step of the Repayment Assistance Plan** pays the higher percent: $20,000.50 pays
   2%, $400 a year, not 1%.
+- **Extra principal on the Repayment Assistance Plan** (`extra_principal_monthly`) is paid. It was ignored: $30,000 at 6%
+  with an income of $84,000 and $400 extra pays $960 a month, not $560. The extra goes to the interest due first, then to
+  principal, and lowers the government's principal match.
 - **Medicare surcharges and the marketplace's `advance_monthly: estimate`** also use a year's income at the current rate
   in a run's first year. Before, a high earner on Medicare paid the base premium that year, and a marketplace plan got no advance credit. A 529 plan
   no longer keeps tuition back that year for an education credit the household earns too much to claim.

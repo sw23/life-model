@@ -2123,7 +2123,8 @@ class StudentLoan(_LoanTerms):
     repayment_plan: Literal["standard", "repayment_assistance_plan"] = spec_field(
         "standard",
         description="Standard amortization or the income-driven RAP (federal only). The RAP has one payment for all "
-        "of a person's loans on it; spouses on a joint return share it by their federal student debt.",
+        "of a person's loans on it; spouses on a joint return share it by their federal student debt. Extra principal "
+        "is paid with it, to the interest due first.",
         core="StudentLoan.repayment_plan",
     )
     deferment_until: Year | None = spec_field(

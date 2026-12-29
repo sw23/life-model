@@ -59,7 +59,10 @@ class RepaymentAssistance(Amortizing):
     standard schedule's (which the loan keeps), and forgiveness once the horizon is reached.
 
     There is one payment a month for all of a borrower's loans on the plan (20 U.S.C. 1087e(q)(1)(A)). It is worked out
-    for all of them together when the month's first one is paid, and each loan then pays its part."""
+    for all of them together when the month's first one is paid, and each loan then pays its part.
+
+    Extra principal is paid with it. The borrower is taken to have opted out of advancing the due date (34 CFR
+    685.209(o)(3)), so that every month keeps a payment due, with its waived interest and principal match."""
 
     #: The borrower's payment for this year, for all their loans on the plan (figured with the year's first payment, from
     #: the last return or an estimate of the year's income), and whose it is.
@@ -108,7 +111,10 @@ class RepaymentAssistance(Amortizing):
         Interest it does not cover is waived (never capitalized), and the principal match tops up a month in which their
         total principal fell by less than the match amount (government money, not the borrower's). The law does not say
         how each of these is divided between the loans: here interest is by the interest due on each, principal and the
-        match by balance, so loans at one rate are repaid as one loan of their total would be."""
+        match by balance, so loans at one rate are repaid as one loan of their total would be.
+
+        The loans' extra principal is part of the payment: it too goes to the interest due first, also interest that
+        would be waived (34 CFR 685.211(a)), and what reaches principal takes the place of the match."""
         loan: StudentLoan = self.debt
         others = [
             plan
@@ -123,7 +129,8 @@ class RepaymentAssistance(Amortizing):
             yearly = self._figure_year()
         interest = [plan.debt.principal * plan.debt.monthly_interest_rate for plan in plans]
         owed, due = math.fsum(plan.debt.principal for plan in plans), math.fsum(interest)
-        payment = min(yearly / 12, owed + due)
+        extra = math.fsum(plan.extra_principal_monthly for plan in plans)
+        payment = min(yearly / 12 + extra, owed + due)
         to_interest = min(payment, due)
         to_principal = payment - to_interest
         match = max(0.0, min(loan._rap_config().principal_match_monthly, payment) - to_principal)
@@ -205,7 +212,8 @@ class StudentLoan(Loan):
                 (the balance does not grow); for other types interest accrues and capitalizes.
             repayment_plan: ``STANDARD`` amortization, or the income-driven Repayment Assistance
                 Plan (federal loans only), whose payment follows the borrower's AGI. The plan has one payment
-                for all of a borrower's loans on it, divided between them (:class:`RepaymentAssistance`).
+                for all of a borrower's loans on it, divided between them, with any extra principal
+                (:class:`RepaymentAssistance`).
             term_months, origination, payments_made, remaining_months, extra_principal_monthly, schedule: The
                 loan from its statement, as for every :class:`~life_model.base_classes.Loan`.
             deferment_until: Last year of deferment (inclusive): the loan is in deferment through that
