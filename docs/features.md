@@ -63,7 +63,7 @@ Every financial component the package models, by area.
 ## Giving & Legacy
 - **Charitable Giving** - Tax-deductible donations with itemized deduction support
 - **Donor Advised Funds** - Charitable investment accounts with growth, fees, and distributions
-- **Estate Planning** - Mortality-driven death, spousal/beneficiary estate transfer, per-account beneficiary designations, estate tax, revocable/irrevocable trusts, and the SECURE Act 10-year rule for an inherited 401(k) or IRA, pre-tax (with its after-tax money) and Roth; an HSA left to such an heir ends as their income (trust income is untaxed until distributed — no compressed trust brackets; the annuity two-life survivor factor is not modeled)
+- **Estate Planning** - Mortality-driven death, spousal/beneficiary estate transfer, per-account beneficiary designations, estate tax, revocable/irrevocable trusts, and the SECURE Act 10-year rule for an inherited 401(k) or IRA, pre-tax (with its after-tax money) and Roth, the same ten years for every heir other than the spouse ([where that differs from the law](modeling-a-household.md)); an HSA left to such an heir ends as their income (trust income is untaxed until distributed — no compressed trust brackets; the annuity two-life survivor factor is not modeled)
 - **End of Life Care** - Long-term care facilities and a final-year medical expense spike charged to the estate
 - **Funeral and Final Expenses** - Funeral cost charged against the estate before transfer and estate tax
 

@@ -218,6 +218,16 @@ partner) receives them as follows. Whoever inherits the rest of the estate count
   money goes to their bank. The law subtracts the owner's own medical bills that the heir pays within a year; the model does
   not.
 
+Every such heir gets the same ten years, which differs from the law in two cases:
+
+- **Too little for a very old heir.** When the owner died at 81 or older and the heir is 82 or over in the year after the
+  death, the even slice can be less than the minimum the law asks for that year. The model neither pays the difference nor shows
+  the excise tax on it (25% of the shortfall, IRC §4974).
+- **Too soon for an heir who may take longer.** The owner's minor child, a disabled or chronically ill heir, and an heir who is
+  older than the owner or no more than ten years younger may spread the money over a longer time, often their life expectancy. The
+  model taxes them sooner than the law requires. For an account that is already inherited when the run starts, a larger `years` on the
+  `inherited_pretax` entry comes closer.
+
 ## 2. Validate
 
 ```bash

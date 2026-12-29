@@ -44,7 +44,8 @@ class InheritedAccount(KindedAccount, Investment, ABC):
     waterfall's draws.
 
     Simplification: every heir other than the spouse has the ten years. An eligible designated beneficiary (a minor child
-    of the owner, someone disabled, or not more than ten years younger) could stretch the payments over a life expectancy.
+    of the owner, someone disabled or chronically ill, or not more than ten years younger than the owner) may spread the
+    payments over a longer time, so the model taxes them sooner than the law requires.
     """
 
     STATS_OWNED = frozenset({"stat_useable_balance", "stat_inherited_ira_balance"})
@@ -219,8 +220,8 @@ class InheritedPretaxAccount(InheritedAccount):
 
     Simplifications:
       * Even slices only; real beneficiaries may bunch or defer distributions within the ten years to manage brackets.
-      * A slice can be less than the yearly minimum of an heir of 82 or over whose owner had started required
-        distributions.
+      * A slice can be less than the legal yearly minimum of an heir who is 82 or over in the year after the death and whose
+        owner died at 81 or older. Neither the difference nor the excise tax on it (IRC §4974) is modeled.
     """
 
     kind = US_INHERITED_PRETAX
