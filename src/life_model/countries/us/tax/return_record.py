@@ -37,6 +37,8 @@ from typing import TYPE_CHECKING, Any
 from ....tax.income import IncomeType
 from ....tax_returns import TaxReturns  # noqa: F401  (importable from here too)
 from ..income_rules import (
+    CAPITAL_LOSS_CARRYFORWARD_SOURCE,
+    CAPITAL_LOSS_NETTING_SOURCE,
     OTHER_UNTAXED_DISTRIBUTIONS,
     UNTAXED_DISTRIBUTIONS,
     ledger_fica_wages,
@@ -62,7 +64,7 @@ ADJUSTMENT_SOURCES = frozenset(
     }
 )
 #: Capital-gain entry sources that are netting adjustments, not realized gains.
-_NETTING_SOURCES = frozenset({"capital_loss_netting", "capital_loss_carryforward"})
+_NETTING_SOURCES = frozenset({CAPITAL_LOSS_NETTING_SOURCE, CAPITAL_LOSS_CARRYFORWARD_SOURCE})
 
 
 @dataclass(frozen=True)

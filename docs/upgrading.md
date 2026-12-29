@@ -98,6 +98,12 @@ earned about 0.7%. Three-month Treasury bills averaged 3.4% from 1934 to Novembe
   ($2,050 and $6,000) in 2026. The earned income credit without children also goes by the age at death.
 - **Medicare for a birthday on the 1st of a month** (`birth_day: 1`) starts in the month before, and so do its premiums. An
   HSA takes contributions for a month less.
+- **One spouse's capital loss in Pennsylvania** no longer lowers the other's gain, which the state does not allow on a
+  joint return either. With a gain of $50,000 and a spouse's loss of $30,000 the tax is $921 higher.
+- **State amounts for older filers** go by the age at death for somebody who died in the year. In Georgia the return of a
+  person who died at 64 excluded up to $65,000 of retirement income in place of $35,000. A 65th birthday on January 1
+  (67th in Michigan) counts for the year before in Arizona, California, Illinois, Indiana, Michigan, Missouri and
+  Virginia, as it does on the federal return.
 - **A loan behind or ahead of its schedule** can be saved part way through a run (`spec_from_model`) and loaded again. A
   student loan that had been deferred or was on an income-driven plan, and a loan paid off early, were refused, or came
   back owing a different amount. They are now written with `schedule: statement`, which may carry fewer

@@ -8,7 +8,8 @@
 An age is attained the day before the birthday (Social Security, 20 CFR 404.2(c)(4); Medicare, 42 CFR 407.10(a)(2)(i);
 the age of 65 on a return, Treas. Reg. §1.151-1(c)(2)), which matters for a birthday on the 1st of a month
 (``Person.birth_day``). Rules that go by the birthday itself, or by the age a person reaches or would reach in a year,
-read ``Person.age_in``: required minimum distributions, catch-up contributions and a child's age.
+read ``Person.age_in``: required minimum distributions, catch-up contributions and a child's age. The states differ
+(``StateTaxPack.age_attained_day_before_birthday``).
 """
 
 from typing import TYPE_CHECKING

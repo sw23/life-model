@@ -245,8 +245,9 @@ reaches full retirement age and 70 in the month before the birth month (born on 
 previous birth year's full retirement age, and 60 and 62 in the year before, for the wages and the formula of the
 benefit). Medicare starts in the month before the birth month for a birthday on the 1st. On a federal return a person
 born on January 1st is 65 at the end of the year before (the additional standard deduction, the senior deduction and
-the credit for the elderly), and somebody who died in the year has the age reached by then. The state packs, required
-minimum distributions and catch-up contributions go by the age reached during the year.
+the credit for the elderly), and somebody who died in the year has the age reached by then, on a state return
+too. Some states count January 1st the same way ([Ages](configuration.md#state-tax-packs)).
+Required minimum distributions and catch-up contributions go by the age reached during the year.
 
 | API | Meaning |
 | --- | --- |

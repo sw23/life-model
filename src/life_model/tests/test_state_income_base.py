@@ -302,8 +302,8 @@ class TestCapitalLossesOfEarlierYears(unittest.TestCase):
         self.assertAlmostEqual(self.taxed("PA", -10000, 80000).tax, 0.0307 * 60000)
 
     def test_a_couple(self):
-        # The return's own net gain is 20,000 of the 30,000.
-        self.assertAlmostEqual(self.taxed("PA", 30000, 80000, second=-10000).tax, 0.0307 * 80000)
+        # Pennsylvania taxes the 30,000: neither the earlier losses nor the spouse's reduce it.
+        self.assertAlmostEqual(self.taxed("PA", 30000, 80000, second=-10000).tax, 0.0307 * 90000)
 
     def test_other_states_allow_them(self):
         # Illinois starts from federal AGI: 60,000 + 10,000, and 60,000 - 3,000.
@@ -318,6 +318,95 @@ class TestCapitalLossesOfEarlierYears(unittest.TestCase):
         self.assertAlmostEqual(found.capital_loss_carryforward_used, 30000)
         self.assertAlmostEqual(found.state_tax, 0.0307 * 90000)
         self.assertAlmostEqual(head.capital_loss_carryforward, 47000)
+
+
+class TestOneSpousesLoss(unittest.TestCase):
+    """2025 PA-40 instructions, "Joint Income - Joint Returns": "The income and losses of a taxpayer and spouse must be
+    determined separately. You may not offset the income of the taxpayer with a loss from the spouse and vice versa"."""
+
+    def couple(self, state, *gains, year=2025, residency=None):
+        """A couple with the ``gains`` of each: (income type, amount) pairs."""
+        model = LifeModel(start_year=year, end_year=year)
+        people = []
+        for i, own in enumerate(gains):
+            where = {"residency": residency} if residency else {"state": state}
+            person = Person(Family(model), f"P{i}", 45, 65, Spending(model, 0), **where)
+            BankAccount(person, company="Bank", balance=90000, interest_pct=0)
+            for kind, amount in own:
+                person.income.add(kind, amount)
+            people.append(person)
+        people[0].get_married(people[1])
+        return model, people
+
+    def taxed(self, state, *gains):
+        _, people = self.couple(state, *gains)
+        unit = PaymentUnit.for_member(people[0]).coordinator.filing_unit("US").state
+        with unit.capital_losses_netted():
+            return unit.get_income_taxes_due().state_detail
+
+    def test_the_forms_example(self):
+        # "Line 5": stock at a gain of 9,000 (Mary's), stock at a loss of 3,000 (Ben's), a joint store at a loss of 6,000:
+        # "Since Ben's separate loss may not reduce Mary's gain, they report a gain of $6,000 on Line 5."
+        long = T.LONG_TERM_CAPITAL_GAIN
+        mary, ben = [(long, 9000), (long, -3000)], [(long, -3000), (long, -3000)]
+        for couple in ((mary, ben), (ben, mary)):
+            self.assertAlmostEqual(self.taxed("PA", *couple).tax, 0.0307 * 6000)
+
+    def test_a_net_gain_and_a_net_loss_of_the_return(self):
+        short, long = T.SHORT_TERM_CAPITAL_GAIN, T.LONG_TERM_CAPITAL_GAIN
+        for gain, loss in ((50000, 30000), (20000, 50000), (30000, 30000)):
+            for kinds in ((long, long), (short, long), (long, short)):
+                with self.subTest(gain=gain, loss=loss, kinds=kinds):
+                    own, other = [(kinds[0], gain), (T.WAGES, 60000)], [(kinds[1], -loss)]
+                    self.assertAlmostEqual(self.taxed("PA", own, other).tax, 0.0307 * (60000 + gain))
+                    self.assertAlmostEqual(self.taxed("PA", other, own).tax, 0.0307 * (60000 + gain))
+
+    def test_two_losses_or_two_gains(self):
+        long = T.LONG_TERM_CAPITAL_GAIN
+        self.assertAlmostEqual(self.taxed("PA", [(long, -5000), (T.WAGES, 60000)], [(long, -9000)]).tax, 1842)
+        self.assertAlmostEqual(self.taxed("PA", [(long, 5000)], [(long, 9000)]).tax, 0.0307 * 14000)
+
+    def test_a_spouses_own_losses_count(self):
+        long, short = T.LONG_TERM_CAPITAL_GAIN, T.SHORT_TERM_CAPITAL_GAIN
+        self.assertAlmostEqual(self.taxed("PA", [(long, 50000), (short, -30000)], []).tax, 0.0307 * 20000)
+
+    def test_other_states_net_the_couples(self):
+        long = T.LONG_TERM_CAPITAL_GAIN
+        self.assertAlmostEqual(self.taxed("IL", [(long, 50000)], [(long, -30000)]).tax, 0.0495 * (20000 - 5700))
+
+    def test_a_previewed_sale_is_taxed_as_the_settled_one(self):
+        # The second spouse has a loss of 30,000; the first is about to sell at a gain of 50,000.
+        long = T.LONG_TERM_CAPITAL_GAIN
+        _, people = self.couple("PA", [(T.WAGES, 60000)], [(long, -30000)])
+        unit = PaymentUnit.for_member(people[0]).coordinator.filing_unit("US").state
+        for member, amount in ((people[0], 50000), (people[1], 50000)):
+            with self.subTest(member=member.name):
+                sale = unit.taxes_with_sale([(member, IncomeEntry(long, amount))])
+                entries = len(member.income.entries)
+                member.income.add(long, amount)
+                with unit.capital_losses_netted():
+                    settled = unit.get_income_taxes_due()
+                self.assertAlmostEqual(sale, settled.total)
+                taxed = 50000 if member is people[0] else 20000
+                self.assertAlmostEqual(settled.state, 0.0307 * (60000 + taxed))
+                del member.income.entries[entries:]
+                member.income.touch()
+
+    def test_the_settled_return(self):
+        long = T.LONG_TERM_CAPITAL_GAIN
+        model, _ = self.couple("PA", [(long, 50000), (T.WAGES, 60000)], [(long, -30000)])
+        (found,) = [r for r in model.run().tax_returns.values() if r.year == 2025]
+        self.assertAlmostEqual(found.agi, 80000)
+        self.assertAlmostEqual(found.state_tax, 0.0307 * 110000)
+
+    def test_a_part_year(self):
+        # Entries booked in January, in Pennsylvania; Texas from July. All of the year's income is Pennsylvania's.
+        long = T.LONG_TERM_CAPITAL_GAIN
+        model, _ = self.couple(
+            None, [(long, 50000)], [(long, -30000)], residency=[("2025-01", "PA"), ("2025-07", "TX")]
+        )
+        (found,) = [r for r in model.run().tax_returns.values() if r.year == 2025]
+        self.assertAlmostEqual(found.state_tax, 0.0307 * 50000)
 
 
 class TestFederalDeductionsByMonth(unittest.TestCase):

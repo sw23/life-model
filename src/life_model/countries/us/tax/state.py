@@ -156,6 +156,7 @@ def state_income_tax_for_unit(
 class StateMember:
     """One member of the return, for a state's age and retirement rules."""
 
+    #: The age at the last birthday by the end of the year, or by the death of somebody who died in it.
     age: int
     #: Pre-tax distributions and pensions.
     retirement_income: float = 0.0
@@ -174,6 +175,9 @@ class StateMember:
     federal_deductions: "Mapping[str, float]" = field(default_factory=dict)
     #: Social Security, Medicare and self-employment tax for the year.
     payroll_tax: float = 0.0
+    #: The age by then with a birthday on January 1 counted for the year before (None: ``age``), for the packs with
+    #: ``age_attained_day_before_birthday``.
+    attained_age: int | None = None
 
 
 @dataclass(frozen=True)
@@ -275,12 +279,26 @@ def _status_value(pack: "StateTaxPack", table: "dict[str, Any] | None", filing_s
 
 
 def _older_filer(household: StateHousehold) -> StateMember:
-    return max(household.members, key=lambda member: member.age)
+    """The member born first, also when they died in the year at a lower age than the other's."""
+    return min(household.members, key=lambda m: (-m.age if m.birth_year is None else m.birth_year, -m.age))
 
 
-def _is_eligible(rule: "StateFilerAge", member: StateMember) -> bool:
+def _age(pack: "StateTaxPack", member: StateMember) -> int:
+    """``member``'s age as the state counts it."""
+    if pack.age_attained_day_before_birthday and member.attained_age is not None:
+        return member.attained_age
+    return member.age
+
+
+def _seniors(pack: "StateTaxPack", household: StateHousehold, filers: int) -> int:
+    """The filers of 65 or over."""
+    return sum(1 for member in household.members[:filers] if _age(pack, member) >= 65)
+
+
+def _is_eligible(pack: "StateTaxPack", rule: "StateFilerAge", member: StateMember) -> bool:
     """Whether ``member``'s age and birth year fit ``rule``."""
-    if member.age < rule.min_age or (rule.max_age is not None and member.age > rule.max_age):
+    age = _age(pack, member)
+    if age < rule.min_age or (rule.max_age is not None and age > rule.max_age):
         return False
     if member.birth_year is None:
         return True
@@ -320,9 +338,9 @@ def _retirement_exclusion(
         if rule.amount_by_status is not None:
             amount = _status_value(pack, rule.amount_by_status, filing_status) or 0.0
         if rule.older_filer:
-            eligible = list(household.members) if _is_eligible(rule, _older_filer(household)) else []
+            eligible = list(household.members) if _is_eligible(pack, rule, _older_filer(household)) else []
         else:
-            eligible = [m for m in household.members if _is_eligible(rule, m)]
+            eligible = [m for m in household.members if _is_eligible(pack, rule, m)]
         if not eligible:
             continue
         rows = _status_value(pack, rule.share_by_income, filing_status)
@@ -366,7 +384,7 @@ def _senior_deduction(
     if not pack.senior_deduction or not household.members:
         return 0.0
     older = _older_filer(household)
-    rule = next((rule for rule in pack.senior_deduction if _is_eligible(rule, older)), None)
+    rule = next((rule for rule in pack.senior_deduction if _is_eligible(pack, rule, older)), None)
     if rule is None:
         return 0.0
     amount = (_status_value(pack, rule.amount_by_status, filing_status) or 0.0) - retirement_exclusion
@@ -393,7 +411,7 @@ def _exemptions(
                 amount = value
                 break
         personal = dependent = amount
-    seniors = sum(1 for m in household.members[:filers] if m.age >= 65)
+    seniors = _seniors(pack, household, filers)
     senior = pack.additional_exemption_65
     if isinstance(senior, dict):
         senior = _status_value(pack, senior, filing_status) or 0.0
@@ -411,7 +429,7 @@ def _credits(
     pack: "StateTaxPack", household: StateHousehold, filing_status: "FilingStatus", limit_income: float
 ) -> float:
     filers = _filers(filing_status)
-    seniors = sum(1 for m in household.members[:filers] if m.age >= 65)
+    seniors = _seniors(pack, household, filers)
     other = pack.other_dependent_credit if pack.other_dependent_credit is not None else pack.dependent_credit
     personal = filers
     if filing_status.name == "QUALIFYING_SURVIVING_SPOUSE":
