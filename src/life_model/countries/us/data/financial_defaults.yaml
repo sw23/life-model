@@ -1124,15 +1124,17 @@ healthcare:
     # Premiums are MONTHLY (annualized x12 by the Medicare agent).
     part_b_base_monthly_premium: 202.90  # vintage: 2026, source: CMS 2026 Part B fact sheet
     part_d_base_monthly_premium: 34.50   # vintage: 2026, source: CMS Part D national base premium
-    # IRMAA tiers: applied when two-year-lookback MAGI EXCEEDS the filing-status lower bound.
-    # vintage: 2026, source: CMS 2026 Parts B fact sheet (Part B monthly); SSA Part D IRMAA.
+    # IRMAA tiers: applied when two-year-lookback MAGI EXCEEDS the filing-status lower bound (the top tier: from
+    # it on). Later years' bounds follow the CPI, rounded to $1,000 (the top one from 2028).
+    # vintage: 2026, source: CMS, "2026 Medicare Parts A & B Premiums and Deductibles" (2025-11-14): the total
+    # monthly Part B premium, and the Part D adjustment.
     irmaa_tiers:
       - {magi_min_single: 0,      magi_min_married_filing_jointly: 0,      part_b_monthly: 202.90, part_d_monthly_surcharge: 0.0}
-      - {magi_min_single: 109000, magi_min_married_filing_jointly: 218000, part_b_monthly: 284.06, part_d_monthly_surcharge: 14.5}
+      - {magi_min_single: 109000, magi_min_married_filing_jointly: 218000, part_b_monthly: 284.10, part_d_monthly_surcharge: 14.5}
       - {magi_min_single: 137000, magi_min_married_filing_jointly: 274000, part_b_monthly: 405.80, part_d_monthly_surcharge: 37.5}
-      - {magi_min_single: 171000, magi_min_married_filing_jointly: 342000, part_b_monthly: 527.54, part_d_monthly_surcharge: 60.4}
-      - {magi_min_single: 205000, magi_min_married_filing_jointly: 410000, part_b_monthly: 649.28, part_d_monthly_surcharge: 83.3}
-      - {magi_min_single: 500000, magi_min_married_filing_jointly: 750000, part_b_monthly: 690.06, part_d_monthly_surcharge: 91.0}
+      - {magi_min_single: 171000, magi_min_married_filing_jointly: 342000, part_b_monthly: 527.50, part_d_monthly_surcharge: 60.4}
+      - {magi_min_single: 205000, magi_min_married_filing_jointly: 410000, part_b_monthly: 649.20, part_d_monthly_surcharge: 83.3}
+      - {magi_min_single: 500000, magi_min_married_filing_jointly: 750000, part_b_monthly: 689.90, part_d_monthly_surcharge: 91.0}
   long_term_care:
     start_age: 65
     # Annual hazard of a paid care episode starting, by age band (max_age inclusive). The age shape is an

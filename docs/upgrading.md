@@ -119,6 +119,13 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
 - **Medicare surcharges and the marketplace's `advance_monthly: estimate`** use the same estimate in a run's first year.
   Before, a high earner on Medicare paid the base premium that year, and a marketplace plan got no advance credit. A 529 plan
   no longer keeps tuition back that year for an education credit the household earns too much to claim.
+- **Medicare surcharges after a death or a marriage** use the filing status of the tax return they are based on, the one
+  of two years before. A widow(er)'s first two years were charged on the couple's joint income with the single
+  thresholds: with $150,000 a year, $6,085 in place of $3,023 in 2029 for a death in 2028. A newly married couple keeps
+  the single thresholds for two years. Asking Social Security to use a later year's income is not modeled.
+- **The Medicare surcharge table** has the published 2026 amounts (four were up to 16 cents a month off). The highest
+  tier starts at exactly $500,000 ($750,000 on a joint return), and that threshold stays the same until 2028. The other
+  thresholds of later years are rounded to $1,000.
 - **A run that starts mid-year** files its first return on part of a year. Medicare, the marketplace, the Repayment
   Assistance Plan and the 529 plan read that return as a full year's income, where they took the part for the whole. The
   return, its tax and `agi_history` do not change.
