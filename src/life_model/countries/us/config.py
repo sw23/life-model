@@ -341,7 +341,8 @@ class StudentLoanPhaseoutYear(StrictModel):
 
 class AMTYear(StrictModel):
     """Alternative minimum tax (IRC §55): exemption, its phase-out (``phaseout_rate`` percent of AMTI
-    over the threshold: 25%, 50% from 2026 under OBBBA §70107), and the 26%/28% breakpoint."""
+    over the threshold: 25%, 50% from 2026 under OBBBA §70107; also the rate of a separate return's addition to AMTI
+    past the end of the phase-out, §55(d)(2)), and the 26%/28% breakpoint."""
 
     exemption_single: float = Field(ge=0)
     exemption_joint: float = Field(ge=0)
@@ -527,7 +528,8 @@ class FederalTaxConfig(StrictModel):
     # ordinary ``[lower, upper, rate]`` bracket shape so the same marginal engine applies.
     capital_gains: TaxBracketsConfig = Field(default_factory=_default_capital_gains_brackets)
     niit: NIITConfig = Field(default_factory=NIITConfig)
-    # Capital loss deductible against ordinary income each year; the remainder carries forward.
+    # Capital loss deductible against ordinary income each year (half on a separate return); the remainder carries
+    # forward.
     # vintage: statutory, source: IRC §1211(b) / IRS Topic 409 (not inflation-indexed since 1978)
     capital_loss_ordinary_offset: int = Field(default=3000, ge=0)
     # Itemized-deduction limits (defaults let existing configs load without these keys).
@@ -539,8 +541,8 @@ class FederalTaxConfig(StrictModel):
     mortgage_interest_grandfather_date: str = Field(default="2017-12", pattern=r"^\d{4}-\d{2}$")
     # SALT cap per return (§164(b)(6)/(7)). Simulated years read the year's values from ``tax_years``
     # (``salt``): the cap, and from 2025 (OBBBA) its phase-down by ``salt_phaseout_rate`` percent of
-    # MAGI over ``salt_phaseout_threshold``, not below ``salt_cap_floor``. A separate return gets
-    # half of the cap, the threshold and the floor. None threshold: no phase-down.
+    # MAGI over ``salt_phaseout_threshold``, not below ``salt_cap_floor``. A separate return
+    # measures MAGI against half of the threshold and gets half of the result. None threshold: no phase-down.
     salt_deduction_cap: float = Field(default=40000, ge=0)
     salt_phaseout_threshold: float | None = Field(default=None, ge=0)
     salt_phaseout_rate: float = Field(default=30.0, ge=0, le=100)
