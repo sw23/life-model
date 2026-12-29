@@ -108,10 +108,12 @@ def qualifies_for_head_of_household(dependent: "Dependent") -> bool:
 def dependent_counts(unit: "USFilingUnit") -> dict[str, int]:
     """Children by the credit they qualify for: ``ctc`` (under 17), ``other`` (credit for other
     dependents: 17-18, a student under 24, or a qualifying relative), ``eitc`` (under 19, or a student
-    under 24), ``care`` (under 13 with care expenses this year) and ``relatives`` (qualifying relatives, a
-    supported parent: in ``other``, not EITC children)."""
+    under 24), ``care`` (every child under 13, when any of them had care expenses this year: §21(c) counts the
+    qualifying children, not those with costs) and ``relatives`` (qualifying relatives, a supported parent: in
+    ``other``, not EITC children)."""
     dep = unit.config.dependents
-    ctc = other = eitc = care = 0
+    ctc = other = eitc = under_13 = 0
+    care_paid = False
     for child in _children(unit):
         age = child.age
         dependent = _is_dependent_child(child, dep)
@@ -121,8 +123,10 @@ def dependent_counts(unit: "USFilingUnit") -> dict[str, int]:
             other += 1
         if dependent:
             eitc += 1
-        if age < 13 and getattr(child, "care_expenses_this_year", 0.0) > 0:
-            care += 1
+        if age < 13:
+            under_13 += 1
+            care_paid = care_paid or getattr(child, "care_expenses_this_year", 0.0) > 0
+    care = under_13 if care_paid else 0
     relatives = len(qualifying_relatives(unit))
     return {"ctc": ctc, "other": other + relatives, "eitc": eitc, "care": care, "relatives": relatives}
 
