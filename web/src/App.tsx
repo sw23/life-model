@@ -5,13 +5,16 @@ import { Findings } from "./components/Findings";
 import { HouseholdEditor } from "./components/HouseholdEditor";
 import { Results } from "./components/Results";
 import { TextEditor } from "./components/TextEditor";
+import { UndoButtons } from "./components/UndoButtons";
 import { YearDetail } from "./components/YearDetail";
 import { type EngineStatus, startBrowserEngine } from "./engine/browser";
 import type { Catalog, Engine, WarmStart } from "./engine/types";
+import { same } from "./history";
 import { newHousehold } from "./household/edit";
 import { type Before, loadBefore, loadResults, loadSaved, save, saveBefore, saveResults } from "./household/storage";
 import { supportsAgents, useAgentTools } from "./useAgentTools";
 import type { Household } from "./household/types";
+import { useHistory } from "./useHistory";
 import { useSimulation } from "./useSimulation";
 
 const NEW = "new";
@@ -21,8 +24,6 @@ interface Notice {
   /** The household to go back to. */
   undo?: Household;
 }
-
-const sameHousehold = (one: Household, other: Household) => JSON.stringify(one) === JSON.stringify(other);
 
 async function fetchWarmStart(): Promise<WarmStart> {
   return (await fetch(`${import.meta.env.BASE_URL}wheels/start.json`)).json();
@@ -44,7 +45,8 @@ function useEngine() {
 export function App() {
   const { engine, status, retry } = useEngine();
   const [catalog, setCatalog] = useState<Catalog>({ examples: [], states: [], flatStateRate: 0, rates: {} });
-  const [household, setHousehold] = useState<Household>(() => loadSaved() ?? newHousehold(new Date().getFullYear()));
+  const history = useHistory<Household>(() => loadSaved() ?? newHousehold(new Date().getFullYear()));
+  const household = history.value;
   // The household as it was opened: while it is unchanged, opening another one loses nothing.
   const opened = useRef<Household | null>(loadSaved() ? null : household);
   // Whether the household is known to be in the format that this version of the simulator reads.
@@ -67,7 +69,7 @@ export function App() {
     // Without the file, as in development, the page waits for the simulator.
     fetchWarmStart().then(({ catalog, runs }) => {
       setCatalog((known) => (known.examples.length > 0 ? known : catalog));
-      setEarly((known) => known ?? runs.find((run) => sameHousehold(run.household, household)) ?? null);
+      setEarly((known) => known ?? runs.find((run) => same(run.household, household)) ?? null);
     }, () => {});
   }, []);
   useEffect(() => {
@@ -96,7 +98,8 @@ export function App() {
     let edited = false;
     const finish = (next: Household) => {
       if (edited) return; // this runs again with the edit
-      setHousehold(next);
+      // The steps before an upgrade are in the older format, which cannot be simulated.
+      if (!same(next, household)) history.reset(next);
       setUpgraded(true);
     };
     engine.upgrade(household).then(finish, () => finish(household)); // the simulator then says what is wrong with it
@@ -115,23 +118,35 @@ export function App() {
         message: "An AI agent in your browser changed this household.",
         undo: last?.undo ?? household, // what it was before the agent's first change
       }));
-      setHousehold(next);
+      history.set(next);
     },
   });
 
   const ready = status.state === "ready";
   const open = (next: Household) => {
     opened.current = next;
-    setHousehold(next);
+    history.set(next);
     setYear(null);
     setNotice(null);
     setBefore(null);
     setUpgraded(true);
   };
   const edit = (next: Household) => {
-    setHousehold(next);
+    history.type(next);
     setNotice(null);
   };
+  const step = (go: () => void) => () => {
+    go();
+    setNotice(null);
+  };
+  const undoButtons = (
+    <UndoButtons
+      canUndo={history.canUndo}
+      canRedo={history.canRedo}
+      onUndo={step(history.undo)}
+      onRedo={step(history.redo)}
+    />
+  );
   const mayReplace = () =>
     (opened.current === household && (before === null || before.household === household)) ||
     confirm(`Replace "${household.meta.name}"? Save it to a file first to keep it.`);
@@ -176,7 +191,7 @@ export function App() {
     shown !== null &&
     (simulation.completed
       ? shown.household !== household
-      : simulation.outcome !== null || !sameHousehold(shown.household, household));
+      : simulation.outcome !== null || !same(shown.household, household));
   const findings = simulation.outcome?.findings ?? (stale ? [] : (shown?.outcome.findings ?? []));
   const summary = startYearMoney ? shown?.outcome.real : shown?.outcome.nominal;
   const shownYear = summary && year !== null && year >= summary.years[0] && year <= summary.years[1] ? year : null;
@@ -186,10 +201,10 @@ export function App() {
   const comparable = past && summary && canCompare(past, summary);
   const side = comparable && before?.outcome ? { summary: past, deaths: before.outcome.deaths } : null;
   const differences = side && summary && shown ? compare(side, { summary, deaths: shown.outcome.deaths }) : null;
-  const unchanged = before !== null && sameHousehold(before.household, household);
+  const unchanged = before !== null && same(before.household, household);
   const goBack = () => {
     if (!before) return;
-    setHousehold(before.household);
+    history.set(before.household);
     setNotice({ message: "The household is as it was before your changes.", undo: household });
   };
 
@@ -220,6 +235,7 @@ export function App() {
         <button type="button" disabled={!ready} onClick={editText}>
           Edit as text
         </button>
+        {undoButtons}
         <input
           ref={file}
           type="file"
@@ -236,7 +252,12 @@ export function App() {
 
       <main>
         <HouseholdEditor household={household} catalog={catalog} onChange={edit} onNotice={say} onEditText={editText} />
-        {past && summary && <ComparisonBar {...{ differences, unchanged }} />}
+        {(history.canUndo || history.canRedo || past) && (
+          <div className="dock">
+            {(history.canUndo || history.canRedo) && undoButtons}
+            {past && summary && <ComparisonBar {...{ differences, unchanged }} />}
+          </div>
+        )}
         <div className="results">
           {status.state === "loading" && (
             <section className={shown ? "card status over" : "card status"} role="status">
@@ -351,7 +372,7 @@ export function App() {
           engine={engine}
           text={text}
           onApply={(next) => {
-            setHousehold(next);
+            edit(next);
             setText(null);
           }}
           onClose={() => setText(null)}

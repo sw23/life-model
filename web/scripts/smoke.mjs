@@ -1,6 +1,7 @@
 // Runs the built app (npm run build) in the installed Chrome: it must show results before the simulator has started,
 // start Pyodide, simulate an example and explain the year tapped on a chart, as on a phone. Its tools for AI agents
-// must work too, a reload must show the last results at once, and a change must be compared with what was before.
+// must work too, a reload must show the last results at once, a change must be compared with what was before,
+// and undo must bring back what was typed over, in one step.
 import { chromium, devices } from "playwright-core";
 import { preview } from "vite";
 
@@ -38,6 +39,16 @@ try {
   if ((await retires.inputValue()) !== "60") throw new Error("Going back did not bring the household back");
   await page.getByRole("button", { name: "Stop comparing" }).tap();
   await tiles.waitFor();
+  const spending = page.getByLabel("Yearly spending").first();
+  const typedOver = await spending.inputValue();
+  await spending.fill("");
+  await spending.pressSequentially("34567");
+  await page.locator(".dock").getByRole("button", { name: "Undo" }).tap();
+  if ((await spending.inputValue()) !== typedOver) throw new Error("Undo did not bring back the spending");
+  await page.keyboard.press("ControlOrMeta+Shift+Z");
+  if ((await spending.inputValue()) !== "34,567") throw new Error("Redo did not bring back what was typed");
+  await page.keyboard.press("ControlOrMeta+Z");
+  if ((await spending.inputValue()) !== typedOver) throw new Error("The keyboard did not undo");
   const changed = await page.evaluate(async () => {
     if (!("modelContext" in document)) return "This Chrome has no WebMCP, so the tools for AI agents were not tried.";
     const tools = await document.modelContext.getTools();

@@ -31,6 +31,10 @@ if they are married, since that changes their taxes. These fields are easy to ge
 | **Spare cash goes to** | Where money that is not spent goes. In the bank it hardly grows. |
 | **Their own insurance** | What health insurance costs between retirement and Medicare at 65. Without it, an early retirement looks better than it is. |
 
+The arrows beside **Edit as text**, or at the bottom of a phone's screen, are **Undo** and **Redo**. Ctrl+Z and Ctrl+Y work
+too, or ⌘Z and ⇧⌘Z on a Mac. They cover every change to the household, opening another one included, until you close or
+reload the page.
+
 **Events** are what changes along the way: buying or selling a home, a new salary, a move to another state, or a large
 expense. Each happens in a year or at an age.
 
