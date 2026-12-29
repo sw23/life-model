@@ -10,22 +10,26 @@ year. Benefits paid through the tax system (the Canada Child Benefit and the GST
 July-to-June *benefit year* that a tax year's return determines: the 2026 return sets the payments from July 2027
 to June 2028 (:func:`benefit_year_months`).
 
-The calendar has no instalment dates: the ``payroll`` feature adds them with the instalment rules, so until then
-no instalment is ever due.
+Instalments are due on the 15th of March, June, September and December (``CATaxSystem.instalments``).
 """
 
 from ...tax_system import TaxCalendar
 
-__all__ = ["BENEFIT_YEAR", "CA_TAX_CALENDAR", "benefit_year_months"]
+__all__ = ["BENEFIT_YEAR", "CA_TAX_CALENDAR", "INSTALMENT_MONTHS", "benefit_year_months"]
 
 #: The benefit year, ``(start month, length in months)``.
 BENEFIT_YEAR = (7, 12)
+
+#: The instalment due dates (CRA, "Payment due dates", 2026-01-20).
+INSTALMENT_MONTHS = (3, 6, 9, 12)
+INSTALMENT_DAY = 15
 
 #: The Canadian federal tax calendar.
 CA_TAX_CALENDAR = TaxCalendar(
     tax_year_end_month=12,
     settlement_month=4,
     settlement_day=30,
+    instalment_dates=tuple((0, month, INSTALMENT_DAY) for month in INSTALMENT_MONTHS),
     benefit_years=(BENEFIT_YEAR,),
 )
 

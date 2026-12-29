@@ -122,7 +122,7 @@ class TestRegistration(unittest.TestCase):
     def test_the_structural_rules(self):
         self.assertEqual((CA_TAX_CALENDAR.settlement_month, CA_TAX_CALENDAR.settlement_day), (4, 30))
         self.assertEqual(CA_TAX_CALENDAR.tax_year_end_month, 12)
-        self.assertEqual(CA_TAX_CALENDAR.instalment_dates, ())
+        self.assertEqual(CA_TAX_CALENDAR.instalment_dates, ((0, 3, 15), (0, 6, 15), (0, 9, 15), (0, 12, 15)))
         months = benefit_year_months(2026)
         self.assertEqual((months[0], months[-1], len(months)), ((2027, 7), (2028, 6), 12))
         self.assertEqual(CA_TAX_SYSTEM.currency, "CAD")
@@ -384,11 +384,12 @@ class TestTheCodeRaisesUntilFilled(unittest.TestCase):
 
     def test_an_unfilled_household_raises_naming_the_feature(self):
         """The validator refuses it first; built without the checks, the run raises at the first part it needs: the
-        pension's January payment, whose payer withholding is the payroll feature's."""
+        month's medical costs, which are the health feature's."""
         from ..spec.builder import build_model
 
-        model = build_model(loads(MINIMAL_SPEC), seed=1, check=False)
-        with self.assertRaisesRegex(CountryFeatureMissing, "'payroll' feature"):
+        spec = _minimal(person={"healthcare": {"medical_costs": True}})
+        model = build_model(loads(spec), seed=1, check=False)
+        with self.assertRaisesRegex(CountryFeatureMissing, "'health' feature"):
             model.run()
         self.assertEqual((model.year, model.month), (2026, 1))
 
@@ -409,7 +410,6 @@ class TestTheCodeRaisesUntilFilled(unittest.TestCase):
             (lambda: CA_MORTALITY_TABLE.annual_probability(40, GenderAtBirth.FEMALE), "life_table"),
             (lambda: person.profile("CA").acb_pools.record(None), "non_registered_acb"),
             (lambda: CA_TAX_SYSTEM.on_emigrate(person, (2026, 1)), "cross_border"),
-            (lambda: CA_TAX_SYSTEM.payment_withholding(None, person, 100.0, "pension"), "payroll"),
             (lambda: get_country("CA").account_kinds()[4].rules.transfers[0].allowed(None, None, 2026), "fhsa"),
             (lambda: CA_TAX_SYSTEM.payment_withholding(CA_OAS, person, 100.0, "public_pension"), "oas"),
         ):
@@ -564,8 +564,8 @@ class TestTheData(unittest.TestCase):
 
     def test_no_number_in_the_pack_looks_like_law(self):
         """The pack's code holds no amounts or rates: every numeric literal is a structural one (months, the
-        benefit year, the settlement date, 100 to turn a percent into a fraction) or the pack's registry order."""
-        allowed = {0, 1, 2, 4, 7, 11, 12, 13, 14, 30, 50, 100}
+        benefit year, the settlement and instalment dates, 100 to turn a percent into a fraction) or the pack's registry order."""
+        allowed = {0, 1, 2, 3, 4, 6, 7, 9, 11, 12, 13, 14, 15, 30, 50, 100}
         for path in sorted(PACK.glob("*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"))
             order = {id(node.value) for node in ast.walk(tree) if isinstance(node, ast.keyword) and node.arg == "order"}

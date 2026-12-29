@@ -114,8 +114,17 @@ class CAReturn:
 
     @property
     def lines(self) -> dict[str, float]:
-        """Every form line the parts report (the federal part's first)."""
-        return {**self.federal.lines, **self.provincial.lines, **self.payroll.lines}
+        """Every form line the parts report (the federal part's first), then the return's own: total payable (43500), tax
+        deducted (43700), instalments (47600) and the balance owing or refund (48500)."""
+        payable = self.federal.total + self.provincial.total + self.payroll.other_taxes
+        balance = payable - self.payroll.credits_refundable - self.withheld - self.instalments
+        out = {**self.federal.lines, **self.provincial.lines, **self.payroll.lines, "T1:43500": payable}
+        if self.withheld:
+            out["T1:43700"] = self.withheld
+        if self.instalments:
+            out["T1:47600"] = self.instalments
+        out["T1:48500"] = balance
+        return out
 
     def explain_lines(self) -> list[str]:
         """The detail ``explain()`` prints under the return's neutral totals: the parts, then the form lines."""

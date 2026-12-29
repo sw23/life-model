@@ -1,0 +1,248 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""CPP, CPP2, EI and income tax withholding in Canada, against amounts worked by hand.
+
+The rates are the CRA's (T4127, 124th edition). For 2026: CPP 5.95% of earnings from 3,500 to 74,600 (at most 4,230.45, of
+which 3,519.45 is base and 711 the first additional), CPP2 4% from there to 85,000 (416), EI 1.63% to 68,900 (1,123.07).
+"""
+
+import unittest
+
+import yaml
+
+from ..api import build
+from ..countries.ca.config import CAConfigModel
+from ..countries.ca.payroll import (
+    PaidEarlier,
+    contributions_on,
+    lump_sum_tax,
+    paycheque_tax,
+    pension_tax,
+    pensionable_months,
+    settle_contributions,
+)
+
+CONFIG = CAConfigModel.load_defaults()
+LAW = CONFIG.for_year(2026).this_year
+
+
+def year_of(monthly: float, law=LAW.payroll) -> list:
+    """Twelve equal paycheques by one employer."""
+    paid = []
+    for month in range(12):
+        earlier = PaidEarlier(monthly * month, sum(one.cpp_wages for one in paid))
+        paid.append(contributions_on(monthly, earlier, law))
+    return paid
+
+
+class TestContributions(unittest.TestCase):
+    def test_the_published_maximums(self):
+        """Each year's maximum employee contributions, as the CRA prints them."""
+        for year, cpp, base, additional, cpp2, ei in (
+            (2026, 4230.45, 3519.45, 711.00, 416.00, 1123.07),
+            (2027, 4209.00, 3477.00, 732.00, 428.00, 1161.12),
+        ):
+            paid = year_of(20000, CONFIG.for_year(year).this_year.payroll)
+            with self.subTest(year=year):
+                self.assertAlmostEqual(sum(one.cpp for one in paid), cpp, places=6)
+                self.assertAlmostEqual(sum(one.cpp_base for one in paid), base, places=6)
+                self.assertAlmostEqual(sum(one.cpp_additional for one in paid), additional, places=6)
+                self.assertAlmostEqual(sum(one.cpp2 for one in paid), cpp2, places=6)
+                self.assertAlmostEqual(sum(one.ei for one in paid), ei, places=6)
+
+    def test_a_year_at_80000(self):
+        # Each month (6,666.67 - 291.67) x 5.95% = 379.3125; eleven months are 4,172.4375, December the last 58.0125.
+        paid = year_of(80000 / 12)
+        self.assertAlmostEqual(paid[0].cpp, 379.3125, places=6)
+        self.assertAlmostEqual(paid[11].cpp, 58.0125, places=6)
+        # CPP2 starts when the year's pay passes 74,600, in December: 5,400 x 4%.
+        self.assertEqual([one.cpp2 for one in paid[:11]], [0] * 11)
+        self.assertAlmostEqual(paid[11].cpp2, 216, places=6)
+
+    def test_a_payment_beside_the_paycheque_has_no_second_exemption(self):
+        first = contributions_on(5000, PaidEarlier(), LAW.payroll)
+        beside = contributions_on(1000, PaidEarlier(5000, first.cpp_wages, exemption_used=True), LAW.payroll)
+        self.assertAlmostEqual(beside.cpp, 59.50, places=6)
+
+    def test_the_months_cpp_applies_to(self):
+        def months(birth_year, birth_month, year):
+            return list(pensionable_months(birth_year, birth_month, year, LAW.payroll))
+
+        self.assertEqual(months(1980, 5, 2026), list(range(1, 13)))
+        self.assertEqual(months(2008, 5, 2026), list(range(6, 13)))  # 18 in May: from June
+        self.assertEqual(months(1956, 5, 2026), [1, 2, 3, 4, 5])  # 70 in May: through May
+        self.assertEqual(months(1955, 5, 2026), [])
+        self.assertEqual(months(2009, 5, 2026), [])
+
+
+class TestTheReturn(unittest.TestCase):
+    def test_two_employers_over_contribute(self):
+        # Two jobs of 60,000: each withholds (60,000 - 3,500) x 5.95% = 3,361.75 and EI 978. Required: 4,230.45 and
+        # CPP2 416 on 120,000, so 6,723.50 - 4,646.45 = 2,077.05 back; EI 1,956 - 1,123.07 = 832.93 back.
+        found = settle_contributions(
+            slips=(60000, 60000), cpp=6723.50, cpp2=0.0, ei=1956.0, profit=0.0, law=LAW.payroll
+        )
+        self.assertAlmostEqual(found.cpp_refund, 2077.05, places=6)
+        self.assertAlmostEqual(found.ei_refund, 832.93, places=6)
+        self.assertAlmostEqual(found.cpp_credit_base, 3519.45, places=6)
+        self.assertAlmostEqual(found.enhanced_deduction, 711 + 416, places=6)
+        self.assertAlmostEqual(found.ei_credit_base, 1123.07, places=6)
+
+    def test_part_of_a_year_refunds_the_unused_exemption(self):
+        # Six months of 5,000 had half the exemption: (30,000 - 1,750) x 5.95% = 1,680.875; required
+        # (30,000 - 3,500) x 5.95% = 1,576.75.
+        found = settle_contributions(slips=(30000,), cpp=1680.875, cpp2=0, ei=489.0, profit=0, law=LAW.payroll)
+        self.assertAlmostEqual(found.cpp_refund, 104.125, places=6)
+
+    def test_self_employment_pays_both_halves(self):
+        # Profit 50,000: 46,500 x 9.9% = 4,603.50 base and x 2% = 930 additional.
+        found = settle_contributions(slips=(), cpp=0, cpp2=0, ei=0, profit=50000, law=LAW.payroll)
+        self.assertAlmostEqual(found.self_employed_payable, 5533.50, places=6)
+        self.assertAlmostEqual(found.self_employed_credit_base, 2301.75, places=6)
+        self.assertAlmostEqual(found.self_employed_deduction, 3231.75, places=6)
+        # Profit 78,000: the maximum 8,460.90 and CPP2 on 3,400 x 8% = 272.
+        found = settle_contributions(slips=(), cpp=0, cpp2=0, ei=0, profit=78000, law=LAW.payroll)
+        self.assertAlmostEqual(found.self_employed_payable, 8460.90 + 272, places=6)
+
+    def test_self_employment_beside_a_job_uses_the_room_the_job_left(self):
+        # Pay of 50,000 used 46,500 of the 71,100; a profit of 30,000 has 24,600 left at 11.9% = 2,927.40, and 5,400
+        # above 74,600 at 8% = 432.
+        found = settle_contributions(slips=(50000,), cpp=2766.75, cpp2=0, ei=815, profit=30000, law=LAW.payroll)
+        self.assertAlmostEqual(found.self_employed_payable, 2927.40 + 432, places=6)
+        self.assertEqual(found.cpp_refund, 0)
+
+
+class TestWithholding(unittest.TestCase):
+    def tax(self, **changes):
+        inputs = {"age": 40, "bonus": 0.0, "earlier_bonuses": 0.0, "bonus_enhanced": 0.0, "law": LAW, **changes}
+        return paycheque_tax(**inputs)
+
+    def test_a_monthly_paycheque_of_80000_a_year(self):
+        # A = 12 x (6,666.67 - 63.75) = 79,235. Federal 8,193.22 + 20,712 x 20.5% = 12,439.18, less 14% of
+        # 16,452 + 3,519.45 + 1,123.07 + 1,501 = 3,163.3728: 9,275.8072 / 12.
+        federal, ontario = self.tax(regular=80000 / 12, regular_enhanced=63.75)
+        self.assertAlmostEqual(federal, 9275.8072 / 12, places=6)
+        # Ontario 2,721.4955 + 25,344 x 9.15% = 5,040.4715, less 5.05% of 17,631.52 = 890.39176, plus the premium 750.
+        self.assertAlmostEqual(ontario, 4900.07974 / 12, places=6)
+
+    def test_a_bonus_is_taxed_at_the_rate_it_reaches(self):
+        # On 80,000 a year (CPP and EI at their maximums) 10,000 is taxed at 20.5% and 9.15%.
+        without = self.tax(regular=80000 / 12, regular_enhanced=0)
+        federal, ontario = self.tax(regular=80000 / 12, regular_enhanced=0, bonus=10000)
+        self.assertAlmostEqual(federal - without[0], 2050, places=6)
+        self.assertAlmostEqual(ontario - without[1], 915, places=6)
+        beside = self.tax(regular=80000 / 12, regular_enhanced=0, bonus=10000, beside=True)
+        self.assertAlmostEqual(beside[0], 2050, places=6)
+
+    def test_a_pension_claims_the_age_and_pension_amounts(self):
+        # 40,000 a year at 71 is 1,727.60 federal, 953.0865 Ontario and a premium of 450.
+        federal, ontario = pension_tax(age=71, amount=40000 / 12, law=LAW)
+        self.assertAlmostEqual(federal * 12, 1727.60, places=6)
+        self.assertAlmostEqual(ontario * 12, 1403.0865, places=6)
+
+    def test_the_lump_sum_rates(self):
+        for amount, tax in ((5000, 500), (5001, 1000.20), (15000, 3000), (20000, 6000)):
+            self.assertAlmostEqual(lump_sum_tax(amount, LAW.payroll), tax, places=6)
+        # The rate is for the year's payments together: 4,000 after 4,000.
+        self.assertAlmostEqual(lump_sum_tax(4000, LAW.payroll, earlier=4000), 800, places=6)
+
+
+def employee(**person) -> dict:
+    """A worker in Ontario paid 80,000 a year."""
+    return {
+        "meta": {
+            "name": "ca-pay",
+            "start_year": 2026,
+            "end_year": 2026,
+            "default_country": "CA",
+            "accepted_warnings": ["zero_growth", "country_feature_not_modeled", "country_data_partial"],
+        },
+        "people": [
+            {
+                "id": "pat",
+                "name": "Pat",
+                "age": 40,
+                "birth": "1986-01",
+                "retirement_age": 65,
+                "residency": [{"country": "CA", "province": "ON"}],
+                "spending": {"amount_annual": 24000, "growth_pct": 0},
+                "accounts": [
+                    {"kind": "bank", "id": "bank", "company": "Community Bank", "balance": 10000, "interest_pct": 0}
+                ],
+                "jobs": [{"id": "job", "company": "Example Analytics", "salary_annual": 80000}],
+                **person,
+            }
+        ],
+    }
+
+
+def run(spec: dict):
+    model = build(yaml.safe_dump(spec), seed=1, checks="strict")
+    result = model.run()
+    return model, result
+
+
+def returned(result, model, who: str, year: int):
+    return result.tax_returns.result(("CA", year, model.household.people[who].unique_id))
+
+
+class TestAHousehold(unittest.TestCase):
+    def test_an_employees_year(self):
+        model, result = run(employee())
+        payments = model.household.people["pat"].profile("CA").payments[2026]
+        self.assertAlmostEqual(payments.contributions["cpp"], 4230.45, places=6)
+        self.assertAlmostEqual(payments.contributions["cpp2"], 216, places=6)
+        self.assertAlmostEqual(payments.contributions["ei"], 1123.07, places=6)
+        tax = returned(result, model, "pat", 2026)
+        self.assertAlmostEqual(tax.detail.lines["T1:22215"], 927, places=6)
+        self.assertAlmostEqual(tax.withheld, payments.withheld, places=6)
+        # The withholding is close to the year's tax: the difference is CPP2, deducted twelvefold in December only.
+        self.assertLess(abs(tax.balance_due), 100)
+        checks = {check.item: check for check in model_checks(model, 2026)}
+        self.assertEqual(set(checks), {"cpp", "cpp2", "ei"})
+        self.assertEqual((checks["cpp"].maximum, checks["ei"].maximum), (71100, 68900))
+
+    def test_the_employers_share(self):
+        from ..countries.ca.tax_system import CA_TAX_SYSTEM
+        from ..tax_system import Pay
+
+        model = build(yaml.safe_dump(employee()), seed=1)
+        (job,) = model.household.people["pat"].jobs
+        items = {i.name: i for i in CA_TAX_SYSTEM.payroll(job, Pay(5000, 0, 5000, currency="CAD"))}
+        self.assertAlmostEqual(items["cpp"].employer, items["cpp"].employee, places=6)
+        self.assertAlmostEqual(items["ei"].employer, 5000 * 0.0163 * 1.4, places=6)
+
+    def test_two_jobs_get_the_over_contribution_back(self):
+        jobs = [
+            {"id": "a", "company": "Example Analytics", "salary_annual": 60000},
+            {"id": "b", "company": "Example Consulting LLC", "salary_annual": 60000},
+        ]
+        model, result = run(employee(jobs=jobs))
+        lines = returned(result, model, "pat", 2026).detail.lines
+        self.assertAlmostEqual(lines["T1:44800"], 2077.05, places=4)
+        self.assertAlmostEqual(lines["T1:45000"], 832.93, places=4)
+
+    def test_instalments_follow_a_year_with_tax_owing(self):
+        """Interest has no withholding: 2026's tax is the prior-year option's 2027 instalments, a quarter each time."""
+        savings = {"kind": "bank", "id": "s", "company": "Credit Union", "balance": 2000000, "interest_pct": 4}
+        bank = {"kind": "bank", "id": "b", "company": "Community Bank", "balance": 200000, "interest_pct": 0}
+        spec = employee(jobs=[], accounts=[{**bank, "primary": True}, {**savings, "reserve": True}])
+        spec["meta"]["end_year"] = 2028
+        model, result = run(spec)
+        first, second = returned(result, model, "pat", 2026), returned(result, model, "pat", 2027)
+        self.assertEqual(first.instalments_paid, 0)
+        self.assertAlmostEqual(second.instalments_paid, first.total, places=4)
+        self.assertAlmostEqual(second.balance_due, second.total - first.total, places=4)
+
+
+def model_checks(model, year: int):
+    from ..countries.ca.tax_system import CA_TAX_SYSTEM
+
+    return CA_TAX_SYSTEM.payroll_checks(model, year)
+
+
+if __name__ == "__main__":
+    unittest.main()

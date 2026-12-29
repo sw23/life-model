@@ -16,9 +16,10 @@ from typing import Any
 from ...tax.income import IncomeType
 from .config import CATaxYear
 from .features import missing
+from .payroll import CPP, CPP2, EI, ReturnContributions, pensionable_months, settle_contributions
 from .t1 import T1Facts, T1Return
 
-__all__ = ["NO_CARRYFORWARDS", "Carryforwards", "carry_forward", "t1_facts", "year_law"]
+__all__ = ["NO_CARRYFORWARDS", "Carryforwards", "carry_forward", "return_contributions", "t1_facts", "year_law"]
 
 #: Interest of any kind is taxed alike in Canada.
 _INTEREST = frozenset({IncomeType.INTEREST, IncomeType.TREASURY_INTEREST, IncomeType.TAX_EXEMPT_INTEREST})
@@ -119,13 +120,42 @@ def t1_facts(member: Any, year: int, income: Any, law: CATaxYear, carried: Carry
             add("rrsp_income", item.amount)
         else:
             add("other_income", item.amount)
+    pay = return_contributions(member, year, amounts.get("self_employment", 0.0), law)
     return T1Facts(
         age=member.age_in(year),
+        cpp_credit_base=pay.cpp_credit_base,
+        ei_credit_base=pay.ei_credit_base,
+        enhanced_cpp_deduction=pay.enhanced_deduction,
+        self_employed_cpp_credit_base=pay.self_employed_credit_base,
+        self_employed_cpp_deduction=pay.self_employed_deduction,
         gifts=_given(member, year) + sum(amount for _, amount in carried.gifts),
         capital_losses_carried=carried.capital_losses,
         minimum_tax_carried=sum(amount for _, amount in carried.minimum_tax),
         dependants=_dependants(member, year, law.ontario.tax_reduction_dependant_age),
         **amounts,
+    )
+
+
+def return_contributions(member: Any, year: int, profit: float, law: CATaxYear) -> ReturnContributions:
+    """What ``member``'s return for ``year`` settles of CPP and EI: the contributions withheld from pay, and those on
+    ``profit`` (:func:`~life_model.countries.ca.payroll.settle_contributions`)."""
+    payments = member.profile("CA").payments.get(year)
+    withheld = payments.contributions if payments is not None else {}
+    if not withheld and profit <= 0:
+        return ReturnContributions()
+    slips: dict[int, float] = {}
+    for job in member.jobs:
+        if job.jurisdiction.country == "CA" and not job.self_employed:
+            wages = member.model.fx.convert(job.payroll_wages_in(year), job.currency, "CAD")
+            slips[id(job.employer_pay)] = slips.get(id(job.employer_pay), 0.0) + wages
+    return settle_contributions(
+        slips=tuple(slips.values()),
+        cpp=withheld.get(CPP, 0.0),
+        cpp2=withheld.get(CPP2, 0.0),
+        ei=withheld.get(EI, 0.0),
+        profit=profit,
+        law=law.payroll,
+        months=len(pensionable_months(member.birth_year, member.birth_month, year, law.payroll)),
     )
 
 

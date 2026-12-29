@@ -1,0 +1,26 @@
+# A retired Ontario couple electing to split 40% of a pension: the split, the pension income amounts and the withholding.
+meta: {name: ca-pension-split-2026, start_year: 2026, end_year: 2026, default_country: CA, accepted_warnings: [zero_growth, country_feature_not_modeled]}
+people:
+  - id: pat
+    name: Pat
+    age: 70
+    birth: '1956-01'
+    retirement_age: 65
+    residency: [{country: CA, province: 'ON'}]
+    spending: {amount_annual: 24000, growth_pct: 0}
+    accounts:
+      - {kind: bank, id: pat_bank, company: Community Bank, balance: 20000, interest_pct: 0}
+      - {kind: pension, id: pension, company: Example Consulting LLC, vesting_years: 0, benefit_annual: 70000, start_age: 65}
+  - id: robin
+    name: Robin
+    age: 62
+    birth: '1964-01'
+    retirement_age: 60
+    residency: [{country: CA, province: 'ON'}]
+    spending: {amount_annual: 0, growth_pct: 0}
+    accounts:
+      - {kind: bank, id: robin_bank, company: Community Bank, balance: 5000, interest_pct: 0, primary: true}
+      - {kind: bank, id: robin_savings, company: Credit Union, balance: 100000, interest_pct: 4, compounding: annual, reserve: true}
+relationships: {marriages: [{spouses: [pat, robin]}]}
+tax_elections:
+  - {election: pension_split, person: pat, share: 40}

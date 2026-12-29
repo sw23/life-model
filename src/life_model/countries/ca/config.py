@@ -165,9 +165,15 @@ class CAPayrollYear(StrictModel):
     cpp_first_additional_rate_pct: float | None = _field("The employee's first additional CPP rate.")
     cpp2_yampe: float | None = _field("The year's additional maximum pensionable earnings (YAMPE).")
     cpp2_rate_pct: float | None = _field("The employee's CPP2 rate on earnings between the YMPE and the YAMPE.")
+    cpp_first_age: int | None = _field("CPP is contributed from the month after this birthday.")
+    cpp_last_age: int | None = _field("CPP is contributed through the month of this birthday.")
     ei_max_insurable_earnings: float | None = _field("EI's maximum insurable earnings.")
     ei_employee_rate_pct: float | None = _field("The employee's EI premium rate (outside Quebec).")
     ei_employer_multiple: float | None = _field("The employer's premium as a multiple of the employee's.")
+    lump_sum_withholding: list[BracketRow] | None = _field(
+        "Withholding on a lump sum from a pension plan, an RRSP or a RRIF (outside Quebec): the rate its row gives, on "
+        "the whole payment."
+    )
     instalment_threshold: float | None = _field("Net tax owing above which instalments are required.")
 
 
@@ -184,9 +190,6 @@ class CARRSPYear(StrictModel):
     dollar_limit: float | None = _field("The year's RRSP dollar limit.")
     over_contribution_allowance: float | None = _field("The over-contribution tolerated before the monthly tax.")
     over_contribution_tax_pct_per_month: float | None = _field("The tax on the excess, percent a month.")
-    withdrawal_withholding: list[BracketRow] | None = _field(
-        "Withholding on a lump-sum withdrawal by amount (outside Quebec)."
-    )
 
 
 class CARRIFYear(StrictModel):

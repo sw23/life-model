@@ -32,6 +32,7 @@ feature in means replacing the ``raise missing(...)`` of its methods with the ru
 ``member.model.year_config_for("CA", year).this_year`` (:class:`~life_model.countries.ca.config.CATaxYear`).
 """
 
+import datetime
 from collections.abc import Iterable
 from typing import Any
 
@@ -41,7 +42,10 @@ from ...tax_system import (
     NONRESIDENT,
     RESIDENT,
     AccountTreatment,
+    CoveredEarnings,
     FilingUnit,
+    Instalment,
+    PayrollCheck,
     PayrollItem,
     RegionPack,
     ScheduledPayment,
@@ -53,13 +57,26 @@ from ...tax_system import (
     YearEndSettlement,
 )
 from .accounts import KIND_FEATURES
-from .calendar import CA_TAX_CALENDAR, benefit_year_months
+from .calendar import CA_TAX_CALENDAR, INSTALMENT_DAY, INSTALMENT_MONTHS, benefit_year_months
+from .config import CATaxYear
 from .couple import settle_couple
-from .facts import carry_forward, t1_facts, year_law
+from .facts import carry_forward, return_contributions, t1_facts, year_law
 from .features import MISSING, feature, missing
 from .on428 import ontario_return
-from .pensions import CA_OAS
-from .profile import ca_profile
+from .payroll import (
+    CPP,
+    CPP2,
+    EI,
+    Contributions,
+    PaidEarlier,
+    contributions_on,
+    lump_sum_tax,
+    paycheque_tax,
+    pension_tax,
+    pensionable_months,
+)
+from .pensions import CA_CPP, CA_OAS
+from .profile import Withheld, ca_profile
 from .provinces import PROVINCES, require_pack
 from .returns import NO_PART, CAIncome, CAIncomeItem, CAReturn, TaxPart
 from .t1 import SINGLE, federal_return
@@ -70,6 +87,10 @@ __all__ = ["CA_TAX_SYSTEM", "PAY_TYPES", "CATaxSystem", "spread_over_benefit_yea
 PAY_TYPES = (IncomeType.WAGES, IncomeType.SELF_EMPLOYMENT)
 #: The feature of each benefit (``ScheduledPayment.kind``).
 _BENEFIT_FEATURES = {"ccb": "ccb", "gst_credit": "gst_credit"}
+#: Where Canadian tax and contributions are paid (a ledger sink).
+_CRA = "CA: Canada Revenue Agency"
+#: The program EI premiums pay into (no benefit is modeled).
+_EI_PROGRAM = "ca_ei"
 #: The income types of a sale's gain.
 _GAIN_TYPES = (IncomeType.LONG_TERM_CAPITAL_GAIN, IncomeType.SHORT_TERM_CAPITAL_GAIN)
 
@@ -268,12 +289,22 @@ class CATaxSystem(TaxSystemDefaults):
         )
 
     def payroll_settlement(self, member: Any, year: int, income: CAIncome) -> TaxPart:
-        """The payroll contributions settled on ``member``'s return for ``year``: the refund of CPP and EI
-        over-contributed across employers (negative), and self-employed CPP.
-
-        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``payroll`` feature is
-        filled in."""
-        raise missing("payroll")
+        """The payroll contributions settled on ``member``'s return for ``year``: CPP payable on business income (line
+        42100), and the refund of CPP and EI withheld above what the year's earnings required (lines 44800 and 45000),
+        as a refundable credit (Schedule 8, :func:`~life_model.countries.ca.payroll.settle_contributions`)."""
+        profit = income.total(IncomeType.SELF_EMPLOYMENT)
+        settled = return_contributions(member, year, profit, year_law(member, year))
+        lines = {
+            "T1:42100": settled.self_employed_payable,
+            "T1:44800": settled.cpp_refund,
+            "T1:45000": settled.ei_refund,
+        }
+        return TaxPart(
+            other_taxes=settled.self_employed_payable,
+            credits_refundable=settled.cpp_refund + settled.ei_refund,
+            lines={line: amount for line, amount in lines.items() if amount},
+            detail=settled,
+        )
 
     def settle(self, unit: FilingUnit, year: int, inputs: TaxInputs, *, paid_as_you_go: bool) -> YearEndSettlement:
         """Figure ``unit``'s return for ``year``, record it in the member's profile and return the line its payment
@@ -291,7 +322,7 @@ class CATaxSystem(TaxSystemDefaults):
             facts = t1_facts(member, year, result.detail.income, law, carried)
             profile.carryforwards[year + 1] = carry_forward(year, facts, federal, carried, law)
         owed = result.balance_due if paid_as_you_go else result.total
-        line = BillLine(owed, FlowKind.TAX, member, f"{year} Canadian income tax", sink="CA: Canada Revenue Agency")
+        line = BillLine(owed, FlowKind.TAX, member, f"{year} Canadian income tax", sink=_CRA)
         return YearEndSettlement(self.currency, result.total, [line], result=result)
 
     def household_pass(
@@ -332,30 +363,96 @@ class CATaxSystem(TaxSystemDefaults):
     # ----------------------------------------------------------------------------------------------
 
     def withholds_from(self, job: Any) -> bool:
-        """Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``payroll`` feature is
-        filled in."""
-        raise missing("payroll")
+        """True: every employer in Canada withholds contributions, and income tax from a resident's pay. (Nothing is
+        withheld from a business's profit, which is not asked about.)"""
+        return not job.self_employed
+
+    def _contributions(self, job: Any, pay: Any, wages: float, earlier_wages: float) -> Contributions:
+        """The employee's contributions on ``wages`` in CAD of ``pay``, after ``earlier_wages`` this year."""
+        model, owner = job.model, job.owner
+        law = year_law(owner, model.year).payroll
+        payments = ca_profile(owner).payments_for(model.year)
+        months = pensionable_months(owner.birth_year, owner.birth_month, model.year, law)
+        beside = pay.separate and pay.month_regular + pay.month_supplemental > 0
+        # The month's paycheque is figured again at a true-up: what it withheld is not "earlier" for it.
+        before = range(1, model.month + 1 if pay.separate else model.month)
+        earlier = PaidEarlier(earlier_wages, payments.employer_wages(job.employer_pay, CPP, before), beside)
+        return contributions_on(wages, earlier, law, months=len(months), pensionable=model.month in months)
 
     def payroll(self, job: Any, pay: Any) -> list[PayrollItem]:
-        """CPP, CPP2 and EI on one payment by a job in Canada.
+        """CPP, CPP2 and EI on one payment by a job in Canada, with the employer's share: the same for CPP and CPP2, a
+        multiple for EI (:func:`~life_model.countries.ca.payroll.contributions_on`)."""
+        rate = self._cad_rate(job.model, pay.currency)
+        found = self._contributions(job, pay, pay.payroll_wages * rate, pay.prior_payroll_wages * rate)
+        multiple = year_law(job.owner, job.model.year).payroll.ei_employer_multiple
 
-        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``payroll`` feature is
-        filled in."""
-        raise missing("payroll")
+        def item(name: str, label: str, program: str, amount: float, wages: float, employer: float) -> PayrollItem:
+            return PayrollItem(
+                name,
+                amount / rate,
+                employer / rate,
+                program=program,
+                system=self.country,
+                sink=_CRA,
+                description=label,
+                wages=wages / rate,
+            )
+
+        items = [
+            item(CPP, "CPP contributions", CA_CPP.program, found.cpp, found.cpp_wages, found.cpp),
+            item(CPP2, "CPP2 contributions", CA_CPP.program, found.cpp2, found.cpp2_wages, found.cpp2),
+            item(EI, "EI premiums", _EI_PROGRAM, found.ei, found.ei_wages, found.ei * multiple),
+        ]
+        return [one for one in items if one.employee]
 
     def withholding(self, job: Any, pay: Any) -> WithheldTax:
-        """The federal and provincial income tax withheld from one payment to a Canadian resident.
+        """The federal and Ontario income tax withheld from one payment to a Canadian resident by a Canadian employer
+        (:func:`~life_model.countries.ca.payroll.paycheque_tax`).
 
-        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``payroll`` feature is
-        filled in."""
-        raise missing("payroll")
+        Raises:
+            CountryFeatureMissing: the employer is in another country (``cross_border``).
+            UnknownRegionError: the owner lives in a province without a tax pack.
+        """
+        model, owner = job.model, job.owner
+        if job.jurisdiction.country != self.country:
+            raise missing("cross_border")
+        require_pack(owner.residence.region)
+        law = year_law(owner, model.year)
+        rate = self._cad_rate(model, pay.currency)
+        found = self._contributions(job, pay, pay.payroll_wages * rate, pay.prior_payroll_wages * rate)
+        taxable = pay.regular + pay.supplemental
+        # A payment beside the paycheque is taxed like a bonus on top of the month's pay.
+        bonus = taxable if pay.separate else pay.supplemental
+        share = bonus / taxable if taxable > 0 else 0.0
+        federal, ontario = paycheque_tax(
+            age=owner.age_in(model.year),
+            regular=(pay.month_regular if pay.separate else pay.regular) * rate,
+            bonus=bonus * rate,
+            earlier_bonuses=pay.prior_supplemental * rate,
+            regular_enhanced=found.enhanced * (1 - share),
+            bonus_enhanced=found.enhanced * share,
+            law=law,
+            beside=pay.separate,
+            months=len(pensionable_months(owner.birth_year, owner.birth_month, model.year, law.payroll)),
+        )
+
+        def item(name: str, label: str, amount: float) -> PayrollItem:
+            return PayrollItem(name, amount / rate, system=self.country, sink=_CRA, description=label)
+
+        return WithheldTax(
+            item("federal_income_tax", "federal income tax", federal),
+            item("provincial_income_tax", "Ontario income tax", ontario),
+        )
 
     def covered_earnings(self, job: Any, wages: float, items: "tuple[PayrollItem, ...]" = (), *, kind: str = "wages"):
-        """The CPP coverage one payment by a job in Canada earns.
+        """The pensionable earnings one payment by a job in Canada adds to the Canada Pension Plan record, in CAD (the
+        record's yearly maximum is the ``cpp`` feature's)."""
+        amount = wages * self._cad_rate(job.model, job.currency)
+        return [CoveredEarnings(CA_CPP.program, amount)] if amount else []
 
-        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``payroll`` feature is
-        filled in."""
-        raise missing("payroll")
+    def _cad_rate(self, model: Any, currency: "str | None") -> float:
+        """CAD for one unit of ``currency`` at this month's rate."""
+        return 1.0 if currency in (None, self.currency) else model.fx.rate(currency, self.currency)
 
     def record_withholding(self, job: Any, items: "tuple[PayrollItem, ...]") -> None:
         """Record what was withheld for Canada from one payment toward the payee's return: income tax (an item
@@ -377,6 +474,9 @@ class CATaxSystem(TaxSystemDefaults):
                 payments.contribution_wages[item.name] = payments.contribution_wages.get(item.name, 0.0) + cad(
                     item.wages
                 )
+                payments.by_employer.append(
+                    Withheld(job.employer_pay, model.month, item.name, cad(item.employee), cad(item.wages))
+                )
 
     def withholds_at_payment(self, payer: Any, person: Any, category: str) -> bool:
         """Canada withholds from a pension's payment (the payer's income tax withholding, or a non-resident's tax)
@@ -384,18 +484,44 @@ class CATaxSystem(TaxSystemDefaults):
         return category != "public_pension" or getattr(payer, "program", None) == CA_OAS.program
 
     def payment_withholding(self, payer: Any, person: Any, amount: float, category: str) -> list[PayrollItem]:
-        """What a Canadian payer withholds from a payment to ``person``.
+        """What a Canadian payer withholds from a payment to ``person``: a pension plan withholds income tax from each
+        monthly payment as if it were the person's only income, with the age and pension amounts they qualify for
+        (:func:`~life_model.countries.ca.payroll.pension_tax`), and the lump-sum rate from a lump sum.
 
         Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until its feature is filled in:
         ``cross_border`` for a non-resident (the non-resident tax), ``oas`` for Old Age Security (the recovery tax,
-        withheld over the July-to-June year from the return two years before), ``payroll`` for a pension (the
-        payer's income tax withholding)."""
+        withheld over the July-to-June year from the return two years before)."""
         model = person.model
         if person.residence_at(model.year, model.month).country != self.country:
             raise missing("cross_border")
         if category == "public_pension":
             raise missing("oas")
-        raise missing("payroll")
+        law = year_law(person, model.year)
+        rate = self._cad_rate(model, getattr(payer, "currency", None))
+        if category == "pension_lump_sum":
+            return self._lump_sum_items(payer, person, amount, law, record=True)
+        federal, ontario = pension_tax(age=person.age_in(model.year), amount=amount * rate, law=law)
+        return [
+            PayrollItem("income_tax", amount / rate, system=self.country, sink=_CRA, description=label)
+            for amount, label in ((federal, "federal income tax"), (ontario, "Ontario income tax"))
+            if amount > 0
+        ]
+
+    def _lump_sum_items(self, payer: Any, person: Any, amount: float, law: CATaxYear, *, record: bool) -> list:
+        """The tax withheld from a lump sum of ``amount`` (in the payer's currency): one item for the federal and the
+        Ontario tax together, at the rate for the payer's lump sums of the year. ``record`` adds this one to them."""
+        model = person.model
+        rate = self._cad_rate(model, getattr(payer, "currency", None))
+        paid = ca_profile(person).payments_for(model.year).lump_sums
+        earlier = paid.get(payer.unique_id, 0.0)
+        tax = lump_sum_tax(amount * rate, law.payroll, earlier=earlier)
+        if record:
+            paid[payer.unique_id] = earlier + amount * rate
+        return [
+            PayrollItem(
+                "income_tax", tax / rate, system=self.country, sink=_CRA, description="lump-sum withholding tax"
+            )
+        ]
 
     def withdrawal_withholding(self, account: Any, amount: float, *, required: bool = False) -> list[PayrollItem]:
         """What is withheld from a withdrawal from a Canadian registered account (a lump-sum withdrawal's withholding,
@@ -405,27 +531,71 @@ class CATaxSystem(TaxSystemDefaults):
         in (:data:`~life_model.countries.ca.accounts.KIND_FEATURES`)."""
         raise missing(KIND_FEATURES[account.kind.code])
 
-    def payroll_checks(self, model: Any, year: int) -> list:
-        """Nothing when no contribution was withheld for Canada this year; otherwise raises
-        :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``payroll`` feature is filled in
-        (the checks need the year's rates and maximums)."""
+    def payroll_checks(self, model: Any, year: int) -> list[PayrollCheck]:
+        """Each employer's CPP, CPP2 and EI on a worker's pay for ``year``: exactly the rate on the wages up to the
+        year's maximum."""
         if "CA" not in getattr(model, "countries", ()):
             return []
+        checks = []
         for person in _connected(model):
             payments = ca_profile(person).payments.get(year)
-            if payments is not None and payments.contributions:
-                raise missing("payroll")
-        return []
+            if payments is None or not payments.by_employer:
+                continue
+            law = year_law(person, year).payroll
+            rows = (
+                (CPP, "CPP", law.cpp_base_rate_pct + law.cpp_first_additional_rate_pct, law.cpp_ympe)
+                + (law.cpp_basic_exemption,),
+                (CPP2, "CPP2", law.cpp2_rate_pct, law.cpp2_yampe, law.cpp_ympe),
+                (EI, "EI", law.ei_employee_rate_pct, law.ei_max_insurable_earnings, 0.0),
+            )
+            employers = {id(one.employer): one.employer for one in payments.by_employer}.values()
+            for employer in employers:
+                mine = [one for one in payments.by_employer if one.employer is employer]
+                for name, label, rate, top, start in rows:
+                    wages = sum(one.wages for one in mine if one.name == name)
+                    amount = sum(one.amount for one in mine if one.name == name)
+                    if wages or amount:
+                        checks.append(
+                            PayrollCheck(
+                                self.country,
+                                name,
+                                label,
+                                person.unique_id,
+                                person.name,
+                                wages,
+                                amount,
+                                rate,
+                                top - start,
+                            )
+                        )
+        return checks
 
     def pays_instalments(self, person: Any) -> bool:
-        """Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``payroll`` feature is
-        filled in (the calendar has no instalment dates until then, so this is not asked)."""
-        raise missing("payroll")
+        """Whether ``person`` lives in Canada and owed more than the threshold on either of the last two returns."""
+        profile = getattr(person, "profiles", {}).get(self.country)
+        year = person.model.year
+        if profile is None or person.residence.country != self.country:
+            return False
+        returns = [profile.returns[before] for before in (year - 1, year - 2) if before in profile.returns]
+        if not returns:
+            return False
+        threshold = year_law(person, year).payroll.instalment_threshold
+        return any(_net_tax_owing(result) > threshold for result in returns)
 
-    def instalments(self, unit: FilingUnit, year: int, month: int) -> list:
-        """Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``payroll`` feature is
-        filled in."""
-        raise missing("payroll")
+    def instalments(self, unit: FilingUnit, year: int, month: int) -> list[Instalment]:
+        """Each due date's quarter of what last year's return came to: net tax owing and CPP payable (the CRA's
+        prior-year option). A year with no return before it (the run's first) has none."""
+        (member,) = unit.members
+        profile = ca_profile(member)
+        last = profile.returns.get(year - 1)
+        if last is None or not self.pays_instalments(member):
+            return []
+        amount = max(0.0, _net_tax_owing(last) + last.detail.payroll.other_taxes) / len(INSTALMENT_MONTHS)
+        if amount <= 0:
+            return []
+        profile.payments_for(year).instalments += amount
+        due = datetime.date(year, month, INSTALMENT_DAY)
+        return [Instalment(year, due, amount, member, _CRA, f"{year} income tax instalment")]
 
     # ----------------------------------------------------------------------------------------------
     # Accounts and gains
@@ -531,6 +701,11 @@ class CATaxSystem(TaxSystemDefaults):
         """Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``cross_border`` feature
         is filled in."""
         raise missing("cross_border")
+
+
+def _net_tax_owing(result: TaxResult) -> float:
+    """Net tax owing on a return: the federal and provincial tax less the tax withheld."""
+    return result.detail.federal.total + result.detail.provincial.total - result.withheld
 
 
 def spread_over_benefit_year(kind: str, amount: float, tax_year: int, recipient: int | None) -> list[ScheduledPayment]:

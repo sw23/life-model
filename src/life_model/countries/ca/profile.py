@@ -39,7 +39,7 @@ from .features import missing
 if TYPE_CHECKING:
     from ...people.person import Person
 
-__all__ = ["ACBPools", "CAPayments", "CAProfile", "ca_profile"]
+__all__ = ["ACBPools", "CAPayments", "CAProfile", "Withheld", "ca_profile"]
 
 
 class ACBPools(PoolBasis):
@@ -67,15 +67,34 @@ class ACBPools(PoolBasis):
         raise missing("non_registered_acb")
 
 
+@dataclass(frozen=True)
+class Withheld:
+    """One contribution an employer withheld (``employer``: the record its jobs share), in CAD: its item ``name``, the
+    ``month``, the ``amount`` and the ``wages`` it was figured on."""
+
+    employer: Any
+    month: int
+    name: str
+    amount: float
+    wages: float
+
+
 @dataclass
 class CAPayments:
     """What was paid toward one tax year during it, in CAD: income tax withheld, instalments, and the payroll
-    contributions withheld by item name (with the wages each was figured on)."""
+    contributions withheld by item name (with the wages each was figured on, and by employer)."""
 
     withheld: float = 0.0
     instalments: float = 0.0
     contributions: dict[str, float] = field(default_factory=dict)
     contribution_wages: dict[str, float] = field(default_factory=dict)
+    by_employer: list[Withheld] = field(default_factory=list)
+    #: Lump sums each payer paid (a pension plan or an account), by its ``unique_id``: the rate withheld is on the total.
+    lump_sums: dict[int, float] = field(default_factory=dict)
+
+    def employer_wages(self, employer: Any, name: str, months: range) -> float:
+        """The wages ``employer`` withheld the contribution ``name`` on in ``months``."""
+        return sum(w.wages for w in self.by_employer if w.employer is employer and w.name == name and w.month in months)
 
 
 class CAProfile(CountryProfile):
