@@ -123,6 +123,13 @@ class BrokerageAccount(Investment):
     wash-sale disallowance (§1091) is not modeled: any tax-loss-harvesting strategy evaluated on
     this model will overstate its benefit.
 
+    An account with an ``allocation`` is taxed as one balanced fund: the yearly rebalancing to the target
+    sells no lots and realizes no gain, and the capital gain distributions such a fund would pay out are not
+    modeled. Rebalancing between separate funds is a sale of the overweight one, taxed that year (IRC §1001).
+    To have each fund's gains taxed from its own lots when it is sold, use one account per fund, each with an
+    ``allocation`` of 100% of its asset class. Nothing then rebalances between those accounts, and sales to pay
+    bills empty one account before the next.
+
     Growth is monthly. Dividends (``dividend_yield_pct``, carved out of the month's total return) are
     paid quarterly by default (``accounts.brokerage.dividend_frequency``) and reinvested as new lots, or
     paid to the owner's bank with ``reinvest_dividends=False``; a lot held 12 months or more sells at a
@@ -163,7 +170,7 @@ class BrokerageAccount(Investment):
                 carved *out of* the total return rather than added on top. Defers to the config default when None.
             reinvest_dividends: Reinvest dividends as new lots (default) or pay them to the owner's bank.
             allocation: Target allocation in percent by asset class (``{"equity": 70, "bond": 30}``),
-                rebalanced yearly.
+                rebalanced yearly with no taxable gain (see the class description).
             expense_ratio_pct: Fund expense ratio (percent a year), netted out of the return.
             joint_owner: The spouse who owns the account jointly with ``owner``: dividends and realized gains
                 are split half and half between their returns, and at a death the account passes to the

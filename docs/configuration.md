@@ -650,7 +650,9 @@ economy:
   under a fixed `seed`. Distribution parameters live under `economy.stochastic`.
   The packaged `stochastic` scenario (`LifeModel(scenario="stochastic")`,
   `meta.scenario: stochastic` in a household spec, or `--scenario stochastic` on
-  the command line) switches the mode on with these default parameters.
+  the command line) switches the mode on with these default parameters. Money
+  typically grows by less than the mean it sets: see
+  [Average return and growth](#average-return-and-growth).
 
 **The market mortgage rate** (`mortgage_rate`, `model.economy.mortgage_rate(year, month)`) is
 derived from the bond series in every mode and draws nothing of its own, so the other series and
@@ -805,6 +807,46 @@ unknown (`unknown_market`), whose currency has no economy series
 (`missing_market_series`), or, in another currency than the account's, with no
 exchange rate to it (`missing_fx_pair`). The helpers are in
 `life_model/markets.py`.
+
+## Average return and growth
+
+In `fixed` mode a return is a growth rate: at `equity_return: 7.0` money grows by exactly 7% every
+year. In `stochastic` mode `equity_mean: 7.0` is the average of the single years' returns
+(the *arithmetic* average), and money that goes up and down typically grows by less than that
+average: 50% up and then 50% down averages zero and leaves 75 cents of a dollar.
+
+With the packaged settings, a mean of 7% and a volatility of 15%, the typical (median) growth over a
+long run is about **5.8% a year**. The gap is about half the squared volatility:
+
+| Series | Mean | Volatility | Median growth a year |
+| --- | --- | --- | --- |
+| `equity` | 7% | 15% | 5.8% |
+| `bond` | 3% | 5% | 2.9% |
+| `home_appreciation` | 4% | 6% | 3.8% |
+
+So the median of a Monte Carlo run usually lies below the fixed run of the same household: $100,000 left in
+stocks for 30 years becomes $761,000 in a fixed run and about $545,000 in the median trial. The *average*
+of the trials does grow by 7% a year, pulled up by a few very good ones.
+
+Which figure to enter depends on where yours comes from:
+
+- **An average of yearly returns** goes into `equity_mean` as it is.
+- **A long-run compound growth rate** (an "annualized" return, the CAGR of an index or a fund's 10-year
+  return) goes into `equity_return` for fixed runs as it is. For random runs raise `equity_mean`, so that the
+  median trial grows at your figure: by `(1 + rate / 100) * volatility^2 / 200` points. For 7% a year at a
+  15% volatility that is 1.2 points: enter 8.2.
+
+`stochastic` mode reads the means under `economy.stochastic`, never `equity_return` and the other fixed
+rates, so set both when a household is run both ways. In a household spec:
+
+```yaml
+economy:
+  equity_return_pct: 7.0    # fixed runs grow by 7% a year
+  stochastic:
+    equity_mean_pct: 8.2    # the median random run grows by about 7% a year
+```
+
+An account with a number for `growth_pct` grows at that rate in both modes.
 
 ## Monte Carlo studies
 
