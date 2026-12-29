@@ -211,8 +211,10 @@ def silent_defaults() -> list[tuple[str, str, str]]:
         (
             "`BankAccount(interest_pct=None)`",
             f"economy `cash_yield` = {economy.cash_yield:g}%",
-            f"Cash earns the economy's cash yield, {economy.cash_yield:g}% in the fixed economy. A checking account that "
-            "pays nothing needs `interest_pct=0`.",
+            (
+                f"Cash earns the economy's cash yield, {economy.cash_yield:g}% in the fixed economy. A checking account "
+                "that pays nothing needs `interest_pct=0`."
+            ),
         ),
         (
             "investment `growth_pct=None` (brokerage, IRAs, HSA, 529, 401k, trust; DAF `growth_rate`)",
