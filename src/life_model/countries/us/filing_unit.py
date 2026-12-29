@@ -29,9 +29,11 @@ from ...people.payment_unit import BillLine, members_in_draw_order
 from ...tax.income import IncomeType, preserved_income
 from ...tax_system import FilingUnit, YearEndSettlement
 from . import person_rules, regions
+from .accounts import federal_retirement_age
 from .earlier_income import household_of
 from .income_rules import (
     US_TAX_CURRENCY,
+    early_distributions,
     ledger_net_investment_income,
     ledger_ordinary_taxable,
     ledger_preferential_income,
@@ -481,6 +483,23 @@ class USFilingUnit:
         totals[IncomeType.PRETAX_DISTRIBUTION] += additional_income
         return totals
 
+    @staticmethod
+    def _state_member(member: "Person", year: int, draw: float) -> StateMember:
+        """``member`` as the state packs read them, with their part of a prospective pre-tax ``draw``."""
+        income = member.income.totals_by_type()
+        early = early_distributions(member)
+        if draw > 0:
+            income[IncomeType.PRETAX_DISTRIBUTION] = income.get(IncomeType.PRETAX_DISTRIBUTION, 0.0) + draw
+            if member.age_years_fractional < federal_retirement_age(member.model.config):
+                early["withdrawal"] = early.get("withdrawal", 0.0) + draw
+        return StateMember(
+            member.age_in(year),
+            ledger_retirement_income(member.income) + draw,
+            getattr(member, "birth_year", None),
+            income=income,
+            early_distributions=early,
+        )
+
     def state_income_tax_due(
         self,
         additional_income: float = 0,
@@ -543,14 +562,12 @@ class USFilingUnit:
         totals[IncomeType.SHORT_TERM_CAPITAL_GAIN] += additional_short_term
         counts = dependent_counts(self)
         year = self.members[0].model.year
+        draws = self._prospective_withdrawal_allocation(additional_income) if additional_income > 0 else {}
         household = StateHousehold(
             federal_agi=self.agi(ordinary_bump + additional_preferential),
             children=counts["ctc"],
             other_dependents=counts["other"],
-            members=tuple(
-                StateMember(m.age_in(year), ledger_retirement_income(m.income), getattr(m, "birth_year", None))
-                for m in self.members
-            ),
+            members=tuple(self._state_member(m, year, draws.get(m.unique_id, 0.0)) for m in self.members),
         )
         return regions.state_tax_detail(
             self,

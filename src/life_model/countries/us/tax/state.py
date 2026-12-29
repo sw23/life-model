@@ -21,19 +21,20 @@ this module for the U.S. return and owns the federal filing-status keys a pack's
 :func:`life_model.countries.us.income_rules.state_exempt_interest`.
 """
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from ....config.financial_config import resolve_financial_config as _fin
 from ....tax.brackets import apply_brackets, bracket_slices
 from ....tax.income import IncomeType
-from ..income_rules import state_exempt_interest
+from ..income_rules import NET_INVESTMENT_TYPES, RETIREMENT_INCOME_TYPES, state_exempt_interest
 from ..regions import STATE_STATUS_KEYS as _STATUS_KEYS  # noqa: F401 - the legacy name
 from ..regions import status_keys as _us_status_keys
 
 if TYPE_CHECKING:
     from ....config.financial_config import FinancialConfig
-    from ..config import StateTaxPack
+    from ..config import StateFilerAge, StateTaxPack
     from .federal import FilingStatus
 
 
@@ -129,7 +130,7 @@ def state_income_tax_for_unit(
 
     ``DEFAULT`` residents use the federal taxable-income base with the flat rate. Real state packs
     build a state taxable-income base from the income ledger totals: ordinary
-    income minus exempt retirement distributions (when ``not retirement_income_taxable``) minus the
+    income minus exempt retirement income (when ``not retirement_income_taxable``) minus the
     Social Security taxable portion (when ``not ss_taxable``) minus the state standard deduction,
     then the flat rate or brackets. See :func:`state_income_tax_detail` for the breakdown.
 
@@ -145,33 +146,19 @@ def state_income_tax_for_unit(
     return state_income_tax_detail(totals_by_type, filing_status, state, legacy_agi_base, config).tax
 
 
-def _state_base(totals_by_type: "dict[IncomeType, float]", pack: "StateTaxPack") -> tuple[float, float]:
-    """``(income, base)``: the income entering the state computation and what is left after the pack's
-    subtractions (before the deduction)."""
-    treasury = state_exempt_interest(totals_by_type)
-    ordinary = sum(totals_by_type.values())
-    base = ordinary - treasury - totals_by_type.get(IncomeType.TAX_EXEMPT_INTEREST, 0.0)
-    if not pack.retirement_income_taxable:
-        base -= totals_by_type.get(IncomeType.PRETAX_DISTRIBUTION, 0.0)
-    if not pack.ss_taxable:
-        base -= totals_by_type.get(IncomeType.SS_BENEFIT, 0.0)
-    if not pack.capital_gains_taxable:
-        for gain_type in (
-            IncomeType.SHORT_TERM_CAPITAL_GAIN,
-            IncomeType.LONG_TERM_CAPITAL_GAIN,
-            IncomeType.QUALIFIED_DIVIDEND,
-        ):
-            base -= totals_by_type.get(gain_type, 0.0)
-    return ordinary, base
-
-
 @dataclass(frozen=True)
 class StateMember:
     """One member of the return, for a state's age and retirement rules."""
 
     age: int
+    #: Pre-tax distributions and pensions.
     retirement_income: float = 0.0
     birth_year: int | None = None
+    #: The member's own part of the return's ``totals_by_type``.
+    income: "Mapping[IncomeType, float]" = field(default_factory=dict)
+    #: The part of ``retirement_income`` distributed before 59 1/2, by the kinds of a pack's
+    #: ``early_distributions_taxed`` (:func:`~life_model.countries.us.income_rules.early_distributions`).
+    early_distributions: "Mapping[str, float]" = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -189,6 +176,41 @@ class StateHousehold:
         return self.children + self.other_dependents
 
 
+def _taxed_early(pack: "StateTaxPack", member: StateMember) -> float:
+    """The member's distributions before 59 1/2 that the state does not treat as retirement income."""
+    return sum(member.early_distributions.get(kind, 0.0) for kind in pack.early_distributions_taxed)
+
+
+def _state_base(
+    totals_by_type: "Mapping[IncomeType, float]", pack: "StateTaxPack", taxed_early: float = 0.0
+) -> tuple[float, float]:
+    """``(income, base)``: the income entering the state computation and what is left after the pack's
+    subtractions (before the retirement exclusion and the deduction). ``taxed_early`` is the part of the retirement
+    income that an exempting state taxes (:func:`_taxed_early`)."""
+    treasury = state_exempt_interest(totals_by_type)
+    ordinary = sum(totals_by_type.values())
+    base = ordinary - treasury - totals_by_type.get(IncomeType.TAX_EXEMPT_INTEREST, 0.0)
+    if not pack.retirement_income_taxable:
+        for retirement_type in RETIREMENT_INCOME_TYPES:
+            base -= totals_by_type.get(retirement_type, 0.0)
+        base += taxed_early
+    if not pack.ss_taxable:
+        base -= totals_by_type.get(IncomeType.SS_BENEFIT, 0.0)
+    if not pack.capital_gains_taxable:
+        for gain_type in (
+            IncomeType.SHORT_TERM_CAPITAL_GAIN,
+            IncomeType.LONG_TERM_CAPITAL_GAIN,
+            IncomeType.QUALIFIED_DIVIDEND,
+        ):
+            base -= totals_by_type.get(gain_type, 0.0)
+    return ordinary, base
+
+
+def _limit_income(pack: "StateTaxPack", household: StateHousehold, state_income: float) -> float:
+    """The income the pack's limits, bands and phase-outs read (``income_limits_on``)."""
+    return max(0.0, state_income) if pack.income_limits_on == "state_income" else household.federal_agi
+
+
 def _status_value(table: "dict[str, Any] | None", filing_status: "FilingStatus"):
     if not table:
         return None
@@ -198,58 +220,118 @@ def _status_value(table: "dict[str, Any] | None", filing_status: "FilingStatus")
     return table.get("single")
 
 
+def _older_filer(household: StateHousehold) -> StateMember:
+    return max(household.members, key=lambda member: member.age)
+
+
+def _is_eligible(rule: "StateFilerAge", member: StateMember) -> bool:
+    """Whether ``member``'s age and birth year fit ``rule``."""
+    if member.age < rule.min_age or (rule.max_age is not None and member.age > rule.max_age):
+        return False
+    if member.birth_year is None:
+        return True
+    return (rule.born_from is None or member.birth_year >= rule.born_from) and (
+        rule.born_through is None or member.birth_year <= rule.born_through
+    )
+
+
+def _share_by_income(rows: "list[list[float]]", income: float) -> float:
+    for income_max, share in rows:
+        if income <= income_max:
+            return share
+    return 0.0
+
+
 def _retirement_exclusion(
-    pack: "StateTaxPack", household: StateHousehold, filing_status: "FilingStatus", base: float
+    pack: "StateTaxPack",
+    household: StateHousehold,
+    filing_status: "FilingStatus",
+    base: float,
+    totals_by_type: "Mapping[IncomeType, float]",
 ) -> float:
-    """The pack's partial retirement exclusion (or age deduction) for the return."""
+    """The pack's partial retirement exclusion (or age deduction) for the return; ``base`` is the state's income
+    before it."""
     rules = pack.retirement_exclusion
     if rules is None or not household.members:
         return 0.0
     if not isinstance(rules, list):
         rules = [rules]
+    limit_income = _limit_income(pack, household, base)
     total = 0.0
     phaseouts = []
     for rule in rules:
-        if rule.income_limit is not None and household.federal_agi > rule.income_limit:
+        if rule.income_limit is not None and limit_income > rule.income_limit:
             continue
         amount = rule.amount
         if rule.amount_by_status is not None:
             amount = _status_value(rule.amount_by_status, filing_status) or 0.0
-        eligible = []
-        for member in household.members:
-            if member.age < rule.min_age or (rule.max_age is not None and member.age > rule.max_age):
-                continue
-            if member.birth_year is not None:
-                if rule.born_from is not None and member.birth_year < rule.born_from:
-                    continue
-                if rule.born_through is not None and member.birth_year > rule.born_through:
-                    continue
-            eligible.append(member)
+        if rule.older_filer:
+            eligible = list(household.members) if _is_eligible(rule, _older_filer(household)) else []
+        else:
+            eligible = [m for m in household.members if _is_eligible(rule, m)]
         if not eligible:
             continue
+        rows = _status_value(rule.share_by_income, filing_status)
+        share = 1.0 if rows is None else _share_by_income(rows, limit_income)
+        incomes = [share * max(0.0, m.retirement_income - _taxed_early(pack, m)) for m in eligible]
         if rule.applies_to == "any":
             excluded = amount * len(eligible)
         elif rule.per_return:
-            excluded = min(amount, sum(max(0.0, m.retirement_income) for m in eligible))
+            excluded = min(amount, sum(incomes))
         else:
-            excluded = sum(min(amount, max(0.0, m.retirement_income)) for m in eligible)
+            excluded = sum(min(amount, income) for income in incomes)
+        earned = totals_by_type.get(IncomeType.WAGES, 0.0) + totals_by_type.get(IncomeType.SELF_EMPLOYMENT, 0.0)
+        if rule.other_income_earned_limit is not None and earned <= rule.other_income_earned_limit:
+            unused = max(0.0, min(amount, share * limit_income) - excluded)
+            others = sum(_state_base(m.income, pack)[1] for m in household.members if m not in eligible)
+            excluded += min(unused, max(0.0, base - others - excluded))
         if rule.phaseout_start is not None:
             start = _status_value(rule.phaseout_start, filing_status)
             if start is not None:
-                phaseouts.append(max(0.0, household.federal_agi - start))
+                phaseouts.append(max(0.0, limit_income - start))
         total += excluded
     total = max(0.0, total - sum(phaseouts))
     return min(max(base, 0.0), total)
 
 
-def _exemptions(pack: "StateTaxPack", household: StateHousehold, filing_status: "FilingStatus") -> float:
+def _senior_deduction(
+    pack: "StateTaxPack",
+    household: StateHousehold,
+    filing_status: "FilingStatus",
+    base: float,
+    totals_by_type: "Mapping[IncomeType, float]",
+    retirement_exclusion: float,
+    exemptions: float,
+) -> float:
+    """What the pack's deduction for an older filer adds to the ``retirement_exclusion`` taken; ``base`` is the income
+    left after it."""
+    if not pack.senior_deduction or not household.members:
+        return 0.0
+    older = _older_filer(household)
+    rule = next((rule for rule in pack.senior_deduction if _is_eligible(rule, older)), None)
+    if rule is None:
+        return 0.0
+    amount = (_status_value(rule.amount_by_status, filing_status) or 0.0) - retirement_exclusion
+    if "exemptions" in rule.reduced_by:
+        amount -= exemptions
+    if "social_security" in rule.reduced_by:
+        amount -= totals_by_type.get(IncomeType.SS_BENEFIT, 0.0)
+    income = base
+    if rule.income == "investment":
+        income = min(base, sum(totals_by_type.get(kind, 0.0) for kind in NET_INVESTMENT_TYPES))
+    return max(0.0, min(amount, income))
+
+
+def _exemptions(
+    pack: "StateTaxPack", household: StateHousehold, filing_status: "FilingStatus", limit_income: float
+) -> float:
     filers = _filers(filing_status)
     personal, dependent = pack.personal_exemption, pack.dependent_exemption
     bands = _status_value(pack.exemption_by_agi, filing_status)
     if bands:
         amount = 0.0
         for agi_max, value in bands:
-            if household.federal_agi <= agi_max:
+            if limit_income <= agi_max:
                 amount = value
                 break
         personal = dependent = amount
@@ -258,13 +340,15 @@ def _exemptions(pack: "StateTaxPack", household: StateHousehold, filing_status: 
     rows = _status_value(pack.child_deduction, filing_status)
     if rows and household.children:
         for low, high, amount in rows:
-            if low <= household.federal_agi <= high:
+            if low <= limit_income <= high:
                 total += amount * household.children
                 break
     return total
 
 
-def _credits(pack: "StateTaxPack", household: StateHousehold, filing_status: "FilingStatus") -> float:
+def _credits(
+    pack: "StateTaxPack", household: StateHousehold, filing_status: "FilingStatus", limit_income: float
+) -> float:
     filers = _filers(filing_status)
     seniors = sum(1 for m in household.members[:filers] if m.age >= 65)
     other = pack.other_dependent_credit if pack.other_dependent_credit is not None else pack.dependent_credit
@@ -273,13 +357,13 @@ def _credits(pack: "StateTaxPack", household: StateHousehold, filing_status: "Fi
     rule = pack.credit_phaseout
     if rule is not None:
         start = _status_value(rule.start, filing_status)
-        if start is not None and household.federal_agi > start:
+        if start is not None and limit_income > start:
             step = (
                 rule.step_separate
                 if filing_status.name == "MARRIED_FILING_SEPARATELY" and rule.step_separate
                 else rule.step
             )
-            steps = -(-(household.federal_agi - start) // step)
+            steps = -(-(limit_income - start) // step)
             items = [max(0.0, item - rule.per_step * steps) for item in items]
     return sum(items)
 
@@ -313,7 +397,7 @@ def state_income_tax_detail(
 ) -> StateTaxDetail:
     """:func:`state_income_tax_for_unit` with every intermediate line (the one computation of it).
 
-    ``household`` (federal AGI, dependents, members' ages and retirement income) feeds the pack's exemptions,
+    ``household`` (federal AGI, dependents, members' ages and incomes) feeds the pack's exemptions,
     credits and retirement exclusions. ``year`` picks a year-keyed pack's entry (a year view of the config has
     already resolved it). An unknown state raises :class:`~life_model.countries.us.config.UnknownStateError`.
     """
@@ -343,14 +427,17 @@ def state_income_tax_detail(
             tax=taxable * rate / 100,
         )
 
-    ordinary, base = _state_base(totals_by_type, pack)
-    base -= _retirement_exclusion(pack, household, filing_status, base)
+    ordinary, base = _state_base(totals_by_type, pack, sum(_taxed_early(pack, m) for m in household.members))
+    limit_income = _limit_income(pack, household, base)
+    exemptions = _exemptions(pack, household, filing_status, limit_income)
+    excluded = _retirement_exclusion(pack, household, filing_status, base, totals_by_type)
+    base -= excluded
+    base -= _senior_deduction(pack, household, filing_status, base, totals_by_type, excluded, exemptions)
     subtractions = ordinary - base
-    exemptions = _exemptions(pack, household, filing_status)
     deduction = _state_standard_deduction(pack, filing_status) + exemptions
     base -= deduction
     base = max(base, 0.0)
-    credits_available = _credits(pack, household, filing_status)
+    credits_available = _credits(pack, household, filing_status, limit_income)
 
     if pack.brackets is not None:
         rows = _bracket_rows(pack, filing_status)
@@ -387,6 +474,12 @@ def state_income_tax_detail(
     )
 
 
+def _retirement_share(part: "Mapping[IncomeType, float]", whole: "Mapping[IncomeType, float]") -> float:
+    """The share of the ``whole`` year's retirement income received in ``part`` (0 without any)."""
+    total = sum(whole.get(kind, 0.0) for kind in RETIREMENT_INCOME_TYPES)
+    return sum(part.get(kind, 0.0) for kind in RETIREMENT_INCOME_TYPES) / total if total else 0.0
+
+
 def part_year_state_tax_detail(
     allocations: "dict[str, dict[IncomeType, float]]",
     filing_status: "FilingStatus",
@@ -408,7 +501,8 @@ def part_year_state_tax_detail(
     received. For each state: the tax as if a full-year resident on the whole year's income, times that
     state's share (its base over the whole base, both after the pack's subtractions, between 0 and 1). The
     parts' deductions, exemptions and credits are prorated by the same ratio. States with other part-year
-    methods (a separate part-year computation, a proration by days) are approximated by this one.
+    methods (a separate part-year computation, a proration by days) are approximated by this one. Distributions
+    before 59 1/2 that a state taxes are spread over the year's retirement income.
     """
     totals: dict[IncomeType, float] = {income_type: 0.0 for income_type in IncomeType}
     for allocated in allocations.values():
@@ -421,8 +515,9 @@ def part_year_state_tax_detail(
         full = state_income_tax_detail(totals, filing_status, code, legacy_agi_base, config, household=household)
         state_config = _fin(config).tax.state
         pack = state_config.get_pack(code)
-        _, whole = _state_base(totals, pack)
-        income, own = _state_base(allocated, pack)
+        taxed_early = sum(_taxed_early(pack, m) for m in (household or StateHousehold()).members)
+        _, whole = _state_base(totals, pack, taxed_early)
+        income, own = _state_base(allocated, pack, taxed_early * _retirement_share(allocated, totals))
         ratio = min(1.0, max(0.0, own / whole)) if whole > 0 else 0.0
         parts.append(
             StateTaxDetail(
