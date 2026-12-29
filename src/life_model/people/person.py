@@ -1565,6 +1565,14 @@ class Person(LifeModelAgent):
         return now - month_index(self.birth_year, self.birth_month)
 
     @property
+    def death_period(self) -> tuple[int, int] | None:
+        """The ``(year, month)`` of the person's death, None while they live."""
+        if self._death_month_index is None:
+            return None
+        year, month = divmod(self._death_month_index, 12)
+        return year, month + 1
+
+    @property
     def age(self) -> int:
         """Completed years of age in the current model month (the person turns a year older in their
         birth month)."""
@@ -1980,7 +1988,7 @@ class Person(LifeModelAgent):
         then goes to ``inheritor``: a surviving spouse inherits via the unlimited marital deduction
         (no estate tax) and rolls pre-tax accounts over tax-free; a non-spouse inheritor receives
         each account through its country's successor rule (the U.S. 401(k) and IRAs become inherited accounts, or
-        pay out per ``estate.inherited_pretax_mode``), and the estate above the exemption is subject to estate tax.
+        pay out per ``estate.inherited_pretax_mode``, and an HSA is paid to them), and the estate above the exemption is subject to estate tax.
 
         Estate tax: the unlimited marital deduction shelters only the portion actually passing to
         the surviving spouse (the residual when the spouse is the residual inheritor, plus any

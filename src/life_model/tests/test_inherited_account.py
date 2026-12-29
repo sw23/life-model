@@ -54,9 +54,12 @@ class TestTenYearInheritance(unittest.TestCase):
         self.assertTrue(parent.is_deceased)
         df = model.datacollector.get_model_vars_dataframe()
         taxes = dict(zip(df["Year"], df["Taxes"]))
-        # No lump sum in the death year (2026); distributions run over the following ten years.
-        self.assertEqual(taxes[2026], 0)
-        taxed_years = [y for y, t in taxes.items() if t > 0]
+        # No lump sum in the death year (2026), only the rest of the owner's required minimum. The death is in January, so
+        # 11/12 of 500,000 / 20.2 = 22,689.77. Less the standard deduction of 16,100 that is 6,589.77, taxed at 10%
+        # and at the 6% of the DEFAULT state.
+        self.assertAlmostEqual(taxes[2026], 6_589.77 * 0.16, places=2)
+        # The ten distributions run over the following ten years.
+        taxed_years = [y for y, t in taxes.items() if t > 0 and y > 2026]
         self.assertEqual(taxed_years, list(range(2027, 2037)))  # exactly ten annual distributions
 
     def test_account_empties_by_year_ten_and_removes_itself(self):
@@ -108,8 +111,8 @@ class TestTenYearInheritance(unittest.TestCase):
         bank = dict(zip(df["Year"], df["Bank Balance"]))
         # "Useable Balance" also counts bank balances; the inherited corpus is the difference.
         # Death year: the whole corpus visible. Mid-window: the remaining corpus. The parent
-        # dies in January after January's twelfth of the year's RMD, so the corpus is $500k less it.
-        corpus = 500000 - required_min_distrib(80, 500000, config=model.config) / 12
+        # dies in January, and the child gets the rest of the year's RMD, so the corpus is $500k less all of it.
+        corpus = 500000 - required_min_distrib(80, 500000, config=model.config)
         self.assertAlmostEqual(useable[2026] - bank[2026], corpus, places=2)
         self.assertAlmostEqual(useable[2031] - bank[2031], corpus / 2, places=2)  # five slices distributed
         self.assertEqual(useable[2037] - bank[2037], 0)  # fully distributed and removed
@@ -138,11 +141,12 @@ class TestTenYearInheritance(unittest.TestCase):
         model.run()
 
         self.assertTrue(parent.is_deceased)
-        # The 401k's remaining pre-tax balance spreads over the ten years after death — no
-        # death-year lump sum — and the inherited account removes itself when done.
+        # The 401k's remaining pre-tax balance spreads over the ten years after death — in the death year only
+        # the rest of the required minimum — and the inherited account removes itself when done.
         df = model.datacollector.get_model_vars_dataframe()
         taxes = dict(zip(df["Year"], df["Taxes"]))
-        taxed_years = [y for y, t in taxes.items() if t > 0]
+        self.assertAlmostEqual(taxes[2026], 6_589.77 * 0.16, places=2)  # as for the IRA above
+        taxed_years = [y for y, t in taxes.items() if t > 0 and y > 2026]
         self.assertEqual(taxed_years, list(range(2027, 2037)))
         self.assertFalse(any(isinstance(a, InheritedPretaxAccount) for a in model.agents))
 

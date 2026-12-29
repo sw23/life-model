@@ -45,6 +45,7 @@ from typing import Any, Protocol, runtime_checkable
 __all__ = [
     "ELIGIBLE",
     "ESTATE",
+    "HEIRS_INCOME",
     "INHERITED",
     "ROLLOVER",
     "SUCCESSOR_HOLDER",
@@ -497,6 +498,8 @@ SUCCESSOR_HOLDER = "successor_holder"
 INHERITED = "inherited"
 #: The balance passes through the estate.
 ESTATE = "estate"
+#: The account ends, and its value is the heir's income for the year of the death (the U.S. HSA).
+HEIRS_INCOME = "heirs_income"
 
 
 @dataclass(frozen=True)

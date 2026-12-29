@@ -15,6 +15,9 @@ Each of the owner's accounts becomes an account of its own (:meth:`InheritedAcco
 return, allocation and expense ratio. They are not merged: a fixed return and an allocation that follows the economy have
 no common blend, and a blend of two returns drifts away from them as they compound.
 
+The rest of the owner's required minimum for the year of the death is paid to the heir at once
+(:meth:`InheritedPretaxAccount.pay_owners_minimum`).
+
 When the heir dies, the account passes on as it is, and the next holder has the years that are left.
 """
 
@@ -41,7 +44,8 @@ class InheritedAccount(KindedAccount, Investment, ABC):
     waterfall's draws.
 
     Simplification: every heir other than the spouse has the ten years. An eligible designated beneficiary (a minor child
-    of the owner, someone disabled, or not more than ten years younger) could stretch the payments over a life expectancy.
+    of the owner, someone disabled or chronically ill, or not more than ten years younger than the owner) may spread the
+    payments over a longer time, so the model taxes them sooner than the law requires.
     """
 
     STATS_OWNED = frozenset({"stat_useable_balance", "stat_inherited_ira_balance"})
@@ -141,14 +145,14 @@ class InheritedAccount(KindedAccount, Investment, ABC):
         cash)."""
         raise NotImplementedError
 
-    def _pay_heir(self, amount: float, cause: str) -> float:
+    def _pay_heir(self, amount: float, cause: str, kind: FlowKind = FlowKind.WITHDRAWAL) -> float:
         """Pay up to ``amount`` into the heir's bank. Returns what was paid."""
         paid = self.distribute(amount)
         if paid > 0:
             self.person.receive_cash(
                 paid,
                 source=f"inherited retirement from {self.decedent_name}",
-                kind=FlowKind.WITHDRAWAL,
+                kind=kind,
                 from_account=self,
                 cause=cause,
             )
@@ -216,8 +220,8 @@ class InheritedPretaxAccount(InheritedAccount):
 
     Simplifications:
       * Even slices only; real beneficiaries may bunch or defer distributions within the ten years to manage brackets.
-      * A slice can be less than the yearly minimum of an heir of 82 or over whose owner had started required
-        distributions.
+      * A slice can be less than the legal yearly minimum of an heir who is 82 or over in the year after the death and whose
+        owner died at 81 or older. Neither the difference nor the excise tax on it (IRC §4974) is modeled.
     """
 
     kind = US_INHERITED_PRETAX
@@ -313,6 +317,13 @@ class InheritedPretaxAccount(InheritedAccount):
         if taxable > 0:
             self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, taxable, source="inherited", origin=self)
         return withdrawn
+
+    def pay_owners_minimum(self, amount: float) -> None:
+        """Pay the heir ``amount``, the part of the owner's required minimum for the year of the death that the owner had
+        not received."""
+        self._pay_heir(
+            amount, f"{self.model.year} required minimum distribution of {self.decedent_name}", kind=FlowKind.RMD
+        )
 
     def on_year_start(self):
         # Distribute this year's even slice at the start of each year after the inheritance, so the income lands on the

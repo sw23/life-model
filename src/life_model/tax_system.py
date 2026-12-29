@@ -1076,7 +1076,7 @@ class TaxSystem(Protocol):
     def inherit_deferred(self, decedent: Any, beneficiary: Any, accounts: list) -> None:
         """The system's successor rule for ``accounts``, the decedent's accounts of this country's kinds passing to
         ``beneficiary``, who is not the surviving spouse: it takes out of them the money its rule passes another way
-        (the U.S.: a 401(k)'s and an IRA's, into inherited accounts) before the accounts pass. Called by the death code,
+        (the U.S.: a 401(k)'s and an IRA's, into inherited accounts, and an HSA's, to the heir) before the accounts pass. Called by the death code,
         at a death and for a designated beneficiary."""
         ...
 

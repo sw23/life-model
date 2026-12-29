@@ -674,7 +674,7 @@ Builds: `Plan529`.
 
 ## InheritedPretaxAccount
 
-A traditional IRA or 401(k) inherited from someone other than a spouse, paid out over ten years (SECURE Act 10-year rule): an even slice each January, and more when the household's bills need it, without the 10% penalty.
+A traditional IRA or 401(k) inherited from someone other than a spouse, paid out over ten years (SECURE Act 10-year rule): an even slice each January, and more when the household's bills need it, without the 10% penalty. Every heir gets the ten years unless `years` says otherwise: a slice can be less than the legal minimum of an heir of 82 or over, and an heir who may take longer (the owner's minor child, someone disabled, chronically ill or not more than ten years younger than the owner) is taxed sooner than the law requires.
 
 Builds: `InheritedPretaxAccount`.
 

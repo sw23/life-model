@@ -205,6 +205,29 @@ of the model, not a mistake in the spec): move them together with a `move` event
 (`reconcile`, the household goldens) refuse a household with any non-U.S. residence, citizenship or item.
 [countries.md](countries.md) describes the rules in full.
 
+### Accounts left to someone other than a spouse
+
+A surviving spouse takes the 401(k)s, IRAs and HSAs over as their own. Anyone else (a child, a sibling, an unmarried
+partner) receives them as follows. Whoever inherits the rest of the estate counts as if named on each account.
+
+- **The rest of the year's required minimum** is paid to the heir in the month of the death, as the heir's income, if the
+  owner died on or after April 1 of the year after they reached the start age. After an earlier death nothing more is due.
+- **A 401(k) or IRA** then becomes an inherited account. Pre-tax money pays an even slice in each of the ten years after
+  the death; Roth money is paid out, free of tax, by the end of the tenth. The household's bills can draw more at any time.
+- **An HSA** ends. Its value is the heir's ordinary income for the year of the death, without the 20% additional tax, and the
+  money goes to their bank. The law subtracts the owner's own medical bills that the heir pays within a year; the model does
+  not.
+
+Every such heir gets the same ten years, which differs from the law in two cases:
+
+- **Too little for a very old heir.** When the owner died at 81 or older and the heir is 82 or over in the year after the
+  death, the even slice can be less than the minimum the law asks for that year. The model neither pays the difference nor shows
+  the excise tax on it (25% of the shortfall, IRC §4974).
+- **Too soon for an heir who may take longer.** The owner's minor child, a disabled or chronically ill heir, and an heir who is
+  older than the owner or no more than ten years younger may spread the money over a longer time, often their life expectancy. The
+  model taxes them sooner than the law requires. For an account that is already inherited when the run starts, a larger `years` on the
+  `inherited_pretax` entry comes closer.
+
 ## 2. Validate
 
 ```bash
