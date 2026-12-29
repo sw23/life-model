@@ -426,7 +426,7 @@ FIELD_DOCS: dict[str, str] = {
     "niit": "Net investment income tax (IRC §1411).",
     "amt": "Alternative minimum tax (Form 6251 line 11).",
     "credits": "Credits by name (``child_tax_credit``, ``earned_income_credit``, ``dependent_care_credit``, "
-    "``education_credits``, ``savers_credit``, ``minimum_tax_credit``).",
+    "``elderly_credit``, ``education_credits``, ``savers_credit``, ``minimum_tax_credit``).",
     "nonrefundable_credits": "Credits limited to the income tax.",
     "refundable_credits": "Credits paid even beyond the income tax.",
     "total_credits": "Sum of ``credits``.",

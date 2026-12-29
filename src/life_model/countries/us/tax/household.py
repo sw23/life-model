@@ -206,6 +206,41 @@ def investment_income(unit: "USFilingUnit", additional_preferential: float = 0.0
     return total + max(0.0, gains)
 
 
+def nontaxable_social_security(unit: "USFilingUnit") -> float:
+    """The untaxed part of the members' Social Security benefits, at the taxable share last recorded."""
+    return sum(
+        ledger_social_security_benefits(m.income) - ledger_taxable_social_security(m.income) for m in unit.members
+    )
+
+
+def _age_attained(member: "Person") -> int:
+    """The age ``member`` attained by the end of the year. An age is attained the day before the birthday, so a birth
+    on January 1 counts for the year before; somebody who died this year keeps the age reached by then (Schedule R
+    instructions, "Age 65")."""
+    if member.is_deceased:
+        return member.age
+    first_of_january = member.birth_month == 1 and member.birth_day == 1
+    return member.age_in(member.model.year) + (1 if first_of_january else 0)
+
+
+def elderly_filers(unit: "USFilingUnit") -> int:
+    """How many of the filers may take the credit for the elderly (IRC §22): those of 65 or older.
+
+    A married person needs a joint return unless the spouses lived apart all year (§22(e)(1)). The model's spouses share
+    a household, so there is none on a separate return, nor for a head of household married to a non-resident alien
+    (still married under §7703). None either on a return with a non-resident alien month (§22(f))."""
+    params = unit.config.tax.federal.credits.elderly
+    if params is None or unit.filing_status is FilingStatus.MARRIED_FILING_SEPARATELY:
+        return 0
+    joint = unit.filing_status is FilingStatus.MARRIED_FILING_JOINTLY
+    if not joint and any(m.spouse is not None for m in unit.members):
+        return 0
+    abroad = getattr(unit, "abroad", None)
+    if abroad is not None and abroad.dual_status:
+        return 0
+    return sum(_age_attained(m) >= params.age for m in unit.members)
+
+
 def amt_credit_carryforward(member: "Person") -> float:
     return us_profile(member).amt_credit_carryforward
 
@@ -464,10 +499,7 @@ def premium_tax_credit_figures(unit: "USFilingUnit", agi: float, counts: dict) -
     if params is None or not months:
         return None
     exempt = sum(ledger_tax_exempt_interest(m.income) for m in unit.members)
-    nontaxable_ss = sum(
-        ledger_social_security_benefits(m.income) - ledger_taxable_social_security(m.income) for m in unit.members
-    )
-    household_income = max(0.0, agi + exempt + nontaxable_ss)
+    household_income = max(0.0, agi + exempt + nontaxable_social_security(unit))
     abroad = getattr(unit, "abroad", None)
     if abroad is not None and abroad.excluded > 0:
         household_income += abroad.excluded  # §36B(d)(2)(B)(i)
@@ -565,6 +597,8 @@ def finish_federal(
         care_persons=counts["care"],
         care_expenses=expenses,
         excluded_care_benefits=excluded,
+        elderly_filers=elderly_filers(unit),
+        nontaxable_social_security=nontaxable_social_security(unit),
         students=students(unit),
         savers_contributions=savers_contributions(unit, additional_income),
         payroll_taxes_withheld=sum(taxes.ss_by_worker) + sum(taxes.medicare_by_worker),

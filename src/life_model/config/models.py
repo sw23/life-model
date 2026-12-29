@@ -41,6 +41,7 @@ _US_MODELS = frozenset(
         "EITCYear",
         "EarningsTestConfig",
         "EducationCreditsConfig",
+        "ElderlyCreditConfig",
         "EstateConfig",
         "EstimatedTaxConfig",
         "FICATaxConfig",

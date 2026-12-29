@@ -37,6 +37,7 @@ RMD (Pub. 590-B): lee $20,325.20 ($500,000 / 24.6 at 75); the $10,000 qualified 
 | Form 1040 line 16 | no taxable income | $0.00 |
 | Form 1040 line 17 | no AMT (Schedule 2 line 3) | $0.00 |
 | Form 1040 line 18 | 16 + 17 | $0.00 |
+| | Schedule R: 10 and 12 = $5,000.00; 13c = untaxed Social Security 6a - 6b = $0.00; 17 = half of AGI over $7,500.00 = $5,412.60; 19 = $0.00; 20 = 15% = $0.00; 21 = line 18 less Schedule 3 lines 1 and 2 = $0.00 | |
 | Form 1040 line 19 | no qualifying children | $0.00 |
 | Form 1040 line 20 | Schedule 3 line 8: no other credits | $0.00 |
 | Form 1040 line 21 | 19 + 20 | $0.00 |

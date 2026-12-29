@@ -197,7 +197,7 @@ named by `Currency.unit_name` ("nominal dollars") or by the code ("nominal ZZD")
 | `preferential_tax` | `float` | Tax on qualified dividends and long-term gains. |
 | `niit` | `float` | Net investment income tax (IRC §1411). |
 | `amt` | `float` | Alternative minimum tax (Form 6251 line 11). |
-| `credits` | `dict` | Credits by name (``child_tax_credit``, ``earned_income_credit``, ``dependent_care_credit``, ``education_credits``, ``savers_credit``, ``minimum_tax_credit``). |
+| `credits` | `dict` | Credits by name (``child_tax_credit``, ``earned_income_credit``, ``dependent_care_credit``, ``elderly_credit``, ``education_credits``, ``savers_credit``, ``minimum_tax_credit``). |
 | `nonrefundable_credits` | `float` | Credits limited to the income tax. |
 | `refundable_credits` | `float` | Credits paid even beyond the income tax. |
 | `total_credits` | `float` | Sum of ``credits``. |

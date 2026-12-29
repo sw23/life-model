@@ -59,6 +59,7 @@ __all__ = [
     "EITCYear",
     "EarningsTestConfig",
     "EducationCreditsConfig",
+    "ElderlyCreditConfig",
     "EstateConfig",
     "EstimatedTaxConfig",
     "FICATaxConfig",
@@ -407,6 +408,21 @@ class EducationCreditsConfig(StrictModel):
     phaseout_joint: Phaseout = Field(default_factory=lambda: Phaseout(start=160000, end=180000))
 
 
+class ElderlyCreditConfig(StrictModel):
+    """Credit for the elderly (IRC §22, Schedule R), for filers of ``age`` or older. Statutory and not indexed. The
+    amounts of a separate return are left out: only spouses who lived apart all year may use them (§22(e)(1))."""
+
+    age: int = Field(ge=0)
+    rate: float = Field(ge=0, le=100)
+    #: One filer of ``age`` or older, whatever the filing status, and both spouses of a joint return.
+    initial_amount_one: float = Field(ge=0)
+    initial_amount_two: float = Field(ge=0)
+    #: AGI over the threshold takes ``agi_reduction_rate`` percent of itself off the initial amount.
+    agi_threshold: float = Field(ge=0)
+    agi_threshold_joint: float = Field(ge=0)
+    agi_reduction_rate: float = Field(ge=0, le=100)
+
+
 class CreditStatuteConfig(StrictModel):
     """Statutory switches of the credits computed in ``countries/us/tax/credits.py``."""
 
@@ -421,6 +437,8 @@ class CreditStatuteConfig(StrictModel):
     savers_credit_min_age: int = 18
     # None (a config without it, such as the frozen test fixture) leaves the education credits off.
     education: EducationCreditsConfig | None = None
+    # None leaves the credit for the elderly off.
+    elderly: ElderlyCreditConfig | None = None
 
 
 class SelfEmploymentTaxConfig(StrictModel):

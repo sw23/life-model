@@ -424,7 +424,7 @@ The 2024-2026 entries also carry (each stamped with its Rev. Proc., IRS notice o
 leaves the feature off. Statutory, unindexed rules sit outside the year table: the charitable limits
 and OBBBA's 2026 changes (`tax.federal.charitable`: the 30% limit on appreciated property, the
 non-itemizer deduction, the 0.5% floor, the §68 2/37 limit), the education credits
-(`tax.federal.credits.education`), the saver's credit sunset after 2026 (`credits.savers_credit_last_year`,
+(`tax.federal.credits.education`), the credit for the elderly (`credits.elderly`), the saver's credit sunset after 2026 (`credits.savers_credit_last_year`,
 SECURE 2.0 §103), the credit for other dependents and the additional child tax credit formula
 (`dependents.odc_per_dependent`, `actc_earned_income_threshold`), and self-employment tax
 (`tax.self_employment`). Past 2026 each indexed amount is scaled by inflation and rounded the way its
@@ -432,11 +432,27 @@ statute rounds the yearly adjustment (EITC amounts to $10, IRA ranges down to $1
 range down to $5,000, AMT amounts to $100, the QCD limit down to $1,000, the compensation limit and the
 Roth catch-up wage threshold down to $5,000; see `life_model/config/financial_config.py`).
 
+The credit for the elderly (IRC §22, Schedule R) goes to a filer of 65 or older: 15% of $5,000 ($7,500 on a joint return
+when both spouses are 65) less the untaxed Social Security benefits and half of the AGI over $7,500 ($10,000 joint). It
+cannot exceed the tax left after the foreign tax and dependent care credits. Few people get it: Social Security usually
+uses up the $5,000, and from 2025 the deductions for people of 65 leave no regular tax at the incomes that still qualify
+(up to $17,500 single), so there it needs another tax, such as the alternative minimum tax or a repaid advance premium
+credit. The amounts are not indexed. The model leaves out:
+
+- the credit for people under 65 who retired on a permanent and total disability. Disability insurance is modeled, but not
+  a doctor's certificate that the disability is permanent and total, nor an employer's taxable disability pension, which
+  limits their credit;
+- married people who file separately. They qualify only if they lived apart all year, and the model's spouses share a
+  household; the same goes for a head of household married to a non-resident alien;
+- untaxed pensions other than Social Security, such as a veteran's pension, which would lower the credit. The model has no
+  such income.
+
 **Refreshing them** (add these rows to the annual refresh): the Rev. Proc. sections on the earned
 income credit (§32), AMT exemptions (§55), the kiddie tax (§1(g)), qualified business income
 (§199A), long-term care premiums (§213(d)(10)) and education loan interest (§221); the IRS
 retirement-limits notice for the IRA and Roth phase-outs, saver's credit ceilings, the QCD limit,
-§401(a)(17) and the §414(v)(7) Roth catch-up wage threshold. The §25A phase-outs, §21/§129 amounts and the 2026 charitable rules are statutory.
+§401(a)(17) and the §414(v)(7) Roth catch-up wage threshold. The §25A phase-outs, §21/§129 amounts,
+the §22 amounts and the 2026 charitable rules are statutory.
 
 ### Payroll and contribution limits
 

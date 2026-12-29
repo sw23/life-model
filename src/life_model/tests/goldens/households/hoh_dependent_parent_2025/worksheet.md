@@ -33,7 +33,7 @@ W-2 Example County (riley): box 1 = $60,000.00 - 401(k) $0.00 = $60,000.00; box 
 | Form 1040 line 16 | Tax Table row $36,350-$36,400: schedule tax on the midpoint $36,375.00, rounded | $4,025.00 |
 | Form 1040 line 17 | no AMT (Schedule 2 line 3) | $0.00 |
 | Form 1040 line 18 | 16 + 17 | $4,025.00 |
-| | Schedule 8812: 0 x $2,200.00 + 1 x $500 (other dependents) = $500.00; MAGI under $200,000.00; Credit Limit Worksheet A: line 18 less Schedule 3 lines 1-4 = $4,025.00 | |
+| | Schedule 8812: 0 x $2,200.00 + 1 x $500 (other dependents) = $500.00; MAGI under $200,000.00; Credit Limit Worksheet A: line 18 less Schedule 3 lines 1-4 and 6d = $4,025.00 | |
 | Form 1040 line 19 | Schedule 8812 line 14 | $500.00 |
 | Form 8812 line 14 | smaller of line 12 and Credit Limit Worksheet A | $500.00 |
 | Form 1040 line 20 | Schedule 3 line 8: no other credits | $0.00 |

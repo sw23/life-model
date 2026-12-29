@@ -279,7 +279,8 @@ U.S. person for each year it is in effect.
   disposing of foreign currency, §988(e)(2)), so the gain is taxed in full (§61) and a loss is not deductible
   (§165(c)).
 
-**The return.** A dual-status return has no standard deduction and no head of household status (Pub. 519), and a
+**The return.** A dual-status return has no standard deduction, no head of household status (Pub. 519) and no credit for
+the elderly (IRC §22(f)), and a
 couple with a non-resident alien spouse files separately unless they elect (the other spouse, treated as unmarried, files as head of household with a qualifying person: IRC §2(b)(2)(B)). In a month the person lives in the U.S.,
 the U.S. includes the share of foreign-source income a treaty article has the residence country include
 (`residence_inclusion`). A head who lives abroad in some months pays no state tax on those months'

@@ -45,6 +45,7 @@ HOUSEHOLDS = (
     "kiddie_tax_mfj",
     "appreciated_stock_gift",
     "qcd_retiree",
+    "elderly_credit_single",
     "ira_deduction_phaseout",
     "student_loan_phaseout",
     # Payments, the premium tax credit, filing statuses

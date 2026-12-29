@@ -115,7 +115,7 @@ fixtures use only synthetic names (a test enforces an allowlist). A pre-commit h
   with §63(f), the 2026 charitable floor / non-itemizer deduction / §68 limit, QBI; the Form 8814 tax;
   AMT; the year-end adjustments posted once before the waterfall: half of SE tax, taxable dependent
   care benefits, IRA and Roth phase-outs, student loan interest), `credits.py` (an ordered registry:
-  EITC, dependent care, education, saver's, CTC/ODC with Schedule 8812 Part II, prior-year minimum
+  EITC, dependent care, elderly, education, saver's, CTC/ODC with Schedule 8812 Part II, prior-year minimum
   tax credit; nonrefundable before refundable, each limited to the tax the earlier ones left),
   `amt.py`, `qbi.py`, `self_employment.py`, `deductions.py`, `ptc.py` (the ACA premium tax credit, Form
   8962, for `HealthCoverage(marketplace=MarketplaceCoverage(...))`), `payments.py` (withholding by IRS
