@@ -378,6 +378,20 @@ class TestRefinance(unittest.TestCase):
         home.mortgage.refinance(6.0, term_years=30)  # 92% of the appraisal
         self.assertTrue(home.pmi_active())
 
+    def test_the_old_loans_premium_ends_with_it(self):
+        home = self._insured(270000, value=300000)
+        home.mortgage.pmi_monthly = 300.0
+        self.assertAlmostEqual(home.make_monthly_payment() - home.mortgage.monthly_payment, 300, places=2)
+        home.mortgage.refinance(6.0, term_years=30)
+        insured = home.mortgage.principal  # 90% of the appraisal: 0.5% a year
+        self.assertAlmostEqual(home.make_monthly_payment() - home.mortgage.monthly_payment, insured / 2400, places=6)
+
+    def test_a_loan_without_insurance_is_refinanced_without_it(self):
+        home = self._insured(270000, value=300000)
+        home.mortgage.pmi = False
+        home.mortgage.refinance(6.0, term_years=30)
+        self.assertFalse(home.pmi_active())
+
     def test_a_loan_refinanced_before_the_run_gives_its_appraisal(self):
         mortgage = Mortgage(original_amount=270000, term_years=30, rate_pct=6.0, appraised_value=400000)
         home = _home(_person(_model()), mortgage, price=300000, current_value=500000)
