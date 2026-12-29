@@ -184,9 +184,9 @@ named by `Currency.unit_name` ("nominal dollars") or by the code ("nominal ZZD")
 | `total_adjustments` | `float` | Sum of ``adjustments``. |
 | `agi` | `float` | Adjusted gross income: ``max(total_income - total_adjustments, 0)``. |
 | `standard_deduction` | `float` | Standard deduction for the filing status plus the §63(f) amount for each member 65+ (0 for MFS when the spouse itemizes). |
-| `itemized_deductions` | `float` | Itemized deductions (after the 2026+ §68 limit) compared against the standard deduction. |
+| `itemized_deductions` | `float` | Itemized deductions (after the 2026+ §68 limit), whether or not the return takes them. |
 | `itemized_components` | `dict` | Itemized deductions by component before the §68 limit (mortgage interest, SALT after the cap, medical, charity in cash and charity_noncash, each after the 2026+ 0.5% floor). |
-| `deduction_taken` | `str` | ``standard`` or ``itemized``. |
+| `deduction_taken` | `str` | ``standard`` or ``itemized``: the one that gives the lowest total tax, the larger one when the totals are equal. Spouses filing separately take the same kind, the one with the lowest tax on both returns. |
 | `senior_deduction` | `float` | OBBBA senior deduction (added on top of either deduction). |
 | `deduction` | `float` | Total deduction subtracted from AGI (lines 12e-14: standard or itemized, the non-itemizer charitable deduction, the senior deduction and the QBI deduction). |
 | `taxable_income` | `float` | ``max(agi - deduction, 0)``. |
@@ -255,6 +255,7 @@ named by `Currency.unit_name` ("nominal dollars") or by the code ("nominal ZZD")
 | `ptc_enrollment_premiums` | `float` | Enrollment premiums for the coverage months (Form 1095-A column A). |
 | `ptc_slcsp_premiums` | `float` | Second-lowest-cost silver plan premiums for the coverage months (Form 1095-A column B). |
 | `ptc_repayment_limit` | `float` | Repayment limitation on excess advance payments (Form 8962 line 28; -1: no limit). |
+| `deduction_choice_saving` | `float` | What the deduction taken saves in total tax against the larger one (0 when it is the larger one). On separate returns, what the spouses' choice saves the two of them together, on both returns. |
 
 ## Cash-flow ledger
 

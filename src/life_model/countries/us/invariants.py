@@ -12,8 +12,8 @@
   prior year-end pre-tax balance over the Uniform Lifetime Table (or joint life) divisor (from the year-start snapshot
   of the pre-tax balances, :func:`pretax_balances`);
 * ``taxes_non_negative``: no tax line is negative, and federal tax is negative only by refundable credits;
-* ``deduction_choice``: an itemized return itemizes at least the standard deduction, and every return deducts the
-  larger of the two (plus the senior deduction);
+* ``deduction_choice``: every return deducts the larger of the standard and the itemized deductions, or the smaller
+  one where that lowers the total tax (plus the deductions taken on top of either);
 * ``return_identities``: the Form 1040 identities of each :class:`~life_model.countries.us.tax.return_record.TaxReturn`.
 
 The last three run in that order after ``rmd_minimum``.
@@ -261,29 +261,21 @@ def taxes_non_negative(ctx: YearContext) -> list[Violation]:
 
 
 def deduction_choice(ctx: YearContext) -> list[Violation]:
-    """An itemizing return's itemized deductions are at least its standard deduction, and every return
-    deducts ``max(standard, itemized) + senior``."""
+    """Every return deducts the larger of the standard and the itemized deductions, or the smaller one with a saving in
+    total tax recorded for it, plus the senior and qualified business income deductions. A separate return can hold the
+    smaller one without a saving: the spouses choose once for both, before the withdrawals that pay the year's tax."""
     violations = []
     for r in ctx.returns:
         names = ", ".join(r.member_names)
-        if r.deduction_taken == "itemized" and r.itemized_deductions < r.standard_deduction - MONEY_TOLERANCE:
-            violations.append(
-                Violation(
-                    ctx.year,
-                    "deduction_choice",
-                    f"{names}: itemized {r.itemized_deductions:,.2f} below the standard deduction "
-                    f"{r.standard_deduction:,.2f}",
-                    r.itemized_deductions - r.standard_deduction,
-                )
-            )
         standard = r.standard_deduction + r.charitable_deduction_non_itemizer
         base = r.itemized_deductions if r.deduction_taken == "itemized" else standard
-        if base < max(standard, r.itemized_deductions) - MONEY_TOLERANCE:
+        explained = r.deduction_choice_saving > 0 or r.filing_status == "MARRIED_FILING_SEPARATELY"
+        if base < max(standard, r.itemized_deductions) - MONEY_TOLERANCE and not explained:
             violations.append(
                 Violation(
                     ctx.year,
                     "deduction_choice",
-                    f"{names}: took the smaller deduction ({r.deduction_taken} {base:,.2f})",
+                    f"{names}: took the smaller deduction ({r.deduction_taken} {base:,.2f}) and saves nothing by it",
                     base - max(standard, r.itemized_deductions),
                 )
             )
@@ -293,8 +285,8 @@ def deduction_choice(ctx: YearContext) -> list[Violation]:
                 Violation(
                     ctx.year,
                     "deduction_choice",
-                    f"{names}: deducted {r.deduction:,.2f}, expected the larger of standard (+ non-itemizer charity) "
-                    f"and itemized, + senior + QBI = {expected:,.2f}",
+                    f"{names}: deducted {r.deduction:,.2f}, expected {r.deduction_taken} (standard with the non-itemizer "
+                    f"charity) + senior + QBI = {expected:,.2f}",
                     r.deduction - expected,
                 )
             )

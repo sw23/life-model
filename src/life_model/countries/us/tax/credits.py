@@ -568,6 +568,9 @@ def premium_tax_credit_line(facts: ReturnFacts, config: "FinancialConfig") -> Cr
 #: lines 1 and 2 only, and those of Forms 8863 and 8880 and of Schedule 8812 take off line 6d.
 #: The earned income credit is refundable only; it is computed first because Schedule 8812 Part II-B
 #: (three or more children) reads it.
+#: A return without alternative minimum tax is figured only with its larger deduction, which is right while the amount
+#: of a credit, before its limit to the tax, does not depend on the deduction
+#: (``USFilingUnit._smaller_deduction_may_win``).
 CREDITS: "tuple[Callable[[ReturnFacts, FinancialConfig], CreditLine], ...]" = (
     earned_income_credit_line,
     dependent_care_credit,

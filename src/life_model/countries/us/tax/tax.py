@@ -57,7 +57,7 @@ class TaxesDue:
 
         #: Ordinary income plus preferential income before deductions (the return's AGI base).
         self.total_income = 0.0
-        #: Deductions applied (the larger of standard / itemized, plus any senior deduction).
+        #: Deductions applied (standard or itemized, plus the ones taken on top of either).
         self.deductions = 0.0
         #: ``max(total_income - deductions, 0)``.
         self.taxable_income = 0.0
@@ -109,8 +109,11 @@ class TaxesDue:
         self.charitable = None
         #: §68 reduction of itemized deductions (2026+); ``itemized_deduction`` is after it.
         self.itemized_limitation = 0.0
-        #: Whether the return itemizes (itemized beat the standard plus the non-itemizer deduction).
+        #: Whether the return itemizes: the choice with the lowest total tax, the larger deduction when they are equal.
         self.itemize = False
+        #: What taking the smaller deduction saves in total tax (0 when the larger one is taken); on separate returns,
+        #: what the spouses' choice saves the two of them together.
+        self.deduction_choice_saving = 0.0
         #: Form 8814 tax on a child's interest and dividends (part of the line 16 tax, in ``federal``).
         self.kiddie_tax = 0.0
         #: Alternative minimum tax (in ``federal``) and Form 6251's figures.

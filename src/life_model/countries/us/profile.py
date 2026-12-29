@@ -69,6 +69,9 @@ class USProfile(CountryProfile):
         self.agi_estimate: tuple[int, float] | None = None
         #: The return the person was on each year (shared by both spouses of a joint return).
         self.tax_returns: dict[int, TaxReturn] = {}
+        #: The choice of a couple filing separately, ``(tax year, whether both itemize, what it saves)``: made once a
+        #: year, when the first of them settles (``USFilingUnit.prepare_year_end``).
+        self.separate_deduction_choice: tuple[int, bool, float] | None = None
         #: Cash charitable gifts above the AGI limit, carried forward as ``(year given, amount)``.
         self.charitable_carryforwards: list[tuple[int, float]] = []
         #: Appreciated-property gifts above the 30% limit, carried forward as ``(year given, amount)``.

@@ -101,7 +101,7 @@ Every `TaxReturn` field maps onto the year's lines, and each credit has its own 
 | SEP / solo 401(k) deduction | Schedule 1 line 16 |
 | Form 8814 (child's interest and dividends) | 1040 line 3a share, Schedule 1 line 8z, the 10% tax in line 16 (Form 8814 line 15) |
 | Adjustments (HSA, IRA after the phase-out, student loan interest after the phase-out) | Schedule 1 lines 13, 20, 21, 26 |
-| Standard deduction with the §63(f) amount for 65+, or itemized after the 2026 floor and §68 | 1040 line 12 / 12e; Schedule A lines 4-17 (cash line 11, appreciated property line 12) |
+| Standard deduction with the §63(f) amount for 65+, or itemized after the 2026 floor and §68: the one with the lowest total tax | 1040 line 12 / 12e; Schedule A lines 4-17 (cash line 11, appreciated property line 12), and line 18 when the smaller itemized total is taken (§63(e)) |
 | Non-itemizer charitable deduction (2026) | 1040 line 12f |
 | Senior deduction | Schedule 1-A lines 37-38 (2025) / 43-44 (2026); 1040 line 13b / 13a |
 | Qualified business income deduction | Form 8995 lines 1, 15; 1040 line 13 / 13a / 13b |
@@ -159,7 +159,7 @@ events, tax returns), not engine internals, and run at each year end, after Dece
 | `payroll_maximums` | Each payroll item is its rate on the wages up to its yearly maximum, per worker, as each country's tax system sets it; no payroll tax without wages. The U.S.: Social Security tax = 6.2% of wages up to the wage base and Medicare at least 1.45%, reported as `fica_wage_base` (the old name, which `check_model(only=[...])` still accepts). |
 | `rmd_minimum` | From the start age, each pre-tax IRA/401(k) pays out at least the prior year-end pre-tax balance over the Uniform Lifetime Table period (the joint life expectancy when the account passes to a spouse more than ten years younger); an owner's traditional IRAs are counted together. |
 | `taxes_non_negative` | No tax line negative; federal tax negative only by refundable credits. |
-| `deduction_choice` | Itemizers itemize at least the standard deduction; every return deducts the larger one (plus the senior deduction). |
+| `deduction_choice` | Every return deducts the larger of the standard and the itemized deduction (plus the senior deduction), or the smaller one with the total tax that it saves (`TaxReturn.deduction_choice_saving`). Spouses filing separately must take the same kind, so there the smaller one needs no saving of its own. |
 | `return_identities` | The Form 1040 identities of each `TaxReturn`. |
 | `currency_consistency` | With more than one currency: no ledger entry joins accounts in two currencies (a movement between currencies goes through `ledger.post_transfer`), and every income entry has a currency. With more than one currency, the three conservation rules also hold in each currency on its own, and in the reporting currency with the `fx_revaluation` entries. |
 
