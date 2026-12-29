@@ -51,6 +51,7 @@ export function startBrowserEngine(onStatus: (status: EngineStatus) => void): En
     catalog: () => call("catalog"),
     example: (name) => call("example", name),
     parse: (text) => call("parse", text),
+    upgrade: (household) => call("upgrade", household),
     toYaml: (household) => call("toYaml", household),
     run: (household) => call("run", household),
     explain: (year) => call("explain", year),

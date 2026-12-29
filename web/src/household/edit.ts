@@ -11,9 +11,13 @@ import type {
   Meta,
   Person,
   PersonLists,
+  PublicPension,
 } from "./types";
 
 /** Edits to a household. Each returns a new one and leaves its argument alone. */
+
+/** The age the simulator assumes someone started work at, to estimate their Social Security from their pay. */
+const CAREER_START = 22;
 
 // The amounts below are picked so that a new household can afford any one of the things it can add.
 
@@ -40,7 +44,7 @@ function newPerson(id: string, name: string, meta: Meta): Person {
     savings_policy: { cash_floor: 10000, sweep_to: `${id}_brokerage` },
     healthcare: { medical_costs: true, medicare: true },
     // Without this they would pay Social Security tax and never get a benefit.
-    public_pensions: [{ program: "social_security", claim_age: 67, assumed_career_start_age: 22 }],
+    public_pensions: [{ program: "social_security", claim_age: 67, assumed_career_start_age: CAREER_START, fra_from_birth_year: true }],
   };
 }
 
@@ -134,8 +138,13 @@ export function startsInUS(person: Person): boolean {
   return !first || ((first.country ?? "US") === "US" && first.province === undefined);
 }
 
+/** Set where someone lives, and a spouse who lives in the same state. */
 export function setHomeState(household: Household, index: number, state: string): Household {
-  return updatePerson(household, index, { residency: state ? [{ state }] : undefined });
+  const before = homeState(household.people[index]);
+  const moves = (person: Person, i: number) =>
+    i === index || (homeState(person) === before && areMarried(household, person.id, household.people[index].id));
+  const residency = state ? [{ state }] : undefined;
+  return { ...household, people: household.people.map((person, i) => (moves(person, i) ? merge(person, { residency }) : person)) };
 }
 
 /** The month (1-12) in a YYYY-MM date. */
@@ -154,7 +163,51 @@ function birthFor(meta: Meta, age: number, month: number): string {
 
 /** `person` with a birth year that agrees with their age; unchanged without a birth month. */
 function withBirth(person: Person, meta: Meta, month = birthMonth(person)): Person {
-  return month === undefined ? person : { ...person, birth: birthFor(meta, person.age, month) };
+  if (month === undefined) return person;
+  const born = { ...person, birth: birthFor(meta, person.age, month) };
+  // Full retirement age is 67 only for those born since 1960.
+  return socialSecurity(person) ? changeSocialSecurity(born, { fra_from_birth_year: true }) : born;
+}
+
+const isSocialSecurity = ({ program }: PublicPension) => program === "social_security";
+
+export const socialSecurity = ({ public_pensions }: Person) => public_pensions?.find(isSocialSecurity);
+
+function changeSocialSecurity(person: Person, change: Partial<PublicPension>): Person {
+  return {
+    ...person,
+    public_pensions: person.public_pensions?.map((item) => (isSocialSecurity(item) ? merge(item, change) : item)),
+  };
+}
+
+export function setClaimAge(household: Household, index: number, claim_age: number): Household {
+  return updatePerson(household, index, changeSocialSecurity(household.people[index], { claim_age }));
+}
+
+/** Set the monthly Social Security benefit at full retirement age, or have it estimated from earnings. */
+export function setBenefit(household: Household, index: number, monthly: number | undefined): Household {
+  const person = household.people[index];
+  const estimated = monthly === undefined && socialSecurity(person)?.earnings_history === undefined;
+  return updatePerson(
+    household,
+    index,
+    // The simulator takes an amount or an assumed career, not both.
+    changeSocialSecurity(person, {
+      pia_override_monthly: monthly,
+      assumed_career_start_age: estimated ? CAREER_START : undefined,
+    }),
+  );
+}
+
+/** Whether Social Security would pay someone nothing for want of an amount or any earnings to estimate it from. */
+export function lacksBenefit(person: Person): boolean {
+  const pension = socialSecurity(person);
+  return (
+    pension !== undefined &&
+    pension.pia_override_monthly === undefined &&
+    pension.earnings_history === undefined &&
+    (person.jobs ?? []).length === 0
+  );
 }
 
 /** Set an age, moving the birth year with it. */
@@ -176,9 +229,13 @@ export function setYears(household: Household, change: { start_year?: number; en
   return { ...household, meta, people: household.people.map((person) => withBirth(person, meta)) };
 }
 
+/** Add a person, who lives in the same state as the first. */
 export function addPerson(household: Household): Household {
   const id = freeId(household, "person");
-  return { ...household, people: [...household.people, newPerson(id, `Person ${household.people.length + 1}`, household.meta)] };
+  const state = homeState(household.people[0]);
+  const person = newPerson(id, `Person ${household.people.length + 1}`, household.meta);
+  if (state) person.residency = [{ state }];
+  return { ...household, people: [...household.people, person] };
 }
 
 /** Remove a person, their marriage and the events that depend on them. */

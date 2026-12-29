@@ -27,6 +27,15 @@ for (const [name, start] of Object.entries({ new: edit.newHousehold(2026), ...ex
     if (edit.homeState(person) !== undefined)
       for (const state of ["NY", ""]) addTo(`live in ${state || "the household's state"}`, edit.setHomeState(start, p, state));
     addTo("add a job", edit.addJob(start, p));
+    if (edit.socialSecurity(person)) {
+      for (const age of [62, 70]) addTo(`claim at ${age}`, edit.setClaimAge(start, p, age));
+      const stated = edit.setBenefit(start, p, 2200);
+      addTo("benefit from the statement", stated);
+      addTo("benefit from the statement, then none", edit.setBenefit(stated, p, undefined));
+      addTo("benefit from the statement, then no jobs", (person.jobs ?? []).reduce((h) => edit.removeItem(h, p, "jobs", 0), stated));
+      // An event at an age they have passed would be an error.
+      if (!start.events) addTo("retired at 68", edit.setAge((person.jobs ?? []).reduce((h) => edit.removeItem(h, p, "jobs", 0), stated), p, 68));
+    }
     addTo("add a home", edit.addItem(start, p, "housing", edit.newHome(edit.freeId(start, "home"))));
     addTo("add a rental", edit.addItem(start, p, "housing", edit.newRental(edit.freeId(start, "rental"))));
     addTo("add a child", edit.addItem(start, p, "children", edit.newChild(start)));

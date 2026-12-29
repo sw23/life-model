@@ -8,7 +8,7 @@ export function compactMoney(value: number, currency = "USD"): string {
     style: "currency",
     currency,
     notation: "compact",
-    maximumFractionDigits: 1,
+    maximumFractionDigits: Math.abs(value) < 1000 ? 0 : 1,
     minimumFractionDigits: 0,
   });
 }

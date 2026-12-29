@@ -1,9 +1,13 @@
 import { expect, it } from "vitest";
-import { niceTicks, yearRanges } from "./format";
+import { compactMoney, niceTicks, yearRanges } from "./format";
 
 it("joins neighboring years", () => {
   expect(yearRanges([2030, 2031, 2032, 2040])).toBe("2030–2032, 2040");
   expect(yearRanges([])).toBe("");
+});
+
+it("shortens money, without cents", () => {
+  expect([112.6, 0, -450.2, 1250, 2530628].map((value) => compactMoney(value))).toEqual(["$113", "$0", "-$450", "$1.3K", "$2.5M"]);
 });
 
 it("covers the data with round ticks that include zero", () => {

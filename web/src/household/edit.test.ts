@@ -14,6 +14,7 @@ import {
   freeId,
   homeState,
   housingChoices,
+  lacksBenefit,
   medicalCosts,
   needsInsurance,
   newHome,
@@ -27,6 +28,7 @@ import {
   removePerson,
   savingsChoices,
   setAge,
+  setBenefit,
   setBirthMonth,
   setContribution,
   setHomeState,
@@ -40,6 +42,7 @@ import {
   setRetirementAge,
   setSavings,
   setYears,
+  socialSecurity,
   startsInUS,
 } from "./edit";
 import type { Household, Residence } from "./types";
@@ -324,5 +327,32 @@ describe("where a person lives", () => {
     expect(starts([{ country: "US" }, { from: "2030-01", country: "CA", province: "ON" }])).toBe(true);
     expect(starts([{ from: "2030-01", country: "CA", province: "ON" }])).toBe(true);
     expect(starts([{ country: "CA", province: "ON" }])).toBe(false);
+  });
+});
+
+describe("Social Security and state", () => {
+  const start = newHousehold(2026);
+
+  it("takes an amount instead of an assumed career, and goes back", () => {
+    const stated = setBenefit(start, 0, 2200);
+    expect(socialSecurity(stated.people[0])).toMatchObject({ pia_override_monthly: 2200 });
+    expect(socialSecurity(stated.people[0])).not.toHaveProperty("assumed_career_start_age");
+    expect(setBenefit(stated, 0, undefined)).toEqual(start);
+  });
+
+  it("knows when there is nothing to pay it from", () => {
+    const retired = removeItem(start, 0, "jobs", 0);
+    expect(lacksBenefit(start.people[0])).toBe(false);
+    expect(lacksBenefit(retired.people[0])).toBe(true);
+    expect(lacksBenefit(setBenefit(retired, 0, 2200).people[0])).toBe(false);
+  });
+
+  it("moves a married couple to another state together", () => {
+    const states = (household: Household) => household.people.map(homeState);
+    const two = addPerson(setHomeState(start, 0, "CA"));
+    expect(states(two)).toEqual(["CA", "CA"]);
+    expect(states(setHomeState(two, 0, "NY"))).toEqual(["NY", "CA"]); // not married
+    const couple = setMarried(two, two.people[0].id, two.people[1].id, true);
+    expect(states(setHomeState(couple, 1, "NY"))).toEqual(["NY", "NY"]);
   });
 });
