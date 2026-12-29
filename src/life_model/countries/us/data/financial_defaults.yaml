@@ -166,7 +166,10 @@ tax:
     #   ss_taxable — the federally taxable portion of Social Security benefits (default false;
     #                most states exempt SS entirely)
     # Local/city income taxes (e.g. NYC), state EITCs, and state-specific credits are out of
-    # scope. Refresh these packs annually against each state DOR (see refresh-financial-data).
+    # scope, and so are state itemized deductions, New Jersey's and Indiana's property tax deductions,
+    # Massachusetts's deduction for gifts, the income levels below which Virginia, Maryland, New Jersey and
+    # Massachusetts charge no tax, and Maryland's subtraction for two-income couples.
+    # Refresh these packs annually against each state DOR (see refresh-financial-data).
     packs:
       # California (per tax year, with head of household and exemption credits). The 1% Mental Health Services Tax
       # (R&TC §17043) on taxable income over $1,000,000 (not doubled for joint returns) is folded into the top rows.

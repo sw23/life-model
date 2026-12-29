@@ -286,11 +286,18 @@ next-largest states by Census Bureau Vintage 2025 estimates, plus Maryland,
 Every pack is stamped with its sources in the YAML; refresh them annually
 alongside the federal data (see the `refresh-financial-data` checklist). Not
 modeled: local, city and county income taxes (NYC, Ohio and Michigan cities,
-Indiana and Maryland counties), state EITCs, New York's tax benefit recapture
-and pension exclusion, Ohio's $20 exemption, joint filing and retirement
-credits, Missouri's federal income tax deduction and per-spouse computation
-(its joint rows double the thresholds), Arizona's dependent credit phase-out
-and public pension subtraction, Maryland's 2% capital gain surtax. Georgia's
+Indiana and Maryland counties), state EITCs and every other state credit but
+California's exemption credits and Arizona's dependent credit, New York's tax
+benefit recapture and pension exclusion, Ohio's $20 exemption, joint filing and
+retirement credits, state itemized deductions (a return always takes the
+state's standard deduction, also where it itemizes on the federal return), New
+Jersey's and Indiana's property tax deductions and Massachusetts's for gifts,
+the income levels under which Virginia, Maryland, New Jersey and Massachusetts
+charge no tax, Maryland's subtraction for couples with two incomes, Indiana's
+$500 more at 65 under $40,000 of income and $1,500 more in a child's first
+year, Missouri's federal income tax deduction and per-spouse computation (its
+joint rows double the thresholds), Arizona's dependent credit phase-out and
+public pension subtraction, Maryland's 2% capital gain surtax. Georgia's
 retirement exclusion is applied to retirement income only (the state also lets
 it cover investment income and $5,000 of wages). Pack items marked
 `TODO(verify)` in the YAML are 2026 amounts the states had not published by
