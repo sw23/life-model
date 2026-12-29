@@ -32,6 +32,8 @@ extensions = [
     "sphinx.ext.viewcode",
     "sphinx.ext.intersphinx",
     "myst_parser",
+    "sphinx_copybutton",
+    "sphinx_design",
 ]
 
 autosummary_generate = True
@@ -71,6 +73,8 @@ intersphinx_mapping = {
 # Slug anchors for level-1/2 headings, so the generated household-spec reference can link between its
 # model sections (e.g. [Meta](#meta)).
 myst_heading_anchors = 2
+# ::: fences, for admonitions and sphinx-design's directives in Markdown pages.
+myst_enable_extensions = ["colon_fence"]
 
 source_suffix = {
     ".rst": "restructuredtext",
@@ -91,6 +95,30 @@ suppress_warnings = ["ref.python"]
 # -- Options for HTML output -------------------------------------------------
 
 html_theme = "furo"
+html_title = "life-model documentation"
 # The canonical address of the version being built, set by Read the Docs; empty in other builds.
 html_baseurl = os.environ.get("READTHEDOCS_CANONICAL_URL", "")
-html_static_path = ["_static"]
+# The logos are the README's own files, copied next to the contents of _static.
+html_static_path = ["_static", "../.github/assets/logo-light.svg", "../.github/assets/logo-dark.svg"]
+html_css_files = ["custom.css"]
+html_favicon = "../.github/assets/logo-mark.svg"
+html_theme_options = {
+    "light_logo": "logo-light.svg",
+    "dark_logo": "logo-dark.svg",
+    "sidebar_hide_name": True,  # the logo spells it
+    # Darker and lighter shades of the logo's teal (#0d9488), for enough contrast as link text.
+    "light_css_variables": {
+        "color-brand-primary": "#0f766e",
+        "color-brand-content": "#0f766e",
+        "color-brand-visited": "#0f766e",
+    },
+    "dark_css_variables": {
+        "color-brand-primary": "#2dd4bf",
+        "color-brand-content": "#2dd4bf",
+        "color-brand-visited": "#2dd4bf",
+    },
+    # The "edit this page" and "view source" links.
+    "source_repository": "https://github.com/sw23/life-model/",
+    "source_branch": "main",
+    "source_directory": "docs/",
+}
