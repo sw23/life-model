@@ -60,6 +60,7 @@ __all__ = [
     "get_rmd_distribution_periods",
     "ira_contribution_limit",
     "job_401k_annual_additions_limit",
+    "job_401k_catch_up_limit",
     "job_401k_contrib_limit",
     "regular_401k_deferrals",
     "required_min_distrib",
@@ -83,10 +84,18 @@ def job_401k_annual_additions_limit(config: "FinancialConfig | None" = None) -> 
     return _fin(config).get_job_401k_annual_additions_limit()
 
 
-def regular_401k_deferrals(deferred: float, config: "FinancialConfig | None" = None) -> float:
-    """The part of a year's elective deferrals into one plan that counts toward its 415(c) limit: up to the 402(g) limit
-    without the catch-up. What is above it is a catch-up contribution, which 415(c) leaves out (IRC §414(v)(3)(A))."""
-    return min(deferred, _fin(config).retirement.job_401k_contrib_limit.base)
+def job_401k_catch_up_limit(age: int, config: "FinancialConfig | None" = None) -> int:
+    """The year's 414(v) catch-up limit for someone who reaches ``age`` (0 under 50)."""
+    fin = _fin(config)
+    return fin.get_job_401k_contrib_limit(age) - fin.retirement.job_401k_contrib_limit.base
+
+
+def regular_401k_deferrals(deferred: float, catch_up: float) -> float:
+    """The least of a year's elective deferrals with one employer that counts toward the 415(c) limit: all but the
+    ``catch_up`` the owner may have. A deferral is a catch-up contribution, which 415(c) leaves out (IRC §414(v)(3)(A)),
+    when it is above the 402(g) limit or when the year's additions would pass 415(c) with it (26 CFR
+    1.414(v)-1(b)(1)(i))."""
+    return max(0.0, deferred - catch_up)
 
 
 def federal_retirement_age(config: "FinancialConfig | None" = None) -> float:

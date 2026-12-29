@@ -13,10 +13,11 @@
   year's totals less what was already matched, on at most the §401(a)(17) limit of the year's plan pay. Pre-tax deferrals
   stay FICA wages.
 
-  The plan's §415(c) annual additions limit is shared in this order: the deferrals, without the catch-up; the match;
-  then after-tax (non-Roth) contributions. Each paycheck's after-tax contribution leaves room for the deferrals and the
-  match still to come this year (:meth:`US401kPlan.after_tax_room`). When more of them come than expected, after-tax
-  money is returned, as a plan corrects an excess (Rev. Proc. 2021-30 §6.06(2)).
+  The §415(c) limit on annual additions (the dollar limit, or the year's pay when that is less) is one for all the
+  plans of an employer (:func:`jobs_at_employer`). It is shared in this order: the deferrals, without the catch-up; the
+  match; then after-tax (non-Roth) contributions. Each paycheck's after-tax contribution leaves room for the deferrals
+  and the match still to come this year (:meth:`US401kPlan.after_tax_room`). When more of them come than expected,
+  after-tax money is returned, as a plan corrects an excess (Rev. Proc. 2021-30 §6.06(2)).
 * :class:`USSelfEmployedPlan`: a self-employed owner's own plan, a SEP IRA (the business's ``sep_account``) or a solo
   401(k) (a ``Job401kAccount`` on the self-employed job), with the December payment: Pub. 560's Deduction Worksheet for
   Self-Employed on the year's profit (:func:`~life_model.countries.us.tax.self_employment.self_employed_plan_contribution`),
@@ -28,14 +29,14 @@ The account classes attach their plans (``Job401kAccount.employer_plan``, ``Trad
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from ...ledger import FlowKind
 from ...model import snap_money
 from ...tax.income import IncomeType
 from ...work.employer_plan import EmployerPlan
-from .accounts import job_401k_annual_additions_limit, regular_401k_deferrals
+from .accounts import job_401k_annual_additions_limit, job_401k_catch_up_limit, regular_401k_deferrals
 from .person_rules import record_401k_elective_deferral, remaining_401k_elective_room
 
 __all__ = [
@@ -43,6 +44,7 @@ __all__ = [
     "SELF_EMPLOYED_EMPLOYER_CAUSE",
     "US401kPlan",
     "USSelfEmployedPlan",
+    "jobs_at_employer",
     "roth_catch_up_required",
 ]
 
@@ -56,15 +58,22 @@ AFTER_TAX_401K_CAUSE = "after-tax 401k contribution"
 _ROUNDING = 0.005
 
 
+def jobs_at_employer(job: Any) -> list[Any]:
+    """``job`` and its owner's other jobs with the same employer (those that share its
+    :attr:`~life_model.work.job.Job.employer_pay`), the ones that have ended included."""
+    return [job, *(other for other in job.owner.jobs if other is not job and other.employer_pay is job.employer_pay)]
+
+
 def roth_catch_up_required(job: Any) -> bool:
     """Whether this year's catch-up deferrals from ``job`` must be Roth: the employer paid the owner more than the
-    year's threshold in the year before (IRC §414(v)(7)(A), 26 CFR 1.414(v)-2(a)(2)).
+    year's threshold in the year before, in whichever of their jobs there (IRC §414(v)(7)(A), 26 CFR 1.414(v)-2(a)(2),
+    (b)(4)(i)).
 
-    The wages are the payroll wages the job paid in the run. In a run's first year none are known, and the catch-up may be
-    pre-tax, as in a first year with an employer."""
+    The wages are the payroll wages the employer paid in the run. In a run's first year none are known, and the catch-up
+    may be pre-tax, as in a first year with an employer."""
     year = job.model.year
     threshold = job.model.year_config.tax.federal.roth_catch_up_wage_threshold
-    return threshold is not None and job.payroll_wages_in(year - 1) > threshold
+    return threshold is not None and sum(j.payroll_wages_in(year - 1) for j in jobs_at_employer(job)) > threshold
 
 
 @dataclass(frozen=True)
@@ -85,6 +94,26 @@ class _PlanYear:
         return _PlanYear(self.pay + pay, self.pretax + pretax, self.roth + roth, self.match + match)
 
 
+@dataclass(frozen=True)
+class _Employer:
+    """The year with a job's employer, as far as its §415(c) limit needs it (one limit for all of an employer's plans, 26
+    CFR 1.415(f)-1(a)(2)), and what the employer's other plans took in."""
+
+    #: The annual additions limit: the dollar limit, or the year's pay when that is less (IRC §415(c)(1)).
+    limit: float
+    #: The owner's catch-up limit, and whether only Roth deferrals can be catch-up contributions.
+    catch_up: float
+    roth_catch_up: bool
+    #: The other plans' contributions.
+    others: _PlanYear
+    others_after_tax: float
+
+    def room(self, year: _PlanYear) -> float:
+        """What the year's deferrals and the other plans' match leave of the limit for the plan with ``year``."""
+        catch_up = min(self.catch_up, year.roth + self.others.roth) if self.roth_catch_up else self.catch_up
+        return self.limit - regular_401k_deferrals(year.deferred + self.others.deferred, catch_up) - self.others.match
+
+
 class US401kPlan(EmployerPlan):
     """A W-2 job's 401(k) on :attr:`account` (a ``Job401kAccount``): its items are ``pretax``, ``roth`` (the elective
     deferrals), ``match`` (the employer's) and ``after_tax`` (see the module docstring)."""
@@ -101,21 +130,24 @@ class US401kPlan(EmployerPlan):
         account = self.account
         compensation = self.plan_pay(job, paycheck)
         prior = self._before_this_paycheck(job, booked)
+        employer = self._employer(
+            job, job.year_to_date.gross - booked.gross + paycheck.gross, job.pay_months_left()[1:]
+        )
         room = self.elective_room(job.owner, job.model.year) + (booked.pretax + booked.roth)
-        pretax, roth, match = self._deferral_and_match(job, prior, compensation, job.model.month, room)
+        pretax, roth, match = self._deferral_and_match(job, employer, prior, compensation, job.model.month, room)
         after_tax = 0.0
-        prior_after_tax = job.year_to_date.after_tax - booked.after_tax
+        # The employer's after-tax contributions this year, in all of its plans.
+        prior_after_tax = job.year_to_date.after_tax - booked.after_tax + employer.others_after_tax
         if account.after_tax_contrib_percent or prior_after_tax:
             year = prior.plus(compensation, pretax, roth, match)
-            over = prior_after_tax - self._after_tax_limit(job, year)
+            over = prior_after_tax - (employer.room(year) - year.match)
             if over > _ROUNDING:
-                after_tax = -min(over, self._after_tax_held())
+                after_tax = -min(over, sum(self._after_tax_held(plan) for plan in self._plans_at_employer(job)))
             else:
                 later = job.pay_months_left()[1:]
-                expected = self._year_expected(job, year, later, room - (pretax + roth))
                 after_tax = min(
                     account.after_tax_contrib(compensation),
-                    self._after_tax_limit(job, expected) - prior_after_tax,
+                    self._after_tax_limit(job, employer, year, later, room - (pretax + roth)) - prior_after_tax,
                     paycheck.gross - (pretax + roth),
                 )
                 after_tax = max(0.0, after_tax)
@@ -123,33 +155,73 @@ class US401kPlan(EmployerPlan):
 
     def after_tax_room(self, job: Any, booked: Any) -> float:
         """The after-tax contributions ``job`` can still make this year, from this month's paycheck on: the §415(c) limit
-        less what the plan took in before it (``booked`` is what this month's paycheck booked already) and the deferrals
-        and the match expected from the paychecks left, at the current pay and elections."""
+        less what the employer's plans took in before it (``booked`` is what this month's paycheck booked already) and the
+        deferrals and the match expected from the paychecks left, at the current pay and elections."""
         prior = self._before_this_paycheck(job, booked)
+        months = job.pay_months_left()
+        employer = self._employer(job, job.year_to_date.gross - booked.gross, months)
         room = self.elective_room(job.owner, job.model.year) + (booked.pretax + booked.roth)
-        expected = self._year_expected(job, prior, job.pay_months_left(), room)
-        return max(0.0, self._after_tax_limit(job, expected) - (job.year_to_date.after_tax - booked.after_tax))
+        made = job.year_to_date.after_tax - booked.after_tax + employer.others_after_tax
+        return max(0.0, self._after_tax_limit(job, employer, prior, months, room) - made)
 
     @staticmethod
     def _before_this_paycheck(job: Any, booked: Any) -> _PlanYear:
         prior = job.year_to_date - booked
         return _PlanYear(job.plan_pay_before_this_paycheck, prior.pretax, prior.roth, prior.match)
 
+    @staticmethod
+    def _plans_at_employer(job: Any) -> "list[US401kPlan]":
+        """The 401(k) plans of ``job``'s employer the owner is in, ``job``'s own first."""
+        return [plan for j in jobs_at_employer(job) for plan in j.plans if isinstance(plan, US401kPlan)]
+
+    @staticmethod
+    def _months_to_book(job: Any) -> "list[int]":
+        """The months of this year whose paycheck ``job`` has not booked yet."""
+        months = job.pay_months_left()
+        return months if job._booked_this_month() is None else [m for m in months if m != job.model.month]
+
+    def _employer(self, job: Any, paid: float, months: "list[int]") -> _Employer:
+        """The year with ``job``'s employer: ``job`` has ``paid`` so far and pays in ``months`` as well, and the owner's
+        other jobs there paid what they booked and pay in the months they have left (at the current pay). Pay is what
+        the paychecks pay, before anything is deferred or excluded (26 CFR 1.415(c)-2(b)(1)); a stock vest is not
+        counted ((c)(2))."""
+        config = job.model.year_config
+
+        def still_to_pay(each: Any, in_months: "list[int]") -> float:
+            salary = each.salary
+            return salary.base / 12 * len(in_months) + (salary.bonus if salary.bonus_month in in_months else 0.0)
+
+        pay = paid + still_to_pay(job, months)
+        others = _PlanYear()
+        others_after_tax = 0.0
+        for other in jobs_at_employer(job)[1:]:
+            booked = other.year_to_date
+            pay += booked.gross + still_to_pay(other, self._months_to_book(other))
+            others = others.plus(0.0, booked.pretax, booked.roth, booked.match)
+            others_after_tax += booked.after_tax
+        return _Employer(
+            limit=min(job_401k_annual_additions_limit(config), pay),
+            catch_up=job_401k_catch_up_limit(job.owner.age_in(job.model.year), config),
+            roth_catch_up=roth_catch_up_required(job),
+            others=others,
+            others_after_tax=others_after_tax,
+        )
+
     def _deferral_and_match(
-        self, job: Any, prior: _PlanYear, compensation: float, month: int, elective_room: float
+        self, job: Any, employer: _Employer, prior: _PlanYear, compensation: float, month: int, elective_room: float
     ) -> tuple[float, float, float]:
-        """The pre-tax deferral, the Roth deferral and the employer match of the paycheck of ``month`` with
-        ``compensation`` of plan pay, after ``prior``."""
+        """The pre-tax deferral, the Roth deferral and the match of the paycheck of ``month`` with ``compensation`` of plan
+        pay, after ``prior``."""
         account = self.account
         config = job.model.year_config
         room = min(elective_room, compensation)
         pretax = min(account.pretax_contrib(compensation), room)
         roth = min(account.roth_contrib(compensation), room - pretax)
-        if roth_catch_up_required(job):
+        if employer.roth_catch_up:
             # Pre-tax deferrals stop at the 402(g) limit without the catch-up; the rest of them is deemed elected as Roth
             # (26 CFR 1.414(v)-2(c)(3)(i)(B)). Roth deferrals made earlier count toward the catch-up ((b)(1)).
             regular = config.retirement.job_401k_contrib_limit.base
-            allowed = min(pretax, max(0.0, regular - prior.pretax))
+            allowed = min(pretax, max(0.0, regular - prior.pretax - employer.others.pretax))
             pretax, roth = allowed, roth + (pretax - allowed)
         deferral = pretax + roth
         deferred = prior.deferred + deferral
@@ -161,7 +233,7 @@ class US401kPlan(EmployerPlan):
         pay_limit = config.tax.federal.compensation_limit
         if pay_limit is None:
             pay_limit = math.inf
-        largest = max(0.0, job_401k_annual_additions_limit(config) - regular_401k_deferrals(deferred, config))
+        largest = max(0.0, employer.room(prior.plus(compensation, pretax, roth, 0.0)))
         if account.match.true_up and month == 12:
             year_match = account.match.on(deferred, min(prior.pay + compensation, pay_limit))
             match = min(year_match, largest) - prior.match
@@ -170,26 +242,48 @@ class US401kPlan(EmployerPlan):
             match = min(match, largest - prior.match)
         return pretax, roth, match
 
-    def _year_expected(self, job: Any, year: _PlanYear, months: "list[int]", elective_room: float) -> _PlanYear:
+    def _year_expected(
+        self, job: Any, employer: _Employer, year: _PlanYear, months: "list[int]", elective_room: float
+    ) -> _PlanYear:
         """``year`` with the paychecks of ``months``, at the current pay and elections."""
         salary = job.salary
         for month in months:
             bonus = salary.bonus if month == salary.bonus_month else 0.0
             compensation = self.account.plan_compensation(salary.base / 12, bonus)
-            pretax, roth, match = self._deferral_and_match(job, year, compensation, month, elective_room)
+            pretax, roth, match = self._deferral_and_match(job, employer, year, compensation, month, elective_room)
             elective_room -= pretax + roth
             year = year.plus(compensation, pretax, roth, match)
         return year
 
-    @staticmethod
-    def _after_tax_limit(job: Any, year: _PlanYear) -> float:
-        """What §415(c) leaves for the year's after-tax contributions after ``year``'s deferrals and match."""
-        config = job.model.year_config
-        return job_401k_annual_additions_limit(config) - regular_401k_deferrals(year.deferred, config) - year.match
+    def _after_tax_limit(
+        self, job: Any, employer: _Employer, year: _PlanYear, months: "list[int]", elective_room: float
+    ) -> float:
+        """What §415(c) leaves for the year's after-tax contributions with ``job``'s employer after the deferrals and the
+        match: those of ``year`` and of ``job``'s paychecks of ``months``, and those of the other jobs there."""
+        expected = self._year_expected(job, employer, year, months, elective_room)
+        elective_room -= expected.deferred - year.deferred
+        for other in jobs_at_employer(job)[1:]:
+            for plan in other.plans:
+                if not isinstance(plan, US401kPlan):
+                    continue
+                booked = other.year_to_date
+                before = (
+                    _PlanYear(other._ytd_compensation, booked.pretax, booked.roth, booked.match)
+                    if booked.gross
+                    else _PlanYear()
+                )
+                # Seen from the other plan, this one's year is among the others'.
+                rest = employer.others.plus(0.0, -before.pretax, -before.roth, -before.match)
+                there = replace(employer, others=rest.plus(0.0, expected.pretax, expected.roth, expected.match))
+                after = plan._year_expected(other, there, before, self._months_to_book(other), elective_room)
+                elective_room -= after.deferred - before.deferred
+                employer = replace(employer, others=rest.plus(0.0, after.pretax, after.roth, after.match))
+        return employer.room(expected) - expected.match
 
-    def _after_tax_held(self) -> float:
-        """The after-tax contributions the account can return: the bucket they went to."""
-        account = self.account
+    @staticmethod
+    def _after_tax_held(plan: "US401kPlan") -> float:
+        """The after-tax contributions ``plan``'s account can return: the bucket they went to."""
+        account = plan.account
         return account.roth_balance if account.in_plan_roth_conversion else account.after_tax_balance
 
     def deferred(self, paycheck: Any) -> tuple[float, ...]:
@@ -224,12 +318,26 @@ class US401kPlan(EmployerPlan):
         ledger.post(
             delta.match, FlowKind.MATCH, to_account=account, source=job.company, cause="employer match", agent=owner
         )
-        if delta.after_tax:
-            account.receive_after_tax(
+        for into, amount in self._after_tax_split(job, delta.after_tax):
+            into.receive_after_tax(
                 ledger.post_transfer(
-                    delta.after_tax, pay_to, account, FlowKind.CONTRIBUTION, cause=AFTER_TAX_401K_CAUSE, agent=owner
+                    amount, pay_to, into, FlowKind.CONTRIBUTION, cause=AFTER_TAX_401K_CAUSE, agent=owner
                 )
             )
+
+    def _after_tax_split(self, job: Any, amount: float) -> "list[tuple[Any, float]]":
+        """The accounts an after-tax contribution goes to: the plan's own. One that is returned (negative) comes from the
+        employer's other plans too, for what the plan's own account does not hold."""
+        split = []
+        for plan in self._plans_at_employer(job)[1:] if amount < 0 else ():
+            missing = -amount - self._after_tax_held(self)
+            if missing <= 0:
+                break
+            part = min(missing, self._after_tax_held(plan))
+            if part > 0:
+                split.append((plan.account, -part))
+                amount += part
+        return [(self.account, amount), *split] if amount else split
 
     def after_paycheck(self, job: Any) -> None:
         self.account.match.vest(self.account.years_of_service)
@@ -293,6 +401,7 @@ class USSelfEmployedPlan(EmployerPlan):
             elective_room=self.elective_room(owner, job.model.year) + (booked.pretax + booked.roth)
             if account is not None
             else 0.0,
+            catch_up=job_401k_catch_up_limit(owner.age_in(job.model.year), config) if account is not None else 0.0,
         )
         pretax, roth, employer = plan.elective_pretax, plan.elective_roth, plan.employer
         cash = (
