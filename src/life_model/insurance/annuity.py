@@ -85,7 +85,7 @@ def calculate_life_expectancy(
             the default country.
 
     Returns:
-        Expected remaining years of life
+        Expected remaining years of life (half a year for the year of death)
     """
     annuity_config = _annuity_section(config)
     max_age = annuity_config.max_projection_age
@@ -105,8 +105,8 @@ def calculate_life_expectancy(
         # Calculate probability of surviving this year
         year_survival_prob = 1 - mortality_rate
 
-        # Add expected fraction of year lived
-        remaining_years += survival_probability * year_survival_prob
+        # Add expected fraction of year lived: half of it for those who die in it
+        remaining_years += survival_probability * (1 - mortality_rate / 2)
 
         # Update survival probability for next year
         survival_probability *= year_survival_prob
@@ -347,9 +347,9 @@ class Annuity(LifeModelAgent):
                 recovered). Defaults to the basis over the payouts expected.
 
         Note:
-            Payout taxation uses a simplified exclusion-ratio model (basis / expected total
-            payout). Real rules differ for qualified vs non-qualified annuities; this is an
-            approximation.
+            The untaxed share of each payout is the basis over the payouts expected
+            (:meth:`computed_exclusion_ratio`): by the tables the contract's country prescribes, where it has them,
+            else on the life table that prices the contract.
         """
         person, initial_balance, interest_rate, monthly_payout = owner, balance, rate_pct, payout_monthly
         surrender_charge_rate, survivor_percent, cola_percent = surrender_charge_pct, survivor_pct, cola_pct
@@ -475,8 +475,18 @@ class Annuity(LifeModelAgent):
         return self.computed_exclusion_ratio() if self.exclusion_pct is None else self.exclusion_pct / 100
 
     def computed_exclusion_ratio(self) -> float:
-        """The after-tax basis divided by the payouts expected from now on. The rest of each payout, its gains
-        portion, is taxable ordinary income (simplified model)."""
+        """The untaxed share of each payout, for payouts from now on. The rest, its gains portion, is taxable ordinary
+        income.
+
+        It is what the tax system of the contract's country figures (``TaxSystem.annuity_exclusion_ratio``; the U.S.: the
+        Treasury's tables, for one life), else the after-tax basis over the payouts expected on the life table of the
+        country each life lives in."""
+        from ..countries import get_country
+
+        system = get_country(self.jurisdiction.country).tax_system
+        prescribed = system.annuity_exclusion_ratio(self) if system is not None and self.monthly_payout else None
+        if prescribed is not None:
+            return prescribed
         expected_total = (self.monthly_payout or 0.0) * self._expected_payout_months()
         return min(1.0, self.basis / expected_total) if expected_total > 0 else 0.0
 
@@ -712,10 +722,20 @@ class Annuity(LifeModelAgent):
         )
         return True
 
+    @property
+    def payments_before_increase(self) -> int:
+        """The monthly payments before a COLA rider's next increase: the payout rises after each December's payment
+        (:meth:`on_year_end`), so those left in this year."""
+        return 13 - self.model.month
+
     def _increase_terms(self) -> dict[str, Any]:
-        """The COLA rider's terms for :func:`calculate_annuity_factor`: the payout rises after each December's
-        payment (:meth:`on_year_end`), so the first increase follows the payments left in this year."""
-        return {"cola_percent": self.cola_percent, "payments_before_increase": 13 - self.model.month}
+        """The COLA rider's terms for :func:`calculate_annuity_factor`."""
+        return {"cola_percent": self.cola_percent, "payments_before_increase": self.payments_before_increase}
+
+    def payments_in(self, months: int) -> float:
+        """The next ``months`` payments, in units of today's: more than ``months`` with a COLA rider."""
+        growth = 1 + self.cola_percent / 100
+        return sum(growth ** ((m + 12 - self.payments_before_increase) // 12) for m in range(months))
 
     @property
     def _pays_for_life(self) -> bool:
@@ -725,32 +745,23 @@ class Annuity(LifeModelAgent):
         return self.payout_type != AnnuityPayoutType.LUMP_SUM
 
     def _expected_payout_months(self) -> float:
-        """Expected number of (full) monthly payouts, used for the exclusion ratio. A COLA rider's increases count
-        too, in units of today's payment: the expected return includes the increases the contract provides for
-        (Treas. Reg. §1.72-5(a)(5))."""
-        country = residence_country(self.person)
-        gender = getattr(self.person, "gender", None)
+        """Expected number of (full) monthly payouts on the life table that prices the contract, used for the exclusion
+        ratio. A COLA rider's increases count too, in units of today's payment: the expected return includes the increases
+        the contract provides for (Treas. Reg. §1.72-5(a)(5))."""
         if self.insurer_funded and not self._pays_for_life:
-            before = self._increase_terms()["payments_before_increase"]
-            growth = 1 + self.cola_percent / 100
-            return sum(growth ** ((m + 12 - before) // 12) for m in range(self.remaining_period_certain_payments))
-        if self.cola_percent or self.payout_type == AnnuityPayoutType.JOINT_AND_SURVIVOR:
-            # The undiscounted factor is the expected number of full payments (over both lives).
-            return calculate_annuity_factor(
-                self.person.age,
-                0.0,
-                self.payout_type,
-                period_certain_years=self.remaining_period_certain_payments // 12,
-                gender=gender,
-                config=self.model.base_config,
-                country=country,
-                **self._joint_terms(),
-                **self._increase_terms(),
-            )
-        life_months = calculate_life_expectancy(self.person.age, gender, self.model.base_config, country=country) * 12
-        if self.payout_type == AnnuityPayoutType.LIFE_WITH_PERIOD_CERTAIN:
-            return max(life_months, self.period_certain_years * 12)
-        return life_months
+            return self.payments_in(self.remaining_period_certain_payments)
+        # The undiscounted factor is the expected number of full payments (over both lives).
+        return calculate_annuity_factor(
+            self.person.age,
+            0.0,
+            self.payout_type,
+            period_certain_years=self.remaining_period_certain_payments // 12,
+            gender=getattr(self.person, "gender", None),
+            config=self.model.base_config,
+            country=residence_country(self.person),
+            **self._joint_terms(),
+            **self._increase_terms(),
+        )
 
     def make_payout(self) -> float:
         """Make one monthly annuity payment.

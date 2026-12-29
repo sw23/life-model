@@ -1866,7 +1866,7 @@ class Annuity(SpecModel):
     exclusion_pct: NonNegativePercent | None = spec_field(
         None,
         description="Untaxed share of each payout, fixed when the payments began (until the basis is recovered); "
-        "defaults to the basis over the payouts expected.",
+        "defaults to the basis over the payouts expected, for a U.S. contract for one life by the Treasury's tables.",
         unit="percent",
         core="Annuity.exclusion_pct",
         le=100,

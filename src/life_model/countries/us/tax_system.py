@@ -618,6 +618,13 @@ class USTaxSystem(TaxSystemDefaults):
         taxable = person.model.fx.convert(taxable, annuity.currency, self.currency)
         person.income.add_penalty(early_withdrawal_penalty(person, taxable), source="annuity_early_distribution")
 
+    def annuity_exclusion_ratio(self, annuity: Any) -> float | None:
+        """The exclusion ratio of a contract for one life, by the Treasury's tables
+        (:func:`~life_model.countries.us.annuity_tables.exclusion_ratio`); None for any other."""
+        from .annuity_tables import exclusion_ratio
+
+        return exclusion_ratio(annuity)
+
     def adjusted_income(self, person: Any, year: int) -> float | None:
         """The AGI of the last year before ``year`` the person filed a return for, else an estimate for a year
         (:func:`~life_model.countries.us.earlier_income.last_agi`)."""

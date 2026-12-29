@@ -158,9 +158,9 @@ keeping U.S. outputs byte-identical, and the pack then fills it.
    `treatment` for account kinds, `on_death` / `basis_at_death` / `estate_tax` / `inherit_deferred` for deaths,
    `on_emigrate` / `on_immigrate` for moves, and the rules neutral agents ask of it (`pension_exclusion`,
    `housing_items`, `dependent_income_limit`, `gift_exclusion` / `record_taxable_gift`,
-   `mortgage_grandfather_month`, `annuity_withdrawal`, `adjusted_income`) where the country has them. Its `calendar`
-   is a `TaxCalendar`. `connections` follows the contract in **Which systems are asked, and in what currency**
-   (below), and **Tax system hooks and who is asked** lists every hook with its default.
+   `mortgage_grandfather_month`, `annuity_withdrawal`, `annuity_exclusion_ratio`, `adjusted_income`) where the country
+   has them. Its `calendar` is a `TaxCalendar`. `connections` follows the contract in **Which systems are asked, and in
+   what currency** (below), and **Tax system hooks and who is asked** lists every hook with its default.
 5. **Account kinds** (`account_kinds=`): `AccountKind(code, country, rules)` with `AccountRules` (room,
    eligibility, required withdrawals, conversions, successor, currencies). Spec accounts are the generic
    `{kind: <code>, country: <cc>}` entry, built as `RegisteredAccount`; no new agent classes are needed. A kind
@@ -339,6 +339,7 @@ fills every optional hook. Each hook is asked of a particular system, by the rul
 | `gift_exclusion`, `record_taxable_gift` | Every system taxing the grantor that year, at each gift to an irrevocable trust (`Trust.fund`); `record_taxable_gift` only of a system whose exclusion is not None, with the part of the year's gifts newly above it. In the system's currency; the gifts are converted, each at its month. | None (no gift tax); nothing recorded. |
 | `mortgage_grandfather_month` | Only the system whose grandfathered balance is read, when it is read (`Mortgage.grandfathered_cap_for(cc)`; a system's return reads it through `Mortgage.acquisition_split(cc)`). `Mortgage.grandfathered_caps` lists the caps of the systems taxing the borrower that year. The answer depends on the loan, not on where the borrower lives; `Mortgage.set_grandfathered_cap(cc, value)` overrides it. | None: no grandfathered balance. |
 | `annuity_withdrawal` | Every system taxing the owner that year, at a deferred annuity's withdrawal before it is annuitized; `taxable` is in the annuity's currency. | Nothing recorded. |
+| `annuity_exclusion_ratio` | The annuity contract's country's system, when its payments begin (for a contract already paying, at the start of the run), unless the untaxed share is stated (`exclusion_pct`). A fraction. | None: the basis over the payments expected on the life table that prices the contract. |
 | `adjusted_income` | The student loan's country's system, for the Repayment Assistance Plan's payment. In the system's currency, converted into the loan's at this month's rate; a loan whose country reports None raises a `ValueError` naming it. | None: no such measure. |
 | `return_household` | The same, with `adjusted_income`: whose income that is (a couple on a joint return share the plan's payment by their federal student debt) and the dependents who reduce the payment. | `ReturnHousehold((person,))`: the borrower alone, no dependents. |
 | `on_emigrate`, `on_immigrate` | The old and the new residence country, at a move. | Nothing. |
@@ -515,6 +516,7 @@ the optional methods.
 | `gift_exclusion(donor, year)`, `record_taxable_gift(donor, year, amount)` | The gifts to one recipient a year that use none of the donor's lifetime exemption, and the system's record of the excess, both in the system's currency (the U.S.: the annual exclusion for a donor it taxes as a resident or citizen, None for a non-resident; the excess recorded as `estate_exemption_used` on the U.S. record). Default: None, no gift tax. |
 | `mortgage_grandfather_month(mortgage)` | The `(year, month)` on or before which a home loan's origination keeps its balance under the system's earlier interest-deduction limit (`Mortgage.grandfathered_cap_for(cc)`; the U.S.: debt incurred by 2017-12-15 keeps the $1,000,000 limit). Default: None. |
 | `annuity_withdrawal(annuity, taxable)` | Records the additional tax the system levies on a deferred annuity's withdrawal before it is annuitized, whose taxable part is `taxable`, in the annuity's currency (the U.S.: the §72(q) additional tax, converted to dollars at the month of the withdrawal, on the owner's ledger). Default: nothing. |
+| `annuity_exclusion_ratio(annuity)` | The part of each payment of an annuity that recovers its basis untaxed, by the tables the system's law prescribes (the U.S.: Treas. Reg. §1.72-9 for a contract for one life, `countries/us/annuity_tables.py`; None for a joint one). Default: None, the basis over the payments expected on the life table that prices the contract. |
 | `adjusted_income(person, year)` | The income the person's income-tested programs measure, in the system's currency: that of the last year before `year` with a filed return, else an estimate from `year`'s income so far (the U.S.: adjusted gross income, a full year's where the return covers part of one, and estimated as a year's at the month's rate, `countries/us/earlier_income.py`; read by a student loan's Repayment Assistance Plan). Default: None. |
 | `return_household(person, year)` | Who is on the return `adjusted_income` reads, `ReturnHousehold(filers, dependents)` (the U.S.: both spouses of a joint return, and the number of its section 152 dependents, with a child born since; this year's when no return is on record). Default: the person alone, no dependents. |
 | `on_payment_unit(unit)` | A check when a payment unit is built (the U.S. warns when spouses declare different states). |
@@ -979,14 +981,24 @@ depend on where anyone lives. `PeriodLifeTable(name, rows)` is a table of `[age,
 is the SSA period life table (`countries/us/mortality.py`, with the functions that read it by age and gender);
 `life_model.people.mortality` is their legacy import path.
 
-Annuity pricing reads the same tables: an annuity's payout, its expected payments for the exclusion ratio, and a
-pension's computed lump sum and actuarial survivor reduction are priced on the table of the country each life lives
-in when the payout is fixed (`calculate_annuity_factor(..., country=, joint_country=)` and
+Annuity pricing reads the same tables: an annuity's payout and a pension's computed lump sum and actuarial survivor
+reduction are priced on the table of the country each life lives in when the payout is fixed
+(`calculate_annuity_factor(..., country=, joint_country=)` and
 `calculate_life_expectancy(..., country=)`; no country means the default country). A country without a table prices
 with `q = 0` up to the projection horizon. The price is the expected present value of the payments, with the engine's
 own monthly conversions of the interest rate and of `q` (see [units and conventions](units-and-conventions.md)), and
 with an annuity's yearly increase (`cola_pct`). Pricing reads `OTHER` on the female rates and an unknown gender on the
 blend.
+
+The untaxed share of an annuity's payments does not read them for a U.S. contract for one life: the law prescribes
+the Treasury's tables, which do not depend on sex (`countries/us/annuity_tables.py`: the multiples of Treas. Reg.
+§1.72-9, Table V, for monthly payments and the age at the nearest birthday, with the investment reduced for a period
+certain as §1.72-7(b) requires). A contract already paying uses the basis, the age and the guaranteed payments left at
+the start of the run; state the insurer's figure in `exclusion_pct` to keep the one fixed when the payments began.
+**A limitation:** for a joint-and-survivor contract, and for any contract of another country whose tax system
+prescribes no tables (`annuity_exclusion_ratio`), the payments expected come from the life tables above. The law has
+its own table for two lives (Table VI). For a man of 70 and a woman of 67 with half to the survivor, at 5%, 62.6% of each
+payment is untaxed in place of 60.2%.
 
 ### Death and estate
 
@@ -1218,7 +1230,7 @@ no U.S. config, makes no U.S. record for anyone, writes no U.S. column and shows
 | `income_rules.py`, `regions.py`, `explain.py` | The U.S. groupings of the shared income vocabulary, the states as region packs, and the return's `explain()` section. |
 | `payroll.py`, `employer_plans.py`, `payroll_deductions.py` | FICA and withholding, the 401(k) and self-employed plans, and the paycheck's §125, FSA, HSA and commuter items. |
 | `accounts.py`, `treatment.py`, `agents/` | The account kinds and their limits, their U.S. treatments, and the classes: `base.py`, `job401k.py`, `traditional_ira.py`, `roth_ira.py`, `hsa.py`, `inherited.py`, `plan529.py`, `social_security.py` (the claim), `medicare.py` and `marketplace.py`. |
-| `social_security.py`, `health.py`, `medicaid.py`, `mortality.py`, `property.py`, `estate.py` | Social Security as a public pension program, the health system (Medicare, the ACA marketplace, Medicaid's long-term care), the SSA life table, the property rules (PMI) and the estate tax. |
+| `social_security.py`, `health.py`, `medicaid.py`, `mortality.py`, `annuity_tables.py`, `property.py`, `estate.py` | Social Security as a public pension program, the health system (Medicare, the ACA marketplace, Medicaid's long-term care), the SSA life table, the Treasury's tables for the untaxed share of an annuity, the property rules (PMI) and the estate tax. |
 | `cross_border.py`, `validate.py` | The U.S. side of a life across borders ([moving-between-countries.md](moving-between-countries.md)) and its checks. |
 | `profile.py`, `person_rules.py`, `tax_unit.py` | A person's U.S. record (`USProfile`, `us_profile`, `us_record`), the return helpers and named draws as functions of a person, and `TaxUnit`. |
 | `config.py`, `data/financial_defaults.yaml`, `tree.py` | The U.S. config models (`USConfigModel`) and data, and the config tree's legacy accessors. |
@@ -1325,7 +1337,8 @@ The neutral audit's allowlist (`tests/neutral_audit_allowlist.py`) holds only th
    `debt/student_loan.py` (its one line: `StudentLoan` reads `model.config` once, for the plan's parameters; the
    borrower's income is its country's `adjusted_income`, and who shares it the `return_household`), and, with no line (no pack import, no country-code
    literal), the §72 gains-first and exclusion-ratio rules of `insurance/annuity.py` (its early-withdrawal tax is
-   each taxing system's `annuity_withdrawal`), the fixed-income kinds of `account/fixed_income.py` (a CD's early
+   each taxing system's `annuity_withdrawal`, and the Treasury's tables its country's `annuity_exclusion_ratio`), the
+   fixed-income kinds of `account/fixed_income.py` (a CD's early
    withdrawal penalty is booked as negative ordinary income in the holding's currency), the FIFO default and step-up
    of `account/brokerage.py`, the ESPP and ISO rules of `work/stock.py`, the U.S.-flavored `IncomeType` members of
    `tax/income.py`.
