@@ -98,6 +98,8 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   to read. The plan measured one month's income as if it were the year's, so most borrowers paid the $10 monthly
   minimum until the first return was filed. It now uses a year's income at the current rate: regular pay and pensions for
   twelve months, and a bonus, stock vest or other one-time income once.
+- **An income less than a dollar above a step of the Repayment Assistance Plan** pays the higher percent: $20,000.50 pays
+  2%, $400 a year, not 1%.
 - **Medicare surcharges and the marketplace's `advance_monthly: estimate`** use the same estimate in a run's first year.
   Before, a high earner on Medicare paid the base premium that year, and a marketplace plan got no advance credit. A 529 plan
   no longer keeps tuition back that year for an education credit the household earns too much to claim.

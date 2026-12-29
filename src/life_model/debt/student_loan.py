@@ -3,6 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 import html
+import math
 from dataclasses import fields
 from enum import Enum
 
@@ -258,7 +259,8 @@ class StudentLoan(Loan):
         if agi <= cfg.income_step:
             base = cfg.minimum_annual
         else:
-            steps = int((agi - 1) // cfg.income_step)
+            # Each step is "more than" its threshold. To the cent, so that rounding error in a sum is not above one.
+            steps = math.ceil(round(agi, 2) / cfg.income_step) - 1
             rate = min(steps * cfg.rate_step_percent, cfg.max_rate_percent)
             base = agi * rate / 100
         adult_age = self.model.config.dependents.adult_age

@@ -65,6 +65,21 @@ class TestRapPaymentFormula(unittest.TestCase):
             _loan(person, loan_type=StudentLoanType.PRIVATE)
 
 
+class TestRapPercentAtAThreshold(unittest.TestCase):
+    """20 U.S.C. 1087e(q)(4)(B)(iv): "more than $20,000 and not more than $30,000, is 2 percent"."""
+
+    def setUp(self):
+        self.loan = _loan(_borrower()[1])
+
+    def test_cents_above_a_threshold_are_more_than_it(self):
+        self.assertAlmostEqual(self.loan.rap_annual_payment(20_000), 200.00, places=2)
+        self.assertAlmostEqual(self.loan.rap_annual_payment(20_000.50), 400.01, places=2)
+        self.assertAlmostEqual(self.loan.rap_annual_payment(100_000.50), 10_000.05, places=2)
+
+    def test_floating_point_noise_is_not_above_it(self):
+        self.assertAlmostEqual(self.loan.rap_annual_payment(20_000.000000001), 200.00, places=2)
+
+
 class TestRapServicing(unittest.TestCase):
     def test_interest_waived_and_principal_matched(self):
         """$50k at 6% with $40k AGI: $100/month against $250 of interest.
