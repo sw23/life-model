@@ -31,13 +31,7 @@ def _claim(birth, claim_age, *, day=15, start=2026, **pension):
     return SocialSecurity(person, claim_age, fra_from_birth_year=True, **pension)
 
 
-class _Checks(unittest.TestCase):
-    def assertCheck(self, paid, expected):
-        """The law pays whole dollars on earnings averaged down to the dollar; the engine is up to $2 above."""
-        self.assertAlmostEqual(paid, expected, delta=2)
-
-
-class TestSpousesOwnCredits(_Checks):
+class TestSpousesOwnCredits(unittest.TestCase):
     """A spouse's benefit is what half the other's PIA is over their own benefit, delayed credits included."""
 
     def _couple(self, a_pia, b_pia, b_birth="1957-03", b_claim=69):
@@ -50,19 +44,19 @@ class TestSpousesOwnCredits(_Checks):
     def test_the_credits_come_off_the_excess(self):
         # Blake, full retirement age 66 and 6 months in September 2023, has 30 months of credits, 20%: 1,036 x 1.2 = 1,243.20.
         # Half of Alex's 3,108 is 1,554, so 310.80 is left as a spouse. The two are paid as 1,243 and 310.
-        self.assertCheck(self._couple(3000, 1000)["b", 2028, 6], 1553)
+        self.assertEqual(self._couple(3000, 1000)["b", 2028, 6], 1553)
 
     def test_credits_over_half_the_others_pia_leave_nothing(self):
         # 1,400 x 1.036 = 1,450.40, under 1,554, with 20% of credits is 1,740.48.
-        self.assertCheck(self._couple(3000, 1400)["b", 2028, 6], 1740)
+        self.assertEqual(self._couple(3000, 1400)["b", 2028, 6], 1740)
 
     def test_an_early_claim_does_not_raise_the_excess(self):
         # Claimed 24 months before 67: 1,036 x 86.67% = 897.87. The excess is over the PIA, 518,
         # less 22 x 25/36% from Alex's claim in May 2026: 438.86.
-        self.assertCheck(self._couple(3000, 1000, "1961-03", 65)["b", 2028, 6], 897 + 438)
+        self.assertEqual(self._couple(3000, 1000, "1961-03", 65)["b", 2028, 6], 897 + 438)
 
 
-class TestInsuredStatus(_Checks):
+class TestInsuredStatus(unittest.TestCase):
     """No benefit, no reduction and no delayed credit before the quarter of the 40th credit."""
 
     def test_credits_start_with_the_40th_quarter_of_coverage(self):
@@ -71,8 +65,8 @@ class TestInsuredStatus(_Checks):
         # January to May 2026 make 8 in January 2027, on 1,135.40: 1,195.95.
         claims, checks = _run([_person("a", "1958-06", 68, earnings_history=_years(40_000, 2016, 2025))], 2027)
         self.assertEqual(claims["a"].insured_period, (2025, 10))
-        self.assertCheck(checks["a", 2026, 6], 1117)
-        self.assertCheck(checks["a", 2027, 1], 1195)
+        self.assertEqual(checks["a", 2026, 6], 1117)
+        self.assertEqual(checks["a", 2027, 1], 1195)
 
     def test_a_claim_before_the_40th_quarter_waits_and_is_reduced_from_there(self):
         # Claimed for August 2026; the 40th quarter of coverage is the last of 2028, 32 months before 67. By 2033, with 11 years
@@ -84,7 +78,7 @@ class TestInsuredStatus(_Checks):
         self.assertEqual((claims["a"].claim_period, claims["a"].entitlement_period), ((2026, 8), (2028, 10)))
         self.assertEqual(claims["a"].withdrawal_start_year, 2028)
         self.assertAlmostEqual(claims["a"].claim_adjustment(), 1 - 32 * 5 / 900)
-        self.assertCheck(checks["a", 2033, 1], 863)
+        self.assertEqual(checks["a", 2033, 1], 863)
 
     def test_a_credit_earned_after_its_quarter_began_starts_the_benefit_when_it_is_earned(self):
         # 39 credits, and $500 a month: the 40th ($1,890) comes with April's pay, though it is credited to the first quarter.
@@ -134,24 +128,24 @@ class TestInsuredStatus(_Checks):
         ]
         death = {"action": "die", "person": "a", "at": {"year": 2026, "month": 6}}
         claims, checks = _run(people, 2026, death)
-        self.assertCheck(checks["b", 2026, 8], claims["a"].primary_insurance_amount(2026) * (1 + 8 / 150))
+        self.assertEqual(checks["b", 2026, 8], int(claims["a"].primary_insurance_amount(2026) * (1 + 8 / 150)))
 
 
-class TestDelayedCredits(_Checks):
+class TestDelayedCredits(unittest.TestCase):
     def test_the_credits_of_the_claim_year_wait_for_january(self):
         # Full retirement age June 2025, first month December 2027. 19 credits to December 2026: 3,108 x 1.12667 = 3,501.68.
         # From January 2028 all 30: 3,729.60.
         _, checks = _run([_person("a", "1958-10", 69 + 2 / 12, pia_override_monthly=3000)], 2028)
-        self.assertCheck(checks["a", 2027, 12], 3501)
-        self.assertCheck(checks["a", 2028, 1], 3729)
+        self.assertEqual(checks["a", 2027, 12], 3501)
+        self.assertEqual(checks["a", 2028, 1], 3729)
 
     def test_they_count_from_70_in_the_year_of_70(self):
         # Full retirement age, 66 and 8 months, in June 2025. Claimed for March 2028: 31 credits to December 2027, and the
         # 33rd counts in October 2028, the month of 70.
         _, checks = _run([_person("a", "1958-10", 69 + 5 / 12, pia_override_monthly=3000)], 2028)
-        self.assertCheck(checks["a", 2028, 3], 3750)  # 3,108 x 1.206667 = 3,750.32
-        self.assertCheck(checks["a", 2028, 9], 3750)
-        self.assertCheck(checks["a", 2028, 10], 3791)  # 3,108 x 1.22 = 3,791.76
+        self.assertEqual(checks["a", 2028, 3], 3750)  # 3,108 x 1.206667 = 3,750.32
+        self.assertEqual(checks["a", 2028, 9], 3750)
+        self.assertEqual(checks["a", 2028, 10], 3791)  # 3,108 x 1.22 = 3,791.76
 
     def test_a_claim_at_70_has_them_all(self):
         claim = _claim("1958-10", 70, pia_override_monthly=3000)
@@ -184,11 +178,11 @@ class TestDelayedCredits(_Checks):
         ]
         death = {"action": "die", "person": "a", "at": {"year": 2026, "month": 8}}
         _, checks = _run(people, 2026, death)
-        self.assertCheck(checks["a", 2026, 6], 3460)
-        self.assertCheck(checks["b", 2026, 9], 3480)
+        self.assertEqual(checks["a", 2026, 6], 3460)
+        self.assertEqual(checks["b", 2026, 9], 3480)
 
 
-class TestBornOnJanuary1(_Checks):
+class TestBornOnJanuary1(unittest.TestCase):
     """An age is attained the day before the birthday: 60 in 2020 and 62 in 2022 for a birth on January 1, 1961."""
 
     def _born(self, day):
@@ -197,15 +191,41 @@ class TestBornOnJanuary1(_Checks):
     def test_the_years_of_60_and_62(self):
         # Indexed to 2020, with the bend points of 2022 (1,024 and 6,172) and four COLAs.
         claim = self._born(1)
-        self.assertAlmostEqual(claim.get_aime(), 6153, delta=1)
-        self.assertAlmostEqual(claim.primary_insurance_amount(2022), 2562.8, delta=0.5)
-        self.assertAlmostEqual(claim.primary_insurance_amount(2026), 3029.1, delta=0.5)
+        self.assertEqual(claim.get_aime(), 6153)
+        self.assertEqual(claim.primary_insurance_amount(2022), 2562.8)
+        self.assertEqual(claim.primary_insurance_amount(2026), 3029.1)
         self.assertAlmostEqual(claim.get_indexed_income_history()[-1], 50_000)
 
     def test_a_day_later(self):
         claim = self._born(2)
-        self.assertAlmostEqual(claim.get_aime(), 6689, delta=1)
-        self.assertAlmostEqual(claim.primary_insurance_amount(2026), 3030.6, delta=0.5)
+        self.assertEqual(claim.get_aime(), 6689)
+        self.assertEqual(claim.primary_insurance_amount(2026), 3030.6)
+
+
+class TestRounding(unittest.TestCase):
+    """42 U.S.C. 415(a)(1)(A), (e)(2), (g), (i)(2)(A)(ii); 20 CFR 404.211, 404.212, 404.304(f)."""
+
+    def test_earnings_are_averaged_down_and_checks_paid_in_whole_dollars(self):
+        # $40,000 a year 1990-2023 average 5,826.951. PIA 2,545.20 in 2024, 2,681.80 in 2026; 59 months early: 1,888.65.
+        worker = _person("a", "1962-06", 62 + 1 / 12, earnings_history=_years(40_000, 1990, 2023))
+        claims, checks = _run([worker], 2026)
+        self.assertAlmostEqual(sum(sorted(claims["a"].get_indexed_income_history())[-35:]) / 420, 5826.951, places=3)
+        self.assertEqual(claims["a"].get_aime(), 5826)
+        self.assertEqual(claims["a"].primary_insurance_amount(2024), 2545.2)
+        self.assertEqual(claims["a"].primary_insurance_amount(2026), 2681.8)
+        self.assertEqual({checks["a", 2026, month] for month in range(1, 13)}, {1888})
+
+    def test_a_whole_dime_is_not_lost(self):
+        # 304.00 x 1.025 is 311.60, which binary floating point puts just below.
+        claim = _claim("1957-06", 67, start=2024, pia_override_monthly=304)
+        self.assertEqual(claim.primary_insurance_amount(2025), 311.6)
+
+    def test_excess_earnings_are_whole_dollars(self):
+        # (48,483 - 24,480) / 2 = 12,001.50 for 2026, 42 U.S.C. 403(f)(3).
+        worker = _person("a", "1963-06", 62.5, jobs=[_job(48_483, end=2026)], pia_override_monthly=2000)
+        _, checks = _run([worker], 2027)
+        full = checks["a", 2027, 12]
+        self.assertEqual(sum(full - checks.get(("a", 2027, month), 0) for month in range(1, 13)), 12_001)
 
 
 if __name__ == "__main__":

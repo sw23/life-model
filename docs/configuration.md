@@ -347,8 +347,8 @@ SSA publishes a year's Social Security amounts in October, before the IRS amount
 Security tables (`social_security.avg_wage_index` through 2025, `cost_of_living_adj` through 2026, `bend_points` and
 `earnings_test.exempt_amounts` through 2027) are kept apart from `tax_years` for that reason, and
 `social_security.wage_base` holds the wage base of the years with no entry: 1951 to 2021, which cap an earnings record,
-and 2027 ($192,300). Years after the last published one grow from it, and a year's `ss_wage_base` replaces its amount
-once there is an entry.
+and 2027 ($192,300). Years after the last published one grow from it (the bend points from 1979's, as the law has it),
+and a year's `ss_wage_base` replaces its amount once there is an entry.
 
 ### Credits, deductions and regimes
 

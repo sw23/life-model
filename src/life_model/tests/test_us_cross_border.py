@@ -762,7 +762,7 @@ class TestSocialSecurityAbroad(unittest.TestCase):
 
         position = sum(60_000 / awi(year) for year in range(2015, 2020)) / 20 * 4
         record = [position * awi(2026)] * (2026 - 1988) + [position * awi(year) for year in range(2026, 2033)]
-        aime = round(sum(sorted(record, reverse=True)[:35]) / (35 * 12))
+        aime = int(sum(sorted(record, reverse=True)[:35]) / (35 * 12))
         first, second = get_bend_points(2028, model.config, economy=model.economy)
         theoretical = 0.9 * min(aime, first) + 0.32 * min(max(0, aime - first), second - first)
         theoretical += 0.15 * max(0, aime - second)

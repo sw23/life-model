@@ -6,7 +6,7 @@
 """A widow(er)'s Social Security benefit (42 U.S.C. 402(e)-(f), 402(q); 20 CFR 404.335, 404.338, 404.410).
 
 Expected amounts are worked by hand from the deceased's primary insurance amount (PIA): $3,000 at full retirement age
-(FRA), prices and wages constant unless a test says otherwise, and cut down to the dime. The survivor's own PIA is $900.
+(FRA), prices and wages constant unless a test says otherwise, and cut down to the dollar. The survivor's own PIA is $900.
 """
 
 import unittest
@@ -118,7 +118,7 @@ class TestAmount(unittest.TestCase):
 
     def test_the_benefit_gets_every_cola(self):
         # PIA 3,000 with 3% a year, down to the dime each time: 3,182.70, 3,376.40, 3,581.90; 20% of credits.
-        for year, expected in ((2028, 3819.2), (2030, 4051.6), (2032, 4298.2)):
+        for year, expected in ((2028, 3819), (2030, 4051), (2032, 4298)):
             self.assertEqual(self._survivor("1957-05", 69, (2027, 5), (year, 6), inflation=3), expected)
 
     def test_an_early_claim_leaves_at_least_the_limit(self):
@@ -128,8 +128,8 @@ class TestAmount(unittest.TestCase):
         self.assertEqual(self._survivor("1962-05", 66, (2028, 11), (2029, 6)), 2800)
 
     def test_a_survivor_under_full_retirement_age_is_reduced(self):
-        # Born July 1963, survivor FRA 67, starting at 63: 48 of 84 months x 28.5% off 3,600.
-        self.assertEqual(self._survivor("1957-05", 69, (2026, 5), (2027, 1), "1963-07", 63, b_survivor=63), 3013.7)
+        # Born July 1963, survivor FRA 67, starting at 63: 48 of 84 months x 28.5% off 3,600: 3,013.71.
+        self.assertEqual(self._survivor("1957-05", 69, (2026, 5), (2027, 1), "1963-07", 63, b_survivor=63), 3013)
 
     def test_the_limit_caps_the_reduced_benefit(self):
         # Starting 12 of 84 months early, 95.93% of the PIA, is still over the limit of 82.5%.
@@ -142,10 +142,7 @@ class TestDeathBefore62(unittest.TestCase):
 
     The worker is born in March 1976 and dies in March 2026. 1998 to 2025 are the 28 years after the one of age 21 and
     before the death: 28 credits are needed, and earnings are averaged over 28 - 5 = 23 years. The survivor, born in March
-    1961, starts at 67, past full retirement age, with $500 of their own.
-
-    The law cuts the average monthly earnings (AIME) down to the dollar and the engine rounds them, so amounts from an
-    earnings record may be up to 50 cents apart."""
+    1961, starts at 67, past full retirement age, with $500 of their own."""
 
     def _paid(self, worker, *, death=(2026, 3), at=(2028, 6), survivor="1961-03", **options):
         people = [worker, _person("b", survivor, 67, pia=500, survivor_claim_age=67)]
@@ -155,22 +152,22 @@ class TestDeathBefore62(unittest.TestCase):
         return _person("a", "1976-03", 67, earnings_history={year: 60_000 for year in range(first, 2026)})
 
     def test_fewer_credits_are_enough(self):
-        # 8 years, 32 credits. AIME 1,996 (earnings indexed to 2024), and 2026's bend points of 1,286 and 7,749:
+        # 8 years, 32 credits. Average indexed monthly earnings (AIME) 1,996 (earnings indexed to 2024), and 2026's bend points of 1,286 and 7,749:
         # 0.9 x 1,286 + 0.32 x 710 = 1,384.60.
-        self.assertAlmostEqual(self._paid(self._worked_since(2018)), 1384.6, delta=0.5)
+        self.assertEqual(self._paid(self._worked_since(2018)), 1384)
 
     def test_too_few_credits_leave_no_benefit(self):
         self.assertEqual(self._paid(self._worked_since(2020)), 500)  # 24 credits
 
     def test_the_year_of_death_sets_the_wages_and_the_years(self):
-        self.assertAlmostEqual(self._paid(self._worked_since(2015)), 1681.8, delta=0.5)  # AIME 2,925
-        self.assertAlmostEqual(self._paid(self._worked_since(1998)), 3368.9, delta=0.5)  # AIME 8,705, 23 of 28 years
+        self.assertEqual(self._paid(self._worked_since(2015)), 1681)  # AIME 2,925: 1,681.80
+        self.assertEqual(self._paid(self._worked_since(1998)), 3368)  # AIME 8,705, 23 of 28 years: 3,368.90
 
     def test_at_least_six_credits_and_two_years(self):
         # Dies at 23: one year after that of 21, so 6 credits, and the average is over 2 years.
         young = _person("a", "2003-03", 67, earnings_history={2024: 60_000, 2025: 60_000})
         # AIME 5,000 (2025 is not indexed past 2024): 0.9 x 1,286 + 0.32 x 3,714 = 2,345.80.
-        self.assertAlmostEqual(self._paid(young), 2345.8, delta=0.5)
+        self.assertEqual(self._paid(young), 2345)
         short = _person("a", "2003-03", 67, earnings_history={2025: 60_000})
         self.assertEqual(self._paid(short), 500)  # 4 credits
 
@@ -184,7 +181,7 @@ class TestDeathBefore62(unittest.TestCase):
         model, _ = _run([worker, _person("b", "1961-03", 67, pia=500)], 2031, wages=3, inflation=2)
         wages = [get_avg_wage_index(year, model.config, economy=model.economy) for year in (2024, 2028)]
         at_death = int(2500 * wages[1] / wages[0] * 10) / 10
-        self.assertEqual(paid, int(at_death * 1.02 * 10) / 10)
+        self.assertEqual(paid, int(at_death * 1.02))
 
     def test_a_statement_with_its_record_is_scaled_to_the_years_worked(self):
         # The statement assumes work to 67. The benefit on the record itself is known (1,384.60), and the statement's
@@ -215,7 +212,7 @@ class TestDeathBefore62(unittest.TestCase):
         _, checks = _run([worker, _person("b", "1957-03", 69, pia=500)], 2028, _death(2026, 3))
         alone, _ = _run([worker, _person("b", "1957-03", 69, pia=500)], 2028)
         living = next(a for a in alone.agents_by_type[SocialSecurity] if a.person.name == "Alex")
-        self.assertEqual(checks["b", 2028, 6], living.primary_insurance_amount(2028))
+        self.assertEqual(checks["b", 2028, 6], int(living.primary_insurance_amount(2028)))
 
 
 class TestStart(unittest.TestCase):
@@ -304,8 +301,9 @@ class TestEarningsTest(unittest.TestCase):
         # the end of 2030, 54 of them, are due back from the next year's.
         self.assertFalse([key for key in checks if key[:2] == ("b", 2028)])
         # In 2031, the year of FRA (July), $1 for $3 over the higher amount takes (100,000 - 67,920) / 3 = 10,693, which is
-        # charged to 5 of the 6 checks of 2,389.20. From FRA the 59 months do not count as early: 3,000 x (1 - 28.5% / 84).
-        self.assertEqual(checks["b", 2032, 12], 2989.8)
+        # charged to 5 of the 6 checks of 2,389. From FRA the 59 months do not count as early: 3,000 x (1 - 28.5% / 84),
+        # 2,989.82.
+        self.assertEqual(checks["b", 2032, 12], 2989)
 
     def test_withheld_survivor_months_do_not_raise_the_own_benefit(self):
         people = [

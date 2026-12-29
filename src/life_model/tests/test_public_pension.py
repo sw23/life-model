@@ -313,7 +313,7 @@ class TestUSSocialSecurity(unittest.TestCase):
             ss.get_early_delayed_pia(ss.primary_insurance_amount()),
         )
         # Claimed at 62, 60 months early (70%): a widow(er) gets at least 82.5% of the PIA.
-        self.assertEqual(US_SOCIAL_SECURITY.survivor(ss), int(8.25 * ss.primary_insurance_amount()) / 10)
+        self.assertEqual(US_SOCIAL_SECURITY.survivor(ss), int(0.825 * ss.primary_insurance_amount()))
         self.assertEqual(US_SOCIAL_SECURITY.spousal(ss), 0.0)
         self.assertTrue(US_SOCIAL_SECURITY.eligible(person, 2026))
         self.assertEqual(US_SOCIAL_SECURITY.claim_range(person), (62.0, 70.0))

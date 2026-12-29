@@ -209,6 +209,10 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
 - **A birth on January 1** (`birth_day: 1`) counts as reaching 60 and 62 in the year before, for the wages a benefit is
   indexed to, its formula and its first cost-of-living adjustment, as it already did for full retirement age. For one birth
   year the check is up to $54 higher, for another up to $55 lower.
+- **Social Security rounding** is the law's. A check is in whole dollars, where it was in cents: $1,888, not $1,888.65. Average
+  monthly earnings are cut down to the dollar, not rounded to the nearest, the formula's bend points of later years are
+  whole dollars, and a dime is no longer lost now and then in a cost-of-living adjustment. Most benefits fall by less than
+  $2 a month.
 - **A worker who dies before 62** leaves the benefit the law figures as of the year of the death. It was figured as if
   they had lived to 62: a short record left nothing, and a long one too much, with wages projected to that year. Now one
   credit is enough for each year after that of age 21 and before the death (at least 6), earnings are averaged over those

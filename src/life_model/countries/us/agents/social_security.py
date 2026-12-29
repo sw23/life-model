@@ -155,8 +155,9 @@ def get_bend_points(
         year: The year to get the bend points for
         config: Per-model config. Defaults to the packaged defaults.
         economy: The model's economy. When given, bend points after the published table follow the
-            statutory rule, scaling with the average wage index two years earlier (projected with
-            the economy's realized wage growth); otherwise the configured long-run increase applies.
+            statutory rule, the amounts of 1979 (the table's first year) scaled with the average wage index two years
+            earlier (projected with the economy's realized wage growth); otherwise the configured long-run increase
+            applies. Both are rounded to the dollar.
 
     Returns:
         A tuple containing the bend points for the given year
@@ -175,21 +176,20 @@ def get_bend_points(
         bend_point_data = ss_config.bend_points[year]
         return (float(bend_point_data[0]), float(bend_point_data[1]))
     else:
-        bend_point_data = ss_config.bend_points[last_year]
-        bp0, bp1 = float(bend_point_data[0]), float(bend_point_data[1])
         if economy is not None:
-            # 42 U.S.C. 415(a)(1)(B): bend points scale with AWI(year - 2).
-            ratio = get_avg_wage_index(year - 2, config, economy=economy) / get_avg_wage_index(
-                last_year - 2, config, economy=economy
+            # 42 U.S.C. 415(a)(1)(B): bend points scale with AWI(year - 2), from the unrounded amounts of 1979.
+            from_year = min(ss_config.bend_points)
+            factor = get_avg_wage_index(year - 2, config, economy=economy) / get_avg_wage_index(
+                from_year - 2, config, economy=economy
             )
-            return (bp0 * ratio, bp1 * ratio)
-        # Without an economy, grow the last published bend points by the configured long-run
-        # increase. A 0% increase freezes them at the last published year.
-        rate = ss_config.long_run_bend_point_increase / 100.0
-        for _ in range(last_year, year):
-            bp0 *= 1 + rate
-            bp1 *= 1 + rate
-        return (bp0, bp1)
+        else:
+            # Without an economy, grow the last published bend points by the configured long-run
+            # increase. A 0% increase freezes them at the last published year.
+            from_year = last_year
+            factor = (1 + ss_config.long_run_bend_point_increase / 100.0) ** (year - last_year)
+        first, second = ss_config.bend_points[from_year]
+        # To the nearest dollar, 50 cents up (415(a)(1)(B)(iii)).
+        return (float(math.floor(first * factor + 0.5)), float(math.floor(second * factor + 0.5)))
 
 
 def get_qc_earnings_for_year(
@@ -331,13 +331,13 @@ class Income(CoveredYear):
             config: Per-model config. Defaults to the packaged defaults.
 
         Returns:
-            The indexed amount for the given year
+            The indexed amount for the given year, to the nearer cent (20 CFR 404.211(d)(3))
         """
         if self.year >= person_age_60_year:
             return self.amount
         else:
             awi_at_60 = get_avg_wage_index(person_age_60_year, config, economy=economy)
-            return self.amount * awi_at_60 / get_avg_wage_index(self.year, config, economy=economy)
+            return round(self.amount * awi_at_60 / get_avg_wage_index(self.year, config, economy=economy), 2)
 
 
 def full_retirement_age(birth_year: int, config: "FinancialConfig | None" = None) -> float:
@@ -412,8 +412,20 @@ class Entitlement(NamedTuple):
 
 
 def _to_the_dime(amount: float) -> float:
-    """``amount`` cut down to a multiple of 10 cents (20 CFR 404.304(f)), as a widow(er)'s benefit is after its reduction."""
+    """``amount`` cut down to a multiple of 10 cents, as a primary insurance amount is, and again after each cost-of-living
+    adjustment (42 U.S.C. 415(a)(1)(A), (i)(2)(A)(ii)). An amount that is one but for binary floating point stays."""
     return math.floor(round(amount * 10, 6)) / 10
+
+
+def _to_the_dollar(amount: float) -> float:
+    """``amount`` cut down to a whole dollar, as average monthly earnings and every monthly benefit are (42 U.S.C. 415(e)(2),
+    (g); 20 CFR 404.211(f)(3), 404.304(f)). An amount that is one but for binary floating point stays."""
+    return float(math.floor(round(amount, 6)))
+
+
+def _average_monthly(indexed_earnings: Iterable[float], years: int) -> float:
+    """The average a month of the highest ``years`` years of ``indexed_earnings``, cut down to the dollar."""
+    return _to_the_dollar(sum(sorted(indexed_earnings, reverse=True)[:years]) / (years * 12))
 
 
 class SurvivorBenefit:
@@ -484,7 +496,7 @@ class SurvivorBenefit:
                 self.claim._attained_period(self.claim.model.config.social_security.survivor_min_age),
             )
         amount, limit = self.deceased.survivor_amounts(pia, self.death_period)
-        return _to_the_dime(min(amount * self.reduction_factor(), limit))
+        return _to_the_dollar(min(amount * self.reduction_factor(), limit))
 
 
 class SocialSecurity(LifeModelAgent):
@@ -809,12 +821,10 @@ class SocialSecurity(LifeModelAgent):
         if through is not None:
             history = [x for x in history if x.year <= through]
 
-        # Pick the highest 35 values from the list
+        # Average the highest 35 values of the list
         index_year = basis.eligibility_year - 2
         indexed_earnings = [x.get_indexed_amount(index_year, config, self.model.economy) for x in history]
-        highest_earnings = sorted(indexed_earnings, reverse=True)[: basis.years]
-
-        return round(sum(highest_earnings) / (basis.years * 12))
+        return _average_monthly(indexed_earnings, basis.years)
 
     def _formula_pia(self, aime: float, year_of_age_62: int) -> float:
         """The PIA formula (the bend points of the year the person turns 62) on ``aime``, truncated to the dime."""
@@ -822,7 +832,7 @@ class SocialSecurity(LifeModelAgent):
         pia = min(aime, bend_points[0]) * 0.9
         pia += min(max(0, aime - bend_points[0]), bend_points[1] - bend_points[0]) * 0.32
         pia += max(0, aime - bend_points[1]) * 0.15
-        return int(pia * 10) / 10.0
+        return _to_the_dime(pia)
 
     def statement_assumed_history(self) -> list[Income]:
         """The earnings record an SSA statement's estimate assumes: the statement's history plus, for every
@@ -1017,11 +1027,10 @@ class SocialSecurity(LifeModelAgent):
         computation_years = max(2, year_of_age_62 - 1 - first + 1 - 5)
 
         def formula_pia(record: "list[Income]") -> float:
-            indexed = sorted((x.get_indexed_amount(published, config, economy) for x in record), reverse=True)
-            aime = round(sum(indexed[:computation_years]) / (computation_years * 12))
-            return self._formula_pia(aime, year_of_age_62)
+            indexed = [x.get_indexed_amount(published, config, economy) for x in record]
+            return self._formula_pia(_average_monthly(indexed, computation_years), year_of_age_62)
 
-        pro_rata = int(formula_pia(theoretical) * quarters / (4 * computation_years) * 10) / 10.0
+        pro_rata = _to_the_dime(formula_pia(theoretical) * quarters / (4 * computation_years))
         return min(pro_rata, formula_pia(history))
 
     def primary_insurance_amount(self, current_year: int | None = None) -> float:
@@ -1061,21 +1070,19 @@ class SocialSecurity(LifeModelAgent):
                 pia *= get_avg_wage_index(eligibility_year - 2, config, economy=economy) / get_avg_wage_index(
                     self._override_year - 2, config, economy=economy
                 )
-                pia = int(pia * 10) / 10.0
+                pia = _to_the_dime(pia)
                 first_cola_year = eligibility_year
             if self._statement_history:
                 # The estimate assumed work until full retirement age: scale it for the years not worked.
-                pia = int(pia * self.override_scale(basis, through) * 10) / 10.0
+                pia = _to_the_dime(pia * self.override_scale(basis, through))
         else:
-            # Round to the nearest lowest dime
             aime = self.get_aime(basis=basis, through=through)
             pia = self._formula_pia(aime, eligibility_year)
             if aime == 0 and self.model.multi_country:
                 pia = self._totalized_pia(eligibility_year, through)
             first_cola_year = eligibility_year
         for cola_year in range(first_cola_year, current_year):
-            # This rounding seems to match the SSA's rounding (truncating to nearest lower dime)
-            pia = int(pia * (1 + get_cost_of_living_adj(cola_year, config, economy=economy) / 100.0) * 10) / 10.0
+            pia = _to_the_dime(pia * (1 + get_cost_of_living_adj(cola_year, config, economy=economy) / 100.0))
         return pia
 
     def get_pia(self, current_year: int | None = None, month: int | None = None) -> float:
@@ -1087,14 +1094,12 @@ class SocialSecurity(LifeModelAgent):
             month: The month of it (default this one): the delayed credits can change within the first year
 
         Returns:
-            The person's PIA, adjusted for the claiming age (early reduction or delayed credits)
+            The person's PIA, adjusted for the claiming age (early reduction or delayed credits), in whole dollars
         """
         year = current_year or self.model.year
         # Apply early/delayed retirement credits
         pia = self.primary_insurance_amount(year) * self.claim_adjustment((year, month or self.model.month))
-
-        # Round to the nearest cent
-        return round(pia, 2)
+        return _to_the_dollar(pia)
 
     def spousal_amount(self) -> float:
         """This month's spousal benefit (0 unless ``spousal_benefit`` and both spouses are claiming)."""
@@ -1106,18 +1111,18 @@ class SocialSecurity(LifeModelAgent):
             return 0.0
         percent = self.model.config.social_security.spousal_benefit_percent
         own = self._pia_of_the_year() if self.is_entitled else 0.0
-        half = percent / 100 * worker._pia_of_the_year()
+        half = _to_the_dime(percent / 100 * worker._pia_of_the_year())
         if half <= own:
             return 0.0
         # The person's own benefit is taken off with its delayed credits, but before a reduction for age (42 U.S.C.
         # 402(k)(3)(A), (w)(1); 20 CFR 404.407(a)).
-        excess = half - own * max(1.0, self.claim_adjustment())
+        excess = half - _to_the_dime(own * max(1.0, self.claim_adjustment()))
         start = max(self.claim_period, worker.entitlement_period)
         fra = self._fra_period()
         months_early = max(0, (fra[0] * 12 + fra[1]) - (start[0] * 12 + start[1]))
         if (self.model.year, self.model.month) >= fra:
             months_early -= self.months_charged_in(start, fra)  # as in ``claim_adjustment``
-        return round(max(0.0, excess) * spousal_reduction_factor(months_early), 2)
+        return _to_the_dollar(max(0.0, excess) * spousal_reduction_factor(months_early))
 
     def _pia_of_the_year(self) -> float:
         """This year's PIA, computed once it is not 0 (a run's last credit can come within a year)."""
@@ -1130,12 +1135,13 @@ class SocialSecurity(LifeModelAgent):
         return pia
 
     def own_benefit(self) -> float:
-        """This month's own benefit: the year's PIA adjusted for the claim age."""
-        return round(self.get_early_delayed_pia(self._pia_of_the_year()), 2)
+        """This month's own benefit: the year's PIA adjusted for the claim age, in whole dollars."""
+        return _to_the_dollar(self.get_early_delayed_pia(self._pia_of_the_year()))
 
     def monthly_benefit(self) -> float:
         """This month's benefit: the own one once it has started or a larger survivor benefit, plus any spousal
-        benefit."""
+        benefit. Each is in whole dollars (42 U.S.C. 415(g)). The law takes a Medicare Part B premium off first; here the
+        premium is a bill of its own, so what is left after it can differ by up to a dollar."""
         own = self.own_benefit() if self.is_entitled else 0.0
         return max(own, self.survivor_floor) + self.spousal_amount()
 
@@ -1168,8 +1174,6 @@ class SocialSecurity(LifeModelAgent):
             self._benefits_by_month[self.model.month] = benefit
             if self.withholding_due > 0:
                 withheld = min(benefit, self.withholding_due)
-                if benefit - withheld < 0.005:  # all but a rounding residue of the sums due
-                    withheld = benefit
                 self.withholding_due = snap_money(max(0.0, self.withholding_due - withheld))
                 self.stat_benefits_withheld = snap_money(self.stat_benefits_withheld + withheld)
                 benefit -= withheld
@@ -1234,10 +1238,10 @@ class SocialSecurity(LifeModelAgent):
             benefits = at_work
         # The earnings to the end of the year, or to the month before full retirement age.
         earnings = self._earnings_by_month[max(m for m in self._earnings_by_month if (year, m) < fra)]
-        excess = max(0.0, earnings - exempt) / ratio
+        excess = _to_the_dollar(max(0.0, earnings - exempt) / ratio)  # (f)(3)
         withheld = 0.0
         for month, benefit in sorted(benefits.items()):
-            if excess - withheld < 0.005:
+            if withheld >= excess:
                 break
             withheld += min(benefit, excess - withheld)
             self.months_charged.append((year, month))
