@@ -465,7 +465,7 @@ Builds: `BankAccount`.
 | `company` | string |  | `"Bank"` | `BankAccount.company` | Bank name. |
 | `type` | string |  | `"Checking"` | `BankAccount.type` | Account type label (Checking, Savings, ...). |
 | `balance` | number | money | `0.0` | `BankAccount.balance` | Balance at the as-of date. |
-| `interest_pct` | number \\| `"economy"` | percent | `"economy"` | `BankAccount.interest_rate` | Annual interest rate (APR, compounded per 'compounding'); 'economy' (the core default) earns the economy's cash yield, an effective annual rate (APY). Interest is taxed as ordinary income. |
+| `interest_pct` | number \\| `"economy"` | percent | `"economy"` | `BankAccount.interest_rate` | Annual interest rate (APR, compounded per 'compounding'); 'economy' (the core default) earns the economy's cash yield in the account's currency, an effective annual rate (APY). Enter 0 for a checking account that pays nothing. Interest is taxed as ordinary income. |
 | `primary` | boolean |  | `False` |  | Receives income and pays bills first. Exactly one per person when they have several bank accounts; otherwise the first in canonical order is primary. |
 | `compounding` | `"monthly"` \\| `"annual"` (optional) |  | — | `BankAccount.compounding` | How a stated interest_pct compounds: 'monthly' (an APR) or 'annual' (enter an APY). Defaults to the configured convention. The economy's yield does not use it. |
 | `reserve` | boolean |  | `False` | `BankAccount.reserve` | An emergency reserve: income is not deposited here and the waterfall draws it only after every other source. |

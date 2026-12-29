@@ -60,6 +60,7 @@ the results with explicit assumptions. You do not need to read `src/`. Reference
      without a `healthcare` block; long-term care needs `healthcare.long_term_care: true` (an `ltc`
      policy pays nothing without it), and `medicaid: true` lets Medicaid pay care after spend-down.
    - **Surplus cash** stays in the bank at its yield unless a `savings_policy` sweeps it.
+   - **Checking accounts** that pay nothing need `interest_pct: 0`: without a rate an account earns the economy's 3%.
    - **Joint accounts**: list a joint checking or brokerage account once with `joint: true` (the
      other spouse then needs no bank account of their own).
    - **SSA estimates assume work until full retirement age**: in the person's

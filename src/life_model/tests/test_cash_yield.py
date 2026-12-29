@@ -5,18 +5,33 @@
 
 """What cash earns without a rate of its own: the economy's cash yield, in the account's own currency.
 
+**The default.** Cash earns 3% a year. In 2026 a Texan with no other income and 1,000,000 dollars in the bank earns
+**30,000.00** of interest. After the single standard deduction of 16,100 that is 13,900 of taxable income, taxed 10% to
+12,400 (1,240) and 12% on the other 1,500 (180): **1,420.00**. The account ends the year at 1,030,000 - 1,420 =
+**1,028,580.00**. An account that states 0 stays at 1,000,000.
+
+**The floor.** A month's draw is normal around 3%'s monthly rate, 0.24663%, with a standard deviation of 0.5% / sqrt(12)
+= 0.14434%, and is never below zero. The mean of such a draw is m x N(m/s) + s x n(m/s) = 0.24921%, so a year averages
+**3.03%** and not 3%.
+
 **Another currency.** With a dollar yield of 3% and a ZZD yield of 5%, 100,000 dollars earn **3,000.00** dollars in a
 year and 40,000 ZZD earn **2,000.00** ZZD. In a currency the economy has no series for, an account without a stated rate
 earns nothing, and the validator says so.
 """
 
+import math
+import statistics
 import unittest
 
 from ..account.bank import BankAccount
 from ..config.financial_config import FinancialConfig
+from ..config.models import CurrencyEconomyConfig, StochasticEconomyConfig
+from ..config.scenarios import get_scenario
+from ..countries.us.agents.roth_ira import RothIRA
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
+from ..spec import EXAMPLES, build_model, load_example, to_data
 from ..spec import schema as s
 from ..spec.validate import validate_spec
 from .helpers import run_months
@@ -35,6 +50,69 @@ def _config(**economy) -> FinancialConfig:
 def _person(**economy) -> Person:
     model = LifeModel(start_year=2026, end_year=2030, seed=3, config=_config(**economy))
     return Person(Family(model), "Test Person", 30, 65, Spending(model, base_annual=0))
+
+
+class TestTheDefault(unittest.TestCase):
+    def _texan(self, **bank) -> tuple[LifeModel, Person]:
+        model = LifeModel(start_year=2026, end_year=2026, checks="strict")
+        person = Person(Family(model), "Tex", 40, 65, Spending(model, base_annual=0), state="TX")
+        BankAccount(person, company="Bank", balance=1_000_000, **bank)
+        model.run()
+        return model, person
+
+    def test_a_year_of_interest_and_its_tax(self):
+        model, person = self._texan()
+        tax_return = person.tax_returns[2026]
+        self.assertAlmostEqual(sum(e.amount for e in model.ledger if e.kind == "interest"), 30_000.00, places=2)
+        self.assertAlmostEqual(tax_return.taxable_income, 13_900.00, places=2)
+        self.assertAlmostEqual(tax_return.federal_tax, 1_420.00, places=2)
+        self.assertAlmostEqual(person.bank_account_balance, 1_028_580.00, places=2)
+
+    def test_a_checking_account_that_pays_nothing_says_so(self):
+        _, person = self._texan(interest_pct=0)
+        self.assertEqual(person.bank_account_balance, 1_000_000)
+
+    def test_every_source_of_the_default_agrees(self):
+        packaged = FinancialConfig().economy
+        self.assertEqual((packaged.cash_yield, packaged.stochastic.cash_yield_mean), (3.0, 3.0))
+        # A currency's block without a cash yield has the same default, as for every other series.
+        self.assertEqual((CurrencyEconomyConfig().cash_yield, StochasticEconomyConfig().cash_yield_mean), (3.0, 3.0))
+
+    def test_the_cash_of_an_allocation_earns_it_too(self):
+        person = _person()
+        fund = RothIRA(person, balance=100_000, allocation={"cash": 100})
+        run_months(person.model, fund.step)
+        self.assertAlmostEqual(fund.balance, 103_000.00, places=6)
+
+    def test_the_floor_adds_three_hundredths_of_a_point(self):
+        mean, deviation = (1.03 ** (1 / 12) - 1) * 100, 0.5 / math.sqrt(12)
+        normal = statistics.NormalDist()
+        floored = mean * normal.cdf(mean / deviation) + deviation * normal.pdf(mean / deviation)
+        self.assertAlmostEqual(((1 + floored / 100) ** 12 - 1) * 100, 3.03, places=2)
+        economy = LifeModel(start_year=2026, end_year=2027, seed=1, scenario="stochastic").economy
+        drawn = statistics.fmean(economy.cash_yield(year) for year in range(2026, 4026))
+        self.assertAlmostEqual(drawn, 3.03, delta=0.05)  # 2,000 years: a standard error of 0.011
+
+    def test_the_boom_pays_more_than_the_default_and_the_recession_less(self):
+        usual = FinancialConfig().economy.cash_yield
+        boom = get_scenario("boom")["economy"]["paths"]["cash_yield"]
+        recession = get_scenario("recession")["economy"]["paths"]["cash_yield"]
+        self.assertGreater(min(boom.values()), usual)
+        self.assertLess(max(recession.values()), usual)
+
+    def test_a_household_whose_accounts_state_their_rates_is_unchanged(self):
+        # No account of the examples follows the economy, so the default moves none of their results.
+        for name in EXAMPLES:
+            data = to_data(load_example(name))
+            data["meta"]["end_year"] = data["meta"]["start_year"] + 9
+            for mode in ("fixed", "stochastic"):
+                frames = []
+                for rate in (0.0, 3.0):
+                    config = _config(mode=mode, cash_yield=rate, stochastic={"cash_yield_mean": rate})
+                    model = build_model(s.HouseholdSpec.model_validate(data), config=config, seed=5)
+                    frames.append(model.run().model_frame)
+                with self.subTest(example=name, mode=mode):
+                    self.assertTrue(frames[0].equals(frames[1]))
 
 
 class TestAnotherCurrency(unittest.TestCase):

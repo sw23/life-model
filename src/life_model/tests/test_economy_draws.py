@@ -136,7 +136,8 @@ class TestCorrelatedDraws(unittest.TestCase):
             "equity_return": [-0.05851489053026393, 2.004395179271623, 3.4087340184401302],
             "bond_return": [-0.02248456139108762, -0.08934122466721889, 0.5001081441499021],
             "inflation": [0.22009509472493358, 0.16260514919900823, -0.10313056612772564],
-            "cash_yield": [0.10132262316314122, 0.016726528199180263, 0.0],
+            # 3% a year is 0.2466269772 a month, plus the shocks 0.1013226232, 0.0167265282 and -0.1464538978.
+            "cash_yield": [0.34794960039350986, 0.2633535054295489, 0.1001730794789645],
         }
         for name, months in expected.items():
             for want, got in zip(months, model.economy.monthly_rates(name, 2026)[:3], strict=True):

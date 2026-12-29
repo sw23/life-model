@@ -54,8 +54,8 @@ class TestEndOfLifeCosts(unittest.TestCase):
             death_age=80,
         )
         child = Person(family=family, name="Child", age=51, retirement_age=65, spending=Spending(model, base_annual=0))
-        BankAccount(owner=parent, company="Bank", balance=balance)
-        BankAccount(owner=child, company="Bank", balance=0)
+        BankAccount(owner=parent, company="Bank", balance=balance, interest_pct=0)
+        BankAccount(owner=child, company="Bank", balance=0, interest_pct=0)
         if with_medical:
             MedicalCosts(parent)
         model.step_year()
@@ -89,8 +89,8 @@ class TestEndOfLifeCosts(unittest.TestCase):
             birth="1945-07",
         )
         child = Person(family=family, name="Child", age=51, retirement_age=65, spending=Spending(model, base_annual=0))
-        BankAccount(owner=parent, company="Bank", balance=500000)
-        BankAccount(owner=child, company="Bank", balance=0)
+        BankAccount(owner=parent, company="Bank", balance=500000, interest_pct=0)
+        BankAccount(owner=child, company="Bank", balance=0, interest_pct=0)
         MedicalCosts(parent)
         model.step_year()
         self.assertTrue(parent.is_deceased)

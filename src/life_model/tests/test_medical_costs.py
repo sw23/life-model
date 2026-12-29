@@ -20,7 +20,7 @@ def _make_person(model, age, base_spending=0, balance=1_000_000):
     person = Person(
         family=family, name="P", age=age, retirement_age=65, spending=Spending(model, base_annual=base_spending)
     )
-    BankAccount(owner=person, company="Bank", balance=balance)
+    BankAccount(owner=person, company="Bank", balance=balance, interest_pct=0)
     return person
 
 

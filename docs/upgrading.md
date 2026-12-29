@@ -56,6 +56,19 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
 - Benefits of people who turn 60 in 2025 or later are up to about 0.6% lower, as wages grew less in 2025 than projected.
 - Pay above $189,900 is taxed, and counts toward benefits, up to the higher wage base.
 
+### Cash earns 3% by default
+
+A bank account without an `interest_pct`, and the `cash` part of an allocation, earn 3% a year where they earned
+nothing: $100,000 pays $3,000 in the first year, taxed as interest, and grows to $242,726 in 30 years before tax. That is
+the new default of `economy.cash_yield`, and of `economy.stochastic.cash_yield_mean` in Monte Carlo runs, where such cash
+earned about 0.7%. Three-month Treasury bills averaged 3.4% from 1934 to November 2026.
+
+- **A checking account that pays nothing needs `interest_pct: 0`** (`BankAccount(..., interest_pct=0)` in Python).
+- An account that states its rate earns what it did.
+- To have all such cash earn what it did before, in both kinds of run, add one line to the household spec:
+  `economy: {cash_yield_pct: 0, stochastic: {cash_yield_mean_pct: 0}}`.
+- The packaged `boom` scenario pays 5% on cash in 2027-2029 (it was 3%), to stay above the new default.
+
 ### Corrected rules in 0.7.0
 
 - **A home bought at the start of a run** (`purchase: true`, now a `buy_home` event in the first month) is paid for from
@@ -107,7 +120,7 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
 - **A bank account without an `interest_pct`** earns the economy's cash yield, no more: $4,000 in a year on $100,000 at
   4%, where it earned $4,074.15, because the yield, an effective yearly rate, was compounded a second time. In a
   stochastic economy the account now also earns each month's own yield instead of the year's average. An `interest_pct`
-  you state is still an APR, and nothing changes at the default yield of 0%.
+  you state is still an APR.
 - **A bank account in another currency** without an `interest_pct` earns its own currency's cash yield. It earned the
   reporting currency's: with yields of 4% in dollars and 2% in Canadian dollars, C$10,000 earned C$400 in a year and now
   earns C$200. A currency the economy has no series for (`economy.currencies`) pays nothing, and the validator says so

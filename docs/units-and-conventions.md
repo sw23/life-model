@@ -108,7 +108,7 @@ events and **children's cost bands** (see the Child cost bands table in
 | Value | Spec | Core |
 |---|---|---|
 | A number | That percent every year | Same (the explicit argument overrides the economy) |
-| `"economy"` | Follow the simulation economy: inflation for spending, rent and costs; wage growth for salaries; the asset class return for accounts (equity 7%, bonds 3%, cash 0% in the fixed economy); home appreciation (4%) for homes | (spec only) |
+| `"economy"` | Follow the simulation economy: inflation for spending, rent and costs; wage growth for salaries; the asset class return for accounts (equity 7%, bonds 3%, cash 3% in the fixed economy); home appreciation (4%) for homes | (spec only) |
 | `None` | (spec: field not given; see each field's default) | Follow the economy, re-read every year, so path and stochastic economies flow through |
 | `0` | No growth | No growth; this is the **core default** for `Spending` and `Salary` |
 

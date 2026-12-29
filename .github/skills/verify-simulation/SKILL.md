@@ -48,7 +48,7 @@ print(result.explain(2030))
 ```
 
 Remember the silent defaults (AGENTS.md "Known landmines"): `Person` is immortal and files single,
-growth defaults to 0%, cash earns 0% and surplus cash is never invested without a `SavingsPolicy`,
+growth defaults to 0%, cash without a stated rate earns 3% and surplus cash is never invested without a `SavingsPolicy`,
 taxes settle as a December lump without withholding or estimates.
 
 ## 2. Check the invariants

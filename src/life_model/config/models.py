@@ -275,7 +275,7 @@ class StochasticEconomyConfig(StrictModel):
     bond_vol: float = Field(default=5.0, ge=0)
     inflation_mean: float = 3.0
     inflation_vol: float = Field(default=1.5, ge=0)
-    cash_yield_mean: float = 0.0
+    cash_yield_mean: float = 3.0
     cash_yield_vol: float = Field(default=0.5, ge=0)
     home_appreciation_mean: float = 4.0
     home_appreciation_vol: float = Field(default=6.0, ge=0)
@@ -369,7 +369,7 @@ class CurrencyEconomyConfig(StrictModel):
     wage_growth: float = 3.0
     equity_return: float = 7.0
     bond_return: float = 3.0
-    cash_yield: float = 0.0
+    cash_yield: float = 3.0
     home_appreciation: float = 4.0
     # PATH mode: per-rate overrides, e.g. {"equity_return": {2027: -10.0, 2028: -4.0}}. A year key is
     # that year's annual percent; a "YYYY-MM" key is one month's own return (percent for the month).
