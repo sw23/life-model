@@ -110,6 +110,18 @@ class TestSpecErrors(unittest.TestCase):
         self.assertEqual(validate_spec(data), [])
         build_model(spec_of(data), seed=1).run()
 
+    def test_social_security_earnings_over_the_wage_base(self):
+        ss = {"program": "social_security", "claim_age": 70, "fra_from_birth_year": True}
+        history = {1995: 61_201, 1996: 62_700, 2015: 150_000, 2020: 150_000, 2021: 150_000}
+        data = minimal(age=66, jobs=[], public_pensions=[{**ss, "earnings_history": history}])
+        findings = validate_spec(data)
+        self.assertEqual(codes(findings), ["ss_earnings_over_wage_base"])
+        self.assertEqual(findings[0].level, WARNING)
+        self.assertEqual(findings[0].path, "people[0].public_pensions[0].earnings_history")
+        self.assertIn("1995 (61,201, limit 61,200)", findings[0].message)
+        self.assertIn("and 1 more", findings[0].message)
+        self.assertNotIn("1996", findings[0].message)
+
     def test_not_yet_supported_fields_and_kinds(self):
         data = minimal()
         data["people"][0]["birth"] = "1986-04"

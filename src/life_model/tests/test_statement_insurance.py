@@ -422,9 +422,10 @@ class TestSocialSecurityStatement(unittest.TestCase):
     def test_exempt_amounts_follow_the_wage_index_past_the_table(self):
         config = FinancialConfig()
         self.assertEqual(earnings_test_exempt_amounts(2026, config), (24480, 65160))
-        lower, higher = earnings_test_exempt_amounts(2027, config)
-        self.assertGreaterEqual(higher, 65160)
-        self.assertGreaterEqual(lower, 24480)
+        self.assertEqual(earnings_test_exempt_amounts(2027, config), (25560, 67920))
+        lower, higher = earnings_test_exempt_amounts(2028, config)
+        self.assertGreater(higher, 67920)
+        self.assertGreater(lower, 25560)
         self.assertEqual(lower % 120, 0)
 
 

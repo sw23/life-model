@@ -385,6 +385,13 @@ params.standard_deduction.single  # 15750
 params.ss_wage_base  # 176100
 ```
 
+SSA publishes a year's Social Security amounts in October, before the IRS amounts the year's entry needs. The Social
+Security tables (`social_security.avg_wage_index` through 2025, `cost_of_living_adj` through 2026, `bend_points` and
+`earnings_test.exempt_amounts` through 2027) are kept apart from `tax_years` for that reason, and
+`social_security.wage_base` holds the wage base of the years with no entry: 1951 to 2021, which cap an earnings record,
+and 2027 ($192,300). Years after the last published one grow from it, and a year's `ss_wage_base` replaces its amount
+once there is an entry.
+
 ### Credits, deductions and regimes
 
 The 2024-2026 entries also carry (each stamped with its Rev. Proc., IRS notice or OBBBA section):
@@ -401,7 +408,8 @@ The 2024-2026 entries also carry (each stamped with its Rev. Proc., IRS notice o
 | `kiddie_tax` | §1(g) base amount (Form 8814) | Rev. Proc. |
 | `qcd_limit` | §408(d)(8) qualified charitable distribution limit | IRS notices |
 | `ltc_premium_limits` | §213(d)(10) long-term care premium limits by age | Rev. Proc. |
-| `compensation_limit` | §401(a)(17) (caps the pay a SEP / solo 401(k) contribution is figured on) | IRS notices |
+| `compensation_limit` | §401(a)(17): caps the year's pay an employer match or a SEP / solo 401(k) contribution is figured on (from 2022) | IRS notices |
+| `roth_catch_up_wage_threshold` | §414(v)(7): wages from the employer the year before above which a year's catch-up deferrals must be Roth ($150,000 for 2026; no rule before 2026) | IRS Notice 2025-67; Notice 2023-62 |
 
 `FinancialConfig.year_view` copies them onto `tax.federal` for the year. They have no static mirror
 (read them through `model.year_config`), and a config without them, such as the frozen test fixture,
@@ -413,14 +421,14 @@ SECURE 2.0 §103), the credit for other dependents and the additional child tax 
 (`dependents.odc_per_dependent`, `actc_earned_income_threshold`), and self-employment tax
 (`tax.self_employment`). Past 2026 each indexed amount is scaled by inflation and rounded the way its
 statute rounds the yearly adjustment (EITC amounts to $10, IRA ranges down to $1,000, the student-loan
-range down to $5,000, AMT amounts to $100, the QCD limit down to $1,000, the compensation limit down
-to $5,000; see `life_model/config/financial_config.py`).
+range down to $5,000, AMT amounts to $100, the QCD limit down to $1,000, the compensation limit and the
+Roth catch-up wage threshold down to $5,000; see `life_model/config/financial_config.py`).
 
 **Refreshing them** (add these rows to the annual refresh): the Rev. Proc. sections on the earned
 income credit (§32), AMT exemptions (§55), the kiddie tax (§1(g)), qualified business income
 (§199A), long-term care premiums (§213(d)(10)) and education loan interest (§221); the IRS
-retirement-limits notice for the IRA and Roth phase-outs, saver's credit ceilings, the QCD limit and
-§401(a)(17). The §25A phase-outs, §21/§129 amounts and the 2026 charitable rules are statutory.
+retirement-limits notice for the IRA and Roth phase-outs, saver's credit ceilings, the QCD limit,
+§401(a)(17) and the §414(v)(7) Roth catch-up wage threshold. The §25A phase-outs, §21/§129 amounts and the 2026 charitable rules are statutory.
 
 ### Payroll and contribution limits
 
@@ -447,8 +455,9 @@ and an overlay that still sets them is accepted for one release.
 
 `tax_year(year)` never fails for an out-of-range year; it projects:
 
-- **Before the earliest published year** → the earliest entry's values.
-- **After the latest published year** → frozen at the latest entry's values.
+- **Before the earliest published year** → the earliest entry's values, with the year's own wage base.
+- **After the latest published year** → frozen at the latest entry's values (the wage base at the latest in
+  `social_security.wage_base`, when that is newer).
 - **A gap within the range** → the most recent published year at or before the
   requested year.
 
@@ -511,9 +520,21 @@ Contribution limits are enforced per person per year and reset at year end:
 - `retirement.job_401k_contrib_limit` — the 402(g) elective-deferral limit (`base`, plus
   `catch_up_amount` from `catch_up_age`, or the larger `super_catch_up_amount` at ages 60-63), shared
   across all of a person's jobs, and the 415(c) `annual_additions_limit` that caps employee plus
-  employer money (including after-tax contributions) per plan. A `max` election is the room the year
-  has left over the plan pay of the job's paychecks left (this month's included): set in January it is
-  the limit over the year's pay, set mid-year it still reaches the limit by December when pay allows.
+  employer money (including after-tax contributions) per plan. Catch-up deferrals, those into a plan
+  above `base`, are outside the 415(c) limit (§414(v)(3)(A)). The rest share it in this order: the
+  deferrals, the match, then after-tax contributions, which leave room for the deferrals and the match
+  still to come that year at the current pay and elections. If more of them come (a deferral raised late in
+  the year), after-tax money is returned. A `max` election is the room the year has left over the plan pay
+  of the job's paychecks left (this month's included): set in January it is the limit over the year's pay,
+  set mid-year it still reaches the limit by December when pay allows.
+- The employer match counts the year's plan pay up to `compensation_limit`. Without a true-up it stops with the
+  paycheck in which the year's pay reaches the limit; the deferrals go on.
+- From 2026 the catch-up of someone whose job paid more than `roth_catch_up_wage_threshold` in payroll wages the year
+  before is Roth: their pre-tax deferrals into the plan stop at `base`, and the rest goes to the Roth bucket, as a plan
+  treats it (26 CFR 1.414(v)-2(c)(3)(i)(B)). Every modeled 401(k) takes Roth deferrals. (In a plan that does not, the law
+  allows these employees no catch-up: give them a contribution within `base`.) The wages are those the job paid in the
+  run, so the rule starts in a run's second year, as in the second year with a new employer; a run that starts mid-year
+  counts only the months it simulated. A solo 401(k) is not affected, since a business's profit is not wages.
 - `retirement.ira.contribution_limit` — one limit shared by a person's Roth and Traditional
   IRAs, plus the year's `limit_ira_catch_up` from age 50.
 - `accounts.hsa` — `contribution_limit` (self-only) or `contribution_limit_family`, plus

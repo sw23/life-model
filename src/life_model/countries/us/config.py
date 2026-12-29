@@ -564,8 +564,10 @@ class FederalTaxConfig(StrictModel):
     kiddie_tax: KiddieTaxYear | None = None
     qcd_limit: float | None = Field(default=None, ge=0)
     ltc_premium_limits: list[LTCPremiumLimit] | None = None
-    #: §401(a)(17) compensation limit (caps the pay a SEP / solo 401(k) contribution is figured on).
+    #: §401(a)(17) compensation limit (caps the pay an employer match or a SEP / solo 401(k) contribution is figured on).
     compensation_limit: float | None = Field(default=None, ge=0)
+    #: §414(v)(7) Roth catch-up wage threshold (see the field of ``YearlyTaxParameters``).
+    roth_catch_up_wage_threshold: float | None = Field(default=None, ge=0)
     # Withholding, premium tax credit and qualifying-relative limit (year-indexed, copied from ``tax_years``).
     withholding: WithholdingYear | None = None
     premium_tax_credit: PremiumTaxCreditYear | None = None
@@ -1040,8 +1042,8 @@ def _default_fra_table() -> list[list[int]]:
 
 
 def _default_earnings_test() -> dict[int, list[int]]:
-    # vintage: 2026, source: SSA OACT "Exempt Amounts Under the Earnings Test" (ssa.gov/oact/cola/rtea.html,
-    # web.archive.org capture of 2026-01-01): [lower, higher] annual exempt amounts.
+    # vintage: 2027, source: SSA OACT "Exempt Amounts Under the Earnings Test" (ssa.gov/oact/cola/rtea.html,
+    # web.archive.org capture of 2026-01-01), 2027 from 91 FR 67380 (26 October 2026): [lower, higher] annual exempt amounts.
     return {
         2000: [10080, 17000], 2001: [10680, 25000], 2002: [11280, 30000], 2003: [11520, 30720],
         2004: [11640, 31080], 2005: [12000, 31800], 2006: [12480, 33240], 2007: [12960, 34440],
@@ -1050,6 +1052,7 @@ def _default_earnings_test() -> dict[int, list[int]]:
         2016: [15720, 41880], 2017: [16920, 44880], 2018: [17040, 45360], 2019: [17640, 46920],
         2020: [18240, 48600], 2021: [18960, 50520], 2022: [19560, 51960], 2023: [21240, 56520],
         2024: [22320, 59520], 2025: [23400, 62160], 2026: [24480, 65160],
+        2027: [25560, 67920],
     }  # fmt: skip
 
 
@@ -1100,6 +1103,8 @@ class SocialSecurityConfig(StrictModel):
     avg_wage_index: dict[int, float]
     cost_of_living_adj: dict[int, float]
     bend_points: dict[int, list[int]]
+    # Contribution and benefit base of years without a ``tax_years`` entry (whose ``ss_wage_base`` wins).
+    wage_base: dict[int, int] = Field(default_factory=dict)
 
     # Provisional-income taxation of benefits
     benefit_taxation: SocialSecurityBenefitTaxationConfig
@@ -1357,6 +1362,9 @@ class YearlyTaxParameters(StrictModel):
     qcd_limit: float | None = Field(default=None, ge=0)
     ltc_premium_limits: list[LTCPremiumLimit] | None = None
     compensation_limit: float | None = Field(default=None, ge=0)
+    #: IRC §414(v)(7): the wages from the employer in the year before above which this year's catch-up contributions
+    #: must be Roth. None (before 2026): they may be pre-tax.
+    roth_catch_up_wage_threshold: float | None = Field(default=None, ge=0)
     # Payroll and contribution limits. Each optional: None leaves the limit off.
     #: IRC §414(v)(2)(E) catch-up for ages 60-63 (2025+).
     limit_401k_catch_up_60_63: int | None = Field(default=None, ge=0)
@@ -1522,6 +1530,7 @@ YEAR_ONLY_FEDERAL_FIELDS = (
     "qcd_limit",
     "ltc_premium_limits",
     "compensation_limit",
+    "roth_catch_up_wage_threshold",
     "withholding",
     "premium_tax_credit",
     "qualifying_relative_income_limit",
@@ -1613,6 +1622,9 @@ def _project_credit_params(data: dict, factor: float, round_to) -> None:
             row["limit"] = near(row["limit"], 10)  # §213(d)(10)(B): nearest $10
     if data.get("compensation_limit") is not None:
         data["compensation_limit"] = down(data["compensation_limit"], 5000)  # §401(a)(17)(B): down to $5,000
+    if data.get("roth_catch_up_wage_threshold") is not None:
+        # §414(v)(7)(E): down to $5,000
+        data["roth_catch_up_wage_threshold"] = down(data["roth_catch_up_wage_threshold"], 5000)
     # Withholding tables are derived from the projected brackets and standard deduction
     # (``tax.payments.withholding_table``); the Step 1g amounts and supplemental rates are fixed.
     if data.get("withholding") is not None:
@@ -1715,7 +1727,31 @@ class USConfigModel(BaseFinancialConfigModel, CountryConfigModel):
             params = self.project_tax_params(params, inflation_factor)
         if year > published_years[-1] and params.salt is not None:
             params = params.model_copy(update={"salt": self._statutory_salt(params.salt, published_years[-1], year)})
+        wage_base = (
+            None if year in table else self._published_wage_base(year, published_years[-1], inflation_factor or 1.0)
+        )
+        if wage_base is not None:
+            params = params.model_copy(update={"ss_wage_base": wage_base})
         return params
+
+    def _published_wage_base(self, year: int, last_year: int, inflation_factor: float) -> int | None:
+        """The wage base of a ``year`` without a ``tax_years`` entry, from ``social_security.wage_base``; None when that
+        has none for it. ``last_year`` is the last entry's.
+
+        A year past the latest published base grows from it, to the nearest $300 and never lower (42 U.S.C. 430(a)).
+        ``inflation_factor`` runs from ``last_year``, so the growth since the published base is its share of those
+        years at their average rate: exact when inflation is constant.
+        """
+        bases = self.social_security.wage_base
+        if year in bases or year < last_year:
+            return bases.get(year)
+        published = [y for y in bases if last_year < y <= year]
+        if not published:
+            return None
+        latest = max(published)
+        base = bases[latest]
+        growth = inflation_factor ** ((year - latest) / (year - last_year))
+        return max(base, round(base * growth / 300) * 300)
 
     def _statutory_salt(self, last: SaltCapYear, last_year: int, year: int) -> SaltCapYear:
         """The SALT cap of a year after the table: the statute's schedule, not inflation

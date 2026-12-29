@@ -734,7 +734,8 @@ social_security:
   # Retirement earnings test before FRA: withhold $1 per $2 over the lower exempt amount ($1 per $3 over the
   # higher one in the year FRA is reached, counting earnings before that month). Past the table: base monthly
   # amount x AWI(year - 2) / AWI(base year), rounded to $10, never lower than the prior year, x 12.
-  # vintage: 2026, source: SSA OACT rtea.html and rtdet.html (web.archive.org captures 2026-01-01)
+  # vintage: 2027, source: SSA OACT rtea.html and rtdet.html (web.archive.org captures 2026-01-01); 2027 from
+  # 91 FR 67380 (26 October 2026)
   earnings_test:
     exempt_amounts:
       2000: [10080, 17000]
@@ -764,6 +765,7 @@ social_security:
       2024: [22320, 59520]
       2025: [23400, 62160]
       2026: [24480, 65160]
+      2027: [25560, 67920]
     lower_base_monthly: 670.0  # 1994 monthly exempt amount
     lower_base_awi_year: 1992
     higher_base_monthly: 2500.0  # 2002 monthly exempt amount
@@ -776,13 +778,12 @@ social_security:
   qc_avg_wage_index_1976: 9226.48
 
   # Configuration for extrapolation beyond available data
-  last_avg_wage_index_year: 2024
-  last_avg_wage_index_increase: 4.84
-  last_cost_of_living_adj_year: 2025
-  last_bend_points_year: 2026
-  # Long-run assumptions applied beyond the published tables. A long-run COLA equal to the last
-  # published value and a 0% bend-point increase keep projected benefits flat past the table.
-  long_run_cost_of_living_adj: 2.8  # percentage; matches the last published (2025) COLA
+  last_avg_wage_index_year: 2025
+  last_avg_wage_index_increase: 4.23
+  last_cost_of_living_adj_year: 2026
+  last_bend_points_year: 2027
+  # Long-run assumptions applied beyond the published tables, for years without a realized economy rate.
+  long_run_cost_of_living_adj: 2.8  # percentage; an assumption, not the last published COLA
   long_run_bend_point_increase: 0.0  # percentage; 0 == freeze bend points at last published year
 
   # Provisional-income taxation of benefits (IRS Pub. 915). Thresholds are statutory and are
@@ -797,6 +798,7 @@ social_security:
 
   # Average Wage Index Series
   # https://www.ssa.gov/OACT/COLA/awiseries.html
+  # vintage: 2025, source: 91 FR 67380 (26 October 2026)
   avg_wage_index:
     1951: 2799.16
     1952: 2973.32
@@ -872,9 +874,11 @@ social_security:
     2022: 63795.13
     2023: 66621.80
     2024: 69846.57
+    2025: 72800.33
 
   # Cost of Living Adjustments (COLA) for each year, as a percentage
   # https://www.ssa.gov/oact/COLA/colaseries.html
+  # vintage: 2026 (effective with December's benefit), source: 91 FR 67380 (26 October 2026)
   cost_of_living_adj:
     1975: 8.0
     1976: 6.4
@@ -927,9 +931,11 @@ social_security:
     2023: 3.2
     2024: 2.5
     2025: 2.8
+    2026: 3.6
 
   # Bend Points used to calculate the Primary Insurance Amount (PIA)
   # https://www.ssa.gov/oact/COLA/bendpoints.html
+  # vintage: 2027, source: 91 FR 67380 (26 October 2026)
   # Format: [first_bend_point, second_bend_point]
   bend_points:
     1979: [180, 1085]
@@ -980,6 +986,86 @@ social_security:
     2024: [1174, 7078]
     2025: [1226, 7391]
     2026: [1286, 7749]
+    2027: [1340, 8077]
+
+  # Contribution and benefit base of the years without a tax_years entry: those before the first, which cap an earnings
+  # record, and any after the last, as SSA publishes a year's base in October, before the IRS amounts its entry needs.
+  # An entry's ss_wage_base replaces the year's amount here.
+  # vintage: 1951-2021 final, source: 20 CFR 404.1047 (through 1992), SSA OACT cbb.html; 2027: 91 FR 67380 (26 October
+  # 2026). From 1995 a test recomputes each from the wage index (42 U.S.C. 430(b)).
+  wage_base:
+    1951: 3600
+    1952: 3600
+    1953: 3600
+    1954: 3600
+    1955: 4200
+    1956: 4200
+    1957: 4200
+    1958: 4200
+    1959: 4800
+    1960: 4800
+    1961: 4800
+    1962: 4800
+    1963: 4800
+    1964: 4800
+    1965: 4800
+    1966: 6600
+    1967: 6600
+    1968: 7800
+    1969: 7800
+    1970: 7800
+    1971: 7800
+    1972: 9000
+    1973: 10800
+    1974: 13200
+    1975: 14100
+    1976: 15300
+    1977: 16500
+    1978: 17700
+    1979: 22900
+    1980: 25900
+    1981: 29700
+    1982: 32400
+    1983: 35700
+    1984: 37800
+    1985: 39600
+    1986: 42000
+    1987: 43800
+    1988: 45000
+    1989: 48000
+    1990: 51300
+    1991: 53400
+    1992: 55500
+    1993: 57600
+    1994: 60600
+    1995: 61200
+    1996: 62700
+    1997: 65400
+    1998: 68400
+    1999: 72600
+    2000: 76200
+    2001: 80400
+    2002: 84900
+    2003: 87000
+    2004: 87900
+    2005: 90000
+    2006: 94200
+    2007: 97500
+    2008: 102000
+    2009: 106800
+    2010: 106800
+    2011: 106800
+    2012: 110100
+    2013: 113700
+    2014: 117000
+    2015: 118500
+    2016: 118500
+    2017: 127200
+    2018: 128400
+    2019: 132900
+    2020: 137700
+    2021: 142800
+    2027: 192300
 
 accounts:
   hsa:
@@ -1234,6 +1320,8 @@ tax_years:
     # vintage: 2022, source: IRS Rev. Proc. 2021-45 (the 2022 inflation adjustments) (IRC §911(b)(2)(D), foreign earned income exclusion)
     foreign_earned_income_exclusion: 112000
     rmd_start_age: 73
+    # vintage: 2022, source: IRS Notice 2021-61 (§401(a)(17) compensation limit)
+    compensation_limit: 305000
     # vintage: 2022, source: IRS Rev. Proc. 2021-45 §3.03 (MFS set explicitly: its 15% bound is not always half the
     # joint one)
     capital_gains:
@@ -1295,6 +1383,8 @@ tax_years:
     # vintage: 2023, source: IRS Rev. Proc. 2022-38 (IRC §911(b)(2)(D), foreign earned income exclusion)
     foreign_earned_income_exclusion: 120000
     rmd_start_age: 73
+    # vintage: 2023, source: IRS Notice 2022-55 (§401(a)(17) compensation limit)
+    compensation_limit: 330000
     # vintage: 2023, source: IRS Rev. Proc. 2022-38 §3.03 (MFS set explicitly: its 15% bound is not always half the
     # joint one)
     capital_gains:
@@ -1682,6 +1772,9 @@ tax_years:
                          {max_age: 70, limit: 4960}, {max_age: 200, limit: 6200}]
     # vintage: 2026, source: IRS Notice 2025-67 (§401(a)(17) compensation limit)
     compensation_limit: 360000
+    # vintage: 2026, source: IRS Notice 2025-67 (IRC §414(v)(7): 2025 wages above it make 2026 catch-ups Roth; not
+    # applied before 2026, IRS Notice 2023-62)
+    roth_catch_up_wage_threshold: 150000
     # vintage: 2026, source: IRS Pub. 15-T (2026) Worksheet 1A (Step 1g) and the annual percentage method tables
     # (standard and Form W-4 Step 2 checkbox; rows [column A, column C, column D]); Pub. 15 (2026) section 7
     # (supplemental wages 22%, 37% over $1,000,000); Additional Medicare Tax withheld over $200,000 per employer.
