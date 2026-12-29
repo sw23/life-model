@@ -874,7 +874,11 @@ class Job(SpecModel):
     _OMIT_WHEN_NONE = ("espp", "remote_from", "detached", "covered_by_agreement")
 
     id: Identifier | None = _id_field("job")
-    company: str = spec_field(description="Employer name.", core="Job.company")
+    company: str = spec_field(
+        description="Employer name. A person's jobs with the same name in the same country are one employer: payroll "
+        "maximums, such as the Social Security wage base, count their pay together.",
+        core="Job.company",
+    )
     role: str = spec_field("Employee", description="Job title.", core="Job.role")
     salary_annual: NonNegativeMoney = spec_field(description="Base salary.", unit="money/year", core="Salary.base")
     raise_pct: GrowthPct = spec_field(

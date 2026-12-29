@@ -49,8 +49,8 @@ def _foreign(pay: Pay) -> bool:
 
 
 def _pay_in_usd(job: "Job", pay: Pay) -> Pay:
-    """``pay``'s amounts in dollars at the month's rate (the earlier amounts too: the year's wages and
-    supplemental wages so far, for the wage base and the supplemental threshold)."""
+    """``pay``'s amounts in dollars at the month's rate (the earlier amounts too: the year's and the month's wages and
+    supplemental wages so far)."""
     rate = job.model.fx.rate(pay.currency, USD)
     return Pay(
         pay.regular * rate,
@@ -59,6 +59,9 @@ def _pay_in_usd(job: "Job", pay: Pay) -> Pay:
         pay.prior_payroll_wages * rate,
         pay.prior_supplemental * rate,
         USD,
+        separate=pay.separate,
+        month_regular=pay.month_regular * rate,
+        month_supplemental=pay.month_supplemental * rate,
     )
 
 
@@ -153,7 +156,8 @@ def _income_tax_withheld_usd(job: "Job", pay: Pay) -> WithheldTax:
     status = us_filing_status(owner)
     if status.name == "SINGLE":
         status = unmarried_status(owner) or status
-    federal = federal_withholding(pay.regular, policy, w4_status(status), config)
+    # A payment beside the paycheck has no regular wages: the Form W-4's monthly amounts are the paycheck's.
+    federal = 0.0 if pay.separate else federal_withholding(pay.regular, policy, w4_status(status), config)
     federal += supplemental_withholding(pay.supplemental, pay.prior_supplemental, config)
     state = owner.state
     state_tax = state_withholding_monthly(

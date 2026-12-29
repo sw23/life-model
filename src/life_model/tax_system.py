@@ -629,9 +629,12 @@ class Pay:
 
     * ``regular`` / ``supplemental``: the payment's taxable regular and supplemental (bonus, vest) wages;
     * ``payroll_wages``: the wages payroll contributions are figured on (gross less the cafeteria-plan items);
-    * ``prior_payroll_wages``: the payroll wages this employer paid the worker earlier in the year (a yearly
-      maximum applies per employer);
-    * ``prior_supplemental``: this employer's supplemental wages earlier in the year.
+    * ``prior_payroll_wages``: the payroll wages this employer paid the worker earlier in the year, for whichever job
+      (a yearly maximum applies per employer);
+    * ``prior_supplemental``: this employer's supplemental wages earlier in the year;
+    * ``separate``: whether the payment is made beside the month's paycheck (a vest) and is not the paycheck itself;
+    * ``month_regular`` / ``month_supplemental``: for a separate payment, the taxable regular and supplemental wages the
+      job has paid earlier in the month (its paycheck).
     """
 
     regular: float
@@ -640,6 +643,9 @@ class Pay:
     prior_payroll_wages: float = 0.0
     prior_supplemental: float = 0.0
     currency: str | None = None
+    separate: bool = False
+    month_regular: float = 0.0
+    month_supplemental: float = 0.0
 
 
 @dataclass(frozen=True)

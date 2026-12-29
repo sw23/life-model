@@ -302,7 +302,7 @@ Builds: `Job + Salary`.
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `id` | string (optional) |  | — |  | Optional identifier for this job, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
-| `company` | string |  | **required** | `Job.company` | Employer name. |
+| `company` | string |  | **required** | `Job.company` | Employer name. A person's jobs with the same name in the same country are one employer: payroll maximums, such as the Social Security wage base, count their pay together. |
 | `role` | string |  | `"Employee"` | `Job.role` | Job title. |
 | `salary_annual` | number | money/year | **required** | `Salary.base` | Base salary. |
 | `raise_pct` | number \\| `"economy"` | percent (typically > 1) | `0.0` | `Salary.yearly_increase` | Yearly raise; 'economy' follows wage growth. The core default 0 means the salary never rises (the validator warns). |

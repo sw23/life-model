@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 from ..ledger import FlowKind
 from ..model import LifeModelAgent
+from .employer_pay import EmployerPayment
 
 if TYPE_CHECKING:
     from ..account.brokerage import BrokerageAccount
@@ -384,7 +385,11 @@ class StockPlan(LifeModelAgent):
             # on top of salary is safe.
             self.owner.income.add_wages(ordinary_amount=vested, fica_wages=vested, source="rsu_vest", origin=self.job)
             self.job.record_coverage(vested)
-            self._dispose(vested, self._vest_withholding(vested))
+            taxes = self._vest_withholding(vested)
+            self.job.employer_pay.add(
+                EmployerPayment(self.job, self.model.period, supplemental=vested, payroll_wages=vested)
+            )
+            self._dispose(vested, taxes)
 
         self.stat_stock_vested = vested
         self.stat_gross_income = vested
@@ -473,22 +478,19 @@ class StockPlan(LifeModelAgent):
         job = self.job
         if not job.withholds():
             return None
-        ytd = job._ytd if job._ytd_year == self.model.year else None
-        prior_wages = (ytd.gross - ytd.wage_exclusions) if ytd is not None else 0.0
-        prior_wages += job._withholding_year()["payroll_wages"]
-        return job.withhold(0.0, vested, vested, prior_wages)
+        return job.withhold(0.0, vested, vested, separate=True)
 
-    def _post_vest_withholding(self, taxes: "tuple | None", account, vested: float) -> float:
+    def _post_vest_withholding(self, taxes: "tuple | None", account) -> float:
         if taxes is None:
             return 0.0
-        return self.job.post_withholding(taxes, account, "RSU vest", supplemental=vested, payroll_wages=vested)
+        return self.job.post_withholding(taxes, account, "RSU vest")
 
     def _withhold_from_cash(self, taxes: "tuple | None", vested: float, withheld: float) -> None:
         """Take a cash-settled vest's withholding back out of where the vest was paid."""
         if taxes is None:
             return
         destination = self.owner.cash_destination
-        self._post_vest_withholding(taxes, destination, vested)
+        self._post_vest_withholding(taxes, destination)
         if isinstance(destination, str):
             self.owner.cash -= withheld
         else:
@@ -523,7 +525,7 @@ class StockPlan(LifeModelAgent):
         self.model.ledger.post(
             vested, FlowKind.VEST, to_account=account, source=company, cause="RSU vest (held)", agent=self.owner
         )
-        self._post_vest_withholding(taxes, account, vested)
+        self._post_vest_withholding(taxes, account)
 
     def _repr_html_(self):
         desc = "<ul>"

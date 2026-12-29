@@ -162,6 +162,15 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
 - **Federal income tax withheld in 2022 and 2023.** A job with a withholding policy has federal income tax withheld in runs
   that start before 2024, where nothing was withheld and the whole tax fell due the next April. On a salary of $100,000,
   a single filer has $14,768 withheld in 2022. Years before 2022 use the tables of 2022.
+- **A bonus of more than $500,000** is withheld on at 22% up to $1,000,000 of the year's bonuses and stock vests. It was
+  counted twice toward the $1,000,000, so $266,000 was withheld on a bonus of $800,000 in place of $176,000.
+- **Two jobs at one company** in a year, one after the other or together, share one Social Security wage base, and one
+  $200,000 and $1,000,000 threshold for the Additional Medicare Tax and bonuses. On $300,000 from two jobs, $11,439 of
+  Social Security tax is withheld in place of $18,600. Two companies still withhold up to the wage base each, and the
+  return credits the excess. Jobs are at one company when their `company` is the same name.
+- **Withholding on a stock vest** no longer takes the monthly extra amount of a Form W-4 or a fixed `amount_monthly` a
+  second time in January, and no longer changes the Social Security and Medicare tax of the paycheck before it. With a
+  salary of $120,000 and a vest of $200,000, $11,439 of Social Security tax is withheld in place of $10,819.
 - **Required minimum distributions after a mid-year start** are those of the months simulated. The monthly payments do not
   change, but a December Roth conversion no longer pays out the earlier months' share first, and strict checks no longer
   report the first year as short.

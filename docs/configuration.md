@@ -358,6 +358,9 @@ years derive the tables from the year's brackets and standard deduction, which
 reproduces the published tables except those of 2025, published before OBBBA's
 2025 standard deduction) and Pub. 15's supplemental rates (22%, 37% over
 $1,000,000).
+The wage base, the $200,000 at which the
+Additional Medicare Tax starts to be withheld and the $1,000,000 go by employer: a
+person's jobs with the same `company` in the same country are one employer.
 `tax.federal.estimated_tax` holds Form 2210's rules (90% / 100% / 110% over
 $150,000 of prior-year AGI, the $1,000 threshold) and the IRS underpayment rates
 by quarter (later quarters reuse the latest). `tax_years.<year>.premium_tax_credit`
