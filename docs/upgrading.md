@@ -116,8 +116,20 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   to read. The plan measured one month's income as if it were the year's, so most borrowers paid the $10 monthly
   minimum until the first return was filed. It now uses a year's income at the current rate: regular pay and pensions for
   twelve months, and a bonus, stock vest or other one-time income once.
-- **Medicare surcharges and the marketplace's `advance_monthly: estimate`** use the same estimate in a run's first year.
-  Before, a high earner on Medicare paid the base premium that year, and a marketplace plan got no advance credit. A 529 plan
+- **Several loans on the Repayment Assistance Plan** share one payment. Each loan was charged the borrower's whole
+  payment, so two loans at an income of $60,000 took $500 a month where the plan asks $250. The dependent credit, the $10
+  minimum and the $50 principal match are also given once. The payment covers the interest on every loan first, then
+  principal by balance. Forgiveness still counts each loan's own payments.
+- **Spouses with federal student loans who file jointly** each pay their share of the couple's Repayment Assistance Plan
+  payment, by what each owes on federal loans (on any plan). Each paid all of it: with equal debts and an income of
+  $105,000, $875 a month instead of $437.50.
+- **Dependents under the Repayment Assistance Plan** are those on the return the payment is figured from: a child entered
+  under either spouse of a joint return, a child of 18, a student and a supported parent count too. Each takes $50 a month
+  off. Only the borrower's own children under 18 did.
+- **An income less than a dollar above a step of the Repayment Assistance Plan** pays the higher percent: $20,000.50 pays
+  2%, $400 a year, not 1%.
+- **Medicare surcharges and the marketplace's `advance_monthly: estimate`** also use a year's income at the current rate
+  in a run's first year. Before, a high earner on Medicare paid the base premium that year, and a marketplace plan got no advance credit. A 529 plan
   no longer keeps tuition back that year for an education credit the household earns too much to claim.
 - **A run that starts mid-year** files its first return on part of a year. Medicare, the marketplace, the Repayment
   Assistance Plan and the 529 plan read that return as a full year's income, where they took the part for the whole. The

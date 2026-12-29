@@ -1031,10 +1031,10 @@ debt:
   student_loan:
     # vintage: statutory, source: IRC §221(b)(1) above-the-line interest deduction cap (MAGI phase-out: tax_years)
     interest_deduction_limit: 2500  # dollars per year
-    # vintage: 2026, source: One Big Beautiful Bill Act Repayment Assistance Plan; studentaid.gov.
-    # Income-driven plan for federal loans made from July 2026 (opt in per loan).
+    # vintage: 2026, source: 20 U.S.C. 1087e(q) (One Big Beautiful Bill Act), 34 CFR 685.209 (91 FR 23887)
+    # Income-driven plan for federal loans from July 2026: opt in per loan, one payment for the loans on it.
     repayment_assistance_plan:
-      income_step: 10000  # 1% of AGI per full $10k step above the first ...
+      income_step: 10000  # 1% of AGI for each $10k that AGI is above ...
       rate_step_percent: 1.0
       max_rate_percent: 10.0  # ... capped at 10% of AGI above $100k
       minimum_annual: 120.0  # AGI at or below $10k

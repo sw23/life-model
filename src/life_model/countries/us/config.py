@@ -1138,15 +1138,17 @@ class InsuranceConfig(BaseInsuranceConfig):
 class RepaymentAssistancePlanConfig(StrictModel):
     """The Repayment Assistance Plan (RAP), the income-driven plan for federal loans from July 2026.
 
-    Annual payment = ``rate_step_percent`` percent x AGI for each full ``income_step`` of AGI, capped at
-    ``max_rate_percent`` percent (1% for $10,001-20,000 ... 10% above $100,000), with ``minimum_annual``
-    at or below the first step; less ``dependent_credit_monthly`` per dependent per month, floored
-    at ``minimum_monthly``. Interest the payment doesn't cover is waived; if principal falls by less
-    than ``principal_match_monthly`` in a month, the government makes up the difference (up to the
-    payment). The balance left after ``forgiveness_years`` of payments is forgiven.
+    A borrower has one payment for all their loans on the plan. Annual payment = ``rate_step_percent`` percent x AGI
+    for each ``income_step`` that AGI is above, capped at ``max_rate_percent`` percent (1% above $10,000, 2% above
+    $20,000 ... 10% above $100,000), with ``minimum_annual`` at or below the first step; less
+    ``dependent_credit_monthly`` per month for each dependent on the return. On a joint return the borrower pays their
+    share of it, by what each spouse owes on federal loans. It is never under ``minimum_monthly``. Interest the payment
+    doesn't cover is waived; if the loans' principal falls by less than ``principal_match_monthly`` in a month, the
+    government makes up the difference (up to the payment). The balance left on a loan after ``forgiveness_years`` of
+    payments is forgiven.
     """
 
-    # vintage: 2026, source: One Big Beautiful Bill Act (Repayment Assistance Plan), studentaid.gov
+    # vintage: 2026, source: 20 U.S.C. 1087e(q) (One Big Beautiful Bill Act), 34 CFR 685.209 (91 FR 23887)
     income_step: int = Field(default=10000, gt=0)
     rate_step_percent: float = Field(default=1.0, ge=0)
     max_rate_percent: float = Field(default=10.0, ge=0, le=100)

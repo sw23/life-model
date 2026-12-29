@@ -195,6 +195,22 @@ class TestZZ(unittest.TestCase):
         self.assertGreater(income, 0)
         self.assertAlmostEqual(loan._borrower_agi(), model.fx.convert(income, "ZZD", "USD"))
 
+    def test_an_income_driven_plan_counts_the_dependents_its_country_reports(self):
+        self._register(settles_next_year=False)
+        model = _model()
+        person = _worker(model)
+        loan = StudentLoan(
+            person,
+            loan_type=StudentLoanType.FEDERAL_UNSUBSIDIZED,
+            original_amount=20_000,
+            rate_pct=5.0,
+            term_years=10,
+            repayment_plan=StudentLoanRepaymentPlan.REPAYMENT_ASSISTANCE_PLAN,
+        )
+        self.assertAlmostEqual(loan.rap_annual_payment(60_000), 3_000)
+        person.add_child("Kid", birth_year=1990)
+        self.assertAlmostEqual(loan.rap_annual_payment(60_000), 2_400)
+
     def test_a_return_is_rebuilt_from_its_fields(self):
         system = ZZTaxSystem()
         saved = ZZReturn(resident_income=60_000.0, resident_tax=6_000.0, withheld=500.0)

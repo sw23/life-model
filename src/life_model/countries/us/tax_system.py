@@ -33,6 +33,7 @@ from ...tax_system import (
     Pay,
     PayrollCheck,
     PayrollItem,
+    ReturnHousehold,
     Segment,
     TaxInputs,
     TaxResult,
@@ -621,6 +622,13 @@ class USTaxSystem(TaxSystemDefaults):
         from .earlier_income import last_agi
 
         return last_agi(person, year)
+
+    def return_household(self, person: Any, year: int) -> ReturnHousehold:
+        """The filers and dependents of the return :meth:`adjusted_income` reads
+        (:func:`~life_model.countries.us.earlier_income.last_household`)."""
+        from .earlier_income import last_household
+
+        return last_household(person, year)
 
 
 #: The U.S. pack's tax system.

@@ -30,6 +30,7 @@ from ...tax.income import IncomeType, preserved_income
 from ...tax_system import FilingUnit, YearEndSettlement
 from . import person_rules, regions
 from .accounts import federal_retirement_age
+from .earlier_income import household_of
 from .income_rules import (
     CAPITAL_LOSS_DEDUCTION_SOURCE,
     US_TAX_CURRENCY,
@@ -405,15 +406,17 @@ class USFilingUnit:
         return max(self.taxable_income + self.preferential_income + additional_income, 0.0)
 
     def _record_agi(self, year: int, agi: float) -> None:
-        """Record the settled return's ``agi`` on every member, and a full year's AGI and tax when it covers fewer
-        months."""
+        """Record the settled return's ``agi`` and household on every member, and a full year's AGI and tax when it covers
+        fewer months."""
         full = None
         if self.members[0].model.months_in_year(year) < 12:
             with self._full_year_income(settled=True):
                 full = self.agi(), tax_for_estimates(self.get_income_taxes_due())
+        household = household_of(self)
         for member in self.members:
             record = us_profile(member)
             record.agi_history[year] = agi
+            record.return_households[year] = household
             if full is not None:
                 record.full_year_agi[year], record.full_year_tax[year] = full
 
