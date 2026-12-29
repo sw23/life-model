@@ -123,6 +123,15 @@ earned about 0.7%. Three-month Treasury bills averaged 3.4% from 1934 to Novembe
   traditional IRA's already did. A retiree who takes a large withdrawal from a 401(k) no longer has the full minimum paid
   out, and taxed, on top of it. One who only draws for ordinary spending sees little change beyond less of it being
   reported as required.
+- **A nonqualified stock option** is withheld on when it is exercised, like a vest, if the job has `payroll.withholding`:
+  the federal 22% (37% past $1,000,000 a year), Social Security, Medicare and state tax. They come out of the proceeds or,
+  when the shares are held, out of the shares. Nothing was withheld, so the tax came due in April. On a spread of $200,000
+  beside a salary of $120,000 in Texas, $13,564 is due in April in place of $58,658. If the same is done the next year,
+  that year's penalty for underpaying is $277 in place of $2,382. The law asks for no withholding on an incentive option,
+  and there is still none.
+- **State tax withheld from a stock vest** is at the marginal rate of the year's wages, as it was for a bonus. It was at the
+  lowest bracket: $1,000 in place of $9,300 in California on a vest of $100,000 beside a salary of $120,000. The year's tax
+  is the same; less of it is due in April.
 - **The December sale for the year's taxes** counts a loss realized earlier in the year against the 3.8% tax on investment
   income. It sold too much, by 3.8% of the loss: $456 left in the bank after a loss of $12,000. Only incomes over the
   threshold of that tax ($200,000, or $250,000 for a couple) are affected.

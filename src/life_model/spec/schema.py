@@ -754,8 +754,9 @@ class StockGrant(SpecModel):
 
 
 class StockOption(SpecModel):
-    """A stock option exercised in a planned year: an NSO's spread is wages; an ISO exercised and
-    held puts its spread into AMT (Form 6251 line 2i), and the minimum tax credit follows in later years."""
+    """A stock option exercised in a planned year: an NSO's spread is wages, withheld on when the job has
+    ``payroll.withholding``; an ISO exercised and held puts its spread into AMT (Form 6251 line 2i), and the minimum tax
+    credit follows in later years. Nothing is withheld on an ISO."""
 
     CORE_CLASS = "StockOption"
 
@@ -773,7 +774,8 @@ class StockOption(SpecModel):
     sell_at_exercise: bool = spec_field(
         False,
         description="Cashless same-day sale (for an ISO a disqualifying disposition: ordinary income, no AMT). "
-        "Otherwise the shares are held in the person's first brokerage account.",
+        "Otherwise the shares, less those sold for an NSO's withholding, are held in the person's first brokerage "
+        "account.",
         core="StockOption.sell_at_exercise",
     )
 

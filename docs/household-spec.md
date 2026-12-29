@@ -357,7 +357,7 @@ Builds: `StockGrant`.
 
 ## StockOption
 
-A stock option exercised in a planned year: an NSO's spread is wages; an ISO exercised and held puts its spread into AMT (Form 6251 line 2i), and the minimum tax credit follows in later years.
+A stock option exercised in a planned year: an NSO's spread is wages, withheld on when the job has ``payroll.withholding``; an ISO exercised and held puts its spread into AMT (Form 6251 line 2i), and the minimum tax credit follows in later years. Nothing is withheld on an ISO.
 
 Builds: `StockOption`.
 
@@ -367,7 +367,7 @@ Builds: `StockOption`.
 | `exercise_year` | integer | year | **required** |  | Year the option is exercised. |
 | `exercise_cost` | number | money | **required** | `StockOption.exercise_cost` | Strike price times shares (cash paid at exercise). |
 | `value` | number | money | **required** | `StockOption.value` | Market value of the shares at the start year; revalued by the plan's stock growth to the exercise year (set growth_pct 0 to exercise at exactly this value). |
-| `sell_at_exercise` | boolean |  | `False` | `StockOption.sell_at_exercise` | Cashless same-day sale (for an ISO a disqualifying disposition: ordinary income, no AMT). Otherwise the shares are held in the person's first brokerage account. |
+| `sell_at_exercise` | boolean |  | `False` | `StockOption.sell_at_exercise` | Cashless same-day sale (for an ISO a disqualifying disposition: ordinary income, no AMT). Otherwise the shares, less those sold for an NSO's withholding, are held in the person's first brokerage account. |
 
 ## EmployeeStockPurchasePlan
 

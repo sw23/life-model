@@ -179,15 +179,14 @@ def _income_tax_withheld_usd(job: "Job", pay: Pay) -> WithheldTax:
         pay.supplemental, pay.prior_supplemental, config, aggregate=aggregate
     )
     state = owner.state
-    state_tax = state_withholding_monthly(
-        pay.regular,
-        pay.supplemental,
-        status,
-        state,
-        config,
+    on_state = partial(state_withholding_monthly, filing_status=status, state=state, config=config)
+    if pay.separate:
+        # At the marginal rate of the month's regular wages, whose own tax the paycheck withheld.
+        state_tax = on_state(pay.month_regular, pay.supplemental) - on_state(pay.month_regular, 0.0)
+    else:
         # A deferral is payroll wages but not taxable wages; everything else is both or neither.
-        deferred=max(0.0, pay.payroll_wages - pay.regular - pay.supplemental),
-    )
+        deferred = max(0.0, pay.payroll_wages - pay.regular - pay.supplemental)
+        state_tax = on_state(pay.regular, pay.supplemental, deferred=deferred)
     return WithheldTax(
         national=PayrollItem(
             FEDERAL,
