@@ -16,6 +16,7 @@ rate a foreign home's property tax and mortgage interest convert at."""
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from ..ages import attained_age
 from ..income_rules import US_TAX_CURRENCY
 from ..profile import us_profile
 from .federal import FilingStatus
@@ -58,8 +59,8 @@ def senior_deduction(
         threshold = cfg.phaseout_start_single
     reduction = cfg.phaseout_rate / 100 * max(0.0, magi - threshold)
     per_person = max(0.0, cfg.amount - reduction)
-    # 65 or older by the end of the year.
-    return per_person * sum(1 for member in members if member.age_in(year) >= cfg.age)
+    # "Attained age 65 before the close of the taxable year" (§151(d)(5)(C)(ii)).
+    return per_person * sum(1 for member in members if attained_age(member, year) >= cfg.age)
 
 
 def additional_standard_deduction(
@@ -79,8 +80,8 @@ def additional_standard_deduction(
     )
     per_person = amounts.married if married else amounts.unmarried
     age = config.tax.federal.senior_deduction.age
-    # Age 65 by the end of the tax year (IRS: born before January 2 of the following year), not this month.
-    return per_person * sum(1 for member in members if member.age_in(member.model.year) >= age)
+    # Age 65 by the end of the tax year (IRS: born before January 2 of the following year) or the death, not this month.
+    return per_person * sum(1 for member in members if attained_age(member, member.model.year) >= age)
 
 
 def _charitable_deductions(member: "Person") -> float:

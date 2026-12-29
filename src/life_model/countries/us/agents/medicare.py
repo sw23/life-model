@@ -41,6 +41,7 @@ from ....healthcare.inflation import medical_inflation_factor
 from ....healthcare.public_coverage import PublicHealthCoverage
 from ....people.person import Person
 from ..earlier_income import agi_by_year, estimated_agi
+from ..health import medicare_from
 from ..profile import us_profile
 from ..tax.federal import FilingStatus
 
@@ -158,8 +159,8 @@ class Medicare(PublicHealthCoverage):
 
     @property
     def is_eligible(self) -> bool:
-        """Whether the person has reached the Medicare eligibility age (exact age)."""
-        return self.person.age_years_fractional >= self.config.eligibility_age
+        """Whether the person has reached the Medicare eligibility age (:func:`~life_model.countries.us.health.medicare_from`)."""
+        return (self.model.year, self.model.month) >= medicare_from(self.person)
 
     @property
     def _enrollment_logged(self) -> bool:

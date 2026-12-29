@@ -84,6 +84,12 @@ earned about 0.7%. Three-month Treasury bills averaged 3.4% from 1934 to Novembe
   use each year's own base ($61,200 in 1995, $137,700 in 2020), so benefits of high earners are lower: by $1,036 a month
   at full retirement age for a career synthesized from a $300,000 salary. The validator warns of a year over its base
   (`ss_earnings_over_wage_base`). Runs that start in 2020 or 2021 also stop the 6.2% tax at those years' bases.
+- **The age of 65 on a federal return** is the age at death for somebody who died in the year, and is reached on
+  December 31 by a birth on January 1 (`birth_day: 1`). A widow(er) whose spouse died a few months short of 65 took the
+  spouse's additional standard deduction ($1,650 in 2026) and senior deduction ($6,000); a person born on January 1, 1962 did not have theirs
+  ($2,050 and $6,000) in 2026. The earned income credit without children also goes by the age at death.
+- **Medicare for a birthday on the 1st of a month** (`birth_day: 1`) starts in the month before, and so do its premiums. An
+  HSA takes contributions for a month less.
 - **A loan behind or ahead of its schedule** can be saved part way through a run (`spec_from_model`) and loaded again. A
   student loan that had been deferred or was on an income-driven plan, and a loan paid off early, were refused, or came
   back owing a different amount. They are now written with `schedule: statement`, which may carry fewer

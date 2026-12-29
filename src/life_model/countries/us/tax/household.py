@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from ....tax.income import IncomeType
+from ..ages import age_at_year_end, attained_age
 from ..income_rules import (
     RETIREMENT_INCOME_TYPES,
     STUDENT_LOAN_INTEREST_SOURCE,
@@ -214,16 +215,6 @@ def nontaxable_social_security(unit: "USFilingUnit") -> float:
     )
 
 
-def _age_attained(member: "Person") -> int:
-    """The age ``member`` attained by the end of the year. An age is attained the day before the birthday, so a birth
-    on January 1 counts for the year before; somebody who died this year keeps the age reached by then (Schedule R
-    instructions, "Age 65")."""
-    if member.is_deceased:
-        return member.age
-    first_of_january = member.birth_month == 1 and member.birth_day == 1
-    return member.age_in(member.model.year) + (1 if first_of_january else 0)
-
-
 def elderly_filers(unit: "USFilingUnit") -> int:
     """How many of the filers may take the credit for the elderly (IRC §22): those of 65 or older.
 
@@ -239,7 +230,8 @@ def elderly_filers(unit: "USFilingUnit") -> int:
     abroad = getattr(unit, "abroad", None)
     if abroad is not None and abroad.dual_status:
         return 0
-    return sum(_age_attained(m) >= params.age for m in unit.members)
+    # Schedule R instructions, "Age 65".
+    return sum(attained_age(m, m.model.year) >= params.age for m in unit.members)
 
 
 def amt_credit_carryforward(member: "Person") -> float:
@@ -593,8 +585,8 @@ def finish_federal(
         regular_tax=max(0.0, regular_tax - foreign_credit) if foreign_credit else regular_tax,
         tentative_minimum_tax=tentative,
         earned_income=earned,
-        # Ages at the end of the tax year (the EIC's 25-64 test, the saver's credit's 18).
-        ages=[m.age_in(m.model.year) for m in unit.members],
+        ages=[attained_age(m, m.model.year) for m in unit.members],
+        birthday_ages=[age_at_year_end(m, m.model.year) for m in unit.members],
         investment_income=investment_income(unit, additional_preferential, additional_short_term),
         ctc_children=counts["ctc"],
         other_dependents=counts["other"],

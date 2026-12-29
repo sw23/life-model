@@ -52,6 +52,7 @@ from ....ledger import FlowKind
 from ....model import Event, LifeModelAgent, snap_money
 from ....people.person import Person
 from ....public_pension import CoveredYear
+from ..ages import attained_period
 from ..income_rules import (
     ledger_benefit_test_income,
     ledger_fica_wages,
@@ -901,12 +902,8 @@ class SocialSecurity(LifeModelAgent):
         return person.birth_year - 1 if first_of_january else person.birth_year
 
     def _attained_period(self, age: float) -> tuple[int, int]:
-        """``(year, month)`` the person attains ``age``: the month the exact age reaches it, or the month before for a
-        birthday on the 1st (an age is attained the day before the birthday, 20 CFR 404.2(c)(4))."""
-        year, month = self.person.get_period_at_age(age)
-        if getattr(self.person, "birth_day", None) == 1:
-            return (year - 1, 12) if month == 1 else (year, month - 1)
-        return year, month
+        """``(year, month)`` the person attains ``age`` (20 CFR 404.2(c)(4))."""
+        return attained_period(self.person, age)
 
     def _fra_period(self) -> tuple[int, int]:
         """``(year, month)`` the person reaches full retirement age."""

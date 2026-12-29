@@ -207,8 +207,8 @@ class Person(LifeModelAgent):
             prior_residence (dict, optional): Years lived in each country after age 18 and before the run, by
                 country code (keyword-only).
             birth_day (int, optional): Day of the month of birth (keyword-only; needs ``birth``). A person attains an
-                age the day before the birthday, which a rule counting whole months of an age reads (the first month of
-                Social Security retirement benefits). None: unknown, and such a rule takes its general case.
+                age the day before the birthday, which the U.S. rules on Social Security, Medicare and the age of 65 on a
+                return read (``countries.us.ages``). None: unknown, and such a rule takes its general case.
         """
         if not math.isfinite(unpaid_bills_debt) or unpaid_bills_debt < 0:
             raise ValueError("Opening unpaid-bills debt must be finite and non-negative")

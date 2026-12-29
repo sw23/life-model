@@ -22,9 +22,9 @@ from ..policies import ContributionPlan
 from .spec_helpers import fixture_config
 
 
-def _owner(*, medicare: bool, birth="1961-07", end=2027):
+def _owner(*, medicare: bool, birth="1961-07", birth_day=None, end=2027):
     model = LifeModel(start_year=2026, end_year=end, config=fixture_config(), checks="strict")
-    person = Person(Family(model), "Sam", None, 70, Spending(model, 0), birth=birth)
+    person = Person(Family(model), "Sam", None, 70, Spending(model, 0), birth=birth, birth_day=birth_day)
     BankAccount(person, company="Bank", balance=100_000, interest_pct=0)
     if medicare:
         Medicare(person)
@@ -47,6 +47,10 @@ class TestMedicareEndsEligibility(unittest.TestCase):
         self.assertEqual(hsa.eligible_months(2026), 6)
         self.assertEqual(hsa.eligible_months(2027), 0)
         self.assertAlmostEqual(hsa.annual_contribution_limit(), 2500)
+
+    def test_a_birthday_on_the_1st_ends_it_a_month_earlier(self):
+        _, person = _owner(medicare=True, birth_day=1)  # Medicare from June (42 CFR 407.10(a)(2)(i))
+        self.assertEqual(HealthSavingsAccount(person, growth_pct=0).eligible_months(2026), 5)
 
     def test_a_max_plan_reaches_the_limit_of_the_months_before_medicare(self):
         model, person = _owner(medicare=True)

@@ -3534,7 +3534,8 @@ class Person(SpecModel):
         "Social Security retirement benefits can start in the first month the person is 62 throughout, the birth "
         "month for a birthday on the 1st or 2nd, else the month after (unset: the month after); a birthday on the 1st "
         "reaches full retirement age and 70 a month before the birth month, and January 1st takes the previous birth "
-        "year's full retirement age.",
+        "year's full retirement age. Medicare starts a month earlier for a birthday on the 1st, and a U.S. return counts "
+        "a person born on January 1st as 65 the year before.",
         core="Person.birth_day",
         ge=1,
         le=31,
