@@ -120,9 +120,11 @@ class TraditionalIRA(TaxAdvantagedAccount):
         self.form_8606 = Form8606Basis(nondeductible_basis)
         self.stat_required_min_distrib = 0
         #: The year's required minimum distribution; the year's other distributions count toward it. The total of
-        #: the owner's traditional IRAs can come from any of them (Treas. Reg. §1.408-8(e)).
-        self.minimum = YearlyMinimum(self, combined_with=lambda: [ira.minimum for ira in self.person.traditional_iras])
-        self.model.registries.traditional_iras.register(person, self)
+        #: the owner's traditional IRAs can come from any of them (Treas. Reg. §1.408-8(e)), whoever holds them after
+        #: the owner's death.
+        iras = self.model.registries.traditional_iras
+        self.minimum = YearlyMinimum(self, combined_with=lambda: [ira.minimum for ira in iras.get_all_items()])
+        iras.register(person, self)
 
     def employer_plan(self, job):
         """The plan through which a self-employed ``job`` contributes to this IRA: a SEP

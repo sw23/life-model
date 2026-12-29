@@ -19,10 +19,10 @@ legacy names (``person.itemized_deductions(...)``, ``person.withdraw_from_pretax
   return sizes a draw with (:func:`_pretax_draw_sources`) and the early-withdrawal penalty (IRC §72(t)).
 * **HSA medical reimbursement** (:func:`reimburse_medical`, the U.S. health system's ``reimburse_medical``): this
   year's medical costs paid tax-free from HSAs before the waterfall draws anything.
-* **Inherited retirement money** (:func:`inherit_deferred`, the U.S. tax system's ``inherit_deferred``): a 401(k) or
-  an IRA passing to someone other than the spouse: the pre-tax and after-tax money under
-  ``estate.inherited_pretax_mode`` (the SECURE Act ten-year account or a lump sum), the Roth money into an inherited
-  Roth account.
+* **Inherited accounts** (:func:`inherit_deferred`, the U.S. tax system's ``inherit_deferred``): a 401(k) or an IRA
+  passing to someone other than the spouse: the rest of the year's required minimum to the heir, the pre-tax and
+  after-tax money under ``estate.inherited_pretax_mode`` (the SECURE Act ten-year account or a lump sum), the Roth money
+  into an inherited Roth account.
 * **The retirement-age event** (:func:`retirement_event_age`, ``Country.retirement_event_age``): the federal
   retirement age, 59.5.
 """
@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from ...ledger import FlowKind
 from ...tax.income import IncomeType
 from ...tax_system import EXEMPT
-from .accounts import US_401K, federal_retirement_age
+from .accounts import US_401K, died_with_minimums_due, federal_retirement_age
 from .income_rules import US_TAX_CURRENCY, ledger_fica_wages, ledger_ordinary_taxable, ledger_preferential_income
 from .profile import us_profile, us_record
 from .tax.deductions import (
@@ -728,21 +728,23 @@ def reimburse_medical(unit: "PaymentUnit", shortfall: float) -> float:
 
 
 # --------------------------------------------------------------------------------------------------
-# Inherited retirement money
+# Inherited accounts
 # --------------------------------------------------------------------------------------------------
 
 
 class Bequest(NamedTuple):
-    """Money leaving one of a decedent's accounts for an heir: the ``amount`` and the after-tax contributions in it."""
+    """Money leaving one of a decedent's accounts for an heir: the ``amount``, the after-tax contributions in it, and the
+    part of it that is the rest of the year's required minimum (:func:`_with_minimums`)."""
 
     account: Any
     amount: float
     basis: float = 0.0
+    minimum: float = 0.0
 
 
 def inherit_deferred(decedent: "Person", beneficiary: "Person", accounts: "list[Any]") -> None:
-    """Pass the retirement money of ``accounts`` (the decedent's U.S. accounts going to ``beneficiary``, who is not the
-    surviving spouse) on under the SECURE Act 10-year rule. The accounts pass with nothing left in them.
+    """Pass the money of ``accounts`` (the decedent's U.S. accounts going to ``beneficiary``, who is not the surviving
+    spouse) on: retirement money under the SECURE Act 10-year rule. The accounts pass with nothing left in them.
 
     * Pre-tax money, a traditional IRA's or a 401(k)'s, goes the way of ``estate.inherited_pretax_mode``
       (:func:`distribute_inherited_pretax`), with the nondeductible contributions (Form 8606) and the 401(k)'s after-tax
@@ -750,7 +752,8 @@ def inherit_deferred(decedent: "Person", beneficiary: "Person", accounts: "list[
     * Roth money, a Roth IRA's or a 401(k)'s Roth bucket, goes to an
       :class:`~life_model.countries.us.agents.inherited.InheritedRothAccount` in either mode.
 
-    Any other account (an HSA, an account the decedent had inherited) passes as it is.
+    What is left of the year's required minimum is paid to the beneficiary at once (:func:`_with_minimums`). Any other
+    account (an HSA, one the decedent had inherited) passes as it is.
     """
     from .agents.inherited import InheritedRothAccount
     from .agents.job401k import Job401kAccount
@@ -771,11 +774,32 @@ def inherit_deferred(decedent: "Person", beneficiary: "Person", accounts: "list[
             account.balance = account.nondeductible_basis = 0.0
         elif isinstance(account, RothIRA):
             roth.append(Bequest(account, account.empty()))
+    pretax = _with_minimums(decedent, beneficiary, pretax)
     distribute_inherited_pretax(decedent, sum(b.amount for b in pretax), beneficiary, pretax)
-    for account, amount, _ in roth:
+    for account, amount, *_ in roth:
         if amount > 0:
             inherited = InheritedRothAccount.pass_on(account, beneficiary, decedent, amount)
             _post_bequest(decedent, account, amount, inherited, beneficiary)
+
+
+def _with_minimums(decedent: "Person", beneficiary: "Person", bequests: "list[Bequest]") -> "list[Bequest]":
+    """``bequests``, each with its part of what is left of the year's required minimum, which has to be paid to the
+    ``beneficiary`` in the year of the death (Treas. Reg. §1.401(a)(9)-5(c)(1), §1.408-8(e)(4)).
+
+    Whether anything is due depends on the death of the owner it was figured for, who is not the decedent when a spouse
+    had taken the account over earlier in the year."""
+
+    def share_left(bequest: Bequest) -> float:
+        started_with = bequest.account.minimum.balance
+        return bequest.amount / started_with if started_with > 0 else 0.0
+
+    parts = {}
+    # The account with the least left of what it started the year with goes first: the others make up what it cannot pay.
+    for account, amount, *_ in sorted(bequests, key=share_left):
+        owner = account.minimum.owner
+        due = owner is not None and died_with_minimums_due(owner, *(owner.death_period or decedent.model.period))
+        parts[account] = account.minimum.settle_at_death(beneficiary, amount, due=due)
+    return [bequest._replace(minimum=parts[bequest.account]) for bequest in bequests]
 
 
 def distribute_inherited_pretax(
@@ -786,8 +810,9 @@ def distribute_inherited_pretax(
     amount)`` pairs).
 
     Under ``"ten_year"`` (default) the money of each account moves into an
-    :class:`~life_model.countries.us.agents.inherited.InheritedPretaxAccount`, which spreads it (and its tax) over ten
-    years. Under ``"lump_sum"`` everything is distributed to the beneficiary in the year of the death and taxed, less the
+    :class:`~life_model.countries.us.agents.inherited.InheritedPretaxAccount`, which pays the rest of the year's required
+    minimum at once and spreads what is left (and its tax) over the ten years after the death. Under ``"lump_sum"``
+    everything is distributed to the beneficiary in the year of the death, the minimum included, and taxed, less the
     after-tax contributions (a simplification, kept as an option to compare against).
     """
     if amount <= 0:
@@ -798,9 +823,14 @@ def distribute_inherited_pretax(
     if decedent.model.config.estate.inherited_pretax_mode == "lump_sum":
         _pay_lump_sum(decedent, beneficiary, bequests)
         return
-    for account, taken, basis in bequests:
+    minimums = []
+    for account, taken, basis, minimum in bequests:
         inherited = InheritedPretaxAccount.pass_on(account, beneficiary, decedent, taken, basis=basis)
         _post_bequest(decedent, account, taken, inherited, beneficiary)
+        minimums.append((inherited, minimum))
+    # Once every account is there, since their after-tax money comes back over all of them.
+    for inherited, minimum in minimums:
+        inherited.pay_owners_minimum(minimum)
 
 
 def _pay_lump_sum(decedent: "Person", beneficiary: "Person", bequests: "list[Bequest]") -> None:
@@ -815,7 +845,7 @@ def _pay_lump_sum(decedent: "Person", beneficiary: "Person", bequests: "list[Beq
         )
     destination = beneficiary.cash_destination
     arrived = 0.0
-    for account, amount, _ in bequests:
+    for account, amount, *_ in bequests:
         if decedent.model.multi_currency:
             beneficiary.income.add(IncomeType.PRETAX_DISTRIBUTION, amount * taxable, source="inherited", origin=account)
         arrived += _post_bequest(decedent, account, amount, destination, beneficiary)

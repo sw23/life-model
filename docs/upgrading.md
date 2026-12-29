@@ -308,6 +308,10 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   ratio: $500,000 held in bonds that earn 3% pays the heir $608,101 over the ten years, not $761,355. `kind:
   inherited_pretax` takes `growth_pct`, `allocation_pct`, `expense_ratio_pct` and `first_year`; without them it works as
   before.
+- **The rest of a required minimum distribution in the year of the owner's death** is paid to the heir, as the heir's income. It was
+  dropped when the heir was not the spouse: of the $49,505 due from a $1,000,000 IRA whose owner died in January at 80, only
+  $4,125 was paid. Nothing more is due when the owner died before April 1 of the year after they reached the start age. A spouse
+  still gets the rest month by month.
 - **A widow(er)'s Social Security benefit** follows the law. It was fixed at the deceased's benefit at the claim age
   they had planned, and paid only from the survivor's own claim. Now:
   - it starts the month after the death, or at 60, without the survivor's own claim. `survivor_claim_age` puts it off;

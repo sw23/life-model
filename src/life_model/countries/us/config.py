@@ -1274,7 +1274,8 @@ class EstateConfig(StrictModel):
 
     * ``"ten_year"`` (default) — the SECURE Act 10-year rule: the balance moves into an
       :class:`~life_model.countries.us.agents.inherited.InheritedPretaxAccount` that keeps growing and pays out
-      an even slice each year over ten years, spreading (and deferring) the beneficiary's tax.
+      an even slice each year over ten years, spreading (and deferring) the beneficiary's tax. The rest of the
+      owner's required minimum for the death year is paid at once.
     * ``"lump_sum"`` — the lump-sum simplification: the whole pre-tax balance is distributed to the
       beneficiary and taxed in the death year, less the owner's after-tax contributions. An option for comparing
       against the simpler treatment.

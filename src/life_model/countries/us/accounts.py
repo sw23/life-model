@@ -54,6 +54,7 @@ __all__ = [
     "US_RMD",
     "US_ROTH_IRA",
     "US_TRADITIONAL_IRA",
+    "died_with_minimums_due",
     "federal_retirement_age",
     "get_rmd_distribution_periods",
     "ira_contribution_limit",
@@ -194,6 +195,18 @@ US_RMD = RequiredWithdrawals(
         age, spouse.age_in(year), get_rmd_distribution_periods(person.model.config)
     ),
 )
+
+
+def died_with_minimums_due(owner, year: int, month: int) -> bool:
+    """Whether a death of ``owner`` in ``month`` of ``year`` leaves that year's required minimum due (Treas. Reg.
+    §1.401(a)(9)-5(c)(1)): only from the required beginning date on, April 1 of the year after the one in which they
+    reached the start age (§1.401(a)(9)-2(b)(1)). An owner who dies before it owes no minimum at all, whatever they
+    had already received (§1.401(a)(9)-2(a)(3)(ii)). A plan's later date for an employee who still works is not modeled."""
+
+    def reached_start_age_by(when: int) -> bool:
+        return owner.age_in(when) >= US_RMD.start_age(owner, when)
+
+    return reached_start_age_by(year - 1) and (month >= 4 or reached_start_age_by(year - 2))
 
 
 # --------------------------------------------------------------------------------------------------
