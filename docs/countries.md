@@ -340,6 +340,7 @@ fills every optional hook. Each hook is asked of a particular system, by the rul
 | `mortgage_grandfather_month` | Only the system whose grandfathered balance is read, when it is read (`Mortgage.grandfathered_cap_for(cc)`; a system's return reads it through `Mortgage.acquisition_split(cc)`). `Mortgage.grandfathered_caps` lists the caps of the systems taxing the borrower that year. The answer depends on the loan, not on where the borrower lives; `Mortgage.set_grandfathered_cap(cc, value)` overrides it. | None: no grandfathered balance. |
 | `annuity_withdrawal` | Every system taxing the owner that year, at a deferred annuity's withdrawal before it is annuitized; `taxable` is in the annuity's currency. | Nothing recorded. |
 | `adjusted_income` | The student loan's country's system, for the Repayment Assistance Plan's payment. In the system's currency, converted into the loan's at this month's rate; a loan whose country reports None raises a `ValueError` naming it. | None: no such measure. |
+| `return_household` | The same, with `adjusted_income`: whose income that is (a couple on a joint return share the plan's payment by their federal student debt) and the dependents who reduce the payment. | `ReturnHousehold((person,))`: the borrower alone, no dependents. |
 | `on_emigrate`, `on_immigrate` | The old and the new residence country, at a move. | Nothing. |
 | `on_death`, `basis_at_death` | Every system taxing the decedent as a resident or citizen in the death month (`death.death_tax_systems`). | Nothing; None (basis carried over). |
 | `estate_tax` | The same, then each system with `taxes_nonresident_estates` whose country holds part of the estate. | None. |
@@ -515,6 +516,7 @@ the optional methods.
 | `mortgage_grandfather_month(mortgage)` | The `(year, month)` on or before which a home loan's origination keeps its balance under the system's earlier interest-deduction limit (`Mortgage.grandfathered_cap_for(cc)`; the U.S.: debt incurred by 2017-12-15 keeps the $1,000,000 limit). Default: None. |
 | `annuity_withdrawal(annuity, taxable)` | Records the additional tax the system levies on a deferred annuity's withdrawal before it is annuitized, whose taxable part is `taxable`, in the annuity's currency (the U.S.: the §72(q) additional tax, converted to dollars at the month of the withdrawal, on the owner's ledger). Default: nothing. |
 | `adjusted_income(person, year)` | The income the person's income-tested programs measure, in the system's currency: that of the last year before `year` with a filed return, else an estimate from `year`'s income so far (the U.S.: adjusted gross income, a full year's where the return covers part of one, and estimated as a year's at the month's rate, `countries/us/earlier_income.py`; read by a student loan's Repayment Assistance Plan). Default: None. |
+| `return_household(person, year)` | Who is on the return `adjusted_income` reads, `ReturnHousehold(filers, dependents)` (the U.S.: both spouses of a joint return, and the number of its section 152 dependents, with a child born since; this year's when no return is on record). Default: the person alone, no dependents. |
 | `on_payment_unit(unit)` | A check when a payment unit is built (the U.S. warns when spouses declare different states). |
 | `pays_separately(person, year)` | Whether an election in the system keeps a married person's money apart from their spouse's (the U.S. married-filing-separately election); see [Paying and filing](#paying-and-filing). |
 | `explain_section(result, names)` | `explain()`'s section for one of the system's returns (see **`explain()`** under [Outputs](#outputs)). |
@@ -1311,8 +1313,8 @@ The neutral audit's allowlist (`tests/neutral_audit_allowlist.py`) holds only th
 4. **The U.S. legacy-placement spec models**: `spec/schema.py`. They describe U.S. concepts with no
    country-code literal and no pack import, so they have no allowlist line.
 5. **Product rules the U.S. tax system reads**, kept with the product: the Repayment Assistance Plan in
-   `debt/student_loan.py` (its one line: `StudentLoan` reads `model.config` twice, for the plan's parameters; the
-   borrower's income is its country's `adjusted_income`), and, with no line (no pack import, no country-code
+   `debt/student_loan.py` (its one line: `StudentLoan` reads `model.config` once, for the plan's parameters; the
+   borrower's income is its country's `adjusted_income`, and who shares it the `return_household`), and, with no line (no pack import, no country-code
    literal), the §72 gains-first and exclusion-ratio rules of `insurance/annuity.py` (its early-withdrawal tax is
    each taxing system's `annuity_withdrawal`), the fixed-income kinds of `account/fixed_income.py` (a CD's early
    withdrawal penalty is booked as negative ordinary income in the holding's currency), the FIFO default and step-up

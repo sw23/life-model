@@ -221,10 +221,13 @@ def state_withholding_monthly(
     filing_status: "FilingStatus",
     state: str | None,
     config: "FinancialConfig",
+    *,
+    deferred: float = 0.0,
 ) -> float:
     """State income tax withheld from a paycheck (see the module docstring for the approximation): the pack's
     tax on the regular taxable wages annualized, a twelfth, plus the supplemental wages at the pack's flat rate
-    or its marginal rate at the annualized regular wages. ``DEFAULT`` and no-tax states withhold nothing."""
+    or its marginal rate at the annualized regular wages. ``DEFAULT`` and no-tax states withhold nothing.
+    ``deferred`` is the paycheck's pre-tax 401(k) deferral, wages too in a state that does not allow it (Pennsylvania)."""
     from ....tax.income import IncomeType
     from ..config import DEFAULT_STATE_KEY
     from .state import _bracket_rows, state_income_tax_detail
@@ -236,6 +239,8 @@ def state_withholding_monthly(
     pack = state_config.get_pack(code)
     if (pack.flat_rate or 0.0) == 0.0 and pack.brackets is None:
         return 0.0
+    if "401k_deferral" in pack.federal_deductions_disallowed:
+        taxable_wages += deferred
     annual = max(0.0, taxable_wages) * 12
     totals = {income_type: 0.0 for income_type in IncomeType}
     totals[IncomeType.WAGES] = annual

@@ -30,22 +30,27 @@ from ...tax.income import IncomeType, preserved_income
 from ...tax_system import FilingUnit, YearEndSettlement
 from . import person_rules, regions
 from .accounts import federal_retirement_age
+from .earlier_income import household_of
 from .income_rules import (
+    CAPITAL_LOSS_DEDUCTION_SOURCE,
     US_TAX_CURRENCY,
     early_distributions,
-    ledger_net_investment_income,
+    federal_deductions_by_month,
+    ledger_fica_wages,
     ledger_ordinary_taxable,
     ledger_preferential_income,
     ledger_retirement_income,
     ledger_social_security_benefits,
     ledger_tax_exempt_interest,
     ledger_taxable_social_security,
+    net_investment_income,
     set_net_operating_loss,
     set_taxable_social_security,
 )
 from .profile import us_profile, us_record
 from .tax.deductions import additional_standard_deduction, charitable_deduction, salt_cap, senior_deduction
-from .tax.federal import FilingStatus, get_federal_standard_deduction
+from .tax.federal import FilingStatus, capital_loss_limit, get_federal_standard_deduction
+from .tax.fica import medicare_tax, social_security_tax
 from .tax.household import (
     SE_DEDUCTION_SOURCE,
     DeductionPlan,
@@ -61,6 +66,7 @@ from .tax.household import (
 )
 from .tax.net_operating_loss import net_operating_loss_deduction
 from .tax.return_record import TaxReturn, build_tax_return
+from .tax.self_employment import self_employment_tax
 from .tax.state import StateHousehold, StateMember, StateTaxDetail
 from .tax.tax import TaxesDue, compute_taxes
 
@@ -290,8 +296,8 @@ class USFilingUnit:
 
     @property
     def net_investment_income(self) -> float:
-        """Combined §1411 net investment income for the unit."""
-        return sum(ledger_net_investment_income(m.income) for m in self.members)
+        """The return's §1411 net investment income: one member's loss lowers the others' income."""
+        return net_investment_income(e for m in self.members for e in m.income.legacy_entries())
 
     @property
     def total_itemized_deductions(self) -> float:
@@ -404,15 +410,17 @@ class USFilingUnit:
         return max(self.taxable_income + self.preferential_income + additional_income, 0.0)
 
     def _record_agi(self, year: int, agi: float) -> None:
-        """Record the settled return's ``agi`` on every member, and a full year's AGI and tax when it covers fewer
-        months."""
+        """Record the settled return's ``agi`` and household on every member, and a full year's AGI and tax when it covers
+        fewer months."""
         full = None
         if self.members[0].model.months_in_year(year) < 12:
             with self._full_year_income(settled=True):
                 full = self.agi(), tax_for_estimates(self.get_income_taxes_due())
+        household = household_of(self)
         for member in self.members:
             record = us_profile(member)
             record.agi_history[year] = agi
+            record.return_households[year] = household
             if full is not None:
                 record.full_year_agi[year], record.full_year_tax[year] = full
 
@@ -480,21 +488,31 @@ class USFilingUnit:
         totals[IncomeType.PRETAX_DISTRIBUTION] += additional_income
         return totals
 
-    @staticmethod
-    def _state_member(member: "Person", year: int, draw: float) -> StateMember:
-        """``member`` as the state packs read them, with their part of a prospective pre-tax ``draw``."""
+    def _state_member(self, member: "Person", year: int, draw: float, business: float) -> StateMember:
+        """``member`` as the state packs read them, with their part of a prospective pre-tax ``draw`` and their
+        ``business`` profit under self-employment tax."""
         income = member.income.totals_by_type()
         early = early_distributions(member)
         if draw > 0:
             income[IncomeType.PRETAX_DISTRIBUTION] = income.get(IncomeType.PRETAX_DISTRIBUTION, 0.0) + draw
             if member.age_years_fractional < federal_retirement_age(member.model.config):
                 early["withdrawal"] = early.get("withdrawal", 0.0) + draw
+        deductions: dict[str, float] = {}
+        for kinds in federal_deductions_by_month(member.income).values():
+            for kind, amount in kinds.items():
+                deductions[kind] = deductions.get(kind, 0.0) + amount
+        wages = max(0.0, ledger_fica_wages(member.income))
+        payroll_tax = social_security_tax(wages, self.config) + medicare_tax(wages, self.filing_status, self.config)
+        if business > 0:
+            payroll_tax += self_employment_tax(business, wages, self.config).total
         return StateMember(
             member.age_in(year),
             ledger_retirement_income(member.income) + draw,
             getattr(member, "birth_year", None),
             income=income,
             early_distributions=early,
+            federal_deductions=deductions,
+            payroll_tax=payroll_tax,
         )
 
     def state_income_tax_due(
@@ -560,11 +578,16 @@ class USFilingUnit:
         counts = dependent_counts(self)
         year = self.members[0].model.year
         draws = self._prospective_withdrawal_allocation(additional_income) if additional_income > 0 else {}
+        agi = self.agi(ordinary_bump + additional_preferential)
         household = StateHousehold(
-            federal_agi=self.agi(ordinary_bump + additional_preferential),
+            federal_agi=agi,
             children=counts["ctc"],
             other_dependents=counts["other"],
-            members=tuple(self._state_member(m, year, draws.get(m.unique_id, 0.0)) for m in self.members),
+            members=tuple(
+                self._state_member(m, year, draws.get(m.unique_id, 0.0), business)
+                for m, business in zip(self.members, se_profits(self), strict=True)
+            ),
+            federal_senior_deduction=senior_deduction(self.members, self.filing_status, agi, year, self.config),
         )
         return regions.state_tax_detail(
             self,
@@ -850,7 +873,7 @@ class USFilingUnit:
 
         Losses first cancel the year's gains: those of their own term, then the other's, so that only the
         net long-term gain over a net short-term loss gets the preferential rates (IRC §1222(11)). Whatever loss
-        remains offsets ordinary income up to the statutory annual limit, and anything still left carries forward on
+        remains offsets ordinary income up to the return's annual limit, and anything still left carries forward on
         the members.
 
         Both members' carryforwards are applied to the joint netting, but a *new* carryforward is
@@ -885,10 +908,10 @@ class USFilingUnit:
         # consumed by the loss and the loss itself is recognized only through the allowance below.
         self._zero_out_capital_gains(gains_by_member)
         loss = -net
-        offset = min(loss, self.config.tax.federal.capital_loss_ordinary_offset)
+        offset = min(loss, capital_loss_limit(self.filing_status, self.config))
         if offset > 0:
             self.members[0].income.add(
-                IncomeType.ORDINARY, -offset, source="capital_loss_deduction", currency=US_TAX_CURRENCY
+                IncomeType.ORDINARY, -offset, source=CAPITAL_LOSS_DEDUCTION_SOURCE, currency=US_TAX_CURRENCY
             )
 
         remaining = loss - offset
