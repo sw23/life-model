@@ -1043,6 +1043,24 @@ def _default_fra_table() -> list[list[int]]:
     ]
 
 
+def _default_delayed_credits() -> list[tuple[int, float]]:
+    # vintage: statutory, source: 20 CFR 404.313(b)(2); 42 U.S.C. 402(w)(6). [last birth year, percent a year]; a person
+    # born on January 1 uses the previous year.
+    return [
+        (1916, 1.0),
+        (1924, 3.0),
+        (1926, 3.5),
+        (1928, 4.0),
+        (1930, 4.5),
+        (1932, 5.0),
+        (1934, 5.5),
+        (1936, 6.0),
+        (1938, 6.5),
+        (1940, 7.0),
+        (1942, 7.5),
+    ]
+
+
 def _default_earnings_test() -> dict[int, list[int]]:
     # vintage: 2027, source: SSA OACT "Exempt Amounts Under the Earnings Test" (ssa.gov/oact/cola/rtea.html,
     # web.archive.org capture of 2026-01-01), 2027 from 91 FR 67380 (26 October 2026): [lower, higher] annual exempt amounts.
@@ -1114,6 +1132,11 @@ class SocialSecurityConfig(StrictModel):
     # Claiming refinements (defaulted so configs without them load).
     # Full retirement age by birth year: [first birth year, years, months], ascending.
     full_retirement_age_by_birth_year: list[list[int]] = Field(default_factory=_default_fra_table)
+    # Delayed retirement credits of earlier births: [last birth year, percent a year], ascending. Later births get
+    # ``delayed_retirement_credit``.
+    delayed_retirement_credit_through_birth_year: list[tuple[int, float]] = Field(
+        default_factory=_default_delayed_credits
+    )
     # vintage: statutory, source: 42 U.S.C. 402(b)-(c) (half of the worker's PIA); reduction 25/36 of 1% a
     # month for the first 36 months before FRA and 5/12 of 1% beyond (42 U.S.C. 402(q)(1); SSA OACT
     # "Benefit Reduction for Early Retirement", ssa.gov/oact/quickcalc/earlyretire.html, web.archive.org).
@@ -1403,8 +1426,9 @@ class MedicalCostBandConfig(StrictModel):
 class MedicareIRMAATierConfig(StrictModel):
     """One IRMAA tier: the MAGI lower bounds and the resulting monthly premiums.
 
-    The tier applies when two-year-lookback MAGI *exceeds* the filing-status lower bound. The base
-    tier uses a lower bound of 0 and carries the standard (unsurcharged) Part B premium.
+    The tier applies when two-year-lookback MAGI *exceeds* the filing-status lower bound; the last tier
+    also at the bound itself. The base tier uses a lower bound of 0 and carries the standard
+    (unsurcharged) Part B premium.
     """
 
     magi_min_single: float = Field(ge=0)
@@ -1416,7 +1440,8 @@ class MedicareIRMAATierConfig(StrictModel):
 class MedicareConfig(StrictModel):
     eligibility_age: int = Field(default=65, ge=0)
     # A separate filer who lived with their spouse skips the middle IRMAA tiers: above the first
-    # single threshold they pay the second-highest tier, and the highest tier from this MAGI.
+    # single threshold they pay the second-highest tier, and the highest tier from this MAGI: the top
+    # single threshold less the first one (42 USC 1395r(i)(3)(C)(iii)), whose projections move it.
     # vintage: 2026, source: SSA POMS HI 01101.020 / CMS 2026 Part B premiums ($391,000)
     irmaa_mfs_top_threshold: float = Field(default=391000, ge=0)
     # Part A is premium-free for people with sufficient work history (documented simplification).
@@ -1434,7 +1459,7 @@ class MedicareConfig(StrictModel):
             MedicareIRMAATierConfig(
                 magi_min_single=109000,
                 magi_min_married_filing_jointly=218000,
-                part_b_monthly=284.06,
+                part_b_monthly=284.10,
                 part_d_monthly_surcharge=14.50,
             ),
             MedicareIRMAATierConfig(
@@ -1446,19 +1471,19 @@ class MedicareConfig(StrictModel):
             MedicareIRMAATierConfig(
                 magi_min_single=171000,
                 magi_min_married_filing_jointly=342000,
-                part_b_monthly=527.54,
+                part_b_monthly=527.50,
                 part_d_monthly_surcharge=60.40,
             ),
             MedicareIRMAATierConfig(
                 magi_min_single=205000,
                 magi_min_married_filing_jointly=410000,
-                part_b_monthly=649.28,
+                part_b_monthly=649.20,
                 part_d_monthly_surcharge=83.30,
             ),
             MedicareIRMAATierConfig(
                 magi_min_single=500000,
                 magi_min_married_filing_jointly=750000,
-                part_b_monthly=690.06,
+                part_b_monthly=689.90,
                 part_d_monthly_surcharge=91.00,
             ),
         ]

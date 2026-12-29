@@ -157,7 +157,7 @@ events, tax returns), not engine internals, and run at each year end, after Dece
 | `contribution_limits` | 402(g) deferrals (+ catch-up), 415(c) additions per plan (without the catch-up), IRA and HSA contributions within the year's limits. |
 | `no_income_after_job_end` | No wages, bonus or vests from an employer after the job ended. |
 | `payroll_maximums` | Each payroll item is its rate on the wages up to its yearly maximum, per worker, as each country's tax system sets it; no payroll tax without wages. The U.S.: Social Security tax = 6.2% of wages up to the wage base and Medicare at least 1.45%, reported as `fica_wage_base` (the old name, which `check_model(only=[...])` still accepts). |
-| `rmd_minimum` | From the start age, each pre-tax IRA/401(k) pays out at least the prior year-end pre-tax balance over the Uniform Lifetime Table period. |
+| `rmd_minimum` | From the start age, each pre-tax IRA/401(k) pays out at least the prior year-end pre-tax balance over the Uniform Lifetime Table period (the joint life expectancy when the account passes to a spouse more than ten years younger); an owner's traditional IRAs are counted together. |
 | `taxes_non_negative` | No tax line negative; federal tax negative only by refundable credits. |
 | `deduction_choice` | Itemizers itemize at least the standard deduction; every return deducts the larger one (plus the senior deduction). |
 | `return_identities` | The Form 1040 identities of each `TaxReturn`. |

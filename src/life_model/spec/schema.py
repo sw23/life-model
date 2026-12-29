@@ -1875,7 +1875,8 @@ class _LoanTerms(SpecModel):
 
     original_amount: NonNegativeMoney | None = spec_field(
         None,
-        description="Amount originally borrowed (may be omitted with balance and remaining_months).",
+        description="Amount originally borrowed (may be omitted with balance and remaining_months, which set the "
+        "payment unless the term, origination or payments_made is given too).",
         unit="money",
         core="Loan.loan_amount",
     )
@@ -2279,9 +2280,16 @@ class Mortgage(_LoanTerms):
     pmi_monthly: NonNegativeMoney | None = spec_field(
         None,
         description="The statement's PMI premium (instead of the configured rate times the balance). PMI ends at "
-        "80% of the home's original value (by request), 78% by the original schedule, or the term's midpoint.",
+        "80% of the home's original value (by request; see appraised_value), 78% by the original schedule, or the term's midpoint.",
         unit="money/month",
         core="Mortgage.pmi_monthly",
+    )
+    appraised_value: NonNegativeMoney | None = spec_field(
+        None,
+        description="What the home was appraised at for this loan, when it refinanced an earlier one: PMI is measured "
+        "against it instead of purchase_price. A refinance event sets it to the home's value.",
+        unit="money",
+        core="Mortgage.appraised_value",
     )
 
     @model_validator(mode="after")
@@ -2392,8 +2400,8 @@ class Home(SpecModel):
     id: Identifier | None = _id_field("home")
     name: str = spec_field("Home", description="Name of the house.", core="Home.name")
     purchase_price: NonNegativeMoney = spec_field(
-        description="Purchase price (the original value PMI is measured against; the market value and cost basis "
-        "unless current_value / cost_basis are given).",
+        description="Purchase price (the original value PMI is measured against, unless the mortgage has an "
+        "appraised_value; the market value and cost basis unless current_value / cost_basis are given).",
         unit="money",
         core="Home.purchase_price",
     )
@@ -2752,8 +2760,8 @@ class SocialSecurity(SpecModel):
     )
     spousal_benefit: bool = spec_field(
         False,
-        description="Pay the spousal benefit once both spouses claim: half the spouse's PIA less the person's own, "
-        "reduced for each month before full retirement age.",
+        description="Pay the spousal benefit once both spouses claim: half the spouse's PIA less the person's own "
+        "(with its delayed credits), reduced for each month before full retirement age.",
         core="SocialSecurity.spousal_benefit",
     )
     fra_from_birth_year: bool = spec_field(

@@ -36,7 +36,7 @@ Every financial component the package models, by area.
 - **State Taxes** - Per-state, per-year tax packs for 19 states (brackets by filing status or flat rate, exemptions and credits, retirement exclusions, SALT integration), residency timelines with part-year returns; an unknown state is an error
 - **FICA Taxes** - Social Security and Medicare taxes
 - **Capital Gains** - Short-term and long-term capital gains
-- **Required Minimum Distributions (RMDs)** - From 401ks and Traditional IRAs
+- **Required Minimum Distributions (RMDs)** - From 401ks and Traditional IRAs, over the Uniform Lifetime Table or, with a spouse more than ten years younger who inherits the account, the Joint and Last Survivor Table
 - **Early-Withdrawal Penalties** - 10% before 59½ on pre-tax and non-qualified Roth IRA draws; 20% on non-medical HSA draws before 65
 - **Deductions** - Standard deduction with the §63(f) amount for 65+, OBBBA senior deduction, itemized (SALT cap schedule, mortgage interest, medical with long-term care premiums, charity at 60% cash / 30% appreciated property with carryovers; 2026 floor, non-itemizer deduction and §68 limit), QBI (§199A) and net operating losses (§172) with their carryforwards, student loan interest and IRA deduction phase-outs
 - **Credits** - Child tax credit and credit for other dependents (Schedule 8812 with the additional child tax credit), earned income credit, child and dependent care credit with dependent-care FSAs, American opportunity / lifetime learning credits (529 coordination), saver's credit, prior-year minimum tax credit; each on its own Form 1040 / Schedule 3 line
@@ -54,7 +54,7 @@ Every financial component the package models, by area.
 - **Life Events** - Marriage, retirement, career changes, and mortality (stochastic or fixed-age death)
 
 ## Healthcare & Aging
-- **Medicare Coverage** - Part B and Part D premiums with IRMAA income surcharges (two-year MAGI lookback; a run's first two years read its first year's income); Part A is premium-free
+- **Medicare Coverage** - Part B and Part D premiums with IRMAA income surcharges (MAGI and filing status of the return two years back; a run's first two years read its first year's); Part A is premium-free
 - **Long-Term Care Services** - Seeded care-need hazard with care episodes and annual costs, offset by LTC insurance
 - **Medical Expense Modeling** - Age-related healthcare cost increases with medical inflation above CPI
 - **Chronic Care Management** - Ongoing medical conditions and treatment costs (modeled via the age-band cost curve)

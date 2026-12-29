@@ -101,7 +101,8 @@ class Home(LifeModelAgent):
         Args:
             owner (Person): Primary resident or person that pays the bills.
             name (string): Name of the house or neighborhood.
-            purchase_price (float): Purchase price of the home (its "original value" for PMI).
+            purchase_price (float): Purchase price of the home (its :attr:`original_value` for PMI, unless its
+                mortgage refinanced an earlier one).
             value_growth_pct (float): Percentage of yearly home value appreciation. Pass None to
                 appreciate with the economy's home-appreciation rate each year.
             mortgage (Mortgage, optional): Mortgage associated with the home.
@@ -144,9 +145,6 @@ class Home(LifeModelAgent):
         self.expenses = expenses
         self.expenses.home = self
         self.home_value: float = self.purchase_price if current_value is None else float(current_value)
-        #: The value PMI's loan-to-value is measured against (Homeowners Protection Act "original
-        #: value": the price, or the appraisal for a refinance).
-        self.original_value: float = float(purchase_price)
 
         # Cost basis for the §121 capital-gains calculation on sale: purchase price plus the
         # cumulative cost of improvements made while owned.
@@ -202,8 +200,16 @@ class Home(LifeModelAgent):
         return self.expenses.property_tax_for_year()
 
     @property
+    def original_value(self) -> float:
+        """The value PMI's loan-to-value is measured against (the Homeowners Protection Act's "original value", 12 U.S.C.
+        4901(12)): the purchase price or, for a mortgage that refinanced an earlier one, the appraisal it was approved
+        on (``Mortgage.appraised_value``)."""
+        appraised = None if self.mortgage is None else self.mortgage.appraised_value
+        return float(self.purchase_price if appraised is None else appraised)
+
+    @property
     def loan_to_value(self) -> float:
-        """Loan-to-value ratio as a percentage of the original value (the purchase price)."""
+        """Loan-to-value ratio as a percentage of the :attr:`original_value`."""
         if self.mortgage is None or self.original_value <= 0:
             return 0.0
         return self.mortgage.principal / self.original_value * 100
@@ -741,6 +747,7 @@ class Mortgage(Loan):
         prepayment_privilege: MortgagePrepaymentPrivilege | None = None,
         pmi: bool = True,
         pmi_monthly: float | None = None,
+        appraised_value: float | None = None,
     ):
         """Mortgage
 
@@ -780,6 +787,8 @@ class Mortgage(Loan):
                 already, or a lender-paid or piggyback loan). Defaults to True.
             pmi_monthly (float, optional): The statement's monthly PMI premium instead of the configured rate
                 times the balance.
+            appraised_value (float, optional): What the home was appraised at for this loan, when it refinanced an
+                earlier one: PMI is measured against it instead of the purchase price. :meth:`refinance` sets it.
         """
         if prepayment_privilege is not None and extra_principal_monthly:
             raise ValueError("A lump-sum privilege cannot be combined with automatic extra principal")
@@ -791,6 +800,7 @@ class Mortgage(Loan):
         self.lien = PurchaseLien(acquisition_debt=acquisition_debt, grandfathered_debt=grandfathered_debt).attach(self)
         self.pmi = pmi
         self.pmi_monthly = pmi_monthly
+        self.appraised_value = appraised_value
         self.escrow_monthly = escrow_monthly
         if escrow_monthly is not None and payment_monthly is not None:
             if escrow_monthly > payment_monthly:
@@ -1085,7 +1095,8 @@ class Mortgage(Loan):
         """Refinance (see :meth:`Loan.refinance`). A cash-out beyond the old balance is home-equity
         debt (its interest not deductible after 2017) unless ``cash_out_for_improvements`` (it then
         adds to the home's cost basis as an improvement and is acquisition debt). ``rate_compounding``
-        is the new quote's convention; a semiannual quote is converted to the monthly equivalent."""
+        is the new quote's convention; a semiannual quote is converted to the monthly equivalent. The lender's
+        appraisal is the home's value now (:attr:`appraised_value`)."""
         self._cash_out_for_improvements = cash_out_for_improvements
         new_principal = self._refinance(
             MonthlyInterest(rate_pct, rate_compounding),
@@ -1098,6 +1109,8 @@ class Mortgage(Loan):
         self._renewal_baseline = None
         self._renewal_opening_payments = 0
         self.prepayment_privilege = None  # A refinance creates a new loan with a new contract.
+        if self.home is not None:
+            self.appraised_value = self.home.home_value
         return new_principal
 
     def _pay_cash_out(self, amount: float, cause: str) -> None:

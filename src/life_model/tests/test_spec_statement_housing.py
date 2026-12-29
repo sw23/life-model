@@ -43,6 +43,18 @@ class TestStatementLoansInTheSpec(unittest.TestCase):
         self.assertAlmostEqual(mortgage.monthly_payment, 3033.93, places=2)
         self.assertAlmostEqual(mortgage.principal, 470376.52, delta=0.5)
 
+    def test_the_original_amount_does_not_change_a_statements_payment(self):
+        statement = {"rate_pct": 6, "balance": 279163.07, "remaining_months": 300, "term_years": None}
+        built = build_model(spec_of(_homeowner(original_amount=300000, **statement)), config=fixture_config())
+        mortgage = built.household.items["house"].mortgage
+        self.assertAlmostEqual(mortgage.monthly_payment, 1798.65, places=2)
+        built.step_year()
+        saved = spec_from_model(built)
+        again = build_model(saved, config=fixture_config()).household.items["house"].mortgage
+        self.assertEqual(again.loan_amount, 300000)
+        for name in ("principal", "monthly_payment", "remaining_months"):
+            self.assertAlmostEqual(getattr(again, name), getattr(mortgage, name), places=6, msg=name)
+
     def test_validator_names_the_inconsistent_field(self):
         data = _homeowner(origination="2024-03", balance=495000)
         findings = validate_spec(data, config=fixture_config())
@@ -186,6 +198,26 @@ class TestRefinanceAndDrawEvents(unittest.TestCase):
                     later.household.items["house"].mortgage.principal,
                     places=6,
                 )
+
+    def test_a_snapshot_after_a_refinance_keeps_its_appraisal(self):
+        """The refinanced loan is 90% of the price but 54% of the value, so it has no mortgage insurance."""
+        data = _homeowner(original_amount=540000, balance=540000, remaining_months=360, term_years=None)
+        data["people"][0]["housing"][0].update(current_value=1000000, value_growth_pct=0)
+        data["events"] = self._data()["events"][:1]
+        data["events"][0].update(at={"year": 2026, "month": 3}, term_years=30)
+        built = build_model(spec_of(data), config=fixture_config(), collect="month")
+        home = built.household.items["house"]
+        built.step()
+        self.assertAlmostEqual(home.year_payment["pmi"], 540000 * 0.005 / 12, places=6)
+        for _ in range(3):
+            built.step()
+        self.assertNotIn("pmi", home.year_payment)
+        saved = spec_from_model(built)
+        self.assertEqual(saved.people[0].housing[0].mortgage.appraised_value, 1000000)
+        resumed = build_model(saved, config=fixture_config(), collect="month")
+        resumed.step()
+        self.assertEqual(resumed.household.items["house"].original_value, 1000000)
+        self.assertNotIn("pmi", resumed.household.items["house"].year_payment)
 
     def test_refinance_target_must_be_a_mortgaged_home_or_loan(self):
         data = self._data()

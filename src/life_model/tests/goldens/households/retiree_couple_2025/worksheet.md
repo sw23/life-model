@@ -2,7 +2,7 @@
 
 Retirees filing jointly (75 and 73): RMDs from two traditional IRAs, Social Security, savings interest, both 65+. Synthetic household (`spec.yaml`); computed by `scripts/household_goldens.py` from the forms, independent of the library.
 
-RMDs (Pub. 590-B): pat $48,780.49; lee $30,188.68 ($1,200,000 / 24.6 at 75; $800,000 / 26.5 at 73). Social Security (SSA-1099 box 5) is an input: $53,654.40.
+RMDs (Pub. 590-B): pat $48,780.49; lee $30,188.68 ($1,200,000 / 24.6 at 75; $800,000 / 26.5 at 73). Social Security (SSA-1099 box 5) is an input: $53,640.00.
 
 
 | Line | How | Amount |
@@ -18,14 +18,14 @@ RMDs (Pub. 590-B): pat $48,780.49; lee $30,188.68 ($1,200,000 / 24.6 at 75; $800
 | Form 1040 line 5b | no pensions | $0.00 |
 | Form 1040 line 7a | none | $0.00 |
 | Form 1040 line 8 | Schedule 1 line 10: no additional income | $0.00 |
-| Form 1040 line 6a | SSA-1099 box 5 | $53,654.40 |
+| Form 1040 line 6a | SSA-1099 box 5 | $53,640.00 |
 | Schedule 1 line 26 | Schedule 1 lines 11-25: student loan interest only | $0.00 |
 | Form 1040 line 10 | Schedule 1 line 26 | $0.00 |
-| | SS worksheet: 1 $53,654.40; 2 = 50% $26,827.20; 3 = 1z+2b+3b+4b+5b+7a+8 $80,969.17; 5 = 2+3+2a $107,796.37; 7 = 5 - 10 $107,796.37; 8 $32,000.00; 9 $75,796.37; 10 $12,000.00; 11 $63,796.37; 12 $12,000.00; 13 $6,000.00; 14 $6,000.00; 15 = 85% x 11 $54,226.91; 16 $60,226.91; 17 = 85% x 1 $45,606.24; 18 = min(16, 17) | |
-| Form 1040 line 6b | Social Security Benefits Worksheet line 18 | $45,606.24 |
-| Form 1040 line 9 | 1z + 2b + 3b + 4b + 5b + 6b + 7a + 8 | $126,575.41 |
-| Form 1040 line 11a | line 9 - line 10 | $126,575.41 |
-| Form 1040 line 11b | line 11a | $126,575.41 |
+| | SS worksheet: 1 $53,640.00; 2 = 50% $26,820.00; 3 = 1z+2b+3b+4b+5b+7a+8 $80,969.17; 5 = 2+3+2a $107,789.17; 7 = 5 - 10 $107,789.17; 8 $32,000.00; 9 $75,789.17; 10 $12,000.00; 11 $63,789.17; 12 $12,000.00; 13 $6,000.00; 14 $6,000.00; 15 = 85% x 11 $54,220.79; 16 $60,220.79; 17 = 85% x 1 $45,594.00; 18 = min(16, 17) | |
+| Form 1040 line 6b | Social Security Benefits Worksheet line 18 | $45,594.00 |
+| Form 1040 line 9 | 1z + 2b + 3b + 4b + 5b + 6b + 7a + 8 | $126,563.17 |
+| Form 1040 line 11a | line 9 - line 10 | $126,563.17 |
+| Form 1040 line 11b | line 11a | $126,563.17 |
 | | standard deduction $31,500.00 + §63(f) 2 x $1,600.00 | |
 | Form 1040 line 12e | standard deduction (mfj) | $34,700.00 |
 | Schedule 1-A line 37 | 2 x ($6,000 - 6% x max(MAGI - $150,000.00, 0)) | $12,000.00 |
@@ -33,8 +33,8 @@ RMDs (Pub. 590-B): pat $48,780.49; lee $30,188.68 ($1,200,000 / 24.6 at 75; $800
 | Form 1040 line 13a | no qualified business income | $0.00 |
 | Form 1040 line 13b | Schedule 1-A line 38 | $12,000.00 |
 | Form 1040 line 14 | 12e + 13a + 13b | $46,700.00 |
-| Form 1040 line 15 | line 11b - line 14 | $79,875.41 |
-| | exact rate-schedule tax (what the engine computes): $9,108.05 | |
+| Form 1040 line 15 | line 11b - line 14 | $79,863.17 |
+| | exact rate-schedule tax (what the engine computes): $9,106.58 | |
 | Form 1040 line 16 | Tax Table row $79,850-$79,900: schedule tax on the midpoint $79,875.00, rounded | $9,108.00 |
 | Form 1040 line 17 | no AMT (Schedule 2 line 3) | $0.00 |
 | Form 1040 line 18 | 16 + 17 | $9,108.00 |

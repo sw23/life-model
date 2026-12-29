@@ -23,7 +23,7 @@ from ..model import Event, EventKind, snap_money
 if TYPE_CHECKING:
     from ..people.person import Person
 
-__all__ = ["MinimumPayer", "YearlyMinimum"]
+__all__ = ["MinimumPayer", "YearlyMinimum", "spouse_beneficiary"]
 
 #: What is still due below this is float residue, not a payment.
 _DUST = 0.005
@@ -42,6 +42,16 @@ class MinimumPayer(Protocol):
         """Withdraw up to ``amount`` as (part of) the year's required minimum, book its tax and move the money to the
         owner's bank. Returns the amount withdrawn, before any withholding."""
         ...
+
+
+def spouse_beneficiary(account: Any) -> "Person | None":
+    """The owner's spouse when ``account`` would pass whole to them, else None: a living spouse inherits an account
+    unless it is designated to someone else who is alive."""
+    spouse = account.person.spouse
+    if spouse is None or spouse.is_deceased:
+        return None
+    designated = getattr(account, "beneficiary", None)
+    return spouse if designated is None or designated is spouse or getattr(designated, "is_deceased", False) else None
 
 
 class YearlyMinimum:
@@ -80,7 +90,9 @@ class YearlyMinimum:
         model = account.model
         self._owner = account.person
         self._months = model.months_in_year(model.year)
-        amount = 0.0 if required is None else required.amount(account.person, balance, model.year)
+        amount = 0.0
+        if required is not None:
+            amount = required.amount(account.person, balance, model.year, spouse=spouse_beneficiary(account))
         self.amount = amount if self._months == 12 else amount * self._months / 12
         self.taken = 0.0
         self.other = other

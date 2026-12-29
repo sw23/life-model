@@ -106,7 +106,7 @@ SENIOR = {2025: 6000, 2026: 6000}
 MEDICARE_2026 = {
     "part_b": 202.90,
     "part_d": 34.50,
-    "tier2_part_b": 284.06,
+    "tier2_part_b": 284.10,
     "tier2_part_d_add": 14.50,
     "tier2_mfj": 218000,
 }
@@ -542,7 +542,8 @@ def work_return(r: "Return") -> "Return":
     # Form 2441 Part III: dependent care benefits (W-2 box 10).
     benefits = sum(w.fsa for w in r.w2)
     care_expenses = sum(d.care_expenses for d in deps if d.age < 13)
-    care_persons = sum(1 for d in deps if d.age < 13 and d.care_expenses > 0)
+    # Line 3's limit counts the qualifying persons, not those with costs.
+    care_persons = sum(1 for d in deps if d.age < 13) if care_expenses else 0
     wages_by_person: dict[str, float] = {}
     for w in r.w2:
         wages_by_person[w.person] = wages_by_person.get(w.person, 0.0) + w.gross - w.pretax_401k - w.fsa
@@ -1359,7 +1360,7 @@ def rmd(balance: float, age: int) -> float:
 #: benefit the engine's SSA formula pays for the spec's earnings records (that formula is verified
 #: against SSA's own worked examples in test_social_security). Each year's spec is a separate
 #: household (same ages, so different birth years and benefits). Pat's $30,000 is over the wage base in 1978-1981.
-RETIREE_BENEFITS = {2024: 52392.00, 2025: 53654.40, 2026: 55478.40}
+RETIREE_BENEFITS = {2024: 52380.00, 2025: 53640.00, 2026: 55464.00}
 
 
 def households(year: int) -> dict[str, dict]:
@@ -2022,7 +2023,7 @@ def write(name: str, year: int, info: dict) -> None:
         ]
     if name == "retiree_couple" and year == 2026:
         # Medicare: the 2024 joint MAGI on file was $230,000 (synthetic), over the $218,000 2026 IRMAA
-        # threshold, so both pay the second tier: (Part B $284.06 + Part D base $34.50 + IRMAA $14.50) x 12.
+        # threshold, so both pay the second tier: (Part B $284.10 + Part D base $34.50 + IRMAA $14.50) x 12.
         m = MEDICARE_2026
         premium = cents(2 * 12 * (m["tier2_part_b"] + m["part_d"] + m["tier2_part_d_add"]))
         expected["actuals"]["spending"] = {"medicare_premiums_annual": premium}

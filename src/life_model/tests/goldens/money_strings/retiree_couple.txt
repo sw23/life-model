@@ -1,24 +1,24 @@
 ## life-model run --example retiree_couple --seed 1
 Year  Income   Taxes  Spending  Housing  Bank Balance  Debt   Net Worth
-2026      $0      $0   $84,098   $7,800       $29,185    $0  $1,503,272
-2027      $0      $0   $86,314   $8,051            $0    $0  $1,589,419
-2028      $0      $0   $88,816   $8,301            $0    $0  $1,530,734
-2029      $0  $1,473   $93,076   $8,474        $7,554    $0  $1,663,574
-2030      $0  $5,335   $97,862   $9,000       $27,572    $0  $1,649,311
-2031      $0  $5,415  $100,880   $9,028       $47,440    $0  $1,224,876
-2032      $0  $7,226  $103,919  $28,800      $462,258    $0  $1,128,466
-2033      $0  $6,879  $109,466  $30,228      $464,858    $0  $1,074,098
-2034      $0  $6,642  $112,828  $31,015      $465,115    $0  $1,078,511
-2035      $0  $6,762  $119,614  $32,810      $463,303    $0    $987,691
-2036      $0  $6,241  $124,211  $33,994      $457,920    $0  $1,082,500
-2037      $0      $0  $242,981  $34,314      $344,106    $0  $1,002,051
-2038      $0  $5,347  $241,414  $34,908      $202,041    $0    $878,290
-2039      $0  $5,469   $78,592  $36,390      $180,939    $0    $794,332
-2040      $0  $5,047   $79,028  $36,447      $157,963    $0    $755,484
-2041      $0  $4,973   $83,511  $38,484      $131,754    $0    $718,078
-2042      $0  $4,940   $85,662  $39,145      $103,757    $0    $620,409
-2043      $0  $4,362   $91,475  $41,084       $69,314    $0    $491,303
-2044      $0  $3,507   $95,321  $42,716       $29,214    $0    $533,751
+2026      $0      $0   $84,098   $7,800       $29,183    $0  $1,503,270
+2027      $0      $0   $86,314   $8,051            $0    $0  $1,589,412
+2028      $0      $0   $88,816   $8,301            $0    $0  $1,530,723
+2029      $0  $1,473   $93,076   $8,474        $7,548    $0  $1,663,557
+2030      $0  $5,334   $97,862   $9,000       $27,544    $0  $1,649,271
+2031      $0  $5,414  $100,880   $9,028       $47,393    $0  $1,224,821
+2032      $0  $7,225  $103,919  $28,800      $462,198    $0  $1,128,400
+2033      $0  $6,878  $109,466  $30,228      $464,789    $0  $1,074,023
+2034      $0  $6,641  $112,828  $31,015      $465,035    $0  $1,078,424
+2035      $0  $6,761  $119,614  $32,810      $463,203    $0    $987,586
+2036      $0  $6,240  $124,211  $33,994      $457,800    $0  $1,082,373
+2037      $0      $0  $242,981  $34,314      $343,969    $0  $1,001,907
+2038      $0  $5,345  $241,415  $34,908      $201,886    $0    $878,127
+2039      $0  $5,468   $78,592  $36,390      $180,770    $0    $794,155
+2040      $0  $5,046   $79,028  $36,447      $157,783    $0    $755,296
+2041      $0  $4,972   $83,511  $38,484      $131,561    $0    $717,877
+2042      $0  $4,939   $85,662  $39,145      $103,555    $0    $620,200
+2043      $0  $4,361   $91,475  $41,084       $69,093    $0    $491,077
+2044      $0  $3,506   $95,321  $42,716       $28,979    $0    $533,508
 2045      $0      $0        $0       $0            $0    $0          $0
 2046      $0      $0        $0       $0            $0    $0          $0
 2047      $0      $0        $0       $0            $0    $0          $0
@@ -34,8 +34,8 @@ Year  Income   Taxes  Spending  Housing  Bank Balance  Debt   Net Worth
 
 Retiree couple: 2026-2056, seed 1, nominal dollars
 final net worth (2056): $0
-totals: income $0, taxes $79,619, spending $2,119,066, housing $510,990, interest paid $0
-net worth peak: $1,663,574 in 2029 (nominal); $1,550,362 in 2027 (start-year dollars)
+totals: income $0, taxes $79,602, spending $2,119,067, housing $510,990, interest paid $0
+net worth peak: $1,663,557 in 2029 (nominal); $1,550,356 in 2027 (start-year dollars)
 lowest cash (year-end bank balance): $0 in 2027 (nominal); $0 in 2027 (start-year dollars)
 shortfall years (bills carried as debt): none
 conservation check: passed in every year (checked in nominal dollars)
@@ -47,7 +47,7 @@ All amounts in nominal dollars.
 
 ## Income
 - benefit from Example County pension (Lee): $25,920
-- benefit from Social Security (Pat): $36,434
+- benefit from Social Security (Pat): $36,432
 - interest from Community Bank (Pat): $667
 - interest from Community Bank (Lee): $61
 
@@ -70,14 +70,14 @@ All amounts in nominal dollars.
 
 ## Tax returns
 ### Pat, Lee (married filing jointly, FL)
-- total income $33,384, adjustments $0, AGI $33,384
+- total income $33,383, adjustments $0, AGI $33,383
 - standard deduction $49,500 → taxable income $0
 - federal: ordinary $0 + preferential $0 + NIIT $0 − credits (none) + penalties (none) = $0
 - state $0, Social Security $0, Medicare $0; total $0
 - marginal rate 0%, effective federal rate 0.0%
 
 ## Net worth
-- $1,445,000 → $1,503,272 ($58,272): inflows $152,170, outflows $93,898
+- $1,445,000 → $1,503,270 ($58,270): inflows $152,168, outflows $93,898
 
 ## Events
 - [note] Pat enrolled in Medicare at age 68
@@ -93,8 +93,8 @@ All amounts in nominal dollars.
 
 ## Income
 - benefit from Example County pension (Lee): $26,972
-- benefit from Social Security (Pat): $42,572
-- benefit from Social Security (Lee): $44,872
+- benefit from Social Security (Pat): $42,564
+- benefit from Social Security (Lee): $44,856
 - interest from Community Bank (Pat): $324
 - interest from Community Bank (Lee): $90
 
@@ -111,24 +111,24 @@ All amounts in nominal dollars.
 - housing: property tax: Family house: $2,699
 - housing: home insurance: Family house: $1,799
 - housing: maintenance: Family house: $4,502
-- taxes: $5,335 (see the returns below)
+- taxes: $5,334 (see the returns below)
 
 ## How they were paid
-- from cash on hand (income and bank balances): $114,197
+- from cash on hand (income and bank balances): $114,196
 
 ## Savings moves
 - rmd: 2030 required minimum distribution → Pat's BankAccount (Community Bank): $19,385
 
 ## Tax returns
 ### Pat, Lee (married filing jointly, FL)
-- total income $92,291, adjustments $0, AGI $92,291
-- standard deduction $43,050 → taxable income $49,241
-- federal: ordinary $5,335 + preferential $0 + NIIT $0 − credits (none) + penalties (none) = $5,335
-- state $0, Social Security $0, Medicare $0; total $5,335
+- total income $92,280, adjustments $0, AGI $92,280
+- standard deduction $43,050 → taxable income $49,230
+- federal: ordinary $5,334 + preferential $0 + NIIT $0 − credits (none) + penalties (none) = $5,334
+- state $0, Social Security $0, Medicare $0; total $5,334
 - marginal rate 12%, effective federal rate 5.8%
 
 ## Net worth
-- $1,663,574 → $1,649,311 (-$14,263): inflows $99,934, outflows $114,197
+- $1,663,557 → $1,649,271 (-$14,286): inflows $99,910, outflows $114,196
 
 ## Events
 - [note] Pat donated $2,000 to Food Bank
@@ -141,8 +141,8 @@ All amounts in nominal dollars.
 
 ## Income
 - benefit from Example County pension (Pat): $14,897
-- benefit from Social Security (Pat): $59,972
-- interest from Community Bank (Pat): $2,664
+- benefit from Social Security (Pat): $59,964
+- interest from Community Bank (Pat): $2,661
 
 ## Growth and other inflows
 - growth (market): $6,140
@@ -154,24 +154,24 @@ All amounts in nominal dollars.
 - spending: medical: $3,641
 - premium: medicare premium: $5,762
 - housing: rent: Two-bedroom rental: $36,447
-- taxes: $5,047 (see the returns below)
+- taxes: $5,046 (see the returns below)
 
 ## How they were paid
-- from cash on hand (income and bank balances): $122,522
+- from cash on hand (income and bank balances): $122,521
 
 ## Savings moves
 - rmd: 2040 required minimum distribution → Pat's BankAccount (Community Bank): $22,012
 
 ## Tax returns
 ### Pat (single, FL)
-- total income $74,298, adjustments $0, AGI $74,298
-- standard deduction $29,050 → taxable income $45,248
-- federal: ordinary $5,047 + preferential $0 + NIIT $0 − credits (none) + penalties (none) = $5,047
-- state $0, Social Security $0, Medicare $0; total $5,047
+- total income $74,290, adjustments $0, AGI $74,290
+- standard deduction $29,050 → taxable income $45,240
+- federal: ordinary $5,046 + preferential $0 + NIIT $0 − credits (none) + penalties (none) = $5,046
+- state $0, Social Security $0, Medicare $0; total $5,046
 - marginal rate 12%, effective federal rate 6.8%
 
 ## Net worth
-- $794,332 → $755,484 (-$38,848): inflows $83,673, outflows $122,522
+- $794,155 → $755,296 (-$38,858): inflows $83,662, outflows $122,521
 
 ## Events
 - [note] Pat donated $2,000 to Food Bank
@@ -208,10 +208,10 @@ All amounts in nominal dollars.
 2026-01 Pat reached retirement age (age 59.5)
 2026-01 Lee reached retirement age (age 59.5)
 2027-01 Pat donated $2,000 to Food Bank
-2027-11 Pat sold $732 of Pat's BrokerageAccount (Example Brokerage) to pay 2027-11 bills
-2027-12 Pat sold $2,263 of Pat's BrokerageAccount (Example Brokerage) to pay 2027-12 bills
+2027-11 Pat sold $739 of Pat's BrokerageAccount (Example Brokerage) to pay 2027-11 bills
+2027-12 Pat sold $2,264 of Pat's BrokerageAccount (Example Brokerage) to pay 2027-12 bills
 2028-01 Pat donated $2,000 to Food Bank
-2028-01 Pat sold $7,677 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-01 bills
+2028-01 Pat sold $7,678 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-01 bills
 2028-02 Pat sold $2,379 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-02 bills
 2028-03 Pat sold $2,379 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-03 bills
 2028-04 Pat sold $2,379 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-04 bills
@@ -255,10 +255,10 @@ All amounts in nominal dollars.
 2037-12 Lee took a $8,373 required minimum distribution from Lee's TraditionalIRA
 2038-01 Pat donated $2,000 to Food Bank
 2038-09 Lee died at age 79
-2038-09 Lee's estate paid $7,977 in end-of-life costs (funeral + final medical)
+2038-09 Lee's estate paid $7,976 in end-of-life costs (funeral + final medical)
 2038-09 Pat continues Example County pension at $14,604/yr after Lee's death
 2038-09 Lee's estate transferred to Pat
-2038-09 Pat pays $8,784 of Lee's end-of-life costs from the estate
+2038-09 Pat pays $8,785 of Lee's end-of-life costs from the estate
 2038-12 Pat took a $12,523 required minimum distribution from Pat's TraditionalIRA
 2038-12 Lee took a $6,808 required minimum distribution from Pat's TraditionalIRA
 2038-12 Pat took a $2,269 required minimum distribution from Pat's TraditionalIRA

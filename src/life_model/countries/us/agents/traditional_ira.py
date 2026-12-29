@@ -15,7 +15,7 @@ from ....parts import PartAttribute
 from ....people.person import Person
 from ....tax.income import IncomeEntry, IncomeType
 from ..accounts import IRA_CATCH_UP_AGE, US_TRADITIONAL_IRA, ira_contribution_limit
-from ..income_rules import add_deduction
+from ..income_rules import UNTAXED_DISTRIBUTIONS, add_deduction
 from ..person_rules import withdraw_from_traditional_iras
 from ..profile import us_profile
 from .base import TaxAdvantagedAccount
@@ -225,6 +225,7 @@ class TraditionalIRA(TaxAdvantagedAccount):
         nontaxable = withdrawn * ratio
         if nontaxable > 0:
             _reduce_ira_basis(self.person, nontaxable)
+            self.person.income.add_memo(UNTAXED_DISTRIBUTIONS, nontaxable)
         taxable = withdrawn - nontaxable
         if taxable > 0:
             self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, taxable, source=source, origin=self)

@@ -417,7 +417,7 @@ class TestSocialSecurityStatement(unittest.TestCase):
             model.step_year()
         model.step()  # January 2031: FRA (67); the reduction is recomputed without the months charged
         factor = 1 - (36 * 5 / 9 + (60 - months - 36) * 5 / 12) / 100
-        self.assertAlmostEqual(ss.get_pia(), round(ss.primary_insurance_amount() * factor, 2), places=2)
+        self.assertEqual(ss.get_pia(), int(ss.primary_insurance_amount() * factor))
 
     def test_exempt_amounts_follow_the_wage_index_past_the_table(self):
         config = FinancialConfig()

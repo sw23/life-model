@@ -13,7 +13,7 @@ lowest cash (start-year dollars): $81,117 in 2026 -> $22,695 in 2035 (-$58,421)
 ## montecarlo
 3 trials, 2026-2072, nominal dollars
 success rate: 100.0% (share of trials in which the household never carried unpaid bills as new debt)
-final net worth: p10 $6,459,622, p50 $6,589,163, p90 $6,939,749
+final net worth: p10 $6,459,072, p50 $6,588,688, p90 $6,939,125
 
 ## reconcile
 # Reconciliation: Married homeowners, 2026
