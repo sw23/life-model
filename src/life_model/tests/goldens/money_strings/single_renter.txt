@@ -37,10 +37,10 @@ Year    Income    Taxes  Spending  Housing  Bank Balance      Debt   Net Worth
 2060  $243,823  $61,881   $88,213  $48,837      $449,283        $0  $4,226,364
 2061  $171,411  $36,076   $98,672  $29,885      $445,843        $0  $4,478,204
 2062        $0       $0  $113,221  $30,918      $303,606        $0  $4,587,874
-2063        $0       $0  $117,133  $31,987      $200,830        $0  $4,753,425
-2064        $0       $0  $121,189  $33,094      $159,013        $0  $4,997,453
-2065        $0       $0  $125,392  $34,240      $114,977        $0  $5,257,960
-2066        $0       $0  $129,751  $35,426       $68,617        $0  $5,536,094
+2063        $0       $0  $117,133  $31,987      $200,762        $0  $4,753,357
+2064        $0       $0  $121,189  $33,094      $158,776        $0  $4,997,217
+2065        $0       $0  $125,392  $34,240      $114,566        $0  $5,257,548
+2066        $0       $0  $129,751  $35,426       $68,026        $0  $5,535,503
 2067        $0       $0  $123,129  $33,600            $0        $0          $0
 2068        $0       $0        $0       $0            $0        $0          $0
 2069        $0       $0        $0       $0            $0        $0          $0
@@ -65,7 +65,7 @@ Year    Income    Taxes  Spending  Housing  Bank Balance      Debt   Net Worth
 Single renter: 2026-2086, seed 1, nominal dollars
 final net worth (2086): $0
 totals: income $5,567,652, taxes $1,323,620, spending $2,761,863, housing $1,526,898, interest paid $333,667
-net worth peak: $5,536,094 in 2066 (nominal); $1,697,127 in 2066 (start-year dollars)
+net worth peak: $5,535,503 in 2066 (nominal); $1,696,946 in 2066 (start-year dollars)
 lowest cash (year-end bank balance): $0 in 2067 (nominal); $0 in 2067 (start-year dollars)
 lowest cash after everyone retires: $0 in 2067 (nominal); $0 in 2067 (start-year dollars)
 shortfall years (bills carried as debt): none
@@ -265,5 +265,5 @@ All amounts in nominal dollars.
 2061-08 Sam enrolled in Medicare at age 65
 2061-08 Sam retired from Example Analytics
 2067-12 Sam died at age 71
-2067-12 Sam's estate paid $34,003 in end-of-life costs (funeral + final medical)
+2067-12 Sam's estate paid $33,226 in end-of-life costs (funeral + final medical)
 2067-12 Sam's estate had no beneficiary; assets dissolved

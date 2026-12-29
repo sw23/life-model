@@ -44,7 +44,7 @@
 
 
 import math
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, ClassVar, NamedTuple
 
 from ....config.financial_config import resolve_financial_config as _fin
 from ....ledger import FlowKind
@@ -357,6 +357,18 @@ def earnings_test_exempt_amounts(
     return prior_lower * 12, prior_higher * 12
 
 
+class PiaBasis(NamedTuple):
+    """What a primary insurance amount is figured on (42 U.S.C. 414(a), 415(b))."""
+
+    #: The year of eligibility: its bend points, earnings indexed to two years before it, and COLAs from it on. The year the
+    #: worker turns 62, or for a death before that the year of the death.
+    eligibility_year: int
+    #: The credits that make the worker fully insured.
+    credits: int
+    #: The highest years averaged.
+    years: int
+
+
 def _to_the_dime(amount: float) -> float:
     """``amount`` cut down to a multiple of 10 cents (20 CFR 404.304(f)), as a widow(er)'s benefit is after its reduction."""
     return math.floor(round(amount * 10, 6)) / 10
@@ -366,7 +378,7 @@ class SurvivorBenefit:
     """A widow(er)'s benefit for the owner of ``claim`` on the record of a spouse who died this month, ``deceased``'s
     (42 U.S.C. 402(e)-(f); 20 CFR 404.335, 404.338).
 
-    It is the deceased's primary insurance amount with its COLAs, and the delayed credits the deceased had earned by
+    It is the deceased's primary insurance amount with its COLAs (:meth:`SocialSecurity.survivor_pia`), and the delayed credits the deceased had earned by
     their claim or death. It starts the month after the death (the model pays the deceased for the month of death), at
     60, or at the claim's ``survivor_claim_age``, whichever is last, without waiting for the survivor's own claim. A
     start before the survivor's full retirement age reduces it, and after an early claim by the deceased it is at most
@@ -416,7 +428,11 @@ class SurvivorBenefit:
         year = self.claim.model.year
         pia = self._pia_by_year.get(year)
         if pia is None:
-            pia = self._pia_by_year[year] = self.deceased.primary_insurance_amount(year)
+            pia = self._pia_by_year[year] = self.deceased.survivor_pia(
+                year,
+                self.death_period,
+                self.claim._attained_period(self.claim.model.config.social_security.survivor_min_age),
+            )
         amount, limit = self.deceased.survivor_amounts(pia, self.death_period)
         return _to_the_dime(min(amount * self.reduction_factor(), limit))
 
@@ -651,24 +667,40 @@ class SocialSecurity(LifeModelAgent):
         age_60_year = self.person.get_year_at_age(60)
         return [x.get_indexed_amount(age_60_year, self.model.config, self.model.economy) for x in self.income_history]
 
-    def get_aime(self, history: "list[Income] | None" = None) -> float:
+    @property
+    def _retirement_basis(self) -> PiaBasis:
+        """The basis of the person's own benefit: the year of 62, 40 credits and the highest 35 years."""
+        config = self.model.config
+        return PiaBasis(
+            self.person.get_year_at_age(62), get_min_eligible_credits(config), get_max_years_of_income(config)
+        )
+
+    def _death_basis(self, period: tuple[int, int]) -> PiaBasis:
+        """The basis after a death in ``period``, before 62: a credit for each year after that of age 21 and before the
+        death (at least 6), and those years less 5 (at least 2) averaged, from the year of death (42 U.S.C. 414(a)(1),
+        415(b)(2)-(3); 20 CFR 404.110, 404.211, 404.212)."""
+        full = self._retirement_basis
+        elapsed = period[0] - self._attained_period(21)[0] - 1
+        return PiaBasis(period[0], min(max(6, elapsed), full.credits), min(max(2, elapsed - 5), full.years))
+
+    def get_aime(self, history: "list[Income] | None" = None, basis: PiaBasis | None = None) -> float:
         """Computes Average Indexed Monthly Earnings (AIME) for a person (from ``history``, default the
-        earnings record)"""
+        earnings record; on ``basis``, default the one of the person's own benefit)"""
         history = self.income_history if history is None else history
+        basis = basis or self._retirement_basis
 
         # Make sure the person has enough credits to be eligible
         config = self.model.config
         credits_earned = sum(x.get_credits(config, self.model.economy) for x in history)
-        if credits_earned < get_min_eligible_credits(config):
+        if credits_earned < basis.credits:
             return 0
 
         # Pick the highest 35 values from the list
-        age_60_year = self.person.get_year_at_age(60)
-        indexed_earnings = [x.get_indexed_amount(age_60_year, config, self.model.economy) for x in history]
-        max_years = get_max_years_of_income(config)
-        highest_earnings = sorted(indexed_earnings, reverse=True)[:max_years]
+        index_year = basis.eligibility_year - 2
+        indexed_earnings = [x.get_indexed_amount(index_year, config, self.model.economy) for x in history]
+        highest_earnings = sorted(indexed_earnings, reverse=True)[: basis.years]
 
-        return round(sum(highest_earnings) / (max_years * 12))
+        return round(sum(highest_earnings) / (basis.years * 12))
 
     def _formula_pia(self, aime: float, year_of_age_62: int) -> float:
         """The PIA formula (the bend points of the year the person turns 62) on ``aime``, truncated to the dime."""
@@ -705,16 +737,24 @@ class SocialSecurity(LifeModelAgent):
             history.append(Income(year, min(amount, cap)))
         return history
 
-    def override_scale(self) -> float:
+    def override_scale(self, basis: PiaBasis | None = None) -> float:
         """The factor applied to the statement's PIA override for the years actually worked: the PIA from the
-        recorded earnings over the PIA of the statement's assumed record (1.0 without a statement history)."""
+        recorded earnings (on ``basis``, default the one of the person's own benefit) over the PIA of the statement's
+        assumed record (1.0 without a statement history)."""
         if not self._statement_history:
             return 1.0
         year_of_age_62 = self.person.get_year_at_age(62)
         assumed = self._formula_pia(self.get_aime(self.statement_assumed_history()), year_of_age_62)
         if assumed <= 0:
             return 1.0
-        return self._formula_pia(self.get_aime(), year_of_age_62) / assumed
+        year = year_of_age_62 if basis is None else basis.eligibility_year
+        recorded = self._formula_pia(self.get_aime(basis=basis), year)
+        if year != year_of_age_62:
+            # The two are in the wages of different years: compare them in those of ``year``.
+            config, economy = self.model.config, self.model.economy
+            assumed *= get_avg_wage_index(year - 2, config, economy=economy)
+            assumed /= get_avg_wage_index(year_of_age_62 - 2, config, economy=economy)
+        return recorded / assumed
 
     @property
     def normal_retirement_age(self) -> float:
@@ -861,10 +901,9 @@ class SocialSecurity(LifeModelAgent):
             for year in sorted(years)
         ]
         computation_years = max(2, year_of_age_62 - 1 - first + 1 - 5)
-        age_60_year = person.get_year_at_age(60)
 
         def formula_pia(record: "list[Income]") -> float:
-            indexed = sorted((x.get_indexed_amount(age_60_year, config, economy) for x in record), reverse=True)
+            indexed = sorted((x.get_indexed_amount(published, config, economy) for x in record), reverse=True)
             aime = round(sum(indexed[:computation_years]) / (computation_years * 12))
             return self._formula_pia(aime, year_of_age_62)
 
@@ -875,30 +914,47 @@ class SocialSecurity(LifeModelAgent):
         """The unreduced PIA (the benefit at full retirement age) in ``current_year``, with COLAs: from
         the earnings record's AIME and the bend points of the year the person turns 62, or the
         statement's ``pia_override``."""
-        current_year = current_year or self.model.year
-        year_of_age_62 = self.person.get_year_at_age(62)
+        return self._pia_on(self._retirement_basis, current_year or self.model.year)
+
+    def survivor_pia(self, year: int, period: tuple[int, int], survivor_60: tuple[int, int]) -> float:
+        """The PIA in ``year`` a widow(er)'s benefit is figured on, for a death in ``period`` (the month the survivor
+        turns 60 is ``survivor_60``). After a death at 62 or later it is the person's own. After an earlier one it is
+        figured on the year of the death or, when that gives more, as of the year the survivor turns 60 (the year the
+        person would have turned 62, if sooner), by which wages may have outgrown prices (42 U.S.C. 402(e)(2)(B))."""
+        if period >= self._attained_period(62):
+            return self.primary_insurance_amount(year)
+        basis = self._death_basis(period)
+        later = min(self._attained_period(62)[0], max(period[0], survivor_60[0]))
+        pia = self._pia_on(basis, year)
+        if period[0] < later <= year:
+            pia = max(pia, self._pia_on(basis._replace(eligibility_year=later), year))
+        return pia
+
+    def _pia_on(self, basis: PiaBasis, current_year: int) -> float:
+        """The PIA in ``current_year`` on ``basis``, with COLAs."""
+        eligibility_year = basis.eligibility_year
         config, economy = self.model.config, self.model.economy
         if self.pia_override is not None:
             pia = float(self.pia_override)
             first_cola_year = self._override_year
-            if self._override_year < year_of_age_62:
+            if self._override_year < eligibility_year:
                 # The statement's "today's dollars" are wage-indexed: grow them with the wage index to the
                 # eligibility year, then COLAs.
-                pia *= get_avg_wage_index(year_of_age_62 - 2, config, economy=economy) / get_avg_wage_index(
+                pia *= get_avg_wage_index(eligibility_year - 2, config, economy=economy) / get_avg_wage_index(
                     self._override_year - 2, config, economy=economy
                 )
                 pia = int(pia * 10) / 10.0
-                first_cola_year = year_of_age_62
+                first_cola_year = eligibility_year
             if self._statement_history:
                 # The estimate assumed work until full retirement age: scale it for the years not worked.
-                pia = int(pia * self.override_scale() * 10) / 10.0
+                pia = int(pia * self.override_scale(basis) * 10) / 10.0
         else:
             # Round to the nearest lowest dime
-            aime = self.get_aime()
-            pia = self._formula_pia(aime, year_of_age_62)
+            aime = self.get_aime(basis=basis)
+            pia = self._formula_pia(aime, eligibility_year)
             if aime == 0 and self.model.multi_country:
-                pia = self._totalized_pia(year_of_age_62)
-            first_cola_year = year_of_age_62
+                pia = self._totalized_pia(eligibility_year)
+            first_cola_year = eligibility_year
         for cola_year in range(first_cola_year, current_year):
             # This rounding seems to match the SSA's rounding (truncating to nearest lower dime)
             pia = int(pia * (1 + get_cost_of_living_adj(cola_year, config, economy=economy) / 100.0) * 10) / 10.0

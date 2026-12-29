@@ -314,6 +314,13 @@ params.standard_deduction.single  # 15750
 params.ss_wage_base  # 176100
 ```
 
+SSA publishes a year's Social Security amounts in October, before the IRS amounts the year's entry needs. The Social
+Security tables (`social_security.avg_wage_index` through 2025, `cost_of_living_adj` through 2026, `bend_points` and
+`earnings_test.exempt_amounts` through 2027) are kept apart from `tax_years` for that reason, and
+`social_security.wage_base` holds the wage base of the years with no entry: 1951 to 2021, which cap an earnings record,
+and 2027 ($192,300). Years after the last published one grow from it, and a year's `ss_wage_base` replaces its amount
+once there is an entry.
+
 ### Credits, deductions and regimes
 
 The 2024-2026 entries also carry (each stamped with its Rev. Proc., IRS notice or OBBBA section):
@@ -376,8 +383,9 @@ and an overlay that still sets them is accepted for one release.
 
 `tax_year(year)` never fails for an out-of-range year; it projects:
 
-- **Before the earliest published year** → the earliest entry's values.
-- **After the latest published year** → frozen at the latest entry's values.
+- **Before the earliest published year** → the earliest entry's values, with the year's own wage base.
+- **After the latest published year** → frozen at the latest entry's values (the wage base at the latest in
+  `social_security.wage_base`, when that is newer).
 - **A gap within the range** → the most recent published year at or before the
   requested year.
 

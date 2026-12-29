@@ -2720,7 +2720,8 @@ class SocialSecurity(SpecModel):
     earnings_history: dict[int, NonNegativeMoney] | None = spec_field(
         None,
         description="Covered earnings by year from the SSA statement, e.g. {2019: 47000, 2020: 48000}; from 1978 "
-        "on (the validator refuses earlier years: credits before 1978 were earned per calendar quarter).",
+        "on (the validator refuses earlier years: credits before 1978 were earned per calendar quarter). A year over "
+        "its wage base counts up to the base.",
         unit="money/year",
         core="SocialSecurity.income_history",
     )

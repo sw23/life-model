@@ -221,8 +221,8 @@ def check_payroll(checker: Any, p: Any, path: str) -> None:
 
 
 def check_benefits(checker: Any, index: int, p: Any, path: str) -> None:
-    """Social Security: an earnings record from 1978 on, the birth-year full retirement age for an older person, and
-    a spousal benefit needs a spouse with Social Security."""
+    """Social Security: an earnings record from 1978 on and within each year's wage base, the birth-year full retirement
+    age for an older person, and a spousal benefit needs a spouse with Social Security."""
     from .spec_builders import FIRST_EARNINGS_YEAR
 
     ss = p.public_pension(SOCIAL_SECURITY)
@@ -240,6 +240,20 @@ def check_benefits(checker: Any, index: int, p: Any, path: str) -> None:
             f"remove the years before {FIRST_EARNINGS_YEAR}; with an SSA statement, also give "
             "pia_override_monthly (the statement's benefit), which counts the earlier earnings.",
             "ss_earnings_before_1978",
+        )
+    over = []
+    for year, amount in (ss.earnings_history or {}).items():
+        base = checker.config.tax_year(year).ss_wage_base
+        if FIRST_EARNINGS_YEAR <= year <= checker.start and amount > base:
+            over.append(f"{year} ({amount:,.0f}, limit {base:,.0f})")
+    if over:
+        listed = ", ".join(over[:3]) + (f" and {len(over) - 3} more" if len(over) > 3 else "")
+        checker.warn(
+            f"{ss_path}.earnings_history",
+            f"earnings_history is over the year's Social Security wage base in {listed}; only the wage base counts "
+            "toward the benefit.",
+            "use the statement's taxed Social Security earnings, not its Medicare earnings or gross pay.",
+            "ss_earnings_over_wage_base",
         )
     birth_year = int(p.birth.split("-")[0]) if p.birth is not None else checker.start - p.age
     if not ss.fra_from_birth_year and birth_year < 1960:

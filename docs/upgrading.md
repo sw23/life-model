@@ -46,11 +46,26 @@ one that is already owned. `life-model migrate` moves the fields, and turns a ho
 `buy_home` event in the first month. In Python, `Home(purchase=HomePurchase(down_payment=...))` buys the home, and only
 its owner, name and price can be given by position.
 
+### Social Security amounts for 2027
+
+The amounts SSA published in October 2026 replace projections: the 2025 average wage index ($72,800.33), the 3.6%
+cost-of-living increase of December 2026, and 2027's wage base ($192,300), bend points ($1,340 and $8,077) and earnings
+test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
+
+- Benefits already being paid in 2026 rise 3.6% for 2027, where they rose by the run's inflation (3% by default).
+- Benefits of people who turn 60 in 2025 or later are up to about 0.6% lower, as wages grew less in 2025 than projected.
+- Pay above $189,900 is taxed, and counts toward benefits, up to the higher wage base.
+
 ### Corrected rules in 0.7.0
 
 - **A home bought at the start of a run** (`purchase: true`, now a `buy_home` event in the first month) is paid for from
   both spouses' accounts. It was bought before the spouse's accounts were set up, and could take the down payment from the
   buyer's retirement account, with tax and a penalty, while the spouse had cash.
+- **Earnings over the Social Security wage base** no longer count toward benefits. An `earnings_history` entry over its
+  year's base counted in full, and `assumed_career_start_age` capped every year before 2022 at 2022's $147,000. Both now
+  use each year's own base ($61,200 in 1995, $137,700 in 2020), so benefits of high earners are lower: by $1,036 a month
+  at full retirement age for a career synthesized from a $300,000 salary. The validator warns of a year over its base
+  (`ss_earnings_over_wage_base`). Runs that start in 2020 or 2021 also stop the 6.2% tax at those years' bases.
 - **A loan behind or ahead of its schedule** can be saved part way through a run (`spec_from_model`) and loaded again. A
   student loan that had been deferred or was on an income-driven plan, and a loan paid off early, were refused, or came
   back owing a different amount. They are now written with `schedule: statement`, which may carry fewer
@@ -105,6 +120,11 @@ its owner, name and price can be given by position.
   - the earnings test applies to it, and remarrying before 60 ends it for as long as that marriage lasts.
 
   In Python, `SocialSecurity.survivor_benefits` replaces `survivor_pia_floor`, and `survivor_floor` is read-only.
+- **A worker who dies before 62** leaves the benefit the law figures as of the year of the death. It was figured as if
+  they had lived to 62: a short record left nothing, and a long one too much, with wages projected to that year. Now one
+  credit is enough for each year after that of age 21 and before the death (at least 6), earnings are averaged over those
+  years less 5, and a statement's benefit grows with wages only until the death. A younger survivor gets the amount as of
+  the year they turn 60 when that is more.
 - **The final return of someone who died** is now filed whenever they are not on a surviving spouse's joint return, and
   the spouse or heir who inherits pays it. Before, a couple filing separate returns paid no income tax on the deceased
   spouse's last year. An heir reported an unmarried person's last year as their own income, at their own rates, without

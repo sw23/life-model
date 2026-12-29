@@ -7,6 +7,7 @@ import unittest
 
 from ..account.bank import BankAccount
 from ..config.financial_config import FinancialConfig, default_financial_config
+from ..config.models import EarningsTestConfig
 from ..insurance.social_security import Income, SocialSecurity
 from ..model import LifeModel
 from ..people.family import Family
@@ -341,6 +342,175 @@ class TestSocialSecurityPerModelConfig(unittest.TestCase):
             get_cost_of_living_adj(future), default_financial_config().social_security.long_run_cost_of_living_adj
         )
         self.assertEqual(get_normal_retirement_age(custom), get_normal_retirement_age())
+
+
+class TestPublishedAmountsFor2027(unittest.TestCase):
+    """The amounts SSA published for 2027 (91 FR 67380, 26 October 2026)."""
+
+    def setUp(self):
+        self.config = FinancialConfig()
+        self.ss = self.config.social_security
+
+    def test_amounts_of_the_notice(self):
+        from ..insurance.social_security import (
+            get_avg_wage_index,
+            get_bend_points,
+            get_cost_of_living_adj,
+            get_qc_earnings_for_year,
+        )
+
+        economy = LifeModel(start_year=2026, end_year=2028).economy
+        self.assertEqual(get_avg_wage_index(2025, self.config, economy=economy), 72800.33)
+        self.assertEqual(get_cost_of_living_adj(2026, self.config, economy=economy), 3.6)
+        self.assertEqual(get_bend_points(2027, self.config, economy=economy), (1340, 8077))
+        self.assertEqual(self.ss.earnings_test.exempt_amounts[2027], [25560, 67920])
+        self.assertEqual(get_qc_earnings_for_year(2027, self.config, economy=economy), 1970)
+        self.assertEqual(self.config.tax_year(2027).ss_wage_base, 192300)
+
+    def test_amounts_follow_from_the_wage_index(self):
+        """Each 2027 amount is its statutory formula at the 2025 index, so a mistyped figure fails here."""
+        index = self.ss.avg_wage_index
+        for base, amount in zip((180, 1085), self.ss.bend_points[2027], strict=True):  # 42 U.S.C. 415(a)(1)(B)
+            self.assertEqual(round(base * index[2025] / index[1977]), amount)
+        self.assertEqual(round(60600 * index[2025] / index[1992] / 300) * 300, self.ss.wage_base[2027])  # 430(b)
+        lower, higher = self.ss.earnings_test.exempt_amounts[2027]  # 403(f)(8)
+        self.assertEqual(round(670 * index[2025] / index[1992] / 10) * 120, lower)
+        self.assertEqual(round(2500 * index[2025] / index[2000] / 10) * 120, higher)
+
+    def test_the_packaged_and_default_earnings_test_tables_agree(self):
+        self.assertEqual(self.ss.earnings_test.exempt_amounts, EarningsTestConfig().exempt_amounts)
+
+
+class TestWageBaseOfYearsWithoutATaxYear(unittest.TestCase):
+    """The wage base of a year without a ``tax_years`` entry (``social_security.wage_base``): before the first, and
+    after the last, as SSA publishes a year's base before the IRS amounts its entry needs."""
+
+    def _base(self, model, year):
+        return model.config_for_year(year).tax.fica.social_security_max_income
+
+    def test_it_is_in_effect_in_its_year_and_later_years_grow_from_it(self):
+        config = FinancialConfig()
+        config.apply_scenario("econ", {"economy": {"inflation": 3.0}})
+        model = LifeModel(start_year=2026, end_year=2035, config=config)
+        self.assertEqual(self._base(model, 2026), 184500)
+        self.assertEqual(self._base(model, 2027), 192300)
+        self.assertEqual(self._base(model, 2028), 198000)  # 192,300 x 1.03 = 198,069, to $300
+        self.assertEqual(self._base(model, 2030), 210000)  # 192,300 x 1.03^3 = 210,131
+
+    def test_the_rest_of_the_year_is_still_projected(self):
+        model = LifeModel(start_year=2026, end_year=2028)
+        table = FinancialConfig().model
+        without = table.model_copy(
+            update={"social_security": table.social_security.model_copy(update={"wage_base": {}})}
+        )
+        factor = model.inflation_factor_for("US", 2027)
+        with_base, projected = table.tax_year(2027, factor), without.tax_year(2027, factor)
+        self.assertNotEqual(projected.ss_wage_base, 192300)
+        self.assertEqual(with_base.model_copy(update={"ss_wage_base": projected.ss_wage_base}), projected)
+
+    def test_frozen_years_keep_the_last_published_base(self):
+        config = FinancialConfig()
+        config.apply_scenario("frozen", {"tax_years_projection": "frozen"})
+        model = LifeModel(start_year=2026, end_year=2035, config=config)
+        self.assertEqual([self._base(model, y) for y in (2026, 2027, 2035)], [184500, 192300, 192300])
+
+    def test_falling_prices_never_lower_it(self):
+        """42 U.S.C. 430(a): the base is never below the year before's."""
+        config = FinancialConfig()
+        config.apply_scenario("deflation", {"economy": {"inflation": -2.0}})
+        model = LifeModel(start_year=2026, end_year=2035, config=config)
+        self.assertEqual(self._base(model, 2030), 192300)
+
+    def test_a_scenario_that_sets_the_base_sets_every_year(self):
+        config = FinancialConfig()
+        config.apply_scenario("base", {"tax": {"fica": {"social_security_max_income": 300000}}})
+        self.assertEqual([config.tax_year(y).ss_wage_base for y in (2025, 2026, 2027, 2030)], [300000] * 4)
+
+    def test_years_before_the_first_entry_have_their_own_base(self):
+        # 20 CFR 404.1047 through 1992, then SSA's yearly notices.
+        published = {1951: 3600, 1978: 17700, 1985: 39600, 1994: 60600, 2015: 118500, 2020: 137700, 2021: 142800}
+        config = FinancialConfig()
+        self.assertEqual({y: config.tax_year(y).ss_wage_base for y in published}, published)
+        self.assertEqual(config.tax_year(2022).ss_wage_base, 147000)
+        self.assertEqual(config.tax_year(2020).standard_deduction.single, 12950)  # the rest is 2022's, as before
+
+    def test_every_base_since_1995_follows_from_the_wage_index(self):
+        """42 U.S.C. 430(b): 1994's $60,600 by the index two years before, to $300, never lower, and unchanged after a
+        year without a cost-of-living increase."""
+        config = FinancialConfig()
+        ss = config.social_security
+        base = 60600
+        for year in range(1995, 2028):
+            if ss.cost_of_living_adj[year - 1]:
+                base = max(base, round(60600 * ss.avg_wage_index[year - 2] / ss.avg_wage_index[1992] / 300) * 300)
+            self.assertEqual(config.tax_year(year).ss_wage_base, base, year)
+
+    def test_a_tax_year_entry_takes_over(self):
+        config = FinancialConfig()
+        entry = {**config.model.tax_years[2026].model_dump(), "ss_wage_base": 192000}
+        config.apply_scenario("entry", {"tax_years": {2027: entry}})
+        self.assertEqual(config.tax_year(2027).ss_wage_base, 192000)
+
+
+class TestEarningsOverTheWageBase(unittest.TestCase):
+    """Earnings count toward benefits up to each year's wage base (20 CFR 404.211(d)(3), 42 U.S.C. 415(e)(1)).
+
+    Born 15 June 1962 with $300,000 a year from 1985 to 2023: the 35 highest indexed bases give an AIME of $13,100, a PIA
+    of $3,849.10 at 62 in 2024, and $4,055.70 in 2026 after increases of 2.5% and 2.8%. The engine rounds the AIME to
+    the nearest dollar, not down (42 U.S.C. 415(b)(1)), which can add $1 to it and a dime or two to the PIA.
+    """
+
+    HISTORY = tuple((year, 300_000) for year in range(1985, 2024))
+
+    def _claim(self, history, start_year=2026):
+        model = LifeModel(start_year=start_year, end_year=start_year + 1)
+        person = Person(Family(model), "SS", start_year - 1963, 67, Spending(model, 0), birth="1962-06", birth_day=15)
+        return SocialSecurity(person, claim_age=67, earnings_history=history)
+
+    def test_a_history_is_capped_year_by_year(self):
+        claim = self._claim(list(self.HISTORY))
+        amounts = {income.year: income.amount for income in claim.income_history}
+        self.assertEqual((amounts[1985], amounts[2015], amounts[2023]), (39600, 118500, 160200))
+        self.assertAlmostEqual(claim.get_aime(), 13100, delta=1)
+        self.assertAlmostEqual(claim.primary_insurance_amount(2024), 3849.1, delta=0.25)
+        self.assertAlmostEqual(claim.primary_insurance_amount(2026), 4055.7, delta=0.25)
+
+    def test_a_year_entered_twice_is_capped_once(self):
+        claim = self._claim([(2020, 100_000), (2020, 100_000)])
+        self.assertEqual(claim.record.earnings(2020), 137_700)
+
+    def test_the_callers_history_is_left_alone(self):
+        given = Income(2020, 300_000)
+        claim = self._claim([given])
+        self.assertEqual((given.amount, claim.income_history[0].amount), (300_000, 137_700))
+
+    def test_earnings_under_the_base_are_kept(self):
+        history = [(1985, 39_600), (2020, 50_000), (2023, 160_200)]
+        self.assertEqual([(i.year, i.amount) for i in self._claim(history).income_history], history)
+
+    def test_a_synthesized_career_is_capped_at_each_years_base(self):
+        from .. import api
+
+        for salary in (200_000, 500_000):
+            person = {
+                "id": "a",
+                "name": "A",
+                "age": 63,
+                "birth": "1962-06",
+                "birth_day": 15,
+                "retirement_age": 64.5,
+                "spending": {"amount_annual": 0},
+                "accounts": [{"kind": "bank", "company": "Bank", "balance": 1_000_000, "primary": True}],
+                "jobs": [{"company": "X", "salary_annual": salary, "end_year": 2026}],
+                "public_pensions": [{"program": "social_security", "claim_age": 67, "assumed_career_start_age": 23}],
+            }
+            meta = {"name": "x", "as_of": "2026-01", "start_year": 2026, "end_year": 2026, "default_state": "FL"}
+            model = api.build({"spec_version": 2, "meta": meta, "people": [person]}, checks="off")
+            model.run()
+            claim = model.agents_by_type[SocialSecurity][0]
+            amounts = {income.year: income.amount for income in claim.income_history}
+            self.assertEqual((amounts[1995], amounts[2015]), (61200, 118500))
+            self.assertAlmostEqual(claim.primary_insurance_amount(2026), 4084.1, delta=0.25)
 
 
 class TestSocialSecurityFollowsTheEconomy(unittest.TestCase):
