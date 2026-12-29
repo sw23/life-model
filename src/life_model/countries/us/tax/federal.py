@@ -82,7 +82,8 @@ def capital_gains_tax(
     Reproduces the Qualified Dividends and Capital Gain Tax Worksheet as a difference of two
     bracket applications: ordinary income fills the 0%/15% bands first, and the gain is taxed only
     in whatever band space remains above it. Computing it this way means the shared bracket engine
-    needs no special case.
+    needs no special case. The tax is never more than the same income would pay at the ordinary rates
+    (the worksheet's last line, IRC §1(h)(1)): the 15% rate starts a little below the end of the 12% bracket.
 
     Both arguments are post-deduction figures. Preferential income is clamped at zero — a net
     capital loss is handled by the ordinary offset and carryforward at settlement, and letting a
@@ -99,7 +100,11 @@ def capital_gains_tax(
         return 0.0
     ordinary = max(0.0, ordinary_income)
     brackets = get_capital_gains_brackets(filing_status, config)
-    return apply_brackets(ordinary + gains, brackets) - apply_brackets(ordinary, brackets)
+    preferential_tax = apply_brackets(ordinary + gains, brackets) - apply_brackets(ordinary, brackets)
+    at_ordinary_rates = federal_income_tax(ordinary + gains, filing_status, config) - federal_income_tax(
+        ordinary, filing_status, config
+    )
+    return min(preferential_tax, at_ordinary_rates)
 
 
 def net_investment_income_tax(

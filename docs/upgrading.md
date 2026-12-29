@@ -107,6 +107,8 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
 - **A separate return's cap on state and local taxes** is half of what the income phase-down leaves of the full cap.
   The phase-down came off half the cap, so it fell twice as fast: with $300,000 of income in 2025 the cap was $5,000 in
   place of $12,500.
+- **Long-term gains and qualified dividends** are never taxed above the ordinary rates. The 15% rate starts a little
+  below the end of the 12% bracket, so gains between the two paid up to $57 too much on a joint return in 2026.
 - **A business loss** now lowers later years' tax. What the year's wages and other business income do not absorb is a net
   operating loss, deducted from up to 80% of each later year's taxable income (Schedule 1 line 8a) until it is used up;
   before, it was lost at the year end. A loss also reduces the income that later years' qualified business income

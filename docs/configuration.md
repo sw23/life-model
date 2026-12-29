@@ -428,7 +428,7 @@ are indexed (rounded down to $100, §24(i)); its $200k/$400k phase-out is not.
 capital gains and qualified dividends, in the same `[lower, upper, rate]` shape as
 the ordinary brackets. The gain is stacked *above* ordinary income: ordinary income
 fills the 0% and 15% bands first, and the gain is taxed only in the band space that
-remains.
+remains, never at more than the ordinary rates would charge.
 
 `accounts.brokerage.dividend_yield` splits a brokerage account's return into untaxed
 price appreciation and a taxable qualified dividend that is reinvested at full basis.

@@ -202,6 +202,16 @@ class TestPreferentialStacking(unittest.TestCase):
         tax = capital_gains_tax(30000, 20000, FilingStatus.SINGLE, self.config)
         self.assertAlmostEqual(tax, 1500.0, places=6)
 
+    def test_a_gain_is_never_taxed_above_the_ordinary_rates(self):
+        # Single, 2026: the 0% rate ends at $49,450 and the 12% bracket at $50,400. On $49,500 of ordinary income and
+        # $1,010.80 of dividends the worksheet's line 23 has 15% x 1,010.80 = 151.62 for the dividends, and line 24
+        # (all of it at ordinary rates) 12% x 900 + 22% x 110.80 = 132.376. Line 25 takes the smaller.
+        config = LifeModel(start_year=2026, end_year=2026).year_config
+        tax = capital_gains_tax(49500, 1010.80, FilingStatus.SINGLE, config)
+        self.assertAlmostEqual(tax, 132.376, places=6)
+        taxes = compute_taxes(49500, 0, FilingStatus.SINGLE, [0.0], config, preferential_income=1010.80)
+        self.assertAlmostEqual(taxes.federal, 1240 + 0.12 * 38000 + 0.22 * 110.80, places=6)
+
     def test_negative_preferential_income_is_clamped(self):
         self.assertEqual(capital_gains_tax(50000, -10000, FilingStatus.SINGLE, self.config), 0.0)
 
