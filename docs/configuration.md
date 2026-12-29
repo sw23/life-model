@@ -583,6 +583,9 @@ Contribution limits are enforced per person per year and reset at year end:
   set mid-year it still reaches the limit by December when pay allows.
 - The employer match counts the year's plan pay up to `compensation_limit`. Without a true-up it stops with the
   paycheck in which the year's pay reaches the limit; the deferrals go on.
+- The pay limit applies to each plan on its own (26 CFR 1.401(a)(17)-1), and every job's 401(k) counts as its own plan, also
+  when two jobs have the same `company`. A promotion entered as a second job with its own 401(k) therefore gets the limit
+  twice in that year. Enter it as a raise of the same job if the plan stays the same.
 - Jobs with the same `company` are one employer, with one 415(c) limit and one wage test for the Roth catch-up. Jobs with
   different `company` names count as separate employers, also where the law treats related companies, or two businesses
   with one owner, as one (§414(b), (c)): give such jobs the same `company`.
