@@ -20,10 +20,13 @@ import unittest
 
 from ..account.bank import BankAccount
 from ..countries.us.ages import age_at_year_end, attained_age, attained_period
+from ..countries.us.config import LTCPremiumLimit
 from ..countries.us.filing_unit import USFilingUnit
 from ..countries.us.tax.credits import ReturnFacts, earned_income_credit_line, savers_credit
+from ..countries.us.tax.deductions import deductible_insurance_premiums
 from ..countries.us.tax.federal import FilingStatus
 from ..countries.us.tax.state import StateHousehold, StateMember, state_income_tax_detail
+from ..insurance.general_insurance import Insurance, InsuranceType
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
@@ -97,6 +100,46 @@ class TestDeductions(_Household):
                 lee = self.person("Lee", "1962-01", day)
                 lee.income.add(IncomeType.PENSION, 60_000)
                 self.assertAlmostEqual(self.deductions(lee, status=S), expected)
+
+
+class TestLongTermCarePremiums(_Household):
+    """IRC §213(d)(10)(A): the limit of "an individual with an attained age before the close of the taxable year"."""
+
+    def deducted(self, birth, months, day=None):
+        kim = self.person("Kim", birth, day)
+        self.model.year_config.tax.federal.ltc_premium_limits = [
+            LTCPremiumLimit(max_age=60, limit=1860), LTCPremiumLimit(max_age=70, limit=4960)
+        ]  # fmt: skip
+        Insurance(kim, InsuranceType.LONG_TERM_CARE, "Example Mutual", premium_annual=24_000, coverage_amount=100_000)
+        for _ in range(months):
+            self.model.step()
+        if months < 12:
+            kim.die()
+        return deductible_insurance_premiums(kim)
+
+    def test_a_death_before_the_birthday(self):
+        # Born in June 1965: 60 until June 2026. "Not more than 60": $1,860 in 2026; more than 60: $4,960.
+        for months, expected in ((4, 1_860), (6, 4_960)):
+            with self.subTest(months=months):
+                self.assertAlmostEqual(self.deducted("1965-06", months), expected)
+
+    def test_the_premium_of_a_spouse_who_died(self):
+        # The policy passes to the survivor of 70, and the premium was for somebody of 60.
+        lee = self.person("Lee", "1956-03")
+        kim = self.person("Kim", "1965-06", family=lee.family)
+        lee.get_married(kim)
+        limits = self.model.year_config.tax.federal.ltc_premium_limits
+        self.assertEqual([row.limit for row in limits if row.max_age in (60, 70)], [1_860, 4_960])
+        Insurance(kim, InsuranceType.LONG_TERM_CARE, "Example Mutual", premium_annual=24_000, coverage_amount=100_000)
+        for _ in range(4):
+            self.model.step()
+        kim.die()
+        self.assertAlmostEqual(deductible_insurance_premiums(lee), 1_860)
+
+    def test_the_rest_of_a_life(self):
+        # The band goes by the birthday, for one on January 1 too.
+        self.assertAlmostEqual(self.deducted("1965-06", 11), 4_960)
+        self.assertAlmostEqual(self.deducted("1966-01", 11, day=1), 1_860)
 
 
 class TestStates(_Household):

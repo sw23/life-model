@@ -104,6 +104,9 @@ earned about 0.7%. Three-month Treasury bills averaged 3.4% from 1934 to Novembe
   person who died at 64 excluded up to $65,000 of retirement income in place of $35,000. A 65th birthday on January 1
   (67th in Michigan) counts for the year before in Arizona, California, Illinois, Indiana, Michigan, Missouri and
   Virginia, as it does on the federal return.
+- **Long-term care premiums in the year of a death** are deductible up to the limit for the age at death: $1,860 in place
+  of $4,960 in 2026 for somebody who died at 60, before the birthday. A surviving spouse's return takes the age of the one
+  who was insured, not the survivor's.
 - **A loan behind or ahead of its schedule** can be saved part way through a run (`spec_from_model`) and loaded again. A
   student loan that had been deferred or was on an income-driven plan, and a loan paid off early, were refused, or came
   back owing a different amount. They are now written with `schedule: statement`, which may carry fewer
