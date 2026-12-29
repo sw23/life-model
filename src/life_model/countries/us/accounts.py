@@ -56,6 +56,7 @@ __all__ = [
     "ira_contribution_limit",
     "job_401k_annual_additions_limit",
     "job_401k_contrib_limit",
+    "regular_401k_deferrals",
     "required_min_distrib",
     "required_rmd_for_year",
     "rmd_start_age",
@@ -75,6 +76,12 @@ def job_401k_contrib_limit(age: int, config: "FinancialConfig | None" = None) ->
 def job_401k_annual_additions_limit(config: "FinancialConfig | None" = None) -> int:
     """Get the 415(c) overall annual-additions limit (employee + employer, per plan)."""
     return _fin(config).get_job_401k_annual_additions_limit()
+
+
+def regular_401k_deferrals(deferred: float, config: "FinancialConfig | None" = None) -> float:
+    """The part of a year's elective deferrals into one plan that counts toward its 415(c) limit: up to the 402(g) limit
+    without the catch-up. What is above it is a catch-up contribution, which 415(c) leaves out (IRC §414(v)(3)(A))."""
+    return min(deferred, _fin(config).retirement.job_401k_contrib_limit.base)
 
 
 def federal_retirement_age(config: "FinancialConfig | None" = None) -> float:

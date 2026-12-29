@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ....config.financial_config import resolve_financial_config as _fin
+from ..accounts import regular_401k_deferrals
 
 if TYPE_CHECKING:
     from ....config.financial_config import FinancialConfig
@@ -111,7 +112,8 @@ def self_employed_plan_contribution(
     20%) times net earnings after the SE-tax deduction (step 3), limited to the plan rate times the
     §401(a)(17) compensation limit (step 6) and, with any elective deferrals, the §415(c) limit (step 8
     and steps 9-21). Elective deferrals (a solo 401(k)) are limited to ``elective_room`` (the person's
-    402(g) room, catch-up included) and to the compensation.
+    402(g) room, catch-up included) and to the compensation; those above the 402(g) limit are catch-up contributions,
+    which the §415(c) limit does not count (§414(v)(3)(A); steps 16-19).
 
     Args:
         net_profit: Schedule C net profit (step 1).
@@ -137,6 +139,6 @@ def self_employed_plan_contribution(
     room = max(0.0, min(elective_room, compensation - employer))
     pretax = min(max(elective_pretax_wanted, 0.0), room)
     roth = min(max(elective_roth_wanted, 0.0), room - pretax)
-    # §415(c): employer money plus deferrals (catch-up deferrals are outside 415(c); not separated here).
-    employer = max(0.0, min(employer, additions_limit - pretax - roth))
+    # §415(c): employer money plus the regular deferrals.
+    employer = max(0.0, min(employer, additions_limit - regular_401k_deferrals(pretax + roth, fin)))
     return PlanContribution(compensation=compensation, employer=employer, elective_pretax=pretax, elective_roth=roth)

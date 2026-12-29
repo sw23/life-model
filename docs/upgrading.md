@@ -74,6 +74,17 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   traditional IRA's already did. A retiree who takes a large withdrawal from a 401(k) no longer has the full minimum paid
   out, and taxed, on top of it. One who only draws for ordinary spending sees little change beyond less of it being
   reported as required.
+- **Catch-up 401(k) deferrals** no longer use up the limit on all of a plan's contributions ($72,000 in 2026). At 52, with
+  $32,500 deferred, an employer can add up to $47,500, where it was $39,500. The same holds for a solo 401(k).
+- **After-tax 401(k) contributions** come after the deferrals and the employer match in that limit. A high percentage, or
+  `max_out: true`, filled the limit early in the year: it cost part or all of the match (with `max_out: true`, $8,500 of a
+  $12,000 match), and the total could pass the limit. Each contribution now leaves room for what is still to come.
+- **An employer match** counts pay up to the year's limit ($360,000 in 2026). A 5% match on pay of $500,000 is $18,000,
+  where it was as much as $24,500.
+- **High earners' catch-up deferrals** go into the Roth part of the 401(k) from 2026, as the law now requires when the
+  employer paid more than $150,000 the year before. At 55 that is $8,000 a year that is taxed now and not in retirement. The
+  rule needs the year before, so it does not apply in a run's first year.
+- **A phased-out IRA limit** that comes to an exact multiple of $10 is no longer rounded up by another $10.
 - **Several traditional IRAs** share one required minimum distribution. Each still figures its own, but a withdrawal from
   one now counts toward the total of all, so splitting the money into several IRAs no longer changes what is paid out. A
   qualified charitable distribution larger than one IRA's minimum counts for the others too. A Roth conversion from one
