@@ -537,8 +537,8 @@ class FederalTaxConfig(StrictModel):
     mortgage_interest_grandfather_date: str = Field(default="2017-12", pattern=r"^\d{4}-\d{2}$")
     # SALT cap per return (§164(b)(6)/(7)). Simulated years read the year's values from ``tax_years``
     # (``salt``): the cap, and from 2025 (OBBBA) its phase-down by ``salt_phaseout_rate`` percent of
-    # MAGI over ``salt_phaseout_threshold``, not below ``salt_cap_floor``. A separate return gets
-    # half of the cap, the threshold and the floor. None threshold: no phase-down.
+    # MAGI over ``salt_phaseout_threshold``, not below ``salt_cap_floor``. A separate return
+    # measures MAGI against half of the threshold and gets half of the result. None threshold: no phase-down.
     salt_deduction_cap: float = Field(default=40000, ge=0)
     salt_phaseout_threshold: float | None = Field(default=None, ge=0)
     salt_phaseout_rate: float = Field(default=30.0, ge=0, le=100)

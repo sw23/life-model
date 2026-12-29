@@ -88,7 +88,8 @@ tax:
     mortgage_interest_grandfather_date: "2017-12"
     # SALT cap: static mirror of tax_years[2026].salt (simulated years read the year table; after it,
     # salt_cap_statute's schedule applies). vintage: 2026, source: OBBBA (P.L. 119-21) §70120, IRC
-    # §164(b)(7): $40,400 cap, reduced by 30% of MAGI over $505,000, not below $10,000 (MFS: half).
+    # §164(b)(7): $40,400 cap, reduced by 30% of MAGI over $505,000, not below $10,000 (MFS: half of the
+    # result, with half of the threshold).
     salt_deduction_cap: 40400
     salt_phaseout_threshold: 505000
     salt_phaseout_rate: 30.0

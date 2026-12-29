@@ -418,7 +418,8 @@ The SALT cap follows its own statute past the table (`tax.federal.salt_cap_statu
 OBBBA §70120 raises the cap and the phase-down threshold 1% a year through 2029, and from
 2030 the cap is $10,000 with no phase-down. The cap is per return (a joint return caps the
 spouses' combined state and local taxes once), reduced by 30% of MAGI over the threshold
-but not below $10,000; a separate return gets half of each. The Child Tax Credit amounts
+but not below $10,000. A separate return measures its MAGI against half of the threshold and
+gets half of the cap that leaves. The Child Tax Credit amounts
 are indexed (rounded down to $100, §24(i)); its $200k/$400k phase-out is not.
 
 ## Capital gains and dividends
