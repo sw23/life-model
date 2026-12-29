@@ -322,11 +322,10 @@ class USFilingUnit:
     def federal_deductions_combined(self, additional_income: float = 0.0, state_income_tax_paid: float = 0.0) -> float:
         """Federal deductions with both income-dependent itemized adjustments folded in.
 
-        - The 7.5%-of-income medical floor depends on ordinary income, so a prospective
-          401k withdrawal (``additional_income``) changes the deduction. It is allocated across
-          members exactly as ``withdraw_from_pretax_accounts`` will split it, so each member's floor
-          matches what settlement will see — otherwise sizing over-estimates the medical deduction
-          and the shortfall lands as phantom year-end debt.
+        - The 7.5% medical floor is on the return's AGI, so prospective income (``additional_income``:
+          a 401k withdrawal, or the gains of a sale) changes the deduction. Leaving it out would make
+          sizing over-estimate the medical deduction, and the shortfall would land as phantom
+          year-end debt.
         - The unit's state income tax (``state_income_tax_paid``) enters the head's SALT
           bucket (mirrors ``_record_stats``' head convention), capped at the SALT limit per member.
 
@@ -356,13 +355,11 @@ class USFilingUnit:
             standard_deduction = 0.0
         if standard_deduction > 0:
             standard_deduction += additional_standard_deduction(self.members, self.filing_status, self.config)
-        allocation = self._prospective_withdrawal_allocation(additional_income) if additional_income > 0 else None
-        itemized = 0.0
-        for index, member in enumerate(self.members):
-            member_income = allocation[member.unique_id] if allocation else 0.0
-            itemized += person_rules.itemized_deductions(
-                member, 0.0, member_income, include_charitable=False, include_salt=False
-            )
+        itemized = sum(
+            person_rules.itemized_deductions(m, include_charitable=False, include_salt=False, include_medical=False)
+            for m in self.members
+        )
+        itemized += self.medical_deduction(additional_income)
         itemized += self.salt_deduction(state_income_tax_paid, additional_income)
         itemized += self.charitable(additional_income).itemized
         return standard_deduction, itemized
@@ -370,6 +367,10 @@ class USFilingUnit:
     def charitable(self, additional_income: float = 0.0):
         """The return's charitable deduction worksheet (:func:`~life_model.countries.us.tax.deductions.charitable_deduction`)."""
         return charitable_deduction(self.members, self.agi(additional_income), self.filing_status, self.config)
+
+    def medical_deduction(self, additional_income: float = 0.0) -> float:
+        """The return's medical deduction: the members' costs above one floor, on the return's AGI."""
+        return person_rules.deductible_medical(self.members, self.agi(additional_income))
 
     def salt_deduction(self, state_income_tax_paid: float = 0.0, additional_income: float = 0.0) -> float:
         """The return's SALT deduction: the members' property taxes plus the unit's state income tax,
@@ -385,8 +386,9 @@ class USFilingUnit:
         components = {"mortgage_interest": 0.0, "salt": 0.0, "medical": 0.0}
         for member in self.members:
             for name, amount in person_rules.itemized_deduction_components(member, 0.0).items():
-                if name != "salt":
+                if name not in ("salt", "medical"):
                     components[name] += amount
+        components["medical"] = self.medical_deduction()
         components["salt"] = self.salt_deduction(state_income_tax_paid)
         charity = self.charitable()
         # Schedule A line 11 (cash) and line 12 (appreciated property at FMV), each after the 2026+ floor.
@@ -396,7 +398,7 @@ class USFilingUnit:
 
     def agi(self, additional_income: float = 0.0) -> float:
         """The return's adjusted gross income: ordinary income (already net of above-the-line
-        deductions) plus preferential income, with an optional prospective ordinary amount."""
+        deductions) plus preferential income, with an optional prospective amount."""
         return max(self.taxable_income + self.preferential_income + additional_income, 0.0)
 
     def _record_agi(self, year: int, agi: float) -> None:
@@ -530,7 +532,9 @@ class USFilingUnit:
             + additional_preferential
             + additional_short_term
         )
-        legacy_agi = max(total_income - self.federal_deductions_combined(ordinary_bump, 0.0), 0)
+        legacy_agi = max(
+            total_income - self.federal_deductions_combined(ordinary_bump + additional_preferential, 0.0), 0
+        )
         totals = self._state_income_totals(additional_income)
         totals[IncomeType.LONG_TERM_CAPITAL_GAIN] += additional_preferential
         totals[IncomeType.SHORT_TERM_CAPITAL_GAIN] += additional_short_term
@@ -602,7 +606,7 @@ class USFilingUnit:
             set_taxable_social_security(member.income, taxable * benefits[member.unique_id] / total)
 
     def _deduction_plan(self, agi: float, prospective: float, preferential: float, state_tax: float) -> DeductionPlan:
-        """The deductions of a return with ``agi``, which includes the ``prospective`` ordinary income."""
+        """The deductions of a return with ``agi``, which includes the ``prospective`` income of every kind."""
         standard, itemized, senior = self._deduction_parts(prospective, state_tax)
         return plan_deductions(
             self,
@@ -642,7 +646,7 @@ class USFilingUnit:
             additional_short_term=additional_short_term,
         ).tax
         agi = max(self.taxable_income + prospective + preferential, 0.0)
-        plan = self._deduction_plan(agi, prospective, preferential, state_tax)
+        plan = self._deduction_plan(agi, prospective + additional_preferential, preferential, state_tax)
         deduction = net_operating_loss_deduction(total, agi - (plan.total - plan.qbi.deduction))
         for member in self.members:
             set_net_operating_loss(member.income, deduction * carried[member.unique_id] / total)
@@ -686,7 +690,7 @@ class USFilingUnit:
         prospective = additional_income + additional_short_term
         preferential = self.preferential_income + additional_preferential
         agi = max(ordinary_income + preferential, 0.0)
-        plan = self._deduction_plan(agi, prospective, preferential, state_tax)
+        plan = self._deduction_plan(agi, prospective + additional_preferential, preferential, state_tax)
         taxes = compute_taxes(
             ordinary_income,
             plan.total,
@@ -721,7 +725,7 @@ class USFilingUnit:
             taxes,
             agi,
             plan,
-            self.salt_deduction(state_tax, prospective),
+            self.salt_deduction(state_tax, prospective + additional_preferential),
             additional_preferential=additional_preferential,
             additional_short_term=additional_short_term,
         )

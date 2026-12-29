@@ -5,12 +5,14 @@
 
 """Tests for the unreimbursed-medical itemized deduction."""
 
+import itertools
 import unittest
 
 from ..account.bank import BankAccount
 from ..healthcare import LongTermCare, MedicalCosts
 from ..model import LifeModel
 from ..people.family import Family
+from ..people.payment_unit import PaymentUnit
 from ..people.person import Person, Spending
 from ..tax.income import IncomeType
 
@@ -125,6 +127,91 @@ class TestMedicalDeduction(unittest.TestCase):
         # The 32,500 medical deduction lowers taxable income, not AGI.
         self.assertAlmostEqual(person.agi_history[2026], 100000, places=2)
         self.assertGreater(person.stat_itemized_deductions, 32500)
+
+
+class TestFloorIsOnTheReturnsAGI(unittest.TestCase):
+    """The floor is 7.5% of the adjusted gross income of the return (IRC §213(a), Schedule A lines 1 to 4)."""
+
+    def _person(self, model, name="P", family=None, costs=0.0, age=70, state="TX"):
+        person = Person(
+            family=family or Family(model),
+            name=name,
+            age=age,
+            retirement_age=90,
+            spending=Spending(model, base_annual=0),
+            state=state,  # Texas: no income tax, so medical is the only itemized deduction
+        )
+        BankAccount(owner=person, company="Bank", balance=1_000_000)
+        if costs:
+            MedicalCosts(person).stat_medical_costs = costs  # as stamped by pre_step
+        return person
+
+    def _couple(self, payer_income, spouse_income, payer_costs, spouse_costs=0.0):
+        model = LifeModel(start_year=2025, end_year=2025)
+        family = Family(model)
+        payer = self._person(model, "Pat", family, payer_costs, age=50)
+        spouse = self._person(model, "Lee", family, spouse_costs, age=50)
+        payer.get_married(spouse)
+        payer.income.add(IncomeType.ORDINARY, payer_income)
+        spouse.income.add(IncomeType.ORDINARY, spouse_income)
+        return PaymentUnit.for_member(payer).coordinator.filing_unit("US").state
+
+    def test_a_joint_floor_counts_both_spouses_income(self):
+        unit = self._couple(20000, 100000, 40000)
+        # 7.5% of 120,000 is 9,000: 31,000 itemized, so the standard deduction of 31,500 is taken.
+        self.assertAlmostEqual(unit.itemized_components()["medical"], 31000)
+        taxes = unit.get_income_taxes_due()
+        self.assertAlmostEqual(taxes.itemized_deduction, 31000)
+        self.assertFalse(taxes.itemize)
+        self.assertAlmostEqual(taxes.federal, 10143)  # 10% to 23,850 and 12% above, on 88,500
+
+    def test_a_joint_return_has_one_floor(self):
+        # Pat's costs are below 7.5% of Pat's income, but the return adds both spouses' costs and has one floor.
+        unit = self._couple(100000, 20000, 5000, 30000)
+        self.assertAlmostEqual(unit.itemized_components()["medical"], 26000)
+
+    def test_dividends_and_long_term_gains_raise_the_floor(self):
+        model = LifeModel(start_year=2025, end_year=2025)
+        person = self._person(model, costs=30000)
+        person.income.add(IncomeType.ORDINARY, 1938)
+        person.income.add(IncomeType.QUALIFIED_DIVIDEND, 60000)
+        person.income.add(IncomeType.LONG_TERM_CAPITAL_GAIN, 30000)
+        self.assertAlmostEqual(person.medical_expense_deduction, 30000 - 0.075 * 91938)  # 23,104.65
+        unit = PaymentUnit([person]).coordinator.filing_unit("US").state
+        self.assertAlmostEqual(unit.get_income_taxes_due().itemized_deduction, 23104.65)
+
+    def test_no_more_than_the_cost_is_deducted(self):
+        model = LifeModel(start_year=2025, end_year=2025)
+        person = self._person(model, costs=40000)
+        person.income.add(IncomeType.ORDINARY, -3000)
+        self.assertAlmostEqual(person.medical_expense_deduction, 40000)
+        unit = PaymentUnit([person]).coordinator.filing_unit("US").state
+        self.assertAlmostEqual(unit.itemized_components()["medical"], 40000)
+
+    def test_income_being_sized_raises_the_floor_as_income_on_the_ledger_does(self):
+        kinds = {
+            "additional_income": IncomeType.PRETAX_DISTRIBUTION,
+            "additional_preferential": IncomeType.LONG_TERM_CAPITAL_GAIN,
+            "additional_short_term": IncomeType.SHORT_TERM_CAPITAL_GAIN,
+        }
+        # The flat-rate state's tax is on the federal taxable income, so the floor is in it too.
+        for (argument, income_type), state in itertools.product(kinds.items(), ("TX", "DEFAULT")):
+            with self.subTest(argument, state=state):
+                taxes = []
+                for on_ledger in (False, True):
+                    model = LifeModel(start_year=2025, end_year=2025)
+                    person = self._person(model, costs=60000, state=state)
+                    person.income.add(IncomeType.ORDINARY, 80000)
+                    if on_ledger:
+                        person.income.add(income_type, 50000)
+                    unit = PaymentUnit([person]).coordinator.filing_unit("US").state
+                    taxes.append(unit.get_income_taxes_due(**({} if on_ledger else {argument: 50000})))
+                sized, settled = taxes
+                self.assertEqual(settled.state > 0, state == "DEFAULT")
+                self.assertAlmostEqual(settled.itemized_deduction - settled.state, 60000 - 0.075 * 130000)
+                self.assertAlmostEqual(sized.itemized_deduction, settled.itemized_deduction)
+                self.assertAlmostEqual(sized.state, settled.state)
+                self.assertAlmostEqual(sized.federal, settled.federal)
 
 
 class TestWithdrawalSizingWithMedicalDeduction(unittest.TestCase):

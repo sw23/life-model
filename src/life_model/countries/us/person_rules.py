@@ -45,6 +45,8 @@ from .tax.deductions import (
 from .tax.federal import FilingStatus, get_federal_standard_deduction
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from ...housing.home import Home
     from ...people.family import Family
     from ...people.payment_unit import PaymentUnit
@@ -116,25 +118,25 @@ def reimburse_medical_from_hsas(person: "Person", amount: float) -> float:
 
 
 def medical_expense_deduction_with(person: "Person", additional_income: float = 0.0) -> float:
-    """Itemizable unreimbursed medical: the excess over the AGI floor (IRC §213(a)).
-
-    The floor uses ordinary income *before* deductions: this model computes AGI as
-    ``ordinary - deductions`` (tax.py), so using post-deduction income here would be circular.
-    For a joint unit the floor is applied per member on their own income (approximation).
+    """Itemizable unreimbursed medical on this person's own return: the excess over the AGI floor
+    (:func:`deductible_medical`). A joint return has one floor for both spouses
+    (``USFilingUnit.medical_deduction``).
 
     Args:
-        additional_income: Prospective ordinary income not yet in the ledger (e.g. a 401k
-            withdrawal being sized by ``PaymentUnit``). Raising the floor by it keeps sized taxes
-            equal to settled taxes — otherwise the floor would rise once the withdrawal lands
-            in the ledger, shrinking the deduction and leaving settlement short of taxes
-            (phantom year-end debt).
+        additional_income: Prospective income not yet in the ledger (e.g. a 401k withdrawal
+            being sized), which is part of the AGI the floor is measured on.
     """
-    medical = unreimbursed_medical_expenses(person)
+    return deductible_medical([person], agi(person, additional_income))
+
+
+def deductible_medical(members: "Sequence[Person]", agi: float) -> float:
+    """The medical costs of a return's ``members`` above the floor, a percentage of the return's ``agi``
+    (IRC §213(a), Schedule A lines 1 to 4). AGI comes before the itemized deductions, so this is not circular."""
+    medical = sum(unreimbursed_medical_expenses(member) for member in members)
     if medical <= 0:
         return 0.0
-    floor_pct = person.model.config.healthcare.medical_deduction_agi_floor
-    floor = (ledger_ordinary_taxable(person.income) + additional_income) * floor_pct / 100
-    return max(0.0, medical - floor)
+    floor_pct = members[0].model.config.healthcare.medical_deduction_agi_floor
+    return max(0.0, medical - max(0.0, agi) * floor_pct / 100)
 
 
 def medical_expense_deduction(person: "Person") -> float:
@@ -166,6 +168,7 @@ def itemized_deductions(
     *,
     include_charitable: bool = True,
     include_salt: bool = True,
+    include_medical: bool = True,
 ) -> float:
     """Calculate total itemized deductions.
 
@@ -176,16 +179,18 @@ def itemized_deductions(
     - State and local taxes: property tax (in dollars) plus ``state_income_tax_paid``, capped at the SALT
       limit. ``state_income_tax_paid`` defaults to 0 (property tax only) for callers that do
       not thread state income tax.
-    - Unreimbursed medical expenses above the 7.5%-of-income floor;
+    - Unreimbursed medical expenses above the 7.5%-of-AGI floor;
       ``additional_income`` (a prospective 401k withdrawal being sized) raises that floor so
       sized taxes equal settled taxes.
 
     ``include_charitable=False`` leaves charity out so a return can add it back capped at its AGI
     limit (see :mod:`life_model.countries.us.tax.deductions`); ``include_salt=False`` leaves SALT out so a joint
-    return can cap the members' combined SALT once (the cap is per return, not per person).
+    return can cap the members' combined SALT once (the cap is per return, not per person), and
+    ``include_medical=False`` leaves medical out so it can apply one floor, on the return's AGI.
     """
     itemized = charitable_deductions(person) if include_charitable else 0.0
-    itemized += medical_expense_deduction_with(person, additional_income)
+    if include_medical:
+        itemized += medical_expense_deduction_with(person, additional_income)
 
     # Mortgage (and home-improvement HELOC) interest actually paid this year, within the
     # acquisition-debt limits (IRC §163(h)(3); a separate return gets half of the limits).
@@ -207,7 +212,8 @@ def itemized_deduction_components(
 ) -> dict[str, float]:
     """The non-charity parts of :func:`itemized_deductions` by line, for the tax return record:
     ``mortgage_interest`` (limited to the acquisition-debt cap), ``salt`` (after the cap) and
-    ``medical`` (above the floor). Charity is added per return (it is capped at the return's AGI)."""
+    ``medical`` (above the floor on the person's own AGI). Charity is added per return (it is capped at the return's
+    AGI)."""
     mortgage_interest = qualified_residence_interest(person)
     salt_paid = state_income_tax_paid
     for home in person.homes:
