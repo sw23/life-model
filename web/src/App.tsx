@@ -32,18 +32,33 @@ export function App() {
   const [household, setHousehold] = useState<Household>(() => loadSaved() ?? newHousehold(new Date().getFullYear()));
   // The household as it was opened: while it is unchanged, opening another one loses nothing.
   const opened = useRef<Household | null>(loadSaved() ? null : household);
+  // Whether the household is known to be in the format that this version of the simulator reads.
+  const [upgraded, setUpgraded] = useState(opened.current !== null);
   const [saved, setSaved] = useState(true);
   const [year, setYear] = useState<number | null>(null);
   const [startYearMoney, setStartYearMoney] = useState(true);
   const [text, setText] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const file = useRef<HTMLInputElement>(null);
-  const simulation = useSimulation(engine, household);
+  const simulation = useSimulation(upgraded ? engine : null, household);
 
   useEffect(() => {
     engine?.catalog().then(setCatalog, () => {}); // a failed start is shown by its status
   }, [engine]);
   useEffect(() => setSaved(save(household)), [household]);
+  useEffect(() => {
+    if (!engine || upgraded) return;
+    let edited = false;
+    const finish = (next: Household) => {
+      if (edited) return; // this runs again with the edit
+      setHousehold(next);
+      setUpgraded(true);
+    };
+    engine.upgrade(household).then(finish, () => finish(household)); // the simulator then says what is wrong with it
+    return () => {
+      edited = true;
+    };
+  }, [engine, household, upgraded]);
 
   const ready = status.state === "ready";
   const open = (next: Household) => {
@@ -51,6 +66,7 @@ export function App() {
     setHousehold(next);
     setYear(null);
     setNotice(null);
+    setUpgraded(true);
   };
   const edit = (next: Household) => {
     setHousehold(next);

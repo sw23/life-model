@@ -16,6 +16,7 @@ from life_model.config.financial_config import FinancialConfig
 from life_model.countries.us.config import DEFAULT_STATE_KEY
 from life_model.spec import dumps
 from life_model.spec.io import to_data
+from life_model.spec.migrate import MigrationError, migrate_data, outdated
 
 #: The seed of a household that names none, so that an edit's effect is not mixed with a new random draw.
 DEFAULT_SEED = 1
@@ -68,6 +69,11 @@ def example(name: str) -> dict[str, Any]:
     return to_data(api.example_spec(name))
 
 
+def upgrade(household: dict[str, Any]) -> dict[str, Any]:
+    """The household in the current spec format: a browser or a file may hold one that an older version saved."""
+    return migrate_data(household)[0] if outdated(household) else household
+
+
 def parse(text: str) -> dict[str, Any]:
     """A household from YAML or JSON text; ``household`` is None when the text does not match the schema."""
     try:
@@ -77,7 +83,10 @@ def parse(text: str) -> dict[str, Any]:
     if not isinstance(data, dict):
         return {"household": None, "findings": [_text_finding("This is not a household file.")]}
     try:
+        data = upgrade(data)
         return {"household": to_data(api.load_spec(data)), "findings": []}
+    except MigrationError as error:
+        return {"household": None, "findings": [_text_finding(str(error))]}
     except ValueError:
         return {"household": None, "findings": _findings(data)}
 
@@ -116,6 +125,7 @@ _METHODS = {
     "catalog": catalog,
     "example": example,
     "parse": parse,
+    "upgrade": upgrade,
     "toYaml": to_yaml,
     "run": run,
     "explain": explain,

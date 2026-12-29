@@ -54,6 +54,17 @@ class TestBridge(unittest.TestCase):
         text = self.call("toYaml", household)["value"]
         self.assertEqual(self.call("parse", text)["value"], {"household": household, "findings": []})
 
+    def test_a_household_saved_in_an_older_format_still_opens(self):
+        current = self.call("example", "single_renter")["value"]
+        self.assertEqual(self.call("upgrade", current)["value"], current)
+        state = current["people"][0]["residency"][0]["state"]
+        older = json.loads(json.dumps(current))
+        del older["people"][0]["residency"]
+        older["people"][0]["state"] = state  # as the app saved it at first
+        self.assertEqual(self.call("run", older)["value"]["findings"][0]["code"], "schema.outdated_spec")
+        self.assertEqual(self.call("upgrade", older)["value"]["people"][0]["residency"], [{"state": state}])
+        self.assertEqual(self.call("parse", json.dumps(older))["value"], {"household": current, "findings": []})
+
     def test_errors_come_back_as_findings(self):
         household = self.call("example", "single_renter")["value"]
         household["people"][0]["age"] = 50  # no longer matches the birth month

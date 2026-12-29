@@ -67,6 +67,8 @@ export interface Engine {
   catalog(): Promise<Catalog>;
   example(name: string): Promise<Household>;
   parse(text: string): Promise<{ household: Household | null; findings: Finding[] }>;
+  /** The household in the format this version uses, which an older version may not have saved it in. */
+  upgrade(household: Household): Promise<Household>;
   toYaml(household: Household): Promise<string>;
   run(household: Household): Promise<RunOutcome>;
   /** A markdown account of a year of the last run. */

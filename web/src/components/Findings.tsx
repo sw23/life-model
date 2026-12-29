@@ -3,6 +3,10 @@ import type { Finding } from "../engine/types";
 /** What to do about a finding where the form has a field for it: the simulator's own advice is about the text. */
 const FORM_FIXES: Record<string, string> = {
   no_health_coverage: "Enter these costs under Health.",
+  default_child_costs: "To use other amounts, fill in the costs under Children: 0 if your yearly spending has them already.",
+  unmarried_adults: "If they are married, say so under Household.",
+  retirement_before_age: "Raise “Retires at”, or remove the job of someone who has already retired.",
+  ss_estimate_assumes_work: "For an early retirement, enter the lower amount that ssa.gov shows for it.",
 };
 
 /** Errors in the open; warnings folded, since most are assumptions rather than mistakes. */
@@ -38,7 +42,7 @@ function List({ findings }: { findings: Finding[] }) {
           <li key={`${path} ${code} ${message}`}>
             {message}
             {advice && <> {advice}</>}
-            {path && <code>{path}</code>}
+            {path && !FORM_FIXES[code] && <code>{path}</code>}
           </li>
         );
       })}

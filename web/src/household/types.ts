@@ -132,6 +132,8 @@ export interface Child {
 export interface PublicPension {
   program: string;
   claim_age?: number;
+  /** The monthly benefit at full retirement age, in today's money. */
+  pia_override_monthly?: number;
   [field: string]: unknown;
 }
 

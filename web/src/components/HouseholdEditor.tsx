@@ -9,7 +9,7 @@ import {
   contributionTo,
   freeId,
   homeState,
-  merge,
+  lacksBenefit,
   NEW_ACCOUNTS,
   newChild,
   newHome,
@@ -19,12 +19,15 @@ import {
   removePerson,
   savingsChoices,
   setAge,
+  setBenefit,
   setBirthMonth,
+  setClaimAge,
   setHomeState,
   setMarried,
   setRetirementAge,
   setSavings,
   setYears,
+  socialSecurity,
   startsInUS,
   takesContribution,
   updateItem,
@@ -39,6 +42,9 @@ import { HealthFields } from "./HealthFields";
 import { ACCOUNT_NAMES, RetirementAccount } from "./RetirementAccount";
 import { OwnedHomeFields, RentalFields } from "./HousingFields";
 import { NumberField, SelectField, TextField, YearField } from "./fields";
+
+/** The oldest the simulator takes. */
+const MAX_AGE = 119;
 
 const MONTHS = [
   "January",
@@ -89,14 +95,16 @@ export function HouseholdEditor(props: Props) {
   };
   const { meta, people } = household;
   const [first, second] = people;
+  const lastYear = meta.end_year ?? meta.start_year + 50; // as the simulator has it
   return (
     <div className="editor">
       <section className="card">
         <h2>Household</h2>
-        <TextField label="Name" value={meta.name} onChange={(name) => onChange({ ...household, meta: { ...meta, name } })} />
+        <TextField label="Name" required value={meta.name} onChange={(name) => onChange({ ...household, meta: { ...meta, name } })} />
         <div className="row">
           <YearField
             label="First year"
+            min={2000}
             value={meta.start_year}
             onChange={(start_year) => onChange(setYears(household, { start_year }))}
           />
@@ -106,7 +114,11 @@ export function HouseholdEditor(props: Props) {
             onChange={(end_year) => onChange(setYears(household, { end_year }))}
           />
         </div>
-        {people.length === 2 && (
+        <p className="note">
+          In {lastYear}:{" "}
+          {people.map(({ name, age }) => `${name || "Unnamed"} at ${age + lastYear - meta.start_year}`).join(", ")}.
+        </p>
+        {people.length >= 2 && (
           <label className="check">
             <input
               type="checkbox"
@@ -147,10 +159,7 @@ function PersonCard({
     onRemove(what, removeItem(household, index, list, position));
   const state = homeState(person);
   const inUS = startsInUS(person);
-  const pensions = person.public_pensions ?? [];
-  const pension = pensions.findIndex(({ program }) => program === "social_security");
-  const setClaimAge = (claim_age: number | undefined) =>
-    set({ public_pensions: pensions.map((item, i) => (i === pension ? merge(item, { claim_age }) : item)) });
+  const pension = socialSecurity(person);
   const householdState = household.meta.default_state;
   const unsetState =
     typeof householdState === "string" && householdState !== "DEFAULT"
@@ -162,7 +171,7 @@ function PersonCard({
   }).length;
   /** How many of the other items the form does have fields for. */
   const shown: Record<string, number> = {
-    public_pensions: Number(pension >= 0),
+    public_pensions: Number(pension !== undefined),
     contribution_plans: contributions,
     insurance: Number(inUS && ownInsurance(person) !== undefined),
   };
@@ -194,6 +203,7 @@ function PersonCard({
         <NumberField
           label={`Age in ${household.meta.start_year}`}
           whole
+          max={MAX_AGE}
           value={person.age}
           onChange={(age) => onChange(setAge(household, index, age))}
         />
@@ -207,20 +217,23 @@ function PersonCard({
       <div className="row">
         <NumberField
           label="Retires at"
+          max={MAX_AGE}
           value={person.retirement_age}
           onChange={(retirement_age) => onChange(setRetirementAge(household, index, retirement_age))}
         />
-        {pension >= 0 && (
+        {pension && (
           <NumberField
             label="Social Security at"
             whole
-            value={pensions[pension].claim_age}
-            placeholder="Full retirement age"
-            onChange={(claim_age) => setClaimAge(claim_age)}
-            onClear={() => setClaimAge(undefined)}
+            min={62}
+            max={70}
+            value={pension.claim_age}
+            placeholder="When they retire"
+            onChange={(claim_age) => onChange(setClaimAge(household, index, claim_age))}
           />
         )}
       </div>
+      {pension && <BenefitField {...{ household, index, person, onChange }} />}
       <div className="row">
         <NumberField
           label="Yearly spending"
@@ -383,6 +396,36 @@ function PersonCard({
         </p>
       )}
     </section>
+  );
+}
+
+/** Social Security as the person's statement has it, instead of estimated from their pay. */
+function BenefitField(props: Pick<EditorProps, "household" | "onChange"> & { index: number; person: Person }) {
+  const { household, index, person, onChange } = props;
+  const pension = socialSecurity(person);
+  const collecting = person.age > (pension?.claim_age ?? person.retirement_age);
+  // Close to full retirement age, at which the benefit is neither reduced nor raised.
+  const fullAge = household.meta.start_year - person.age <= 1956 ? 66 : 67;
+  const missing = lacksBenefit(person);
+  return (
+    <>
+      <NumberField
+        label="Social Security at full retirement age"
+        prefix="$"
+        suffix="a month"
+        value={pension?.pia_override_monthly}
+        placeholder={missing ? "Nothing" : "Estimated from earnings"}
+        onChange={(monthly) => onChange(setBenefit(household, index, monthly))}
+        onClear={() => onChange(setBenefit(household, index, undefined))}
+      />
+      {missing && (
+        <p className="note">
+          ⚠ With no job to estimate it from, the results have no Social Security for {person.name || "this person"}. Enter
+          the amount on their Social Security statement
+          {collecting && `, or set “Social Security at” to ${fullAge} and enter what they get now`}.
+        </p>
+      )}
+    </>
   );
 }
 

@@ -23,14 +23,28 @@ interface NumberFieldProps {
   onClear?(): void;
 }
 
-/** A number typed as text, so it can show separators. Text that is not a number is marked and not passed on. */
-export function NumberField({ label, value, onChange, prefix, suffix, whole, min = 0, max = Infinity, placeholder, onClear }: NumberFieldProps) {
+/** What a field takes, for the message about a number it does not. */
+function describeRange({ whole, min = 0, max = Infinity }: Pick<NumberFieldProps, "whole" | "min" | "max">): string {
+  const number = whole ? "a whole number" : "a number";
+  if (max !== Infinity) return `Enter ${number} from ${min} to ${max}`;
+  return min >= 0 && min < 1 ? `Enter ${number}, ${min === 0 ? "0 or more" : "more than 0"}` : `Enter ${number}, ${min} or more`;
+}
+
+/**
+ * A number typed as text, so it can show separators. Text that is not a number the field takes is not passed on; it
+ * stays when the field is left, with what is wrong with it and the number still in use.
+ */
+export function NumberField(props: NumberFieldProps) {
+  const { label, value, onChange, prefix, suffix, whole, min = 0, max = Infinity, placeholder, onClear } = props;
   const [draft, setDraft] = useState<string | null>(null);
+  const [refused, setRefused] = useState<{ text: string; value: number | undefined } | null>(null);
   const id = useId();
   const accepts = (number: number | null) =>
     number !== null && number >= min && number <= max && (!whole || Number.isInteger(number));
-  const emptied = (text: string) => onClear !== undefined && text.trim() === "";
-  const invalid = draft !== null && !emptied(draft) && !accepts(read(draft));
+  const isInvalid = (text: string) => !(onClear !== undefined && text.trim() === "") && !accepts(read(text));
+  const shown = whole ? String(value ?? "") : format(value);
+  // A change from elsewhere, such as opening another household, takes the refused text away.
+  const left = draft === null && refused !== null && refused.value === value ? refused.text : null;
   return (
     <Labeled label={label} id={id}>
       <span className="affixed">
@@ -40,28 +54,56 @@ export function NumberField({ label, value, onChange, prefix, suffix, whole, min
           inputMode={whole ? "numeric" : "decimal"}
           autoComplete="off"
           placeholder={placeholder}
-          value={draft ?? (whole ? String(value ?? "") : format(value))}
-          aria-invalid={invalid}
-          title={invalid ? "Enter a number" : undefined}
+          value={draft ?? left ?? shown}
+          aria-invalid={left !== null || (draft !== null && isInvalid(draft))}
+          aria-describedby={left !== null ? `${id}-problem` : undefined}
           onChange={({ target }) => {
             setDraft(target.value);
-            if (emptied(target.value)) return onClear?.();
+            setRefused(null);
+            if (onClear !== undefined && target.value.trim() === "") return onClear();
             const number = read(target.value);
             if (number !== null && accepts(number) && number !== value) onChange(number);
           }}
-          onBlur={() => setDraft(null)}
+          onBlur={() => {
+            if (draft !== null && isInvalid(draft)) setRefused({ text: draft, value });
+            setDraft(null);
+          }}
         />
         {suffix && <span aria-hidden="true">{suffix}</span>}
       </span>
+      {left !== null && (
+        <small id={`${id}-problem`} className="refused" role="alert">
+          {describeRange(props)}.{value !== undefined && ` Still using ${shown}.`}
+        </small>
+      )}
     </Labeled>
   );
 }
 
-export function TextField({ label, value, onChange }: { label: string; value: string; onChange(value: string): void }) {
+interface TextFieldProps {
+  label: string;
+  value: string;
+  onChange(value: string): void;
+  /** Keeps the last text when the field is left empty. */
+  required?: boolean;
+}
+
+export function TextField({ label, value, onChange, required }: TextFieldProps) {
+  const [emptied, setEmptied] = useState(false);
   const id = useId();
   return (
     <Labeled label={label} id={id}>
-      <input id={id} autoComplete="off" value={value} onChange={({ target }) => onChange(target.value)} />
+      <input
+        id={id}
+        autoComplete="off"
+        value={emptied ? "" : value}
+        onChange={({ target }) => {
+          const missing = required === true && target.value.trim() === "";
+          setEmptied(missing);
+          if (!missing) onChange(target.value);
+        }}
+        onBlur={() => setEmptied(false)}
+      />
     </Labeled>
   );
 }
@@ -86,9 +128,11 @@ export function SelectField(props: {
   );
 }
 
+type YearFieldProps = Pick<NumberFieldProps, "label" | "value" | "onChange" | "min" | "placeholder" | "onClear">;
+
 /** A year. The limits keep a half-typed one from being used. */
-export function YearField(props: Pick<NumberFieldProps, "label" | "value" | "onChange" | "placeholder" | "onClear">) {
-  return <NumberField {...props} whole min={1900} max={2200} />;
+export function YearField({ min = 1900, ...props }: YearFieldProps) {
+  return <NumberField {...props} whole min={min} max={2200} />;
 }
 
 function Labeled({ label, id, children }: { label: string; id: string; children: ReactNode }) {
