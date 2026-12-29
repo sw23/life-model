@@ -20,8 +20,9 @@ Conventions (see docs/units-and-conventions.md):
 * ``payments_made`` counts scheduled payments; ``remaining_months`` counts the scheduled payments left
   to maturity, including the current month's when one is due.
 * Without an origination, the balance is owed at the start of the as-of month and that month has a payment.
-* A current balance and the months remaining set the payment when the original term is not known (no term, origination
-  or payments made); an original amount is then kept for the record.
+* When the original term is not known (no term, origination or payments made), a current balance and the months
+  remaining set the payment, and the payment and the months remaining set the balance; an original amount is then kept
+  for the record (the balance is never more).
 * A current balance below the original schedule is a prepaid loan (it pays off early at the contract
   payment); a balance above it is an error (the terms are wrong, or payments were missed) unless the
   statement is trusted over the contract (``schedule="statement"``).
@@ -279,12 +280,15 @@ def resolve_loan_terms(
     if balance is None:
         if schedule is not None:
             balance = schedule
-        elif original_amount is not None:
-            balance = original_amount
-        elif remaining_months is not None and payment is not None:
-            # Three of balance / months / payment give the fourth: the balance the payment retires.
+        elif remaining_months is not None and monthly_payment is not None:
+            # The months and the payment give the balance: what the payment retires in them, at most the original amount
+            # (a payment above what the months need pays the loan off early).
             i = monthly_rate(rate_pct)
             balance = payment * remaining_months if i == 0 else payment * (1 - (1 + i) ** -remaining_months) / i
+            if original_amount is not None:
+                balance = min(balance, original_amount)
+        elif original_amount is not None:
+            balance = original_amount
         else:
             raise LoanTermsError(
                 name("current_balance"),
