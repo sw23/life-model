@@ -206,6 +206,13 @@ of the model, not a mistake in the spec): move them together with a `move` event
 (`reconcile`, the household goldens) refuse a household with any non-U.S. residence, citizenship or item.
 [countries.md](countries.md) describes the rules in full.
 
+### Student loans at a death
+
+A federal student loan is discharged when the borrower dies (20 U.S.C. 1087), and nobody pays tax on it. A private loan
+passes with the rest of the estate to whoever inherits, who goes on paying it; the model does the same with a loan
+whose `loan_type` is not set. If the private lender's contract cancels the loan at death, the projection charges the heir
+too much.
+
 ### Accounts left to someone other than a spouse
 
 A surviving spouse takes the 401(k)s, IRAs and HSAs over as their own. Anyone else (a child, a sibling, an unmarried

@@ -1721,8 +1721,8 @@ class Pension(SpecModel):
     survivor_reduction_pct: Annotated[float, Field(ge=0, le=100)] | Literal["actuarial"] | None = spec_field(
         None,
         description="How the survivor election reduces the retiree's own benefit: the plan's percent (10 = a 90% "
-        "joint-and-survivor factor) or 'actuarial' (equal present value with the spouse's age). Unset: no "
-        "reduction.",
+        "joint-and-survivor factor) or 'actuarial' (equal present value with the spouse's age, cola_pct included). "
+        "Unset: no reduction.",
         unit="percent",
         core="Pension.survivor_reduction",
     )
@@ -1737,7 +1737,9 @@ class Pension(SpecModel):
     )
     lump_sum_amount: NonNegativeMoney | None = spec_field(
         None,
-        description="The plan's stated lump sum (else the present value of the life annuity at lump_sum_rate_pct).",
+        description="The plan's stated lump sum (else the present value of the life annuity at lump_sum_rate_pct, with "
+        "cola_pct). A U.S. plan figures its minimum with the IRS's interest rates and mortality table (IRC 417(e)(3)), "
+        "which the model does not have: enter the plan's figure when you have it.",
         unit="money",
         core="Pension.lump_sum_amount",
     )
@@ -1788,7 +1790,10 @@ class Annuity(SpecModel):
         typical_above_one=True,
     )
     payout_type: Literal["life_only", "life_with_period_certain", "joint_and_survivor", "lump_sum"] = spec_field(
-        "life_only", description="Payout option.", core="Annuity.payout_type"
+        "life_only",
+        description="Payout option. 'lump_sum' is not one payment: the contract's value is paid monthly over the "
+        "owner's life expectancy, and after a death the heir gets the payments that are left.",
+        core="Annuity.payout_type",
     )
     payout_start_age: Age | None = spec_field(
         None,
@@ -1828,7 +1833,8 @@ class Annuity(SpecModel):
     )
     basis: NonNegativeMoney | None = spec_field(
         None,
-        description="Cost basis of an existing contract (after-tax money paid in; defaults to balance).",
+        description="Cost basis of an existing contract (after-tax money paid in; defaults to balance). For a contract "
+        "already paying, the part its payments have not returned untaxed yet.",
         unit="money",
         core="Annuity.basis",
     )
@@ -2116,7 +2122,8 @@ class StudentLoan(_LoanTerms):
         description="Loan program. 'unknown' (the default, when the statement does not say federal or private): "
         "repaid like any loan on the standard plan, interest accrues and capitalizes during deferment (no "
         "subsidy), and the repayment_assistance_plan (federal only) is not allowed. The type only matters for "
-        "deferment and that plan (where a plus loan is a graduate student's, not a parent's).",
+        "deferment, that plan (where a plus loan is a graduate student's, not a parent's) and the borrower's death: a "
+        "federal loan is then discharged, a private or unknown one is a debt of the estate.",
         core="StudentLoan.loan_type",
     )
     school: str = spec_field("School", description="School name.", core="StudentLoan.school_name")
@@ -2420,13 +2427,15 @@ class Mortgage(_LoanTerms):
 
     pmi: bool = spec_field(
         True,
-        description="False: the loan carries no private mortgage insurance (already cancelled, lender-paid).",
+        description="False: the loan carries no private mortgage insurance (already cancelled, lender-paid). A "
+        "refinance event keeps it false.",
         core="Mortgage.pmi",
     )
     pmi_monthly: NonNegativeMoney | None = spec_field(
         None,
         description="The statement's PMI premium (instead of the configured rate times the balance). PMI ends at "
-        "80% of the home's original value (by request; see appraised_value), 78% by the original schedule, or the term's midpoint.",
+        "80% of the home's original value (by request; see appraised_value), 78% by the original schedule, or the term's midpoint. "
+        "A refinance event ends this premium: the new loan's is the configured rate.",
         unit="money/month",
         core="Mortgage.pmi_monthly",
     )
