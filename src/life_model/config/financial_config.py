@@ -472,7 +472,7 @@ class FinancialConfig:
                     else:
                         entry[field] = node
                 if field == "ss_wage_base" and "social_security" in merged:
-                    # The bases published ahead of the table would otherwise win in their years.
+                    # The bases of the years without an entry would otherwise win in those years.
                     merged["social_security"]["wage_base"] = {}
 
     _deep_merge = staticmethod(deep_merge)

@@ -48,6 +48,11 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
 
 ### Corrected rules in 0.7.0
 
+- **Earnings over the Social Security wage base** no longer count toward benefits. An `earnings_history` entry over its
+  year's base counted in full, and `assumed_career_start_age` capped every year before 2022 at 2022's $147,000. Both now
+  use each year's own base ($61,200 in 1995, $137,700 in 2020), so benefits of high earners are lower: by $1,036 a month
+  at full retirement age for a career synthesized from a $300,000 salary. The validator warns of a year over its base
+  (`ss_earnings_over_wage_base`). Runs that start in 2020 or 2021 also stop the 6.2% tax at those years' bases.
 - **A loan behind or ahead of its schedule** can be saved part way through a run (`spec_from_model`) and loaded again. A
   student loan that had been deferred or was on an income-driven plan, and a loan paid off early, were refused, or came
   back owing a different amount. They are now written with `schedule: statement`, which may carry fewer

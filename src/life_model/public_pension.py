@@ -41,6 +41,7 @@ Taxing a benefit is each tax system's job (the U.S. §86 is in the U.S. filing u
 
 import math
 from collections.abc import Callable, Iterable, Mapping
+from copy import copy
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
@@ -96,7 +97,8 @@ class CoverageRecord:
 
     ``entries`` is the list of year records (``entry_type``, :class:`CoveredYear` by default), in the order they
     were added: the history a statement gave first, then the simulated years. ``cap(year)``, when given, is the
-    most a year can hold (the U.S. wage base); it re-clamps the year's total after every addition.
+    most a year can hold (the U.S. wage base): it clamps the given entries (copied where that changes them) and
+    re-clamps the year's total after every addition.
     """
 
     kind = "coverage"
@@ -115,7 +117,21 @@ class CoverageRecord:
         self.entry_type = entry_type
         self.cap = cap
         #: The year records, in the order added.
-        self.entries: list = list(entries)
+        self.entries: list = list(entries) if cap is None else self._capped(entries, cap)
+
+    @staticmethod
+    def _capped(entries: Iterable[Any], cap: Callable[[int], float]) -> list:
+        """``entries`` with each year's total held to ``cap(year)``."""
+        capped: list = []
+        room: dict[int, float] = {}
+        for entry in entries:
+            left = room[entry.year] if entry.year in room else cap(entry.year)
+            if entry.amount > left:
+                entry = copy(entry)
+                entry.amount = left
+            room[entry.year] = left - entry.amount
+            capped.append(entry)
+        return capped
 
     def __repr__(self) -> str:
         return f"CoverageRecord({self.program!r}, {len(self.entries)} years)"

@@ -1014,7 +1014,7 @@ class SocialSecurityConfig(StrictModel):
     avg_wage_index: dict[int, float]
     cost_of_living_adj: dict[int, float]
     bend_points: dict[int, list[int]]
-    # Contribution and benefit base of years after the last ``tax_years`` entry (whose ``ss_wage_base`` wins).
+    # Contribution and benefit base of years without a ``tax_years`` entry (whose ``ss_wage_base`` wins).
     wage_base: dict[int, int] = Field(default_factory=dict)
 
     # Provisional-income taxation of benefits
@@ -1631,25 +1631,29 @@ class USConfigModel(BaseFinancialConfigModel, CountryConfigModel):
             params = self.project_tax_params(params, inflation_factor)
         if year > published_years[-1] and params.salt is not None:
             params = params.model_copy(update={"salt": self._statutory_salt(params.salt, published_years[-1], year)})
-        if year > published_years[-1]:
-            wage_base = self._published_wage_base(year, published_years[-1], inflation_factor or 1.0)
-            if wage_base is not None:
-                params = params.model_copy(update={"ss_wage_base": wage_base})
+        wage_base = (
+            None if year in table else self._published_wage_base(year, published_years[-1], inflation_factor or 1.0)
+        )
+        if wage_base is not None:
+            params = params.model_copy(update={"ss_wage_base": wage_base})
         return params
 
     def _published_wage_base(self, year: int, last_year: int, inflation_factor: float) -> int | None:
-        """The wage base of a ``year`` after ``last_year``, the table's last, from the bases SSA has published since
-        (``social_security.wage_base``); None without one.
+        """The wage base of a ``year`` without a ``tax_years`` entry, from ``social_security.wage_base``; None when that
+        has none for it. ``last_year`` is the last entry's.
 
-        A year past the latest of them grows from it, to the nearest $300 and never lower (42 U.S.C. 430(a)).
+        A year past the latest published base grows from it, to the nearest $300 and never lower (42 U.S.C. 430(a)).
         ``inflation_factor`` runs from ``last_year``, so the growth since the published base is its share of those
         years at their average rate: exact when inflation is constant.
         """
-        published = [y for y in self.social_security.wage_base if last_year < y <= year]
+        bases = self.social_security.wage_base
+        if year in bases or year < last_year:
+            return bases.get(year)
+        published = [y for y in bases if last_year < y <= year]
         if not published:
             return None
         latest = max(published)
-        base = self.social_security.wage_base[latest]
+        base = bases[latest]
         growth = inflation_factor ** ((year - latest) / (year - last_year))
         return max(base, round(base * growth / 300) * 300)
 

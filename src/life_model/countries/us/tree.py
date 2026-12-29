@@ -85,7 +85,8 @@ def config_tax_year(config: "FinancialConfig", year: int, inflation_factor: floa
     Years present in the table return their published values. Years outside the table are projected by the
     documented rule: years before the earliest published year use the earliest entry, years after the latest
     published year are frozen at the latest entry, and gaps within the range use the most recent published year at
-    or before the requested year. The returned object has ``year`` stamped with the requested year.
+    or before the requested year. The Social Security wage base is the exception: it is the year's own in every year since
+    1951 (``social_security.wage_base``). The returned object has ``year`` stamped with the requested year.
 
     For years beyond the last published year, pass ``inflation_factor`` (the cumulative price growth from the last
     published year to ``year``, e.g. ``1.34`` for +34%) to index the dollar-denominated parameters (bracket
