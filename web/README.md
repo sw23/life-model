@@ -47,9 +47,9 @@ The page offers tools to an AI agent in the browser through [WebMCP](https://dev
 A change that the simulator would refuse is not made, and the page offers to undo one that is. The tools are only for
 agents that the visitor runs: the page sends nothing itself, but an agent sends what it reads to its provider.
 
-WebMCP is experimental. In Chrome, turn on `chrome://flags/#enable-webmcp-testing`, and use an agent that supports it.
-For it to work without the flag, the site would need a token from Chrome's origin trial. In other browsers the page
-works as usual, without the tools.
+WebMCP is experimental. On <https://sw23.github.io> Chrome has it through an origin trial, whose token is in `index.html`
+and expires on March 30, 2027. Anywhere else, such as on localhost, turn on `chrome://flags/#enable-webmcp-testing`. Other
+browsers show the page as usual, without the tools.
 
 ## How it fits together
 

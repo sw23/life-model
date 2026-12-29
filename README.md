@@ -89,7 +89,7 @@ nothing to install. The household stays on your computer.
 
 In a browser with [WebMCP](https://developer.chrome.com/docs/ai/webmcp), an AI agent can work with the page: read the
 household and its results, explain a year, and make changes that you can undo. What the agent reads goes to its provider.
-[How to turn it on](https://github.com/sw23/life-model/blob/main/web/README.md#ai-agents).
+[More about the tools](https://github.com/sw23/life-model/blob/main/web/README.md#ai-agents).
 
 ### Dashboard
 
