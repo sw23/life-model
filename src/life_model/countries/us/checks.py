@@ -301,15 +301,12 @@ def check_event(checker: Any, index: int, event: Any, path: str, year: int | Non
                 "add a {program: social_security} entry to the person's public_pensions.",
                 "unknown_reference",
             )
-        own_age = event.at.person is None or event.at.person == event.person
-        age = event.at.age if own_age else None
-        if age is None and year is not None and person is not None:
-            age = person.age + (year - checker.start)
+        age = checker.claim_age(event, year)
         if age is not None and age < _min_claim_age(checker):
             earliest = _min_claim_age(checker)
             checker.error(
                 f"{path}.at",
-                f"Social Security claim age {age} is below {earliest} (core raises).",
+                f"Social Security claim age {checker.age_text(age)} is below {earliest} (core raises).",
                 f"claim at {earliest} or later.",
                 "ss_claim_too_early",
             )

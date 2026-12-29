@@ -26,10 +26,10 @@ then in the order they were scheduled, so a live event fires after the spec's ev
 they would fire in canonical order instead).
 
 **Claims.** A public pension claim (``claim_social_security``, ``claim_public_pension``) is not a scheduled event in
-the spec: it sets the program's claiming age when the household is built (the age the event resolves to). Live, it
+the spec: it sets the program's claiming age when the household is built (the exact age in the event's month). Live, it
 sets that age on the person's claim of the program then (``claim(age)``), and is refused when the claim has already
 started or would start before the month about to be simulated (the dated spec event would have changed the months
-before). A spec claim age is a whole age, so a claim starts in the person's birth month.
+before). A claim dated by a year or an age alone starts in the person's birth month.
 
 **Build context.** Events that build agents (a new job, a home, an account, a rental, a cash reserve) call the
 household builder's construction methods. The builder is not kept after the build; it is rebuilt on demand around
@@ -57,7 +57,7 @@ __all__ = ["NOT_LIVE", "apply_event", "schedule_event"]
 
 #: Actions that cannot be applied to a running model, and why.
 NOT_LIVE: dict[str, str] = {
-    "die": "a dated death sets fixed-age mortality from the start of the run, so the months before it draw no "
+    "die": "a dated death replaces the mortality from the start of the run, so the months before it draw no "
     "mortality numbers; set live, the earlier months would already have drawn them",
     "divorce": "divorce is not modeled",
 }
@@ -186,7 +186,7 @@ def _claim(model: "LifeModel", builder: _Builder, timing: ev.EventTiming, event:
             f"{event.person}'s claim of {program!r} started {started[0]}-{started[1]:02d}: a dated claim would have "
             "set the claiming age before it"
         )
-    age = timing.age_of(event.at, event.person)
+    age = timing.claim_age_of(event)
     starts = person.get_period_at_age(age)
     if starts < now:
         raise ValueError(

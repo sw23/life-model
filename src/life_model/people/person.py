@@ -301,6 +301,9 @@ class Person(LifeModelAgent):
         self.gender = gender
         self.mortality_mode = mortality_mode
         self.death_age = death_age
+        #: The month (1-12) a fixed-age death falls in, in the year the person reaches :attr:`death_age` (None: the
+        #: birth month). A dated ``die`` event sets it.
+        self.death_month: int | None = None
         self.is_deceased = False
         # The absolute month (``LifeModel.month_index``) of death; ages stop advancing then.
         self._death_month_index: int | None = None
@@ -1658,14 +1661,20 @@ class Person(LifeModelAgent):
     def _check_mortality(self):
         """Determine whether the person dies this month and, if so, orchestrate the death.
 
-        ``FIXED_AGE`` dies in the birth month of ``death_age``. ``STOCHASTIC`` converts the annual
-        probability ``q`` at the person's age into a monthly hazard ``1 - (1 - q)^(1/12)`` and draws
-        every month.
+        ``FIXED_AGE`` dies in the birth month of ``death_age``, or in :attr:`death_month` of the year of it.
+        ``STOCHASTIC`` converts the annual probability ``q`` at the person's age into a monthly hazard
+        ``1 - (1 - q)^(1/12)`` and draws every month.
         """
         if self.mortality_mode == MortalityMode.IMMORTAL:
             return
         if self.mortality_mode == MortalityMode.FIXED_AGE:
-            if self.death_age is not None and self.age >= self.death_age:
+            if self.death_age is None:
+                return
+            if self.death_month is None:
+                due = self.age >= self.death_age
+            else:
+                due = (self.model.year, self.model.month) >= (self.get_year_at_age(self.death_age), self.death_month)
+            if due:
                 self.die()
         elif self.mortality_mode == MortalityMode.STOCHASTIC and self.model.random.random() <= monthly_hazard(
             self.annual_mortality_chance()

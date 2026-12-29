@@ -458,7 +458,8 @@ class At(SpecModel):
     month: int | None = spec_field(
         None,
         description="Month (1-12) the event happens in, within the resolved year. Defaults to the first simulated "
-        "month of that year (January), or for 'age' to the month the person reaches that age (their birth month).",
+        "month of that year (January), or for 'age' to the month the person reaches that age (their birth month). A "
+        "public pension claim and 'die' without a month happen in the birth month however they are timed.",
         unit="month",
         core="LifeEvent.month",
         ge=1,
@@ -3915,7 +3916,9 @@ class RecurringExpenseEvent(EventBase):
 
     action: Literal["recurring_expense"]
     amount_annual: NonNegativeMoney = spec_field(description="Amount per year.", unit="money/year")
-    until: At | None = spec_field(None, description="Last year (inclusive); the end of the simulation when unset.")
+    until: At | None = spec_field(
+        None, description="Last year (inclusive, whatever the month); the end of the simulation when unset."
+    )
 
 
 class ChangeSpendingEvent(EventBase):
@@ -4234,7 +4237,8 @@ class DisabilityEvent(EventBase):
 
 
 class ClaimSocialSecurityEvent(EventBase):
-    """Claim Social Security (sets the claiming age; the person needs a social_security entry in public_pensions)."""
+    """Claim Social Security from the event's month (the claiming age is the person's exact age then); without a month,
+    from the month the person reaches the year's age. The person needs a social_security entry in public_pensions."""
 
     action: Literal["claim_social_security"]
 
@@ -4245,9 +4249,9 @@ class ClaimSocialSecurityEvent(EventBase):
 
 
 class ClaimPublicPensionEvent(EventBase):
-    """Claim a public pension program from the event's age. The neutral spelling of claim_social_security: program
-    social_security is the same event (the person needs its public_pensions entry); any other registered program gives the
-    person a claim on it."""
+    """Claim a public pension program, from the month claim_social_security would. The neutral spelling of that event:
+    program social_security is the same event (the person needs its public_pensions entry); any other registered program
+    gives the person a claim on it."""
 
     action: Literal["claim_public_pension"]
     program: Identifier = spec_field(
@@ -4262,7 +4266,8 @@ class ClaimPublicPensionEvent(EventBase):
 
 
 class DieEvent(EventBase):
-    """Death at a given time (sets fixed-age mortality)."""
+    """Death in the event's month, before that year's birthday or after it; without a month, in the person's birth
+    month. Until then the person does not die (it replaces their ``mortality``)."""
 
     action: Literal["die"]
 
