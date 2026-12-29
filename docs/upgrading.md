@@ -78,6 +78,24 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   one now counts toward the total of all, so splitting the money into several IRAs no longer changes what is paid out. A
   qualified charitable distribution larger than one IRA's minimum counts for the others too. A Roth conversion from one
   IRA first pays out what the total still lacks, not only that IRA's share. A 401(k)'s minimum stays its own.
+- **An employer's pension** is no longer taxed by Illinois or Pennsylvania. Only withdrawals from accounts were exempt, so
+  a retiree in Illinois with a $48,000 pension paid $2,235 in 2025, and pays nothing now.
+- **Withdrawals before 59½** are taxed by Pennsylvania, and by Michigan even where the owner's birth year would allow its
+  retirement subtraction. Someone of 50 who takes $30,000 from an IRA owes Pennsylvania $921, where they owed nothing.
+  Pennsylvania leaves out a conversion to a Roth IRA; Michigan does not.
+- **New Jersey's pension exclusion** goes by New Jersey income, which leaves out Social Security. A couple of 70 with
+  $120,000 of pensions and $50,000 of Social Security lost the whole exclusion; their 2025 tax falls from $3,634 to $952.
+  Between $100,000 and $150,000 of income the exclusion is now the state's share of the pensions, not the full cap, so
+  the same couple without Social Security pays $952 instead of $224. Ohio's exemptions go by Ohio income in the same way.
+- **New Jersey's exclusion for other income** is modeled. What pensions leave of the exclusion covers the other income of
+  someone of 62 or over with at most $3,000 of wages and business income. A single person of 70 with $60,000 of interest,
+  dividends and gains owed $1,712 in 2025, and owes nothing now.
+- **Michigan's standard deduction from 67** is modeled: $20,000 ($40,000 on a joint return) against any income, less the
+  exemptions for those born from 1953, where that is more than the retirement subtraction. A single worker of 68 with
+  $60,000 of wages pays $1,700 instead of $2,304 in 2025. Those born before 1946 get the smaller deduction for
+  investment income, and a couple's limits go by the older spouse.
+- **A withdrawal sized in December** counts toward the state's retirement exclusion while it is sized. In Michigan it was
+  sized as if the state taxed it, so a little more was withdrawn than the year needed.
 - **A specified service business** (`sstb: true` on a self-employed job: health, law, accounting, consulting and the
   like) loses its qualified business income deduction as taxable income passes the year's threshold ($201,750, or
   $403,500 on a joint return, in 2026), and gets none of it, nor the $400 minimum, above the range. The flag was

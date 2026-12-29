@@ -196,7 +196,8 @@ tax:
     packs:
       PA:                              # key: two-letter USPS code (or DEFAULT)
         flat_rate: 3.07                # EITHER flat_rate ...
-        retirement_income_taxable: false   # exempt pre-tax 401k/IRA distributions & RMDs
+        retirement_income_taxable: false   # exempt 401k/IRA distributions, RMDs & pensions
+        early_distributions_taxed: [withdrawal, annuity]   # but not these before 59 1/2
         ss_taxable: false                  # exempt the taxable portion of Social Security
       NJ:
         years:                         # one full pack per tax year
@@ -210,8 +211,14 @@ tax:
             dependent_exemption: 1500  # per dependent
             additional_exemption_65: 1000
             retirement_exclusion:      # per person, or per_return; tiers by age / birth year
-              - {amount_by_status: {single: 75000, married_filing_jointly: 100000}, min_age: 62,
-                 per_return: true, income_limit: 150000}
+              - amount_by_status: {single: 75000, married_filing_jointly: 100000}
+                min_age: 62
+                per_return: true
+                share_by_income:       # the share of the pensions excluded, by income
+                  single: [[100000, 1.0], [125000, 0.375], [150000, 0.1875]]
+                  married_filing_jointly: [[100000, 1.0], [125000, 0.5], [150000, 0.25]]
+                other_income_earned_limit: 3000   # what is left covers other income
+            income_limits_on: state_income        # not federal AGI
           2026: ...
 ```
 
@@ -231,11 +238,13 @@ back to `single` (brackets and standard deduction); a qualifying surviving
 spouse uses `married_filing_jointly`.
 
 **The base.** The state taxable-income base starts from the unit's income and
-subtracts what the pack exempts (pre-tax retirement distributions when
-`retirement_income_taxable: false`; the Social Security taxable portion unless
-`ss_taxable: true`; gains with `capital_gains_taxable: false`; a partial
-`retirement_exclusion` of distributions and pensions, or an age deduction against
-any income with `applies_to: any` and `phaseout_start`), then the standard
+subtracts what the pack exempts (pre-tax retirement distributions and employer
+pensions when `retirement_income_taxable: false`; the Social Security taxable
+portion unless `ss_taxable: true`; gains with `capital_gains_taxable: false`; a
+partial `retirement_exclusion` of distributions and pensions, or an age deduction
+against any income with `applies_to: any` and `phaseout_start`; a
+`senior_deduction` against any income, or investment income, where it is larger
+than the retirement exclusion, Michigan's), then the standard
 deduction and exemptions (`personal_exemption`, `dependent_exemption`,
 `additional_exemption_65`, `exemption_by_agi` bands, a per-child
 `child_deduction` by AGI band). The tax is the flat rate or brackets
@@ -246,6 +255,20 @@ paid joins property tax in the federal SALT itemized deduction, subject to the
 year's SALT cap (see below). The `DEFAULT` pack applies a single flat `tax_rate`
 to the federal AGI base.
 
+**Early distributions.** `early_distributions_taxed` lists what a state does not
+treat as retirement income before the owner is 59 1/2: `withdrawal` from an
+account, `conversion` to a Roth account, `annuity` for a qualified annuity's
+payments for life. Pennsylvania taxes the first and the last, Michigan the first
+two. Each distribution counts by the owner's age in its month; inherited money and
+an employer's pension are never early. Pennsylvania lets the owner's own
+contributions come out untaxed first, and leaves out a 401(k) paid under the
+plan's own earlier retirement age; the model tracks neither, so it taxes the whole
+distribution.
+
+**Income limits.** `income_limits_on` says which income the pack's limits, bands
+and phase-outs read: `federal_agi` (the default), or `state_income`, the state's
+own total, without Social Security and Treasury interest (New Jersey, Ohio).
+
 **Part-year residents.** Income entries carry the month they were booked in;
 each month's income belongs to the head's state that month (wages by the
 months worked there, investment income by residence at receipt). Each state
@@ -255,22 +278,28 @@ state's share of the base (deductions, exemptions and credits prorated the same
 way). `TaxReturn.state_return.parts` lists each state's share; states with
 other part-year methods are approximated by this one.
 
-**Packs.** CA, NY (2025 and 2026, with head-of-household schedules; California's
-exemption credits) and eleven more (OH, GA, NC, MI, NJ, VA, AZ,
+**Packs.** CA, NY (2025 and 2026, with head-of-household schedules;
+California's exemption credits) and eleven more (OH, GA, NC, MI, NJ, VA, AZ,
 TN, IN, MO, MD: 2025 and 2026, from each state's revenue department; the ten
 next-largest states by Census Bureau Vintage 2025 estimates, plus Maryland,
 11th) are year-keyed; TX, FL, WA, PA, IL and MA are single 2025-vintage packs.
 Every pack is stamped with its sources in the YAML; refresh them annually
 alongside the federal data (see the `refresh-financial-data` checklist). Not
 modeled: local, city and county income taxes (NYC, Ohio and Michigan cities,
-Indiana and Maryland counties), state EITCs, New York's tax benefit recapture
-and pension exclusion, Ohio's $20 exemption, joint filing and retirement credits,
-Missouri's federal income tax deduction and per-spouse computation (its joint
-rows double the thresholds), Arizona's dependent credit phase-out and public
-pension subtraction, New Jersey's pension exclusion between $100,000 and $150,000
-of income (the full cap applies to $150,000), Maryland's 2% capital gain surtax.
-Georgia's retirement exclusion is applied to retirement income only (the state
-also lets it cover investment income and $5,000 of wages). Pack items marked
+Indiana and Maryland counties), state EITCs and every other state credit but
+California's exemption credits and Arizona's dependent credit, New York's tax
+benefit recapture and pension exclusion, Ohio's $20 exemption, joint filing and
+retirement credits, state itemized deductions (a return always takes the
+state's standard deduction, also where it itemizes on the federal return), New
+Jersey's and Indiana's property tax deductions and Massachusetts's for gifts,
+the income levels under which Virginia, Maryland, New Jersey and Massachusetts
+charge no tax, Maryland's subtraction for couples with two incomes, Indiana's
+$500 more at 65 under $40,000 of income and $1,500 more in a child's first
+year, Missouri's federal income tax deduction and per-spouse computation (its
+joint rows double the thresholds), Arizona's dependent credit phase-out and
+public pension subtraction, Maryland's 2% capital gain surtax. Georgia's
+retirement exclusion is applied to retirement income only (the state also lets
+it cover investment income and $5,000 of wages). Pack items marked
 `TODO(verify)` in the YAML are 2026 amounts the states had not published by
 October 2026.
 

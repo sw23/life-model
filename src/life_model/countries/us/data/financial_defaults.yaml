@@ -163,11 +163,15 @@ tax:
     # Per-state tax packs. Each pack has exactly one of flat_rate or brackets
     # ([lower, upper, rate] rows per filing status; missing statuses fall back to single), an
     # optional state standard deduction (default 0), and the two base flags:
-    #   retirement_income_taxable — pre-tax 401k/IRA distributions and RMDs (default true)
+    #   retirement_income_taxable — pre-tax 401k/IRA distributions, RMDs and employer pensions (default true);
+    #                early_distributions_taxed lists what a state taxes all the same before 59 1/2
     #   ss_taxable — the federally taxable portion of Social Security benefits (default false;
     #                most states exempt SS entirely)
     # Local/city income taxes (e.g. NYC), state EITCs, and state-specific credits are out of
-    # scope. Refresh these packs annually against each state DOR (see refresh-financial-data).
+    # scope, and so are state itemized deductions, New Jersey's and Indiana's property tax deductions,
+    # Massachusetts's deduction for gifts, the income levels below which Virginia, Maryland, New Jersey and
+    # Massachusetts charge no tax, and Maryland's subtraction for two-income couples.
+    # Refresh these packs annually against each state DOR (see refresh-financial-data).
     packs:
       # California (per tax year, with head of household and exemption credits). The 1% Mental Health Services Tax
       # (R&TC §17043) on taxable income over $1,000,000 (not doubled for joint returns) is folded into the top rows.
@@ -249,14 +253,19 @@ tax:
       WA:
         flat_rate: 0.0
       # vintage: 2025, source: PA DOR — flat personal income tax 3.07% (72 P.S. §7302);
-      # retirement-plan distributions after retirement and Social Security are not taxable
-      # compensation (61 Pa. Code §101.6). No standard deduction.
+      # retirement-plan distributions and pensions after retirement and Social Security are not taxable
+      # compensation (61 Pa. Code §101.6). No standard deduction. A distribution before 59 1/2 is taxed (2025
+      # PA-40 instructions pp.12-14: IRAs; Form 1099-R codes 1 and 2), in full: the state recovers the owner's own
+      # contributions first, and a 401(k) may set an earlier retirement age, neither of which is modeled.
+      # A conversion to a Roth IRA is not taxed.
       PA:
         flat_rate: 3.07
         retirement_income_taxable: false
+        early_distributions_taxed: [withdrawal, annuity]
         ss_taxable: false
       # vintage: 2025, source: IL DOR 2025 IL-1040 instructions — flat 4.95% (35 ILCS 5/201);
-      # federally taxed retirement income and Social Security are subtracted (IL-1040 Line 5).
+      # federally taxed retirement income, employer pensions included and at any age, and Social Security are
+      # subtracted (IL-1040 Line 5).
       # The exemption allowance ($2,850 single / $5,700 MFJ, 2025) is modeled as a standard
       # deduction; its AGI phase-out over $250k/$500k is not modeled.
       IL:
@@ -288,7 +297,8 @@ tax:
       # ------------------------------------------------------------------------------------------
       OH:
         # One schedule for every filing status, with a jump at $26,050 (and, in 2025, at $100,000), so each row
-        # carries the tax at its start. Exemptions by modified AGI band, per filer and dependent. Not modeled:
+        # carries the tax at its start. Exemptions by modified AGI band, per filer and dependent: Ohio AGI, which
+        # leaves out Social Security, plus the business income deduction (ORC 5747.01(II)). Not modeled:
         # the $20 exemption credit (MAGI less exemptions under $30,000), the joint filing credit, the retirement
         # income and senior credits (at most $200 / $50 a return).
         years:
@@ -300,6 +310,7 @@ tax:
             bracket_base_tax: [0.0, 342.0, 2394.32]
             exemption_by_agi:
               single: [[40000, 2400], [80000, 2150], [749999.99, 1900], [.inf, 0]]
+            income_limits_on: state_income
             ss_taxable: false
           # vintage: 2026, source: ORC 5747.02(A)(3)(c) and 5747.025 (HB 96); Ohio LSC HB 96 Final Analysis (2025-11-25;
           # exemption indexing suspended for 2025-2026). TODO(verify): the 2026 IT 1040 booklet is not published yet.
@@ -309,6 +320,7 @@ tax:
             bracket_base_tax: [0.0, 332.0]
             exemption_by_agi:
               single: [[40000, 2400], [80000, 2150], [499999.99, 1900], [.inf, 0]]
+            income_limits_on: state_income
             ss_taxable: false
       GA:
         # The retirement exclusion also covers interest, dividends, capital gains, rents and $5,000 of earned income;
@@ -353,31 +365,60 @@ tax:
       MI:
         # The retirement subtraction is per return, by the older filer's birth year (2025: born 1946-1966 up to
         # $49,423 / $98,846; born before 1946 $65,897 / $131,794 of private pensions, public pensions in full,
-        # modeled at the private limits); from 2026 no birth-year cutoff.
+        # modeled at the private limits); from 2026 no birth-year cutoff. A distribution before 59 1/2 is not a
+        # retirement benefit (MCL 206.30(8)(a)(ii), except equal periodic payments).
+        # From 67, a filer born from 1946 may subtract $20,000 / $40,000 from any income instead, where that is more;
+        # for one born from 1953 it is less the exemptions and, except in 2026-2028, taxable Social Security. One born
+        # before 1946 subtracts interest, dividends and gains up to a limit, less the retirement subtraction.
+        # Not modeled: a surviving spouse's choice of the older decedent's birth year, 401(k) savings the employer did
+        # not match (taxable), and the higher amounts for work outside Social Security.
         years:
-          # vintage: 2025, source: Michigan Department of Treasury 2025 MI-1040 Instructions pp.3, 10-11, 14, 17, 19-22
+          # vintage: 2025, source: Michigan Department of Treasury 2025 MI-1040 Instructions pp.3, 10-11, 14, 17 (Schedule 1
+          # lines 25, 26 and 28), 18 (Worksheet 2), 19-22; MCL 206.30(9)
           2025:
             flat_rate: 4.25
             personal_exemption: 5800
             dependent_exemption: 5800
+            early_distributions_taxed: [withdrawal, conversion]
             retirement_exclusion:
-              - {amount_by_status: {single: 65897, married_filing_jointly: 131794}, born_through: 1945, per_return: true}
-              - {amount_by_status: {single: 49423, married_filing_jointly: 98846}, born_from: 1946, born_through: 1966, per_return: true}
+              - {amount_by_status: {single: 65897, married_filing_jointly: 131794}, born_through: 1945, per_return: true, older_filer: true}
+              - {amount_by_status: {single: 49423, married_filing_jointly: 98846}, born_from: 1946, born_through: 1966, per_return: true, older_filer: true}
+            senior_deduction:
+              - {amount_by_status: {single: 14688, married_filing_jointly: 29376}, born_through: 1945, income: investment}
+              - {amount_by_status: {single: 20000, married_filing_jointly: 40000}, min_age: 67, born_from: 1946, born_through: 1952}
+              - {amount_by_status: {single: 20000, married_filing_jointly: 40000}, min_age: 67, born_from: 1953, reduced_by: [exemptions, social_security]}
           # vintage: 2026, source: Michigan Department of Treasury Form 446 (Rev. 02-26), 2026 Michigan Income Tax Withholding
-          # Guide; MCL 206.30(1)(f) (the phase-in is complete)
-          2026:
+          # Guide; MCL 206.30(1)(f) (the phase-in is complete); MCL 206.30(9)(e) as amended by 2025 PA 24 (no reduction for
+          # Social Security in 2026-2028). TODO(verify): the 2026 limit on investment income (indexed, not published yet; the
+          # 2025 $14,688 / $29,376 kept).
+          2026: &mi_2026
             flat_rate: 4.25
             personal_exemption: 5900
             dependent_exemption: 5900
+            early_distributions_taxed: [withdrawal, conversion]
             retirement_exclusion:
-              - {amount_by_status: {single: 67610, married_filing_jointly: 135220}, per_return: true}
+              - {amount_by_status: {single: 67610, married_filing_jointly: 135220}, per_return: true, older_filer: true}
+            senior_deduction:
+              - {amount_by_status: {single: 14688, married_filing_jointly: 29376}, born_through: 1945, income: investment}
+              - {amount_by_status: {single: 20000, married_filing_jointly: 40000}, min_age: 67, born_from: 1946, born_through: 1952}
+              - {amount_by_status: {single: 20000, married_filing_jointly: 40000}, min_age: 67, born_from: 1953, reduced_by: [exemptions]}
+          # vintage: 2025, source: MCL 206.30(9)(e) as amended by 2025 PA 24: from 2029 Social Security reduces the deduction
+          # again. The amounts are 2026's.
+          2029:
+            <<: *mi_2026
+            senior_deduction:
+              - {amount_by_status: {single: 14688, married_filing_jointly: 29376}, born_through: 1945, income: investment}
+              - {amount_by_status: {single: 20000, married_filing_jointly: 40000}, min_age: 67, born_from: 1946, born_through: 1952}
+              - {amount_by_status: {single: 20000, married_filing_jointly: 40000}, min_age: 67, born_from: 1953, reduced_by: [exemptions, social_security]}
       NJ:
-        # Two schedules (single / separate; joint / head of household). The pension exclusion is per return for a
-        # filer 62 or older, capped by status while total income is at most $100,000; the 100-150k percentage tiers
-        # are not modeled (the full cap applies to $150,000, nothing above).
+        # Two schedules (single / separate; joint / head of household). The pension exclusion (line 28a) is per return
+        # for a filer 62 or older: up to the status's cap while total income (line 27, which leaves out Social Security)
+        # is at most $100,000, a share of the pensions to $125,000 and to $150,000, nothing above. What pensions leave
+        # of it covers the same filer's other income when wages and business income are at most $3,000 (line 28b,
+        # Worksheet D). Not modeled: the exclusion for a disabled filer under 62 and the Special Exclusion.
         years:
           # vintage: 2025, source: NJ Division of Taxation 2025 NJ-1040 instructions p.63 (rate schedules), pp.6-7
-          # (exemptions), p.20 (pension exclusion)
+          # (exemptions), pp.20-21 (line 28a chart, Worksheet D)
           2025: &nj
             brackets:
               single: [[0, 20000, 1.4], [20001, 35000, 1.75], [35001, 40000, 3.5], [40001, 75000, 5.525], [75001, 500000, 6.37], [500001, 1000000, 8.97], [1000001, .inf, 10.75]]
@@ -387,7 +428,15 @@ tax:
             dependent_exemption: 1500
             additional_exemption_65: 1000
             retirement_exclusion:
-              - {amount_by_status: {single: 75000, married_filing_jointly: 100000, head_of_household: 75000, married_filing_separately: 50000}, min_age: 62, per_return: true, income_limit: 150000}
+              - amount_by_status: {single: 75000, married_filing_jointly: 100000, head_of_household: 75000, married_filing_separately: 50000}
+                min_age: 62
+                per_return: true
+                other_income_earned_limit: 3000
+                share_by_income:
+                  single: [[100000, 1.0], [125000, 0.375], [150000, 0.1875]]
+                  married_filing_jointly: [[100000, 1.0], [125000, 0.5], [150000, 0.25]]
+                  married_filing_separately: [[100000, 1.0], [125000, 0.25], [150000, 0.125]]
+            income_limits_on: state_income
           # vintage: 2026, source: NJ Division of Taxation 2026 NJ-1040-ES instructions pp.2-3; GIT-1 & 2 (January 2026)
           2026: *nj
       VA:
@@ -474,7 +523,7 @@ tax:
             capital_gains_taxable: false
       MD:
         # State rates only (county and Baltimore City income taxes not modeled; nor the 2% capital-gain surtax over
-        # $350,000 of AGI or the itemized phase-out). Exemptions phase down by federal AGI. The pension exclusion is
+        # $350,000 of AGI). Exemptions phase down by federal AGI. The pension exclusion is
         # for employer plans (not IRAs) and is reduced by Social Security received: modeled on all retirement income.
         years:
           # vintage: 2025, source: Comptroller of Maryland 2025 Resident Tax Booklet (Tax Rate Schedules I and II, Instruction
