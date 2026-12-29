@@ -510,7 +510,9 @@ class TestEarningsOverTheWageBase(unittest.TestCase):
             claim = model.agents_by_type[SocialSecurity][0]
             amounts = {income.year: income.amount for income in claim.income_history}
             self.assertEqual((amounts[1995], amounts[2015]), (61200, 118500))
-            self.assertAlmostEqual(claim.primary_insurance_amount(2026), 4084.1, delta=0.25)
+            # At the base in every year from 1985: through 2025, and from January 2027 with 2026 and its COLA of 3.6% too.
+            self.assertAlmostEqual(claim.primary_insurance_amount(2026), 4071.8, delta=0.25)
+            self.assertAlmostEqual(claim.primary_insurance_amount(2027), 4231.1, delta=0.25)
 
 
 class TestSocialSecurityFollowsTheEconomy(unittest.TestCase):
