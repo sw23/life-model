@@ -562,8 +562,10 @@ class FederalTaxConfig(StrictModel):
     kiddie_tax: KiddieTaxYear | None = None
     qcd_limit: float | None = Field(default=None, ge=0)
     ltc_premium_limits: list[LTCPremiumLimit] | None = None
-    #: §401(a)(17) compensation limit (caps the pay a SEP / solo 401(k) contribution is figured on).
+    #: §401(a)(17) compensation limit (caps the pay an employer match or a SEP / solo 401(k) contribution is figured on).
     compensation_limit: float | None = Field(default=None, ge=0)
+    #: §414(v)(7) Roth catch-up wage threshold (see the field of ``YearlyTaxParameters``).
+    roth_catch_up_wage_threshold: float | None = Field(default=None, ge=0)
     # Withholding, premium tax credit and qualifying-relative limit (year-indexed, copied from ``tax_years``).
     withholding: WithholdingYear | None = None
     premium_tax_credit: PremiumTaxCreditYear | None = None
@@ -1270,6 +1272,9 @@ class YearlyTaxParameters(StrictModel):
     qcd_limit: float | None = Field(default=None, ge=0)
     ltc_premium_limits: list[LTCPremiumLimit] | None = None
     compensation_limit: float | None = Field(default=None, ge=0)
+    #: IRC §414(v)(7): the wages from the employer in the year before above which this year's catch-up contributions
+    #: must be Roth. None (before 2026): they may be pre-tax.
+    roth_catch_up_wage_threshold: float | None = Field(default=None, ge=0)
     # Payroll and contribution limits. Each optional: None leaves the limit off.
     #: IRC §414(v)(2)(E) catch-up for ages 60-63 (2025+).
     limit_401k_catch_up_60_63: int | None = Field(default=None, ge=0)
@@ -1435,6 +1440,7 @@ YEAR_ONLY_FEDERAL_FIELDS = (
     "qcd_limit",
     "ltc_premium_limits",
     "compensation_limit",
+    "roth_catch_up_wage_threshold",
     "withholding",
     "premium_tax_credit",
     "qualifying_relative_income_limit",
@@ -1526,6 +1532,9 @@ def _project_credit_params(data: dict, factor: float, round_to) -> None:
             row["limit"] = near(row["limit"], 10)  # §213(d)(10)(B): nearest $10
     if data.get("compensation_limit") is not None:
         data["compensation_limit"] = down(data["compensation_limit"], 5000)  # §401(a)(17)(B): down to $5,000
+    if data.get("roth_catch_up_wage_threshold") is not None:
+        # §414(v)(7)(E): down to $5,000
+        data["roth_catch_up_wage_threshold"] = down(data["roth_catch_up_wage_threshold"], 5000)
     # Withholding tables are derived from the projected brackets and standard deduction
     # (``tax.payments.withholding_table``); the Step 1g amounts and supplemental rates are fixed.
     if data.get("withholding") is not None:

@@ -1289,7 +1289,8 @@ class Job401k(SpecModel):
     )
     after_tax_contrib_pct: NonNegativePercent = spec_field(
         0.0,
-        description="After-tax (non-Roth) contributions, percent of plan pay (outside 402(g), inside 415(c)).",
+        description="After-tax (non-Roth) contributions, percent of plan pay (outside 402(g); inside 415(c), after "
+        "the deferrals and the match).",
         unit="percent",
         core="Job401kAccount.after_tax_contrib_pct",
     )

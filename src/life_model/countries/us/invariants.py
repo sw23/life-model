@@ -45,9 +45,10 @@ def _contributions_by(ctx: YearContext) -> dict[str, dict[int, float]]:
 
 def contribution_limits(ctx: YearContext) -> list[Violation]:
     """Contributions stay within the year's limits: 402(g) elective deferrals (plus the age-50
-    catch-up) across a person's 401(k)s, 415(c) annual additions per plan, the shared IRA limit (plus
+    catch-up) across a person's 401(k)s, 415(c) annual additions per plan (without the catch-up), the shared IRA limit (plus
     the age-50 catch-up) and the HSA limit for the coverage (plus the age-55 catch-up), a twelfth of each for every
     month of HDHP coverage."""
+    from .accounts import regular_401k_deferrals
     from .agents.hsa import HealthSavingsAccount, HSAType
     from .agents.job401k import Job401kAccount
     from .agents.roth_ira import RothIRA
@@ -65,7 +66,8 @@ def contribution_limits(ctx: YearContext) -> list[Violation]:
         account = agents.get(label)
         total = sum(by_person.values())
         if isinstance(account, Job401kAccount):
-            additions[label] = additions.get(label, 0.0) + total
+            # Catch-up deferrals are outside 415(c).
+            additions[label] = additions.get(label, 0.0) + regular_401k_deferrals(total, config)
             for person_id, amount in by_person.items():
                 deferrals[person_id] = deferrals.get(person_id, 0.0) + amount
         elif isinstance(account, (TraditionalIRA, RothIRA)):
