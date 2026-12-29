@@ -320,7 +320,8 @@ $150,000 of prior-year AGI, the $1,000 threshold) and the IRS underpayment rates
 by quarter (later quarters reuse the latest). `tax_years.<year>.premium_tax_credit`
 holds Form 8962's applicable percentage bands, the poverty guideline the year's
 return uses, the 400% cap (none 2021-2025) and the repayment limits (none from
-2026); `qualifying_relative_income_limit` the §152(d)(1)(B) amount.
+2026). Under 100% of the poverty line the credit is allowed only when some of it was paid in
+advance (26 CFR 1.36B-2(b)(6)); `qualifying_relative_income_limit` the §152(d)(1)(B) amount.
 
 ## Year-indexed tax parameters
 
@@ -358,9 +359,9 @@ The 2024-2026 entries also carry (each stamped with its Rev. Proc., IRS notice o
 |---|---|---|
 | `eitc` | earned income credit: earned income amount, maximum credit, phase-out thresholds (joint and other) for 0-3+ children, the investment income limit | Rev. Proc. §32 table |
 | `dependent_care` | §129 exclusion ($5,000; $7,500 from 2026) and the §21 rate schedule (35%-20%; OBBBA's 50%-35%-20% from 2026) | IRC §21, §129; OBBBA §§70404-70405 |
-| `savers_credit` | §25B AGI ceilings of the 50/20/10% tiers | IRS notices (Notice 2025-67 for 2026) |
-| `ira_phaseouts` | traditional IRA deduction (covered single / joint / spouse covered) and Roth contribution ranges; the MAGI each is read at includes the taxable Social Security benefits, figured in Pub. 590-A Appendix B's order (before the IRA deduction for the deduction, after it for the Roth limit), and the Roth limit's MAGI leaves out the year's conversions to a Roth IRA | IRS notices; Pub. 590-A; IRC §408A(c)(3)(B) |
-| `student_loan_phaseout` | §221 MAGI range (single, joint); the MAGI is the AGI before the deduction with the return's taxable Social Security, plus excluded foreign earned income | Rev. Proc.; Form 1040 instructions (Student Loan Interest Deduction Worksheet) |
+| `savers_credit` | §25B AGI ceilings of the 50/20/10% tiers. The contributions are counted less the distributions of the year and the two before it: 401(k) and IRA withdrawals, Roth ones included, and pensions, but not Roth conversions or inherited accounts. The law also counts distributions after the year end, up to the return's due date; the model figures the return in December and leaves those out, so somebody who saves one year and withdraws early in the next can get a credit the law would refuse | IRS notices (Notice 2025-67 for 2026); Form 8880 line 4 |
+| `ira_phaseouts` | traditional IRA deduction (covered single / joint / spouse covered) and Roth contribution ranges; the MAGI each is read at includes the taxable Social Security benefits, figured in Pub. 590-A Appendix B's order (before the IRA deduction for the deduction, after it for the Roth limit), and the Roth limit's MAGI leaves out the year's conversions to a Roth IRA. A net capital loss lowers these MAGIs, and the student loan's, by at most the $3,000 the return deducts | IRS notices; Pub. 590-A; IRC §408A(c)(3)(B) |
+| `student_loan_phaseout` | §221 MAGI range (single, joint); the MAGI is the AGI before the deduction with the return's taxable Social Security (which this deduction does not lower), plus excluded foreign earned income | Rev. Proc.; Form 1040 instructions (Student Loan Interest Deduction Worksheet); IRC §86(b)(2)(A) |
 | `amt` | exemption, phase-out start and rate (25%; 50% from 2026; also the rate of a separate return's addition to its income once the exemption is gone, §55(d)(2)), 26/28% breakpoint | Rev. Proc.; OBBBA §70107 |
 | `qbi` | §199A thresholds, phase-in widths (75k/150k and the $400 minimum from 2026) | Rev. Proc.; OBBBA §70105 |
 | `kiddie_tax` | §1(g) base amount (Form 8814) | Rev. Proc. |

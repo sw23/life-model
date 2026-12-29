@@ -737,6 +737,7 @@ class USFilingUnit:
             agi,
             plan,
             self.salt_deduction(state_tax, prospective + additional_preferential),
+            additional_income=additional_income,
             additional_preferential=additional_preferential,
             additional_short_term=additional_short_term,
         )
@@ -819,7 +820,6 @@ class USFilingUnit:
                 member.income.touch()
                 us_profile(member).capital_loss_carryforward = carried
 
-    def _capital_gain_totals(self, member: "Person") -> "dict[IncomeType, float]":
     @contextmanager
     def capital_losses_netted(self) -> "Iterator[None]":
         """The members' ledgers as the return will read them for the gains and losses realized so far: netted, with at
@@ -835,6 +835,7 @@ class USFilingUnit:
             for profile, amount in carried:
                 profile.capital_loss_carryforward = amount
 
+    def _capital_gain_totals(self, member: "Person") -> "dict[IncomeType, float]":
         """Short- and long-term realized capital gains for ``member`` this year.
 
         Qualified dividends are excluded: they are taxed at the same preferential rates but are not

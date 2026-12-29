@@ -210,26 +210,39 @@ def amt_credit_carryforward(member: "Person") -> float:
     return us_profile(member).amt_credit_carryforward
 
 
+#: Sources of pre-tax distributions that the saver's credit does not count (:func:`retirement_distributions`).
+_NOT_SAVERS_DISTRIBUTIONS = frozenset({"hsa", "roth_conversion", "inherited"})
+
+
 def _distribution_history(member: "Person") -> dict:
     return us_profile(member).retirement_distribution_history
 
 
 def retirement_distributions(member: "Person") -> float:
-    """Taxable retirement-plan and IRA distributions this year (Form 8880 line 4; HSA excluded)."""
-    return sum(
-        e.amount
+    """The year's distributions, taxed or not, from retirement plans and IRAs (Form 8880 line 4; IRC §25B(d)(2)): 401(k)
+    and IRA withdrawals, Roth ones included, and pensions and qualified annuities. An HSA is not such a plan; conversions
+    (§25B(d)(2)(C)(ii)) and accounts inherited from somebody other than a spouse are left out, as the form says, and so is
+    a plan of another country. A military pension would be left out too, but a pension does not say that it is one."""
+    taxed = sum(
+        # A pension's payment can hold the employee's own after-tax money.
+        e.received if e.income_type is IncomeType.PENSION else e.amount
         for e in member.income.legacy_entries()
-        if e.income_type == IncomeType.PRETAX_DISTRIBUTION and e.source != "hsa"
+        if e.income_type in RETIREMENT_INCOME_TYPES
+        and e.source not in _NOT_SAVERS_DISTRIBUTIONS
+        and e.source_country in (None, "US")
     )
+    return taxed + member.income.memos.get(UNTAXED_DISTRIBUTIONS, 0.0)
 
 
-def savers_contributions(unit: "USFilingUnit") -> list[float]:
+def savers_contributions(unit: "USFilingUnit", additional_distribution: float = 0.0) -> list[float]:
     """Form 8880 line 5 per member: elective deferrals and IRA contributions less the distributions of
-    the testing period (this year and the two before; both spouses' on a joint return)."""
+    the testing period (this year and the two before; both spouses' on a joint return). The law's period runs on to the
+    due date of the return (§25B(d)(2)(B)(iii)); the return is figured in December, before those months are known.
+    ``additional_distribution`` is a withdrawal being sized."""
     from .. import person_rules
 
     year = unit.members[0].model.year
-    distributions = 0.0
+    distributions = additional_distribution
     for member in unit.members:
         history = _distribution_history(member)
         distributions += retirement_distributions(member) + history.get(year - 1, 0.0) + history.get(year - 2, 0.0)
@@ -475,11 +488,12 @@ def finish_federal(
     plan: DeductionPlan,
     salt: float,
     *,
+    additional_income: float = 0.0,
     additional_preferential: float = 0.0,
     additional_short_term: float = 0.0,
 ) -> None:
     """Add the Form 8814 tax, the excess advance premium credit repaid and AMT to ``taxes.federal``, then apply every
-    credit."""
+    credit. ``additional_income`` is the prospective pre-tax withdrawal in ``agi``."""
     config = unit.config
     status = unit.filing_status
     kiddie = form_8814_tax(unit)
@@ -552,7 +566,7 @@ def finish_federal(
         care_expenses=expenses,
         excluded_care_benefits=excluded,
         students=students(unit),
-        savers_contributions=savers_contributions(unit),
+        savers_contributions=savers_contributions(unit, additional_income),
         payroll_taxes_withheld=sum(taxes.ss_by_worker) + sum(taxes.medicare_by_worker),
         se_tax_deduction=sum(se.deduction for se in taxes.se_by_worker),
         amt_credit_carryforward=carryforward,
