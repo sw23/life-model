@@ -134,6 +134,9 @@ earned about 0.7%. Three-month Treasury bills averaged 3.4% from 1934 to Novembe
 - **What an annuity leaves to others** is in the gross estate (IRC §2039): a death benefit, the rest of a guarantee, a
   survivor's payments. It matters above the federal exemption. A $3,000,000 contract left to a child adds $1,200,000 of tax
   to an estate that has used it up. What goes to a spouse who is a citizen is deducted.
+- **An heir's deduction for after-tax annuity money** that is more than the year's income is carried to later years as a net
+  operating loss (IRC §72(b)(3)(C)). With $13,638 left over, an heir who earns $30,000 pays $154 in the next year in place
+  of $770.
 - **An heir's guaranteed annuity payments** are untaxed until the rest of the basis is back. They kept the annuitant's
   untaxed share, so part of the basis was often never returned: $2,172 of $3,600 in one case.
 - **The Repayment Assistance Plan after a spouse's death** counts only the borrower's income. The first January's payment was

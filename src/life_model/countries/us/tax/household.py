@@ -962,9 +962,13 @@ def refigure_income_limited_deductions(unit: "USFilingUnit", *, settled: bool) -
 # --------------------------------------------------------------------------------------------------
 
 
-def _new_net_operating_loss(unit: "USFilingUnit", taxes: "TaxesDue", business: float) -> float:
-    """The net operating loss of the return's year (Form 172 Part I), from its ``business`` income. Net capital losses
-    are left out: they have their own carryforward."""
+def _new_net_operating_loss(
+    unit: "USFilingUnit", taxes: "TaxesDue", business: float, business_deductions: float = 0.0
+) -> float:
+    """The net operating loss of the return's year (Form 172 Part I), from its ``business`` income less the
+    ``business_deductions`` among its itemized ones. Net capital losses are left out: they have their own
+    carryforward."""
+    business -= business_deductions
     if business >= 0:
         return 0.0
     nonbusiness = 0.0
@@ -979,7 +983,8 @@ def _new_net_operating_loss(unit: "USFilingUnit", taxes: "TaxesDue", business: f
                 adjustments -= entry.amount
             else:
                 nonbusiness += entry.amount
-    return net_operating_loss(business, nonbusiness, adjustments + taxes.deductions - taxes.qbi_deduction)
+    personal = adjustments + taxes.deductions - taxes.qbi_deduction - business_deductions
+    return net_operating_loss(business, nonbusiness, personal)
 
 
 def _business_income(member: "Person") -> float:
@@ -993,10 +998,15 @@ def _business_income(member: "Person") -> float:
 
 def _carry_business_losses(unit: "USFilingUnit", taxes: "TaxesDue") -> None:
     """Carry the return's business losses to the next year, each spouse their own part (a loss ends with its owner):
-    the net operating losses the year did not deduct, with its new one, and the qualified business loss."""
+    the net operating losses the year did not deduct, with its new one, and the qualified business loss. An itemized
+    deduction for an annuity's unrecovered basis counts as a business's (IRC §72(b)(3)(C)): an heir carries what is over
+    the year's income, and the annuitant's own ends with them."""
+    from ..person_rules import unrecovered_annuity_basis
+
     business = {m.unique_id: _business_income(m) for m in unit.members}
-    new = _new_net_operating_loss(unit, taxes, sum(business.values()))
-    losses = {key: max(0.0, -amount) for key, amount in business.items()}
+    annuities = {m.unique_id: unrecovered_annuity_basis(m) if taxes.itemize else 0.0 for m in unit.members}
+    new = _new_net_operating_loss(unit, taxes, sum(business.values()), sum(annuities.values()))
+    losses = {key: max(0.0, annuities[key] - amount) for key, amount in business.items()}
     total = sum(losses.values())
     for member in unit.members:
         record = us_profile(member)

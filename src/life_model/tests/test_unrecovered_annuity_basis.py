@@ -21,6 +21,7 @@ from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
 from ..people.types import MortalityMode
+from ..work.job import Job, Salary
 from .stub_countries import register_stub_countries, stub_fx_config
 
 CERTAIN = AnnuityPayoutType.LIFE_WITH_PERIOD_CERTAIN
@@ -142,6 +143,36 @@ class TestWhoeverIsPaidLast(unittest.TestCase):
         # 13 payments to Ann (400 of each untaxed), 17 to the heir (all of each), the last in June 2029.
         self.assertEqual((_deducted(ann), _deducted(heir)), ({}, {2029: 100_000 - 13 * 400 - 17 * 500}))
         self.assertFalse(annuity.is_active)
+
+    def test_what_is_over_the_heirs_income_is_a_net_operating_loss(self):
+        """§72(b)(3)(C). $86,300 of deduction against $40,000 of wages carries $46,300; the annuitant's own ends with
+        them."""
+        model = _model()
+        family = Family(model)
+        ann, heir = _person(family, death_age=66), _person(family, "Heir", age=40)
+        Job(heir, company="Co", role="R", salary=Salary(model, base_annual=40_000, raise_pct=0))
+        _annuity(ann, payout_type=CERTAIN, payments_left=30, exclusion_pct=80)
+        carried = {}
+        while model.year <= 2030:
+            year = model.year
+            model.step_year()
+            carried[year] = round(heir.profile("US").net_operating_loss_carryforward, 2)
+        self.assertEqual((carried[2028], carried[2029]), (0, 46_300))
+        used = 46_300 - carried[2030]
+        last = model.tax_returns[2030, heir.unique_id]
+        self.assertAlmostEqual(last.agi, 40_000 - used, places=2)
+        # At most 80% of the taxable income before it (§172(a)(2)(B)).
+        self.assertAlmostEqual(used, 0.8 * (40_000 - last.standard_deduction), places=2)
+
+    def test_the_annuitants_own_loss_ends_with_them(self):
+        model = _model()
+        family = Family(model)
+        ann, bea = _person(family, death_age=68), _person(family, "Bea", age=60)
+        ann.get_married(bea)
+        _annuity(ann)
+        model.run()
+        self.assertEqual(_deducted(ann), {2030: 84_583.33})
+        self.assertEqual(bea.profile("US").net_operating_loss_carryforward, 0)
 
 
 class TestEachSystemIsAsked(unittest.TestCase):
