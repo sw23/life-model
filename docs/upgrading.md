@@ -131,6 +131,8 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   - the earnings test applies to it, and remarrying before 60 ends it for as long as that marriage lasts.
 
   In Python, `SocialSecurity.survivor_benefits` replaces `survivor_pia_floor`, and `survivor_floor` is read-only.
+- **Wages of the year of a claim** raise the benefit from the next January. They counted at once: a $150,000 job in 2026 raised
+  a check claimed that October from $2,039 to $2,133, and a spouse's benefit on that record rose every month.
 - **A worker who dies before 62** leaves the benefit the law figures as of the year of the death. It was figured as if
   they had lived to 62: a short record left nothing, and a long one too much, with wages projected to that year. Now one
   credit is enough for each year after that of age 21 and before the death (at least 6), earnings are averaged over those
