@@ -14,6 +14,7 @@ import unittest
 from types import SimpleNamespace
 
 from ..account.bank import BankAccount
+from ..account.brokerage import BrokerageAccount
 from ..config.financial_config import default_financial_config
 from ..countries.us.payroll_deductions import PayrollDeductions
 from ..countries.us.tax.payments import (
@@ -30,7 +31,7 @@ from ..people.person import Person, Spending
 from ..work.employer_pay import EmployerPay, EmployerPayment
 from ..work.job import Bonus, Job, Salary
 from ..work.pay import BusinessProfit
-from ..work.stock import StockPlan
+from ..work.stock import StockOption, StockPlan, VestingSchedule
 
 JOINT = "married_filing_jointly"
 
@@ -379,3 +380,71 @@ class TestStockVest(unittest.TestCase):
         self.assertAlmostEqual(
             model.tax_returns[2026].federal_income_tax_withheld, (17966 + 0.24 * (186400 - 113200)) / 12, places=2
         )
+
+
+class TestStockPay(unittest.TestCase):
+    """A vest and the spread of a nonqualified option are supplemental wages (26 CFR 31.3402(g)-1(a)(1)(i)). Single,
+    2026, a $120,000 salary, so the flat 22% applies and one $50,000 spread keeps the wages under the $184,500 wage base."""
+
+    @staticmethod
+    def _return(options=None, *, withholding="w4_default", brokerage=False):
+        def build(person, jobs):
+            if brokerage:
+                BrokerageAccount(person, company="Broker", growth_pct=0, dividend_yield_pct=0)
+            if options:
+                StockPlan(jobs[0], growth_pct=0, options=options)
+
+        model = _run(2026, {"salary": 120_000, "withholding": withholding}, build=build)
+        return model.tax_returns[2026], model
+
+    @staticmethod
+    def _option(kind, sell, value=60_000):
+        return StockOption(kind, 2026, exercise_cost=10_000, value=value, sell_at_exercise=sell)
+
+    def test_state_tax_on_a_vest_is_at_the_marginal_rate_of_the_salary(self):
+        """California taxes $120,000 less the standard deduction in its 9.3% bracket: $9,300 on a $100,000 vest."""
+        withheld = []
+        for vest in (0, 100_000):
+            model = LifeModel(start_year=2025, end_year=2026, checks="strict")
+            person = _person(model)
+            person.state = "CA"
+            StockPlan(_job(person, 120_000), growth_pct=0, signon_value=vest, signon_schedule=VestingSchedule([1.0]))
+            model.run()
+            withheld.append(model.tax_returns[2026].state_withheld)
+        self.assertAlmostEqual(withheld[1] - withheld[0], 9_300.00, places=2)
+
+    def test_a_nonqualified_option_sold_at_exercise(self):
+        plain, _ = self._return()
+        r, model = self._return([self._option("nso", True)])
+        self.assertAlmostEqual(r.federal_income_tax_withheld - plain.federal_income_tax_withheld, 11_000.00, places=2)
+        self.assertAlmostEqual(r.social_security_withheld, 0.062 * 170_000, places=2)
+        self.assertAlmostEqual(r.medicare_withheld, 0.0145 * 170_000, places=2)
+        frame = model.ledger.to_frame()
+        posted = frame[(frame.kind == "tax") & frame.cause.str.contains("NSO exercise", na=False)]
+        self.assertAlmostEqual(posted.amount.sum(), 11_000 + 3_100 + 725, places=2)
+
+    def test_shares_held_are_net_of_the_withholding(self):
+        """60,000 of shares less 14,825 sold for the tax, at a basis equal to their value (26 CFR 1.83-4(b))."""
+        _, model = self._return([self._option("nso", False)], brokerage=True)
+        (account,) = [a for a in model.agents if isinstance(a, BrokerageAccount)]
+        self.assertAlmostEqual(account.balance, 45_175.00, places=2)
+        self.assertAlmostEqual(account.cost_basis, 45_175.00, places=2)
+
+    def test_two_spreads_share_the_1_000_000(self):
+        """1,200,000 of spread: 22% of the first 1,000,000, 37% of the rest; then 37% of a second one of 50,000."""
+        plain, _ = self._return()
+        r, _ = self._return([self._option("nso", True, 1_210_000), self._option("nso", True)])
+        extra = r.federal_income_tax_withheld - plain.federal_income_tax_withheld
+        self.assertAlmostEqual(extra, 220_000 + 74_000 + 18_500, places=2)
+
+    def test_nothing_is_withheld_on_an_incentive_option(self):
+        """26 USC 421(b) and 3121(a)(22), also when the shares are sold at once."""
+        plain, _ = self._return()
+        r, _ = self._return([self._option("iso", True)])
+        for field in ("federal_income_tax_withheld", "social_security_withheld", "medicare_withheld"):
+            self.assertAlmostEqual(getattr(r, field), getattr(plain, field), places=6)
+        self.assertGreater(r.federal_tax, plain.federal_tax)
+
+    def test_without_a_withholding_policy_nothing_is_withheld(self):
+        r, _ = self._return([self._option("nso", True)], withholding=None)
+        self.assertEqual((r.federal_income_tax_withheld, r.social_security_withheld), (0, 0))

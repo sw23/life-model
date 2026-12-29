@@ -104,16 +104,20 @@ def _taxable_base(estate: Estate) -> float:
 
 
 def us_basis_at_death(asset: Any, *, share: float = 1.0) -> float | None:
-    """How far the basis of a brokerage account or a home moves to its fair market value, up or down, at a death (IRC
-    §1014(a)(1)); None for any other asset. It is the decedent's ``share``: all of their own property, half of what
+    """How far the basis of a brokerage account, a bond fund or a home moves to its fair market value, up or down, at a
+    death (IRC §1014(a)(1)); None for any other asset. It is the decedent's ``share``: all of their own property, half of what
     spouses own jointly (§1014(b)(9), §2040(b)). Of community property the survivor's half moves too (§1014(b)(6)), so
     all of it does: :func:`~life_model.property_rules.is_community_property`. Gifts and trust funding keep carryover
     basis: only the death transfer steps up. Simplification: half also for a surviving spouse who is not a citizen,
     whose joint property §2056(d)(1)(B) counts in the estate by who paid for it."""
     from ...account.brokerage import BrokerageAccount
+    from ...account.fixed_income import FixedIncomeHolding
     from ...housing.home import Home
     from ...property_rules import is_community_property
 
+    if isinstance(asset, FixedIncomeHolding):
+        # One owner's, always: a holding cannot be joint. Other kinds than a fund carry no gain, only interest (§1014(c)).
+        return share if asset.kind == "bond_fund" else None
     if not isinstance(asset, (BrokerageAccount, Home)):
         return None
     return 1.0 if share < 1.0 and is_community_property(asset) else share

@@ -1346,7 +1346,7 @@ The neutral audit's allowlist (`tests/neutral_audit_allowlist.py`) holds only th
    each taxing system's `annuity_withdrawal`, the Treasury's tables its country's `annuity_exclusion_ratio`, and the deduction for basis not
    recovered by a death each taxing system's `unrecovered_basis`), the
    fixed-income kinds of `account/fixed_income.py` (a CD's early
-   withdrawal penalty is booked as negative ordinary income in the holding's currency), the FIFO default and step-up
+   withdrawal penalty is booked as negative ordinary income in the holding's currency, a fund's step-up), the FIFO default and step-up
    of `account/brokerage.py`, the ESPP and ISO rules of `work/stock.py`, the U.S.-flavored `IncomeType` members of
    `tax/income.py`.
 6. **Outside the audit's scope**: the tests, and `scripts/` and `dashboard/`, which are

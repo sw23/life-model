@@ -230,6 +230,11 @@ class BrokerageAccount(Investment):
         acquired_year, acquired_month = acquisition_date(
             acquired_year, acquired_month, (self.model.year, self.model.month)
         )
+        if (acquired_year, acquired_month) > (self.model.year, self.model.month):
+            raise ValueError(
+                f"a lot acquired in {acquired_year}-{acquired_month:02d} is not held yet in "
+                f"{self.model.year}-{self.model.month:02d}"
+            )
         return TaxLot(
             value=value,
             cost_basis=cost_basis,

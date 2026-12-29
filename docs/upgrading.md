@@ -137,6 +137,27 @@ earned about 0.7%. Three-month Treasury bills averaged 3.4% from 1934 to Novembe
   traditional IRA's already did. A retiree who takes a large withdrawal from a 401(k) no longer has the full minimum paid
   out, and taxed, on top of it. One who only draws for ordinary spending sees little change beyond less of it being
   reported as required.
+- **A nonqualified stock option** is withheld on when it is exercised, like a vest, if the job has `payroll.withholding`:
+  the federal 22% (37% past $1,000,000 a year), Social Security, Medicare and state tax. They come out of the proceeds or,
+  when the shares are held, out of the shares. Nothing was withheld, so the tax came due in April. On a spread of $200,000
+  beside a salary of $120,000 in Texas, $13,564 is due in April in place of $58,658. If the same is done the next year,
+  that year's penalty for underpaying is $277 in place of $2,382. The law asks for no withholding on an incentive option,
+  and there is still none.
+- **State tax withheld from a stock vest** is at the marginal rate of the year's wages, as it was for a bonus. It was at the
+  lowest bracket: $1,000 in place of $9,300 in California on a vest of $100,000 beside a salary of $120,000. The year's tax
+  is the same; less of it is due in April.
+- **A bond fund or an I bond in another currency** (`kind: fixed_income`) follows its own currency's bond return or
+  inflation, not the reporting currency's: with bond returns of 3% in dollars and 6% in Canadian dollars, C$10,000 becomes
+  C$10,600 in a year, not C$10,300. In a currency without a series (`economy.currencies`) the fund earns only its
+  distribution yield and the I bond its fixed rate, and the validator says so (`missing_fixed_income_series`).
+- **A bond fund** (`kind: fixed_income`) left at a death has its basis moved to its value. The heir was taxed on the gain of
+  the owner's lifetime: a survivor who lives on a $400,000 fund bought for $100,000 paid $5,893 in the first two years. CDs,
+  Treasuries and I bonds pass as before; the untaxed interest of an I bond stays taxable to the heir who cashes it.
+- **A lot or a holding dated after it enters the run** (`acquired_year`, `acquired_month`, `purchased`) is an error
+  (`acquired_after_start`). It was accepted, and its gain was short-term until a year after that date.
+- **The December sale for the year's taxes** counts a loss realized earlier in the year against the 3.8% tax on investment
+  income. It sold too much, by 3.8% of the loss: $456 left in the bank after a loss of $12,000. Only incomes over the
+  threshold of that tax ($200,000, or $250,000 for a couple) are affected.
 - **Catch-up 401(k) deferrals** no longer use up the limit on all of a plan's contributions ($72,000 in 2026). At 52, with
   $32,500 deferred, an employer can add up to $47,500, where it was $39,500. The same holds for a solo 401(k).
 - **After-tax 401(k) contributions** come after the deferrals and the employer match in that limit. A high percentage, or

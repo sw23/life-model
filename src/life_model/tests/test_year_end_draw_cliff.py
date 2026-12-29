@@ -54,6 +54,37 @@ def _enrollee(income: float, advance_monthly: "float | None", age: int) -> dict:
     }
 
 
+class TestYearEndSaleAfterALoss(unittest.TestCase):
+    """Bills sell shares at a loss through the year, and December sells others at a gain for the tax. The 3.8% tax is on
+    the gain less the loss (26 USC 1411(c)(1)(A)(iii), Form 8960), so the sale must be sized for that and leave nothing
+    in the bank."""
+
+    def test_the_loss_comes_off_the_previewed_gain(self):
+        pension = {"kind": "pension", "company": "Plan", "vesting_years": 0, "start_age": 55, "benefit_annual": 240_000}
+        shares = {"kind": "brokerage", "growth_pct": 0, "dividend_yield_pct": 0}
+        loss = {"value": 30_000, "cost_basis": 45_000, "acquired_year": 2015}
+        gain = {"value": 500_000, "cost_basis": 200_000, "acquired_year": 2018}
+        person = {
+            "id": "alex",
+            "name": "Alex",
+            "age": 60,
+            "retirement_age": 55,
+            "spending": {"amount_annual": 276_000},
+            "accounts": [{"kind": "bank", "balance": 0, "interest_pct": 0}, pension, {**shares, "lots": [loss, gain]}],
+        }
+        meta = {"name": "loss", "start_year": 2026, "end_year": 2026, "default_state": "TX"}
+        built = build_household(spec_of({"meta": meta, "people": [person]}))
+        built.model.checks = "strict"  # no_draw_above_cash_floor, among others
+        built.model.run()
+        alex = built.people["alex"]
+        ret = built.model.tax_returns[2026]
+        (account,) = alex.brokerage_accounts
+        gains = 60 / 100 * (530_000 - 30_000 - account.balance) - 15_000  # 40% basis on the later lot
+        self.assertAlmostEqual(ret.niit, 0.038 * gains, delta=0.01)
+        self.assertAlmostEqual(alex.bank_account_balance, 0, delta=0.02)
+        self.assertEqual(alex.debt, 0)
+
+
 class TestYearEndDrawAcrossACreditCliff(unittest.TestCase):
     def _run(self, income: float, advance_monthly: "float | None" = None, age: int = 55):
         built = build_household(spec_of(_enrollee(income, advance_monthly, age)))

@@ -87,7 +87,10 @@ inverse is derived), from the config, a scenario or the spec. Each currency's in
 top-level `economy` series for the reporting currency and `economy.currencies.<CODE>` for any other. A
 foreign-currency account whose growth follows the economy earns its home market's return, so its currency needs a
 series (the validator's `missing_market_series`). A bank account without an `interest_pct` earns its own currency's
-cash yield; when that currency has no series it earns nothing, and the validator warns (`missing_cash_yield`). Every currency the household holds or is taxed in (residences,
+cash yield; when that currency has no series it earns nothing, and the validator warns (`missing_cash_yield`). A bond fund
+(`kind: fixed_income`) follows its own currency's bond return and an I bond its inflation; without a series the fund earns
+only its distribution yield and the I bond only its fixed rate, and the validator warns
+(`missing_fixed_income_series`). Every currency the household holds or is taxed in (residences,
 moves, citizenships, accounts and other items) needs a pair to the reporting currency itself (`missing_fx_pair`); two
 other currencies with no pair of their own convert through the reporting currency, and only through it. A country
 whose tax table the run projects past its last published year needs its currency's series unless that is the reporting
@@ -289,7 +292,7 @@ children's ages for the credits. The qualified charitable distribution's 70½ is
 | Insurance premiums, donations (cash, appreciated shares in kind), stock vests and option exercises | | In the first month of the year; policy updates (term expiry, re-pricing, cash value) at year end |
 | Bills | Paid through the household waterfall each month; unpaid bills carried as debt with a month of interest | |
 | Taxes | With `payroll.withholding`: federal (Pub. 15-T), Social Security, Medicare and state tax withheld from each paycheck; estimated tax installments in April, June, September and January (`estimated_payments`); last year's balance due paid (or refund received) in April | Settled in December from the year's income ledger: by default the whole year as a lump through the sized waterfall; with withholding or estimates the return is figured and the balance due (or refund) accrued as a liability (or receivable), with the Form 2210 penalty |
-| RSU vests (with withholding) | | Supplemental federal rate (22%, or the aggregate method where the employer withheld no income tax from regular wages this year or last; 37% past $1,000,000), FICA and state tax withheld by selling shares to cover them |
+| RSU vests and exercises of nonqualified options (with withholding) | | Supplemental federal rate (22%, or the aggregate method where the employer withheld no income tax from regular wages this year or last; 37% past $1,000,000), FICA and state tax withheld by selling shares to cover them. Nothing is withheld on an incentive option (ISO) |
 | Marketplace health coverage (`marketplace`) | A twelfth of the premium, net of any advance premium tax credit, while covered | The premium tax credit on the return (Form 8962) |
 | Contribution plans (bank-sourced), tax hold-back | Each month holds back the balance due on last year's return and the month's share of the year's projected tax not yet withheld or paid | |
 | Mortality | Monthly hazard `1 - (1 - q)^(1/12)` (fixed-age deaths in the birth month); a death in month m stops pay from m+1 | |

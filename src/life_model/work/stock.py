@@ -169,6 +169,10 @@ class StockOption:
     * ``sell_at_exercise=True`` is a cashless same-day sale: for an ISO that is a disqualifying
       disposition, so the spread is ordinary wages without FICA and no AMT adjustment arises.
 
+    With a withholding policy on the job, an NSO's spread is withheld on like a vest, as supplemental wages (Treas. Reg.
+    §31.3402(g)-1(a)(1)(i)): out of the proceeds, or by selling some of the shares when they are held. Nothing is
+    withheld on an ISO, sold at once or held (IRC §421(b), §3121(a)(22)): its tax is due with the return.
+
     Held shares go to the plan's brokerage account (else the owner's first) as a lot with basis equal
     to the cost (ISO) or the value (NSO), acquired in the exercise year; the exercise cost is paid
     through the household waterfall. Simplifications: a held ISO lot is later sold by the waterfall like
@@ -190,6 +194,11 @@ class StockOption:
             raise ValueError("StockOption exercise_cost and value must be non-negative")
 
 
+def _withheld(taxes: "tuple | None") -> float:
+    """The total of the withheld ``taxes`` (payroll items; None for none)."""
+    return 0.0 if taxes is None else sum(item.employee for item in taxes)
+
+
 class StockPlan(LifeModelAgent):
     """The equity grants of a job: issues grants, vests them, and recognizes the income.
 
@@ -207,7 +216,8 @@ class StockPlan(LifeModelAgent):
       federal tax at the flat supplemental rate (37% past $1,000,000 of the year's supplemental wages; the aggregate
       method where the employer withheld no income tax from regular wages this year or last),
       Social Security, Medicare and state tax are withheld by selling shares to cover them, so the
-      shares (or cash) delivered are the value net of the withholding.
+      shares (or cash) delivered are the value net of the withholding. The spread of a nonqualified option
+      is withheld on in the same way (:class:`StockOption`).
 
     Refreshers are a fixed dollar value grown at a constant rate. Real refreshers are re-sized
     against the current share price and a performance rating, which dampens both tails; that
@@ -385,12 +395,7 @@ class StockPlan(LifeModelAgent):
             # Security) accumulates it into the year and re-clamps the total to the wage base, so adding it
             # on top of salary is safe.
             self.owner.income.add_wages(ordinary_amount=vested, fica_wages=vested, source="rsu_vest", origin=self.job)
-            self.job.record_coverage(vested)
-            taxes = self._vest_withholding(vested)
-            self.job.employer_pay.add(
-                EmployerPayment(self.job, self.model.period, supplemental=vested, payroll_wages=vested)
-            )
-            self._dispose(vested, taxes)
+            self._dispose(vested, self._pay_wages(vested))
 
         self.stat_stock_vested = vested
         self.stat_gross_income = vested
@@ -412,11 +417,12 @@ class StockPlan(LifeModelAgent):
             if account is None and owner.brokerage_accounts:
                 account = owner.brokerage_accounts[0]
             cashless = option.sell_at_exercise or account is None
+            taxes = None
             if option.kind == "nso":
                 owner.income.add_wages(
                     ordinary_amount=spread, fica_wages=spread, source="nso_exercise", origin=self.job
                 )
-                self.job.record_coverage(spread)
+                taxes = self._pay_wages(spread)
             elif cashless:
                 # Disqualifying disposition: compensation income on the W-2, not FICA wages.
                 owner.income.add_wages(
@@ -428,6 +434,7 @@ class StockPlan(LifeModelAgent):
                 owner.receive_cash(
                     spread, source=company, kind=FlowKind.VEST, cause=f"{option.kind.upper()} exercise and sale"
                 )
+                self._withhold_from_cash(taxes, "NSO exercise")
                 continue
             unit = PaymentUnit.for_member(owner)
             shortfall = unit.pay_bills(
@@ -438,8 +445,10 @@ class StockPlan(LifeModelAgent):
             )
             if shortfall > 0:
                 owner.add_debt(shortfall, to_account=account, cause=f"{option.kind.upper()} exercise cost")
-            basis = option.exercise_cost if option.kind == "iso" else value
-            account.deposit_with_basis(value, cost_basis=basis, acquired_year=self.model.year)
+            # Shares sold to cover an NSO's withholding are never delivered.
+            delivered = value - _withheld(taxes)
+            basis = option.exercise_cost if option.kind == "iso" else delivered
+            account.deposit_with_basis(delivered, cost_basis=basis, acquired_year=self.model.year)
             self.model.ledger.post(
                 spread,
                 FlowKind.VEST,
@@ -448,6 +457,7 @@ class StockPlan(LifeModelAgent):
                 cause=f"{option.kind.upper()} exercise spread (held)",
                 agent=owner,
             )
+            self._post_withholding(taxes, account, "NSO exercise")
 
     def _issue_refresher_if_due(self) -> None:
         """Issue this year's refresher grant, if the plan has reached the refresher schedule."""
@@ -474,24 +484,26 @@ class StockPlan(LifeModelAgent):
             grant.vested_fraction += fraction
         return total
 
-    def _vest_withholding(self, vested: float) -> "tuple | None":
-        """Taxes withheld from a vest of ``vested`` under the job's withholding policy (None without one)."""
+    def _pay_wages(self, amount: float) -> "tuple | None":
+        """Record ``amount`` of stock pay (a vest, an NSO's spread) as this employer's supplemental wages, and return the
+        taxes to withhold from it under the job's withholding policy (None without one)."""
         job = self.job
-        if not job.withholds():
-            return None
-        return job.withhold(0.0, vested, vested, separate=True)
+        job.record_coverage(amount)
+        taxes = job.withhold(0.0, amount, amount, separate=True) if job.withholds() else None
+        job.employer_pay.add(EmployerPayment(job, self.model.period, supplemental=amount, payroll_wages=amount))
+        return taxes
 
-    def _post_vest_withholding(self, taxes: "tuple | None", account) -> float:
-        if taxes is None:
-            return 0.0
-        return self.job.post_withholding(taxes, account, "RSU vest")
+    def _post_withholding(self, taxes: "tuple | None", account, cause: str) -> None:
+        if taxes is not None:
+            self.job.post_withholding(taxes, account, cause)
 
-    def _withhold_from_cash(self, taxes: "tuple | None", vested: float, withheld: float) -> None:
-        """Take a cash-settled vest's withholding back out of where the vest was paid."""
+    def _withhold_from_cash(self, taxes: "tuple | None", cause: str) -> None:
+        """Take the withholding on stock pay settled in cash back out of where it was paid."""
         if taxes is None:
             return
         destination = self.owner.cash_destination
-        self._post_vest_withholding(taxes, destination)
+        self._post_withholding(taxes, destination, cause)
+        withheld = _withheld(taxes)
         if isinstance(destination, str):
             self.owner.cash -= withheld
         else:
@@ -505,10 +517,9 @@ class StockPlan(LifeModelAgent):
         with a holding period starting now, so only post-vest appreciation is ever taxed as a gain.
         """
         company = self.job.company
-        withheld = 0.0 if taxes is None else sum(item.employee for item in taxes)
         if self.disposition == "sell":
             self.owner.receive_cash(vested, source=company, kind=FlowKind.VEST, cause="RSU vest (sold at vest)")
-            self._withhold_from_cash(taxes, vested, withheld)
+            self._withhold_from_cash(taxes, "RSU vest")
             return
 
         account = self.brokerage_account
@@ -518,15 +529,15 @@ class StockPlan(LifeModelAgent):
         if account is None:
             # Nowhere to hold the shares; fall back to cash rather than losing the value.
             self.owner.receive_cash(vested, source=company, kind=FlowKind.VEST, cause="RSU vest (no brokerage)")
-            self._withhold_from_cash(taxes, vested, withheld)
+            self._withhold_from_cash(taxes, "RSU vest")
             return
         # Shares sold to cover the withholding are never delivered: the lot is the net shares, at their value.
-        delivered = vested - withheld
+        delivered = vested - _withheld(taxes)
         account.deposit_with_basis(delivered, cost_basis=delivered)
         self.model.ledger.post(
             vested, FlowKind.VEST, to_account=account, source=company, cause="RSU vest (held)", agent=self.owner
         )
-        self._post_vest_withholding(taxes, account)
+        self._post_withholding(taxes, account, "RSU vest")
 
     def _repr_html_(self):
         desc = "<ul>"

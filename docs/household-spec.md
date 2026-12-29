@@ -357,7 +357,7 @@ Builds: `StockGrant`.
 
 ## StockOption
 
-A stock option exercised in a planned year: an NSO's spread is wages; an ISO exercised and held puts its spread into AMT (Form 6251 line 2i), and the minimum tax credit follows in later years.
+A stock option exercised in a planned year: an NSO's spread is wages, withheld on when the job has ``payroll.withholding``; an ISO exercised and held puts its spread into AMT (Form 6251 line 2i), and the minimum tax credit follows in later years. Nothing is withheld on an ISO.
 
 Builds: `StockOption`.
 
@@ -367,7 +367,7 @@ Builds: `StockOption`.
 | `exercise_year` | integer | year | **required** |  | Year the option is exercised. |
 | `exercise_cost` | number | money | **required** | `StockOption.exercise_cost` | Strike price times shares (cash paid at exercise). |
 | `value` | number | money | **required** | `StockOption.value` | Market value of the shares at the start year; revalued by the plan's stock growth to the exercise year (set growth_pct 0 to exercise at exactly this value). |
-| `sell_at_exercise` | boolean |  | `False` | `StockOption.sell_at_exercise` | Cashless same-day sale (for an ISO a disqualifying disposition: ordinary income, no AMT). Otherwise the shares are held in the person's first brokerage account. |
+| `sell_at_exercise` | boolean |  | `False` | `StockOption.sell_at_exercise` | Cashless same-day sale (for an ISO a disqualifying disposition: ordinary income, no AMT). Otherwise the shares, less those sold for an NSO's withholding, are held in the person's first brokerage account. |
 
 ## EmployeeStockPurchasePlan
 
@@ -511,7 +511,7 @@ Builds: `FixedIncomeHolding`.
 | `early_withdrawal_penalty_months` | integer |  | `0` | `FixedIncomeHolding.early_withdrawal_penalty_months` | CD penalty in months of interest. |
 | `reserve` | boolean |  | `True` | `FixedIncomeHolding.reserve` | Not drawn by the waterfall unless all else is exhausted (false: drawn right after the bank). |
 | `accrued_interest` | number | money | `0.0` | `FixedIncomeHolding.accrued_interest` | An I bond's interest included in face (taxed at redemption). A CD's interest earned before the start that face (the statement's principal) leaves out, e.g. from the purchase month to the start: added to the value and taxed when paid (at maturity). |
-| `cost_basis` | number (optional) | money | — | `FixedIncomeHolding.cost_basis` | A bond fund's cost basis (defaults to face). |
+| `cost_basis` | number (optional) | money | — | `FixedIncomeHolding.cost_basis` | A bond fund's cost basis (defaults to face). It moves to the fund's value at the owner's death. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this holding; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the holding's amounts; default: the country's currency. It may be another currency than the country's (an account held abroad or in a foreign-currency deposit). |
 

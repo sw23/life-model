@@ -364,8 +364,9 @@ states had not published by October 2026.
 **State withholding** (with `payroll.withholding`): the pack's tax on each
 paycheck's taxable wages annualized (with the 401(k) deferral where the state
 taxes it), less Massachusetts's deduction of payroll tax, a twelfth a month;
-bonuses and RSU vests at the flat rate or the marginal rate at the annualized
-wages. An approximation of each state's own withholding formula.
+bonuses, RSU vests and the spread of nonqualified stock options at the flat rate
+or the marginal rate at the annualized wages. An approximation of each state's
+own withholding formula.
 
 ## Withholding, estimated tax and the premium tax credit
 
@@ -376,7 +377,7 @@ reproduces the published tables except those of 2025, published before OBBBA's
 2025 standard deduction) and Pub. 15's supplemental rates (22%, 37% over
 $1,000,000). The 22% applies where the employer withheld income tax from the
 employee's regular wages in the year of the payment or the year before. Where it
-did not, a bonus or vest is withheld on by the aggregate method (Pub. 15
+did not, a bonus, a vest or an option's spread is withheld on by the aggregate method (Pub. 15
 section 7): the tax on the month's pay with it, less the tax on the pay without it.
 A run's first year goes by that year alone. The wage base, the $200,000 at which the
 Additional Medicare Tax starts to be withheld and the $1,000,000 go by employer: a
