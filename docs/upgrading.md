@@ -75,6 +75,10 @@ country's region field), in place of a model per country. `Person(state=, countr
 - **Required minimum distributions after a mid-year start** are those of the months simulated. The monthly payments do not
   change, but a December Roth conversion no longer pays out the earlier months' share first, and strict checks no longer
   report the first year as short.
+- **The medical deduction** counts costs above 7.5% of the return's adjusted gross income. The floor was 7.5% of the
+  ordinary income of the spouse who paid, so it left out the other spouse's income, qualified dividends and long-term
+  gains, and the deduction was too large: $30,000 in place of $23,105 for a single retiree with $30,000 of costs and
+  $91,938 of income, nearly all dividends. A withdrawal or a sale is sized with the same floor.
 - **A business loss** now lowers later years' tax. What the year's wages and other business income do not absorb is a net
   operating loss, deducted from up to 80% of each later year's taxable income (Schedule 1 line 8a) until it is used up;
   before, it was lost at the year end. A loss also reduces the income that later years' qualified business income
