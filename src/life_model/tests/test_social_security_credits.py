@@ -37,6 +37,31 @@ class _Checks(unittest.TestCase):
         self.assertAlmostEqual(paid, expected, delta=2)
 
 
+class TestSpousesOwnCredits(_Checks):
+    """A spouse's benefit is what half the other's PIA is over their own benefit, delayed credits included."""
+
+    def _couple(self, a_pia, b_pia, b_birth="1957-03", b_claim=69):
+        people = [
+            _person("a", "1957-05", 69, pia_override_monthly=a_pia),
+            _person("b", b_birth, b_claim, pia_override_monthly=b_pia, spousal_benefit=True),
+        ]
+        return _run(people, 2028)[1]
+
+    def test_the_credits_come_off_the_excess(self):
+        # Blake, full retirement age 66 and 6 months in September 2023, has 30 months of credits, 20%: 1,036 x 1.2 = 1,243.20.
+        # Half of Alex's 3,108 is 1,554, so 310.80 is left as a spouse. The two are paid as 1,243 and 310.
+        self.assertCheck(self._couple(3000, 1000)["b", 2028, 6], 1553)
+
+    def test_credits_over_half_the_others_pia_leave_nothing(self):
+        # 1,400 x 1.036 = 1,450.40, under 1,554, with 20% of credits is 1,740.48.
+        self.assertCheck(self._couple(3000, 1400)["b", 2028, 6], 1740)
+
+    def test_an_early_claim_does_not_raise_the_excess(self):
+        # Claimed 24 months before 67: 1,036 x 86.67% = 897.87. The excess is over the PIA, 518,
+        # less 22 x 25/36% from Alex's claim in May 2026: 438.86.
+        self.assertCheck(self._couple(3000, 1000, "1961-03", 65)["b", 2028, 6], 897 + 438)
+
+
 class TestInsuredStatus(_Checks):
     """No benefit, no reduction and no delayed credit before the quarter of the 40th credit."""
 

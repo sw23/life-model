@@ -540,8 +540,8 @@ class SocialSecurity(LifeModelAgent):
             fra_from_birth_year: Use the full retirement age of the person's birth year (66 and 6
                 months for 1957, ...) instead of the configured ``normal_retirement_age``.
             spousal_benefit: Pay the spousal benefit: once both spouses have claimed, half the
-                spouse's PIA less this person's own PIA (when positive), reduced for each month it
-                starts before full retirement age (no delayed credits).
+                spouse's PIA less this person's own PIA with its delayed credits (when positive), reduced for each
+                month it starts before full retirement age (no delayed credits on the spouse's PIA).
             earnings_test: Withhold benefits before full retirement age when earnings exceed the year's
                 exempt amount ($1 for $2; $1 for $3 in the year of FRA, counting earnings before
                 that month). The excess is charged to the year's checks from the first on, and in the first year with a
@@ -1109,13 +1109,15 @@ class SocialSecurity(LifeModelAgent):
         half = percent / 100 * worker._pia_of_the_year()
         if half <= own:
             return 0.0
-        excess = half - own
+        # The person's own benefit is taken off with its delayed credits, but before a reduction for age (42 U.S.C.
+        # 402(k)(3)(A), (w)(1); 20 CFR 404.407(a)).
+        excess = half - own * max(1.0, self.claim_adjustment())
         start = max(self.claim_period, worker.entitlement_period)
         fra = self._fra_period()
         months_early = max(0, (fra[0] * 12 + fra[1]) - (start[0] * 12 + start[1]))
         if (self.model.year, self.model.month) >= fra:
             months_early -= self.months_charged_in(start, fra)  # as in ``claim_adjustment``
-        return round(excess * spousal_reduction_factor(months_early), 2)
+        return round(max(0.0, excess) * spousal_reduction_factor(months_early), 2)
 
     def _pia_of_the_year(self) -> float:
         """This year's PIA, computed once it is not 0 (a run's last credit can come within a year)."""

@@ -668,8 +668,8 @@ social_security:
     - [1938, 6.5]
     - [1940, 7.0]
     - [1942, 7.5]
-  # Spousal benefit: half of the worker's PIA, less the spouse's own PIA, reduced 25/36 of 1% a month for
-  # the first 36 months before FRA and 5/12 of 1% beyond; no delayed credits.
+  # Spousal benefit: half of the worker's PIA, less the spouse's own PIA (with their delayed credits), reduced 25/36 of
+  # 1% a month for the first 36 months before FRA and 5/12 of 1% beyond; no delayed credits on the worker's PIA.
   # vintage: statutory, source: 42 U.S.C. 402(b), 402(q); SSA OACT earlyretire.html (web.archive.org capture)
   spousal_benefit_percent: 50.0
   # Widow(er)'s benefit: from 60, 28.5% off at 60 in equal monthly steps from full retirement age; after an early claim

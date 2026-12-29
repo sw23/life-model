@@ -203,6 +203,9 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
 
   In Python, `SocialSecurity.claim_period` is still the month claimed for, `entitlement_period` is the first month of the
   own benefit, and `claim_adjustment` takes a month.
+- **The spousal benefit** (`spousal_benefit: true`) counts the person's own delayed credits. Someone with $1,000 of their
+  own at full retirement age who claims at 70, $1,280, is topped up to half the other's $3,000, $1,500. The credits were paid
+  on top, $1,780.
 - **A birth on January 1** (`birth_day: 1`) counts as reaching 60 and 62 in the year before, for the wages a benefit is
   indexed to, its formula and its first cost-of-living adjustment, as it already did for full retirement age. For one birth
   year the check is up to $54 higher, for another up to $55 lower.
