@@ -12,13 +12,22 @@
 [![Tests](https://img.shields.io/github/actions/workflow/status/sw23/life-model/python-tox.yml?branch=main&label=tests)](https://github.com/sw23/life-model/actions/workflows/python-tox.yml)
 [![License](https://img.shields.io/pypi/l/life-model)](https://github.com/sw23/life-model/blob/main/LICENSE)
 
-life-model is a Python package that simulates a household's finances month by month: people, jobs, accounts, insurance,
-debt, housing and U.S. taxes. Describe a household, run it, then change one thing at a time to see how it affects the
-outcome. It is built on the [Mesa](https://github.com/projectmesa/mesa) agent-based modeling framework.
+life-model simulates a household's finances month by month: people, jobs, accounts, insurance, debt, housing and U.S.
+taxes. Describe a household, run it, then change one thing at a time to see how it affects the outcome. Use it in your
+browser, or as a Python package with a command line. It is built on the
+[Mesa](https://github.com/projectmesa/mesa) agent-based modeling framework.
 
-> **Beta.** The package is still early in development and likely contains bugs. Use it at your own risk.
+> **Beta.** life-model is still early in development and likely contains bugs. Use it at your own risk.
 
-![Charts from an example simulation](https://raw.githubusercontent.com/sw23/life-model/main/img/stats.png)
+## Web app
+
+**[Open the web app](https://sw23.github.io/life-model/)** to build a household in a form and see its future in charts,
+with nothing to install. The simulation runs in your browser, and the household stays on your computer.
+
+[![The web app, with a household's form beside its results](https://raw.githubusercontent.com/sw23/life-model/main/img/web-app.png)](https://sw23.github.io/life-model/)
+
+[Using the web app][web-app] explains the form and the results. A household saved from it also runs with the command
+line and Python below, from version 0.7.0 on.
 
 ## Features
 
@@ -28,11 +37,13 @@ outcome. It is built on the [Mesa](https://github.com/projectmesa/mesa) agent-ba
 - **Insurance and benefits:** Social Security, Medicare, life, long-term care and annuities
 - **Debt and housing:** Mortgages, renting, student loans, car loans and credit cards
 - **Scenarios:** Recessions, high inflation, alternative tax rules, and random markets for Monte Carlo runs
-- **Interfaces:** Web app, command line, Python, an MCP server for AI agents, and a dashboard
+- **Interfaces:** Web app, command line, Python, and an MCP server for AI agents
 
 [What life-model covers][features] has the full list.
 
 ## Installation
+
+To use life-model from the command line or Python, install the package:
 
 ```bash
 pip install life-model
@@ -70,32 +81,23 @@ result = life_model.run("my-models/h.yaml", seed=1)
 print(life_model.explain(result, 2035))
 ```
 
+A run gives a table with a row per year, such as this one from an example household:
+
+![A table of an example household's income, balances, taxes and spending in each year](https://raw.githubusercontent.com/sw23/life-model/main/img/stats.png)
+
 ### Notebook
 
 The [example notebook](https://github.com/sw23/life-model/blob/main/ExampleSimulation.ipynb) builds a household in Python step by step. You can also
 [run it in Google Colab](https://colab.research.google.com/github/sw23/life-model/blob/main/ExampleSimulation.ipynb).
 
-### MCP server
+### AI agents
 
 `pip install 'life-model[mcp]'` adds an [MCP](https://modelcontextprotocol.io) server, `life-model mcp`, for Claude Code
 and other clients. [Command line, Python and MCP][cli] covers the setup.
 
-### Web app
-
-The [web app](https://sw23.github.io/life-model/) builds a household in a form and simulates it in your browser, with
-nothing to install. The household stays on your computer.
-
-![The web app, with a household's form beside its results](https://raw.githubusercontent.com/sw23/life-model/main/img/web-app.png)
-
-In a browser with [WebMCP](https://developer.chrome.com/docs/ai/webmcp), an AI agent can work with the page: read the
-household and its results, explain a year, and make changes that you can undo. What the agent reads goes to its provider.
-[More about the tools](https://github.com/sw23/life-model/blob/main/web/README.md#ai-agents).
-
-### Dashboard
-
-The [web dashboard][dashboard] runs simulations without code. It needs a clone of this repository.
-
-![The web dashboard](https://raw.githubusercontent.com/sw23/life-model/main/img/dashboard.png)
+The web app has tools for agents too. In a browser with [WebMCP](https://developer.chrome.com/docs/ai/webmcp), an AI
+agent can read the household and its results, explain a year, and make changes that you can undo. What the agent reads
+goes to its provider. [More about the tools](https://github.com/sw23/life-model/blob/main/web/README.md#ai-agents).
 
 ## Documentation
 
@@ -103,6 +105,7 @@ The full documentation, with the API reference, is at [life-model.readthedocs.io
 
 | Guide | What it covers |
 |---|---|
+| [Using the web app][web-app] | Filling in the form, reading the results and trying a change |
 | [Modeling a household][modeling-a-household] | The whole workflow, from statements to results |
 | [Command line, Python and MCP][cli] | Every command, function and tool |
 | [Household spec][household-spec] | Every field, with units and defaults |
@@ -137,10 +140,10 @@ If you use this package in your research, please cite it with the version you ra
 
 <!-- Full addresses: PyPI shows this file too, and relative links break there. -->
 [features]: https://github.com/sw23/life-model/blob/main/docs/features.md
+[web-app]: https://github.com/sw23/life-model/blob/main/docs/web-app.md
 [upgrading]: https://github.com/sw23/life-model/blob/main/docs/upgrading.md
 [household-spec]: https://github.com/sw23/life-model/blob/main/docs/household-spec.md
 [cli]: https://github.com/sw23/life-model/blob/main/docs/cli.md
-[dashboard]: https://github.com/sw23/life-model/blob/main/docs/dashboard.md
 [modeling-a-household]: https://github.com/sw23/life-model/blob/main/docs/modeling-a-household.md
 [units-and-conventions]: https://github.com/sw23/life-model/blob/main/docs/units-and-conventions.md
 [configuration]: https://github.com/sw23/life-model/blob/main/docs/configuration.md

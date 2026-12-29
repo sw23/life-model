@@ -10,6 +10,11 @@ pip install life-model
 The amounts shown come from one version of the package. Yours can differ a little, since tax data and rules are
 updated between releases.
 
+:::{tip}
+To fill in a form instead, [use the web app](web-app.md), which has the same example. With life-model 0.7.0 or later,
+the files it saves work with the commands on this page.
+:::
+
 ## 1. Copy an example household
 
 A household is described in one YAML file, the *household spec*. Copy one of the examples to edit:

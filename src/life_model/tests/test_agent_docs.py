@@ -6,7 +6,7 @@
 """The docs that travel with the repo stay true.
 
 * every scenario name used in docs, the README and docstrings resolves via ``list_scenarios()``;
-* docs/configuration.md lists every packaged scenario, and docs/dashboard.md describes the dashboard's real controls;
+* docs/configuration.md lists every packaged scenario, and docs/web-app.md names controls that the web app has;
 * the generated constructor cheat sheet is current, and so are the support matrix and feature tables in
   docs/countries.md;
 * AGENTS.md, llms.txt and the docs link only to files that exist;
@@ -84,14 +84,15 @@ class TestScenarioNames(unittest.TestCase):
         missing = [name for name in list_scenarios() if f"`{name}`" not in section]
         self.assertEqual(missing, [])
 
-    def test_dashboard_doc_claims(self):
-        """docs/dashboard.md describes the dashboard's real controls (no inflation slider exists)."""
-        page = (REPO_ROOT / "docs" / "dashboard.md").read_text(encoding="utf-8")
-        app = (REPO_ROOT / "dashboard" / "app.py").read_text(encoding="utf-8")
-        self.assertNotIn("Inflation", app)
-        self.assertIn("no separate inflation control", page)
-        for control in ("Retirement Age", "Salary", "Bonus", "Children", "Home Price", "Mortgage Rate", "State"):
-            self.assertIn(control, app)
+
+class TestWebAppGuide(unittest.TestCase):
+    def test_the_controls_it_names_exist(self):
+        """Every bold phrase in docs/web-app.md is text that the web app shows."""
+        named = set(re.findall(r"\*\*(.+?)\*\*", (REPO_ROOT / "docs" / "web-app.md").read_text(encoding="utf-8")))
+        self.assertIn("Save file", named)
+        sources = [p for p in (REPO_ROOT / "web" / "src").rglob("*.ts*") if ".test." not in p.name]
+        app = "\n".join(p.read_text(encoding="utf-8") for p in sources)
+        self.assertEqual(sorted(name for name in named if name not in app), [])
 
 
 class TestGeneratedCheatsheet(unittest.TestCase):

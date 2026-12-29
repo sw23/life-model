@@ -8,7 +8,7 @@
 The simulator, ``explain``, ``compare``, Monte Carlo and the validator work for every registered country
 (:data:`EVERY_COUNTRY_TOOLS`). The other tools are built on one country's law or data, and a country pack declares the
 ones that support it (``Country.supported_tools``): ``reconcile`` (a year against the filed
-forms), ``scripts/household_goldens.py`` and the dashboard (``dashboard/``) are the U.S. pack's. A tool checks every
+forms) and ``scripts/household_goldens.py`` are the U.S. pack's. A tool checks every
 jurisdiction the household involves (each residence, citizenship and item's country), not the spec's default country,
 so a household with one item in a country the tool does not support is refused too, with
 :class:`UnsupportedJurisdictionError` and a one-line reason.
@@ -43,7 +43,6 @@ EVERY_COUNTRY_TOOLS = ("run", "explain", "compare", "montecarlo", "validate")
 _TOOL_NAMES = {
     "reconcile": "reconcile",
     "household_goldens": "the household goldens script",
-    "dashboard": "the dashboard",
 }
 
 

@@ -544,7 +544,7 @@ class TestSupportedTools(unittest.TestCase):
         self.assertEqual(TOOL_COUNTRIES, table)
         self.assertEqual([tool for tool, allowed in table.items() if allowed is None], list(EVERY_COUNTRY_TOOLS))
         us_only = {tool: allowed for tool, allowed in table.items() if allowed is not None}
-        self.assertEqual(us_only, dict.fromkeys(("reconcile", "household_goldens", "dashboard"), frozenset({"US"})))
+        self.assertEqual(us_only, dict.fromkeys(("reconcile", "household_goldens"), frozenset({"US"})))
 
     def test_a_pack_may_declare_a_tool_of_its_own(self):
         from .stub_countries import register_stub_countries
@@ -554,8 +554,10 @@ class TestSupportedTools(unittest.TestCase):
         zz_only = {"people": [{"name": "Rae", "residency": [{"country": "ZZ"}]}]}
         self.assertEqual(supported_tools(zz_only), frozenset({*EVERY_COUNTRY_TOOLS, "zz_statement"}))
         require_tool("zz_statement", zz_only)
-        with self.assertRaisesRegex(UnsupportedJurisdictionError, r"^the dashboard supports only US households"):
-            require_tool("dashboard", zz_only)
+        with self.assertRaisesRegex(
+            UnsupportedJurisdictionError, r"^the household goldens script supports only US households"
+        ):
+            require_tool("household_goldens", zz_only)
         both = {"people": [{"name": "Rae", "residency": [{"country": "ZZ"}], "citizenship": ["US"]}]}
         self.assertEqual(supported_tools(both), frozenset(EVERY_COUNTRY_TOOLS))
         with self.assertRaisesRegex(UnsupportedJurisdictionError, r"^zz_statement supports only ZZ households"):

@@ -43,7 +43,7 @@ whose only country is the U.S. writes them instead of the neutral columns (``fra
 
 Its invariants (:mod:`life_model.countries.us.invariants`) check the contribution limits, the required minimum
 distributions and the return's lines. The tools built on U.S. law or data support it (``supported_tools``):
-``reconcile``, the household goldens script and the dashboard.
+``reconcile`` and the household goldens script.
 
 Its reconciler (:mod:`life_model.countries.us.reconcile`) compares a simulated year with the U.S. forms a household
 filed (``HouseholdSpec.actuals``: the Form 1040 and its schedules, W-2s, 1099s, the state return): ``reconcile`` calls
@@ -125,7 +125,7 @@ COUNTRY = Country(
     order=0,
     simulated=True,
     invariants=US_INVARIANTS,
-    supported_tools=frozenset({"reconcile", "household_goldens", "dashboard"}),
+    supported_tools=frozenset({"reconcile", "household_goldens"}),
     check_region=_check_state,
     reconciler=_reconcile,
     frame_replaces_neutral=True,

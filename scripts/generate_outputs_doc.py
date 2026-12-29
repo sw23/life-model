@@ -48,7 +48,7 @@ def _owners(stat_name: str) -> list[str]:
     while pending:
         cls = pending.pop()
         pending.extend(cls.__subclasses__())
-        if stat_name in cls.STATS_OWNED and not cls.__module__.startswith(("life_model.tests", "dashboard")):
+        if stat_name in cls.STATS_OWNED and not cls.__module__.startswith("life_model.tests"):
             classes.append(cls)
     general = [cls for cls in classes if not any(other is not cls and issubclass(cls, other) for other in classes)]
     return sorted({cls.__name__ for cls in general})

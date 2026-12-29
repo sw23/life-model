@@ -8,7 +8,7 @@ household-modeling workflow. Keep it current when you change any of these.
 
 `life-model` is a Python package (src layout, import name `life_model`) for month-step
 personal-finance simulation built on [Mesa 3](https://mesa.readthedocs.io/) agent-based modeling.
-A Solara dashboard (`dashboard/app.py`) and a web app (`web/`, see `web/README.md`) live beside it.
+A web app (`web/`, see `web/README.md`) lives beside it.
 
 ## Using the model (start here for household questions)
 
@@ -159,7 +159,7 @@ fixtures use only synthetic names (a test enforces an allowlist). A pre-commit h
 - **Construction.** The recommended path is the household spec (`life_model.spec`):
   `build_model(load(path))` validates, canonicalizes list order and constructs agents in a fixed
   order (`spec/builder.py` docstring). Direct constructors remain the low-level API; keep their
-  changes keyword-only with defaults, since the dashboard calls them directly.
+  changes keyword-only with defaults, since users' Python code calls them directly.
 - **Outputs.** `model.run()` returns a `RunResult` (`results.py`): model and agent frames,
   `tax_returns` (`TaxReturn` per unit and year), the cash-flow `ledger` (every money movement),
   typed `events`, balance sheets, `real_terms()` (alias `real_dollars()`), `explain(year)`,
@@ -175,7 +175,7 @@ fixtures use only synthetic names (a test enforces an allowlist). A pre-commit h
   tax system for its section (`TaxSystem.explain_section`; the default is a neutral paragraph, the U.S. writes its
   form-by-form one), with each system's settlement month, and names money by the reporting currency's
   `Currency.unit_name` (or its code). `life_model.supported_tools` (`tools.py`) says which tools support a household's jurisdictions, from each pack's `Country.supported_tools`; the
-  `reconcile`, the goldens script and the dashboard are the U.S. pack's and raise
+  `reconcile` and the goldens script are the U.S. pack's and raise
   `UnsupportedJurisdictionError` for anything not U.S.
 - **Moves between countries.** `Person.move` (from `MoveEvent`, for the mover and spouse) and a dated
   cross-country `residency` entry (`Person.events`, that person alone) run the same steps in order: departure and
@@ -261,15 +261,14 @@ python3.12 -m venv .venv                     # Python 3.12+ (CI runs 3.12, 3.13,
 .venv/bin/pip install -e . -r requirements.txt -r requirements-dev.txt
 .venv/bin/python -m pytest src/life_model/tests -m "not notebooks" -n auto    # core suite, in parallel
 .venv/bin/python -m pytest src/life_model/tests -m notebooks                  # example notebook
-.venv/bin/python -m pytest dashboard/tests
-.venv/bin/ruff check src/life_model dashboard && .venv/bin/ruff format --check src/life_model dashboard
+.venv/bin/ruff check src/life_model && .venv/bin/ruff format --check src/life_model
 .venv/bin/sphinx-build -W -b html docs /tmp/life-model-docs
 ```
 
-Dashboard tests need `-r dashboard/requirements-dash.txt`. Tests live inside the package at
+Tests live inside the package at
 `src/life_model/tests/`; run pytest from the repo root (docs-staleness tests read `docs/`). CI
 (`.github/workflows/python-tox.yml`) runs tox `py312`-`py314`, `lint` (ruff, pinned in `tox.ini`
-and `.pre-commit-config.yaml`), `type` (mypy, non-blocking), `notebooks`, `dashboard`
+and `.pre-commit-config.yaml`), `type` (mypy, non-blocking), `notebooks`
 and **build-and-smoke**, which builds the wheel, installs it in
 a clean venv and runs the `life-model` console script end to end; `docs.yml` builds Sphinx with
 warnings as errors, and `app.yml` tests the web app and publishes it to GitHub Pages after a release. Read the Docs builds the docs site
@@ -308,8 +307,8 @@ notes go in the git-ignored `CLAUDE.local.md`.
   (IRS, SSA, CMS, state revenue departments) and carry `# vintage: <year>, source: <doc>` comments.
   Append year-keyed tables, never overwrite history; keep the static mirror of the latest
   `tax_years` entry consistent with the table.
-- Core constructor changes stay keyword-only with defaults (the dashboard constructs
-  core objects directly).
+- Core constructor changes stay keyword-only with defaults (users' Python code
+  constructs core objects directly).
 - New spec fields: add them to `spec/schema.py` with units and descriptions (a neutral field's money is in its
   holder's currency, written that way: "in the person's currency (start-year terms)", never "dollars"; only a
   U.S.-owned field says dollars), map them in the builder

@@ -4,24 +4,24 @@ life-model
 
 **Simulate and visualize how life events impact financial growth.**
 
-life-model is a Python package that simulates a household's finances month by month: people, jobs,
-accounts, insurance, debt, housing and taxes. Describe a household, run it, then change one thing at a
-time to see how it affects the outcome. It is built on the `Mesa <https://mesa.readthedocs.io/>`_
-agent-based modeling framework.
+life-model simulates a household's finances month by month: people, jobs, accounts, insurance, debt,
+housing and taxes. Describe a household, run it, then change one thing at a time to see how it affects
+the outcome. Use it in your browser, or as a Python package with a command line. It is built on the
+`Mesa <https://mesa.readthedocs.io/>`_ agent-based modeling framework.
 
 .. container:: buttons
+
+   .. button-link:: https://sw23.github.io/life-model/
+      :color: primary
+
+      Open the web app
 
    .. button-ref:: quickstart
       :ref-type: doc
       :color: primary
-
-      Get started
-
-   .. button-link:: https://sw23.github.io/life-model/
-      :color: primary
       :outline:
 
-      Try it in your browser
+      Use the Python package
 
 .. admonition:: Beta software
    :class: warning
@@ -30,8 +30,20 @@ agent-based modeling framework.
    wrong. :doc:`upgrading` lists what each release changed, and problems are tracked in the
    `issue tracker <https://github.com/sw23/life-model/issues>`_.
 
-A first run
+The web app
 ===========
+
+The `web app <https://sw23.github.io/life-model/>`_ builds a household in a form and simulates it in your
+browser, with nothing to install. The household stays on your computer.
+
+.. image:: ../img/web-app.png
+   :alt: The web app, with a household's form beside charts of its net worth, income and costs
+   :target: https://sw23.github.io/life-model/
+
+:doc:`web-app` explains the form and the results, and how to try a change.
+
+A first run with the package
+============================
 
 .. code-block:: bash
 
@@ -98,16 +110,6 @@ Where to go next
 
       Compare a simulated year with a filed return, and see how the model is tested.
 
-The web app
-===========
-
-The `web app <https://sw23.github.io/life-model/>`_ builds a household in a form and simulates it in your
-browser, with nothing to install. The household stays on your computer.
-
-.. image:: ../img/web-app.png
-   :alt: The web app, with a household's form beside charts of its net worth, income and costs
-   :target: https://sw23.github.io/life-model/
-
 Help and contributing
 =====================
 
@@ -138,6 +140,7 @@ If you use life-model in your research, please cite it with the version you ran,
    :hidden:
    :caption: Getting started
 
+   Using the web app <web-app>
    Installation <install>
    Quickstart <quickstart>
    What life-model covers <features>
@@ -150,7 +153,6 @@ If you use life-model in your research, please cite it with the version you ran,
    Configuration and scenarios <configuration>
    Checking the model <reconciliation>
    Backtest example 2020-2025 <backtest-2020-2025>
-   Interactive dashboard <dashboard>
    Claude Code skill <agent-skills/model-household/SKILL>
 
 .. toctree::

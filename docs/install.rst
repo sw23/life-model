@@ -2,7 +2,10 @@
 Installation
 ============
 
-life-model needs Python 3.12 or newer. Install the latest release from PyPI:
+The :doc:`web app <web-app>` needs no installation. This page is for using life-model from
+the command line or Python.
+
+The package needs Python 3.12 or newer. Install the latest release from PyPI:
 
 .. code-block:: bash
 
