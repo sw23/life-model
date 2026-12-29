@@ -219,6 +219,39 @@ class TestRefinanceAndDrawEvents(unittest.TestCase):
         self.assertEqual(resumed.household.items["house"].original_value, 1000000)
         self.assertNotIn("pmi", resumed.household.items["house"].year_payment)
 
+    def test_a_refinance_can_need_insurance_the_old_loan_had_cancelled(self):
+        """$540,000 is 90% of the home's $600,000: 0.5% a year is $225 a month. The old loan's was cancelled."""
+        for pmi, premium in ((None, None), (False, None), (True, 540000 * 0.005 / 12)):
+            with self.subTest(pmi=pmi):
+                data = _homeowner(original_amount=540000, balance=540000, remaining_months=360, term_years=None)
+                home = data["people"][0]["housing"][0]
+                home.update(current_value=600000, value_growth_pct=0)
+                home["mortgage"]["pmi"] = False
+                data["events"] = self._data()["events"][:1]
+                data["events"][0].update(at={"year": 2026, "month": 2}, term_years=30, pmi=pmi, costs=0)
+                spec = spec_of(data)
+                self.assertEqual(_codes(validate_spec(spec, config=fixture_config()), ERROR), [])
+                self.assertEqual("pmi:" in dumps(spec).split("action: refinance")[1], pmi is not None)
+                built = build_model(spec, config=fixture_config(), collect="month")
+                house = built.household.items["house"]
+                built.step()
+                self.assertNotIn("pmi", house.year_payment)
+                built.step()
+                if premium is None:
+                    self.assertNotIn("pmi", house.year_payment)
+                else:
+                    self.assertAlmostEqual(house.year_payment["pmi"], premium, delta=1)
+                saved = spec_from_model(built).people[0].housing[0].mortgage
+                self.assertEqual(saved.pmi, bool(pmi))
+
+    def test_only_a_mortgage_refinance_has_insurance(self):
+        data = self._data()
+        data["people"][0]["debts"].append(
+            {"kind": "car", "id": "car", "original_amount": 20000, "rate_pct": 6, "term_years": 5, "payments_made": 6}
+        )
+        data["events"][0].update(debt="car", pmi=True)
+        self.assertIn(("invalid", "events[0].pmi"), _codes(validate_spec(data), ERROR))
+
     def test_refinance_target_must_be_a_mortgaged_home_or_loan(self):
         data = self._data()
         data["events"][0]["debt"] = "line"

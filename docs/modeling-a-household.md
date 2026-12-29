@@ -106,7 +106,8 @@ the mortgage's scheduled payment.
 A `renew_mortgage` event keeps the same cap and usage by default. New `prepayment_privilege` terms
 start at zero usage and use the balance immediately before renewal as their default basis. Pass
 `prepayment_privilege: uncapped` to end the cap at renewal. A refinance starts a new loan and
-clears the previous cap.
+clears the previous cap. It carries mortgage insurance if the old loan did (`pmi`) and the balance is over 80% of the
+home's value; set the event's `pmi: true` when the old loan's had been cancelled, or `pmi: false` when the new lender pays it.
 
 Use a `bridge_line` under `debts` for approved, short-term credit secured by an existing
 home. Set the `home` id, `credit_limit`, and annual `rate_pct`. A `draw_bridge` event deposits

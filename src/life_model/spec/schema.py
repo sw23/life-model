@@ -2442,7 +2442,7 @@ class Mortgage(_LoanTerms):
     pmi: bool = spec_field(
         True,
         description="False: the loan carries no private mortgage insurance (already cancelled, lender-paid). A "
-        "refinance event keeps it false.",
+        "refinance event keeps it false unless its own pmi is true.",
         core="Mortgage.pmi",
     )
     pmi_monthly: NonNegativeMoney | None = spec_field(
@@ -4066,7 +4066,7 @@ class RefinanceEvent(EventBase):
     refinance without ``rate_pct`` takes the economy's market mortgage rate of the event's month
     (``economy.mortgage_rate``)."""
 
-    _OMIT_WHEN_NONE = ("rate_pct",)
+    _OMIT_WHEN_NONE = ("rate_pct", "pmi")
 
     action: Literal["refinance"]
     debt: Identifier = spec_field(description="Id of the home (its mortgage) or of the car / student loan.")
@@ -4089,6 +4089,12 @@ class RefinanceEvent(EventBase):
     cash_out_for_improvements: bool = spec_field(
         False,
         description="The cash-out pays for improvements to the home (acquisition debt: its interest is deductible).",
+    )
+    pmi: bool | None = spec_field(
+        None,
+        description="Whether a mortgage's new loan carries private mortgage insurance while it is over 80% of the home's "
+        "value. Unset: as the old loan (its pmi). Set true when the old loan's PMI had been cancelled "
+        "(pmi: false) and the new one needs it; false for a lender-paid policy.",
     )
 
     @model_validator(mode="after")

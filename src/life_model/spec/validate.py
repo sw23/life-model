@@ -2646,6 +2646,8 @@ class _SpecChecker:
                     self.error(f"{path}.debt", f"home {event.debt!r} has no mortgage to refinance", code="invalid")
                 elif not isinstance(target, s.Home) and event.rate_compounding != "monthly":
                     self.error(f"{path}.rate_compounding", "Only a mortgage refinance can use a semiannual quote.")
+                elif not isinstance(target, s.Home) and event.pmi is not None:
+                    self.error(f"{path}.pmi", "Only a mortgage carries private mortgage insurance.")
                 elif not isinstance(target, s.Home) and event.rate_pct is None:
                     self.error(
                         f"{path}.rate_pct",

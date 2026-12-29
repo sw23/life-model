@@ -1138,12 +1138,14 @@ class Mortgage(Loan):
         cash_out: float = 0.0,
         cash_out_for_improvements: bool = False,
         rate_compounding: MortgageRateCompounding = "monthly",
+        pmi: bool | None = None,
     ) -> float:
         """Refinance (see :meth:`Loan.refinance`). A cash-out beyond the old balance is home-equity
         debt (its interest not deductible after 2017) unless ``cash_out_for_improvements`` (it then
         adds to the home's cost basis as an improvement and is acquisition debt). ``rate_compounding``
         is the new quote's convention; a semiannual quote is converted to the monthly equivalent. The lender's
-        appraisal is the home's value now (:attr:`appraised_value`)."""
+        appraisal is the home's value now (:attr:`appraised_value`). ``pmi`` is whether the new loan carries mortgage
+        insurance while its loan-to-value calls for it (None: as the old loan did)."""
         self._cash_out_for_improvements = cash_out_for_improvements
         new_principal = self._refinance(
             MonthlyInterest(rate_pct, rate_compounding),
@@ -1156,6 +1158,8 @@ class Mortgage(Loan):
         self._renewal_baseline = None
         self._renewal_opening_payments = 0
         self.prepayment_privilege = None  # A refinance creates a new loan with a new contract.
+        if pmi is not None:
+            self.pmi = pmi
         self.pmi_monthly = None  # The old loan's premium: the new one's is the configured rate of its balance.
         if self.home is not None:
             self.appraised_value = self.home.home_value

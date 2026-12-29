@@ -1012,7 +1012,7 @@ Builds: `Mortgage`.
 | `grandfathered_debt` | number (optional) | money | — | `Mortgage.grandfathered_debt` | The part of the balance still under an earlier interest-deduction limit, on a loan refinanced or renewed since. Unset: figured from the month the loan was taken out. |
 | `prepayment_privilege` | [MortgagePrepaymentPrivilege](#mortgageprepaymentprivilege) (optional) |  | — | `Mortgage.prepayment_privilege` | Optional contract cap on lump sums. |
 | `escrow_monthly` | number (optional) | money/month | — | `Mortgage.escrow_monthly` | Escrow included in payment_monthly (subtracted: the home's expenses pay tax and insurance). |
-| `pmi` | boolean |  | `True` | `Mortgage.pmi` | False: the loan carries no private mortgage insurance (already cancelled, lender-paid). A refinance event keeps it false. |
+| `pmi` | boolean |  | `True` | `Mortgage.pmi` | False: the loan carries no private mortgage insurance (already cancelled, lender-paid). A refinance event keeps it false unless its own pmi is true. |
 | `pmi_monthly` | number (optional) | money/month | — | `Mortgage.pmi_monthly` | The statement's PMI premium (instead of the configured rate times the balance). PMI ends at 80% of the home's original value (by request; see appraised_value), 78% by the original schedule, or the term's midpoint. A refinance event ends this premium: the new loan's is the configured rate. |
 | `appraised_value` | number (optional) | money | — | `Mortgage.appraised_value` | What the home was appraised at for this loan, when it refinanced an earlier one: PMI is measured against it instead of purchase_price. A refinance event sets it to the home's value. |
 
@@ -1833,6 +1833,7 @@ Refinance a mortgage (``debt`` is the home's id) or a car or student loan: a new
 | `finance_costs` | boolean |  | `False` |  | Roll the costs into the new loan (else paid in cash). |
 | `cash_out` | number | money | `0.0` |  | Cash taken out above the balance. |
 | `cash_out_for_improvements` | boolean |  | `False` |  | The cash-out pays for improvements to the home (acquisition debt: its interest is deductible). |
+| `pmi` | boolean (optional) |  | — |  | Whether a mortgage's new loan carries private mortgage insurance while it is over 80% of the home's value. Unset: as the old loan (its pmi). Set true when the old loan's PMI had been cancelled (pmi: false) and the new one needs it; false for a lender-paid policy. |
 
 ## MortgageRenewalEvent
 

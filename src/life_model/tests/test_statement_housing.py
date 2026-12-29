@@ -392,6 +392,18 @@ class TestRefinance(unittest.TestCase):
         home.mortgage.refinance(6.0, term_years=30)
         self.assertFalse(home.pmi_active())
 
+    def test_a_refinance_can_say_whether_the_new_loan_is_insured(self):
+        for old, new, insured in ((False, True, True), (False, None, False), (True, False, False), (True, None, True)):
+            with self.subTest(old=old, new=new):
+                home = self._insured(270000, value=300000)
+                home.mortgage.pmi = old
+                home.mortgage.refinance(6.0, term_years=30, pmi=new)  # 90% of the appraisal
+                self.assertEqual(home.pmi_active(), insured)
+        home = self._insured(230000, value=300000)
+        home.mortgage.pmi = False
+        home.mortgage.refinance(6.0, term_years=30, pmi=True)  # 77%: none is needed
+        self.assertFalse(home.pmi_active())
+
     def test_a_loan_refinanced_before_the_run_gives_its_appraisal(self):
         mortgage = Mortgage(original_amount=270000, term_years=30, rate_pct=6.0, appraised_value=400000)
         home = _home(_person(_model()), mortgage, price=300000, current_value=500000)
