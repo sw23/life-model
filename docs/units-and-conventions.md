@@ -143,7 +143,9 @@ Defaults differ between the spec and the core: the spec's spending `growth_pct` 
   rest of the first year, `age + 1` the year after). An event `at: {age: A}` fires in the month the
   person turns `A` (see [Ages](#ages) below).
 - `retirement_age` may be fractional (`59.5`); every job stops after the paycheck of the month it is
-  reached. Social Security claiming (`claim_age`, 62-70) defaults to the retirement age.
+  reached. Social Security claiming (`claim_age`, 62-70) defaults to the retirement age. A widow(er)'s
+  benefit does not wait for that claim: it starts the month after the death, or at 60 (`survivor_claim_age` puts it
+  off), if both spouses have a `social_security` entry.
 - Years are inclusive: a run covers `start_year` (from `meta.start`'s month, default January)
   through `end_year`'s December, `end_year - start_year + 1` reporting years. Output rows describe
   the year's flows and its year-end balances.

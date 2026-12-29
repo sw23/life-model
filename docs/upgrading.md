@@ -77,6 +77,17 @@ country's region field), in place of a model per country. The entries themselves
   before, it was lost at the year end. A loss also reduces the income that later years' qualified business income
   deduction is figured on, even when wages absorbed the loss itself, so those owners can owe a little more. State tax
   follows the federal income, and the limit on a very large loss in the year it happens (§461(l)) is not modeled.
+- **A widow(er)'s Social Security benefit** follows the law. It was fixed at the deceased's benefit at the claim age
+  they had planned, and paid only from the survivor's own claim. Now:
+  - it starts the month after the death, or at 60, without the survivor's own claim. `survivor_claim_age` puts it off;
+  - a spouse who died before claiming leaves their benefit at full retirement age, with the delayed credits earned by then;
+  - it rises with every cost-of-living adjustment;
+  - it is reduced, by up to 28.5%, when it starts before the survivor's full retirement age;
+  - when the deceased had claimed early, it is at most the larger of what they would be getting and 82.5% of their
+    benefit at full retirement age;
+  - the earnings test applies to it, and remarrying before 60 ends it for as long as that marriage lasts.
+
+  In Python, `SocialSecurity.survivor_benefits` replaces `survivor_pia_floor`, and `survivor_floor` is read-only.
 - **The final return of someone who died** is now filed whenever they are not on a surviving spouse's joint return, and
   the spouse or heir who inherits pays it. Before, a couple filing separate returns paid no income tax on the deceased
   spouse's last year. An heir reported an unmarried person's last year as their own income, at their own rates, without

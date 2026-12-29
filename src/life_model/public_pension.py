@@ -310,6 +310,12 @@ class PublicPensionDefaults:
             return True
         return own + totalized_periods(self, person, year) >= self.minimum_years  # type: ignore[arg-type]
 
+    def grant_survivor(self, claim: Any, deceased: Any) -> None:
+        """Give ``claim``, the surviving spouse's, its survivor benefit at the death of ``deceased``'s owner: by default a
+        floor on the monthly benefit once it starts, fixed at :meth:`survivor`. A program whose survivor benefit changes
+        later, or starts on its own, overrides this."""
+        claim.survivor_floor = max(claim.survivor_floor, self.survivor(deceased))  # type: ignore[attr-defined]
+
     def benefit_for_periods(self, claim: Any, periods: float) -> float | None:
         """The program's monthly benefit for ``claim`` had the person ``periods`` years of record, for a totalized
         benefit; None: the program's formula is proportional to its own periods (the benefit on the combined periods,

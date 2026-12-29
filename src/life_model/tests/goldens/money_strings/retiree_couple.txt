@@ -13,12 +13,12 @@ Year  Income   Taxes  Spending  Housing  Bank Balance  Debt   Net Worth
 2036      $0  $6,160  $124,211  $33,994      $450,243    $0  $1,074,214
 2037      $0      $0  $242,981  $34,314      $335,160    $0    $992,445
 2038      $0  $5,263  $241,464  $34,908      $192,015    $0    $867,562
-2039      $0  $5,275   $78,592  $36,390      $167,896    $0    $780,627
-2040      $0  $4,838   $79,028  $36,447      $141,780    $0    $738,632
-2041      $0  $4,715   $83,511  $38,484      $111,689    $0    $697,331
-2042      $0  $4,665   $85,662  $39,145       $79,700    $0    $595,727
-2043      $0  $4,064   $91,475  $41,084       $41,031    $0    $462,488
-2044      $0  $3,326   $95,321  $42,716            $0    $0    $500,236
+2039      $0  $5,402   $78,592  $36,390      $170,201    $0    $782,932
+2040      $0  $4,978   $79,028  $36,447      $146,506    $0    $743,357
+2041      $0  $4,900   $83,511  $38,484      $119,536    $0    $705,178
+2042      $0  $4,864   $85,662  $39,145       $90,758    $0    $606,785
+2043      $0  $4,282   $91,475  $41,084       $55,492    $0    $476,949
+2044      $0  $3,422   $95,321  $42,716       $14,535    $0    $518,411
 2045      $0      $0        $0       $0            $0    $0          $0
 2046      $0      $0        $0       $0            $0    $0          $0
 2047      $0      $0        $0       $0            $0    $0          $0
@@ -34,7 +34,7 @@ Year  Income   Taxes  Spending  Housing  Bank Balance  Debt   Net Worth
 
 Retiree couple: 2026-2056, seed 1, nominal dollars
 final net worth (2056): $0
-totals: income $0, taxes $77,637, spending $2,119,116, housing $510,990, interest paid $0
+totals: income $0, taxes $78,602, spending $2,119,116, housing $510,990, interest paid $0
 net worth peak: $1,661,973 in 2029 (nominal); $1,549,971 in 2027 (start-year dollars)
 lowest cash (year-end bank balance): $0 in 2027 (nominal); $0 in 2027 (start-year dollars)
 shortfall years (bills carried as debt): none
@@ -141,8 +141,8 @@ All amounts in nominal dollars.
 
 ## Income
 - benefit from Example County pension (Pat): $14,897
-- benefit from Social Security (Pat): $56,847
-- interest from Community Bank (Pat): $2,441
+- benefit from Social Security (Pat): $59,352
+- interest from Community Bank (Pat): $2,496
 
 ## Growth and other inflows
 - growth (market): $6,132
@@ -154,24 +154,24 @@ All amounts in nominal dollars.
 - spending: medical: $3,641
 - premium: medicare premium: $5,762
 - housing: rent: Two-bedroom rental: $36,447
-- taxes: $4,838 (see the returns below)
+- taxes: $4,978 (see the returns below)
 
 ## How they were paid
-- from cash on hand (income and bank balances): $122,313
+- from cash on hand (income and bank balances): $122,453
 
 ## Savings moves
 - rmd: 2040 required minimum distribution → Pat's BankAccount (Community Bank): $22,012
 
 ## Tax returns
 ### Pat (single, FL)
-- total income $72,558, adjustments $0, AGI $72,558
-- standard deduction $29,050 → taxable income $43,508
-- federal: ordinary $4,838 + preferential $0 + NIIT $0 − credits (none) + penalties (none) = $4,838
-- state $0, Social Security $0, Medicare $0; total $4,838
-- marginal rate 12%, effective federal rate 6.7%
+- total income $73,725, adjustments $0, AGI $73,725
+- standard deduction $29,050 → taxable income $44,675
+- federal: ordinary $4,978 + preferential $0 + NIIT $0 − credits (none) + penalties (none) = $4,978
+- state $0, Social Security $0, Medicare $0; total $4,978
+- marginal rate 12%, effective federal rate 6.8%
 
 ## Net worth
-- $780,627 → $738,632 (-$41,996): inflows $80,317, outflows $122,313
+- $782,932 → $743,357 (-$39,575): inflows $82,878, outflows $122,453
 
 ## Events
 - [note] Pat donated $2,000 to Food Bank
@@ -278,10 +278,8 @@ All amounts in nominal dollars.
 2043-12 Pat took a $11,218 required minimum distribution from Pat's TraditionalIRA
 2043-12 Pat took a $8,883 required minimum distribution from Pat's TraditionalIRA
 2044-01 Pat donated $2,000 to Food Bank
-2044-12 Pat sold $314 of Pat's BrokerageAccount (Example Brokerage) to pay 2044-12 bills
-2044-12 Pat sold $3,326 of Pat's BrokerageAccount (Example Brokerage) to fund 2044 taxes
 2044-12 Pat took a $9,372 required minimum distribution from Pat's TraditionalIRA
 2044-12 Pat took a $7,421 required minimum distribution from Pat's TraditionalIRA
 2045-01 Pat died at age 87
-2045-01 Pat's estate paid $8,659 in end-of-life costs (funeral + final medical)
+2045-01 Pat's estate paid $23,498 in end-of-life costs (funeral + final medical)
 2045-01 Pat's estate had no beneficiary; assets dissolved

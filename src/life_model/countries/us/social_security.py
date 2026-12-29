@@ -9,7 +9,7 @@
 person's claim on it is :class:`~life_model.countries.us.agents.social_security.SocialSecurity`, whose constructor and spec
 fields (``people[].social_security``) are the program's U.S. spelling: the claim age, the earnings history
 (the coverage record's statement years), and ``pia_override_monthly``, the program's statement estimate. The
-benefit math (the AIME and PIA, the early reduction and delayed credits, the spousal benefit, the survivor floor,
+benefit math (the AIME and PIA, the early reduction and delayed credits, the spousal and survivor benefits,
 the earnings test and the COLAs) stays on the claim; the program reads it from there.
 
 **The coverage record** is a :class:`~life_model.public_pension.CoverageRecord` of
@@ -194,8 +194,18 @@ class USSocialSecurity(PublicPensionDefaults):
         return claim.spousal_amount()
 
     def survivor(self, deceased: Any) -> float:
-        """The survivor floor: the deceased's benefit (``get_pia``), an approximation of the survivor benefit."""
-        return deceased.get_pia()
+        """The widow(er)'s benefit this month at the survivor's full retirement age, for a death this month
+        (``SocialSecurity.survivor_amounts``)."""
+        from .agents.social_security import _to_the_dime
+
+        model = deceased.person.model
+        pia = deceased.primary_insurance_amount(model.year)
+        return _to_the_dime(min(deceased.survivor_amounts(pia, (model.year, model.month))))
+
+    def grant_survivor(self, claim: Any, deceased: Any) -> None:
+        """Start the widow(er)'s benefit on the deceased's record, figured each month from then on
+        (:class:`~life_model.countries.us.agents.social_security.SurvivorBenefit`)."""
+        claim.add_survivor_benefit(deceased)
 
     def indexation(self, year: int, currency: str | None = None, *, model: Any = None) -> float:
         """The COLA (percent) that applies from ``year``'s December benefit (from the model's economy, when

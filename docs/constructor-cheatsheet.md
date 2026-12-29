@@ -144,7 +144,7 @@ The owner argument links the object to its owner (a `Person`, a `Job`, or the `m
 | `HealthCoverage` (life_model.insurance.coverage) |  | — | `*oop_max_annual=None`, `*coinsurance_pct=None`, `*marketplace=None` |
 | `DisabilityCoverage` (life_model.insurance.coverage) |  | — | `*benefit_pct=None`, `*benefit_max_monthly=None`, `*elimination_months=3`, `*benefit_end_age=None`, `*premiums_pretax=False` |
 | `LongTermCareCoverage` (life_model.insurance.coverage) |  | — | `*elimination_months=3`, `*benefit_growth_pct=0.0`, `*lifetime_benefit_max=None`, `*waive_premium_in_claim=True` |
-| `SocialSecurity` (life_model.countries.us.agents.social_security) | `owner` | `owner` | `claim_age=None`, `earnings_history=None`, `*pia_override_monthly=None`, `*fra_from_birth_year=False`, `*spousal_benefit=False`, `*earnings_test=False` |
+| `SocialSecurity` (life_model.countries.us.agents.social_security) | `owner` | `owner` | `claim_age=None`, `earnings_history=None`, `*pia_override_monthly=None`, `*fra_from_birth_year=False`, `*spousal_benefit=False`, `*earnings_test=False`, `*survivor_claim_age=None` |
 | `Donation` (life_model.charity.donation) | `person` | `person`, `charity_name`, `annual_amount` | `donation_type=DonationType.CASH`, `qualified_charity=True`, `frequency_years=1`, `start_year=None`, `end_year=None` |
 | `ContributionPlan` (life_model.policies) |  | `account` | `*amount_annual=None`, `*pct_of_pay=None`, `*source='bank'`, `*months=12`, `*bucket=None`, `*start=None`, `*end=None` |
 | `SavingsPolicy` (life_model.policies) |  | `*cash_floor` | `*sweep_to=None`, `*source_bank=None`, `*start_year=None`, `*end_year=None` |
