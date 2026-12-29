@@ -13,7 +13,8 @@ withholding policy (``PayrollDeductions(withholding=...)``, :mod:`life_model.cou
   Security) and Medicare (1.45%, plus the Additional Medicare Tax on the employer's wages over the withholding
   threshold, inside the Medicare item as its ``"additional_medicare"`` part);
 * :func:`income_tax_withheld` is federal income tax by IRS Pub. 15-T (the regular wages by the percentage
-  method, supplemental wages at the flat rates) and state income tax by the state pack.
+  method, supplemental wages at the flat rates, or by the aggregate method where the flat rate is not allowed) and state
+  income tax by the state pack.
 
 A job without a withholding policy has nothing withheld (:func:`withholds_from`): its FICA and income tax are
 settled on the return. :func:`record` adds what was withheld to the owner's year of payments
@@ -26,6 +27,7 @@ converts the items to dollars again for the W-2.
 """
 
 from dataclasses import replace
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from ...tax_system import Pay, PayrollCheck, PayrollItem, WithheldTax
@@ -39,8 +41,12 @@ __all__ = ["fica", "income_tax_withheld", "payroll_checks", "record", "withholds
 FEDERAL, SOCIAL_SECURITY, MEDICARE, STATE = "federal_income_tax", "social_security", "medicare", "state_income_tax"
 #: The Additional Medicare Tax part of the Medicare item.
 ADDITIONAL_MEDICARE = "additional_medicare"
+#: The part of the federal income tax item withheld from regular wages.
+ON_REGULAR_WAGES = "regular_wages"
 #: The currency U.S. payroll amounts are figured in.
 USD = "USD"
+#: Less than this is rounding, not tax withheld.
+_CENT = 0.005
 
 
 def _foreign(pay: Pay) -> bool:
@@ -148,7 +154,13 @@ def income_tax_withheld(job: "Job", pay: Pay) -> WithheldTax:
 def _income_tax_withheld_usd(job: "Job", pay: Pay) -> WithheldTax:
     from .filing_unit import unmarried_status
     from .profile import us_filing_status
-    from .tax.payments import federal_withholding, state_withholding_monthly, supplemental_withholding, w4_status
+    from .tax.payments import (
+        aggregate_withholding,
+        federal_withholding,
+        state_withholding_monthly,
+        supplemental_withholding,
+        w4_status,
+    )
 
     policy = job.withholding
     config = job.model.year_config
@@ -156,9 +168,16 @@ def _income_tax_withheld_usd(job: "Job", pay: Pay) -> WithheldTax:
     status = us_filing_status(owner)
     if status.name == "SINGLE":
         status = unmarried_status(owner) or status
+    w4 = w4_status(status)
     # A payment beside the paycheck has no regular wages: the Form W-4's monthly amounts are the paycheck's.
-    federal = 0.0 if pay.separate else federal_withholding(pay.regular, policy, w4_status(status), config)
-    federal += supplemental_withholding(pay.supplemental, pay.prior_supplemental, config)
+    on_regular = 0.0 if pay.separate else federal_withholding(pay.regular, policy, w4, config)
+    aggregate = None
+    if pay.supplemental > 0 and not _flat_rate_allowed(job, pay, on_regular):
+        month_wages = pay.regular + pay.month_regular + pay.month_supplemental
+        aggregate = partial(aggregate_withholding, month_wages=month_wages, policy=policy, status=w4, config=config)
+    federal = on_regular + supplemental_withholding(
+        pay.supplemental, pay.prior_supplemental, config, aggregate=aggregate
+    )
     state = owner.state
     state_tax = state_withholding_monthly(
         pay.regular,
@@ -171,12 +190,42 @@ def _income_tax_withheld_usd(job: "Job", pay: Pay) -> WithheldTax:
     )
     return WithheldTax(
         national=PayrollItem(
-            FEDERAL, federal, system="US", sink="IRS: federal income tax", description="federal income tax withheld"
+            FEDERAL,
+            federal,
+            system="US",
+            sink="IRS: federal income tax",
+            description="federal income tax withheld",
+            parts={ON_REGULAR_WAGES: on_regular},
         ),
         regional=PayrollItem(
             STATE, state_tax, system="US", sink=f"state income tax ({state})", description="state income tax withheld"
         ),
     )
+
+
+def _flat_rate_allowed(job: "Job", pay: Pay, on_regular: float) -> bool:
+    """Whether the flat rate may be used on ``pay``'s supplemental wages: the employer has withheld income tax from the
+    owner's regular wages this year, this paycheck's ``on_regular`` included, or in the year before (26 CFR
+    31.3402(g)-1(a)(7)(i)(C)). Nothing is known of the years before the run."""
+    from .tax.payments import payments_of
+
+    year, company = job.model.year, job.company
+    this_year, last_year = (
+        payments_of(job.owner, y).federal_on_regular_by_employer.get(company, 0.0) for y in (year, year - 1)
+    )
+    if not pay.separate:
+        # A paycheck figured again replaces the one recorded.
+        this_year += on_regular - _booked_on_regular(job)
+    return this_year > _CENT or last_year > _CENT
+
+
+def _booked_on_regular(job: "Job") -> float:
+    """The federal income tax this month's paycheck, if it is booked, had withheld from regular wages, in dollars."""
+    booked = job._booked_this_month()
+    if booked is None:
+        return 0.0
+    amount = sum(i.parts.get(ON_REGULAR_WAGES, 0.0) for i in booked.withheld_items if i.system == "US")
+    return amount if job.currency in (None, USD) else amount * job.model.fx.rate(job.currency, USD)
 
 
 def record(job: "Job", items: "tuple[PayrollItem, ...]") -> None:
@@ -189,12 +238,13 @@ def record(job: "Job", items: "tuple[PayrollItem, ...]") -> None:
     if currency is not None and currency != USD:
         rate = job.model.fx.rate(currency, USD)
     amounts = {item.name: item for item in items}
-    medicare = amounts.get(MEDICARE)
+    federal, medicare = amounts.get(FEDERAL), amounts.get(MEDICARE)
     total_medicare = medicare.employee if medicare is not None else 0.0
     additional = medicare.parts.get(ADDITIONAL_MEDICARE, 0.0) if medicare is not None else 0.0
     payments_for(job.owner, job.model.year).add_withholding(
         job.company,
         federal=_amount(amounts, FEDERAL, rate),
+        federal_on_regular=federal.parts.get(ON_REGULAR_WAGES, 0.0) * rate if federal is not None else 0.0,
         ss=_amount(amounts, SOCIAL_SECURITY, rate),
         medicare=(total_medicare - additional) * rate,
         additional=additional * rate,

@@ -4,7 +4,7 @@
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
 """Tax withheld by one employer over a year: the 2022 and 2023 tables, the wage base and thresholds of a person's jobs
-at one company, and supplemental wages over $1,000,000.
+at one company, supplemental wages over $1,000,000, and when a bonus may be withheld on at the flat rate.
 
 Expected amounts are worked by hand from IRS Pub. 15-T (Worksheet 1A and the annual percentage method tables) and Pub. 15
 sections 7 and 9 of the year; the statute or regulation is named where it settles the case.
@@ -16,7 +16,13 @@ from types import SimpleNamespace
 from ..account.bank import BankAccount
 from ..config.financial_config import default_financial_config
 from ..countries.us.payroll_deductions import PayrollDeductions
-from ..countries.us.tax.payments import W4, FlatWithholding, federal_withholding
+from ..countries.us.tax.payments import (
+    W4,
+    FlatWithholding,
+    aggregate_withholding,
+    federal_withholding,
+    supplemental_withholding,
+)
 from ..lifeevents import LifeEvent, LifeEvents
 from ..model import LifeModel
 from ..people.family import Family
@@ -251,6 +257,78 @@ class TestEmployerPay(unittest.TestCase):
         self.assertEqual(pay.before(second, currency="USD"), (0, 0))
 
 
+class TestFlatRateCondition(unittest.TestCase):
+    """26 CFR 31.3402(g)-1(a)(7)(i)(C): the flat rate needs income tax withheld from the employee's regular wages in the
+    year of the payment or the one before; else the aggregate procedure of (a)(6) is required."""
+
+    def test_nothing_withheld_from_the_salary(self):
+        joint = W4(filing_status=JOINT, dependents_annual=4400)
+        for salary, bonus, w4, expected in (
+            # (5,000 + 6,000) x 12 - 12,900 = 119,100: (2,480 + 12% x (119,100 - 44,100) - 4,400) / 12.
+            (60000, 6000, joint, 590.00),
+            # (1,250 + 5,000) x 12 - 8,600 = 66,400: (5,800 + 22% x (66,400 - 57,900)) / 12.
+            (15000, 5000, W4(), 639.17),
+            # (1,250 + 50,000) x 12 - 8,600 = 606,400: (58,448 + 35% x (606,400 - 263,725)) / 12.
+            (15000, 50000, W4(), 14865.35),
+        ):
+            with self.subTest(salary=salary, bonus=bonus):
+                r = _withheld(2026, {"salary": salary, "bonus": bonus, "withholding": w4})
+                self.assertAlmostEqual(r.federal_income_tax_withheld, expected, places=2)
+
+    def test_the_year_before_counts(self):
+        """Single with no entries, pay is withheld on over $14,600 in 2024, $15,000 in 2025 and $16,100 in 2026."""
+        for first, year, salary, expected in (
+            (2025, 2026, 15600, 1100.00),  # withheld in 2025: the flat 22%
+            (2024, 2025, 14800, 1100.00),  # withheld in 2024
+            # Withheld in 2024 only: (1,233.33 + 5,000) x 12 - 8,600 = 66,200: (5,800 + 22% x 8,300) / 12.
+            (2024, 2026, 14800, 635.50),
+            (2025, 2026, 15000, 639.17),  # in neither year
+        ):
+            with self.subTest(first=first, year=year, salary=salary):
+                r = _withheld(year, {"salary": salary, "bonus": 5000}, first=first)
+                self.assertAlmostEqual(r.federal_income_tax_withheld, expected, places=2)
+
+    def test_another_employers_withholding_does_not_count(self):
+        """(1,000 + 5,000) x 12 - 8,600 = 63,400: (5,800 + 22% x 5,500) / 12 = 584.17."""
+        other = {"salary": 120000, "company": "Other"}
+        salary = _withheld(2026, other, first=2025).federal_income_tax_withheld
+        r = _withheld(2026, other, {"salary": 12000, "bonus": 5000}, first=2025)
+        self.assertAlmostEqual(r.federal_income_tax_withheld - salary, 584.17, places=2)
+
+    def test_an_extra_amount_on_the_w4_is_withholding(self):
+        r = _withheld(2026, {"salary": 15000, "bonus": 5000, "withholding": W4(extra_monthly=10)})
+        self.assertAlmostEqual(r.federal_income_tax_withheld, 120 + 1100, places=2)
+
+    def test_the_part_over_a_million_is_at_the_mandatory_rate(self):
+        """The rest, $1,000,000 with a $1,250 salary: (1,001,250 x 12 - 8,600 = 12,006,400): (192,979.25 + 37% x
+        (12,006,400 - 648,100)) / 12."""
+        r = _withheld(2026, {"salary": 15000, "bonus": 1200000})
+        expected = (192979.25 + 0.37 * (12006400 - 648100)) / 12 + 0.37 * 200000
+        self.assertAlmostEqual(r.federal_income_tax_withheld, expected, places=2)
+
+    def test_pay_cut_in_the_month_of_the_bonus(self):
+        """The raise that would have been withheld on is taken back in the same month, so nothing was withheld from
+        regular wages."""
+
+        def build(person, jobs):
+            def cut():
+                jobs[0].salary.base = 15000
+
+            LifeEvents(person.model, [LifeEvent(2026, "Pay cut", cut, month=3)])
+
+        job = {"salary": 60000, "bonus": 5000, "start_year": "2026-03"}
+        r = _withheld(2026, job, build=build)
+        self.assertAlmostEqual(r.federal_income_tax_withheld, 639.17, places=2)
+
+    def test_functions(self):
+        view = _view(2026)
+        self.assertAlmostEqual(aggregate_withholding(5000, 1250, W4(), "single", view), 639.17, places=2)
+        rest = []
+        amount = supplemental_withholding(300000, 900000, view, aggregate=lambda part: rest.append(part) or 7.0)
+        self.assertEqual(rest, [100000])
+        self.assertAlmostEqual(amount, 7.0 + 0.37 * 200000)
+
+
 class TestStockVest(unittest.TestCase):
     """A vest is paid after the month's paycheck, as supplemental wages of the same employer."""
 
@@ -268,6 +346,11 @@ class TestStockVest(unittest.TestCase):
         self.assertAlmostEqual(r.social_security_withheld, 184500 * 0.062, places=2)
         self.assertAlmostEqual(r.additional_medicare_tax_withheld, (320000 - 200000) * 0.009, places=2)
 
+    def test_aggregate_method(self):
+        """A $10,000 vest and a $1,250 paycheck: 11,250 x 12 - 8,600 = 126,400: (17,966 + 24% x (126,400 - 113,200)) / 12."""
+        r = _withheld(2026, {"salary": 15000}, first=2025, build=self._vest(10000))
+        self.assertAlmostEqual(r.federal_income_tax_withheld, 1761.17, places=2)
+
     def test_the_w4s_monthly_amounts_are_withheld_once_a_month(self):
         """Step 4(c)'s extra amount is for each pay period, and the flat rate disregards the Form W-4
         (26 CFR 31.3402(g)-1(a)(7)(ii))."""
@@ -277,3 +360,22 @@ class TestStockVest(unittest.TestCase):
                 salary = _withheld(2026, job, first=2025).federal_income_tax_withheld
                 r = _withheld(2026, job, first=2025, build=self._vest(10000))
                 self.assertAlmostEqual(r.federal_income_tax_withheld - salary, 2200, places=2)
+
+    def test_a_vest_in_the_month_of_a_bonus(self):
+        """The vest is aggregated with the month's salary and bonus, so the two are withheld on as one
+        payment: (1,250 + 5,000 + 10,000) x 12 - 8,600 = 186,400: (17,966 + 24% x (186,400 - 113,200)) / 12."""
+
+        model = LifeModel(start_year=2025, end_year=2026, checks="strict")
+        person = _person(model)
+        job = _job(person, 15000)
+        StockPlan(job, signon_value=40000, growth_pct=0)
+
+        def grant_bonus():
+            job.salary.bonus_month = 1
+            job.salary.bonus_plan = Bonus(fixed_annual=5000)
+
+        LifeEvents(model, [LifeEvent(2025, "Bonus plan", grant_bonus, month=12)])
+        model.run()
+        self.assertAlmostEqual(
+            model.tax_returns[2026].federal_income_tax_withheld, (17966 + 0.24 * (186400 - 113200)) / 12, places=2
+        )

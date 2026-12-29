@@ -204,7 +204,8 @@ class StockPlan(LifeModelAgent):
       treatment. This needs no code: ``Job.pre_step`` computes contributions off the salary alone.
     * **Withholding follows the job's payroll policy**. Without one (the default) nothing
       is withheld and the year's taxes settle at year end. With one, a vest is supplemental wages:
-      federal tax at the flat supplemental rate (37% past $1,000,000 of the year's supplemental wages),
+      federal tax at the flat supplemental rate (37% past $1,000,000 of the year's supplemental wages; the aggregate
+      method where the employer withheld no income tax from regular wages this year or last),
       Social Security, Medicare and state tax are withheld by selling shares to cover them, so the
       shares (or cash) delivered are the value net of the withholding.
 

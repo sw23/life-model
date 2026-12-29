@@ -168,6 +168,9 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   $200,000 and $1,000,000 threshold for the Additional Medicare Tax and bonuses. On $300,000 from two jobs, $11,439 of
   Social Security tax is withheld in place of $18,600. Two companies still withhold up to the wage base each, and the
   return credits the excess. Jobs are at one company when their `company` is the same name.
+- **A bonus or stock vest from an employer that withheld no income tax from the salary**, this year or last, is withheld on
+  together with the month's salary, as the law requires, not at 22%. On a $5,000 bonus with a $15,000 salary, $639 is
+  withheld in place of $1,100. A run's first year goes by that year alone.
 - **Withholding on a stock vest** no longer takes the monthly extra amount of a Form W-4 or a fixed `amount_monthly` a
   second time in January, and no longer changes the Social Security and Medicare tax of the paycheck before it. With a
   salary of $120,000 and a vest of $200,000, $11,439 of Social Security tax is withheld in place of $10,819.
