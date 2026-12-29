@@ -57,6 +57,7 @@ __all__ = [
     "retirement_income",
     "set_net_operating_loss",
     "set_taxable_social_security",
+    "special_distributions",
     "state_exempt_interest",
     "totals_by_type_and_month",
 ]
@@ -207,7 +208,8 @@ def early_distributions(person: "Person") -> dict[str, float]:
     from an account, ``"conversion"`` to a Roth account, ``"annuity"`` for a qualified annuity's payments for life.
 
     Each entry counts by the owner's exact age in its month. An employer's pension is paid under the plan's own
-    retirement rule and inherited money on a death, so neither is early.
+    retirement rule and inherited money on a death, so neither is early. Money from an HSA is no retirement income at
+    any age (:func:`special_distributions`).
     """
     from ...model import month_index
     from .accounts import federal_retirement_age
@@ -217,7 +219,9 @@ def early_distributions(person: "Person") -> dict[str, float]:
     out: dict[str, float] = {}
     for entry in person.income.legacy_entries():
         annuity = entry.income_type is IncomeType.PENSION and entry.source == "annuity"
-        if not annuity and (entry.income_type is not IncomeType.PRETAX_DISTRIBUTION or entry.source == "inherited"):
+        if not annuity and (
+            entry.income_type is not IncomeType.PRETAX_DISTRIBUTION or entry.source in _SPECIAL_DISTRIBUTIONS
+        ):
             continue
         month = person.model.month if entry.month is None else entry.month
         if month_index(person.model.year, month) - birth >= limit:
@@ -228,6 +232,21 @@ def early_distributions(person: "Person") -> dict[str, float]:
         elif annuity and getattr(entry.origin, "is_annuitized", False):
             kind = "annuity"
         out[kind] = out.get(kind, 0.0) + entry.amount
+    return out
+
+
+#: The sources of taxable distributions that a state may not take for the owner's retirement income: an HSA's (non-medical
+#: ones, and an ended account's value to its heir) and inherited accounts'.
+_SPECIAL_DISTRIBUTIONS = ("hsa", "inherited")
+
+
+def special_distributions(ledger: "IncomeLedger") -> dict[str, float]:
+    """The ledger's taxable distributions from an HSA (``"hsa"``) and from accounts inherited from someone other than a
+    spouse (``"inherited"``)."""
+    out: dict[str, float] = {}
+    for entry in ledger.legacy_entries():
+        if entry.income_type is IncomeType.PRETAX_DISTRIBUTION and entry.source in _SPECIAL_DISTRIBUTIONS:
+            out[entry.source] = out.get(entry.source, 0.0) + entry.amount
     return out
 
 

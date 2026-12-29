@@ -45,6 +45,7 @@ from .income_rules import (
     net_investment_income,
     set_net_operating_loss,
     set_taxable_social_security,
+    special_distributions,
 )
 from .profile import us_profile, us_record
 from .tax.deductions import additional_standard_deduction, charitable_deduction, salt_cap, senior_deduction
@@ -523,14 +524,17 @@ class USFilingUnit:
         self, member: "Person", year: int, draw: float, business: float, inherited: float = 0.0
     ) -> StateMember:
         """``member`` as the state packs read them, with their part of a prospective pre-tax ``draw`` (``inherited`` of
-        it from inherited accounts, never an early distribution) and their ``business`` profit under self-employment
-        tax."""
+        it from inherited accounts) and their ``business`` profit under self-employment tax. What of the draw is
+        inherited or from an HSA is never an early distribution."""
         income = member.income.totals_by_type()
-        early = early_distributions(member)
+        early, special = early_distributions(member), special_distributions(member.income)
         if draw > 0:
+            hsa = person_rules.prospective_hsa_draw(member, draw)
+            special["hsa"] = special.get("hsa", 0.0) + hsa
+            special["inherited"] = special.get("inherited", 0.0) + inherited
             income[IncomeType.PRETAX_DISTRIBUTION] = income.get(IncomeType.PRETAX_DISTRIBUTION, 0.0) + draw
             if member.age_years_fractional < federal_retirement_age(member.model.config):
-                early["withdrawal"] = early.get("withdrawal", 0.0) + draw - inherited
+                early["withdrawal"] = early.get("withdrawal", 0.0) + draw - inherited - hsa
         deductions: dict[str, float] = {}
         for kinds in federal_deductions_by_month(member.income).values():
             for kind, amount in kinds.items():
@@ -545,6 +549,7 @@ class USFilingUnit:
             getattr(member, "birth_year", None),
             income=income,
             early_distributions=early,
+            special_distributions=special,
             federal_deductions=deductions,
             payroll_tax=payroll_tax,
         )

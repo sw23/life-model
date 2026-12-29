@@ -302,6 +302,17 @@ contributions come out untaxed first, and leaves out a 401(k) paid under the
 plan's own earlier retirement age; the model tracks neither, so it taxes the whole
 distribution.
 
+**Health savings accounts.** What the federal return taxes of an HSA (withdrawals
+that are not for medical costs, and an account's value to an heir) is not retirement
+income to any state, at any age: Illinois and Pennsylvania tax it, and no exclusion
+covers it. California and New Jersey, which taxed the contributions, leave it out
+(`hsa_distributions_taxable: false`).
+
+**Inherited accounts.** Money inherited from someone other than a spouse counts as
+the heir's retirement income, except in Michigan
+(`inherited_is_retirement_income: false`), where only a surviving spouse may
+subtract it.
+
 **Income limits.** `income_limits_on` says which income the pack's limits, bands
 and phase-outs read: `federal_agi` (the default), or `state_income`, the state's
 own total, without Social Security and Treasury interest (New Jersey, Ohio).
@@ -334,21 +345,24 @@ charge no tax, Maryland's subtraction for couples with two incomes, Indiana's
 $500 more at 65 under $40,000 of income and $1,500 more in a child's first
 year, Missouri's federal income tax deduction and per-spouse computation (its
 joint rows double the thresholds), Arizona's dependent credit phase-out and
-public pension subtraction, Maryland's 2% capital gain surtax, California's tax
-on what an HSA earns, New Jersey's on benefits other than an HSA bought by salary
-reduction, and Pennsylvania's and New Jersey's rule that a business loss offsets
-no other income. Arizona's share of a long-term gain is taken of what a
-short-term loss leaves of it, where the form does not net the two. Georgia's
-retirement exclusion is applied to retirement income only (the state also lets
-it cover investment income and $5,000 of wages). Pack items marked
-`TODO(verify)` in the YAML are 2026 amounts the states had not published by
-October 2026.
+public pension subtraction, Maryland's 2% capital gain surtax, California's and
+New Jersey's tax on what an HSA earns, New Jersey's on an employer's HSA
+contributions and on benefits other than an HSA bought by salary reduction, and
+Pennsylvania's and New Jersey's rule that a business loss offsets no other
+income.
+Michigan taxes 401(k) savings that the employer did not match; the model
+subtracts every 401(k) withdrawal as retirement income. Arizona's share of a
+long-term gain is taken of what a short-term loss leaves of it, where the form
+does not net the two. Georgia's retirement exclusion is applied to retirement
+income only (the state also lets it cover investment income and $5,000 of
+wages). Pack items marked `TODO(verify)` in the YAML are 2026 amounts the
+states had not published by October 2026.
 
 **State withholding** (with `payroll.withholding`): the pack's tax on each
 paycheck's taxable wages annualized (with the 401(k) deferral where the state
-taxes it), a twelfth a month; bonuses and RSU vests at
-the flat rate or the marginal rate at the annualized wages. An approximation of
-each state's own withholding formula.
+taxes it), a twelfth a month;
+bonuses and RSU vests at the flat rate or the marginal rate at the annualized
+wages. An approximation of each state's own withholding formula.
 
 ## Withholding, estimated tax and the premium tax credit
 

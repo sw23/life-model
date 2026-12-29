@@ -16,13 +16,14 @@ import life_model
 
 from ..account.bank import BankAccount
 from ..config.financial_config import FinancialConfig
+from ..countries.us.agents.hsa import HealthSavingsAccount
 from ..countries.us.agents.traditional_ira import TraditionalIRA
 from ..countries.us.income_rules import early_distributions
 from ..countries.us.tax.federal import FilingStatus
 from ..countries.us.tax.state import StateHousehold, StateMember, part_year_state_tax_detail, state_income_tax_detail
 from ..model import LifeModel
 from ..people.family import Family
-from ..people.person import Person, Spending
+from ..people.person import MortalityMode, Person, Spending
 from ..tax.income import IncomeEntry
 from ..tax.income import IncomeType as T
 
@@ -31,11 +32,12 @@ SEPARATE, HEAD = FilingStatus.MARRIED_FILING_SEPARATELY, FilingStatus.HEAD_OF_HO
 CONFIGS = {year: FinancialConfig().for_year(year) for year in (2025, 2026, 2028, 2029)}
 
 
-def member(age, year, *, early=None, **income):
+def member(age, year, *, early=None, special=None, **income):
     """A member of ``age`` at the end of ``year`` with ``income`` by type name."""
     totals = {T[name]: float(amount) for name, amount in income.items()}
     retirement = totals.get(T.PENSION, 0.0) + totals.get(T.PRETAX_DISTRIBUTION, 0.0)
-    return StateMember(age, retirement, year - age, income=totals, early_distributions=early or {})
+    return StateMember(age, retirement, year - age, income=totals, early_distributions=early or {},
+                       special_distributions=special or {})  # fmt: skip
 
 
 def state_return(state, *members, status=None, year=2025, children=0):
@@ -209,6 +211,102 @@ class TestEarlyDistributionsOnTheLedger(unittest.TestCase):
         older = self._person("1955-01")
         TraditionalIRA(older, balance=100000)
         self.assertEqual(older.get_income_taxes_due(30000).state, 0)
+
+
+class TestHealthSavingsAccounts(unittest.TestCase):
+    """What the federal return taxes of an HSA (IRC 223(f)) is no retirement income. 35 ILCS 5/203(a)(2)(F) subtracts
+    amounts under IRC 402, 403 and 406-408 only; 72 P.S. 7303(a)(6) and PA Schedule A line 14 tax it as interest; MCL
+    206.30(8) does not list it. 2025 Schedule CA (540), line 8f: "not taxable for California purposes"."""
+
+    def test_no_state_takes_it_for_retirement_income(self):
+        for state, expected in (
+            ("IL", 0.0495 * (20000 - 3850)),  # 2,850 and 1,000 at 65
+            ("PA", 0.0307 * 20000),
+            ("GA", 0.0519 * (20000 - 12000)),
+        ):
+            with self.subTest(state=state):
+                owner = member(66, 2025, special={"hsa": 20000}, PRETAX_DISTRIBUTION=50000)
+                without = member(66, 2025, PRETAX_DISTRIBUTION=30000)
+                self.assertEqual(state_return(state, without).tax, 0)
+                self.assertAlmostEqual(state_return(state, owner).tax, expected)
+
+    def test_a_state_that_taxed_the_contributions_does_not_tax_it(self):
+        for state in ("CA", "NJ"):
+            with self.subTest(state=state):
+                owner = member(61, 2025, special={"hsa": 20000}, PRETAX_DISTRIBUTION=20000, WAGES=60000)
+                expected = state_return(state, member(61, 2025, WAGES=60000))
+                self.assertAlmostEqual(state_return(state, owner).taxable_income, expected.taxable_income)
+
+    def test_in_two_states(self):
+        # Half of the year's 30,000, a third of it from the HSA, in Illinois: 5,000 of its 10,000 base.
+        half = {T.PRETAX_DISTRIBUTION: 15000.0}
+        owner = member(66, 2025, special={"hsa": 10000}, PRETAX_DISTRIBUTION=30000)
+        detail = part_year_state_tax_detail(
+            {"IL": dict(half), "TX": dict(half)}, SINGLE, 30000, CONFIGS[2025],
+            household=StateHousehold(30000, members=(owner,)),
+        )  # fmt: skip
+        self.assertAlmostEqual(detail.tax, 0.0495 * (10000 - 3850) / 2)
+
+    def test_withdrawn_for_the_bills(self):
+        # The draw is sized for the state's tax too: nothing is left unpaid.
+        hsa = {"kind": "hsa", "id": "hsa", "balance": 200000, "growth_pct": 0}
+        for state, rate, exempt in (("IL", 0.0495, 3850), ("PA", 0.0307, 0)):
+            with self.subTest(state=state):
+                result = run_spec(state, {"age": 67, "cash": 0, "accounts": [ira(10000), hsa],
+                                          "spending": {"amount_annual": 60000}})  # fmt: skip
+                (found,) = result.tax_returns.values()
+                drawn = found.other_income_by_source["hsa"]
+                self.assertGreater(drawn, 50000)
+                self.assertAlmostEqual(found.state_tax, rate * (drawn - exempt))
+                self.assertLess(result.model_frame["Debt"].max(), 1.0)
+
+    def test_an_heirs_income_from_an_hsa(self):
+        # The account ends at the death and is the heir's income (IRC 223(f)(8)(B)): 3.07% of 100,000 at any age.
+        for age in (45, 70):
+            with self.subTest(age=age):
+                model = LifeModel(start_year=2026, end_year=2026)
+                family = Family(model)
+                heir = Person(family, "Kim", age, 100, Spending(model, 0), state="PA")
+                owner = Person(family, "Pat", 80, 60, Spending(model, 0), birth="1946-01", state="PA",
+                               mortality_mode=MortalityMode.FIXED_AGE, death_age=80)  # fmt: skip
+                for person in (heir, owner):
+                    BankAccount(person, company="Bank", balance=0, interest_pct=0)
+                HealthSavingsAccount(owner, balance=100000, growth_pct=0)
+                (found,) = [r for r in model.run().tax_returns.values() if "Kim" in r.member_names]
+                self.assertAlmostEqual(found.other_income_by_source["hsa"], 100000)
+                self.assertAlmostEqual(found.state_tax, 3070.00)
+
+
+class TestInheritedAccountsInMichigan(unittest.TestCase):
+    """MCL 206.30(8)(c): benefits "received by a surviving spouse" qualify; those "received by a surviving child are not
+    deductible"."""
+
+    def test_no_subtraction(self):
+        # 4.25% of 40,000 less the exemption: 5,800 in 2025, 5,900 in 2026. The heir's own IRA is still subtracted.
+        for year, exemption in ((2025, 5800), (2026, 5900)):
+            with self.subTest(year=year):
+                heir = member(64, year, special={"inherited": 40000}, PRETAX_DISTRIBUTION=55000)
+                self.assertAlmostEqual(state_return("MI", heir, year=year).tax, 0.0425 * (40000 - exemption))
+
+    def test_other_states_exempt_it(self):
+        # PA-40 instructions: paid "to the ... designated beneficiary ... because of the participant's death".
+        for state in ("IL", "PA"):
+            heir = member(45, 2025, special={"inherited": 40000}, PRETAX_DISTRIBUTION=40000)
+            self.assertEqual(state_return(state, heir).tax, 0)
+
+    def test_in_a_run(self):
+        inherited = {"kind": "inherited_pretax", "id": "i", "balance": 400000, "decedent_name": "Q", "growth_pct": 0}
+        result = run_spec("MI", {"age": 64, "accounts": [inherited]}, year=2026)
+        self.assertAlmostEqual(state_tax(result, 2026), 0.0425 * (40000 - 5900))
+
+    def test_a_draw_on_it_for_the_bills(self):
+        inherited = {"kind": "inherited_pretax", "id": "i", "balance": 400000, "decedent_name": "Q", "growth_pct": 0}
+        result = run_spec("MI", {"age": 64, "cash": 0, "accounts": [inherited],
+                                 "spending": {"amount_annual": 60000}}, year=2026)  # fmt: skip
+        (found,) = result.tax_returns.values()
+        self.assertGreater(found.agi, 60000)
+        self.assertAlmostEqual(found.state_tax, 0.0425 * (found.agi - 5900))
+        self.assertLess(result.model_frame["Debt"].max(), 1.0)
 
 
 class TestIncomeTests(unittest.TestCase):

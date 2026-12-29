@@ -463,28 +463,32 @@ def _pretax_draw_sources(person: "Person") -> list[tuple[float, float, float]]:
     """``(balance, taxable_fraction, penalty_rate)`` for each pre-tax source, in draw order: inherited
     accounts (:func:`_inherited_draw_sources`), pre-tax 401ks, after-tax 401k buckets (the earnings share is taxable),
     Traditional IRAs (pro rata to basis; 10% before 59.5), then HSAs as non-medical distributions (20% before 65)."""
+    hsas = person.hsas
+    hsa_penalty = person._kind_penalty_rate(type(hsas[0]).kind) if hsas else 0.0
+    sources = [*_draw_sources_before_hsas(person), (sum(a.balance for a in hsas), 1.0, hsa_penalty)]
+    # Then each registered account the waterfall draws as tax-deferred, by its own country's treatment.
+    for account in person.registered_in("tax_deferred"):
+        sources.append(_registered_source(account, person, person.model.year))
+    return sources
+
+
+def _draw_sources_before_hsas(person: "Person") -> list[tuple[float, float, float]]:
+    """The sources of :func:`_pretax_draw_sources` that are drawn before the HSAs."""
     from .agents.traditional_ira import ira_basis_ratio
 
     # Each source's penalty rate is its kind's treatment's (the U.S.: §72(t) before 59.5, §223(f)(4) before 65).
     retirement_penalty = person._kind_penalty_rate(US_401K)
     accounts = person.all_retirement_accounts
     iras = person.traditional_iras
-    hsas = person.hsas
     ira_penalty = person._kind_penalty_rate(type(iras[0]).kind) if iras else retirement_penalty
-    hsa_penalty = person._kind_penalty_rate(type(hsas[0]).kind) if hsas else 0.0
     after_tax = sum(a.after_tax_balance for a in accounts)
     after_tax_earnings = sum(a.after_tax_balance * a.after_tax_earnings_fraction for a in accounts)
-    sources = [
+    return [
         *_inherited_draw_sources(person),
         (sum(a.pretax_balance for a in accounts), 1.0, retirement_penalty),
         (after_tax, after_tax_earnings / after_tax if after_tax > 0 else 0.0, retirement_penalty),
         (sum(a.balance for a in iras), 1.0 - ira_basis_ratio(person), ira_penalty),
-        (sum(a.balance for a in hsas), 1.0, hsa_penalty),
     ]
-    # Then each registered account the waterfall draws as tax-deferred, by its own country's treatment.
-    for account in person.registered_in("tax_deferred"):
-        sources.append(_registered_source(account, person, person.model.year))
-    return sources
 
 
 def _inherited_draw_sources(person: "Person") -> list[tuple[float, float, float]]:
@@ -499,6 +503,15 @@ def _inherited_draw_sources(person: "Person") -> list[tuple[float, float, float]
 def inherited_taxable_capacity(person: "Person") -> float:
     """The part of :func:`pretax_taxable_capacity` in the person's inherited accounts."""
     return sum(balance * fraction for balance, fraction, _penalty in _inherited_draw_sources(person))
+
+
+def prospective_hsa_draw(person: "Person", amount: float) -> float:
+    """The part of a settlement draw producing ``amount`` of taxable income that would come from the person's HSAs."""
+    held = sum(account.balance for account in person.hsas)
+    if held <= 0:
+        return 0.0
+    before = sum(balance * fraction for balance, fraction, _penalty in _draw_sources_before_hsas(person))
+    return min(held, max(0.0, amount - before))
 
 
 def prospective_penalty(person: "Person", amount: float) -> float:

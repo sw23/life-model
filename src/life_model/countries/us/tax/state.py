@@ -165,6 +165,9 @@ class StateMember:
     #: The part of ``retirement_income`` distributed before 59 1/2, by the kinds of a pack's
     #: ``early_distributions_taxed`` (:func:`~life_model.countries.us.income_rules.early_distributions`).
     early_distributions: "Mapping[str, float]" = field(default_factory=dict)
+    #: The part of ``retirement_income`` from an HSA (``hsa``) and from accounts inherited from someone other than a
+    #: spouse (``inherited``): :func:`~life_model.countries.us.income_rules.special_distributions`.
+    special_distributions: "Mapping[str, float]" = field(default_factory=dict)
     #: The federal deductions and exclusions a state may not allow, already out of ``income``, by the kinds of a pack's
     #: ``federal_deductions_disallowed``
     #: (:func:`~life_model.countries.us.income_rules.federal_deductions_by_month`).
@@ -199,9 +202,17 @@ class StateHousehold:
         return self.children + self.other_dependents
 
 
-def _taxed_early(pack: "StateTaxPack", member: StateMember) -> float:
-    """The member's distributions before 59 1/2 that the state does not treat as retirement income."""
-    return sum(member.early_distributions.get(kind, 0.0) for kind in pack.early_distributions_taxed)
+def _hsa(member: StateMember) -> float:
+    return member.special_distributions.get("hsa", 0.0)
+
+
+def _not_retirement(pack: "StateTaxPack", member: StateMember) -> float:
+    """The member's distributions that the state does not treat as retirement income: from an HSA, those before 59 1/2
+    and those from an inherited account, by the pack."""
+    amount = _hsa(member) + sum(member.early_distributions.get(kind, 0.0) for kind in pack.early_distributions_taxed)
+    if not pack.inherited_is_retirement_income:
+        amount += member.special_distributions.get("inherited", 0.0)
+    return amount
 
 
 def _investment_loss_offset(
@@ -217,12 +228,13 @@ def _state_base(
     totals_by_type: "Mapping[IncomeType, float]",
     pack: "StateTaxPack",
     federal_deductions: "Mapping[str, float]",
-    taxed_early: float = 0.0,
+    not_retirement: float = 0.0,
+    hsa: float = 0.0,
 ) -> tuple[float, float]:
     """``(income, base)``: the income entering the state computation, with the ``federal_deductions`` the pack does not
     allow added back, and what is left after the pack's subtractions (before the retirement exclusion and the
-    deduction). ``taxed_early`` is the part of the retirement income that an exempting state taxes
-    (:func:`_taxed_early`)."""
+    deduction). ``not_retirement`` is the part of the distributions that is not retirement income to the state
+    (:func:`_not_retirement`), and ``hsa`` the part of that from an HSA."""
     treasury = state_exempt_interest(totals_by_type)
     ordinary = sum(totals_by_type.values())
     if pack.federal_deductions_disallowed:
@@ -234,7 +246,9 @@ def _state_base(
     if not pack.retirement_income_taxable:
         for retirement_type in RETIREMENT_INCOME_TYPES:
             base -= totals_by_type.get(retirement_type, 0.0)
-        base += taxed_early
+        base += not_retirement
+    if not pack.hsa_distributions_taxable:
+        base -= hsa
     if not pack.ss_taxable:
         base -= totals_by_type.get(IncomeType.SS_BENEFIT, 0.0)
     if not pack.capital_gains_taxable:
@@ -313,7 +327,7 @@ def _retirement_exclusion(
             continue
         rows = _status_value(pack, rule.share_by_income, filing_status)
         share = 1.0 if rows is None else _share_by_income(rows, limit_income)
-        incomes = [share * max(0.0, m.retirement_income - _taxed_early(pack, m)) for m in eligible]
+        incomes = [share * max(0.0, m.retirement_income - _not_retirement(pack, m)) for m in eligible]
         if rule.applies_to == "any":
             excluded = amount * len(eligible)
         elif rule.per_return:
@@ -324,7 +338,9 @@ def _retirement_exclusion(
         if rule.other_income_earned_limit is not None and earned <= rule.other_income_earned_limit:
             unused = max(0.0, min(amount, share * limit_income) - excluded)
             others = sum(
-                _state_base(m.income, pack, m.federal_deductions)[1] for m in household.members if m not in eligible
+                _state_base(m.income, pack, m.federal_deductions, _not_retirement(pack, m), _hsa(m))[1]
+                for m in household.members
+                if m not in eligible
             )
             excluded += min(unused, max(0.0, base - others - excluded))
         if rule.phaseout_start is not None:
@@ -504,7 +520,11 @@ def state_income_tax_detail(
         )
 
     ordinary, base = _state_base(
-        totals_by_type, pack, household.federal_deductions, sum(_taxed_early(pack, m) for m in household.members)
+        totals_by_type,
+        pack,
+        household.federal_deductions,
+        sum(_not_retirement(pack, m) for m in household.members),
+        sum(_hsa(m) for m in household.members),
     )
     limit_income = _limit_income(pack, household, base)
     exemptions = _exemptions(pack, household, filing_status, limit_income)
@@ -588,7 +608,8 @@ def part_year_state_tax_detail(
     state's share (its base over the whole base, both after the pack's subtractions, between 0 and 1). The
     parts' deductions, exemptions and credits are prorated by the same ratio. States with other part-year
     methods (a separate part-year computation, a proration by days) are approximated by this one. Distributions
-    before 59 1/2 that a state taxes are spread over the year's retirement income.
+    that are not retirement income to a state (before 59 1/2, from an HSA, inherited) are spread over the year's
+    retirement income.
     """
     totals: dict[IncomeType, float] = {income_type: 0.0 for income_type in IncomeType}
     for allocated in allocations.values():
@@ -601,10 +622,11 @@ def part_year_state_tax_detail(
         full = state_income_tax_detail(totals, filing_status, code, legacy_agi_base, config, household=household)
         state_config = _fin(config).tax.state
         pack = state_config.get_pack(code)
-        taxed_early = sum(_taxed_early(pack, m) for m in (household or StateHousehold()).members)
-        taken = (federal_deductions or {}).get(code, {})
-        _, whole = _state_base(totals, pack, (household or StateHousehold()).federal_deductions, taxed_early)
-        income, own = _state_base(allocated, pack, taken, taxed_early * _retirement_share(allocated, totals))
+        members = (household or StateHousehold()).members
+        not_retirement, hsa = sum(_not_retirement(pack, m) for m in members), sum(_hsa(m) for m in members)
+        taken, share = (federal_deductions or {}).get(code, {}), _retirement_share(allocated, totals)
+        _, whole = _state_base(totals, pack, (household or StateHousehold()).federal_deductions, not_retirement, hsa)
+        income, own = _state_base(allocated, pack, taken, not_retirement * share, hsa * share)
         ratio = min(1.0, max(0.0, own / whole)) if whole > 0 else 0.0
         parts.append(
             StateTaxDetail(
