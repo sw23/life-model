@@ -368,6 +368,7 @@ class _SpecChecker:
         self.check_markets()
         self.check_bank_yields()
         self.check_fixed_income_series()
+        self.check_acquired()
         self.check_currency_coverage()
         self.check_births()
         self.check_people()
@@ -1178,6 +1179,43 @@ class _SpecChecker:
                 f"add economy.currencies.{held} with {field}.",
                 "missing_fixed_income_series",
             )
+
+    def check_acquired(self) -> None:
+        """What an account holds was acquired by the month the account enters the run in: the first simulated month, or
+        its event's (``acquired_after_start``)."""
+        from ..account.brokerage import acquisition_date
+        from ..model import parse_year_month
+
+        by_id = {e.id: e for e in self.spec.events if e.id is not None}
+        entered = [
+            (f"people[{i}].accounts[{k}]", account, (self.start, self.start_month))
+            for i, p in enumerate(self.spec.people)
+            for k, account in enumerate(p.accounts)
+        ]
+        for i, event in enumerate(self.spec.events):
+            year = self.resolve(event.at, event.person, by_id) if isinstance(event, s.AddAccountEvent) else None
+            if year is not None:
+                first = self.start_month if year == self.start else 1
+                month = self.event_month(event, by_id) or first
+                entered.append((f"events[{i}].account", cast(s.AddAccountEvent, event).account, (year, month)))
+        for path, account, now in entered:
+            dates = []
+            if isinstance(account, s.BrokerageAccount):
+                for k, lot in enumerate(account.lots or ()):
+                    if lot.acquired_year is not None or lot.acquired_month is not None:
+                        acquired = acquisition_date(lot.acquired_year, lot.acquired_month, now)
+                        dates.append((f"{path}.lots[{k}]", "the lot was acquired", acquired))
+            elif isinstance(account, s.FixedIncomeAccount) and account.purchased is not None:
+                year, month = parse_year_month(account.purchased)
+                dates.append((f"{path}.purchased", "the holding was purchased", (year, month)))
+            for where, what, acquired in dates:
+                if acquired > now:
+                    self.error(
+                        where,
+                        f"{what} in {acquired[0]}-{acquired[1]:02d}, after it enters the run in {now[0]}-{now[1]:02d}.",
+                        "correct the date, or buy it later: a contribution plan, or an add_account event.",
+                        "acquired_after_start",
+                    )
 
     def check_markets(self) -> None:
         """An asset class that names a market (``equity:US``) needs a registered country; when the

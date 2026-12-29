@@ -16,6 +16,7 @@ or an I bond that nobody has paid tax on.
 
 import unittest
 
+from ..account.brokerage import BrokerageAccount, Lot
 from ..account.fixed_income import FixedIncomeHolding
 from ..people.person import Person, Spending
 from ..spec import schema as s
@@ -125,6 +126,35 @@ class TestTheValidator(unittest.TestCase):
         self.assertEqual(self._findings(code, {**fund, "currency": "USD"}), [])
         self.assertEqual(self._findings(code, {**fund, "currency": "QQQ"}), [])  # reported as unknown_currency
         self.assertEqual(self._findings(code, fund, {"currencies": {"ZZD": {"bond_return_pct": 6}}}), [])
+
+    def test_what_was_acquired_after_the_account_enters_the_run(self):
+        code = "acquired_after_start"
+
+        def lots(**date):
+            return {"kind": "brokerage", "lots": [{"value": 1, "cost_basis": 1, "acquired_year": 2010}, _lot(**date)]}
+
+        def _lot(**date):
+            return {"value": 100, "cost_basis": 50, **date}
+
+        late = [("error", "people[0].accounts[1].lots[1]")]
+        self.assertEqual(self._findings(code, lots(acquired_year=2031)), late)
+        self.assertEqual(self._findings(code, lots(acquired_year=2026, acquired_month=2)), late)
+        self.assertEqual(self._findings(code, lots(acquired_month=2)), late)
+        self.assertEqual(self._findings(code, lots(acquired_month=2), start="2026-03"), [])
+        self.assertEqual(self._findings(code, lots(acquired_year=2026)), [])
+        self.assertEqual(self._findings(code, lots()), [])
+        event = [("error", "events[0].account.lots[1]")]
+        self.assertEqual(self._findings(code, lots(acquired_year=2028), year=2027), event)
+        self.assertEqual(self._findings(code, lots(acquired_year=2027, acquired_month=5), year=2027, month=6), [])
+        fund = {"kind": "fixed_income", "instrument": "bond_fund", "face": 100, "rate_pct": 3}
+        self.assertEqual(self._findings(code, {**fund, "purchased": "2025-12"}), [])
+        self.assertEqual(
+            self._findings(code, {**fund, "purchased": "2026-02"}), [("error", "people[0].accounts[1].purchased")]
+        )
+
+    def test_a_lot_of_a_later_date_is_an_error_in_python_too(self):
+        with self.assertRaisesRegex(ValueError, "acquired in 2027-01 is not held yet in 2026-01"):
+            BrokerageAccount(_person(), company="Broker", lots=[Lot(100, 50, "2027")])
 
 
 if __name__ == "__main__":

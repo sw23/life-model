@@ -139,6 +139,8 @@ earned about 0.7%. Three-month Treasury bills averaged 3.4% from 1934 to Novembe
 - **A bond fund** (`kind: fixed_income`) left at a death has its basis moved to its value. The heir was taxed on the gain of
   the owner's lifetime: a survivor who lives on a $400,000 fund bought for $100,000 paid $5,893 in the first two years. CDs,
   Treasuries and I bonds pass as before; the untaxed interest of an I bond stays taxable to the heir who cashes it.
+- **A lot or a holding dated after it enters the run** (`acquired_year`, `acquired_month`, `purchased`) is an error
+  (`acquired_after_start`). It was accepted, and its gain was short-term until a year after that date.
 - **The December sale for the year's taxes** counts a loss realized earlier in the year against the 3.8% tax on investment
   income. It sold too much, by 3.8% of the loss: $456 left in the bank after a loss of $12,000. Only incomes over the
   threshold of that tax ($200,000, or $250,000 for a couple) are affected.
