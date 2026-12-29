@@ -252,10 +252,13 @@ def state_withholding_monthly(
     """State income tax withheld from a paycheck (see the module docstring for the approximation): the pack's
     tax on the regular taxable wages annualized, a twelfth, plus the supplemental wages at the pack's flat rate
     or its marginal rate at the annualized regular wages. ``DEFAULT`` and no-tax states withhold nothing.
-    ``deferred`` is the paycheck's pre-tax 401(k) deferral, wages too in a state that does not allow it (Pennsylvania)."""
+    ``deferred`` is the paycheck's pre-tax 401(k) deferral, wages too in a state that does not allow it (Pennsylvania).
+    Where the pack deducts payroll tax (Massachusetts), the Social Security and Medicare tax on the annualized wages is
+    deducted."""
     from ....tax.income import IncomeType
     from ..config import DEFAULT_STATE_KEY
-    from .state import _bracket_rows, state_income_tax_detail
+    from .fica import medicare_tax, social_security_tax
+    from .state import StateHousehold, StateMember, _bracket_rows, state_income_tax_detail
 
     state_config = config.tax.state
     code = state_config.resolve_state_code(state)
@@ -264,12 +267,17 @@ def state_withholding_monthly(
     pack = state_config.get_pack(code)
     if (pack.flat_rate or 0.0) == 0.0 and pack.brackets is None:
         return 0.0
+    household = None
+    if pack.payroll_tax_deduction:
+        covered = max(0.0, taxable_wages + deferred) * 12
+        payroll_tax = social_security_tax(covered, config) + medicare_tax(covered, filing_status, config)
+        household = StateHousehold(members=(StateMember(0, payroll_tax=payroll_tax),))
     if "401k_deferral" in pack.federal_deductions_disallowed:
         taxable_wages += deferred
     annual = max(0.0, taxable_wages) * 12
     totals = {income_type: 0.0 for income_type in IncomeType}
     totals[IncomeType.WAGES] = annual
-    detail = state_income_tax_detail(totals, filing_status, code, annual, config)
+    detail = state_income_tax_detail(totals, filing_status, code, annual, config, household=household)
     regular = detail.tax / 12
     if supplemental <= 0:
         return regular

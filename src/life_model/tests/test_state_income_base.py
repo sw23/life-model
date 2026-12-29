@@ -248,6 +248,19 @@ class TestFederalDeductionsKept(unittest.TestCase):
         self.assertAlmostEqual(found.state_tax, 2763.00)
         self.assertAlmostEqual(found.state_withheld, 2763.00)
 
+    def test_withholding_counts_the_payroll_tax_deduction(self):
+        # Massachusetts: G.L. c. 62B s. 2 (withholding equivalent to the tax), c. 62 s. 3(B)(a)(3) (up to $2,000). On
+        # $60,000, 5% of 60,000 - 4,400 - 2,000; on $18,000, all of its 7.65%, 1,377, is deducted.
+        def withheld(wages):
+            return state_withholding_monthly(wages / 12, 0.0, SINGLE, "MA", CONFIGS[2025]) * 12
+
+        self.assertAlmostEqual(withheld(60000), 2680.00)
+        self.assertAlmostEqual(withheld(18000), 611.15)
+        filer = worker(60000)
+        filer["jobs"][0]["payroll"] = {"withholding": "w4_default"}
+        found = returned("MA", filer)
+        self.assertAlmostEqual(found.state_tax, 2680.00)
+        self.assertAlmostEqual(found.state_withheld, 2680.00)
 
 
 class TestCapitalLossesOfEarlierYears(unittest.TestCase):

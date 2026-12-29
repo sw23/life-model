@@ -362,7 +362,7 @@ states had not published by October 2026.
 
 **State withholding** (with `payroll.withholding`): the pack's tax on each
 paycheck's taxable wages annualized (with the 401(k) deferral where the state
-taxes it), a twelfth a month;
+taxes it), less Massachusetts's deduction of payroll tax, a twelfth a month;
 bonuses and RSU vests at the flat rate or the marginal rate at the annualized
 wages. An approximation of each state's own withholding formula.
 
