@@ -10,7 +10,7 @@ and lives here:
 
 * :data:`PREFERENTIAL_TYPES`: taxed on the capital-gains rate schedule (long-term gains, qualified dividends);
 * :data:`NON_TAXABLE_TYPES`: outside both income-tax bases (municipal interest);
-* :data:`NET_INVESTMENT_TYPES`: the §1411 net investment income base;
+* :data:`NET_INVESTMENT_TYPES`: the §1411 net investment income base (with the net capital loss deducted);
 * :data:`RETIREMENT_INCOME_TYPES`: a state's retirement-income exclusion base;
 * :func:`federal_deductions_by_month`: the federal deductions a state may not allow;
 * :data:`STATE_EXEMPT_TYPES` and :func:`state_exempt_interest`: interest no state may tax (U.S. Treasury
@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from ...tax.income import IncomeLedger
 
 __all__ = [
+    "CAPITAL_LOSS_DEDUCTION_SOURCE",
     "EMPLOYER_HSA_MEMO",
     "NET_INVESTMENT_TYPES",
     "NON_TAXABLE_TYPES",
@@ -74,6 +75,10 @@ PREFERENTIAL_TYPES = frozenset({IncomeType.LONG_TERM_CAPITAL_GAIN, IncomeType.QU
 #: still recorded, because some rules look at them (Social Security provisional income).
 NON_TAXABLE_TYPES = frozenset({IncomeType.TAX_EXEMPT_INTEREST})
 
+#: The source of the net capital loss deducted against other income (Schedule D line 21), posted as negative ordinary
+#: income.
+CAPITAL_LOSS_DEDUCTION_SOURCE = "capital_loss_deduction"
+
 #: Income types that make up net investment income for the §1411 surtax: interest, dividends, and
 #: capital gains. Defined by inclusion rather than by subtracting excluded categories, so a new
 #: income type is outside the NIIT base until it is deliberately added here. Wages, Social Security,
@@ -110,8 +115,16 @@ def preferential_income(entries: "Iterable[IncomeEntry]") -> float:
 
 
 def net_investment_income(entries: "Iterable[IncomeEntry]") -> float:
-    """Net investment income for the §1411 surtax base (never negative)."""
-    return max(0.0, sum(e.amount for e in entries if e.income_type in NET_INVESTMENT_TYPES))
+    """Net investment income for the §1411 surtax base (never negative), less the net capital loss deducted against
+    other income (Form 8960 line 5a; Treas. Reg. §1.1411-4(d)(3)(ii), Example 1)."""
+    return max(
+        0.0,
+        sum(
+            e.amount
+            for e in entries
+            if e.income_type in NET_INVESTMENT_TYPES or e.source == CAPITAL_LOSS_DEDUCTION_SOURCE
+        ),
+    )
 
 
 def fica_wages(entries: "Iterable[IncomeEntry]") -> float:
@@ -148,7 +161,7 @@ def ledger_ordinary_taxable(ledger: "IncomeLedger") -> float:
 def ledger_preferential_income(ledger: "IncomeLedger") -> float:
     """Net long-term capital gains plus qualified dividends (the preferential-rate base).
 
-    May be negative in a net capital-loss year; loss netting and the $3,000 ordinary offset are
+    May be negative in a net capital-loss year; loss netting and the yearly ordinary offset are
     applied at settlement, so this is a raw figure rather than a clamped one (:func:`preferential_income`).
     """
     return preferential_income(ledger.legacy_entries())
@@ -216,7 +229,7 @@ _DEDUCTION_KINDS = {
     "hsa_deduction": "hsa",
     "se_tax_deduction": "self_employment_tax",
     "student_loan_interest": "student_loan_interest",
-    "capital_loss_deduction": "capital_loss",
+    CAPITAL_LOSS_DEDUCTION_SOURCE: "capital_loss",
 }
 _PAY_ITEM_KINDS = {"deferral:401k": "401k_deferral", "section_125:hsa": "hsa"}
 

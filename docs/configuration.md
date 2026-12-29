@@ -403,7 +403,7 @@ The 2024-2026 entries also carry (each stamped with its Rev. Proc., IRS notice o
 | `savers_credit` | §25B AGI ceilings of the 50/20/10% tiers | IRS notices (Notice 2025-67 for 2026) |
 | `ira_phaseouts` | traditional IRA deduction (covered single / joint / spouse covered) and Roth contribution ranges; the MAGI each is read at includes the taxable Social Security benefits, figured in Pub. 590-A Appendix B's order (before the IRA deduction for the deduction, after it for the Roth limit), and the Roth limit's MAGI leaves out the year's conversions to a Roth IRA | IRS notices; Pub. 590-A; IRC §408A(c)(3)(B) |
 | `student_loan_phaseout` | §221 MAGI range (single, joint); the MAGI is the AGI before the deduction with the return's taxable Social Security, plus excluded foreign earned income | Rev. Proc.; Form 1040 instructions (Student Loan Interest Deduction Worksheet) |
-| `amt` | exemption, phase-out start and rate (25%; 50% from 2026), 26/28% breakpoint | Rev. Proc.; OBBBA §70107 |
+| `amt` | exemption, phase-out start and rate (25%; 50% from 2026; also the rate of a separate return's addition to its income once the exemption is gone, §55(d)(2)), 26/28% breakpoint | Rev. Proc.; OBBBA §70107 |
 | `qbi` | §199A thresholds, phase-in widths (75k/150k and the $400 minimum from 2026) | Rev. Proc.; OBBBA §70105 |
 | `kiddie_tax` | §1(g) base amount (Form 8814) | Rev. Proc. |
 | `qcd_limit` | §408(d)(8) qualified charitable distribution limit | IRS notices |
@@ -484,13 +484,14 @@ leaves them fixed even where the year table carries them:
 - `senior_deduction_amount` — $6,000 per person 65+, 2025–2028 only (the sunset years are
   `tax.federal.senior_deduction.first_year`/`last_year`).
 - `tax.federal.capital_loss_ordinary_offset` — the $3,000 annual capital-loss
-  deduction against ordinary income, unchanged since 1978.
+  deduction against ordinary income, unchanged since 1978. A separate return gets half.
 
 The SALT cap follows its own statute past the table (`tax.federal.salt_cap_statute`):
 OBBBA §70120 raises the cap and the phase-down threshold 1% a year through 2029, and from
 2030 the cap is $10,000 with no phase-down. The cap is per return (a joint return caps the
 spouses' combined state and local taxes once), reduced by 30% of MAGI over the threshold
-but not below $10,000; a separate return gets half of each. The Child Tax Credit amounts
+but not below $10,000. A separate return measures its MAGI against half of the threshold and
+gets half of the cap that leaves. The Child Tax Credit amounts
 are indexed (rounded down to $100, §24(i)); its $200k/$400k phase-out is not.
 
 ## Capital gains and dividends
@@ -499,7 +500,7 @@ are indexed (rounded down to $100, §24(i)); its $200k/$400k phase-out is not.
 capital gains and qualified dividends, in the same `[lower, upper, rate]` shape as
 the ordinary brackets. The gain is stacked *above* ordinary income: ordinary income
 fills the 0% and 15% bands first, and the gain is taxed only in the band space that
-remains.
+remains, never at more than the ordinary rates would charge.
 
 `accounts.brokerage.dividend_yield` splits a brokerage account's return into untaxed
 price appreciation and a taxable qualified dividend that is reinvested at full basis.

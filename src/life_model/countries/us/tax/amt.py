@@ -8,7 +8,8 @@
 A parallel computation on the same return inputs: alternative minimum taxable income is
 taxable income plus the senior deduction (2025+), plus the standard deduction or the itemized SALT,
 plus the incentive-stock-option spread, less the §68 reduction (§56(b)(1)(E): §68 does not apply to
-AMT). The exemption phases out at the year's rate; the tentative minimum tax uses 26%/28% with Form
+AMT). The exemption phases out at the year's rate, and a separate return's income then goes up at the same rate
+by as much as the exemption (§55(d)(2)); the tentative minimum tax uses 26%/28% with Form
 6251 Part III's capital-gain rates; AMT is the excess over the regular tax.
 
 Only deferral items (the ISO spread here) create a minimum tax credit: Form 8801 Part I refigures the
@@ -39,11 +40,12 @@ class AMTInputs:
     iso_adjustment: float = 0.0
     #: The §68 reduction of itemized deductions, which AMT does not apply (a negative adjustment).
     itemized_limitation: float = 0.0
-    #: Qualified dividends plus net long-term gain taxed at preferential rates (QDCGT worksheet line 4).
+    #: Line 13: qualified dividends plus net long-term gain (QDCGT worksheet line 4), including any part that the
+    #: regular return's deductions absorbed.
     preferential_income: float = 0.0
     #: Regular taxable income taxed at ordinary rates (QDCGT worksheet line 5).
     regular_taxable_ordinary: float = 0.0
-    #: Line 10: regular tax (Form 1040 line 16).
+    #: Line 10: regular tax (Form 1040 line 16) plus the excess advance premium tax credit repaid (Schedule 2 line 1z).
     regular_tax: float = 0.0
 
 
@@ -66,6 +68,14 @@ def _by_status(params: "AMTYear", filing_status: FilingStatus) -> tuple[float, f
     if filing_status == FilingStatus.MARRIED_FILING_SEPARATELY:
         return params.exemption_separate, params.phaseout_start_separate, params.breakpoint_separate
     return params.exemption_single, params.phaseout_start_single, params.breakpoint
+
+
+def _separate_return_addition(amti: float, exemption: float, phaseout_start: float, rate: float) -> float:
+    """What a separate return adds to line 4: ``rate`` of the income over the point where the exemption is gone, up to
+    the exemption (IRC §55(d)(2), flush sentence, at the phase-out's rate: 50% from 2026, §55(d)(4)(A)(ii)(IV))."""
+    if rate <= 0:
+        return 0.0
+    return min(exemption, rate * max(0.0, amti - (phaseout_start + exemption / rate)))
 
 
 def _rate_tax(amount: float, breakpoint: float, params: "AMTYear") -> float:
@@ -104,6 +114,8 @@ def alternative_minimum_tax(
         + (inputs.iso_adjustment if include_deferral_items else 0.0)
     )
     exemption_full, phaseout_start, breakpoint = _by_status(params, filing_status)
+    if filing_status == FilingStatus.MARRIED_FILING_SEPARATELY:
+        amti += _separate_return_addition(amti, exemption_full, phaseout_start, params.phaseout_rate / 100)
     exemption = max(0.0, exemption_full - params.phaseout_rate / 100 * max(0.0, amti - phaseout_start))
     excess = max(0.0, amti - exemption)
     preferential = max(0.0, inputs.preferential_income)

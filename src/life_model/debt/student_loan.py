@@ -3,7 +3,8 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 import html
-from dataclasses import fields
+import math
+from dataclasses import dataclass, fields
 from enum import Enum
 
 from ..base_classes import Loan
@@ -11,6 +12,7 @@ from ..jurisdiction import Jurisdiction
 from ..model import Event
 from ..people.person import Person
 from ..tax.income import IncomeType
+from ..tax_system import ReturnHousehold
 from .repayment import Amortizing
 from .terms import amortizing_payment
 
@@ -36,12 +38,35 @@ class StudentLoanRepaymentPlan(Enum):
     REPAYMENT_ASSISTANCE_PLAN = "Repayment Assistance Plan"
 
 
+#: Loans that are not federal, or not known to be: they cannot be on the Repayment Assistance Plan and are not part of
+#: the debt that spouses share its payment by.
+_NOT_FEDERAL = (StudentLoanType.PRIVATE, StudentLoanType.UNKNOWN)
+
+
+@dataclass(frozen=True)
+class _BillPart:
+    """One loan's part of its borrower's payment for a month."""
+
+    month: tuple[int, int | None]
+    #: What the borrower pays, and the government's principal match.
+    interest: float
+    principal: float
+    match: float
+
+
 class RepaymentAssistance(Amortizing):
     """The income-driven Repayment Assistance Plan: a payment that follows the borrower's income in place of the
-    standard schedule's (which the loan keeps), and forgiveness once the horizon is reached."""
+    standard schedule's (which the loan keeps), and forgiveness once the horizon is reached.
 
-    #: This year's payment (figured with its first month, from the last return or an estimate of the year's income).
+    There is one payment a month for all of a borrower's loans on the plan (20 U.S.C. 1087e(q)(1)(A)). It is worked out
+    for all of them together when the month's first one is paid, and each loan then pays its part."""
+
+    #: The borrower's payment for this year, for all their loans on the plan (figured with the year's first payment, from
+    #: the last return or an estimate of the year's income), and whose it is.
     _year_payment: float | None = None
+    _year_borrower: Person | None = None
+    #: This loan's part of the month's payment, until it is paid.
+    _part: _BillPart | None = None
 
     @classmethod
     def replacing(cls, schedule: Amortizing) -> "RepaymentAssistance":
@@ -52,32 +77,90 @@ class RepaymentAssistance(Amortizing):
         self._year_payment = None
 
     def pay_month(self) -> float:
-        """One income-driven monthly payment, then forgiveness once the horizon is reached.
+        """The loan's part of the borrower's payment for the month, then forgiveness once the horizon is reached.
 
-        Interest the payment doesn't cover is waived (never capitalized); the principal match tops
-        up a month in which principal fell by less than the match amount (government money, not the
-        borrower's). Returns the cash the borrower paid.
+        The month counts toward forgiveness for every loan the payment is for, even one that none of it reaches.
+        Returns the cash the borrower paid.
         """
         loan: StudentLoan = self.debt
         if loan.principal <= 0:
             return 0.0
         cfg = loan._rap_config()
-        if self._year_payment is None:
-            self._year_payment = loan.rap_annual_payment()
-        interest = loan.principal * loan.monthly_interest_rate
-        payment = min(self._year_payment / 12, loan.principal + interest)
-        to_interest = min(payment, interest)
-        to_principal = payment - to_interest
-        match = max(0.0, min(cfg.principal_match_monthly, payment) - to_principal)
-        reduction = min(loan.principal, to_principal + match)
+        month = (loan.model.year, loan.model.month)
+        part, self._part = self._part, None
+        if part is None or part.month != month:
+            part = self._divide_payment(month)
+        reduction = min(loan.principal, part.principal + part.match)
         loan.principal -= reduction
-        loan.stat_principal_payment_history.append(to_principal)
-        loan.stat_interest_payment_history.append(to_interest)
-        loan._record_month(reduction, to_interest)
+        loan.stat_principal_payment_history.append(part.principal)
+        loan.stat_interest_payment_history.append(part.interest)
+        loan._record_month(reduction, part.interest)
         loan.qualifying_payments += 1
         if loan.principal > 0 and loan.qualifying_payments >= 12 * cfg.forgiveness_years:
             loan.forgive(taxable=cfg.forgiveness_taxable)
+        return part.interest + part.principal
+
+    def _divide_payment(self, month: tuple[int, int | None]) -> _BillPart:
+        """Divide the borrower's payment for ``month`` between their loans in repayment on the plan: leave each of the
+        others its part, and return this loan's.
+
+        The payment covers the interest due on every loan before the principal of any (20 U.S.C. 1087e(q)(1)(B)).
+        Interest it does not cover is waived (never capitalized), and the principal match tops up a month in which their
+        total principal fell by less than the match amount (government money, not the borrower's). The law does not say
+        how each of these is divided between the loans: here interest is by the interest due on each, principal and the
+        match by balance, so loans at one rate are repaid as one loan of their total would be."""
+        loan: StudentLoan = self.debt
+        others = [
+            plan
+            for plan in loan._plans(loan.person)
+            if plan is not self and plan.debt.principal > 0 and not plan.debt.in_deferment
+        ]
+        plans = [self, *others]
+        yearly = self._year_payment
+        if yearly is None or any(
+            plan._year_payment is None or plan._year_borrower is not loan.person for plan in plans
+        ):
+            yearly = self._figure_year()
+        interest = [plan.debt.principal * plan.debt.monthly_interest_rate for plan in plans]
+        owed, due = math.fsum(plan.debt.principal for plan in plans), math.fsum(interest)
+        payment = min(yearly / 12, owed + due)
+        to_interest = min(payment, due)
+        to_principal = payment - to_interest
+        match = max(0.0, min(loan._rap_config().principal_match_monthly, payment) - to_principal)
+        paid_off = payment == owed + due
+        parts = []
+        for plan, its_interest in zip(plans, interest, strict=True):
+            balance = plan.debt.principal
+            parts.append(
+                _BillPart(
+                    month,
+                    interest=to_interest * (its_interest / due) if due else 0.0,
+                    principal=balance if paid_off else to_principal * (balance / owed),
+                    match=match * (balance / owed),
+                )
+            )
+        for plan, part in zip(others, parts[1:], strict=True):
+            plan._part = part
+        return parts[0]
+
+    def _figure_year(self) -> float:
+        """Figure the year's payment of the borrower (returned), and of a spouse on the same return: the spouses' shares
+        of their debt are then of the same balances, whoever pays first."""
+        loan: StudentLoan = self.debt
+        household = loan._return_household()
+        for filer in household.filers:
+            plans = loan._plans(filer)
+            if filer is not loan.person and plans and plans[0].debt._return_household() == household:
+                _set_year(plans, filer, plans[0].debt.rap_annual_payment())
+        payment = loan.rap_annual_payment()
+        _set_year(loan._plans(loan.person), loan.person, payment)
         return payment
+
+
+def _set_year(plans: list[RepaymentAssistance], borrower: Person, payment: float) -> None:
+    """Record ``borrower``'s ``payment`` for the year on each of their loans' ``plans``."""
+    for plan in plans:
+        plan._year_payment, plan._year_borrower = payment, borrower
 
 
 class StudentLoan(Loan):
@@ -121,7 +204,8 @@ class StudentLoan(Loan):
                 For ``FEDERAL_SUBSIDIZED`` loans the government pays the interest during deferment
                 (the balance does not grow); for other types interest accrues and capitalizes.
             repayment_plan: ``STANDARD`` amortization, or the income-driven Repayment Assistance
-                Plan (federal loans only), whose payment follows the borrower's AGI.
+                Plan (federal loans only), whose payment follows the borrower's AGI. The plan has one payment
+                for all of a borrower's loans on it, divided between them (:class:`RepaymentAssistance`).
             term_months, origination, payments_made, remaining_months, extra_principal_monthly, schedule: The
                 loan from its statement, as for every :class:`~life_model.base_classes.Loan`.
             deferment_until: Last year of deferment (inclusive): the loan is in deferment through that
@@ -156,10 +240,7 @@ class StudentLoan(Loan):
         if deferment_until is not None:
             in_deferment = deferment_until >= self.model.year
         self.in_deferment = in_deferment
-        if repayment_plan is StudentLoanRepaymentPlan.REPAYMENT_ASSISTANCE_PLAN and loan_type in (
-            StudentLoanType.PRIVATE,
-            StudentLoanType.UNKNOWN,
-        ):
+        if repayment_plan is StudentLoanRepaymentPlan.REPAYMENT_ASSISTANCE_PLAN and loan_type in _NOT_FEDERAL:
             raise ValueError(
                 "Only federal student loans are eligible for the Repayment Assistance Plan (an UNKNOWN loan type "
                 "is not known to be federal)"
@@ -235,14 +316,39 @@ class StudentLoan(Loan):
     def _rap_config(self):
         return self.model.config.debt.student_loan.repayment_assistance_plan
 
+    def _loans_in_country(self, borrower: Person) -> "list[StudentLoan]":
+        """``borrower``'s student loans of this loan's country."""
+        return [loan for loan in borrower.student_loans if loan.jurisdiction.country == self.jurisdiction.country]
+
+    def _plans(self, borrower: Person) -> list[RepaymentAssistance]:
+        """The Repayment Assistance Plan of each of ``borrower``'s loans that one payment is for: those on it in this
+        loan's country and currency."""
+        return [
+            loan.repayment
+            for loan in self._loans_in_country(borrower)
+            if isinstance(loan.repayment, RepaymentAssistance) and loan.currency == self.currency
+        ]
+
+    def _eligible_debt(self, borrower: Person) -> float:
+        """What ``borrower`` owes on federal loans, in this loan's currency. A loan counts whatever plan it is on (34 CFR
+        685.209(b)(5)); a PLUS loan counts as a graduate student's (a parent's would not, nor be allowed on the plan)."""
+        return math.fsum(
+            self.model.fx.convert(loan.principal + loan.deferred_interest, loan.currency, self.currency)
+            for loan in self._loans_in_country(borrower)
+            if loan.loan_type not in _NOT_FEDERAL
+        )
+
+    def _country_tax_system(self):
+        from ..countries import get_country
+
+        return get_country(self.jurisdiction.country).tax_system
+
     def _borrower_agi(self) -> float:
         """The borrower's income the plan measures, in the loan's currency: the adjusted income
         (``TaxSystem.adjusted_income``, in the system's currency, converted at this month's rate when the loan's
         differs) the loan's country's tax system reports, from the most recent filed return, else its estimate for a
         full year from this year's so far."""
-        from ..countries import get_country
-
-        system = get_country(self.jurisdiction.country).tax_system
+        system = self._country_tax_system()
         income = None if system is None else system.adjusted_income(self.person, self.model.year)
         if income is None:
             raise ValueError(
@@ -251,19 +357,33 @@ class StudentLoan(Loan):
             )
         return self.model.fx.convert(income, system.currency, self.currency)
 
+    def _return_household(self) -> ReturnHousehold:
+        """Who is on the return that income is from, and their dependents (``TaxSystem.return_household``)."""
+        system = self._country_tax_system()
+        if system is None:
+            return ReturnHousehold((self.person,))
+        return system.return_household(self.person, self.model.year)
+
     def rap_annual_payment(self, agi: float | None = None) -> float:
-        """Required yearly payment under the Repayment Assistance Plan."""
+        """The borrower's required yearly payment under the Repayment Assistance Plan, for all their loans on it.
+
+        Each dependent on the borrower's return takes the plan's credit off. When the return is a couple's, so are the
+        income and the dependents, and the borrower's payment is their share of it by what each spouse owes on federal
+        loans (34 CFR 685.209(g)(3)(i))."""
         cfg = self._rap_config()
         agi = self._borrower_agi() if agi is None else agi
         if agi <= cfg.income_step:
             base = cfg.minimum_annual
         else:
-            steps = int((agi - 1) // cfg.income_step)
+            # Each step is "more than" its threshold. To the cent, so that rounding error in a sum is not above one.
+            steps = math.ceil(round(agi, 2) / cfg.income_step) - 1
             rate = min(steps * cfg.rate_step_percent, cfg.max_rate_percent)
             base = agi * rate / 100
-        adult_age = self.model.config.dependents.adult_age
-        dependents = sum(1 for child in self.person.children if 0 <= child.age < adult_age)
-        return max(base - 12 * cfg.dependent_credit_monthly * dependents, 12 * cfg.minimum_monthly)
+        household = self._return_household()
+        payment = base - 12 * cfg.dependent_credit_monthly * household.dependents
+        couple = math.fsum(self._eligible_debt(filer) for filer in household.filers)
+        share = self._eligible_debt(self.person) / couple if couple > 0 else 1.0
+        return max(payment * share, 12 * cfg.minimum_monthly)
 
     def get_monthly_payment(self) -> float:
         """Calculate monthly payment using standard loan formula"""

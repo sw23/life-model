@@ -22,7 +22,7 @@ ALLOWLIST = (
     ("base_classes.py", "__getattr__", "import", "life_model.countries.us.agents.base", 1, "lazy legacy re-export of the U.S. account bases"),
     ("config/financial_config.py", "__getattr__", "import", "life_model.countries.us.config", 1, "a lazy legacy re-export"),
     ("config/models.py", "__getattr__", "import", "life_model.countries.us.config", 1, "lazy legacy re-export of the U.S. config models"),
-    ("debt/student_loan.py", "StudentLoan", "config", "model.config", 2, "a product rule the U.S. tax system reads: the Repayment Assistance Plan"),
+    ("debt/student_loan.py", "StudentLoan", "config", "model.config", 1, "a product rule the U.S. tax system reads: the Repayment Assistance Plan"),
     ("dependents/__init__.py", "__getattr__", "import", "life_model.countries.us.agents.plan529", 1, "a lazy legacy re-export"),
     ("dependents/plan529.py", "<module>", "import", "life_model.countries.us.agents.plan529", 1, "an alias module: the legacy import path"),
     ("healthcare/__init__.py", "__getattr__", "import", "life_model.countries.us.agents.medicare", 1, "a lazy legacy re-export"),

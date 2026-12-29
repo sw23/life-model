@@ -1966,14 +1966,15 @@ class StudentLoan(_LoanTerms):
         description="Loan program. 'unknown' (the default, when the statement does not say federal or private): "
         "repaid like any loan on the standard plan, interest accrues and capitalizes during deferment (no "
         "subsidy), and the repayment_assistance_plan (federal only) is not allowed. The type only matters for "
-        "deferment and that plan.",
+        "deferment and that plan (where a plus loan is a graduate student's, not a parent's).",
         core="StudentLoan.loan_type",
     )
     school: str = spec_field("School", description="School name.", core="StudentLoan.school_name")
     in_deferment: bool = spec_field(False, description="In deferment (no payments).", core="StudentLoan.in_deferment")
     repayment_plan: Literal["standard", "repayment_assistance_plan"] = spec_field(
         "standard",
-        description="Standard amortization or the income-driven RAP (federal only).",
+        description="Standard amortization or the income-driven RAP (federal only). The RAP has one payment for all "
+        "of a person's loans on it; spouses on a joint return share it by their federal student debt.",
         core="StudentLoan.repayment_plan",
     )
     deferment_until: Year | None = spec_field(
@@ -2760,7 +2761,9 @@ class SocialSecurity(SpecModel):
     earnings_test: bool = spec_field(
         True,
         description="Withhold benefits claimed before full retirement age while earnings exceed the year's exempt "
-        "amount ($1 per $2; $1 per $3 in the year of FRA), recomputing the reduction at FRA.",
+        "amount ($1 per $2; $1 per $3 in the year of FRA), recomputing the reduction at FRA without the months charged. "
+        "In the run's first year with a month of benefits and little or no work, only the months of work are charged: "
+        "those with wages over a twelfth of the exempt amount, or with a business.",
         core="SocialSecurity.earnings_test",
     )
     survivor_claim_age: AgeFloat | None = spec_field(

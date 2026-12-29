@@ -100,8 +100,15 @@ class TestSaltCap(unittest.TestCase):
         # 2025: 40,000 - 30% x (550,000 - 500,000) = 25,000; floor 10,000.
         self.assertAlmostEqual(salt_cap(joint, 550000, view(2025)), 25000)
         self.assertEqual(salt_cap(joint, 700000, view(2025)), 10000)
-        # Separate: 20,000 - 30% x (260,000 - 250,000) = 17,000; floor 5,000.
-        self.assertAlmostEqual(salt_cap(FilingStatus.MARRIED_FILING_SEPARATELY, 260000, view(2025)), 17000)
+        # Separate (§164(b)(6), (7)(B); Schedule A's State and Local Tax Deduction Worksheet, lines 1-10): half of what
+        # is left of the full cap, (40,000 - 30% x (260,000 - 250,000)) / 2 = 18,500; floor 10,000 / 2.
+        separate = FilingStatus.MARRIED_FILING_SEPARATELY
+        self.assertAlmostEqual(salt_cap(separate, 260000, view(2025)), 18500)
+        self.assertAlmostEqual(salt_cap(separate, 300000, view(2025)), 12500)
+        self.assertEqual(salt_cap(separate, 350000, view(2025)), 5000)
+        self.assertEqual(salt_cap(separate, 400000, view(2025)), 5000)
+        # 2026: (40,400 - 30% x (300,000 - 252,500)) / 2.
+        self.assertAlmostEqual(salt_cap(separate, 300000, view(2026)), 13075)
 
     def test_statutory_schedule_after_the_table(self):
         # §164(b)(7): +1% a year through 2029 (not inflation), $10,000 without phase-down from 2030.

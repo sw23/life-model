@@ -341,7 +341,8 @@ class StudentLoanPhaseoutYear(StrictModel):
 
 class AMTYear(StrictModel):
     """Alternative minimum tax (IRC §55): exemption, its phase-out (``phaseout_rate`` percent of AMTI
-    over the threshold: 25%, 50% from 2026 under OBBBA §70107), and the 26%/28% breakpoint."""
+    over the threshold: 25%, 50% from 2026 under OBBBA §70107; also the rate of a separate return's addition to AMTI
+    past the end of the phase-out, §55(d)(2)), and the 26%/28% breakpoint."""
 
     exemption_single: float = Field(ge=0)
     exemption_joint: float = Field(ge=0)
@@ -527,7 +528,8 @@ class FederalTaxConfig(StrictModel):
     # ordinary ``[lower, upper, rate]`` bracket shape so the same marginal engine applies.
     capital_gains: TaxBracketsConfig = Field(default_factory=_default_capital_gains_brackets)
     niit: NIITConfig = Field(default_factory=NIITConfig)
-    # Capital loss deductible against ordinary income each year; the remainder carries forward.
+    # Capital loss deductible against ordinary income each year (half on a separate return); the remainder carries
+    # forward.
     # vintage: statutory, source: IRC §1211(b) / IRS Topic 409 (not inflation-indexed since 1978)
     capital_loss_ordinary_offset: int = Field(default=3000, ge=0)
     # Itemized-deduction limits (defaults let existing configs load without these keys).
@@ -539,8 +541,8 @@ class FederalTaxConfig(StrictModel):
     mortgage_interest_grandfather_date: str = Field(default="2017-12", pattern=r"^\d{4}-\d{2}$")
     # SALT cap per return (§164(b)(6)/(7)). Simulated years read the year's values from ``tax_years``
     # (``salt``): the cap, and from 2025 (OBBBA) its phase-down by ``salt_phaseout_rate`` percent of
-    # MAGI over ``salt_phaseout_threshold``, not below ``salt_cap_floor``. A separate return gets
-    # half of the cap, the threshold and the floor. None threshold: no phase-down.
+    # MAGI over ``salt_phaseout_threshold``, not below ``salt_cap_floor``. A separate return
+    # measures MAGI against half of the threshold and gets half of the result. None threshold: no phase-down.
     salt_deduction_cap: float = Field(default=40000, ge=0)
     salt_phaseout_threshold: float | None = Field(default=None, ge=0)
     salt_phaseout_rate: float = Field(default=30.0, ge=0, le=100)
@@ -1181,15 +1183,17 @@ class InsuranceConfig(BaseInsuranceConfig):
 class RepaymentAssistancePlanConfig(StrictModel):
     """The Repayment Assistance Plan (RAP), the income-driven plan for federal loans from July 2026.
 
-    Annual payment = ``rate_step_percent`` percent x AGI for each full ``income_step`` of AGI, capped at
-    ``max_rate_percent`` percent (1% for $10,001-20,000 ... 10% above $100,000), with ``minimum_annual``
-    at or below the first step; less ``dependent_credit_monthly`` per dependent per month, floored
-    at ``minimum_monthly``. Interest the payment doesn't cover is waived; if principal falls by less
-    than ``principal_match_monthly`` in a month, the government makes up the difference (up to the
-    payment). The balance left after ``forgiveness_years`` of payments is forgiven.
+    A borrower has one payment for all their loans on the plan. Annual payment = ``rate_step_percent`` percent x AGI
+    for each ``income_step`` that AGI is above, capped at ``max_rate_percent`` percent (1% above $10,000, 2% above
+    $20,000 ... 10% above $100,000), with ``minimum_annual`` at or below the first step; less
+    ``dependent_credit_monthly`` per month for each dependent on the return. On a joint return the borrower pays their
+    share of it, by what each spouse owes on federal loans. It is never under ``minimum_monthly``. Interest the payment
+    doesn't cover is waived; if the loans' principal falls by less than ``principal_match_monthly`` in a month, the
+    government makes up the difference (up to the payment). The balance left on a loan after ``forgiveness_years`` of
+    payments is forgiven.
     """
 
-    # vintage: 2026, source: One Big Beautiful Bill Act (Repayment Assistance Plan), studentaid.gov
+    # vintage: 2026, source: 20 U.S.C. 1087e(q) (One Big Beautiful Bill Act), 34 CFR 685.209 (91 FR 23887)
     income_step: int = Field(default=10000, gt=0)
     rate_step_percent: float = Field(default=1.0, ge=0)
     max_rate_percent: float = Field(default=10.0, ge=0, le=100)

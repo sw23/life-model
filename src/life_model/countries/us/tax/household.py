@@ -470,13 +470,22 @@ def finish_federal(
     additional_preferential: float = 0.0,
     additional_short_term: float = 0.0,
 ) -> None:
-    """Add the Form 8814 tax and AMT to ``taxes.federal``, then apply every credit."""
+    """Add the Form 8814 tax, the excess advance premium credit repaid and AMT to ``taxes.federal``, then apply every
+    credit."""
     config = unit.config
     status = unit.filing_status
     kiddie = form_8814_tax(unit)
     taxes.kiddie_tax = kiddie
     taxes.federal += kiddie
-    regular_tax = taxes.ordinary_tax + taxes.preferential_tax + kiddie
+    counts = dependent_counts(unit)
+    ptc = premium_tax_credit_figures(unit, agi, counts)
+    if ptc is not None:
+        taxes.ptc_detail = dict(ptc)
+        taxes.excess_advance_ptc = ptc["repayment"]
+        taxes.federal += ptc["repayment"]
+    # Form 1040 line 16 plus Schedule 2 line 1z, the excess advance premium credit repaid (Form 8962 line 29): the
+    # regular tax of Form 6251 line 10, Form 8801 lines 14 and 22 and Form 1116 line 20.
+    regular_tax = taxes.ordinary_tax + taxes.preferential_tax + kiddie + taxes.excess_advance_ptc
 
     params = config.tax.federal.amt
     carryforward = sum(amt_credit_carryforward(m) for m in unit.members)
@@ -489,7 +498,7 @@ def finish_federal(
             deduction_addback=salt if plan.itemize else plan.standard,
             iso_adjustment=iso,
             itemized_limitation=plan.itemized_limitation if plan.itemize else 0.0,
-            preferential_income=taxes.taxable_preferential,
+            preferential_income=max(0.0, unit.preferential_income + additional_preferential),
             regular_taxable_ordinary=taxes.taxable_ordinary,
             regular_tax=regular_tax,
         )
@@ -503,13 +512,6 @@ def finish_federal(
             exclusion = alternative_minimum_tax(inputs, status, params, brackets, include_deferral_items=False)
             taxes.amt_credit_generated = minimum_tax_credit_generated(result, exclusion, regular_tax)
 
-    counts = dependent_counts(unit)
-    # Form 8962: the excess advance credit repaid is Schedule 2 line 1a, part of line 17 (before the credits).
-    ptc = premium_tax_credit_figures(unit, agi, counts)
-    if ptc is not None:
-        taxes.ptc_detail = dict(ptc)
-        taxes.excess_advance_ptc = ptc["repayment"]
-        taxes.federal += ptc["repayment"]
     # Form 1116 (Schedule 3 line 1): the first nonrefundable credit, limited by the regular tax and the AMT; the
     # other credits are limited by what it leaves.
     foreign_credit = carried_back = 0.0
@@ -528,11 +530,7 @@ def finish_federal(
         year=unit.members[0].model.year,
         filing_status=status,
         agi=agi,
-        tax_before_credits=(
-            regular_tax + taxes.amt + taxes.excess_advance_ptc - foreign_credit
-            if foreign_credit
-            else regular_tax + taxes.amt + taxes.excess_advance_ptc
-        ),
+        tax_before_credits=(regular_tax + taxes.amt - foreign_credit if foreign_credit else regular_tax + taxes.amt),
         regular_tax=max(0.0, regular_tax - foreign_credit) if foreign_credit else regular_tax,
         tentative_minimum_tax=tentative,
         earned_income=earned,
