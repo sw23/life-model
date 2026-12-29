@@ -126,7 +126,8 @@ keeping U.S. outputs byte-identical, and the pack then fills it.
    A fragment can also put a block on neutral items (`item_blocks`, `{"Home": model, "Job": model}`): it is the
    item's field `<block_field>` (`housing[].canada`, `jobs[].canada`, a `buy_home` event's `home.canada`), written
    only when set, delivered to the built agent (`agent.country_blocks`, read with `countries.item_block(agent, cc)`)
-   and written back by the extractor. Each event needs a builder (`SpecFragment.event_builders`, by action): given a `FragmentEventContext` (the
+   and written back by the extractor. A block on `BuyHomeEvent` is a fact about the purchase, such as a first-time
+   buyer, and goes to the home's `purchase` before it is paid. Each event needs a builder (`SpecFragment.event_builders`, by action): given a `FragmentEventContext` (the
    event, its person's agent, its year, lookups of built agents by spec id), it returns the `LifeEvent`s that carry
    the event out, dated by the event's `at` (`context.life_event(name, fn, *args)`), or none when it applies the
    event at once. Each account kind a fragment registers with a model needs a builder too

@@ -23,7 +23,7 @@ from ..config.financial_config import FinancialConfig
 from ..dependents.child import Child
 from ..healthcare.medical_costs import MedicalCosts
 from ..housing.apartment import Apartment
-from ..housing.home import Home, HomeExpenses, Mortgage
+from ..housing.home import Home, HomeExpenses, HomePurchase, Mortgage
 from ..insurance.annuity import Annuity, AnnuityType
 from ..insurance.life_insurance import LifeInsurance, LifeInsuranceType, PremiumIncreaseType
 from ..insurance.social_security import SocialSecurity, taxable_social_security
@@ -143,10 +143,9 @@ def _buy_home(person, price=300000, down=60000):
         name="New House",
         purchase_price=price,
         value_growth_pct=5.0,
-        down_payment=down,
         mortgage=mortgage,
         expenses=expenses,
-        purchase=True,
+        purchase=HomePurchase(down_payment=down),
     )
 
 
@@ -375,7 +374,7 @@ def _comfortable_couple_household(*, spouse_first=False, years=3):
         hoa_annual=0,
         hoa_growth_pct=0,
     )
-    Home(a, "Home", 600000, 3.0, 120000, mortgage, expenses)
+    Home(a, "Home", 600000, value_growth_pct=3.0, mortgage=mortgage, expenses=expenses)
     return model
 
 

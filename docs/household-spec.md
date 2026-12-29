@@ -69,7 +69,7 @@ Region field: `state`. Currency: USD.
 
 Region field: `province`. Currency: CAD.
 
-- Blocks: `canada` of [Home](#home), `canada` of [Job](#job).
+- Blocks: `canada` of [Home](#home), `canada` of [BuyHomeEvent](#buyhomeevent), `canada` of [Job](#job).
 - Public pensions (`people[].public_pensions`): `ca_cpp`.
 - Tax elections (`tax_elections`): `pension_split`.
 - Events: `convert_rrsp_to_rrif`, `hbp_withdrawal`.
@@ -935,7 +935,7 @@ Bills the person owes at the start, in the person's currency: paid with the firs
 
 ## Home
 
-An owned home (optionally with a mortgage).
+An owned home (optionally with a mortgage). One in ``housing`` is owned when the run starts; a ``buy_home`` event buys one, and has what the purchase costs.
 
 Builds: `Home`.
 
@@ -946,14 +946,11 @@ Builds: `Home`.
 | `name` | string |  | `"Home"` | `Home.name` | Name of the house. |
 | `purchase_price` | number | money | **required** | `Home.purchase_price` | Purchase price (the original value PMI is measured against; the market value and cost basis unless current_value / cost_basis are given). |
 | `value_growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `Home.value_yearly_increase` | Yearly appreciation; 'economy' follows home appreciation. |
-| `down_payment` | number | money | `0.0` | `Home.down_payment` | Down payment. |
-| `purchase` | boolean |  | `False` | `Home.purchase` | True: bought at the start (down payment and closing costs are paid from the owner's accounts). False: already owned, no cash changes hands. |
 | `mortgage` | [Mortgage](#mortgage) (optional) |  | — |  | The mortgage, if any. |
 | `expenses` | [HomeExpenses](#homeexpenses) |  | **required** |  | Recurring ownership costs. |
 | `current_value` | number (optional) | money | — | `Home.current_value` | Market value today (defaults to purchase_price). |
 | `cost_basis` | number (optional) | money | — | `Home.cost_basis` | Section 121 cost basis: price plus improvements so far (defaults to purchase_price). |
 | `purchase_year` | integer (optional) | year | — | `Home.purchase_year` | Year purchased: a sale less than two years later gets no Section 121 exclusion (unset for a home owned before the start: the test passes). |
-| `closing_cost_pct` | number (optional) | percent | — | `Home.closing_cost_percent` | Closing costs of a purchase, percent of the price (configured default when unset). |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this home; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the home's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 | `canada` | [CanadaHome](#canadahome) (optional) |  | — |  | Canada (CA) fields of this home. |
@@ -1041,7 +1038,6 @@ Canadian fields of a home (housing[].canada, and a buy_home event's home.canada)
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `first_time_buyer` | boolean (optional) |  | — |  | The buyer qualifies as a first-time home buyer (the land transfer tax refunds). Read by the housing feature. |
 | `municipality` | string (optional) |  | — |  | The municipality the home is in, for a municipal land transfer tax (Toronto's). Read by the housing feature. |
 
 ## Rental
@@ -1535,7 +1531,7 @@ Move: change state (or country) of residence. What happens to the homes is its o
 
 ## BuyHomeEvent
 
-Buy a home: down payment and closing costs are paid from the person's accounts.
+Buy a home: the down payment and closing costs are paid from the household's accounts.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
@@ -1544,8 +1540,11 @@ Buy a home: down payment and closing costs are paid from the person's accounts.
 | `person` | string |  | **required** |  | Person the event applies to. |
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"buy_home"` |  | **required** |  |  |
-| `home` | [Home](#home) |  | **required** |  | The home bought ('purchase' is forced true). |
+| `home` | [Home](#home) |  | **required** |  | The home bought, with the mortgage that pays for the rest of the price. |
+| `down_payment` | number | money | `0.0` | `HomePurchase.down_payment` | Down payment. |
+| `closing_cost_pct` | number (optional) | percent | — | `HomePurchase.closing_cost_pct` | Closing costs, percent of the price (configured default when unset). |
 | `cash_funding` | [HomeCashFunding](#homecashfunding) (optional) |  | — |  | Optional rule that sets the down payment, closing costs and mortgage from bank cash. |
+| `canada` | [CanadaHomePurchase](#canadahomepurchase) (optional) |  | — |  | Canada (CA) fields of this purchase. |
 
 ## HomeCashFunding
 
@@ -1562,6 +1561,14 @@ Size a purchase from available bank cash after protecting cash and paying costs.
 | `term_years` | integer | years | **required** |  | Mortgage amortization in years. |
 | `down_payment_fraction` | number |  | `1.0` |  | Share of available cash to put down after costs and retained cash (0 to 1). |
 | `extra_down_payment` | number | money | `0.0` |  | Cash to add to the chosen share, subject to available funds. |
+
+## CanadaHomePurchase
+
+Canadian fields of a home purchase (a buy_home event's canada). Read by the housing feature; a spec that sets one is refused (country_data_incomplete) until it is filled in.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `first_time_buyer` | boolean (optional) |  | — |  | The buyer qualifies as a first-time home buyer (the land transfer tax refunds). Read by the housing feature. |
 
 ## SellHomeEvent
 

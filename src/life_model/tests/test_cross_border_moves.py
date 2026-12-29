@@ -489,7 +489,15 @@ class TestAnExchangeGainOnALoan(unittest.TestCase):
         lou = _person(model, "Lou", 50, "ZY")
         BankAccount(lou, company="ZY Bank", balance=50_000, interest_pct=0.0)
         mortgage = Mortgage(original_amount=12_000, start_year=2030, term_years=2, rate_pct=0.0)
-        home = Home(lou, "ZZ Flat", 100_000, 0.0, 88_000, mortgage, HomeExpenses(model), jurisdiction="ZZ")
+        home = Home(
+            lou,
+            "ZZ Flat",
+            100_000,
+            value_growth_pct=0.0,
+            mortgage=mortgage,
+            expenses=HomeExpenses(model),
+            jurisdiction="ZZ",
+        )
         _step_to(model, 2031, 7)
         self.assertAlmostEqual(mortgage.principal, 3_000.0, places=6)
         home.sell(0.0)
@@ -513,7 +521,15 @@ class TestAnExchangeGainOnALoan(unittest.TestCase):
         lou = _person(model, "Lou", 50, "ZY")
         BankAccount(lou, company="ZY Bank", balance=80_000, interest_pct=0.0)
         mortgage = Mortgage(original_amount=24_000, start_year=2030, term_years=2, rate_pct=0.0)
-        Home(lou, "ZZ Flat", 100_000, 0.0, 76_000, mortgage, HomeExpenses(model), jurisdiction="ZZ")
+        Home(
+            lou,
+            "ZZ Flat",
+            100_000,
+            value_growth_pct=0.0,
+            mortgage=mortgage,
+            expenses=HomeExpenses(model),
+            jurisdiction="ZZ",
+        )
         _step_to(model, 2031, 1)
         mortgage.refinance(0.0, term_months=24)
         _step_to(model, 2032, 1)

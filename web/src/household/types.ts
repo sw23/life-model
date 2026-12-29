@@ -94,7 +94,6 @@ export interface Housing {
   name?: string;
   purchase_price?: number;
   current_value?: number;
-  down_payment?: number;
   mortgage?: Mortgage;
   expenses?: HomeExpenses;
   rent_monthly?: number;
@@ -204,6 +203,8 @@ export interface LifeEvent {
   job?: string;
   /** The home bought, or the id of the home sold. */
   home?: Housing | string;
+  /** Paid for the home bought. */
+  down_payment?: number;
   /** The rental started, or the id of the rental ended. */
   rental?: Housing | string;
   [field: string]: unknown;

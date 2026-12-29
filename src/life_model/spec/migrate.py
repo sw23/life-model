@@ -30,6 +30,9 @@ Format 1 (``people[]``)                                   Format 2
 ``jobs[].stock_plan.espp_*``                              ``jobs[].espp``
 ``housing[].pmi``, ``housing[].pmi_monthly``              the same field of the home's ``mortgage``
 ``housing[].mortgage.start_year``                         ``origination``, where it had an effect
+``housing[]`` with ``purchase: true``                     a ``buy_home`` event in the first month
+``home.down_payment``, ``home.closing_cost_pct``          the same field of the ``buy_home`` event
+``home.canada.first_time_buyer``                          ``canada.first_time_buyer`` of the ``buy_home`` event
 ``accounts[].company_match_pct``                          ``match_tiers``
 ``accounts[].match_on_bonus``                             ``bonus_is_plan_pay``
 ``insurance[]`` fields of another kind of policy          dropped (they set nothing)
@@ -58,7 +61,7 @@ import copy
 import json
 import re
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -426,7 +429,7 @@ class _Replace:
 
 @dataclass(frozen=True)
 class _Insert:
-    """Put ``item`` after item ``after`` of the list ``key`` of the mapping at ``path``. ``sources``: as for
+    """Put ``item`` after item ``after`` (-1: first) of the list ``key`` of the mapping at ``path``. ``sources``: as for
     :class:`_Add`."""
 
     path: _Path
@@ -434,6 +437,16 @@ class _Insert:
     after: int
     item: dict
     sources: tuple[_Path, ...] = ()
+
+
+@dataclass(frozen=True)
+class _Cut:
+    """Delete item ``index``, one of several, from the list ``key`` of the mapping at ``path``: its comments moved with
+    it."""
+
+    path: _Path
+    key: str
+    index: int
 
 
 @dataclass(frozen=True)
@@ -866,6 +879,102 @@ def _plan_homes(data: Mapping) -> "Iterator[_Move]":
         yield _Move(_text(source), f"{_text(loan)}.origination ({year}-01)", steps)
 
 
+#: What a format 1 home said of its purchase, with the value that said nothing.
+_PURCHASE_FIELDS = {"down_payment": 0, "closing_cost_pct": None}
+
+
+def _plan_purchases(data: Mapping) -> "Iterator[_Move]":
+    """What was paid for a home: the ``buy_home`` event has it. A home in ``housing`` is one that is owned already."""
+    for path, home in _placed(data, "housing", {"buy_home": ("home",)}):
+        bought = path[0] == "events"
+        if not bought and home.get("purchase"):
+            continue  # :func:`_plan_start_purchases`
+        for key, nothing in _PURCHASE_FIELDS.items():
+            if key not in home:
+                continue
+            if home[key] is None or home[key] == nothing:
+                yield _drop(path, key, "it is unset" if home[key] is None else f"it is {nothing}, as without it")
+            elif not bought:
+                yield _drop(path, key, "it was paid before the run, and set nothing")
+            elif data["events"][path[1]].get(key) is not None:
+                raise MigrationError(f"{_text(path)} gives {key} on the event and on its home: keep one")
+            else:
+                event = path[:-1]
+                steps = (_Add(event, key, home[key], ((*path, key),)), _Remove(path, key))
+                yield _Move(_text((*path, key)), _text((*event, key)), steps)
+        if "purchase" in home:
+            yield _drop(path, "purchase", "the event buys it" if bought else "a home in housing is owned already")
+        for block, fields, own in _buyer_blocks(home):
+            value = (*path, block, "first_time_buyer")
+            rest = _Remove((*path, block), "first_time_buyer") if len(fields) > 1 else _Remove(path, block)
+            if own["first_time_buyer"] is None or not bought:
+                why = "it is unset" if own["first_time_buyer"] is None else "the home was bought before the run"
+                yield _Move(_text(value), f"dropped: {why}", (replace(rest, dropped=True),))
+            else:
+                event = path[:-1]
+                yield _Move(
+                    _text(value), _text((*event, block, "first_time_buyer")), (_Add(event, block, own, (value,)), rest)
+                )
+
+
+def _buyer_blocks(home: Mapping) -> "Iterator[tuple[str, Mapping, dict]]":
+    """The home's country block that says who bought it: its field, what it holds and the buyer's part of it."""
+    fields = home.get("canada")
+    if isinstance(fields, Mapping) and "first_time_buyer" in fields:
+        yield "canada", fields, {"first_time_buyer": fields["first_time_buyer"]}
+
+
+def _plan_start_purchases(data: Mapping) -> "Iterator[_Move]":
+    """A home in ``housing`` bought at the start (``purchase: true``): a ``buy_home`` event in the first month."""
+    found = [
+        (i, k, person, home)
+        for i, person in _items(data, "people")
+        for k, home in _items(person, "housing")
+        if home.get("kind") == "home" and home.get("purchase")
+    ]
+    if not found:
+        return
+    meta = data.get("meta") or {}
+    first = meta.get("start_year") if meta.get("start") is None else meta["start"]
+    if first is None:
+        raise MigrationError("meta gives no start_year, which is when a home with 'purchase: true' is bought")
+    at = dict(zip(("year", "month"), (int(part) for part in str(first).split("-")), strict=False))
+    left = {i: len(person["housing"]) for i, _, person, _ in found}
+    gone = dict.fromkeys(left, 0)
+    some = bool(data.get("events"))
+    for n, (i, k, person, home) in enumerate(found):
+        hid = home.get("id")
+        for j, other in _items(data, "people"):
+            for m, debt in _items(other, "debts"):
+                if hid is not None and debt.get("home") == hid:
+                    raise MigrationError(
+                        f"people[{i}].housing[{k}] is bought at the start and secures people[{j}].debts[{m}]: a line on "
+                        "a home that an event buys cannot be there before it. Write the home as already owned"
+                    )
+        where: _Path = ("people", i, "housing", k - gone[i])
+        moved = {"purchase", *_PURCHASE_FIELDS}
+        kept = {key: value for key, value in home.items() if key not in moved}
+        event = {"at": at, "person": person.get("id"), "action": "buy_home", "home": kept}
+        event |= {key: home[key] for key in _PURCHASE_FIELDS if home.get(key) is not None}
+        for block, fields, own in _buyer_blocks(home):
+            event[block] = own
+            others = {key: value for key, value in fields.items() if key not in own}
+            kept.pop(block)
+            if others:
+                kept[block] = others
+        left[i] -= 1
+        cut = _Cut(("people", i), "housing", k - gone[i]) if left[i] else _Remove(("people", i), "housing")
+        gone[i] += 1
+        sources = tuple((*where, key) for key in home)
+        if n or some:
+            step: Any = _Insert((), "events", n - 1, event, sources)
+        elif "events" in data:
+            step = _Replace((), "events", "events", [event], sources)
+        else:
+            step = _Add((), "events", [event], sources)
+        yield _Move(f"people[{i}].housing[{k}] (purchase: true)", f"events[{n}] (action: buy_home)", (step, cut))
+
+
 def _plan_renewal(loan: _Path, state: Any) -> "Iterator[_Move]":
     """A mortgage's ``renewal_state``: the schedule it was taken out on, and two limits that are the loan's own."""
     if state is None:
@@ -932,6 +1041,8 @@ def _plan_filing_status(data: Mapping) -> "Iterator[_Move]":
 _STAGES: "tuple[Callable[[Mapping], Iterator[_Move]], ...]" = (
     _plan_moves,
     _plan,
+    _plan_purchases,
+    _plan_start_purchases,
     _plan_business_plans,
     _plan_residency,
     _plan_actuals,
@@ -966,6 +1077,8 @@ def _apply(spec: dict, step: Any) -> None:
         holder.update(replaced)
     elif isinstance(step, _Insert):
         holder[step.key].insert(step.after + 1, copy.deepcopy(step.item))
+    elif isinstance(step, _Cut):
+        del holder[step.key][step.index]
     else:
         holder[step.key] = [*(holder.get(step.key) or ()), copy.deepcopy(step.item)]
 
@@ -1319,6 +1432,8 @@ def _apply_to_text(text: str, step: Any) -> str:
         return editor.replace(step)
     if isinstance(step, _Insert):
         return editor.insert(step)
+    if isinstance(step, _Cut):
+        return editor.cut(step)
     return editor.append(step)
 
 
@@ -1481,12 +1596,26 @@ class _StepText(_YamlText):
         items = self.node((*step.path, step.key))
         if items.flow_style:
             raise _Unhandled
-        node = items.value[step.after]
-        last = self.end_line(node) if node.flow_style else self.entries(node)[-1].last
+        if step.after < 0:
+            last = self.entry((*step.path, step.key)).first
+        else:
+            node = items.value[step.after]
+            last = self.end_line(node) if node.flow_style else self.entries(node)[-1].last
         above, after = self.source_comments(step.sources)
         pad = " " * (items.value[0].start_mark.column - 2)
         comments = [*above, *([after.strip()] if after else [])]
         return self.spliced(last + 1, last, [*(pad + c for c in comments), *_item(step.item, len(pad))])
+
+    def cut(self, step: _Cut) -> str:
+        items = self.node((*step.path, step.key))
+        if items.flow_style:
+            raise _Unhandled
+        node = items.value[step.index]
+        first = node.start_mark.line
+        if first and _is_comment(self.lines[first - 1]):
+            raise _Unhandled  # above the item's dash: whose it is cannot be told
+        last = self.end_line(node) if node.flow_style else self.entries(node)[-1].last
+        return self.spliced(first, last, [])
 
     def add_field(self, node: Any, key: str, value: str, above: list[str], after: str) -> str:
         """The text with ``key: value`` added at the end of the mapping ``node``."""

@@ -1161,7 +1161,6 @@ class _Extractor:
                     name=home.name,
                     purchase_price=home.purchase_price,
                     value_growth_pct=_growth(home._value_yearly_increase_override),
-                    down_payment=home.down_payment,
                     mortgage=mortgage,
                     expenses=s.HomeExpenses(
                         property_tax_pct=e.property_tax_percent,
@@ -1182,7 +1181,6 @@ class _Extractor:
                     current_value=_none_if(home.home_value, home.purchase_price),
                     cost_basis=_none_if(basis, home.purchase_price),
                     purchase_year=None if home.purchase_period is None else home.purchase_period[0],
-                    closing_cost_pct=home.closing_cost_percent,
                     **self.situs(home),
                     **self.item_blocks(home, "Home"),
                 )

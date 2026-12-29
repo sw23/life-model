@@ -82,10 +82,9 @@ class TestAgentSitus(unittest.TestCase):
             self.person,
             "Home",
             200000,
-            0,
-            100000,
-            mortgage,
-            HomeExpenses(self.model),
+            value_growth_pct=0,
+            mortgage=mortgage,
+            expenses=HomeExpenses(self.model),
             currency="ZZD",
             jurisdiction="US",
         )

@@ -538,7 +538,6 @@ class TestMoneyConservationEdgeCases(unittest.TestCase):
             "Condo",
             purchase_price=300000,
             value_growth_pct=0,
-            down_payment=0,
             mortgage=Mortgage(original_amount=320000, start_year=2026, term_years=30, rate_pct=6),
             expenses=HomeExpenses(model, 0, 0, 0, 0, 0, 0, 0, 0),
         )

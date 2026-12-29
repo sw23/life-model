@@ -319,7 +319,7 @@ def _compile_one(builder: "_Builder", timing: EventTiming, event, year: int) -> 
 
     if action == "buy_home":
         name = _name(event, f"{person.name} buys {event.home.name}")
-        return [_life_event(year, name, event, _buy_home, builder, person, event.home, event.cash_funding)]
+        return [_life_event(year, name, event, _buy_home, builder, person, event)]
 
     if action == "sell_home":
         name = _name(event, f"{person.name} sells a home")
@@ -507,11 +507,14 @@ def _end_rental(builder: "_Builder", person, rental_id: str) -> None:
     rental.remove()
 
 
-def _buy_home(builder: "_Builder", person, home: s.Home, cash_funding: s.HomeCashFunding | None = None) -> None:
-    """Buy ``home``. With ``cash_funding`` the down payment is sized from bank cash; when the bank can't
+def _buy_home(builder: "_Builder", person, event: s.BuyHomeEvent) -> None:
+    """Buy the event's home. With ``cash_funding`` the down payment is sized from bank cash; when the bank can't
     cover the terms, a ``closing_shortfall`` event records the gap and the purchase closes on the
     required down payment through the household waterfall, like a purchase without ``cash_funding``.
     A purchase dated after the buyer's death is skipped, and so are later events on that home."""
+    from ..housing.home import HomePurchase
+
+    home, cash_funding = event.home, event.cash_funding
     if person.is_deceased:
         builder.model.event_log.add(
             Event(f"home purchase skipped: {person.name} died before closing on {home.id or home.name or 'a home'}")
@@ -519,12 +522,14 @@ def _buy_home(builder: "_Builder", person, home: s.Home, cash_funding: s.HomeCas
         if home.id is not None:
             builder.built.skipped_homes.add(home.id)
         return
-    cash_only = cash_funding is not None
+    purchase = HomePurchase(down_payment=event.down_payment, closing_cost_pct=event.closing_cost_pct)
+    builder.deliver_item_blocks(event, purchase)
     if cash_funding is not None:
         from ..housing.closing import ClosingShortfall, cash_funded_down_payment, closing_transfer_tax
         from ..model import EventKind
 
         price = Decimal(str(home.purchase_price))
+        purchase.cash_only = True
         try:
             down = cash_funded_down_payment(
                 person,
@@ -552,7 +557,7 @@ def _buy_home(builder: "_Builder", person, home: s.Home, cash_funding: s.HomeCas
                     available=float(gap.available or 0),
                 )
             )
-            down, cash_only = gap.required, False
+            down, purchase.cash_only = gap.required, False
         principal = price - down
         mortgage = (
             s.Mortgage(
@@ -564,14 +569,10 @@ def _buy_home(builder: "_Builder", person, home: s.Home, cash_funding: s.HomeCas
             if principal
             else None
         )
-        home = home.model_copy(
-            update={
-                "down_payment": float(down),
-                "mortgage": mortgage,
-                "closing_cost_pct": float(100 * Decimal(str(cash_funding.closing_costs)) / price),
-            }
-        )
-    agent = builder.build_home(person, home, purchase=True, cash_only=cash_only)
+        home = home.model_copy(update={"mortgage": mortgage})
+        purchase.down_payment = float(down)
+        purchase.closing_cost_pct = float(100 * Decimal(str(cash_funding.closing_costs)) / price)
+    agent = builder.build_home(person, home, purchase=purchase)
     builder.deliver_item_blocks(home, agent)
     if home.id is not None:
         builder.built.items[home.id] = agent

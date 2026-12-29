@@ -46,7 +46,9 @@ def _person(model, bank=500000.0, spending=0.0, name="Owner"):
 
 
 def _home(person, mortgage, price=600000.0, **kwargs):
-    return Home(person, "House", price, 0.0, 120000, mortgage, HomeExpenses(person.model), **kwargs)
+    return Home(
+        person, "House", price, value_growth_pct=0.0, mortgage=mortgage, expenses=HomeExpenses(person.model), **kwargs
+    )
 
 
 class TestLoanTerms(unittest.TestCase):
@@ -392,7 +394,7 @@ class TestHomeFromStatement(unittest.TestCase):
         expenses = HomeExpenses(
             model, property_tax_annual=6000, property_tax_growth_pct=2, insurance_annual=1800, insurance_growth_pct=5
         )
-        home = Home(person, "House", 500000, 0.0, 100000, None, expenses)
+        home = Home(person, "House", 500000, value_growth_pct=0.0, mortgage=None, expenses=expenses)
         self.assertEqual(home.property_tax_for_year, 6000)
         model.step_year()
         self.assertAlmostEqual(home.property_tax_for_year, 6120, places=6)
@@ -402,7 +404,7 @@ class TestHomeFromStatement(unittest.TestCase):
         model = _model(end_year=2027)
         person = _person(model)
         expenses = HomeExpenses(model, property_tax_pct=1.0, assessed_value=400000, assessment_growth_cap_pct=2)
-        home = Home(person, "House", 700000, 6.0, 100000, None, expenses)
+        home = Home(person, "House", 700000, value_growth_pct=6.0, mortgage=None, expenses=expenses)
         self.assertAlmostEqual(home.property_tax_for_year, 4000, places=6)
         model.step_year()
         self.assertAlmostEqual(home.property_tax_for_year, 4080, places=6)

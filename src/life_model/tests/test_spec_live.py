@@ -84,7 +84,6 @@ def _single_homeowner() -> dict:
                 "id": "kim_home",
                 "name": "House",
                 "purchase_price": 300000,
-                "down_payment": 60000,
                 "mortgage": {"original_amount": 240000, "rate_pct": 6.5, "term_years": 30, "origination": "2020-01"},
                 "expenses": {"property_tax_pct": 1.0, "insurance_pct": 0.4, "maintenance_annual": 1500},
             }
@@ -106,7 +105,6 @@ _NEW_HOME = {
     "id": "new_home",
     "name": "New house",
     "purchase_price": 250000,
-    "down_payment": 50000,
     "mortgage": {"original_amount": 200000, "rate_pct": 6.0, "term_years": 30},
     "expenses": {"property_tax_pct": 1.0, "insurance_pct": 0.4, "maintenance_annual": 1200},
 }
@@ -206,8 +204,8 @@ def _cases() -> dict:
             (single, {"person": "kim", "action": "sell_home", "home": "kim_home", "selling_cost_pct": 6}),
         ],
         "buy_home": [
-            (renter, {"person": "sam", "action": "buy_home", "home": _NEW_HOME}),
-            (single, {"person": "kim", "action": "buy_home", "home": _NEW_HOME}),
+            (renter, {"person": "sam", "action": "buy_home", "home": _NEW_HOME, "down_payment": 50000}),
+            (single, {"person": "kim", "action": "buy_home", "home": _NEW_HOME, "down_payment": 50000}),
         ],
         "move": [
             (renter, {"person": "sam", "action": "move", "state": "TX"}),

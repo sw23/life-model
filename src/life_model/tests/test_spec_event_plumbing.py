@@ -105,12 +105,11 @@ def _home_purchase_inputs(dependent: dict, *, buy_at) -> dict:
         "id": "new_home",
         "kind": "home",
         "purchase_price": 300000,
-        "down_payment": 60000,
         "expenses": {},
         "mortgage": {"original_amount": 240000, "rate_pct": 5, "term_years": 30, "pmi": False},
     }
     data["events"] = [
-        {"id": "m_buy", "action": "buy_home", "person": "alex", "home": home, "at": buy_at},
+        {"id": "m_buy", "action": "buy_home", "person": "alex", "home": home, "down_payment": 60000, "at": buy_at},
         {"person": "alex", **dependent},
     ]
     return data
@@ -234,11 +233,10 @@ def _order_case(start, add_at, action, at, action_id) -> dict:
         "id": "new_home",
         "kind": "home",
         "purchase_price": 300000,
-        "down_payment": 60000,
         "expenses": {},
         "mortgage": {"original_amount": 240000, "rate_pct": 5, "term_years": 30, "pmi": False},
     }
-    add = {"id": "m_add", "person": "alex", "at": add_at, "action": "buy_home", "home": home}
+    add = {"id": "m_add", "person": "alex", "at": add_at, "action": "buy_home", "home": home, "down_payment": 60000}
     data["events"] = [add, {"id": action_id, "person": "alex", "action": action, "at": at, **_ORDER_ACTIONS[action]}]
     return data
 

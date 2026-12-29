@@ -94,7 +94,6 @@ class TestSingleHomeownerScenario(unittest.TestCase):
             name="House",
             purchase_price=375000,
             value_growth_pct=0.0,
-            down_payment=75000,
             mortgage=mortgage,
             expenses=_no_growth_expenses(model),
         )
@@ -117,7 +116,6 @@ class TestMarriedFamilyScenario(unittest.TestCase):
             name="Family House",
             purchase_price=500000,
             value_growth_pct=0.0,
-            down_payment=100000,
             mortgage=mortgage,
             expenses=_no_growth_expenses(model),
         )

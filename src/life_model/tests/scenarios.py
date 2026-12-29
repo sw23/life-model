@@ -29,7 +29,7 @@ from ..healthcare.long_term_care import LongTermCare
 from ..healthcare.medical_costs import MedicalCosts
 from ..healthcare.medicare import Medicare
 from ..housing.apartment import Apartment
-from ..housing.home import Home, HomeExpenses, Mortgage
+from ..housing.home import Home, HomeExpenses, HomePurchase, Mortgage
 from ..insurance.annuity import Annuity, AnnuityPayoutType, AnnuityType
 from ..insurance.coverage import InsuranceType
 from ..insurance.general_insurance import Insurance
@@ -59,7 +59,6 @@ def _home(model: LifeModel, owner: Person, *, price: float, principal: float, pu
         name=f"{owner.name}'s house",
         purchase_price=price,
         value_growth_pct=None,
-        down_payment=price - principal,
         mortgage=Mortgage(original_amount=principal, start_year=model.year, term_years=30, rate_pct=6.0),
         expenses=HomeExpenses(
             model,
@@ -72,7 +71,7 @@ def _home(model: LifeModel, owner: Person, *, price: float, principal: float, pu
             hoa_annual=600,
             hoa_growth_pct=2,
         ),
-        purchase=purchase,
+        purchase=HomePurchase(down_payment=price - principal) if purchase else None,
     )
 
 

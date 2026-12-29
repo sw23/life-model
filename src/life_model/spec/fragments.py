@@ -18,7 +18,8 @@ every country shares. A pack describes its own part of the spec as a :class:`Spe
   ...}``), each the field ``<block_field>`` of that model (``housing[].canada``, ``jobs[].canada``, and so a
   ``buy_home`` event's ``home.canada``), written only when set. The builder delivers an item's block to the agent
   built from it (``agent.country_blocks[<country>]``, read with :func:`life_model.countries.item_block`) and the
-  extractor writes it back;
+  extractor writes it back. A block on ``BuyHomeEvent`` goes to the home's purchase (``item_block(home.purchase, cc)``),
+  before it is paid;
 * ``accounts``: its account kinds (models discriminated on ``kind``);
 * ``account_kinds``: the codes of its registered account kinds (``Country.account_kinds``) written with the
   generic ``{kind: <code>, country: <cc>}`` entry (``schema.RegisteredAccount``);
@@ -335,7 +336,8 @@ def owner_of(model: type[BaseModel], slot: str) -> "SpecFragment | None":
 def item_block_description(fragment: SpecFragment, model_name: str) -> str:
     """The description of the fragment's block on items of the schema model ``model_name``."""
     country = get_country(fragment.country)
-    return f"{country.name} ({country.code}) fields of this {model_name.lower()}."
+    what = "purchase" if model_name == "BuyHomeEvent" else model_name.lower()
+    return f"{country.name} ({country.code}) fields of this {what}."
 
 
 def region_field(country: str) -> str | None:

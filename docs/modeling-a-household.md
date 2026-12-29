@@ -136,7 +136,10 @@ takes at most the bank's balance and the owner's cash after the year's unpaid ta
 bank's surviving owner funds it. The validator warns (`release_after_run`) when the release falls
 after the run ends.
 
-A `buy_home` event can size the purchase from bank cash with `cash_funding`: the `closing_costs`,
+A home in `housing` is already owned. To buy one, even in the first month, use a `buy_home` event: the `home` with its
+`mortgage`, the `down_payment` and the `closing_cost_pct`.
+
+A `buy_home` event can also size the purchase from bank cash with `cash_funding`: the `closing_costs`,
 a `cash_floor` to keep in the bank, the `minimum_down_payment`, the `mortgage_limit`, and the new
 loan's `rate_pct` (with `rate_compounding: semiannual` for a semiannual quote) and `term_years`.
 The required down payment, the larger of the minimum and the price above the mortgage limit, can

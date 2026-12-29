@@ -215,16 +215,13 @@ def _person_spec(prefix: str, kwargs: dict[str, Any]) -> dict[str, Any] | None:
 def _home_spec(kwargs: dict[str, Any]) -> dict[str, Any]:
     """The mortgaged home (20% down, already owned at the start, so no cash changes hands)."""
     price = _get(kwargs, "home_price", SHARED_DEFAULTS["home_price"])
-    down_payment = price * 0.20
     return {
         "kind": "home",
         "name": "Home",
         "purchase_price": price,
         "value_growth_pct": "economy",  # appreciate with the economy
-        "down_payment": down_payment,
-        "purchase": False,
         "mortgage": {
-            "original_amount": price - down_payment,
+            "original_amount": price * 0.80,
             "rate_pct": _get(kwargs, "mortgage_rate", SHARED_DEFAULTS["mortgage_rate"]),
             "term_years": int(_get(kwargs, "mortgage_term", SHARED_DEFAULTS["mortgage_term"])),
         },
