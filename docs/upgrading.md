@@ -108,6 +108,10 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   4%, where it earned $4,074.15, because the yield, an effective yearly rate, was compounded a second time. In a
   stochastic economy the account now also earns each month's own yield instead of the year's average. An `interest_pct`
   you state is still an APR, and nothing changes at the default yield of 0%.
+- **A bank account in another currency** without an `interest_pct` earns its own currency's cash yield. It earned the
+  reporting currency's: with yields of 4% in dollars and 2% in Canadian dollars, C$10,000 earned C$400 in a year and now
+  earns C$200. A currency the economy has no series for (`economy.currencies`) pays nothing, and the validator says so
+  (`missing_cash_yield`); add the series, or give the account its rate.
 - **A correlation of exactly 1 or -1** in `economy.stochastic` is drawn as asked. It gave independent series, as did any
   three correlations that no series can have together. Such a set is now an error that names the values, the packaged
   ones you left in place included: with those, `equity_bond_correlation` can be from -0.9548 to 0.9948

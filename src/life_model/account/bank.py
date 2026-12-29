@@ -26,7 +26,9 @@ class BankAccount(FinancialAccount):
     year, so the effective yield (APY) is ``(1 + APR / n) ** n - 1``: a 5% APR compounded monthly
     yields 5.116%; pass ``compounding="annual"`` when the rate you have is an APY. Without one the
     account earns the economy's cash yield, which is an effective yearly rate whatever ``compounding``
-    says: 4% on 100,000 is 4,000 in a year, as for the cash of an investment account.
+    says: 4% on 100,000 is 4,000 in a year, as for the cash of an investment account. The yield is that of the
+    account's own currency (``economy.currencies``); an account in a currency the economy has no series for earns
+    nothing without a stated rate (the spec validator's ``missing_cash_yield`` warning).
 
     Interest accrues monthly in the ``step`` stage before the month's bills are paid (priority -10,
     like investment growth): ``APR / 12`` a month when compounded monthly, ``(1 + APY)^(1/12) - 1``
@@ -61,8 +63,9 @@ class BankAccount(FinancialAccount):
             company (str): Company at which the bank account belongs.
             type (str, optional): Type of account. Defaults to 'Bank'.
             balance (float, optional): Balance of account. Defaults to 0.
-            interest_pct (float, optional): Nominal annual interest rate (APR, percent). If None, the account earns the economy's cash yield, an
-                effective yearly rate.
+            interest_pct (float, optional): Nominal annual interest rate (APR, percent). If None, the account earns
+                the economy's cash yield in its own currency, an effective yearly rate: say 0 for a checking account
+                that pays nothing.
             compounding (str, optional): ``"monthly"`` or ``"annual"`` compounding of
                 ``interest_pct`` (the economy's yield does not use it). Defaults to the configured
                 ``accounts.bank.compound_rate`` (monthly).
@@ -88,8 +91,8 @@ class BankAccount(FinancialAccount):
         self.joint_owner = joint_owner
         self.joint_primary = joint_primary
         bank_config = self.model.base_config.accounts.bank
-        # An explicit interest_rate overrides the economy; None defers to the
-        # economy's cash yield, re-read each month.
+        # An explicit interest_rate overrides the economy; None defers to the economy's cash yield in the account's
+        # currency, re-read each month.
         self._interest_rate_override = interest_rate
         if compounding is None:
             self.compound_rate = bank_config.compound_rate
@@ -107,10 +110,13 @@ class BankAccount(FinancialAccount):
     @property
     def interest_rate(self) -> float:
         """Annual interest rate (percent): the account's own rate if set (an APR, compounded ``compound_rate`` times
-        a year), else the economy's cash yield this year (an effective rate). :attr:`annual_yield` compares the two."""
+        a year), else the economy's cash yield in the account's currency this year (an effective rate; 0 when the
+        economy has no series for the currency). :attr:`annual_yield` compares the two."""
         if self._interest_rate_override is not None:
             return self._interest_rate_override
-        return self.model.economy.cash_yield(self.model.year)
+        if not self.model.economy.has_series(self.currency):
+            return 0.0
+        return self.model.economy.cash_yield(self.model.year, currency=self.currency)
 
     @interest_rate.setter
     def interest_rate(self, value: float | None) -> None:
@@ -131,7 +137,9 @@ class BankAccount(FinancialAccount):
         """This month's interest rate (percent): the economy's rate for the month without a rate of the account's
         own; a twelfth of the APR when compounded monthly; else the monthly equivalent of the annual rate."""
         if self._interest_rate_override is None:
-            return self.model.economy.monthly_rate("cash_yield")
+            if not self.model.economy.has_series(self.currency):
+                return 0.0
+            return self.model.economy.monthly_rate("cash_yield", currency=self.currency)
         if self.compound_rate == 12:
             return self.interest_rate / 12
         return annual_to_monthly(compound_interest(100, self.interest_rate, self.compound_rate))
