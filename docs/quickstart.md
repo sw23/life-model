@@ -10,6 +10,11 @@ pip install life-model
 The amounts shown come from one version of the package. Yours can differ a little, since tax data and rules are
 updated between releases.
 
+:::{tip}
+To fill in a form instead, use the [web app](https://sw23.github.io/life-model/), which has the same example under
+"Start from". Its "Open file" and "Save file" buttons read and write the file that this page works with.
+:::
+
 ## 1. Copy an example household
 
 A household is described in one YAML file, the *household spec*. Copy one of the examples to edit:

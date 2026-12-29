@@ -12,13 +12,21 @@
 [![Tests](https://img.shields.io/github/actions/workflow/status/sw23/life-model/python-tox.yml?branch=main&label=tests)](https://github.com/sw23/life-model/actions/workflows/python-tox.yml)
 [![License](https://img.shields.io/pypi/l/life-model)](https://github.com/sw23/life-model/blob/main/LICENSE)
 
-life-model is a Python package that simulates a household's finances month by month: people, jobs, accounts, insurance,
-debt, housing and U.S. taxes. Describe a household, run it, then change one thing at a time to see how it affects the
-outcome. It is built on the [Mesa](https://github.com/projectmesa/mesa) agent-based modeling framework.
+life-model simulates a household's finances month by month: people, jobs, accounts, insurance, debt, housing and U.S.
+taxes. Describe a household, run it, then change one thing at a time to see how it affects the outcome. Use it in your
+browser, or as a Python package with a command line. It is built on the
+[Mesa](https://github.com/projectmesa/mesa) agent-based modeling framework.
 
-> **Beta.** The package is still early in development and likely contains bugs. Use it at your own risk.
+> **Beta.** life-model is still early in development and likely contains bugs. Use it at your own risk.
 
-![Charts from an example simulation](https://raw.githubusercontent.com/sw23/life-model/main/img/stats.png)
+## Web app
+
+**[Open the web app](https://sw23.github.io/life-model/)** to build a household in a form and see its future in charts,
+with nothing to install. The simulation runs in your browser, and the household stays on your computer.
+
+[![The web app, with a household's form beside its results](https://raw.githubusercontent.com/sw23/life-model/main/img/web-app.png)](https://sw23.github.io/life-model/)
+
+It saves a household as a YAML file, which the command line and Python below can run too.
 
 ## Features
 
@@ -33,6 +41,8 @@ outcome. It is built on the [Mesa](https://github.com/projectmesa/mesa) agent-ba
 [What life-model covers][features] has the full list.
 
 ## Installation
+
+To use life-model from the command line or Python, install the package:
 
 ```bash
 pip install life-model
@@ -70,26 +80,23 @@ result = life_model.run("my-models/h.yaml", seed=1)
 print(life_model.explain(result, 2035))
 ```
 
+A run gives a table with a row per year, such as this one from an example household:
+
+![A table of an example household's income, balances, taxes and spending in each year](https://raw.githubusercontent.com/sw23/life-model/main/img/stats.png)
+
 ### Notebook
 
 The [example notebook](https://github.com/sw23/life-model/blob/main/ExampleSimulation.ipynb) builds a household in Python step by step. You can also
 [run it in Google Colab](https://colab.research.google.com/github/sw23/life-model/blob/main/ExampleSimulation.ipynb).
 
-### MCP server
+### AI agents
 
 `pip install 'life-model[mcp]'` adds an [MCP](https://modelcontextprotocol.io) server, `life-model mcp`, for Claude Code
 and other clients. [Command line, Python and MCP][cli] covers the setup.
 
-### Web app
-
-The [web app](https://sw23.github.io/life-model/) builds a household in a form and simulates it in your browser, with
-nothing to install. The household stays on your computer.
-
-![The web app, with a household's form beside its results](https://raw.githubusercontent.com/sw23/life-model/main/img/web-app.png)
-
-In a browser with [WebMCP](https://developer.chrome.com/docs/ai/webmcp), an AI agent can work with the page: read the
-household and its results, explain a year, and make changes that you can undo. What the agent reads goes to its provider.
-[More about the tools](https://github.com/sw23/life-model/blob/main/web/README.md#ai-agents).
+The web app has tools for agents too. In a browser with [WebMCP](https://developer.chrome.com/docs/ai/webmcp), an AI
+agent can read the household and its results, explain a year, and make changes that you can undo. What the agent reads
+goes to its provider. [More about the tools](https://github.com/sw23/life-model/blob/main/web/README.md#ai-agents).
 
 ## Documentation
 

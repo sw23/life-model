@@ -10,6 +10,7 @@ Real household data belongs in the git-ignored `my-models/` directory; never com
 ## Start here
 
 - [AGENTS.md](AGENTS.md): architecture, conventions, landmines, how to run tests
+- [Web app](https://sw23.github.io/life-model/): for people, a form that builds and simulates a household in the browser
 - [Quickstart](docs/quickstart.md): install, run an example household, explain a year, compare a change
 - [Modeling a household](docs/modeling-a-household.md): statements to spec to run to explain; the agent checklist and privacy rules
 - [Command line and Python API](docs/cli.md): every subcommand and flag, `--json`, exit codes, the MCP tools
