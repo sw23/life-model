@@ -1729,7 +1729,11 @@ class Annuity(SpecModel):
         core="Annuity.in_payout",
     )
     cola_pct: NonNegativePercent = spec_field(
-        0.0, description="Yearly payout increase in payout (a COLA rider).", unit="percent", core="Annuity.cola_percent"
+        0.0,
+        description="Yearly payout increase in payout (a COLA rider). A computed payout is priced with it: it starts "
+        "lower than a level one.",
+        unit="percent",
+        core="Annuity.cola_percent",
     )
 
 

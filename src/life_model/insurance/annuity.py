@@ -2,6 +2,7 @@
 #
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
+import math
 from enum import Enum
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
@@ -10,7 +11,7 @@ from ..economy import annual_to_monthly
 from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..model import Event, EventKind, LifeModel, LifeModelAgent
-from ..mortality_table import MortalityTable, mortality_table_for
+from ..mortality_table import MortalityTable, monthly_hazard, mortality_table_for
 from ..people.person import GenderAtBirth, Person
 from ..situs import assign_situs
 from ..tax.income import IncomeType
@@ -130,8 +131,14 @@ def calculate_annuity_factor(
     survivor_percent: float = 100.0,
     country: str | None = None,
     joint_country: str | None = None,
+    cola_percent: float = 0.0,
+    payments_before_increase: int = 12,
 ) -> float:
     """Calculate annuity factor using actuarial principles
+
+    The price of a first monthly payment of $1, paid in advance: the expected present value of all the payments. An
+    annual rate is discounted monthly as an account is credited (``(1 + R)^(1/12) - 1``) and the life table's annual
+    probability of death is spread over the months as :func:`~life_model.mortality_table.monthly_hazard` does.
 
     Args:
         age: Current age of annuitant
@@ -149,17 +156,19 @@ def calculate_annuity_factor(
             None is the default country.
         joint_country: JOINT_AND_SURVIVOR only: the country whose life table prices the joint annuitant
             (None: ``country``).
+        cola_percent: Yearly increase of the payment (as percentage).
+        payments_before_increase: Monthly payments made before the first increase; the others follow every 12.
 
     Returns:
         Annuity factor (present value of $1 annuity). With ``interest_rate=0`` it is the expected
-        number of full monthly payments.
+        number of full monthly payments (each counted at its size relative to the first one).
     """
     annuity_config = _annuity_section(config)
     max_age = annuity_config.max_projection_age
     survival_cutoff = annuity_config.survival_probability_cutoff
     max_months = (max_age - age) * 12
 
-    monthly_rate = interest_rate / 100 / 12
+    monthly_rate = annual_to_monthly(interest_rate) / 100
     annuity_factor = 0.0
     table = pricing_table(country)
     joint_table = table if joint_country is None else pricing_table(joint_country)
@@ -167,8 +176,12 @@ def calculate_annuity_factor(
     def _monthly_survival(
         current_age: float, who: GenderAtBirth | None = gender, life_table: MortalityTable | None = table
     ) -> float:
-        annual_mortality = pricing_probability(life_table, int(current_age), who)
-        return 1 - annual_mortality / 12
+        return 1 - monthly_hazard(pricing_probability(life_table, int(current_age), who))
+
+    def _payment_value(month: int) -> float:
+        """Today's value of the payment ``month`` months ahead, if it is made."""
+        increases = (month + 12 - payments_before_increase) // 12
+        return (1 + cola_percent / 100) ** increases * (1 + monthly_rate) ** (-month)
 
     if payout_type == AnnuityPayoutType.LIFE_ONLY:
         # Pure life annuity - payments until death
@@ -179,8 +192,7 @@ def calculate_annuity_factor(
                 break
 
             # Present value of payment if alive
-            discount_factor = (1 + monthly_rate) ** (-month)
-            annuity_factor += survival_probability * discount_factor
+            annuity_factor += survival_probability * _payment_value(month)
 
             # Update survival probability
             survival_probability *= _monthly_survival(current_age)
@@ -198,16 +210,16 @@ def calculate_annuity_factor(
             if current_age >= max_age and month >= guaranteed_months:
                 break
 
-            discount_factor = (1 + monthly_rate) ** (-month)
+            payment_value = _payment_value(month)
 
             if month < guaranteed_months:
                 # Guaranteed payment regardless of survival, but survival must still be
                 # decremented so post-guarantee payments are not over-weighted.
-                annuity_factor += discount_factor
+                annuity_factor += payment_value
                 survival_probability *= _monthly_survival(current_age)
             else:
                 # Payment only if alive after guaranteed period
-                annuity_factor += survival_probability * discount_factor
+                annuity_factor += survival_probability * payment_value
                 survival_probability *= _monthly_survival(current_age)
 
                 if survival_probability < survival_cutoff:
@@ -226,21 +238,18 @@ def calculate_annuity_factor(
             age1 = age + month / 12
             age2 = joint_age + month / 12
             expected = p1 + share * (1 - p1) * p2
-            annuity_factor += expected * (1 + monthly_rate) ** (-month)
+            annuity_factor += expected * _payment_value(month)
             p1 = p1 * _monthly_survival(age1) if age1 < max_age else 0.0
             p2 = p2 * _monthly_survival(age2, joint_gender, joint_table) if age2 < max_age else 0.0
             if p1 + share * (1 - p1) * p2 < survival_cutoff:
                 break
 
     else:
-        # For other types, use simplified calculation
-        life_expectancy = calculate_life_expectancy(age, gender, config, country=country)
-        total_months = life_expectancy * 12
-
-        if monthly_rate > 0:
-            annuity_factor = (1 - (1 + monthly_rate) ** (-total_months)) / monthly_rate
-        else:
-            annuity_factor = total_months
+        # For other types, use simplified calculation: payments over the life expectancy, the last one in part
+        total_months = calculate_life_expectancy(age, gender, config, country=country) * 12
+        annuity_factor = sum(
+            min(1.0, total_months - month) * _payment_value(month) for month in range(math.ceil(total_months))
+        )
 
     return annuity_factor
 
@@ -318,7 +327,8 @@ class Annuity(LifeModelAgent):
                 life (and to the joint annuitant / for the rest of the period certain under the payout
                 type) by the insurer; there is no reserve on the balance sheet (an income stream,
                 like a pension). Needs ``payout_monthly``.
-            cola_pct: Yearly increase of the payout once in payout (a COLA rider).
+            cola_pct: Yearly increase of the payout once in payout (a COLA rider). A computed payout is priced
+                with it, so it starts lower than a level one.
 
         Note:
             Payout taxation uses a simplified exclusion-ratio model (basis / expected total
@@ -614,6 +624,7 @@ class Annuity(LifeModelAgent):
                 config=self.model.base_config,
                 country=residence_country(self.person),
                 **joint_kwargs,
+                **self._increase_terms(),
             )
 
             # Calculate monthly payment: balance divided by annuity factor
@@ -658,19 +669,28 @@ class Annuity(LifeModelAgent):
         )
         return True
 
+    def _increase_terms(self) -> dict[str, Any]:
+        """The COLA rider's terms for :func:`calculate_annuity_factor`: the payout rises after each December's
+        payment (:meth:`on_year_end`), so the first increase follows the payments left in this year."""
+        return {"cola_percent": self.cola_percent, "payments_before_increase": 13 - self.model.month}
+
     def _expected_payout_months(self, gender: GenderAtBirth | None, **joint_kwargs) -> float:
-        """Expected number of (full) monthly payouts, used for the exclusion ratio."""
+        """Expected number of (full) monthly payouts, used for the exclusion ratio. A COLA rider's increases count
+        too, in units of today's payment: the expected return includes the increases the contract provides for
+        (Treas. Reg. §1.72-5(a)(5))."""
         country = residence_country(self.person)
-        if self.payout_type == AnnuityPayoutType.JOINT_AND_SURVIVOR:
-            # The undiscounted factor is the expected number of full payments over both lives.
+        if self.cola_percent or self.payout_type == AnnuityPayoutType.JOINT_AND_SURVIVOR:
+            # The undiscounted factor is the expected number of full payments (over both lives).
             return calculate_annuity_factor(
                 self.person.age,
                 0.0,
                 self.payout_type,
+                period_certain_years=self.remaining_period_certain_payments // 12,
                 gender=gender,
                 config=self.model.base_config,
                 country=country,
                 **joint_kwargs,
+                **self._increase_terms(),
             )
         life_months = calculate_life_expectancy(self.person.age, gender, self.model.base_config, country=country) * 12
         if self.payout_type == AnnuityPayoutType.LIFE_WITH_PERIOD_CERTAIN:

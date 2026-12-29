@@ -189,6 +189,13 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   before, it was lost at the year end. A loss also reduces the income that later years' qualified business income
   deduction is figured on, even when wages absorbed the loss itself, so those owners can owe a little more. State tax
   follows the federal income, and the limit on a very large loss in the year it happens (§461(l)) is not modeled.
+- **An annuity with a yearly increase** (`cola_pct`) starts lower than a level one when life-model works out the payout. The
+  increase was free: $200,000 at 65 and 3% started at $1,118 a month with or without it. With a 3% increase it now starts
+  at $816 for a woman, and the payments last about as long as a level annuity's. The untaxed share of each payment counts
+  the increases too, also for a contract that already pays. A stated `payout_monthly` does not change.
+- **Annuity payouts** are worked out with the interest the contract earns and the life table's yearly chance of dying. Each
+  was turned into a monthly rate in a different way. The $1,118 above is now $1,122 without an increase; at 95 the payout
+  rises from $4,990 to $5,537. A pension's computed lump sum and `survivor_reduction_pct: actuarial` use the same prices.
 - **A widow(er)'s Social Security benefit** follows the law. It was fixed at the deceased's benefit at the claim age
   they had planned, and paid only from the survivor's own claim. Now:
   - it starts the month after the death, or at 60, without the survivor's own claim. `survivor_claim_age` puts it off;
