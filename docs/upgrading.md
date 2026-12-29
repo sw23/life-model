@@ -251,6 +251,22 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   Security: a single retiree of 70 with a $17,000 pension owes $7.50 for 2024 in place of $45. From 2025 the larger
   deductions for people of 65 leave almost no one who can use it. The same credit for people under 65 with a permanent
   disability is not modeled.
+- **A home's cost basis** moves to its value when its owner dies, as an account's does, up or down. It kept the price the
+  deceased had paid, so the survivor or heir was taxed on gains from before the death. A married person's home is taken as
+  both spouses': half of its basis moves at the first death, whichever spouse dies, and all of it in a community property
+  state. A widow(er) in North Carolina who sells a $1,200,000 house bought for $200,000 after three years owes $16,560 in
+  place of $118,852. Set `joint: false` for a home that one spouse owns alone, and `community_property` where the state the
+  couple lived in does not tell. An heir other than the spouse counts as the owner from the death, so a sale within two
+  years gets no exclusion.
+- **A surviving spouse who sells the home within two years of the death** may exclude $500,000 of gain, as the couple could,
+  in place of $250,000. For a death before the run, give its `month` in `relationships.widowed`; without it the two years
+  count from January.
+- **A joint brokerage account in a community property state** (Arizona, California, Idaho, Louisiana, Nevada, New Mexico,
+  Texas, Washington, Wisconsin) has its whole basis moved to its value at the first death, not half. A couple in Texas with
+  $1,000,000 of shares bought for $200,000 leaves the survivor no gain in place of $400,000, on which selling cost $57,460.
+  It goes by where the couple lived at the start of the run or when the account was opened. Set
+  `community_property: false` for property that is not, and `true` for a couple who chose it in another state. An account in
+  one name is still taken as that person's separate property.
 - **A business loss** now lowers later years' tax. What the year's wages and other business income do not absorb is a net
   operating loss, deducted from up to 80% of each later year's taxable income (Schedule 1 line 8a) until it is used up;
   before, it was lost at the year end. A loss also reduces the income that later years' qualified business income

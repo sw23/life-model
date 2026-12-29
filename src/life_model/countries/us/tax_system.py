@@ -558,8 +558,9 @@ class USTaxSystem(TaxSystemDefaults):
         inherit_deferred(decedent, beneficiary, accounts)
 
     def basis_at_death(self, asset: Any, *, share: float = 1.0) -> float | None:
-        """IRC §1014: a taxable brokerage account's basis steps up to its value at the death (the decedent's half of a
-        spouse's joint account, §2040(b), steps up half way); other assets carry nothing to step up."""
+        """IRC §1014: the basis of a taxable brokerage account and of a home moves to its value at the death: half way for
+        what spouses own jointly (§2040(b)), all the way for their community property (§1014(b)(6)). Other assets carry
+        nothing to step up."""
         from .estate import us_basis_at_death
 
         return us_basis_at_death(asset, share=share)

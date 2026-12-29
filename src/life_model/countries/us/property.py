@@ -11,7 +11,8 @@
   while ``Home.pmi_active()`` (the Homeowners Protection Act cancellation and termination loan-to-value percents,
   ``mortgage_insurance_ltv``), the statement's ``pmi_monthly`` or the configured ``housing.pmi_rate`` of the balance;
 * there is **no transfer tax** at closing (state and local transfer taxes are left in the closing costs) and **no
-  probate fee** modeled.
+  probate fee** modeled;
+* what spouses acquire while living in one of the nine :data:`COMMUNITY_PROPERTY_STATES` is **community property**.
 
 The tax side is the U.S. system's :meth:`~life_model.countries.us.tax_system.USTaxSystem.housing_items`
 (:func:`us_housing_items`): the qualified residence interest of IRC §163(h)(3)
@@ -24,6 +25,7 @@ from ...property_rules import HousingItems, PropertyRulesDefaults
 from .profile import us_profile
 
 __all__ = [
+    "COMMUNITY_PROPERTY_STATES",
     "US_PROPERTY_RULES",
     "USPropertyRules",
     "mortgage_grandfathered_cap",
@@ -31,6 +33,12 @@ __all__ = [
     "set_mortgage_grandfathered_cap",
     "us_housing_items",
 ]
+
+
+#: The states whose law makes what spouses acquire community property. Alaska, Florida, Kentucky, South Dakota and
+#: Tennessee let a couple choose it (by an agreement or a trust), so there it takes the household to say so.
+# vintage: 2025, source: IRS Publication 555, "Community Property Laws"
+COMMUNITY_PROPERTY_STATES = frozenset({"AZ", "CA", "ID", "LA", "NV", "NM", "TX", "WA", "WI"})
 
 
 class USPropertyRules(PropertyRulesDefaults):
@@ -53,6 +61,10 @@ class USPropertyRules(PropertyRulesDefaults):
         housing = home.model.config.housing
         return housing.pmi_ltv_threshold, housing.pmi_termination_ltv
 
+    def community_property(self, region: str | None) -> bool:
+        """Whether ``region`` is one of the :data:`COMMUNITY_PROPERTY_STATES`."""
+        return region in COMMUNITY_PROPERTY_STATES
+
 
 #: The U.S. pack's property rules.
 US_PROPERTY_RULES = USPropertyRules()
@@ -68,15 +80,33 @@ def set_mortgage_grandfathered_cap(mortgage: Any, value: float) -> None:
     mortgage.set_grandfathered_cap("US", value)
 
 
+def _sells_as_surviving_spouse(home: Any, person: Any) -> bool:
+    """Whether ``person``, selling ``home`` now, gets a couple's maximum as a surviving spouse (IRC §121(b)(4)):
+    unmarried, at most two years after the death, with the two years of ownership (by either spouse) already met just
+    before it. The use test is assumed met. A death known only by its year counts as in January, so the larger amount
+    never runs too long."""
+    from ...debt.terms import months_between
+
+    if person.spouse is not None or person.spouse_death_year is None:
+        return False
+    death = (person.spouse_death_year, person.spouse_death_month or 1)
+    if months_between(death, (home.model.year, home.model.month)) > 24:
+        return False
+    return home.purchase_period is None or months_between(home.purchase_period, death) >= 24
+
+
 def section_121_exclusion(home: Any, person: Any) -> float:
-    """The §121 exclusion available on a sale of ``home`` now: the filing status's maximum, or 0 when the home was
-    bought less than two years ago (the ownership test, IRC §121(a); the use test is assumed met, and the reduced
-    exclusion of §121(c) is not modeled). A home owned before the run with no purchase year passes."""
+    """The §121 exclusion available on a sale of ``home`` now: the filing status's maximum (a couple's also for a
+    surviving spouse within two years of the death, §121(b)(4)), or 0 when the home was bought less than two years ago
+    (the ownership test, IRC §121(a); the use test is assumed met, and the reduced exclusion of §121(c) is not
+    modeled). A home owned before the run with no purchase year passes. A home inherited from someone other than a
+    spouse counts as bought at the death; a surviving spouse's ownership includes the deceased's (§121(d)(2))."""
     from .tax.federal import FilingStatus
 
     model = home.model
     housing = model.config.housing
-    if us_profile(person).filing_status == FilingStatus.MARRIED_FILING_JOINTLY:
+    joint_return = us_profile(person).filing_status == FilingStatus.MARRIED_FILING_JOINTLY
+    if joint_return or _sells_as_surviving_spouse(home, person):
         exclusion = housing.section_121_exclusion.married_filing_jointly
     else:
         exclusion = housing.section_121_exclusion.single

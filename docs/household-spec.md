@@ -534,7 +534,8 @@ Builds: `BrokerageAccount`.
 | `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
 | `reinvest_dividends` | boolean |  | `True` | `BrokerageAccount.reinvest_dividends` | False pays dividends to the bank instead. |
-| `joint` | boolean |  | `False` | `BrokerageAccount.joint_owner` | Owned jointly with this person's spouse (a marriage in relationships in effect at the start); list it once, under either spouse (that spouse's waterfall sells it). Dividends and realized gains are split half and half between the spouses' returns, and at a death it passes to the survivor outside the estate with the decedent's half of the basis stepped up. |
+| `joint` | boolean |  | `False` | `BrokerageAccount.joint_owner` | Owned jointly with this person's spouse (a marriage in relationships in effect at the start); list it once, under either spouse (that spouse's waterfall sells it). Dividends and realized gains are split half and half between the spouses' returns, and at a death it passes to the survivor outside the estate with the decedent's half of the basis moved to its value, or all of it when it is community_property. An account that is not joint is taken as its owner's separate property, in every state. |
+| `community_property` | boolean (optional) |  | — | `BrokerageAccount.community_property` | Whether a joint account is community property: the whole basis moves to its value at the first death, not half. Unset: true when the couple lived in Arizona, California, Idaho, Louisiana, Nevada, New Mexico, Texas, Washington or Wisconsin at the start (or when the account was opened); a later move does not change it. Set false for property owned before the marriage, inherited or brought from another state; true for a couple who chose it where the law lets them (Alaska, Florida, Kentucky, South Dakota, Tennessee), or whose state is DEFAULT. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It may be another currency than the country's (an account held abroad or in a foreign-currency deposit). |
 
@@ -979,6 +980,8 @@ Builds: `Home`.
 | `current_value` | number (optional) | money | — | `Home.current_value` | Market value today (defaults to purchase_price). |
 | `cost_basis` | number (optional) | money | — | `Home.cost_basis` | Section 121 cost basis: price plus improvements so far (defaults to purchase_price). |
 | `purchase_year` | integer (optional) | year | — | `Home.purchase_year` | Year purchased: a sale less than two years later gets no Section 121 exclusion (unset for a home owned before the start: the test passes). |
+| `joint` | boolean |  | `True` | `Home.joint` | While this person is married, the home belongs to both spouses, whichever of them lists it: half of its cost basis moves to its value when either dies. False: it is this person's alone; all of the basis moves at their death, none at the spouse's. An unmarried owner's home moves whole either way. |
+| `community_property` | boolean (optional) |  | — | `Home.community_property` | Whether a joint home is community property: the whole basis moves at the first death, not half. Unset: true when the couple lived in one of the nine community property states (see a brokerage account's community_property) at the start, or when they bought it in the run. Set it for a home in another state than the one they lived in. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this home; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the home's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 | `canada` | [CanadaHome](#canadahome) (optional) |  | — |  | Canada (CA) fields of this home. |
@@ -1403,6 +1406,7 @@ A marriage that ended with a spouse's death before the run (the spouse is not on
 |---|---|---|---|---|---|
 | `person` | string |  | **required** |  | The surviving spouse. |
 | `year` | integer | year | **required** | `Person.spouse_death_year` | The year the spouse died. |
+| `month` | integer (optional) | month | — | `Person.spouse_death_month` | The month the spouse died (1-12). In the U.S. a home sold up to two years after the death still gets a couple's $500,000 exclusion; without the month the two years count from January. |
 
 ## ForeignEarnedIncomeExclusion
 

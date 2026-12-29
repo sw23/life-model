@@ -132,6 +132,7 @@ class BrokerageAccount(Investment):
         jurisdiction: "Jurisdiction | str | None" = None,
         currency: str | None = None,
         security: str | None = None,
+        community_property: bool | None = None,
     ):
         """Models a brokerage/investment account
 
@@ -153,11 +154,14 @@ class BrokerageAccount(Investment):
             expense_ratio_pct: Fund expense ratio (percent a year), netted out of the return.
             joint_owner: The spouse who owns the account jointly with ``owner``: dividends and realized gains
                 are split half and half between their returns, and at a death the account passes to the
-                survivor outside the estate with half the basis stepped up (IRC §1014(b)(9), §2040(b)). The
-                titled ``owner``'s waterfall sells it.
+                survivor outside the estate with the decedent's half of the basis stepped up (IRC §1014(b)(9),
+                §2040(b)), or all of it when it is community property. The titled ``owner``'s waterfall sells it.
             security: The security the account holds (a fund's ticker), carried by each of its lots, so a tax
                 system that pools identical property can pool it across the owner's accounts (None: the account
                 is its own fund).
+            community_property: Whether a joint account is the spouses' community property, whose whole basis moves to
+                its value at the first death (IRC §1014(b)(6)). None: by the law of the state in its
+                ``jurisdiction`` (:func:`~life_model.property_rules.is_community_property`).
         """
         if lots is not None and balance:
             raise ValueError("pass either balance or lots, not both")
@@ -185,6 +189,7 @@ class BrokerageAccount(Investment):
         elif balance > 0:
             self.lots.append(self._lot(balance, balance))
         self.joint_owner = joint_owner
+        self.community_property = community_property
         self.model.registries.brokerage_accounts.register(owner, self)
 
     @staticmethod
@@ -477,8 +482,8 @@ class BrokerageAccount(Investment):
         long-term regardless of how long anyone actually held it, which the sentinel acquisition
         date below (twelve months ago) guarantees.
 
-        ``fraction`` < 1 steps up only the decedent's share of a joint account (half for spouses,
-        §2040(b)): each lot's basis moves that fraction of the way to its value and keeps its date.
+        ``fraction`` < 1 steps up only the decedent's share of a joint account (half for spouses, §2040(b), unless it
+        is community property): each lot's basis moves that fraction of the way to its value and keeps its date.
         """
         self._report_basis("stepped_up", 0.0, 0.0, fraction=fraction)
         if fraction < 1.0:

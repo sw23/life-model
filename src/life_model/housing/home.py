@@ -95,6 +95,8 @@ class Home(LifeModelAgent):
         purchase_year: int | None = None,
         jurisdiction: "Jurisdiction | str | None" = None,
         currency: str | None = None,
+        joint: bool = True,
+        community_property: bool | None = None,
     ):
         """Home
 
@@ -117,6 +119,12 @@ class Home(LifeModelAgent):
             purchase_year (int, optional): Year bought, for the §121 two-year ownership test. Unknown
                 (None) for a home owned before the run passes the test; a home bought in the run uses
                 its purchase month.
+            joint (bool, optional): While the owner is married, the home belongs to both spouses, so half of its
+                basis moves to its value when either dies (IRC §1014(b)(9), §2040(b)). False: it is the owner's
+                alone, and all of it moves at the owner's death, none at the spouse's.
+            community_property (bool, optional): Whether a joint home is community property, whose whole basis moves
+                at the first death (IRC §1014(b)(6)). None: by the law of the state in its ``jurisdiction``
+                (:func:`~life_model.property_rules.is_community_property`).
         """
         person = owner
         if purchase is not None and purchase.cash_only:
@@ -150,6 +158,8 @@ class Home(LifeModelAgent):
         # cumulative cost of improvements made while owned.
         self.cost_basis: float = self.purchase_price if cost_basis is None else float(cost_basis)
         self.total_improvements: float = 0.0
+        self.joint = joint
+        self.community_property = community_property
         self.sold: bool = False
         #: ``(year, month)`` the home was bought (None: owned before the run, date unknown).
         self.purchase_period: tuple[int, int] | None = None if purchase_year is None else (int(purchase_year), 1)
@@ -247,7 +257,8 @@ class Home(LifeModelAgent):
         of each system's :meth:`~life_model.tax_system.TaxSystem.housing_items`, in the system's currency, returned in
         the home's at this month's rate. For the U.S. it is the §121 exclusion: the filing status's maximum, or 0 when
         the home was bought less than two years ago (the ownership test, IRC §121(a); the use test is assumed met, and
-        the reduced exclusion of §121(c) is not modeled); a home owned before the run with no purchase year passes."""
+        the reduced exclusion of §121(c) is not modeled); a home owned before the run with no purchase year passes. A
+        surviving spouse has a couple's maximum for two years after the death (§121(b)(4))."""
         from ..account.classes import taxing_systems
 
         exclusions = {}
@@ -452,6 +463,37 @@ class Home(LifeModelAgent):
             )
         )
         return net_proceeds
+
+    def share_of(self, person: Person) -> float:
+        """The part of the home ``person`` owns: a :attr:`joint` home of a married couple is half each spouse's,
+        whichever of them it is listed under; any other is all its owner's. (While a death is settled the spouses are
+        still each other's.)"""
+        spouse = self.person.spouse
+        if self.joint and spouse is not None:
+            return 0.5 if person in (self.person, spouse) else 0.0
+        return 1.0 if person is self.person else 0.0
+
+    def step_up_basis_at_death(self, fraction: float = 1.0, *, decedent: Person | None = None) -> None:
+        """Move the basis (with the improvements made so far) ``fraction`` of the way to the home's value, up or down,
+        at an owner's death (IRC §1014). What is owed on the home does not matter."""
+        before = self.cost_basis + self.total_improvements
+        self.cost_basis = before + (self.home_value - before) * fraction
+        self.total_improvements = 0.0
+        if self.cost_basis != before:
+            whose = "an owner" if decedent is None else decedent.name
+            self.model.event_log.add(
+                Event(
+                    f"{self.name}'s cost basis moved from {format_amount(before, self.currency)} to "
+                    f"{format_amount(self.cost_basis, self.currency)} at {whose}'s death"
+                )
+            )
+
+    def pass_to_heir(self) -> None:
+        """Start the ownership of an heir who is not the surviving spouse, now: theirs alone (an inheritance is separate
+        property), with none of the time the deceased owned it."""
+        self.joint = False
+        self.community_property = None
+        self.purchase_period = (self.model.year, self.model.month)
 
     def make_monthly_payment(self) -> float:
         """Pay this month's housing costs: a twelfth of the year's home expenses and PMI, and one

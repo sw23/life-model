@@ -1151,7 +1151,7 @@ class BrokerageAccount(SpecModel):
     """
 
     CORE_CLASS = "BrokerageAccount"
-    _OMIT_WHEN_NONE = ("security",)
+    _OMIT_WHEN_NONE = ("security", "community_property")
 
     kind: Literal["brokerage"]
     id: Identifier | None = _id_field("account")
@@ -1204,14 +1204,27 @@ class BrokerageAccount(SpecModel):
         description="Owned jointly with this person's spouse (a marriage in relationships in effect at the start); "
         "list it once, under either spouse (that spouse's waterfall sells it). Dividends and realized gains are "
         "split half and half between the spouses' returns, and at a death it passes to the survivor outside the "
-        "estate with the decedent's half of the basis stepped up.",
+        "estate with the decedent's half of the basis moved to its value, or all of it when it is community_property. "
+        "An account that is not joint is taken as its owner's separate property, in every state.",
         core="BrokerageAccount.joint_owner",
+    )
+    community_property: bool | None = spec_field(
+        None,
+        description="Whether a joint account is community property: the whole basis moves to its value at the first "
+        "death, not half. Unset: true when the couple lived in Arizona, California, Idaho, Louisiana, Nevada, New "
+        "Mexico, Texas, Washington or Wisconsin at the start (or when the account was opened); a later move does not "
+        "change it. Set false for property owned before the marriage, inherited or brought from another state; true "
+        "for a couple who chose it where the law lets them (Alaska, Florida, Kentucky, South Dakota, Tennessee), or "
+        "whose state is DEFAULT.",
+        core="BrokerageAccount.community_property",
     )
 
     @model_validator(mode="after")
     def _balance_or_lots(self) -> "BrokerageAccount":
         if self.balance is not None and self.lots is not None:
             raise ValueError("give either 'balance' or 'lots', not both")
+        if self.community_property and not self.joint:
+            raise ValueError("community_property: true is for an account that both spouses own: set joint: true")
         return self
 
 
@@ -2501,6 +2514,7 @@ class Home(SpecModel):
     buys one, and has what the purchase costs."""
 
     CORE_CLASS = "Home"
+    _OMIT_WHEN_NONE = ("community_property",)
 
     kind: Literal["home"]
     id: Identifier | None = _id_field("home")
@@ -2539,6 +2553,27 @@ class Home(SpecModel):
         unit="year",
         core="Home.purchase_year",
     )
+    joint: bool = spec_field(
+        True,
+        description="While this person is married, the home belongs to both spouses, whichever of them lists it: half of "
+        "its cost basis moves to its value when either dies. False: it is this person's alone; all of the basis moves at "
+        "their death, none at the spouse's. An unmarried owner's home moves whole either way.",
+        core="Home.joint",
+    )
+    community_property: bool | None = spec_field(
+        None,
+        description="Whether a joint home is community property: the whole basis moves at the first death, not half. "
+        "Unset: true when the couple lived in one of the nine community property states (see a brokerage account's "
+        "community_property) at the start, or when they bought it in the run. Set it for a home in another state than "
+        "the one they lived in.",
+        core="Home.community_property",
+    )
+
+    @model_validator(mode="after")
+    def _community_property_is_joint(self) -> "Home":
+        if self.community_property and not self.joint:
+            raise ValueError("community_property: true is for a home that both spouses own: remove joint: false")
+        return self
 
 
 @situs_fields("rental")
@@ -3633,8 +3668,17 @@ class Widowed(SpecModel):
     survivor files as a qualifying surviving spouse for the two following years while a dependent child lives with
     them."""
 
+    _OMIT_WHEN_NONE = ("month",)
+
     person: Identifier = spec_field(description="The surviving spouse.")
     year: Year = spec_field(description="The year the spouse died.", unit="year", core="Person.spouse_death_year")
+    month: Annotated[int, Field(ge=1, le=12)] | None = spec_field(
+        None,
+        description="The month the spouse died (1-12). In the U.S. a home sold up to two years after the death still gets "
+        "a couple's $500,000 exclusion; without the month the two years count from January.",
+        unit="month",
+        core="Person.spouse_death_month",
+    )
 
 
 class Relationships(SpecModel):

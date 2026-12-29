@@ -686,9 +686,10 @@ class _Builder:
         )
         person.spec_id = p.id
         self.built.people[p.id] = person
-        person.spouse_death_year = next(
-            (w.year for w in self.spec.relationships.widowed or () if w.person == p.id), None
-        )
+        for widowed in self.spec.relationships.widowed or ():
+            if widowed.person == p.id:
+                person.spouse_death_year, person.spouse_death_month = widowed.year, widowed.month
+                break
         self.build_stage("person", p, person)
         self.deliver_pension_entries(person, p)
         self.make_elections(person, p)
@@ -946,6 +947,7 @@ class _Builder:
                 reinvest_dividends=account.reinvest_dividends,
                 joint_owner=joint_owner,
                 security=account.security,
+                community_property=account.community_property,
                 **invest,
                 **_situs(account),
             )
@@ -1208,6 +1210,8 @@ class _Builder:
             current_value=home.current_value,
             cost_basis=home.cost_basis,
             purchase_year=home.purchase_year,
+            joint=home.joint,
+            community_property=home.community_property,
             **_situs(home),
         )
 

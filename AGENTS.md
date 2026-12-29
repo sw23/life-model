@@ -389,8 +389,9 @@ notes go in the git-ignored `CLAUDE.local.md`.
   residency timeline.
 - Silent defaults: `Person` is immortal and files single unless told otherwise; `Spending` and
   `Salary` growth default to 0%; a widowed spouse keeps only their own spending (the deceased's budget ends
-  unless `Spending(survivor_pct=)`, spec `spending.survivor_pct`, passes a share); rent rises 5%; investments grow at 7%; cash earns 0% and surplus
-  cash is never invested without a `SavingsPolicy`; every child costs its parent's residence country's bands
+  unless `Spending(survivor_pct=)`, spec `spending.survivor_pct`, passes a share); a married person's home is
+  taken as both spouses' (`Home(joint=False)` for one's own), which decides how its basis moves at a death; rent
+  rises 5%; investments grow at 7%; cash earns 0% and surplus cash is never invested without a `SavingsPolicy`; every child costs its parent's residence country's bands
   (`model.cost_level(person, "children")`; a country without cost levels is an error, never another country's) on
   top of spending; health costs stop with the job (no coverage before Medicare, no Medicare premiums without
   `healthcare`); funeral and final-year medical costs are charged only for a person with a `healthcare`

@@ -293,6 +293,8 @@ class Person(LifeModelAgent):
         #: person. (In the U.S. they file as a qualifying surviving spouse for the two years after while a dependent
         #: child lives with them, IRC §2(a).)
         self.spouse_death_year: int | None = None
+        #: The month of that death (None: not known).
+        self.spouse_death_month: int | None = None
         #: The balances due and refunds receivable on other tax systems' returns, by balance label
         #: (``TaxDue:<id>:<cc>``, ``TaxRefund:<id>:<cc>``), each in its system's currency.
         self.tax_balances: dict[str, float] = {}
@@ -1518,7 +1520,7 @@ class Person(LifeModelAgent):
         for record in self._records():
             record.on_marriage(spouse)
         # Remarrying ends qualifying-surviving-spouse status (IRC §2(a)(2)(A)).
-        self.spouse_death_year = None
+        self.spouse_death_year = self.spouse_death_month = None
         if link_spouse:
             # Merge the spouse's family into this person's family so the couple settles as a
             # single joint tax unit (otherwise each spouse could sit in a separate family and
@@ -1778,7 +1780,7 @@ class Person(LifeModelAgent):
         """Joint bank and brokerage accounts at this person's death: one titled to this person passes to the
         surviving joint owner (registry and owner move; no money moves), one titled to the spouse becomes the
         spouse's alone. A brokerage account's basis steps up on the decedent's half (IRC §1014(b)(9),
-        §2040(b))."""
+        §2040(b)), or on both halves of community property (§1014(b)(6))."""
         registries = self.model.registries
         systems = None
         for registry in (registries.bank_accounts, registries.brokerage_accounts):
@@ -1937,15 +1939,15 @@ class Person(LifeModelAgent):
 
         return death_tax_systems(self, self.model.year, self.model.month)
 
-    def _step_up_basis(self, account, share: float, systems: "list | None") -> list:
-        """Move ``account``'s basis toward its value by the first death tax system with a rule for it
+    def _step_up_basis(self, account, share: float, systems: "list | None", **details) -> list:
+        """Move the basis of ``account`` (or a home) toward its value by the first death tax system with a rule for it
         (:meth:`~life_model.tax_system.TaxSystem.basis_at_death`; the decedent's ``share``); the systems, for reuse."""
         if systems is None:
             systems = self._death_tax_systems()
         for system in systems:
             fraction = system.basis_at_death(account, share=share)
             if fraction is not None:
-                account.step_up_basis_at_death(fraction)
+                account.step_up_basis_at_death(fraction, **details)
                 break
         return systems
 
@@ -1964,6 +1966,11 @@ class Person(LifeModelAgent):
             system.on_death(self, month)
         for acct in self._owned_financial_agents():
             self._step_up_basis(acct, 1.0, systems)
+        spouse = self.spouse if (self.spouse is not None and not self.spouse.is_deceased) else None
+        for home in [*self.homes, *(spouse.homes if spouse is not None else ())]:
+            share = home.share_of(self)
+            if share > 0:
+                self._step_up_basis(home, share, systems, decedent=self)
 
     def _transfer_estate(self, inheritor: "Person", is_spouse: bool):
         """Move the estate to ``inheritor``.
@@ -1996,6 +2003,8 @@ class Person(LifeModelAgent):
 
         if not is_spouse:
             self._inherit_deferred(inheritor, self._owned_financial_agents())
+            for home in self.homes:
+                home.pass_to_heir()
 
         self._reassign_owned_agents(inheritor)
         self._pass_cash_and_debt_to(inheritor)
@@ -2327,6 +2336,7 @@ class Person(LifeModelAgent):
         spouse.spouse = None
         spouse._widowed_year = self.model.year
         spouse.spouse_death_year = self.model.year
+        spouse.spouse_death_month = self.model.month
         spouse.deceased_spouse_this_year = self
         # Public pension survivor benefits, in each program both spouses have a claim on (started or not).
         for program, claim in self.public_pension_claims.items():
