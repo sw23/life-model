@@ -1,6 +1,8 @@
 import type {
   Account,
   Child,
+  Debt,
+  Economy,
   Healthcare,
   Household,
   Housing,
@@ -79,6 +81,17 @@ export function newRental(id: string): Housing {
 
 export function newChild(household: Household): Child {
   return { id: freeId(household, "child"), name: "Child", birth_year: household.meta.start_year };
+}
+
+/** Debts the form can add, and the only kinds it edits. */
+export const NEW_DEBTS = { car: "Car loan", student: "Student loan", credit_card: "Credit card" } as const;
+
+export function newDebt(household: Household, kind: keyof typeof NEW_DEBTS): Debt {
+  const id = freeId(household, "debt");
+  if (kind === "car") return { kind, id, name: "Car", balance: 15000, rate_pct: 7, payment_monthly: 350 };
+  if (kind === "student") return { kind, id, school: "School", balance: 25000, rate_pct: 6, payment_monthly: 280 };
+  const card = { balance: 2000, credit_limit: 10000, rate_pct: 22 };
+  return { kind, id, name: "Credit card", ...card, ...cardPayment("fixed") };
 }
 
 /** Accounts the form can add. */
@@ -476,6 +489,109 @@ export function setPayrollPremium(household: Household, index: number, monthly: 
   return updateItem(household, index, "jobs", position, {
     payroll: Object.keys(payroll).length > 0 ? payroll : undefined,
   });
+}
+
+const isLoan = ({ kind }: Debt) => kind === "car" || kind === "student";
+
+/** The monthly payment that pays off `amount` in `months`, to the cent. */
+function paymentFor(amount: number, rate_pct: number, months: number): number {
+  const rate = rate_pct / 1200;
+  const payment = rate === 0 ? amount / months : (amount * rate) / (1 - (1 + rate) ** -months);
+  return Math.round(payment * 100) / 100;
+}
+
+/** What is owed on a loan and paid each month; undefined when only text can say how it is paid back. */
+export function loanTerms(debt: Debt): { balance: number; payment_monthly: number } | undefined {
+  const { original_amount: borrowed, rate_pct = 0, term_years, remaining_months } = debt;
+  const { term_months = term_years && term_years * 12, origination, payments_made } = debt;
+  const special = debt.in_deferment || (debt.repayment_plan ?? "standard") !== "standard" || debt.schedule === "statement";
+  // Partly paid back, by an amount that only the simulator works out.
+  const begun = origination !== undefined || payments_made !== undefined;
+  const balance = debt.balance ?? (begun ? undefined : borrowed);
+  if (!isLoan(debt) || special || balance === undefined) return undefined;
+  const payment_monthly =
+    debt.payment_monthly ??
+    (remaining_months
+      ? paymentFor(balance, rate_pct, remaining_months)
+      : term_months
+        ? paymentFor(borrowed ?? balance, rate_pct, term_months)
+        : undefined);
+  return payment_monthly === undefined ? undefined : { balance, payment_monthly };
+}
+
+/** A change to a loan the form edits. Its original terms go, since they could contradict the new ones. */
+export function loanChange(debt: Debt, change: Partial<Debt>): Partial<Debt> {
+  return {
+    ...loanTerms(debt),
+    original_amount: undefined,
+    term_years: undefined,
+    term_months: undefined,
+    remaining_months: undefined,
+    origination: undefined,
+    payments_made: undefined,
+    ...change,
+  };
+}
+
+export function cardPayment(strategy: string): Partial<Debt> {
+  return { payment_strategy: strategy, payment_monthly: strategy === "fixed" ? 150 : undefined };
+}
+
+/** The interest a debt gathers in a month. */
+export const monthlyInterest = ({ balance = 0, rate_pct = 0 }: Debt) => (balance * rate_pct) / 1200;
+
+/** Whether a card is paid so little that what is owed keeps growing. */
+export const neverPaidOff = (debt: Debt) =>
+  debt.kind === "credit_card" &&
+  debt.payment_strategy === "fixed" &&
+  (debt.balance ?? 0) > 0 &&
+  (debt.payment_monthly ?? 0) <= monthlyInterest(debt);
+
+/** The growth rates the form edits. */
+export const RATES = {
+  equity_return: "Investments",
+  inflation: "Prices",
+  wage_growth: "Pay",
+  home_appreciation: "Home values",
+  cash_yield: "Bank interest",
+} as const;
+export type Rate = keyof typeof RATES;
+
+const averageOf = (rate: Rate) => `${rate === "equity_return" ? "equity" : rate}_mean_pct`;
+
+const varies = (economy: Economy | undefined) => economy?.mode === "stochastic";
+
+/** Whether the rates change from year to year, around the ones in the form. */
+export const ratesVary = ({ economy }: Household) => varies(economy);
+
+/** Whether the form can edit the growth rates: a named scenario or rates by year are left to text. */
+export const canEditRates = ({ economy, meta }: Household) => !meta.scenario && economy?.mode !== "path";
+
+/** The household's own rate, in percent a year; undefined for the usual one. */
+export function ownRate({ economy }: Household, rate: Rate): number | undefined {
+  const value = varies(economy) ? economy?.stochastic?.[averageOf(rate)] : economy?.[`${rate}_pct`];
+  return typeof value === "number" ? value : undefined;
+}
+
+/** Set a growth rate, or go back to the usual one. */
+export function setRate(household: Household, rate: Rate, percent: number | undefined): Household {
+  const { economy = {} } = household;
+  const orNothing = <T extends object>(fields: T) => (Object.keys(fields).length > 0 ? fields : undefined);
+  const next = varies(economy)
+    ? merge(economy, { stochastic: orNothing(merge(economy.stochastic ?? {}, { [averageOf(rate)]: percent })) })
+    : merge(economy, { [`${rate}_pct`]: percent });
+  return merge(household, { economy: orNothing(next) });
+}
+
+const RATE_FIELDS = new Set(["growth_pct", "raise_pct", "rent_growth_pct", "value_growth_pct", "interest_pct"]);
+
+/** Whether any pay, account, home or cost has a growth rate of its own, which the household's does not change. */
+export function hasOwnRates(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(hasOwnRates);
+  if (value === null || typeof value !== "object") return false;
+  return Object.entries(value).some(
+    ([field, item]) => (RATE_FIELDS.has(field) && typeof item === "number") || hasOwnRates(item),
+  );
 }
 
 const holdsPay = ({ kind, reserve }: Account) => kind === "bank" && !reserve;

@@ -2,6 +2,7 @@ import type { Finding } from "../engine/types";
 
 /** What to do about a finding where the form has a field for it: the simulator's own advice is about the text. */
 const FORM_FIXES: Record<string, string> = {
+  loan_terms: "Check what is owed, the interest rate and the payment.",
   no_health_coverage: "Enter these costs under Health.",
   default_child_costs: "To use other amounts, fill in the costs under Children: 0 if your yearly spending has them already.",
   unmarried_adults: "If they are married, say so under Household.",

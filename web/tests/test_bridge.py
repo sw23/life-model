@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 
 from life_model import api
+from life_model.config.financial_config import FinancialConfig
 
 BRIDGE = Path(__file__).resolve().parents[1] / "src" / "engine" / "bridge.py"
 
@@ -40,6 +41,14 @@ class TestBridge(unittest.TestCase):
                 self.assertEqual(outcome["nominal"], json.loads(json.dumps(expected)))
                 self.assertGreater(max(benefits), 0)  # every example reaches retirement
                 self.assertEqual(outcome["real"]["dollars"], "real")
+
+    def test_the_usual_growth_rates_are_also_the_averages_when_they_vary(self):
+        # The form shows the same usual rates either way.
+        varying = FinancialConfig().economy.stochastic
+        rates = self.call("catalog")["value"]["rates"]
+        self.assertEqual(rates["equity_return"], varying.equity_mean)
+        for name in ("inflation", "wage_growth", "home_appreciation", "cash_yield"):
+            self.assertEqual(rates[name], getattr(varying, f"{name}_mean"), name)
 
     def test_deaths(self):
         household = self.call("example", "retiree_couple")["value"]

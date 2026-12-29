@@ -1,3 +1,4 @@
+import type { Rate } from "../household/edit";
 import type { Household } from "../household/types";
 
 export interface Finding {
@@ -60,6 +61,8 @@ export interface Catalog {
   states: string[];
   /** Percent, for a person in a state that is not in `states`. */
   flatStateRate: number;
+  /** The usual growth rates, in percent a year. */
+  rates: Partial<Record<Rate, number>>;
 }
 
 /** What the app needs from life-model, wherever it runs. */

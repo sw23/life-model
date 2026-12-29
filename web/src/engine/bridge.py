@@ -21,6 +21,9 @@ from life_model.spec.migrate import MigrationError, migrate_data, outdated
 #: The seed of a household that names none, so that an edit's effect is not mixed with a new random draw.
 DEFAULT_SEED = 1
 
+#: The growth rates the editor shows.
+_RATES = ("equity_return", "inflation", "wage_growth", "home_appreciation", "cash_yield")
+
 _last_result: Any = None
 
 
@@ -55,14 +58,16 @@ def _deaths(result: Any) -> list[dict[str, Any]]:
 
 
 def catalog() -> dict[str, Any]:
-    """What the editor offers: the example households and the states with tax data."""
-    states = sorted(code for code in FinancialConfig().tax.state.packs if code != DEFAULT_STATE_KEY)
+    """What the editor offers: the example households, the states with tax data and the usual growth rates."""
+    config = FinancialConfig()
+    states = sorted(code for code in config.tax.state.packs if code != DEFAULT_STATE_KEY)
     examples = [
         {key: row[key] for key in ("name", "title", "description")} for row in api.list_examples() if row["runnable"]
     ]
     # The rate for a person whose state has no data.
-    flat_rate = FinancialConfig().tax.state.packs[DEFAULT_STATE_KEY].flat_rate
-    return {"examples": examples, "states": states, "flatStateRate": flat_rate}
+    flat_rate = config.tax.state.packs[DEFAULT_STATE_KEY].flat_rate
+    rates = {name: getattr(config.economy, name) for name in _RATES}
+    return {"examples": examples, "states": states, "flatStateRate": flat_rate, "rates": rates}
 
 
 def example(name: str) -> dict[str, Any]:

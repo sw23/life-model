@@ -16,6 +16,11 @@ for (const [name, start] of Object.entries({ new: edit.newHousehold(2026), ...ex
   const { id } = edit.addPerson(start).people.at(-1);
   if (start.people.length === 1) add("add a spouse", edit.setMarried(edit.addPerson(start), start.people[0].id, id, true));
   if (start.people.length === 2) add("divorce", edit.setMarried(start, start.people[0].id, start.people[1].id, false));
+  if (edit.canEditRates(start))
+    for (const rate of Object.keys(edit.RATES)) {
+      for (const percent of [0, 2.5, 20]) add(`${rate} ${percent}%`, edit.setRate(start, rate, percent));
+      add(`usual ${rate}`, edit.setRate(start, rate, undefined));
+    }
   for (const action of Object.keys(edit.EVENT_ACTIONS)) add(`add ${action}`, edit.addEvent(start, action, "CA"));
 
   start.people.forEach((person, p) => {
@@ -40,6 +45,18 @@ for (const [name, start] of Object.entries({ new: edit.newHousehold(2026), ...ex
     addTo("add a rental", edit.addItem(start, p, "housing", edit.newRental(edit.freeId(start, "rental"))));
     addTo("add a child", edit.addItem(start, p, "children", edit.newChild(start)));
     for (const kind of Object.keys(edit.NEW_ACCOUNTS)) addTo(`add ${kind}`, edit.addAccount(start, p, kind));
+    for (const kind of Object.keys(edit.NEW_DEBTS)) addTo(`add ${kind} debt`, edit.addItem(start, p, "debts", edit.newDebt(start, kind)));
+    (person.debts ?? []).forEach((debt, i) => {
+      const change = (label, fields) => addTo(`debt ${i} ${label}`, edit.updateItem(start, p, "debts", i, fields));
+      if (debt.kind === "credit_card")
+        for (const strategy of ["minimum", "full_balance", "fixed"]) change(`paid ${strategy}`, edit.cardPayment(strategy));
+      if (edit.loanTerms(debt)) {
+        change("owes more", edit.loanChange(debt, { balance: 30000 }));
+        change("owes nothing", edit.loanChange(debt, { balance: 0 }));
+        change("costs less interest", edit.loanChange(debt, { rate_pct: 0 }));
+        change("is paid faster", edit.loanChange(debt, { payment_monthly: 2000 }));
+      }
+    });
     for (const age of [55, 70]) addTo(`retire at ${age}`, age >= person.age ? edit.setRetirementAge(start, p, age) : "no");
     for (const kind of ["traditional_ira", "roth_ira", "hsa"]) {
       const opened = edit.addAccount(start, p, kind);
@@ -70,7 +87,7 @@ for (const [name, start] of Object.entries({ new: edit.newHousehold(2026), ...ex
     addTo("stop investing", edit.setSavings(start, p, undefined));
     for (const { position } of edit.savingsChoices(person))
       addTo(`invest in account ${position}`, edit.setSavings(start, p, { position, cash_floor: 5000 }));
-    for (const list of ["jobs", "accounts", "housing", "children"])
+    for (const list of ["jobs", "accounts", "debts", "housing", "children"])
       (person[list] ?? []).forEach((_, i) => {
         if (list !== "accounts" || edit.canRemoveAccount(person, i))
           addTo(`remove ${list} ${i}`, edit.removeItem(start, p, list, i));

@@ -28,7 +28,7 @@ function useEngine() {
 
 export function App() {
   const { engine, status, retry } = useEngine();
-  const [catalog, setCatalog] = useState<Catalog>({ examples: [], states: [], flatStateRate: 0 });
+  const [catalog, setCatalog] = useState<Catalog>({ examples: [], states: [], flatStateRate: 0, rates: {} });
   const [household, setHousehold] = useState<Household>(() => loadSaved() ?? newHousehold(new Date().getFullYear()));
   // The household as it was opened: while it is unchanged, opening another one loses nothing.
   const opened = useRef<Household | null>(loadSaved() ? null : household);
