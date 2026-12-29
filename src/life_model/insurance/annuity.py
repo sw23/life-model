@@ -1012,6 +1012,37 @@ class Annuity(LifeModelAgent):
         if self.cola_percent and self.is_annuitized and self.is_active and self.monthly_payout:
             self.monthly_payout *= 1 + self.cola_percent / 100
 
+    def value_after_owner_death(self) -> float:
+        """What the contract is worth to whoever gets it at the owner's death (0: nothing goes on), in its currency: the
+        death benefit or the reserve; for the payments that go on, the price of a contract for them at its interest rate.
+        It is part of the owner's gross estate (the U.S.: IRC §2039, Treas. Reg. §20.2031-8(a)(1))."""
+        if not self.is_active:
+            return 0.0
+        if not self.is_annuitized:
+            return self.balance
+        if not self.insurer_funded:
+            return self.annuitized_reserve
+        terms = self._increase_terms()
+        if self.payout_type == AnnuityPayoutType.JOINT_AND_SURVIVOR:
+            joint = self.joint_annuitant
+            if self.survivor_phase or joint is None or joint is self.person or joint.is_deceased:
+                return 0.0
+            factor = calculate_annuity_factor(
+                joint.age,
+                self.interest_rate,
+                AnnuityPayoutType.LIFE_ONLY,
+                gender=getattr(joint, "gender", None),
+                config=self.model.base_config,
+                country=residence_country(joint),
+                **terms,
+            )
+            return (self.monthly_payout or 0.0) * self.survivor_percent / 100 * factor
+        growth, discount = 1 + self.cola_percent / 100, 1 + annual_to_monthly(self.interest_rate) / 100
+        return (self.monthly_payout or 0.0) * sum(
+            growth ** ((month + 12 - self.payments_before_increase) // 12) / discount**month
+            for month in range(self.remaining_period_certain_payments)
+        )
+
     def settle_owner_death(self, inheritor: Person | None) -> None:
         """Apply the contract's death terms when its current owner dies.
 
@@ -1052,7 +1083,8 @@ class Annuity(LifeModelAgent):
             return
         if self.payout_type == AnnuityPayoutType.JOINT_AND_SURVIVOR:
             joint = self.joint_annuitant
-            if self.survivor_phase or joint is None or joint is owner or joint.is_deceased:
+            ends = self.survivor_phase or not self.survivor_percent  # nothing (more) for the joint annuitant
+            if ends or joint is None or joint is owner or joint.is_deceased:
                 self._report_unrecovered_basis()
                 self._close(f"joint-and-survivor annuity ended at {owner.name}'s death")
                 registry.unregister(owner, self)

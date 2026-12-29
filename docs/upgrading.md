@@ -129,6 +129,11 @@ earned about 0.7%. Three-month Treasury bills averaged 3.4% from 1934 to Novembe
 - **A pension in a household saved part way through a run** (`spec_from_model`) pays the same after it is loaded. Its
   reductions were figured again at the later age, a formula benefit lost its cost-of-living increases, and a lump sum
   already paid was paid again.
+- **A joint annuity with `survivor_pct: 0`** ends at its owner's death: the after-tax money it had not returned is deducted
+  on the owner's last return. It was deducted on the joint annuitant's, years later.
+- **What an annuity leaves to others** is in the gross estate (IRC §2039): a death benefit, the rest of a guarantee, a
+  survivor's payments. It matters above the federal exemption. A $3,000,000 contract left to a child adds $1,200,000 of tax
+  to an estate that has used it up. What goes to a spouse who is a citizen is deducted.
 - **An heir's guaranteed annuity payments** are untaxed until the rest of the basis is back. They kept the annuitant's
   untaxed share, so part of the basis was often never returned: $2,172 of $3,600 in one case.
 - **The Repayment Assistance Plan after a spouse's death** counts only the borrower's income. The first January's payment was

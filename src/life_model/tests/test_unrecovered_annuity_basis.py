@@ -111,6 +111,17 @@ class TestWhoeverIsPaidLast(unittest.TestCase):
         self.assertEqual((_deducted(ann), _deducted(bea)), ({}, {2030: 100_000 - 37 * 400}))
         self.assertFalse(annuity.is_active)
 
+    def test_a_joint_contract_with_nothing_for_the_survivor_ends_with_the_owner(self):
+        """§72(b)(3)(A): "payments as an annuity under the contract cease by reason of the death of an annuitant"."""
+        model = _model()
+        family = Family(model)
+        ann, bea = _person(family, death_age=66), _person(family, "Bea", death_age=68)
+        ann.get_married(bea)
+        annuity = _annuity(ann, payout_type=JOINT, survivor_pct=0, exclusion_pct=80)
+        model.run()
+        self.assertEqual((_deducted(ann), _deducted(bea)), ({2028: 100_000 - 13 * 400}, {}))
+        self.assertFalse(annuity.is_active)
+
     def test_a_survivors_pension_ends_with_the_survivor(self):
         model = _model()
         family = Family(model)
