@@ -123,16 +123,19 @@ Defaults differ between the spec and the core: the spec's spending `growth_pct` 
   `current_balance` (spec: `balance`) with `remaining_months` (or the payment). Any three of balance /
   months remaining / payment determine the fourth; inputs that contradict each other raise
   `LoanTermsError` (a spec validation error) naming the field. The first payment is in the month after
-  origination (a loan originated 2024-03 has made 21 payments by January 2026). A balance below the
-  original schedule is a prepaid loan: it keeps the contract payment and pays off early. Without any of
-  these, `current_balance=None` means a brand-new loan and `payment_monthly=None` the computed
-  amortizing payment. Terms are in months (`term_months`; `term_years` is sugar). A mortgage's
-  `escrow_monthly` is subtracted from a statement payment that includes it (the home's expenses pay the
-  tax and insurance). A balance **above** the original schedule (late payments, a deferral) is an error
-  under the default `schedule: contract`; when the statement is right, `schedule: statement` trusts
-  the balance and amortizes it at `payment_monthly`, else over `remaining_months`, else at the
-  contract payment of the original amount and term (paying off after the original maturity). The
-  error's Fix names the field combinations that validate.
+  origination (a loan originated 2024-03 has made 21 payments by January 2026). An original amount
+  given with only the balance and the months remaining is kept for the record: the balance over
+  those months sets the payment. A balance below the original schedule is a prepaid loan: it keeps
+  the contract payment and pays off early. Without any of these, `current_balance=None` means a
+  brand-new loan and `payment_monthly=None` the computed amortizing payment. Terms are in months
+  (`term_months`; `term_years` is sugar). The last scheduled payment settles the loan: it also takes
+  what is left when that is less than another payment (a payment rounded to the cent leaves a
+  little). A mortgage's `escrow_monthly` is subtracted from a statement payment that includes it
+  (the home's expenses pay the tax and insurance). A balance **above** the original schedule (late
+  payments, a deferral) is an error under the default `schedule: contract`; when the statement is
+  right, `schedule: statement` trusts the balance and amortizes it at `payment_monthly`, else over
+  `remaining_months`, else at the contract payment of the original amount and term (paying off after
+  the original maturity). The error's Fix names the field combinations that validate.
 - **`seed=None`**: draw a fresh seed (reported as `RunResult.seed`); deterministic households give
   the same numbers either way.
 
@@ -255,7 +258,7 @@ children's ages for the credits. The qualified charitable distribution's 70½ is
 | Roth conversions (`person.roth_conversion_policy`, `convert_to_roth` events) | A dollar event in its month | A standing or `fill_bracket_pct` conversion in December, before the year's taxes |
 | Fixed income (`FixedIncomeHolding`) | CD interest credited, Treasury coupons and bond-fund distributions paid, I bond interest accrued (tax deferred); maturity in its month | An I bond's rate resets every six months from its issue month |
 | Spending | A twelfth of base and of each annual category (monthly categories in full); one-time expenses in the month they are added; a schedule step in the month the age is reached; part of it charged to a card with `spending_charge_pct` | The base and categories escalate at year end |
-| Housing | A twelfth of property tax (a percent of the market or assessed value, or a dollar bill), insurance, upkeep, HOA and PMI (until 80% of the original value by balance, 78% by the original schedule, or the term's midpoint); one mortgage payment; rent | Home appreciation, the assessed value (capped), and the expense and rent escalators at year end |
+| Housing | A twelfth of property tax (a percent of the market or assessed value, or a dollar bill), insurance, upkeep, HOA and PMI (until 80% of the original value, which is the price or a refinance's appraisal, by balance, 78% by the original schedule, or the term's midpoint); one mortgage payment; rent | Home appreciation, the assessed value (capped), and the expense and rent escalators at year end |
 | Loans and cards | One payment each (amortization one period per month) plus any `extra_principal_monthly`; a home equity line's interest-only payment | Deferment interest capitalizes at year end (and repayment starts after `deferment_until`); a RAP payment, one for all of a borrower's loans on the plan, is set from the last return's AGI and dependents, and on a joint return from the borrower's share of the couple's federal student debt |
 | Investments | Growth at the month's rate (401k, IRAs, HSA, brokerage, 529, trusts, annuities), an allocation's blend drifting with the classes' returns, net of the expense ratio | Allocations rebalance at year end; a DAF's growth, fee and grant; the legacy yearly HSA employer contribution at year start (while employed) |
 | Brokerage dividends | Quarterly (March, June, September, December), or monthly (`accounts.brokerage.dividend_frequency`) | |

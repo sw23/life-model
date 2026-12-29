@@ -188,8 +188,9 @@ class IncomeLedger:
         self.penalties_by_source: dict[str, float] = {}
         #: This year's amounts that are not income but that a tax system's return may read, by name (:meth:`add_memo`):
         #: ``"iso_spread"``, the bargain element of incentive stock options exercised and held (a U.S. minimum tax
-        #: adjustment), and ``"dependent_care_benefits"``, benefits left out of wages (W-2 box 10; the U.S. return adds
-        #: back any part over the Form 2441 exclusion).
+        #: adjustment), ``"dependent_care_benefits"``, benefits left out of wages (W-2 box 10; the U.S. return adds
+        #: back any part over the Form 2441 exclusion), and ``"untaxed_retirement_distributions"``, the untaxed part of
+        #: what retirement accounts paid out (the U.S. saver's credit counts it).
         self.memos: dict[str, float] = {}
         #: What the legacy system's return sees of the entries, when a person's year crosses a border
         #: (:class:`~life_model.countries.us.cross_border.USIncomeView`): called on the entries (in the legacy

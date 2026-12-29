@@ -814,7 +814,7 @@ Builds: `CarLoan`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `original_amount` | number (optional) | money | — | `Loan.loan_amount` | Amount originally borrowed (may be omitted with balance and remaining_months). |
+| `original_amount` | number (optional) | money | — | `Loan.loan_amount` | Amount originally borrowed (may be omitted with balance and remaining_months, which set the payment unless the term, origination or payments_made is given too). |
 | `balance` | number (optional) | money | — | `Loan.principal` | Current principal (defaults to the original schedule's balance: original_amount for a new loan). |
 | `rate_pct` | number | percent (typically > 1) | **required** | `Loan.yearly_interest_rate` | APR. |
 | `term_years` | integer (optional) | years | — | `Loan.length_years` | Original term in whole years (or term_months). |
@@ -839,7 +839,7 @@ Builds: `StudentLoan`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `original_amount` | number (optional) | money | — | `Loan.loan_amount` | Amount originally borrowed (may be omitted with balance and remaining_months). |
+| `original_amount` | number (optional) | money | — | `Loan.loan_amount` | Amount originally borrowed (may be omitted with balance and remaining_months, which set the payment unless the term, origination or payments_made is given too). |
 | `balance` | number (optional) | money | — | `Loan.principal` | Current principal (defaults to the original schedule's balance: original_amount for a new loan). |
 | `rate_pct` | number | percent (typically > 1) | **required** | `Loan.yearly_interest_rate` | APR. |
 | `term_years` | integer (optional) | years | — | `Loan.length_years` | Original term in whole years (or term_months). |
@@ -944,7 +944,7 @@ Builds: `Home`.
 | `kind` | `"home"` |  | **required** |  |  |
 | `id` | string (optional) |  | — |  | Optional identifier for this home, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `name` | string |  | `"Home"` | `Home.name` | Name of the house. |
-| `purchase_price` | number | money | **required** | `Home.purchase_price` | Purchase price (the original value PMI is measured against; the market value and cost basis unless current_value / cost_basis are given). |
+| `purchase_price` | number | money | **required** | `Home.purchase_price` | Purchase price (the original value PMI is measured against, unless the mortgage has an appraised_value; the market value and cost basis unless current_value / cost_basis are given). |
 | `value_growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `Home.value_yearly_increase` | Yearly appreciation; 'economy' follows home appreciation. |
 | `mortgage` | [Mortgage](#mortgage) (optional) |  | — |  | The mortgage, if any. |
 | `expenses` | [HomeExpenses](#homeexpenses) |  | **required** |  | Recurring ownership costs. |
@@ -963,7 +963,7 @@ Builds: `Mortgage`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `original_amount` | number (optional) | money | — | `Loan.loan_amount` | Amount originally borrowed (may be omitted with balance and remaining_months). |
+| `original_amount` | number (optional) | money | — | `Loan.loan_amount` | Amount originally borrowed (may be omitted with balance and remaining_months, which set the payment unless the term, origination or payments_made is given too). |
 | `balance` | number (optional) | money | — | `Loan.principal` | Current principal (defaults to the original schedule's balance: original_amount for a new loan). |
 | `rate_pct` | number | percent (typically > 1) | **required** | `Loan.yearly_interest_rate` | APR. |
 | `term_years` | integer (optional) | years | — | `Loan.length_years` | Original term in whole years (or term_months). |
@@ -981,7 +981,8 @@ Builds: `Mortgage`.
 | `prepayment_privilege` | [MortgagePrepaymentPrivilege](#mortgageprepaymentprivilege) (optional) |  | — | `Mortgage.prepayment_privilege` | Optional contract cap on lump sums. |
 | `escrow_monthly` | number (optional) | money/month | — | `Mortgage.escrow_monthly` | Escrow included in payment_monthly (subtracted: the home's expenses pay tax and insurance). |
 | `pmi` | boolean |  | `True` | `Mortgage.pmi` | False: the loan carries no private mortgage insurance (already cancelled, lender-paid). |
-| `pmi_monthly` | number (optional) | money/month | — | `Mortgage.pmi_monthly` | The statement's PMI premium (instead of the configured rate times the balance). PMI ends at 80% of the home's original value (by request), 78% by the original schedule, or the term's midpoint. |
+| `pmi_monthly` | number (optional) | money/month | — | `Mortgage.pmi_monthly` | The statement's PMI premium (instead of the configured rate times the balance). PMI ends at 80% of the home's original value (by request; see appraised_value), 78% by the original schedule, or the term's midpoint. |
+| `appraised_value` | number (optional) | money | — | `Mortgage.appraised_value` | What the home was appraised at for this loan, when it refinanced an earlier one: PMI is measured against it instead of purchase_price. A refinance event sets it to the home's value. |
 
 ## OriginalSchedule
 

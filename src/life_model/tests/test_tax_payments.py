@@ -18,6 +18,7 @@ from ..account.bank import BankAccount
 from ..account.brokerage import BrokerageAccount
 from ..config.financial_config import default_financial_config
 from ..config.models import UnknownStateError
+from ..countries.us.tax.ptc import estimated_advance_monthly
 from ..dependents.child import Child
 from ..dependents.dependent import Dependent
 from ..insurance.coverage import HealthCoverage
@@ -366,6 +367,28 @@ class TestPremiumTaxCredit(unittest.TestCase):
         out = premium_tax_credit(37650, 1, [(500.0, 400.0, 400.0)] * 12, FilingStatus.SINGLE, params)
         self.assertEqual(out["fpl_percent"], 250)
         self.assertEqual(out["repayment"], min(975.0, out["advance"] - out["allowed"]))
+
+    def test_an_advance_keeps_the_credit_under_the_poverty_line(self):
+        # 26 CFR 1.36B-2(b)(6): single, $13,000, premium $8,400, benchmark $9,000, $7,200 paid in advance.
+        months = [(700.0, 750.0, 600.0)] * 12
+        # 2026: 83% of $15,650, 2.10% of 13,000 = 273; 2025: 86% of $15,060, 0%.
+        for year, percent, contribution in ((2025, 86, 0), (2026, 83, 273)):
+            with self.subTest(year=year):
+                params = _view(year).tax.federal.premium_tax_credit
+                out = premium_tax_credit(13000, 1, months, FilingStatus.SINGLE, params)
+                self.assertEqual((out["fpl_percent"], out["contribution"]), (percent, contribution))
+                self.assertEqual((out["allowed"], out["net"], out["repayment"]), (8400.0, 1200.0, 0.0))
+                # No advance was paid: no credit. A separate return gets none either, and repays.
+                unpaid = premium_tax_credit(13000, 1, [(700.0, 750.0, 0.0)] * 12, FilingStatus.SINGLE, params)
+                self.assertEqual((unpaid["allowed"], unpaid["repayment"]), (0.0, 0.0))
+                separate = premium_tax_credit(13000, 1, months, FilingStatus.MARRIED_FILING_SEPARATELY, params)
+                self.assertEqual(separate["allowed"], 0.0)
+                self.assertGreater(separate["repayment"], 0.0)
+
+    def test_the_marketplace_pays_no_advance_on_an_estimate_under_the_poverty_line(self):
+        params = _view(2026).tax.federal.premium_tax_credit
+        self.assertEqual(estimated_advance_monthly(13000, 1, 700.0, 750.0, FilingStatus.SINGLE, params), 0.0)
+        self.assertGreater(estimated_advance_monthly(20000, 1, 700.0, 750.0, FilingStatus.SINGLE, params), 0.0)
 
     def test_marketplace_policy_on_a_return(self):
         model = LifeModel(start_year=2025, end_year=2025, checks="strict")

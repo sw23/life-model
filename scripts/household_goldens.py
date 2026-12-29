@@ -542,7 +542,8 @@ def work_return(r: "Return") -> "Return":
     # Form 2441 Part III: dependent care benefits (W-2 box 10).
     benefits = sum(w.fsa for w in r.w2)
     care_expenses = sum(d.care_expenses for d in deps if d.age < 13)
-    care_persons = sum(1 for d in deps if d.age < 13 and d.care_expenses > 0)
+    # Line 3's limit counts the qualifying persons, not those with costs.
+    care_persons = sum(1 for d in deps if d.age < 13) if care_expenses else 0
     wages_by_person: dict[str, float] = {}
     for w in r.w2:
         wages_by_person[w.person] = wages_by_person.get(w.person, 0.0) + w.gross - w.pretax_401k - w.fsa
