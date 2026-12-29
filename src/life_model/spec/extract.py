@@ -993,6 +993,11 @@ class _Extractor:
         else:
             made_from_origination = None
         default_balance = scheduled_balance(loan.loan_amount, loan.yearly_interest_rate, payment, made)
+        origination = loan.origination
+        if origination == (self.model.year, self.model.month) and loan.payment_due:
+            # Refinanced since the last month ran, with a payment due in the coming one: written as made at the end of
+            # the last month, which is the same moment. (A loan made in the coming month pays the month after.)
+            origination = (origination[0], origination[1] - 1) if origination[1] > 1 else (origination[0] - 1, 12)
         years = loan.term_months / 12
         whole = years == int(years)
         skipped = made_from_origination is not None and made < made_from_origination - 1
@@ -1010,7 +1015,7 @@ class _Extractor:
             "term_years": int(years) if whole else None,
             "term_months": None if whole else loan.term_months,
             "payment_monthly": None if abs(payment - default_payment) < 1e-9 else payment,
-            "origination": None if loan.origination is None else f"{loan.origination[0]}-{loan.origination[1]:02d}",
+            "origination": None if origination is None else f"{origination[0]}-{origination[1]:02d}",
             # The origination implies first payment the month after; a refinance pays in its own month.
             # A loan that has skipped every payment says so.
             "payments_made": None if (made == 0 and not skipped) or made == made_from_origination else made,

@@ -58,7 +58,9 @@ units are in [units-and-conventions.md](units-and-conventions.md).
 Schedule `renew_mortgage` with the borrower's `person`, the `home` id, and an effective month such as
 `at: 2030-07`. The new `rate_pct` applies to that month's regular payment using the current balance and
 remaining amortization. Set `amortization_months` to change the payment count or
-`rate_compounding: semiannual` to use a semiannual quote. Renewal adds no fees or cash-out.
+`rate_compounding: semiannual` to use a semiannual quote. Renewal adds no fees or cash-out. A mortgage
+originated in 2027-03 is first paid in 2027-04, so a five-year term has its 60th payment in 2032-03: renew it
+at 2032-04.
 
 A `savings_policy` can name one spendable opening bank account with `source_bank`. The
 `cash_floor` then applies to that account alone. If you omit `source_bank`, the floor applies
@@ -137,7 +139,8 @@ bank's surviving owner funds it. The validator warns (`release_after_run`) when 
 after the run ends.
 
 A home in `housing` is already owned. To buy one, even in the first month, use a `buy_home` event: the `home` with its
-`mortgage`, the `down_payment` and the `closing_cost_pct`.
+`mortgage`, the `down_payment` and the `closing_cost_pct`. The mortgage's first payment is in the month after the
+purchase.
 
 A `buy_home` event can also size the purchase from bank cash with `cash_funding`: the `closing_costs`,
 a `cash_floor` to keep in the bank, the `minimum_down_payment`, the `mortgage_limit`, and the new

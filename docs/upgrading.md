@@ -80,6 +80,10 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   loan paid ahead of its schedule, give the term or `payment_monthly` as well to keep the contract's payment.
 - **A loan's last scheduled payment** also takes a remainder smaller than another payment. A `payment_monthly` rounded
   down to the cent left one, paid a month after the loan's maturity: $14.58 on $400,000 at 7.125% over 40 years.
+- **A new loan's first payment** is in the month after the loan is made, as documented. The mortgage of a `buy_home` event,
+  and a loan whose `origination` is the run's first month, paid in that month already. $240,000 borrowed at 6% over 30
+  years in March 2027 owes $237,806.20 at the end of the year, where it owed $237,556.31. PMI starts with the first
+  payment. A mortgage renewal dated by counting payments from the purchase moves a month later.
 - **A 401(k)'s required minimum distribution** counts the year's other pre-tax withdrawals from the plan, as a
   traditional IRA's already did. A retiree who takes a large withdrawal from a 401(k) no longer has the full minimum paid
   out, and taxed, on top of it. One who only draws for ordinary spending sees little change beyond less of it being

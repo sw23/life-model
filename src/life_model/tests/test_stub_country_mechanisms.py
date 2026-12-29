@@ -531,7 +531,8 @@ class TestFinancedPremium(_FullPacks):
         self.assertAlmostEqual(frame[frame.sink == "ZY: mortgage insurer"].amount.sum(), 18_000.0, places=6)
         self.assertAlmostEqual(frame[frame.sink == "ZY: land transfer tax"].amount.sum(), 10_000.0, places=6)
         _run(model)
-        self.assertAlmostEqual(mortgage.principal, 468_000 - 12 * 468_000 / 360, places=4)
+        # Bought in January: eleven payments of 1,300, February to December.
+        self.assertAlmostEqual(mortgage.principal, 468_000 - 11 * 468_000 / 360, places=4)
 
 
 class TestIncomeOfARegisteredWithdrawal(_FullPacks):

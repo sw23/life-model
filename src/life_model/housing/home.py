@@ -39,7 +39,7 @@ def _bridge_draw_amount(gap: float) -> float:
 @dataclass
 class HomePurchase:
     """Buying a home: what is paid on the day, besides what the mortgage lends. A :class:`Home` built with one is bought
-    then; one built without is already owned.
+    then, and its mortgage first paid the month after; one built without is already owned.
 
     ``down_payment`` is the amount, and ``closing_cost_pct`` the closing costs in percent of the price (the configured
     default when None). ``cash_only`` requires bank cash for both: too little raises
@@ -455,24 +455,25 @@ class Home(LifeModelAgent):
 
     def make_monthly_payment(self) -> float:
         """Pay this month's housing costs: a twelfth of the year's home expenses and PMI, and one
-        mortgage payment. Improvement spending accrues to the cost basis. ``year_payment`` holds the
+        mortgage payment (PMI and the mortgage from the month after the loan is made). Improvement spending accrues to the cost basis. ``year_payment`` holds the
         month's lines. Returns the cash paid."""
         if self.sold:
             self.year_payment = {}
             return 0.0
         lines = {name: amount / 12 for name, amount in self.expenses.year_lines().items()}
         self.total_improvements += self.expenses.improvement_amount / 12
-        pmi = self._pmi_for_year() / 12
+        mortgage = self.mortgage if self.mortgage is not None and self.mortgage.payment_due else None
+        pmi = self._pmi_for_year() / 12 if mortgage is not None else 0.0
         if pmi:
             lines["pmi"] = pmi
         total = sum(lines.values())
-        if self.mortgage is not None:
-            before = self.mortgage.principal
-            interest_before = self.mortgage.interest_paid_this_year
-            paid = self.mortgage.service_month()
+        if mortgage is not None:
+            before = mortgage.principal
+            interest_before = mortgage.interest_paid_this_year
+            paid = mortgage.service_month()
             if before > 0:
                 lines["mortgage"] = paid
-                lines["mortgage_interest"] = self.mortgage.interest_paid_this_year - interest_before
+                lines["mortgage_interest"] = mortgage.interest_paid_this_year - interest_before
                 lines["mortgage_principal_before"] = before
             total += paid
         self.year_payment = lines
@@ -851,9 +852,13 @@ class Mortgage(Loan):
         origination = self._origination_input(as_of)
         if origination is not None:
             self._set_terms(as_of=as_of, **{**self._term_inputs, "origination": origination})
-            if self.model.current_stage is None and self.model.period == 0:
+            if not self._run_started:
                 self.interest_paid_this_year = self.get_interest_for_year()
         baseline = self._renewal_baseline
+        bought_now = self.home is not None and self.home.purchase is not None
+        if origination is None and bought_now and baseline is None and self.payments_made == 0:
+            # The loan is made to buy the home, not taken over with payments behind it.
+            self.repayment.origination = self.repayment.made_in = as_of
         if baseline is not None:
             self._renewal_opening_payments = self.payments_made
         self.lien.opened(self.borrowed)
@@ -1153,7 +1158,7 @@ class Mortgage(Loan):
         else:
             assign_situs(self, person)
         self._apply_origination((self.model.year, self.model.month))
-        if self.model.current_stage is not None or self.model.period > 0:
+        if self._run_started:
             self.interest_paid_this_year = 0.0  # taken out mid-run: this year's payments accumulate
         self.model.registries.mortgages.register(person, self)
 
