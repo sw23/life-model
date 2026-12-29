@@ -16,12 +16,17 @@ from dataclasses import replace
 
 import life_model
 
+from ..account.bank import BankAccount
 from ..config.financial_config import FinancialConfig
 from ..countries.us.config import StateTaxPack
 from ..countries.us.income_rules import EMPLOYER_HSA_MEMO, federal_deductions_by_month
 from ..countries.us.tax.federal import FilingStatus
 from ..countries.us.tax.payments import state_withholding_monthly
 from ..countries.us.tax.state import StateHousehold, StateMember, part_year_state_tax_detail, state_income_tax_detail
+from ..model import LifeModel
+from ..people.family import Family
+from ..people.payment_unit import PaymentUnit
+from ..people.person import Person, Spending
 from ..tax.income import IncomeEntry, IncomeLedger
 from ..tax.income import IncomeType as T
 
@@ -242,6 +247,77 @@ class TestFederalDeductionsKept(unittest.TestCase):
         found = returned("PA", filer)
         self.assertAlmostEqual(found.state_tax, 2763.00)
         self.assertAlmostEqual(found.state_withheld, 2763.00)
+
+    def test_withholding_counts_the_payroll_tax_deduction(self):
+        # Massachusetts: G.L. c. 62B s. 2 (withholding equivalent to the tax), c. 62 s. 3(B)(a)(3) (up to $2,000). On
+        # $60,000, 5% of 60,000 - 4,400 - 2,000; on $18,000, all of its 7.65%, 1,377, is deducted.
+        def withheld(wages):
+            return state_withholding_monthly(wages / 12, 0.0, SINGLE, "MA", CONFIGS[2025]) * 12
+
+        self.assertAlmostEqual(withheld(60000), 2680.00)
+        self.assertAlmostEqual(withheld(18000), 611.15)
+        filer = worker(60000)
+        filer["jobs"][0]["payroll"] = {"withholding": "w4_default"}
+        found = returned("MA", filer)
+        self.assertAlmostEqual(found.state_tax, 2680.00)
+        self.assertAlmostEqual(found.state_withheld, 2680.00)
+
+
+class TestCapitalLossesOfEarlierYears(unittest.TestCase):
+    """2025 PA-40 instructions, "PA Income Classes": "You cannot carry forward or carry back gains or losses to other tax
+    years." NJ-1040 instructions, "Reporting Losses": "No carryback or carryover of losses is allowed"."""
+
+    def household(self, state, gain, carried, second=None):
+        """Someone with ``gain`` and $60,000 of wages after a loss of ``carried``, and a spouse with a gain of
+        ``second``."""
+        model = LifeModel(start_year=2025, end_year=2025)
+        people = []
+        for i, own in enumerate([gain] if second is None else [gain, second]):
+            person = Person(Family(model), f"P{i}", 45, 65, Spending(model, 0), state=state)
+            BankAccount(person, company="Bank", balance=90000, interest_pct=0)
+            if own:
+                person.income.add(T.LONG_TERM_CAPITAL_GAIN, own)
+            people.append(person)
+        people[0].income.add(T.WAGES, 60000)
+        people[0].capital_loss_carryforward = carried
+        if second is not None:
+            people[0].get_married(people[1])
+        return model, people[0]
+
+    def taxed(self, state, gain, carried, second=None):
+        """The state return of :meth:`household`'s year."""
+        _, head = self.household(state, gain, carried, second)
+        unit = PaymentUnit.for_member(head).coordinator.filing_unit("US").state
+        with unit.capital_losses_netted():
+            return unit.get_income_taxes_due().state_detail
+
+    def test_the_years_gain_is_taxed_in_full(self):
+        for gain, carried in ((30000, 20000), (30000, 30000), (30000, 80000)):
+            with self.subTest(carried=carried):
+                self.assertAlmostEqual(self.taxed("PA", gain, carried).tax, 0.0307 * 90000)
+                self.assertAlmostEqual(self.taxed("NJ", gain, carried).taxable_income, 89000)
+
+    def test_without_a_gain(self):
+        self.assertAlmostEqual(self.taxed("PA", 0, 80000).tax, 0.0307 * 60000)
+        self.assertAlmostEqual(self.taxed("PA", -10000, 80000).tax, 0.0307 * 60000)
+
+    def test_a_couple(self):
+        # The return's own net gain is 20,000 of the 30,000.
+        self.assertAlmostEqual(self.taxed("PA", 30000, 80000, second=-10000).tax, 0.0307 * 80000)
+
+    def test_other_states_allow_them(self):
+        # Illinois starts from federal AGI: 60,000 + 10,000, and 60,000 - 3,000.
+        self.assertAlmostEqual(self.taxed("IL", 30000, 20000).tax, 0.0495 * (70000 - 2850))
+        self.assertAlmostEqual(self.taxed("IL", 30000, 80000).tax, 0.0495 * (57000 - 2850))
+
+    def test_the_settled_return(self):
+        # Pennsylvania taxes the 30,000 of gains, the federal return none of them and 3,000 less of the wages.
+        model, head = self.household("PA", 30000, 80000)
+        (found,) = [r for r in model.run().tax_returns.values() if r.year == 2025]
+        self.assertAlmostEqual(found.agi, 57000)
+        self.assertAlmostEqual(found.capital_loss_carryforward_used, 30000)
+        self.assertAlmostEqual(found.state_tax, 0.0307 * 90000)
+        self.assertAlmostEqual(head.capital_loss_carryforward, 47000)
 
 
 class TestFederalDeductionsByMonth(unittest.TestCase):

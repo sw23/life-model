@@ -204,6 +204,16 @@ earned about 0.7%. Three-month Treasury bills averaged 3.4% from 1934 to Novembe
   deduction has the federal addition at 65, worth $94 to a single filer.
 - **Arizona** leaves out a quarter of a long-term gain, and subtracts the federal deduction for seniors: $250 less tax on
   a gain of $40,000, and $150 less for someone of 67 with $60,000 of wages.
+- **Withdrawals from an HSA that are not for medical costs** are no longer retirement income to a state. Illinois and
+  Pennsylvania tax them at any age ($990 and $614 on $20,000), and the retirement exclusions of Georgia, Maryland,
+  Michigan and Missouri do not cover them. The same goes for an heir's income from an HSA. California and New Jersey,
+  which allow no deduction for the contributions, do not tax them.
+- **Michigan's retirement subtraction** leaves out accounts inherited from someone other than a spouse. An heir of 64 who
+  receives $40,000 a year pays $1,449 in 2026, where they paid nothing.
+- **Capital losses of earlier years** no longer lower the gains Pennsylvania and New Jersey tax: neither state lets a loss
+  be carried to another year. On $30,000 of gains Pennsylvania's tax was $921 too low.
+- **Massachusetts withholding** counts the deduction of up to $2,000 of Social Security and Medicare tax, so $100 a year
+  that came back in April is no longer withheld.
 - **Illinois** has its exemption for each dependent, and $1,000 for each filer of 65 or over: a couple with three
   children pays $423 less. It taxes municipal interest, $446 on $9,000.
 - **A qualifying surviving spouse** no longer gets a couple's state amounts in Arizona, Georgia, Illinois, Massachusetts,

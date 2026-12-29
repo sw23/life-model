@@ -32,6 +32,7 @@ from . import person_rules, regions
 from .accounts import federal_retirement_age
 from .earlier_income import household_of
 from .income_rules import (
+    CAPITAL_LOSS_CARRYFORWARD_SOURCE,
     CAPITAL_LOSS_DEDUCTION_SOURCE,
     US_TAX_CURRENCY,
     early_distributions,
@@ -45,6 +46,7 @@ from .income_rules import (
     net_investment_income,
     set_net_operating_loss,
     set_taxable_social_security,
+    special_distributions,
 )
 from .profile import us_profile, us_record
 from .tax.deductions import additional_standard_deduction, charitable_deduction, salt_cap, senior_deduction
@@ -523,14 +525,17 @@ class USFilingUnit:
         self, member: "Person", year: int, draw: float, business: float, inherited: float = 0.0
     ) -> StateMember:
         """``member`` as the state packs read them, with their part of a prospective pre-tax ``draw`` (``inherited`` of
-        it from inherited accounts, never an early distribution) and their ``business`` profit under self-employment
-        tax."""
+        it from inherited accounts) and their ``business`` profit under self-employment tax. What of the draw is
+        inherited or from an HSA is never an early distribution."""
         income = member.income.totals_by_type()
-        early = early_distributions(member)
+        early, special = early_distributions(member), special_distributions(member.income)
         if draw > 0:
+            hsa = person_rules.prospective_hsa_draw(member, draw)
+            special["hsa"] = special.get("hsa", 0.0) + hsa
+            special["inherited"] = special.get("inherited", 0.0) + inherited
             income[IncomeType.PRETAX_DISTRIBUTION] = income.get(IncomeType.PRETAX_DISTRIBUTION, 0.0) + draw
             if member.age_years_fractional < federal_retirement_age(member.model.config):
-                early["withdrawal"] = early.get("withdrawal", 0.0) + draw - inherited
+                early["withdrawal"] = early.get("withdrawal", 0.0) + draw - inherited - hsa
         deductions: dict[str, float] = {}
         for kinds in federal_deductions_by_month(member.income).values():
             for kind, amount in kinds.items():
@@ -545,6 +550,7 @@ class USFilingUnit:
             getattr(member, "birth_year", None),
             income=income,
             early_distributions=early,
+            special_distributions=special,
             federal_deductions=deductions,
             payroll_tax=payroll_tax,
         )
@@ -1066,7 +1072,12 @@ class USFilingUnit:
 
         # Everything nets to a loss. Every capital entry leaves the gain bases — the gains are
         # consumed by the loss and the loss itself is recognized only through the allowance below.
-        self._zero_out_capital_gains(gains_by_member)
+        if raw_net > 0:
+            # Losses of earlier years cancel the year's own net gain.
+            self._reduce_gains(gains_by_member, raw_net)
+            self._zero_out_capital_gains({m.unique_id: self._capital_gain_totals(m) for m in self.members})
+        else:
+            self._zero_out_capital_gains(gains_by_member)
         loss = -net
         offset = min(loss, capital_loss_limit(self.filing_status, self.config))
         if offset > 0:
@@ -1131,7 +1142,7 @@ class USFilingUnit:
                 if available <= 0:
                     continue
                 take = min(remaining, available)
-                member.income.add(income_type, -take, source="capital_loss_carryforward", currency=US_TAX_CURRENCY)
+                member.income.add(income_type, -take, source=CAPITAL_LOSS_CARRYFORWARD_SOURCE, currency=US_TAX_CURRENCY)
                 remaining -= take
 
     def _installment(self, member: "Person", policy, index: int) -> float:

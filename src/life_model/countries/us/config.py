@@ -741,7 +741,7 @@ class StateCreditPhaseout(StrictModel):
 #: Federal deductions and exclusions a state may not allow (:attr:`StateTaxPack.federal_deductions_disallowed`):
 #: a W-2 job's pre-tax 401(k) deferral, a traditional IRA contribution, the owner's HSA contributions (by payroll or
 #: not) and the employer's, half of self-employment tax, a sole proprietor's own SEP IRA or solo 401(k), student loan
-#: interest, and a net capital loss against other income.
+#: interest, a net capital loss against other income, and the capital losses of earlier years against the year's gains.
 StateDisallowedDeduction = Literal[
     "401k_deferral",
     "ira",
@@ -752,6 +752,7 @@ StateDisallowedDeduction = Literal[
     "solo_401k",
     "student_loan_interest",
     "capital_loss",
+    "capital_loss_carryforward",
 ]
 
 #: Filing-status keys a state pack's brackets may define (missing ones fall back: head of household and
@@ -789,6 +790,12 @@ class StateTaxPack(StrictModel):
     #: ``retirement_income_taxable: false`` nor ``retirement_exclusion`` covers them: withdrawals, conversions to a
     #: Roth, and payments of a qualified annuity for life. Inherited money and an employer's pension never count.
     early_distributions_taxed: "list[Literal['withdrawal', 'conversion', 'annuity']]" = Field(default_factory=list)
+    #: Whether distributions from an account inherited from someone other than a spouse are retirement income to the
+    #: state (not in Michigan).
+    inherited_is_retirement_income: bool = True
+    #: Whether what the federal return taxes of an HSA's distributions is income to the state. No state counts it as
+    #: retirement income; one that taxed the contributions does not tax it at all (California, New Jersey).
+    hsa_distributions_taxable: bool = True
     #: The income the pack's income limits, bands and phase-outs read: federal AGI, or the state's own total income
     #: (after its subtractions of Social Security, Treasury interest and exempt income, before the retirement
     #: exclusion; New Jersey, Ohio).

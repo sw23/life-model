@@ -177,6 +177,7 @@ tax:
     #                early_distributions_taxed lists what a state taxes all the same before 59 1/2
     #   ss_taxable — the federally taxable portion of Social Security benefits (default false;
     #                most states exempt SS entirely)
+    # An HSA's taxable distributions are never retirement income; hsa_distributions_taxable: false leaves them out.
     # federal_deductions_disallowed lists what the federal return deducts or leaves out and the state taxes.
     # surviving_spouse_files_as is the status whose amounts a qualifying surviving spouse gets (default joint).
     # Local/city income taxes (e.g. NYC), state EITCs, and state-specific credits are out of
@@ -188,8 +189,9 @@ tax:
       # California (per tax year, with head of household and exemption credits). The 1% Mental Health Services Tax
       # (R&TC §17043) on taxable income over $1,000,000 (not doubled for joint returns) is folded into the top rows.
       # California does not recognize health savings accounts (2025 Schedule CA (540) instructions, Part I, Section A
-      # line 1h: the employer's contributions; Section C line 13: the owner's). Not modeled: its tax on what an HSA
-      # earns. A qualifying surviving spouse has two personal exemption credits (Form 540 line 7).
+      # line 1h: the employer's contributions; Section C line 13: the owner's; Section B line 8f: a non-medical
+      # distribution "included in federal income" is "not taxable for California purposes"). Not modeled: its tax on what
+      # an HSA earns. A qualifying surviving spouse has two personal exemption credits (Form 540 line 7).
       # The exemption credits ($6 less for each $2,500 of AGI over the threshold, $1,250 separate) are modeled;
       # blind credits are not. A separate return uses the single schedule.
       CA:
@@ -205,6 +207,7 @@ tax:
             personal_credit: 153
             surviving_spouse_personal_credits: 2
             federal_deductions_disallowed: [hsa, employer_hsa]
+            hsa_distributions_taxable: false
             senior_credit: 153
             dependent_credit: 475
             credit_phaseout:
@@ -226,6 +229,7 @@ tax:
             personal_credit: 158
             surviving_spouse_personal_credits: 2
             federal_deductions_disallowed: [hsa, employer_hsa]
+            hsa_distributions_taxable: false
             senior_credit: 158
             dependent_credit: 491
             credit_phaseout:
@@ -276,20 +280,22 @@ tax:
       # compensation (61 Pa. Code §101.6). No standard deduction. A distribution before 59 1/2 is taxed (2025
       # PA-40 instructions pp.12-14: IRAs; Form 1099-R codes 1 and 2), in full: the state recovers the owner's own
       # contributions first, and a 401(k) may set an earlier retirement age, neither of which is modeled.
-      # A conversion to a Roth IRA is not taxed.
+      # A conversion to a Roth IRA is not taxed. What the federal return taxes of an HSA's distributions is interest at
+      # any age (72 P.S. §7303(a)(6); PA Schedule A line 14).
       # Elective 401(k) deferrals are compensation (61 Pa. Code §101.6). A loss in one class of income reduces no other
-      # class, and the only deductions are for medical and health savings accounts, 529 and ABLE plans and, from 2025,
-      # student loan interest (2025 PA-40 instructions, line 10; Schedule O): not for an IRA, half of self-employment
-      # tax or a self-employed person's own plan (PA Personal Income Tax Guide, Deductions and Credits).
+      # class, and none is carried to another year (PA-40 instructions, "PA Income Classes"). The only deductions are
+      # for medical and health savings accounts, 529 and ABLE plans and, from 2025, student loan interest (2025 PA-40
+      # instructions, line 10; Schedule O): not for an IRA, half of self-employment tax or a self-employed person's own
+      # plan (PA Personal Income Tax Guide, Deductions and Credits).
       PA:
         flat_rate: 3.07
-        federal_deductions_disallowed: [401k_deferral, ira, self_employment_tax, sep_ira, solo_401k, capital_loss]
+        federal_deductions_disallowed: [401k_deferral, ira, self_employment_tax, sep_ira, solo_401k, capital_loss, capital_loss_carryforward]
         retirement_income_taxable: false
         early_distributions_taxed: [withdrawal, annuity]
         ss_taxable: false
       # vintage: 2025, source: IL DOR 2025 IL-1040 instructions — flat 4.95% (35 ILCS 5/201);
       # federally taxed retirement income, employer pensions included and at any age, and Social Security are
-      # subtracted (IL-1040 Line 5).
+      # subtracted (IL-1040 Line 5; 35 ILCS 5/203(a)(2)(F): IRC 402, 403, 406-408, so not an HSA, IRC 223).
       # The exemption allowance ($2,850 a filer, 2025) is modeled as a standard deduction, with $2,850 a dependent
       # and $1,000 a filer of 65 or over (lines 10a, 10b and 10d); its AGI phase-out over $250k/$500k is not modeled.
       # A surviving spouse is single (line 10a, "Widowed"). Federally tax-exempt interest is income (line 2), most
@@ -415,7 +421,8 @@ tax:
         # The retirement subtraction is per return, by the older filer's birth year (2025: born 1946-1966 up to
         # $49,423 / $98,846; born before 1946 $65,897 / $131,794 of private pensions, public pensions in full,
         # modeled at the private limits); from 2026 no birth-year cutoff. A distribution before 59 1/2 is not a
-        # retirement benefit (MCL 206.30(8)(a)(ii), except equal periodic payments).
+        # retirement benefit (MCL 206.30(8)(a)(ii), except equal periodic payments), nor is what someone other than
+        # the surviving spouse inherited (MCL 206.30(8)(c); Form 4884 instructions, "Qualifying benefits").
         # From 67, a filer born from 1946 may subtract $20,000 / $40,000 from any income instead, where that is more;
         # for one born from 1953 it is less the exemptions and, except in 2026-2028, taxable Social Security. One born
         # before 1946 subtracts interest, dividends and gains up to a limit, less the retirement subtraction.
@@ -431,6 +438,7 @@ tax:
             personal_exemption: 5800
             dependent_exemption: 5800
             early_distributions_taxed: [withdrawal, conversion]
+            inherited_is_retirement_income: false
             retirement_exclusion:
               - {amount_by_status: {single: 65897, married_filing_jointly: 131794}, born_through: 1945, per_return: true, older_filer: true}
               - {amount_by_status: {single: 49423, married_filing_jointly: 98846}, born_from: 1946, born_through: 1966, per_return: true, older_filer: true}
@@ -448,6 +456,7 @@ tax:
             personal_exemption: 5900
             dependent_exemption: 5900
             early_distributions_taxed: [withdrawal, conversion]
+            inherited_is_retirement_income: false
             retirement_exclusion:
               - {amount_by_status: {single: 67610, married_filing_jointly: 135220}, per_return: true, older_filer: true}
             senior_deduction:
@@ -473,7 +482,9 @@ tax:
         # self-employment tax (N.J.A.C. 18:35-1.1(d): no deduction for taxes based on income), student loan interest
         # (line 37b: NJCLASS loans only) and a self-employed person's own plan are not allowed, except a solo 401(k)
         # (Schedule NJ-BUS-1, Part I, adjustment 5). Not modeled: the taxation of the other benefits an employee buys
-        # by salary reduction (health premiums, flexible spending accounts, commuter benefits).
+        # by salary reduction (health premiums, flexible spending accounts, commuter benefits). A loss is not carried to
+        # another year ("Reporting Losses": "No carryback or carryover of losses is allowed"). HSA contributions were
+        # taxed when made, so an HSA's distributions are not income again.
         years:
           # vintage: 2025, source: NJ Division of Taxation 2025 NJ-1040 instructions p.63 (rate schedules), pp.6-7
           # (exemptions), pp.20-21 (line 28a chart, Worksheet D)
@@ -496,7 +507,8 @@ tax:
                   married_filing_separately: [[100000, 1.0], [125000, 0.25], [150000, 0.125]]
                   qualifying_surviving_spouse: [[100000, 1.0], [125000, 0.375], [150000, 0.1875]]
             income_limits_on: state_income
-            federal_deductions_disallowed: [ira, hsa, self_employment_tax, sep_ira, student_loan_interest, capital_loss]
+            federal_deductions_disallowed: [ira, hsa, self_employment_tax, sep_ira, student_loan_interest, capital_loss, capital_loss_carryforward]
+            hsa_distributions_taxable: false
           # vintage: 2026, source: NJ Division of Taxation 2026 NJ-1040-ES instructions pp.2-3; GIT-1 & 2 (January 2026)
           2026: *nj
       VA:
