@@ -84,6 +84,11 @@ earned about 0.7%. Three-month Treasury bills averaged 3.4% from 1934 to Novembe
   use each year's own base ($61,200 in 1995, $137,700 in 2020), so benefits of high earners are lower: by $1,036 a month
   at full retirement age for a career synthesized from a $300,000 salary. The validator warns of a year over its base
   (`ss_earnings_over_wage_base`). Runs that start in 2020 or 2021 also stop the 6.2% tax at those years' bases.
+- **A worker's earnings over the Social Security earnings test** also take the benefit a spouse is paid on that record
+  (`spousal_benefit: true`), as the law has it. The excess is charged to the two benefits together, month by month, and the
+  months count again for both at full retirement age. With $100,000 of pay in 2024 and benefits from January of $1,508
+  and, for the spouse, $704 a month, the spouse now loses that year's $8,448, and gets $826 a month in place of $768 in
+  2030. With $40,000 of pay the couple loses the same $8,840 as before (cut to whole dollars), but over four months instead of six.
 - **A death early in the year** gives a worker no credits for the quarters after it. A year's pay could count for four
   credits by March, and a survivor's benefit was paid on the record of a worker who was short of credits: $1,745 a month
   after the death of a 23-year-old with one year and three months of work, where nothing is due.

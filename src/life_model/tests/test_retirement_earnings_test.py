@@ -214,6 +214,120 @@ class TestMonthsGivenBack(unittest.TestCase):
         self.assertEqual(checks["b", 2034, 1], 2412.0)
 
 
+class TestSpousesBenefit(unittest.TestCase):
+    """A worker's excess earnings are charged to the worker's benefit and the spousal benefit on that record together (42
+    U.S.C. 403(b)(1); 20 CFR 404.415(b), 404.434(b), 404.439-404.441)."""
+
+    def _couple(self, salary, end=2031, *, b_birth="1960-12", b_claim=63 + 1 / 12, b_jobs=(), b_pia=0, year=2024):
+        # Alex, full retirement age December 2027, from January 2024: 2,000 less 25.42% (47 months), 1,508.33. Blake, of the
+        # same age and without a benefit of their own, half of 2,000 less 29.58%, 704.17. Together 2,212 a month.
+        people = [
+            _person(
+                "a",
+                "1960-12",
+                63 + 1 / 12,
+                2024,
+                jobs=[_job(salary, end=year)] if salary else [],
+                pia_override_monthly=2000,
+            ),
+            _person("b", b_birth, b_claim, 2024, jobs=b_jobs, pia_override_monthly=b_pia, spousal_benefit=True),
+        ]
+        return _run(people, end, start=2024)
+
+    def _lost(self, checks, pid):
+        """What the checks to full retirement age lack of those without work."""
+        full = self._couple(0)[1]
+        return sum(full[key] - checks.get(key, 0) for key in full if key[0] == pid and key[1:] < (2027, 12))
+
+    def test_earnings_that_take_the_whole_year_take_the_spouses_too(self):
+        # (100,000 - 22,320) / 2 = 38,840 is more than the year's 12 x 2,212 = 26,544.
+        claims, checks = self._couple(100_000)
+        self.assertEqual(self._lost(checks, "a"), 12 * 1508)
+        self.assertEqual(self._lost(checks, "b"), 12 * 704)
+        self.assertEqual(claims["b"].months_charged, [])
+        # At full retirement age neither has the 12 months counted as early: 35 are left. The PIA is 2,183.20 by then
+        # (2.5%, 2.8% and 3.6%): 80.56% of it, and 75.69% of 1,091.60.
+        self.assertEqual(checks["a", 2030, 11], 1758)
+        self.assertEqual(checks["b", 2030, 11], 826)
+
+    def test_a_month_charged_in_part_is_shared(self):
+        # (40,000 - 22,320) / 2 = 8,840: three months of 2,212 and all but 8 of the fourth, which are paid 5.33 and 2.67.
+        claims, checks = self._couple(40_000)
+        charged = [(2024, month) for month in (1, 2, 3, 4)]
+        self.assertEqual(claims["a"].months_charged, charged)
+        self.assertEqual(claims["b"].spousal_months_charged, charged)
+        self.assertEqual(self._lost(checks, "a"), 4 * 1508 - 5)
+        self.assertEqual(self._lost(checks, "b"), 4 * 704 - 2)
+        # 43 months early: 77.08% of 2,183.20, and 72.08% of 1,091.60.
+        self.assertEqual(checks["a", 2030, 11], 1682)
+        self.assertEqual(checks["b", 2030, 11], 786)
+
+    def test_the_months_are_given_back_to_the_spousal_benefit_only(self):
+        # Blake's own 400, 436.50 by 2030, stays reduced for 47 months, 24.58%: 329.19. The rest of half of 2,183.20, 655.10,
+        # is reduced for 35, 24.31%: 495.87.
+        claims, checks = self._couple(100_000, b_pia=400)
+        self.assertEqual(len(claims["b"].spousal_months_charged), 12)
+        self.assertEqual(claims["b"].months_withheld, 0)
+        self.assertEqual(checks["b", 2030, 11], 329 + 495)
+
+    def test_a_spouse_past_full_retirement_age_loses_it_too(self):
+        # Born May 1956, full retirement age September 2022: half of 2,000, unreduced, with no months to give back.
+        checks = self._couple(100_000, b_birth="1956-05", b_claim=67)[1]
+        full = self._couple(0, b_birth="1956-05", b_claim=67)[1]
+        self.assertEqual(full["b", 2024, 6], 1000)
+        self.assertEqual(sum(full[k] - checks.get(k, 0) for k in full if k[0] == "b"), 12_000)
+
+    def test_a_worker_without_the_test_takes_nothing(self):
+        people = [
+            _person(
+                "a",
+                "1960-12",
+                63 + 1 / 12,
+                2024,
+                jobs=[_job(100_000, end=2024)],
+                pia_override_monthly=2000,
+                earnings_test=False,
+            ),
+            _person("b", "1960-12", 63 + 1 / 12, 2024, pia_override_monthly=0, spousal_benefit=True),
+        ]
+        claims, _ = _run(people, 2026, start=2024)
+        self.assertEqual(claims["b"].spousal_months_charged, [])
+
+    def test_the_year_of_full_retirement_age(self):
+        # The checks of January to November 2027 are charged in December, the month of full retirement age.
+        claims, _ = self._couple(400_000, year=2027)
+        self.assertEqual(len(claims["a"].months_charged), 47)
+        self.assertEqual(claims["a"].months_charged, claims["b"].spousal_months_charged)
+
+    def test_the_regulations_example_of_two_with_excess_earnings(self):
+        # 20 CFR 404.441: 176 and 88 a month. The worker's 1,599, with no work in February, take January and March to July
+        # and leave 249 of August, 166 and 83. The spouse's 265 then take 88 in February, 83 in August, 88 in September and 6
+        # in October. The order in which the two take their turn does not matter.
+        for order in ("ab", "ba"):
+            model = LifeModel(start_year=2024, end_year=2025, seed=1)
+            family = Family(model)
+            people = {pid: Person(family, pid, None, 75, Spending(model, 0), birth="1960-12") for pid in "ab"}
+            people["a"].get_married(people["b"])
+            claims = {pid: SocialSecurity(person, 63, earnings_test=True) for pid, person in people.items()}
+            for pid, benefit, spousal, excess, worked in (
+                ("a", 176.0, 0.0, 1_599, [1, *range(3, 13)]),
+                ("b", 88.0, 88.0, 265, range(1, 13)),
+            ):
+                claim, pay = claims[pid], (22_320 + 2 * excess) / len(worked)
+                claim._benefits_by_month = dict.fromkeys(range(1, 13), benefit)
+                claim._spousal_by_month = dict.fromkeys(range(1, 13), spousal)
+                claim._earnings_by_month = {m: round(pay * sum(w <= m for w in worked), 6) for m in range(1, 13)}
+            for pid in order:
+                claims[pid].on_year_end()
+            with self.subTest(order=order):
+                shared = [(2024, month) for month in (1, 3, 4, 5, 6, 7, 8)]
+                self.assertEqual(claims["a"].months_charged, shared)
+                self.assertEqual(claims["b"].spousal_months_charged, shared)
+                self.assertEqual(claims["a"].withholding_due, 6 * 176 + 176 - 166)
+                self.assertEqual(claims["b"].months_charged, [(2024, month) for month in (2, 8, 9, 10)])
+                self.assertEqual(claims["b"].withholding_due, 6 * 88 + 88 - 83 + 265)
+
+
 class TestEarningsOfTheClaimYear(unittest.TestCase):
     """Earnings count from the January after their year."""
 
