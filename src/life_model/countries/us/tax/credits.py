@@ -8,7 +8,7 @@
 Each credit is a function ``credit_x(facts, config) -> CreditLine`` of the return in progress
 (:class:`ReturnFacts`, gathered by the tax unit from the members' ledgers) and the year's config. The
 tax unit applies them in Form 1040 order through :func:`apply_credits`: the nonrefundable credits of
-Schedule 3 (child and dependent care, education, saver's), then the child tax credit and credit for
+Schedule 3 (child and dependent care, the elderly, education, saver's), then the child tax credit and credit for
 other dependents (line 19, limited by Schedule 8812's Credit Limit Worksheet A to what those leave),
 then the prior-year minimum tax credit (Schedule 3 line 6b, Form 8801); the refundable credits
 (earned income credit, additional child tax credit, refundable American opportunity credit) are paid
@@ -92,6 +92,10 @@ class ReturnFacts:
     care_expenses: float = 0.0
     #: Dependent care benefits excluded from wages (Form 2441 line 25).
     excluded_care_benefits: float = 0.0
+    #: Filers who are 65 or older and may take the credit for the elderly (Schedule R): 0, 1 or 2.
+    elderly_filers: int = 0
+    #: The untaxed part of the filers' Social Security benefits (Schedule R line 13a).
+    nontaxable_social_security: float = 0.0
     #: Dependent students (Form 8863).
     students: list[Student] = field(default_factory=list)
     #: Per member: retirement contributions less the testing-period distributions (Form 8880 line 5).
@@ -418,6 +422,35 @@ def dependent_care_credit(facts: ReturnFacts, config: "FinancialConfig") -> Cred
 
 
 # --------------------------------------------------------------------------------------------------
+# Credit for the elderly (IRC §22; Schedule R)
+# --------------------------------------------------------------------------------------------------
+
+
+def elderly_credit(facts: ReturnFacts, config: "FinancialConfig") -> CreditLine:
+    """Schedule R for filers of 65 or older: 15% of the initial amount less the untaxed Social Security benefits and half
+    of the AGI over the threshold, limited to the tax.
+
+    The other untaxed pensions of line 13b (veterans' pensions, those a law outside the tax code exempts) are not
+    modeled, and what the tax code itself leaves out of income (Roth withdrawals, a return of contributions) does not
+    count (§22(c)(3)(A)(ii)). Nor is the credit of a retiree under 65 with a permanent and total disability."""
+    params = config.tax.federal.credits.elderly
+    if params is None or facts.elderly_filers <= 0:
+        return CreditLine("elderly_credit")
+    initial = params.initial_amount_two if facts.elderly_filers > 1 else params.initial_amount_one
+    threshold = params.agi_threshold_joint if facts.joint else params.agi_threshold
+    excess = max(0.0, facts.agi - threshold) * params.agi_reduction_rate / 100
+    line19 = max(0.0, initial - facts.nontaxable_social_security - excess)
+    credit = min(line19 * params.rate / 100, facts.tax_left)
+    detail = {
+        "initial_amount": initial,
+        "nontaxable_social_security": facts.nontaxable_social_security,
+        "agi_reduction": excess,
+        "credit_before_limit": line19 * params.rate / 100,
+    }
+    return CreditLine("elderly_credit", credit, detail=detail)
+
+
+# --------------------------------------------------------------------------------------------------
 # Education credits (IRC §25A; Form 8863)
 # --------------------------------------------------------------------------------------------------
 
@@ -531,11 +564,14 @@ def premium_tax_credit_line(facts: ReturnFacts, config: "FinancialConfig") -> Cr
 # --------------------------------------------------------------------------------------------------
 
 #: The credits in Form 1040 order (each nonrefundable part is limited by the tax the earlier ones left).
+#: The credit for the elderly is on Schedule 3 line 6d but comes second: Schedule R's Credit Limit Worksheet takes off
+#: lines 1 and 2 only, and those of Forms 8863 and 8880 and of Schedule 8812 take off line 6d.
 #: The earned income credit is refundable only; it is computed first because Schedule 8812 Part II-B
 #: (three or more children) reads it.
 CREDITS: "tuple[Callable[[ReturnFacts, FinancialConfig], CreditLine], ...]" = (
     earned_income_credit_line,
     dependent_care_credit,
+    elderly_credit,
     education_credits,
     savers_credit,
     child_tax_credit_line,

@@ -236,6 +236,10 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   years now counts too.
 - **The child and dependent care credit** counts up to $6,000 of costs with two children under 13, even when only one
   of them had costs: $1,200 in place of $600 for $6,000 of care at the 20% rate.
+- **The credit for the elderly** (Schedule R) is new, for people of 65 and over with a low income and little or no Social
+  Security: a single retiree of 70 with a $17,000 pension owes $7.50 for 2024 in place of $45. From 2025 the larger
+  deductions for people of 65 leave almost no one who can use it. The same credit for people under 65 with a permanent
+  disability is not modeled.
 - **A business loss** now lowers later years' tax. What the year's wages and other business income do not absorb is a net
   operating loss, deducted from up to 80% of each later year's taxable income (Schedule 1 line 8a) until it is used up;
   before, it was lost at the year end. A loss also reduces the income that later years' qualified business income

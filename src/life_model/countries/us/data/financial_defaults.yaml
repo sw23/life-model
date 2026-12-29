@@ -134,6 +134,16 @@ tax:
     # vintage: statutory, source: IRC §25A(b), (c), (d), (i); SECURE 2.0 §103 (saver's credit through 2026)
     credits:
       education: {}
+      # vintage: statutory, source: IRC §22(a), (b)(1), (c)(2)(A), (d); Schedule R (Form 1040) 2026, lines 10, 15, 17
+      # and 20. Not indexed since 1984. For a filer of 65 or older; the disabled under 65 are not modeled.
+      elderly:
+        age: 65
+        rate: 15.0
+        initial_amount_one: 5000
+        initial_amount_two: 7500
+        agi_threshold: 7500
+        agi_threshold_joint: 10000
+        agi_reduction_rate: 50.0
     # Estimated tax and the underpayment penalty. vintage: statutory, source: IRC §6654(d)(1)
     # (required annual payment: 90% of this year's tax or 100% of last year's, 110% when last year's AGI was
     # over $150,000 / $75,000 separate), §6654(e)(1) ($1,000), Instructions for Form 2210 (2024, 2025).

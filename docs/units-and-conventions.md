@@ -228,7 +228,7 @@ the first month the person is 62 throughout, the birth month for a birthday on t
 the month after otherwise (the month after when the day is not given), and a person born on the 1st
 reaches full retirement age and 70 in the month before the birth month (born on January 1st: the
 previous birth year's full retirement age, and 60 and 62 in the year before, for the wages and the formula of the
-benefit).
+benefit). The credit for the elderly also counts a person born on January 1st as 65 at the end of the year before.
 
 | API | Meaning |
 | --- | --- |
@@ -242,7 +242,8 @@ Exact-age thresholds: the 59.5 early-withdrawal age (pre-tax accounts, Roth earn
 `retirement_age` (a job stops after the paycheck of the month it is reached), Social Security's claim
 month, Medicare at 65, annuity payout start, pension start. By the end-of-year age: RMD start, the
 401(k) and HSA catch-ups, the senior deduction, the §63(f) additional standard deduction (65 by December
-31), the earned income credit's 25-64 test, the saver's credit's 18, the long-term care premium age band and
+31), the credit for the elderly's 65 (which somebody who died in the year must have reached by then), the earned income
+credit's 25-64 test, the saver's credit's 18, the long-term care premium age band and
 children's ages for the credits. The qualified charitable distribution's 70½ is exact (at the distribution).
 
 ## Monthly versus annual

@@ -37,7 +37,7 @@ the exact rate schedule; the IRS Tax Table below $100,000 taxes the midpoint of 
 Medicare Tax, additional taxes on early distributions and self-employment tax (Schedule 2); each
 credit goes to its own line: line 19 / 28 the child tax credit and the additional child tax
 credit (Schedule 8812), line 20 the Schedule 3 credits (dependent care line 2, education line 3,
-saver's line 4, prior-year minimum tax line 6b), line 27 (27a) the earned income credit, line 29 the
+saver's line 4, prior-year minimum tax line 6b, elderly line 6d), line 27 (27a) the earned income credit, line 29 the
 refundable American opportunity credit; line 17 is AMT and line 16 includes the Form 8814 tax.
 """
 
@@ -395,7 +395,8 @@ def schedule_lines(r: "TaxReturn") -> dict[str, dict[str, float]]:
             "3": nonrefundable.get("education_credits", 0.0),
             "4": nonrefundable.get("savers_credit", 0.0),
             "6b": nonrefundable.get("minimum_tax_credit", 0.0),
-            "7": nonrefundable.get("minimum_tax_credit", 0.0),
+            "6d": nonrefundable.get("elderly_credit", 0.0),
+            "7": nonrefundable.get("minimum_tax_credit", 0.0) + nonrefundable.get("elderly_credit", 0.0),
             "8": r.nonrefundable_credits - nonrefundable.get("child_tax_credit", 0.0),
             "9": refundable.get("premium_tax_credit", 0.0),
             "11": r.excess_social_security_withheld,
@@ -411,6 +412,7 @@ def schedule_lines(r: "TaxReturn") -> dict[str, dict[str, float]]:
             "19": nonrefundable.get("education_credits", 0.0),
         },
         "8880": {"12": nonrefundable.get("savers_credit", 0.0)},
+        "R": {"22": nonrefundable.get("elderly_credit", 0.0)},
         "8995": {"1": r.qualified_business_income, "15": r.qbi_deduction},
         "6251": {
             "4": r.alternative_minimum_taxable_income,
@@ -547,7 +549,9 @@ _1040_INPUTS = {
 }
 
 #: Schedules and forms of credits (a larger filed credit than simulated is an unmodeled credit or input).
-_CREDIT_SECTIONS = frozenset({"schedule 3", "schedule 8812", "schedule 2441", "schedule 8863", "schedule 8880"})
+_CREDIT_SECTIONS = frozenset(
+    {"schedule 3", "schedule 8812", "schedule 2441", "schedule 8863", "schedule 8880", "schedule R"}
+)
 _INCOME_LINES = frozenset({"1a", "1z", "2a", "2b", "3a", "3b", "4a", "4b", "5a", "5b", "6a", "7", "7a", "8"})
 _CREDIT_LINES = frozenset({"19", "20", "27", "27a", "28", "29", "30", "31"})
 _DEDUCTION_LINES = frozenset({"10", "12", "12e", "12f", "13", "13a", "13b", "14"})
