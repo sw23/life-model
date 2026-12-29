@@ -31,6 +31,7 @@ from ...tax.income import IncomeEntry, IncomeType, entry_in
 from .tax.net_operating_loss import SOURCE as NET_OPERATING_LOSS_SOURCE
 
 if TYPE_CHECKING:
+    from ...people.person import Person
     from ...tax.income import IncomeLedger
 
 __all__ = [
@@ -41,6 +42,7 @@ __all__ = [
     "STATE_EXEMPT_TYPES",
     "US_TAX_CURRENCY",
     "add_deduction",
+    "early_distributions",
     "entry_in_usd",
     "fica_wages",
     "net_investment_income",
@@ -170,6 +172,35 @@ def ledger_retirement_income(ledger: "IncomeLedger") -> float:
     """Pre-tax retirement distributions and pensions this year (a state's retirement exclusion base,
     :func:`retirement_income`)."""
     return retirement_income(ledger.legacy_entries())
+
+
+def early_distributions(person: "Person") -> dict[str, float]:
+    """``person``'s taxable retirement distributions this year from before they were 59 1/2, by kind: ``"withdrawal"``
+    from an account, ``"conversion"`` to a Roth account, ``"annuity"`` for a qualified annuity's payments for life.
+
+    Each entry counts by the owner's exact age in its month. An employer's pension is paid under the plan's own
+    retirement rule and inherited money on a death, so neither is early.
+    """
+    from ...model import month_index
+    from .accounts import federal_retirement_age
+
+    limit = federal_retirement_age(person.model.config) * 12
+    birth = month_index(person.birth_year, person.birth_month)
+    out: dict[str, float] = {}
+    for entry in person.income.legacy_entries():
+        annuity = entry.income_type is IncomeType.PENSION and entry.source == "annuity"
+        if not annuity and (entry.income_type is not IncomeType.PRETAX_DISTRIBUTION or entry.source == "inherited"):
+            continue
+        month = person.model.month if entry.month is None else entry.month
+        if month_index(person.model.year, month) - birth >= limit:
+            continue
+        kind = "withdrawal"
+        if entry.source == "roth_conversion":
+            kind = "conversion"
+        elif annuity and getattr(entry.origin, "is_annuitized", False):
+            kind = "annuity"
+        out[kind] = out.get(kind, 0.0) + entry.amount
+    return out
 
 
 def ledger_wages(ledger: "IncomeLedger") -> float:

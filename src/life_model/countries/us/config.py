@@ -97,7 +97,9 @@ __all__ = [
     "SocialSecurityConfig",
     "StandardDeductionConfig",
     "StateCreditPhaseout",
+    "StateFilerAge",
     "StateRetirementExclusion",
+    "StateSeniorDeduction",
     "StateStandardDeductionConfig",
     "StateTaxConfig",
     "StateTaxPack",
@@ -649,31 +651,61 @@ class StateStandardDeductionConfig(StrictModel):
     married_filing_separately: int | None = Field(default=None, ge=0)
 
 
-class StateRetirementExclusion(StrictModel):
+class StateFilerAge(StrictModel):
+    """Whom a state's rule for older filers covers: ``min_age`` to ``max_age`` by the end of the year, born in
+    ``born_from`` - ``born_through``."""
+
+    min_age: int = Field(default=0, ge=0)
+    max_age: int | None = None
+    born_from: int | None = None
+    born_through: int | None = None
+
+
+class StateRetirementExclusion(StateFilerAge):
     """A state's partial exclusion of retirement income (pre-tax distributions and pensions), or an age
     deduction against any income (``applies_to: any``).
 
     Per person who is ``min_age`` (to ``max_age``) by the end of the year and born in ``born_from`` -
     ``born_through``: up to ``amount`` (or ``amount_by_status``) of that person's retirement income. With
-    ``per_return`` the amount is a cap for the whole return. ``income_limit``: no exclusion when federal AGI is
-    over it. ``phaseout_start``: the total is reduced a dollar per dollar of federal AGI over the status's
-    amount (Virginia's age deduction).
+    ``per_return`` the amount is a cap for the whole return. The income each of these limits reads is the pack's
+    ``income_limits_on``. ``income_limit``: no exclusion over it. ``phaseout_start``: the total is reduced a dollar
+    per dollar over the status's amount (Virginia's age deduction). ``share_by_income``: per status,
+    ``[[income_max, share], ...]``, the share of the retirement income excluded (0 over the last row; New Jersey).
+
+    ``older_filer``: the older filer's age and birth year decide for the return, and both spouses' retirement income
+    counts (Michigan). ``other_income_earned_limit``: what retirement income leaves of the amount covers the eligible
+    members' other income, when the return's wages and business income are at most this (New Jersey's Worksheet D,
+    whose maximum is the income times its ``share_by_income`` share, up to the amount).
     """
 
     amount: float = Field(default=0.0, ge=0)
     amount_by_status: dict[str, float] | None = None
-    min_age: int = Field(default=0, ge=0)
-    max_age: int | None = None
-    born_from: int | None = None
-    born_through: int | None = None
     per_return: bool = False
     income_limit: float | None = None
     phaseout_start: dict[str, float] | None = None
     applies_to: Literal["retirement", "any"] = "retirement"
+    older_filer: bool = False
+    share_by_income: dict[str, list[list[float]]] | None = None
+    other_income_earned_limit: float | None = Field(default=None, ge=0)
+
+
+class StateSeniorDeduction(StateFilerAge):
+    """A deduction for an older filer in place of the pack's retirement exclusion, where it is larger (Michigan's
+    standard deduction from 67): ``amount_by_status``, less the retirement exclusion taken and the amounts in
+    ``reduced_by``, against any income or (``income: investment``) interest, dividends and capital gains.
+
+    The older filer's age and birth year decide for the return, by the first deduction of the pack's list that fits.
+    """
+
+    amount_by_status: dict[str, float]
+    income: Literal["any", "investment"] = "any"
+    #: ``exemptions``: the return's personal and dependent exemptions; ``social_security``: its federally taxable
+    #: benefits.
+    reduced_by: list[Literal["exemptions", "social_security"]] = Field(default_factory=list)
 
 
 class StateCreditPhaseout(StrictModel):
-    """Exemption credits reduced by ``per_step`` dollars each for every ``step`` (or part) of federal AGI over
+    """Exemption credits reduced by ``per_step`` dollars each for every ``step`` (or part) of income over
     the status's ``start`` (California: $6 per $2,500; ``step_separate`` for a separate return)."""
 
     start: dict[str, float]
@@ -708,9 +740,17 @@ class StateTaxPack(StrictModel):
     flat_rate: float | None = Field(default=None, ge=0, le=100)
     brackets: dict[str, list[list[int | float]]] | None = None
     standard_deduction: StateStandardDeductionConfig = Field(default_factory=StateStandardDeductionConfig)
-    # Whether pre-tax retirement distributions (401k/IRA withdrawals, RMDs) are taxed by the state.
-    # PA and IL exempt them.
+    # Whether retirement income (pre-tax 401k/IRA distributions, RMDs and employer pensions) is taxed by the state.
+    # PA and IL exempt it.
     retirement_income_taxable: bool = True
+    #: Distributions before the owner is 59 1/2 that are not retirement income to the state, so that neither
+    #: ``retirement_income_taxable: false`` nor ``retirement_exclusion`` covers them: withdrawals, conversions to a
+    #: Roth, and payments of a qualified annuity for life. Inherited money and an employer's pension never count.
+    early_distributions_taxed: "list[Literal['withdrawal', 'conversion', 'annuity']]" = Field(default_factory=list)
+    #: The income the pack's income limits, bands and phase-outs read: federal AGI, or the state's own total income
+    #: (after its subtractions of Social Security, Treasury interest and exempt income, before the retirement
+    #: exclusion; New Jersey, Ohio).
+    income_limits_on: Literal["federal_agi", "state_income"] = "federal_agi"
     # Whether Social Security benefits are taxed by the state. Most states exempt them.
     ss_taxable: bool = False
     # Whether capital gains and qualified dividends are taxed by the state. The large majority of
@@ -728,14 +768,16 @@ class StateTaxPack(StrictModel):
     credit_phaseout: StateCreditPhaseout | None = None
     #: Extra exemption per filer 65 or older.
     additional_exemption_65: float = Field(default=0.0, ge=0)
-    #: Exemptions by federal AGI band, per status: ``[[agi_max, amount], ...]`` (replaces the flat amounts).
+    #: Exemptions by income band, per status: ``[[income_max, amount], ...]`` (replaces the flat amounts).
     exemption_by_agi: dict[str, list[list[float]]] | None = None
-    #: A deduction per child under 17 by federal AGI band, per status: ``[[agi_low, agi_high, amount], ...]``.
+    #: A deduction per child under 17 by income band, per status: ``[[income_low, income_high, amount], ...]``.
     child_deduction: dict[str, list[list[float]]] | None = None
     #: Tax at the start of each bracket row (a schedule with jumps, Ohio's): tax = base + rate x the amount over
     #: the row's start; replaces marginal accumulation.
     bracket_base_tax: list[float] | None = None
     retirement_exclusion: "StateRetirementExclusion | list[StateRetirementExclusion] | None" = None
+    #: Deductions for an older filer in place of ``retirement_exclusion`` (the first that fits).
+    senior_deduction: list[StateSeniorDeduction] | None = None
     years: "dict[int, StateTaxPack] | None" = None
 
     @model_validator(mode="after")
