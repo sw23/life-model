@@ -16,7 +16,7 @@ people:
   age: 41
   birth: '1984-04'
   retirement_age: 62
-  state: WA
+  residency: [{state: WA}]
   mortality: immortal
   spending:
     amount_annual: 62400        # the whole household budget ($5,200/month); Sam's spending is left out
@@ -133,7 +133,7 @@ people:
   age: 39
   birth: '1986-09'
   retirement_age: 60
-  state: WA
+  residency: [{state: WA}]
   mortality: immortal
   jobs:
   - id: sam_job

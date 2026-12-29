@@ -24,6 +24,8 @@ for (const [name, start] of Object.entries({ new: edit.newHousehold(2026), ...ex
     addTo("three years older", edit.setAge(start, p, person.age + 3));
     addTo("three years younger", edit.setAge(start, p, person.age - 3));
     addTo("born in December", edit.setBirthMonth(start, p, 12));
+    if (edit.homeState(person) !== undefined)
+      for (const state of ["NY", ""]) addTo(`live in ${state || "the household's state"}`, edit.setHomeState(start, p, state));
     addTo("add a job", edit.addJob(start, p));
     addTo("add a home", edit.addItem(start, p, "housing", edit.newHome(edit.freeId(start, "home"))));
     addTo("add a rental", edit.addItem(start, p, "housing", edit.newRental(edit.freeId(start, "rental"))));
@@ -40,6 +42,18 @@ for (const [name, start] of Object.entries({ new: edit.newHousehold(2026), ...ex
         addTo(`${kind} saving ${amount}, then retire at 50`, person.age < 50 ? edit.setRetirementAge(saving, p, 50) : "no");
         addTo(`${kind} saving ${amount}, then no jobs`, (person.jobs ?? []).reduce((h) => edit.removeItem(h, p, "jobs", 0), saving));
       }
+    }
+    for (const costs of [undefined, "typical", 2000]) addTo(`medical bills ${costs}`, edit.setMedicalCosts(start, p, costs));
+    for (const pays of [true, false]) addTo(`Medicare ${pays}`, edit.setMedicare(start, p, pays));
+    addTo("insurance from pay", edit.setPayrollPremium(start, p, 150));
+    if (person.age < 60) {
+      const early = edit.setRetirementAge(start, p, 60);
+      addTo("retire at 60", early);
+      const insured = edit.setOwnInsurance(early, p, 9000);
+      addTo("add insurance until Medicare", insured);
+      addTo("add marketplace insurance until Medicare", edit.setMarketplace(insured, p, 750));
+      addTo("insurance, then retire at 67", edit.setRetirementAge(insured, p, 67));
+      addTo("insurance, then no jobs", (person.jobs ?? []).reduce((h) => edit.removeItem(h, p, "jobs", 0), insured));
     }
     (person.accounts ?? []).forEach(({ kind, job }, i) => {
       if (kind === "401k" && job !== undefined) addTo(`leave the job of account ${i}`, edit.setPlanJob(start, p, i, undefined));

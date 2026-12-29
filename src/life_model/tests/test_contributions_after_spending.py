@@ -118,7 +118,15 @@ class TestNetWorthCoversStatementItems(unittest.TestCase):
         model, person, bank, _brokerage = _household(
             categories={"living": SpendingLine(1000, period="monthly", growth_pct=0)}, bank=50000
         )
-        home = Home(person, "House", 400000, 0.0, 0, None, HomeExpenses(model), current_value=450000)
+        home = Home(
+            person,
+            "House",
+            400000,
+            value_growth_pct=0.0,
+            mortgage=None,
+            expenses=HomeExpenses(model),
+            current_value=450000,
+        )
         heloc = HomeEquityLine(person, home=home, credit_limit=50000, rate_pct=8, balance=10000)
         policy = LifeInsurance(person, LifeInsuranceType.WHOLE, 100000, 100, cash_value=9000, loan_balance=2000)
         holding = FixedIncomeHolding(person, kind="cd", face=10000, rate_pct=4.0, maturity="2028-01")

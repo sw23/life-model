@@ -8,20 +8,24 @@ import {
   canRemoveAccount,
   contributionTo,
   freeId,
+  homeState,
   merge,
   NEW_ACCOUNTS,
   newChild,
   newHome,
   newRental,
+  ownInsurance,
   removeItem,
   removePerson,
   savingsChoices,
   setAge,
   setBirthMonth,
+  setHomeState,
   setMarried,
   setRetirementAge,
   setSavings,
   setYears,
+  startsInUS,
   takesContribution,
   updateItem,
   updatePerson,
@@ -31,6 +35,7 @@ import type { Account, Household, Person, PersonLists } from "../household/types
 import { money } from "../format";
 import { AddMenu, Entry } from "./Entry";
 import { EventsCard } from "./EventsCard";
+import { HealthFields } from "./HealthFields";
 import { ACCOUNT_NAMES, RetirementAccount } from "./RetirementAccount";
 import { OwnedHomeFields, RentalFields } from "./HousingFields";
 import { NumberField, SelectField, TextField, YearField } from "./fields";
@@ -140,8 +145,8 @@ function PersonCard({
     onChange(updateItem(household, index, list, position, change));
   const drop = (list: keyof PersonLists, position: number, what: string) =>
     onRemove(what, removeItem(household, index, list, position));
-  // A person who lives in another country, or moves, has a residence the state list cannot describe.
-  const picksState = !person.country && !person.province && !person.residency;
+  const state = homeState(person);
+  const inUS = startsInUS(person);
   const pensions = person.public_pensions ?? [];
   const pension = pensions.findIndex(({ program }) => program === "social_security");
   const setClaimAge = (claim_age: number | undefined) =>
@@ -155,11 +160,15 @@ function PersonCard({
     const contribution = takesContribution(account) ? contributionTo(person, account) : undefined;
     return contribution !== undefined && contribution !== "other";
   }).length;
+  /** How many of the other items the form does have fields for. */
+  const shown: Record<string, number> = {
+    public_pensions: Number(pension >= 0),
+    contribution_plans: contributions,
+    insurance: Number(inUS && ownInsurance(person) !== undefined),
+  };
   const others = OTHER_ITEMS.flatMap(([field, one, many]) => {
     const items = person[field];
-    // The form has fields for Social Security and for simple contributions.
-    const shown = field === "public_pensions" ? Number(pension >= 0) : field === "contribution_plans" ? contributions : 0;
-    const n = Array.isArray(items) ? items.length - shown : 0;
+    const n = Array.isArray(items) ? items.length - (shown[field] ?? 0) : 0;
     return n > 0 ? [count(n, one, many)] : [];
   });
   const startJob = () => {
@@ -221,18 +230,18 @@ function PersonCard({
             set({ spending: person.spending ? { ...person.spending, amount_annual } : { amount_annual, growth_pct: "economy" } })
           }
         />
-        {picksState && (
+        {state !== undefined && (
           <SelectField
             label="State"
-            value={person.state ?? ""}
+            value={state}
             options={[
               { value: "", label: unsetState },
-              ...[...new Set([...catalog.states, ...(person.state ? [person.state] : [])])].map((code) => ({
+              ...[...new Set([...catalog.states, ...(state ? [state] : [])])].map((code) => ({
                 value: code,
                 label: code,
               })),
             ]}
-            onChange={(state) => set({ state: state || undefined })}
+            onChange={(code) => onChange(setHomeState(household, index, code))}
           />
         )}
       </div>
@@ -293,6 +302,8 @@ function PersonCard({
         onAdd={(kind) => onChange(addAccount(household, index, kind))}
       />
       <SavingsFields person={person} onChange={(savings) => onChange(setSavings(household, index, savings))} />
+
+      {inUS && <HealthFields {...{ household, index, onChange, onEditText }} />}
 
       <h3>Housing</h3>
       {(person.housing ?? []).map((item, h) => {

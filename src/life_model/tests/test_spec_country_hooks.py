@@ -25,9 +25,11 @@ import unittest
 import warnings
 from dataclasses import replace
 from typing import Literal
+from unittest import mock
 
 from ..countries import item_block, register_country, unregister_country
 from ..countries.us import spec_extract as us_extract
+from ..housing.home import Home
 from ..insurance.public_pension import PublicPensionClaim
 from ..ledger import FlowKind
 from ..public_pension import PublicPensionDefaults
@@ -172,7 +174,7 @@ people:
     age: 64
     birth: '1962-01'
     retirement_age: 60
-    country: ZZ
+    residency: [{country: ZZ}]
     spending: {amount_annual: 6000, growth_pct: 0}
     accounts:
       - {kind: bank, id: bank, company: ZZ Bank, balance: 50000, interest_pct: 0, currency: ZZD}
@@ -239,6 +241,26 @@ class TestCountryBlocksOnItems(unittest.TestCase):
     def test_item_blocks_need_the_block_field(self):
         with self.assertRaisesRegex(ValueError, "item_blocks and block_field must be given together"):
             fragments.SpecFragment(country="ZY", item_blocks={"Job": ZedlandJob})
+
+
+class TestACountryBlockOnAPurchase(unittest.TestCase):
+    def test_a_block_on_a_purchase_is_there_when_it_is_paid(self):
+        """The transfer tax at closing reads the buyer's standing."""
+        register_fragments(self, zz={"block_field": "zedland", "item_blocks": {"BuyHomeEvent": ZedlandJob}})
+        home = {"kind": "home", "id": "flat", "purchase_price": 20000, "expenses": {}}
+        event = {"action": "buy_home", "person": "rae", "at": {"year": 2026}, "home": home, "down_payment": 20000}
+        spec = spec_with(events=[{**event, "zedland": {"union_member": True}}])
+        self.assertEqual(errors(spec), [])
+        model, seen = build(spec), []
+        buy = Home.buy
+
+        def spy(home, purchase):
+            seen.append(item_block(purchase, "ZZ"))
+            buy(home, purchase)
+
+        with mock.patch.object(Home, "buy", spy):
+            model.step()
+        self.assertEqual(seen, [ZedlandJob(union_member=True)])
 
 
 class TestPublicPensionEntries(unittest.TestCase):

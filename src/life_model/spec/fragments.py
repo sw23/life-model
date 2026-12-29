@@ -9,9 +9,8 @@ The core fragment (:mod:`life_model.spec.core_fragment`, ``country`` None) regis
 every country shares. A pack describes its own part of the spec as a :class:`SpecFragment`:
 
 * its region field: every country's residences are the one ``schema.Residence`` (``{from: 2031-04, country: US,
-  state: NY}``, the object form of ``people[].residency``), to which the schema adds the region field of each country
-  with a fragment (``Country.region_field``), as it does to ``people[]`` and the ``move`` event when it is not already
-  there. ``region_help`` says what a spec writer should know about the codes;
+  state: NY}``, an item of ``people[].residency``), to which the schema adds the region field of each country with a
+  fragment (``Country.region_field``), as it does to the ``move`` event. ``region_help`` says what a spec writer should know about the codes;
 * ``public_pensions``: a person's entry for each of its public pension programs that needs one (models discriminated
   on ``program``, the program's code), an item of ``people[].public_pensions``. The builder gives an entry to the
   person's profile for the country (``CountryProfile.pension_inputs``), where the pack reads it;
@@ -19,7 +18,8 @@ every country shares. A pack describes its own part of the spec as a :class:`Spe
   ...}``), each the field ``<block_field>`` of that model (``housing[].canada``, ``jobs[].canada``, and so a
   ``buy_home`` event's ``home.canada``), written only when set. The builder delivers an item's block to the agent
   built from it (``agent.country_blocks[<country>]``, read with :func:`life_model.countries.item_block`) and the
-  extractor writes it back;
+  extractor writes it back. A block on ``BuyHomeEvent`` goes to the home's purchase (``item_block(home.purchase, cc)``),
+  before it is paid;
 * ``accounts``: its account kinds (models discriminated on ``kind``);
 * ``account_kinds``: the codes of its registered account kinds (``Country.account_kinds``) written with the
   generic ``{kind: <code>, country: <cc>}`` entry (``schema.RegisteredAccount``);
@@ -231,7 +231,7 @@ class SpecFragment:
     #: them, and its value the kind or action it directly follows (another fragment's model, or one of this
     #: fragment's placed before it). A model not named here follows everything assembled before it.
     after: Mapping[str, str] = field(default_factory=dict, hash=False)
-    #: Spec paths of the country's fields at the top level or on a neutral model (``"people[].state"``).
+    #: Spec paths of the country's fields at the top level or on a neutral model (``"meta.default_state"``).
     legacy_fields: tuple[str, ...] = ()
     #: The builder of each of ``accounts``' kinds, by kind: ``(AccountBuild) -> account agent`` (see the module
     #: docstring). An account of a kind without one is refused when the household is built.
@@ -336,7 +336,8 @@ def owner_of(model: type[BaseModel], slot: str) -> "SpecFragment | None":
 def item_block_description(fragment: SpecFragment, model_name: str) -> str:
     """The description of the fragment's block on items of the schema model ``model_name``."""
     country = get_country(fragment.country)
-    return f"{country.name} ({country.code}) fields of this {model_name.lower()}."
+    what = "purchase" if model_name == "BuyHomeEvent" else model_name.lower()
+    return f"{country.name} ({country.code}) fields of this {what}."
 
 
 def region_field(country: str) -> str | None:
@@ -351,7 +352,7 @@ def region_fields() -> tuple[str, ...]:
 
 
 def region_values(item: BaseModel) -> dict[str, str]:
-    """The region fields set on a spec person, residence entry or move event (``{"state": "CA"}``)."""
+    """The region fields set on a spec residence or move event (``{"state": "CA"}``)."""
     return {name: value for name in region_fields() if (value := getattr(item, name, None)) is not None}
 
 

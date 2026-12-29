@@ -520,8 +520,7 @@ class TestSpecFields(unittest.TestCase):
         from .spec_helpers import minimal
 
         data = minimal(
-            state="CA",
-            residency=[["2026-07", "TX"]],
+            residency=[{"state": "CA"}, {"from": "2026-07", "state": "TX"}],
             dependents=[{"id": "mom", "name": "Mom", "relationship": "parent", "support_annual": 6000}],
             children=[{"name": "Kit", "birth_year": 2016}],
             insurance=[
@@ -565,14 +564,14 @@ class TestSpecFields(unittest.TestCase):
         from ..spec import validate_spec
 
         data = self._spec()
-        data["people"][0]["residency"] = [["2026-07", "ZZ"]]
+        data["people"][0]["residency"] = [{"from": "2026-07", "state": "ZZ"}]
         self.assertIn("unknown_state", [f.code for f in validate_spec(data)])
 
     def test_validator_suggests_withholding_when_w2s_show_it(self):
         from ..spec import validate_spec
         from .spec_helpers import minimal
 
-        data = minimal(state="TX")
+        data = minimal(residency=[{"state": "TX"}])
         data["actuals"] = {
             2026: {"documents": [{"form": "W-2", "person": "alex", "employer": "Co", "boxes": {"1": 80000, "2": 9000}}]}
         }

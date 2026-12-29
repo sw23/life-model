@@ -1,5 +1,10 @@
 import type { Finding } from "../engine/types";
 
+/** What to do about a finding where the form has a field for it: the simulator's own advice is about the text. */
+const FORM_FIXES: Record<string, string> = {
+  no_health_coverage: "Enter these costs under Health.",
+};
+
 /** Errors in the open; warnings folded, since most are assumptions rather than mistakes. */
 export function Findings({ findings }: { findings: Finding[] }) {
   const errors = findings.filter(({ level }) => level === "error");
@@ -27,13 +32,16 @@ export function Findings({ findings }: { findings: Finding[] }) {
 function List({ findings }: { findings: Finding[] }) {
   return (
     <ul className="findings">
-      {findings.map(({ path, code, message, fix }) => (
-        <li key={`${path} ${code} ${message}`}>
-          {message}
-          {fix && <> {fix}</>}
-          {path && <code>{path}</code>}
-        </li>
-      ))}
+      {findings.map(({ path, code, message, fix }) => {
+        const advice = FORM_FIXES[code] ?? fix;
+        return (
+          <li key={`${path} ${code} ${message}`}>
+            {message}
+            {advice && <> {advice}</>}
+            {path && <code>{path}</code>}
+          </li>
+        );
+      })}
     </ul>
   );
 }

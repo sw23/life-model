@@ -120,8 +120,9 @@ class SpecModel(BaseModel):
         data = handler(self)
         if self._OMIT_WHEN_NONE and isinstance(data, dict):
             for name in self._OMIT_WHEN_NONE:
-                if data.get(name, "") is None:
-                    del data[name]
+                for key in (name, self._KEYS.get(name, name)):  # (the key it has in a dump by alias)
+                    if data.get(key, "") is None:
+                        del data[key]
         if self._KEYS and isinstance(data, dict):
             data = {self._KEYS.get(name, name): value for name, value in data.items()}
         return data
@@ -239,7 +240,7 @@ class Meta(SpecModel):
     )
     default_state: str | None = spec_field(
         None,
-        description="Two-letter state of residence for people without their own 'state'. Must have a state "
+        description="Two-letter state of residence for people without a residency. Must have a state "
         "tax pack (unknown codes are errors, never a silent flat 6%).",
         core="config.tax.state.default_state",
     )
@@ -2376,7 +2377,8 @@ class HomeExpenses(SpecModel):
 
 @situs_fields("home")
 class Home(SpecModel):
-    """An owned home (optionally with a mortgage)."""
+    """An owned home (optionally with a mortgage). One in ``housing`` is owned when the run starts; a ``buy_home`` event
+    buys one, and has what the purchase costs."""
 
     CORE_CLASS = "Home"
 
@@ -2395,15 +2397,6 @@ class Home(SpecModel):
         unit="percent",
         core="Home.value_yearly_increase",
         typical_above_one=True,
-    )
-    down_payment: NonNegativeMoney = spec_field(
-        0.0, description="Down payment.", unit="money", core="Home.down_payment"
-    )
-    purchase: bool = spec_field(
-        False,
-        description="True: bought at the start (down payment and closing costs are paid from the owner's accounts). "
-        "False: already owned, no cash changes hands.",
-        core="Home.purchase",
     )
     mortgage: Mortgage | None = spec_field(None, description="The mortgage, if any.")
     expenses: HomeExpenses = spec_field(description="Recurring ownership costs.")
@@ -2425,12 +2418,6 @@ class Home(SpecModel):
         "home owned before the start: the test passes).",
         unit="year",
         core="Home.purchase_year",
-    )
-    closing_cost_pct: NonNegativePercent | None = spec_field(
-        None,
-        description="Closing costs of a purchase, percent of the price (configured default when unset).",
-        unit="percent",
-        core="Home.closing_cost_percent",
     )
 
 
@@ -3276,19 +3263,34 @@ Work = Annotated[
 
 
 class Residence(SpecModel):
-    """A residence from a month on, in any country: {from: YYYY-MM, country: XX, <region field>: ...} (the object form
-    of people[].residency). The region goes in the country's own field (see Countries); another country's is an
-    error."""
+    """Where a person lives from a month on, in any country: {from: YYYY-MM, country: XX, <region field>: ...}, an item
+    of people[].residency. The region goes in the country's own field (see Countries); another country's is an error."""
 
     # ``_assemble`` adds each country's region field.
     _KEYS = {"from_": "from"}
+    _OMIT_WHEN_NONE = ("from_", "country")
 
-    from_: YearMonth = spec_field(alias="from", description="The month the residence starts (YYYY-MM).", unit="YYYY-MM")
-    country: str = spec_field(description="Country of residence (ISO 3166-1 alpha-2).")
+    from_: YearMonth | None = spec_field(
+        None,
+        alias="from",
+        description="The month the residence starts (YYYY-MM). Only the first residence may leave it out: the person "
+        "already lives there when the run starts.",
+        unit="YYYY-MM",
+    )
+    country: str | None = spec_field(
+        None,
+        description="Country of residence (ISO 3166-1 alpha-2); unset is meta.default_country (the United States unless "
+        "set), and unset with 'state' is the United States, whose region field is 'state'. A U.S. state with another "
+        "country is an error.",
+        core="Person.country",
+    )
 
-
-#: An item of ``people[].residency``: the U.S. ``[YYYY-MM, state]`` pair, or a :class:`Residence`.
-ResidencyEntry = tuple[YearMonth, str] | Residence
+    @model_validator(mode="after")
+    def _names_a_place(self) -> "Residence":
+        if self.country is None and not _fragments.region_values(self):
+            fields = ", ".join(("country", *_fragments.region_fields()))
+            raise ValueError(f"a residence needs a place: give one of {fields}")
+        return self
 
 
 class PriorResidence(SpecModel):
@@ -3323,7 +3325,7 @@ class Person(SpecModel):
     """A person and everything they own."""
 
     CORE_CLASS = "Person"
-    _OMIT_WHEN_NONE = ("country", "citizenship", "birth_day", "prior_residence")
+    _OMIT_WHEN_NONE = ("residency", "citizenship", "birth_day", "prior_residence")
 
     id: Identifier = spec_field(description="Unique person id (referenced by relationships, events, trusts).")
     name: str = spec_field(description="Display name.", core="Person.name")
@@ -3359,26 +3361,12 @@ class Person(SpecModel):
     retirement_age: AgeFloat = spec_field(
         description="Age at which every job stops.", unit="age", core="Person.retirement_age"
     )
-    state: str | None = spec_field(
+    residency: list[Residence] | None = spec_field(
         None,
-        description="Two-letter state of residence with a state tax pack, or 'DEFAULT' (the flat default rate, chosen "
-        "deliberately); defaults to meta.default_state. A state without a pack is an error.",
-        core="Person.state",
-    )
-    country: str | None = spec_field(
-        None,
-        description="Country of residence in the first month (ISO 3166-1 alpha-2); unset is meta.default_country "
-        "(the United States unless set), and unset with 'state' is the United States, whose region field is 'state'. "
-        "Another country's region is given in its own field (see Countries), and a U.S. state with another country is "
-        "an error.",
-        core="Person.country",
-    )
-    residency: list[ResidencyEntry] | None = spec_field(
-        None,
-        description="Moves: [[YYYY-MM, state], ...] (a U.S. state) or {from: YYYY-MM, country: XX, <region field>: "
-        "...} entries (any country's residence entry; see Countries), the residence from each month on (before "
-        "the first, 'country' and 'state'). A year with a move files part-year state returns: wages by the months "
-        "worked in each state, other income by residence when received.",
+        description="Where the person lives, in order: the residence when the run starts, then each move, such as "
+        "[{state: CA}, {from: 2027-07, state: NY}]. Before the first 'from' (and without residency) the person lives "
+        "in meta.default_state or meta.default_country. A year with a move files part-year state returns: wages by the "
+        "months worked in each state, other income by residence when received.",
         core="Person.residency",
     )
     prior_residence: list[PriorResidence] | None = spec_field(
@@ -3469,6 +3457,17 @@ class Person(SpecModel):
     def _one_business(self) -> "Person":
         if sum(isinstance(job, SelfEmployment) for job in self.jobs) > 1:
             raise ValueError("jobs has two self_employed entries: a person has at most one (add their profits)")
+        return self
+
+    @model_validator(mode="after")
+    def _residency_in_order(self) -> "Person":
+        starts = [place.from_ for place in self.residency or ()]
+        for k, start in enumerate(starts[1:], start=1):
+            if start is None:
+                raise ValueError(f"residency[{k}] needs a 'from': only the first residence may leave it out")
+            before = starts[k - 1]
+            if before is not None and start <= before:
+                raise ValueError(f"residency[{k}] starts in {start}, not after the one before it ({before})")
         return self
 
     @model_validator(mode="after")
@@ -3581,7 +3580,6 @@ class MoveEvent(EventBase):
     _OMIT_WHEN_NONE = ("country", "new_spending")
 
     action: Literal["move"]
-    state: str | None = spec_field(None, description="New two-letter state (applies to the person and their spouse).")
     country: str | None = spec_field(
         None,
         description="New country of residence (ISO 3166-1 alpha-2; applies to the person and their spouse); unset "
@@ -3621,10 +3619,19 @@ class HomeCashFunding(SpecModel):
 
 
 class BuyHomeEvent(EventBase):
-    """Buy a home: down payment and closing costs are paid from the person's accounts."""
+    """Buy a home: the down payment and closing costs are paid from the household's accounts."""
 
     action: Literal["buy_home"]
-    home: Home = spec_field(description="The home bought ('purchase' is forced true).")
+    home: Home = spec_field(description="The home bought, with the mortgage that pays for the rest of the price.")
+    down_payment: NonNegativeMoney = spec_field(
+        0.0, description="Down payment.", unit="money", core="HomePurchase.down_payment"
+    )
+    closing_cost_pct: NonNegativePercent | None = spec_field(
+        None,
+        description="Closing costs, percent of the price (configured default when unset).",
+        unit="percent",
+        core="HomePurchase.closing_cost_pct",
+    )
     cash_funding: HomeCashFunding | None = spec_field(
         None, description="Optional rule that sets the down payment, closing costs and mortgage from bank cash."
     )
@@ -3634,8 +3641,8 @@ class BuyHomeEvent(EventBase):
         funding = self.cash_funding
         if funding is None:
             return self
-        if self.home.down_payment or self.home.mortgage is not None or self.home.closing_cost_pct is not None:
-            raise ValueError("cash_funding supplies home.down_payment, home.mortgage and home.closing_cost_pct")
+        if self.down_payment or self.home.mortgage is not None or self.closing_cost_pct is not None:
+            raise ValueError("cash_funding supplies down_payment, closing_cost_pct and home.mortgage")
         price = Decimal(str(self.home.purchase_price))
         if not price.is_finite() or price <= 0 or price != price.quantize(Decimal("0.01")):
             raise ValueError("A cash-funded purchase needs a positive price in whole cents")
@@ -4180,11 +4187,8 @@ EVENT_ACTIONS: tuple[str, ...] = ()
 _ITEM_BLOCKS: tuple[tuple[type, str], ...] = ()
 #: Every model a country block was ever added to (rebuilt at each assembly, so a removed block is gone too).
 _ITEM_BLOCK_MODELS: dict[type, None] = {}
-#: The region fields ``_assemble`` added to ``Person`` and ``MoveEvent`` (a country's region field that is not
-#: already one of their fields, such as a stub country's ``district``).
+#: The region fields ``_assemble`` added to ``Residence`` and ``MoveEvent``: every country's.
 _REGION_FIELDS: tuple[str, ...] = ()
-#: The region fields ``_assemble`` added to ``Residence``: every country's.
-_RESIDENCE_REGIONS: tuple[str, ...] = ()
 
 
 def _union(models: list[type[BaseModel]], key: str) -> Any:
@@ -4204,26 +4208,6 @@ def _set_annotation(model: type[BaseModel], name: str, annotation: Any) -> None:
         )
 
 
-def _region_fields(found: tuple) -> dict[str, list[str]]:
-    """Region field name -> the countries using it, for the fields ``_assemble`` adds to Person and MoveEvent.
-
-    A field a fragment lists in its legacy placement (the U.S. ``people[].state``) is already a field of both.
-    """
-    native = {path.removeprefix("people[].") for fragment in found for path in fragment.legacy_fields}
-    out: dict[str, list[str]] = {}
-    for fragment in found:
-        name = None if fragment.country is None else _fragments.region_field(fragment.country)
-        if name is None or name in native:
-            continue
-        for model in (Person, MoveEvent):
-            if name in model.__pydantic_fields__:
-                raise _fragments.FragmentRegistrationError(
-                    f"fragment {fragment.country}: region field {name!r} is already a {model.__name__} field"
-                )
-        out.setdefault(name, []).append(fragment.country)
-    return out
-
-
 def _region_field_info(name: str, countries: list[str], what: str) -> FieldInfo:
     codes = ", ".join(countries)
     notes = [f"{what} with country {codes}: the {name} code (see Countries)."]
@@ -4231,20 +4215,27 @@ def _region_field_info(name: str, countries: list[str], what: str) -> FieldInfo:
     return FieldInfo.from_annotated_attribute(str | None, spec_field(None, description=" ".join(notes)))
 
 
-def _assemble_residence(found: tuple) -> None:
-    """Give ``Residence`` every country's region field, in place of the previous assembly's; each is written only
-    when set."""
-    global _RESIDENCE_REGIONS
-    for name in _RESIDENCE_REGIONS:
-        Residence.__pydantic_fields__.pop(name)
+def _assemble_regions(found: tuple) -> None:
+    """Give ``Residence`` and ``MoveEvent`` every country's region field, in place of the previous assembly's; each is
+    written only when set."""
+    global _REGION_FIELDS
     regions: dict[str, list[str]] = {}
     for fragment in found:
         name = None if fragment.country is None else _fragments.region_field(fragment.country)
         if name is not None:
             regions.setdefault(name, []).append(fragment.country)
-    for name, countries in regions.items():
-        Residence.__pydantic_fields__[name] = _region_field_info(name, countries, "Region of residence")
-    _RESIDENCE_REGIONS = Residence._OMIT_WHEN_NONE = tuple(regions)
+    for model, what in ((Residence, "Region of residence"), (MoveEvent, "New region of residence")):
+        for name in _REGION_FIELDS:
+            model.__pydantic_fields__.pop(name)
+        own = tuple(name for name in model._OMIT_WHEN_NONE if name not in _REGION_FIELDS)
+        for name, countries in regions.items():
+            if name in model.__pydantic_fields__:
+                raise _fragments.FragmentRegistrationError(
+                    f"region field {name!r} of {', '.join(countries)} is already a {model.__name__} field"
+                )
+            model.__pydantic_fields__[name] = _region_field_info(name, countries, what)
+        model._OMIT_WHEN_NONE = (*own, *regions)
+    _REGION_FIELDS = tuple(regions)
 
 
 def _set_registered_kinds(codes: tuple[str, ...]) -> None:
@@ -4257,7 +4248,7 @@ def _set_registered_kinds(codes: tuple[str, ...]) -> None:
 
 def _assemble() -> None:
     """Build the fragment unions and region fields, and rebuild the models that hold them."""
-    global Account, Event, Election, PublicPension, Document, EVENT_ACTIONS, _REGION_FIELDS
+    global Account, Event, Election, PublicPension, Document, EVENT_ACTIONS
     found = _fragments.fragments()
     events = _fragments.union_members("events", "action")
     accounts = _fragments.union_members("accounts", "kind")
@@ -4278,22 +4269,8 @@ def _assemble() -> None:
     _set_annotation(HouseholdSpec, "tax_elections", list[Election])
     _set_annotation(Person, "public_pensions", list[PublicPension])
     _set_annotation(_actuals.ActualRecords, "documents", list[Document])
-    for name in _REGION_FIELDS:
-        Person.__pydantic_fields__.pop(name, None)
-    for name in _REGION_FIELDS:
-        del MoveEvent.__pydantic_fields__[name]
-    own = tuple(name for name in Person._OMIT_WHEN_NONE if name not in _REGION_FIELDS)
-    move_own = tuple(name for name in MoveEvent._OMIT_WHEN_NONE if name not in _REGION_FIELDS)
-    _REGION_FIELDS = ()
-    for name, countries in _region_fields(found).items():
-        Person.__pydantic_fields__[name] = _region_field_info(name, countries, "Region of residence in the first month")
-        MoveEvent.__pydantic_fields__[name] = _region_field_info(name, countries, "New region of residence")
-        _REGION_FIELDS += (name,)
-    MoveEvent._OMIT_WHEN_NONE = move_own + _REGION_FIELDS
-    # Person's own optional fields, then the region fields
-    Person._OMIT_WHEN_NONE = own + _REGION_FIELDS
     _assemble_item_blocks(found)
-    _assemble_residence(found)
+    _assemble_regions(found)
     containers = (
         Residence,
         ChangeJobEvent,

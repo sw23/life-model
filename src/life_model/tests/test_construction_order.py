@@ -50,7 +50,7 @@ def _home(person, price=500000, loan=400000):
     model = person.model
     mortgage = Mortgage(original_amount=loan, start_year=2022, term_years=30, rate_pct=6.0)
     expenses = HomeExpenses(model, 1.1, 0.4, 3000, 3.0, 1000, 3.0, 0, 0.0)
-    Home(person, "Home", price, None, price - loan, mortgage, expenses)
+    Home(person, "Home", price, value_growth_pct=None, mortgage=mortgage, expenses=expenses)
 
 
 def single_saver(model):
@@ -471,8 +471,8 @@ class TestHeadOfUnitIndependence(unittest.TestCase):
                 frames = []
                 for swap in (False, True):
                     spec = _head_swap_spec(name, swap)
-                    states = {p.state for p in spec.people}
-                    self.assertEqual(len(states), 1, "the unit files in the head's state: keep spouses in one state")
+                    homes = {str(p.residency) for p in spec.people}
+                    self.assertEqual(len(homes), 1, "the unit files in the head's state: keep spouses in one state")
                     with warnings.catch_warnings():
                         warnings.simplefilter("ignore", UserWarning)
                         model = build_model(spec)

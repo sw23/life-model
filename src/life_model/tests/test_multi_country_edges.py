@@ -173,7 +173,7 @@ class TestEntryAndEventGiveTheSameLedger(unittest.TestCase):
         withheld = "      - {id: local, company: ZZ Local, salary_annual: 60000, payroll: {withholding: w4_default}}\n"
         base = test_residency_moves.BASE.replace(job, withheld)
         self.assertNotEqual(base, test_residency_moves.BASE)
-        entry = base.replace("    citizenship: [ZZ]\n", "    citizenship: [ZZ]\n    residency: [['2027-07', TX]]\n")
+        entry = base.replace("[{country: ZZ}]", "[{country: ZZ}, {from: 2027-07, state: TX}]")
         event = base + "events:\n" + test_residency_moves.MOVE
         by_entry, by_event = self._run(entry), self._run(event)
         self.assertTrue(by_entry.ledger.to_frame().equals(by_event.ledger.to_frame()))
@@ -194,14 +194,14 @@ people:
     birth: '1980-01'
     gender: male
     retirement_age: 70
-    country: ZZ
+    residency: [{country: ZZ}]
     citizenship: [ZZ]
     spending: {amount_annual: 12000, growth_pct: 0}
     accounts:
       - {kind: bank, id: bank, company: ZZ Bank, balance: 30000, interest_pct: 0}
       - {kind: zz_tfsa, country: ZZ, id: tfsa, balance: 0, opening_room: 5000, growth_pct: 0}
 """
-        entry = spec.replace("    citizenship: [ZZ]\n", "    citizenship: [ZZ]\n    residency: [['2031-01', TX]]\n")
+        entry = spec.replace("[{country: ZZ}]", "[{country: ZZ}, {from: 2031-01, state: TX}]")
         event = spec + "events:\n  - {action: move, person: alex, at: {year: 2031, month: 1}, country: US, state: TX}\n"
         models = []
         for text in (entry, event):
@@ -234,14 +234,14 @@ people:
     birth: '1946-07'
     gender: male
     retirement_age: 65
-    country: ZZ
+    residency: [{country: ZZ}]
     citizenship: [ZZ]
     mortality: stochastic
     spending: {amount_annual: 0, growth_pct: 0}
     accounts:
       - {kind: bank, id: bank, company: Bank, balance: 1000, interest_pct: 0}
 """
-        entry = spec.replace("    citizenship: [ZZ]\n", "    citizenship: [ZZ]\n    residency: [['2026-07', TX]]\n")
+        entry = spec.replace("[{country: ZZ}]", "[{country: ZZ}, {from: 2026-07, state: TX}]")
         event = spec + "events:\n  - {action: move, person: old, at: {year: 2026, month: 7}, country: US, state: TX}\n"
         outcomes = []
         for text in (entry, event):

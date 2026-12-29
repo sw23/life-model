@@ -27,7 +27,8 @@ export interface Person {
   /** YYYY-MM. */
   birth?: string;
   retirement_age: number;
-  state?: string;
+  /** Where the person lives when the simulation starts, then each move. */
+  residency?: Residence[];
   spending?: { amount_annual: number; [field: string]: unknown };
   jobs?: Job[];
   accounts?: Account[];
@@ -36,6 +37,16 @@ export interface Person {
   public_pensions?: PublicPension[];
   contribution_plans?: ContributionPlan[];
   savings_policy?: SavingsPolicy;
+  healthcare?: Healthcare;
+  insurance?: InsurancePolicy[];
+  [field: string]: unknown;
+}
+
+export interface Residence {
+  /** YYYY-MM. */
+  from?: string;
+  country?: string;
+  state?: string;
   [field: string]: unknown;
 }
 
@@ -55,6 +66,7 @@ export interface Job {
   business?: string;
   salary_annual?: number;
   net_profit_annual?: number;
+  payroll?: { health_premium_monthly?: number; [field: string]: unknown };
   [field: string]: unknown;
 }
 
@@ -82,7 +94,6 @@ export interface Housing {
   name?: string;
   purchase_price?: number;
   current_value?: number;
-  down_payment?: number;
   mortgage?: Mortgage;
   expenses?: HomeExpenses;
   rent_monthly?: number;
@@ -121,6 +132,26 @@ export interface Child {
 export interface PublicPension {
   program: string;
   claim_age?: number;
+  [field: string]: unknown;
+}
+
+export interface Healthcare {
+  /** What someone their age typically pays beyond insurance. */
+  medical_costs?: boolean;
+  /** Their own yearly cost, instead of the typical one. */
+  medical_costs_annual?: number;
+  medicare?: boolean;
+  [field: string]: unknown;
+}
+
+export interface InsurancePolicy {
+  /** "health" for health insurance they buy themselves. */
+  kind: string;
+  premium_annual?: number;
+  coverage_start_age?: number;
+  coverage_end_age?: number;
+  /** Bought on the ACA marketplace, with its tax credit. */
+  marketplace?: { slcsp_monthly: number; advance_monthly?: number | string };
   [field: string]: unknown;
 }
 
@@ -172,6 +203,8 @@ export interface LifeEvent {
   job?: string;
   /** The home bought, or the id of the home sold. */
   home?: Housing | string;
+  /** Paid for the home bought. */
+  down_payment?: number;
   /** The rental started, or the id of the rental ended. */
   rental?: Housing | string;
   [field: string]: unknown;

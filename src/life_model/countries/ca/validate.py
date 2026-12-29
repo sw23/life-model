@@ -74,14 +74,6 @@ def _country_config(config: Any):
     return patched if patched is not None else _packaged_config()
 
 
-def _place(item: Any) -> tuple[str, str | None]:
-    """``(country, province)`` of a person or a residence entry (a U.S. pair form is ``("US", state)``)."""
-    if isinstance(item, (list, tuple)):
-        return US, item[1]
-    country = getattr(item, "country", None) or US
-    return country, getattr(item, "province", None) if country == CA else None
-
-
 def _run_months(spec) -> tuple[int, int]:
     meta = spec.meta
     start_month = int(meta.start.split("-")[1]) if meta.start is not None else 1
@@ -89,27 +81,17 @@ def _run_months(spec) -> tuple[int, int]:
     return meta.start_year * 12 + start_month - 1, end * 12 + 11
 
 
-def _month(ym: str) -> int:
-    year, month = (int(part) for part in ym.split("-"))
-    return year * 12 + month - 1
-
-
 def _residences(spec, person) -> list[tuple[str, tuple[str, str | None]]]:
-    """``(path, (country, province))`` of each residence ``person`` has during the run (the first one, then each
-    ``residency`` entry that starts in or before the run's last month and is not superseded before its first)."""
-    first, last = _run_months(spec)
+    """``(path, (country, province))`` of each residence ``person`` has during the run."""
+    from ...spec.residence import residences
+
+    _, last = _run_months(spec)
     index = next(i for i, p in enumerate(spec.people) if p is person)
-    timeline = [(first, f"people[{index}]", _place(person))]
-    for k, entry in enumerate(person.residency or ()):
-        when = _month(entry[0] if isinstance(entry, (list, tuple)) else entry.from_)
-        timeline.append((when, f"people[{index}].residency[{k}]", _place(entry)))
-    timeline.sort(key=lambda row: row[0])
-    found = []
-    for position, (when, path, place) in enumerate(timeline):
-        following = timeline[position + 1][0] if position + 1 < len(timeline) else last + 1
-        if when <= last and following > first:
-            found.append((path, place))
-    return found
+    return [
+        (place.path(index), (place.country, place.regions.get("province") if place.country == CA else None))
+        for place in residences(person, spec.meta)
+        if place.month <= last
+    ]
 
 
 def _citizenships(person) -> list[tuple[int, str]]:
@@ -118,12 +100,14 @@ def _citizenships(person) -> list[tuple[int, str]]:
 
 
 def _involves_canada(spec) -> bool:
+    from ...spec.residence import residences
+
     for person in spec.people:
-        if person.country == CA or any(entry.program in _PENSION_FEATURES for entry in person.public_pensions):
+        if any(place.country == CA for place in residences(person, spec.meta)):
+            return True
+        if any(entry.program in _PENSION_FEATURES for entry in person.public_pensions):
             return True
         if any(country == CA for _, country in _citizenships(person)):
-            return True
-        if any(_place(entry)[0] == CA for entry in person.residency or ()):
             return True
         for collection in ("jobs", "accounts", "debts", "housing", "insurance"):
             if any(getattr(item, "country", None) == CA for item in getattr(person, collection)):
@@ -134,6 +118,8 @@ def _involves_canada(spec) -> bool:
         return True
     for event in spec.events:
         if getattr(event, "country", None) == CA or getattr(getattr(event, "account", None), "country", None) == CA:
+            return True
+        if any(getattr(item, "canada", None) is not None for item in (event, getattr(event, "home", None))):
             return True
         if _claimed_program(event) in _PENSION_FEATURES:
             return True
@@ -250,6 +236,9 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
         if event.person not in residents:
             if isinstance(event, s.MoveEvent) and event.country == CA:
                 need("cross_border", path, "a move to Canada")
+            for item, where in ((event, path), (getattr(event, "home", None), f"{path}.home")):
+                if getattr(item, "canada", None) is not None:
+                    need("cross_border", f"{where}.canada", "Canadian fields of a non-resident")
             if program in _PENSION_FEATURES:
                 need("cross_border", path, f"a non-resident's claim on {program}")
                 need(_PENSION_FEATURES[program], path, f"a claim on {program}")

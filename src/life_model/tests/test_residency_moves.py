@@ -34,7 +34,7 @@ people:
     birth: '1986-01'
     gender: female
     retirement_age: 65
-    country: ZZ
+    residency: [{country: ZZ}]
     citizenship: [ZZ]
     spending: {amount_annual: 24000, growth_pct: economy}
     jobs:
@@ -42,7 +42,7 @@ people:
     accounts:
       - {kind: bank, id: ann_bank, company: ZZ Bank, balance: 50000, interest_pct: 0}
 """
-ENTRY = BASE.replace("    citizenship: [ZZ]\n", "    citizenship: [ZZ]\n    residency: [['2027-07', TX]]\n")
+ENTRY = BASE.replace("[{country: ZZ}]", "[{country: ZZ}, {from: 2027-07, state: TX}]")
 MOVE = "  - {action: move, person: ann, at: {year: 2027, month: 7}, country: US, state: TX}\n"
 EVENT = BASE + "events:\n" + MOVE
 
@@ -105,11 +105,11 @@ class TestResidencyEntryRunsTheMove(unittest.TestCase):
         found = validate_spec(loads(ENTRY), config=_config())
         self.assertEqual([f.code for f in found if f.level == "error"], [])
         (converted,) = [f for f in found if f.code == "spending_converted_on_move"]
-        self.assertEqual((converted.level, converted.path), ("warning", "people[0].residency[0]"))
+        self.assertEqual((converted.level, converted.path), ("warning", "people[0].residency[1]"))
         self.assertIn("by the residency entry to US", converted.message)
         missing = validate_spec(loads(ENTRY), config=stub_fx_config({"USD/ZYD": (8.0, {})}))
         codes = {(f.code, f.path) for f in missing if f.level == "error"}
-        self.assertIn(("missing_fx_pair", "people[0].residency[0]"), codes)
+        self.assertIn(("missing_fx_pair", "people[0].residency[1]"), codes)
 
 
 class TestSpecEconomyBlocks(unittest.TestCase):

@@ -10,8 +10,9 @@ In format 1 a person carried a block for each country, `us` and `canada`, holdin
 Format 2 keeps on a person only what is true of the person, wherever they live, and puts everything else on what it
 describes. A choice on a tax return is a tax election, with the years it is in effect. Contribution room is on the
 account it limits. A fact about an employer is on the job, a business is one of the jobs, and mortgage insurance is on
-the mortgage. An event does one thing, and a filed tax form is a document of the country that issues it. Someone who moves from the U.S. to Canada is one person with a residence
-timeline, an entry in each pension program they paid into, and elections that start and stop.
+the mortgage. An event does one thing, and a filed tax form is a document of the country that issues it. Where
+someone lives is one dated list. Someone who moves from the U.S. to Canada is one person with a residence timeline, an
+entry in each pension program they paid into, and elections that start and stop.
 
 ## Update your files
 
@@ -27,8 +28,8 @@ life-model validate my-models/household.yaml
 - Comments and layout are kept: a comment moves with the field it is on. The script checks that the edited text reads
   back as exactly the migrated data. When it cannot edit a layout (a person written on one line, YAML anchors), it
   writes the file out again without comments, and says so.
-- The migration does not change results. Every shipped example and golden household gives identical output in both
-  formats.
+- The migration does not change results, with one exception: a home with `purchase: true`
+  (see "Buying a home" below). Every shipped example and golden household gives identical output in both formats.
 - A file of actual records (`reconcile --actuals FILE`) is migrated by the same command.
 - A file that is already in format 2 is left as it is, so running the command twice is safe.
 
@@ -60,11 +61,17 @@ uses one of the moved fields.
 |---|---|
 | `people[].self_employment` | An item of `people[].jobs[]` with `kind: self_employed` |
 | `people[].estimated_payments` | `estimated_payments[]` at the top level, with `person` |
+| `people[].state`, `country`, `province` | The first item of `people[].residency[]` |
+| `people[].residency[]` as `[YYYY-MM, state]` | `people[].residency[]` as `{from: YYYY-MM, state: XX}` |
 | `people[].widowed_year` | `relationships.widowed[]`: `person` and `year` |
 | `relationships.marriages[].filing_status: separate`, and the same on a `marry` event | `tax_elections[]` with `election: married_filing_separately` |
 | `filing_status: joint` | Nothing: a married couple files jointly without an election |
 | `housing[].pmi`, `housing[].pmi_monthly` | The same field on `housing[].mortgage` |
 | `housing[].mortgage.start_year` | `housing[].mortgage.origination` (`YYYY-MM`), where it had an effect |
+| `housing[]` with `purchase: true` | A `buy_home` event in the first month |
+| `home.down_payment`, `home.closing_cost_pct` of a `buy_home` event | The same field of the event |
+| `home.canada.first_time_buyer` of a `buy_home` event | `canada.first_time_buyer` of the event |
+| `down_payment`, `closing_cost_pct` and `purchase: false` of a home already owned | Gone: they set nothing |
 | `jobs[].stock_plan.espp_*` | `jobs[].espp`, without the prefix |
 | `accounts[].company_match_pct: 50` | `accounts[].match_tiers: [{match_pct: 50, up_to_pay_pct: 100}]` |
 | `accounts[].match_on_bonus` | `accounts[].bonus_is_plan_pay` |
@@ -255,6 +262,50 @@ people:
 writes January of that year as the `origination`, which is what it meant. Anywhere else it set nothing, and the script
 drops it and says so. If the statement has the origination month, add it.
 
+### Buying a home
+
+```yaml
+# Format 1
+meta: {start_year: 2026}
+people:
+  - id: alex
+    housing:
+      - {kind: home, id: house, purchase_price: 300000, purchase: true, down_payment: 60000, closing_cost_pct: 3,
+         expenses: {property_tax_pct: 1}}
+events:
+  - action: buy_home
+    person: alex
+    at: {year: 2030}
+    home: {kind: home, id: cabin, purchase_price: 100000, down_payment: 100000, expenses: {property_tax_pct: 1}}
+
+# Format 2
+meta: {start_year: 2026}
+people:
+  - id: alex
+events:
+  - action: buy_home
+    person: alex
+    at: {year: 2026}
+    home: {kind: home, id: house, purchase_price: 300000, expenses: {property_tax_pct: 1}}
+    down_payment: 60000
+    closing_cost_pct: 3
+  - action: buy_home
+    person: alex
+    at: {year: 2030}
+    home: {kind: home, id: cabin, purchase_price: 100000, expenses: {property_tax_pct: 1}}
+    down_payment: 100000
+```
+
+A home in `housing` is one the person already owns, so what it once cost to buy is not asked. `purchase_price` and
+`purchase_year` stay on the home: mortgage insurance and the tax on a sale depend on them.
+
+**Results can change for a home with `purchase: true`.** Format 1 paid for it while the household was still being set
+up, before the spouse's accounts were there, so it could draw on the buyer's retirement account, with its tax and
+penalty, while the spouse had cash. The event pays from the accounts of both.
+
+The script stops when a HELOC or a bridge line in `debts` is on a home with `purchase: true`: the line cannot come
+before the home. Write the home as already owned, without `purchase`, and lower the bank balance by what was paid.
+
 ### What a business puts in its owner's plan
 
 ```yaml
@@ -313,6 +364,29 @@ people:
 Without `grandfathered_debt`, format 2 figures it from the month the loan was taken out. Format 1 took it as 0, so the
 script writes `grandfathered_debt: 0` for a loan from 2017 or earlier that gave none: check it, since such a loan
 usually has some.
+
+### Where a person lives
+
+```yaml
+# Format 1
+people:
+  - id: alex
+    state: CA
+    residency: [["2027-07", NY], {from: 2031-04, country: CA, province: "ON"}]
+
+# Format 2
+people:
+  - id: alex
+    residency:
+      - {state: CA}
+      - {from: 2027-07, state: NY}
+      - {from: 2031-04, country: CA, province: "ON"}
+```
+
+`residency` is the whole timeline, in order. The first item may leave out `from`: the person already lives there when the
+run starts. A person without `residency`, or before its first `from`, lives in `meta.default_state` or
+`meta.default_country`. An item may start before the run, and the last one to do so is where the person lives when it
+starts. Format 1 ignored an item dated before the run, so the script leaves it out.
 
 ### Moving, and what happens to the homes
 
@@ -390,6 +464,9 @@ people: {alex: {public_pensions: {social_security: {claim_age: 70}}}}
 
 To add an election in a change file, append it: `tax_elections+: [{election: ..., person: alex}]`.
 
+A residence is named by its position: `--set 'people[alex].residency[0].state=TX'`, where format 1 had
+`people[alex].state=TX`. In a change file, give the person's whole `residency`.
+
 An estimated payment is named by its person: `--set 'estimated_payments[alex].policy=current_year'`.
 
 **Saved results.** `result.json` holds the spec it was run with, in the format of that release. Saved numbers still load. To
@@ -429,6 +506,10 @@ Code that builds specs as dicts can call `migrate_data(data)`, which returns the
 | `Marriage(filing_status="separate")` (spec) | `spec.tax_elections`, an election of `married_filing_separately` |
 | `GeneralInsurance(kind="health")` (spec), `"disability"` or `"ltc"` | `HealthInsurance`, `DisabilityInsurance`, `LongTermCareInsurance` |
 | `Home(pmi=, pmi_monthly=)` (engine) | `Mortgage(pmi=, pmi_monthly=)` |
+| `Home(down_payment=60000, purchase=True, closing_cost_percent=3, cash_only=True)` (engine) | `Home(purchase=HomePurchase(down_payment=60000, closing_cost_pct=3, cash_only=True))`; without `purchase`, the home is already owned |
+| `Home(person, "House", 300000, 3.0, 60000, mortgage, expenses)` | `Home(person, "House", 300000, value_growth_pct=3.0, mortgage=mortgage, expenses=expenses)`: only the first three can go without a name |
+| `home.down_payment`, `home.closing_cost_percent` | `home.purchase.down_payment`, `home.purchase.closing_cost_pct` (`home.purchase` is None for a home not bought in the run) |
+| `spec.people[0].housing[0].down_payment`, `.closing_cost_pct`, `.purchase` | `BuyHomeEvent(down_payment=, closing_cost_pct=)` |
 | `Mortgage(renewal_state=MortgageRenewalState(...))` | `Mortgage(original_schedule=OriginalSchedule(...), acquisition_debt=, grandfathered_debt=)` |
 | `Donation(tax_deductible=)` | `Donation(qualified_charity=)` |
 | `Insurance(person, insurance_type=InsuranceType.AUTO, ...)` (engine) | `Insurance(person, coverage=InsuranceType.AUTO, ...)`; the old name works for one release, with a warning |
@@ -493,6 +574,8 @@ and `person.filing_status` can still be read and set.
 | `SpecFragment(elections=)`, models that no spec field held | Items of `tax_elections`: subclass `schema.ElectionBase`, and set `VALUE_FIELD` when the election chooses a value |
 | `SpecFragment(legacy_fields=("actuals", ...))` | `SpecFragment(documents=)`: the country's tax document models, each with a `form` literal |
 | A `person_builders` function for `person` that returned arguments of `Person` | Called once the person exists: set what it owns on `context.person` |
+| `spec.residence.pair_country`, `residence_country(person.country, ...)` on a spec person | `spec.residence.residences(person, meta)`: each residence of the run, with its month, country and region |
+| `legacy_owner("people[].state")` | `region_owner("state")` |
 | `life_model.spec.validate.spelled_path` | `pension_path(person, path, program)` for a pension entry; a plain field path otherwise |
 
 See [Adding a country](countries.md#adding-a-country) for the slots.

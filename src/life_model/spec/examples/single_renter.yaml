@@ -18,7 +18,7 @@ people:
   age: 29
   birth: '1996-08'
   retirement_age: 65
-  state: CA
+  residency: [{state: CA}]
   mortality: stochastic
   spending:
     amount_annual: 30000
@@ -98,7 +98,6 @@ events:
     id: condo
     name: Condo
     purchase_price: 300000
-    down_payment: 30000
     mortgage: {original_amount: 270000, rate_pct: 6.25, term_years: 30}
     expenses:
       property_tax_pct: 1.1
@@ -107,6 +106,7 @@ events:
       maintenance_growth_pct: 3
       hoa_monthly: 350
       hoa_growth_pct: 3
+  down_payment: 30000
 - id: sabbatical
   at:
     age: 40

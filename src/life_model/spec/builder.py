@@ -57,7 +57,7 @@ import warnings
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from ..config.financial_config import FinancialConfig
 from ..countries import default_country, get_country, parse_jurisdiction, require_supported
@@ -67,7 +67,10 @@ from ..model import LifeModel, LifeModelAgent
 from ..people.family import Family
 from . import fragments
 from . import schema as s
-from .residence import default_region_country, pair_country, residence_country
+from .residence import default_region_country, residence_country, residences
+
+if TYPE_CHECKING:
+    from ..housing.home import HomePurchase
 
 
 class SpecValidationError(ValueError):
@@ -673,10 +676,9 @@ class _Builder:
             gender=GenderAtBirth(p.gender),
             mortality_mode=MortalityMode(p.mortality),
             death_age=p.death_age,
-            **self.initial_residence(p),
+            **self.residence(p),
             birth=p.birth,
             birth_day=p.birth_day,
-            residency=[self.residency_entry(entry) for entry in p.residency] if p.residency else None,
             citizenships=_citizenships(p.citizenship),
             prior_residence={lived.country: lived.years for lived in p.prior_residence or ()},
             unpaid_bills_debt=sum((debt.balance for debt in p.debts if isinstance(debt, s.UnpaidBills)), 0.0),
@@ -721,50 +723,34 @@ class _Builder:
 
     # --- residence ---
 
-    def initial_residence(self, p: s.Person) -> dict[str, Any]:
-        """``Person``'s residence keywords: ``state=`` (``meta.default_state`` when unset) and ``country=`` for a
-        residence in the country whose fragment keeps ``meta.default_state`` (the U.S.), else ``jurisdiction=`` (the
-        region given in the country's own field). Without ``country`` the person lives in the household's default
-        country, or in the country of a region field in its legacy placement (``state``: the U.S.)."""
-        regions = fragments.region_values(p)
-        country = residence_country(p.country, regions, self.default_country)
-        if country == default_region_country() and set(regions) <= {fragments.region_field(country)}:
-            region = regions.get(fragments.region_field(country))
-            return {"state": region if region is not None else self.spec.meta.default_state, "country": country}
-        return {"jurisdiction": self.jurisdiction(country, regions)}
+    def residence(self, p: s.Person) -> dict[str, Any]:
+        """``Person``'s residence keywords: where they live in the first month, and the ``residency`` of the moves
+        after it."""
+        first, *moves = residences(p, self.spec.meta)
+        return {
+            "jurisdiction": self.jurisdiction(first.country, first.regions),
+            "residency": [
+                (f"{move.month // 12}-{move.month % 12 + 1:02d}", self.jurisdiction(move.country, move.regions))
+                for move in moves
+            ],
+        }
 
-    def residency_entry(self, entry: Any) -> tuple:
-        """A ``Person`` residency entry: the bare pair as it is (a U.S. state), an object entry parsed by its
-        country."""
-        if not isinstance(entry, s.Residence):
-            return tuple(entry)
-        country = getattr(entry, "country", None)
-        return (entry.from_, self.jurisdiction(country, fragments.region_values(entry)))
-
-    def jurisdiction(self, country: str | None, regions: dict[str, str]):
+    def jurisdiction(self, country: str | None, regions: dict[str, str]) -> Jurisdiction:
         """The jurisdiction for ``country`` (unset: :func:`~life_model.spec.residence.residence_country`'s) and its
         region field (a residence without a region in the country whose fragment keeps ``meta.default_state`` is in
         that state). A real country the engine cannot simulate raises ``UnsupportedCountryError``."""
-        place = parse_jurisdiction(residence_country(country, regions, self.default_country), **regions)
-        if place.country == default_region_country():
-            return Jurisdiction(
-                place.country, place.region if place.region is not None else self.spec.meta.default_state
-            )
+        country = residence_country(country, regions, self.default_country)
+        field = fragments.region_field(country) if country == default_region_country() else None
+        if field is not None and set(regions) <= {field}:  # the person's own check needs a state's tax pack
+            return Jurisdiction(country, regions.get(field, self.spec.meta.default_state))
+        place = parse_jurisdiction(country, **regions)
         require_supported(place.country)
         return place
 
     def move_destination(self, event: s.MoveEvent):
-        """A move's new residence: None when it names none, a bare region of the country whose fragment keeps the bare
-        residency pairs (a U.S. state) as its code, else a jurisdiction."""
+        """A move's new residence, or None when it names none."""
         regions = fragments.region_values(event)
-        if event.country is None:
-            if not regions:
-                return None
-            country = residence_country(None, regions, self.default_country)
-            field = fragments.region_field(country)
-            if country == pair_country(self.default_country) and set(regions) <= {field}:
-                return regions[field]
-        return self.jurisdiction(event.country, regions)
+        return self.jurisdiction(event.country, regions) if event.country is not None or regions else None
 
     def spending_budget(self, spending: s.Spending):
         """A spec spending block as the core ``SpendingBudget`` a move's ``new_spending`` replaces a budget with."""
@@ -1157,7 +1143,8 @@ class _Builder:
             )
         raise NotImplementedError(f"debt kind {debt.kind!r} is not supported by the builder")
 
-    def build_home(self, person, home: s.Home, *, purchase: bool | None = None, cash_only: bool = False):
+    def build_home(self, person, home: s.Home, *, purchase: "HomePurchase | None" = None):
+        """The home, already owned, or bought now with a ``purchase``."""
         from ..housing.home import Home, HomeExpenses, Mortgage, OriginalSchedule
 
         mortgage = None
@@ -1210,15 +1197,12 @@ class _Builder:
             name=home.name,
             purchase_price=home.purchase_price,
             value_growth_pct=_growth(home.value_growth_pct),
-            down_payment=home.down_payment,
-            mortgage=cast(Mortgage, mortgage),  # core accepts None (no mortgage)
+            mortgage=mortgage,
             expenses=expenses,
-            purchase=home.purchase if purchase is None else purchase,
+            purchase=purchase,
             current_value=home.current_value,
             cost_basis=home.cost_basis,
             purchase_year=home.purchase_year,
-            closing_cost_percent=home.closing_cost_pct,
-            cash_only=cash_only,
             **_situs(home),
         )
 

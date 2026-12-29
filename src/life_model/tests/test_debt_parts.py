@@ -35,7 +35,6 @@ class DebtPartsCase(unittest.TestCase):
             name="Home",
             purchase_price=400_000,
             value_growth_pct=0,
-            down_payment=0,
             mortgage=Mortgage(original_amount=300_000, term_years=30, rate_pct=6),
             expenses=HomeExpenses(self.model),
         )

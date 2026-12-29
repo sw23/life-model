@@ -52,7 +52,7 @@ people:
     birth: '1986-01'
     gender: female
     retirement_age: 65
-    country: ZZ
+    residency: [{country: ZZ}]
     citizenship: [ZZ]
     spending: {amount_annual: 24000, growth_pct: 2}
     jobs:
@@ -71,7 +71,7 @@ people:
     birth: '1986-01'
     gender: male
     retirement_age: 65
-    state: TX
+    residency: [{state: TX}]
     spending: {amount_annual: 30000, growth_pct: 2}
     jobs:
       - {id: co, company: Co, salary_annual: 80000, raise_pct: 2}
@@ -94,7 +94,7 @@ people:
     birth: '1976-01'
     gender: female
     retirement_age: 65
-    country: ZZ
+    residency: [{country: ZZ}]
     citizenship: [ZZ]
     spending: {amount_annual: 24000, growth_pct: 0}
     accounts:
@@ -165,7 +165,7 @@ class TestTheValidatorChecksRatesAndSeries(unittest.TestCase):
         return model
 
     def test_a_currency_with_no_pair_to_the_reporting_currency(self):
-        self.assertEqual(self.errors(ZZ_HOUSEHOLD), [("missing_fx_pair", "people[0]")])
+        self.assertEqual(self.errors(ZZ_HOUSEHOLD), [("missing_fx_pair", "people[0].residency[0]")])
         fixed = ZZ_HOUSEHOLD + "economy:\n  fx: {pairs: {USD/ZZD: {rate: 4}}}\n"
         self.assertEqual(self.errors(fixed), [])
         self.runs(fixed)
@@ -219,7 +219,7 @@ people:
     birth: '1986-01'
     gender: female
     retirement_age: 65
-    state: TX
+    residency: [{state: TX}]
     spending: {amount_annual: 24000, growth_pct: 0}
     jobs:
       - {id: zz, company: ZZ Co, salary_annual: 48000, country: ZZ, payroll: {withholding: w4_default}}
@@ -239,7 +239,7 @@ people:
         self.assertEqual(self.errors(text), [("missing_fx_pair", "events[0]")])
 
     def test_a_country_projected_past_its_table_needs_its_series(self):
-        self.assertEqual(self.errors(TX_REPORTING_IN_ZZD), [("missing_currency_series", "people[0]")])
+        self.assertEqual(self.errors(TX_REPORTING_IN_ZZD), [("missing_currency_series", "people[0].residency[0]")])
         within = TX_REPORTING_IN_ZZD.replace("end_year: 2027", "end_year: 2026")
         self.assertEqual(self.errors(within), [])
         fixed = TX_REPORTING_IN_ZZD.replace("economy:\n", "economy:\n  currencies: {USD: {}}\n")

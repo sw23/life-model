@@ -23,18 +23,28 @@ person is on their U.S. record. [Python code](migrating-specs.md#python-code) ha
 new names. Results are the same with one exception: a stock purchase plan that buys in January now pays that year's
 price, where it paid the price of the January before.
 
-### One residence entry
+### One residence timeline
 
-`people[].residency` entries are one spec model, `life_model.spec.schema.Residence` (`from`, `country` and each
-country's region field), in place of a model per country. The entries themselves are written as before.
+`people[].residency` says where a person lives for the whole run: `[{state: CA}, {from: 2027-07, state: NY}]`. It
+replaces the person's `state`, `country` and `province` fields and the `[YYYY-MM, state]` pairs, which `life-model
+migrate` converts. Its entries are one spec model, `life_model.spec.schema.Residence` (`from`, `country` and each
+country's region field), in place of a model per country. `Person(state=, country=, residency=)` in Python is unchanged.
 
 - `schema.ResidenceEntry`, `USResidence` and `CAResidence` still name it, with a `DeprecationWarning`, for one release.
 - A country the registry does not know, or a region given in another country's field (`country: CA` with `state:`), is
-  now a validator finding with a fix (`unknown_country`, `wrong_region_field`), as it is for `people[].country` and
-  the `move` event, instead of a schema error.
+  now a validator finding with a fix (`unknown_country`, `wrong_region_field`), as it is for the `move` event, instead
+  of a schema error.
+- A finding about where a person lives has the path of the entry (`people[0].residency[0]`).
 - An entry without a region is written without the field, instead of with a null one.
 - A country pack drops `SpecFragment(residence=)`: its region field comes from `Country.region_field`, and
   `region_help` adds to the field's description.
+
+### A home purchase is an event
+
+What a purchase costs is on the `buy_home` event (`down_payment`, `closing_cost_pct`), and a home in `housing` is always
+one that is already owned. `life-model migrate` moves the fields, and turns a home with `purchase: true` into a
+`buy_home` event in the first month. In Python, `Home(purchase=HomePurchase(down_payment=...))` buys the home, and only
+its owner, name and price can be given by position.
 
 ### Social Security amounts for 2027
 
@@ -48,6 +58,9 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
 
 ### Corrected rules in 0.7.0
 
+- **A home bought at the start of a run** (`purchase: true`, now a `buy_home` event in the first month) is paid for from
+  both spouses' accounts. It was bought before the spouse's accounts were set up, and could take the down payment from the
+  buyer's retirement account, with tax and a penalty, while the spouse had cash.
 - **Earnings over the Social Security wage base** no longer count toward benefits. An `earnings_history` entry over its
   year's base counted in full, and `assumed_career_start_age` capped every year before 2022 at 2022's $147,000. Both now
   use each year's own base ($61,200 in 1995, $137,700 in 2020), so benefits of high earners are lower: by $1,036 a month
@@ -61,6 +74,10 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   traditional IRA's already did. A retiree who takes a large withdrawal from a 401(k) no longer has the full minimum paid
   out, and taxed, on top of it. One who only draws for ordinary spending sees little change beyond less of it being
   reported as required.
+- **Several traditional IRAs** share one required minimum distribution. Each still figures its own, but a withdrawal from
+  one now counts toward the total of all, so splitting the money into several IRAs no longer changes what is paid out. A
+  qualified charitable distribution larger than one IRA's minimum counts for the others too. A Roth conversion from one
+  IRA first pays out what the total still lacks, not only that IRA's share. A 401(k)'s minimum stays its own.
 - **A specified service business** (`sstb: true` on a self-employed job: health, law, accounting, consulting and the
   like) loses its qualified business income deduction as taxable income passes the year's threshold ($201,750, or
   $403,500 on a joint return, in 2026), and gets none of it, nor the $400 minimum, above the range. The flag was

@@ -116,7 +116,7 @@ class TestTheUSRules(unittest.TestCase):
         mortgage = Mortgage(
             original_amount=300_000, term_years=30, rate_pct=4.0, origination="2015-03", start_year=2015
         )
-        Home(self.person, "House", 400_000, 0.0, 100_000, mortgage, _expenses(self.model))
+        Home(self.person, "House", 400_000, value_growth_pct=0.0, mortgage=mortgage, expenses=_expenses(self.model))
         self.assertGreater(mortgage.grandfathered_cap, 0)
         self.assertEqual(mortgage.grandfathered_cap, mortgage.principal)
 
@@ -175,7 +175,7 @@ class TestAUSCitizenAbroad(unittest.TestCase):
         mortgage = Mortgage(
             original_amount=amount, term_years=30, rate_pct=5.0, origination=origination, start_year=year
         )
-        Home(person, "House", amount * 4 / 3, 0.0, 100_000, mortgage, _expenses(self.model))
+        Home(person, "House", amount * 4 / 3, value_growth_pct=0.0, mortgage=mortgage, expenses=_expenses(self.model))
         return mortgage
 
     def test_an_old_mortgage_keeps_the_us_limit_wherever_the_citizen_lives(self):
@@ -264,7 +264,7 @@ class TestTheStubRules(unittest.TestCase):
 
     def _home(self, person, mortgage, currency):
         BankAccount(person, company="Bank", balance=300_000, interest_pct=0, currency=currency)
-        return Home(person, "House", 200_000, 0.0, 20_000, mortgage, _expenses(self.model))
+        return Home(person, "House", 200_000, value_growth_pct=0.0, mortgage=mortgage, expenses=_expenses(self.model))
 
     def test_each_system_grandfathers_by_its_own_month(self):
         year, month = ZY_GRANDFATHER_MONTH

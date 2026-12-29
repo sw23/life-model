@@ -160,7 +160,7 @@ def _person_spec(prefix: str, kwargs: dict[str, Any]) -> dict[str, Any] | None:
         # January of the year that makes them age at the start (the engine's default birth month).
         "birth": f"{int(start_year) - int(g('age')):04d}-01",
         "retirement_age": g("retirement_age"),
-        "state": _state_value(kwargs.get("state")),
+        "residency": [{"state": _state_value(kwargs.get("state"))}],
         "spending": {
             "amount_annual": g("spending"),
             "growth_pct": _get(kwargs, "spending_increase", SHARED_DEFAULTS["spending_increase"]),
@@ -215,16 +215,13 @@ def _person_spec(prefix: str, kwargs: dict[str, Any]) -> dict[str, Any] | None:
 def _home_spec(kwargs: dict[str, Any]) -> dict[str, Any]:
     """The mortgaged home (20% down, already owned at the start, so no cash changes hands)."""
     price = _get(kwargs, "home_price", SHARED_DEFAULTS["home_price"])
-    down_payment = price * 0.20
     return {
         "kind": "home",
         "name": "Home",
         "purchase_price": price,
         "value_growth_pct": "economy",  # appreciate with the economy
-        "down_payment": down_payment,
-        "purchase": False,
         "mortgage": {
-            "original_amount": price - down_payment,
+            "original_amount": price * 0.80,
             "rate_pct": _get(kwargs, "mortgage_rate", SHARED_DEFAULTS["mortgage_rate"]),
             "term_years": int(_get(kwargs, "mortgage_term", SHARED_DEFAULTS["mortgage_term"])),
         },
@@ -273,7 +270,7 @@ def _scenario_value(raw: Any) -> str | None:
 
 
 def _state_value(raw: Any) -> str:
-    """Map the state dropdown selection to a Person ``state``.
+    """Map the state dropdown selection to the state people live in.
 
     With nothing selected the person gets ``DEFAULT`` (the flat-rate pack), passed explicitly rather than left to
     the config's default state."""

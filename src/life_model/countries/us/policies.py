@@ -148,9 +148,9 @@ def convert_to_roth(
 ) -> float:
     """Convert pre-tax money to Roth now (IRC §408A(d)(3)); returns the amount converted.
 
-    From a traditional IRA (``source``, default all of the owner's) the year's required minimum distribution is taken
-    first, what it still lacks distributed now as the distribution itself (a required distribution cannot be converted:
-    Treas. Reg. §1.408A-4 Q&A-6); the conversion is of the rest. It is pro rata to Form 8606
+    From a traditional IRA (``source``, default all of the owner's) the year's required minimum distributions of all the
+    owner's IRAs are taken first, what they still lack distributed now as the distribution itself (a required
+    distribution cannot be converted: Treas. Reg. §1.408A-4 Q&A-6, §1.408-8(b)(3)); the conversion is of the rest. It is pro rata to Form 8606
     basis: the basis share is tax-free and the rest is ordinary income this year (no 10% additional tax);
     it lands in ``target`` (default the owner's first Roth IRA, opened if needed) as conversion basis. From a
     :class:`~life_model.countries.us.agents.job401k.Job401kAccount` it is an in-plan Roth rollover of pre-tax money,
@@ -173,9 +173,10 @@ def convert_to_roth(
         taxable_fraction = 1.0
         available = source.pretax_balance
     else:
-        sources = [source] if source is not None else [ira for ira in person.traditional_iras if ira.balance > 0]
-        for ira in sources:
-            # The year's required distribution is not convertible: what it still lacks is distributed first.
+        sources = [source] if source is not None else list(person.traditional_iras)
+        for ira in person.traditional_iras:
+            # The year's required distribution is not convertible, from any of the IRAs until their total is paid:
+            # what it still lacks is distributed first.
             ira.minimum.pay_rest()
         sources = [ira for ira in sources if ira.balance > 0]
         available = sum(ira.balance for ira in sources)

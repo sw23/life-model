@@ -351,7 +351,6 @@ def _direct_single_person_model(prefix, **kwargs):
             name="Home",
             purchase_price=price,
             value_growth_pct=None,
-            down_payment=price * 0.20,
             mortgage=Mortgage(
                 original_amount=price * 0.8,
                 start_year=model.start_year,
@@ -369,7 +368,6 @@ def _direct_single_person_model(prefix, **kwargs):
                 hoa_annual=0,
                 hoa_growth_pct=0.0,
             ),
-            purchase=False,
         )
     if shared["healthcare_enabled"]:
         MedicalCosts(person)

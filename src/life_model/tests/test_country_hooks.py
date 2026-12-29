@@ -46,7 +46,7 @@ from ..healthcare.long_term_care import LongTermCare
 from ..healthcare.medical_costs import MedicalCosts
 from ..healthcare.medicare import Medicare
 from ..healthcare.public_coverage import PublicHealthCoverage
-from ..housing.home import Home, HomeExpenses, Mortgage, qualified_residence_interest
+from ..housing.home import Home, HomeExpenses, HomePurchase, Mortgage, qualified_residence_interest
 from ..model import LifeModel
 from ..mortality_table import MortalityTable
 from ..people import mortality as legacy_mortality
@@ -310,7 +310,15 @@ class TestProperty(unittest.TestCase):
         person = _person(model, country="ZY")
         BankAccount(person, company="ZY Bank", balance=300_000.0, interest_pct=0.0, currency="ZYD")
         mortgage = Mortgage(original_amount=180_000, start_year=2026, term_years=30, rate_pct=5.0)
-        home = Home(person, "ZY House", 200_000, 0.0, 20_000, mortgage, _expenses(model), purchase=True)
+        home = Home(
+            person,
+            "ZY House",
+            200_000,
+            value_growth_pct=0.0,
+            mortgage=mortgage,
+            expenses=_expenses(model),
+            purchase=HomePurchase(down_payment=20_000),
+        )
         self.assertIsInstance(home.property_rules, ZYPropertyRules)
         self.assertEqual(home._pmi_for_year(), 0.0)  # 90% loan-to-value: the U.S. would charge PMI
         frame = model.ledger.to_frame()
@@ -323,7 +331,15 @@ class TestProperty(unittest.TestCase):
         person = Person(Family(model), "Lee", 50, 100, Spending(model, base_annual=0))
         BankAccount(person, company="Bank", balance=300_000.0, interest_pct=0.0)
         mortgage = Mortgage(original_amount=360_000, start_year=2026, term_years=30, rate_pct=5.0)
-        home = Home(person, "House", 400_000, 0.0, 40_000, mortgage, _expenses(model), purchase=True)
+        home = Home(
+            person,
+            "House",
+            400_000,
+            value_growth_pct=0.0,
+            mortgage=mortgage,
+            expenses=_expenses(model),
+            purchase=HomePurchase(down_payment=40_000),
+        )
         self.assertIs(home.property_rules, US_PROPERTY_RULES)
         self.assertAlmostEqual(home._pmi_for_year(), 360_000 * model.config.housing.pmi_rate / 100, places=6)
         frame = model.ledger.to_frame()
@@ -398,8 +414,8 @@ class TestValidator(unittest.TestCase):
     SPEC = """
 meta: {name: Hooks, start_year: 2026, end_year: 2027}
 people:
-  - {id: a, name: Ann, age: 50, retirement_age: 65, country: COUNTRY, mortality: MODE, spending: {amount_annual: 0}}
-  - {id: b, name: Ben, age: 50, retirement_age: 65, country: COUNTRY, mortality: MODE, spending: {amount_annual: 0}}
+  - {id: a, name: Ann, age: 50, retirement_age: 65, residency: [{country: COUNTRY}], mortality: MODE, spending: {amount_annual: 0}}
+  - {id: b, name: Ben, age: 50, retirement_age: 65, residency: [{country: COUNTRY}], mortality: MODE, spending: {amount_annual: 0}}
 """
 
     def _codes(self, country, mode="immortal"):

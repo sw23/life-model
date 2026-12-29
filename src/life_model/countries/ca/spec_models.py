@@ -33,6 +33,7 @@ class CASpecModels(NamedTuple):
     CanadaCPP: Any
     PensionSplitElection: Any
     CanadaHome: Any
+    CanadaHomePurchase: Any
     CanadaJob: Any
     ConvertRrspToRrifEvent: Any
     HbpWithdrawalEvent: Any
@@ -69,14 +70,19 @@ def models() -> CASpecModels:
         """Canadian fields of a home (housing[].canada, and a buy_home event's home.canada). Read by the housing
         feature; a spec that sets one is refused (country_data_incomplete) until it is filled in."""
 
-        first_time_buyer: bool | None = s.spec_field(
-            None,
-            description="The buyer qualifies as a first-time home buyer (the land transfer tax refunds). Read by the "
-            "housing feature.",
-        )
         municipality: str | None = s.spec_field(
             None,
             description="The municipality the home is in, for a municipal land transfer tax (Toronto's). Read by the "
+            "housing feature.",
+        )
+
+    class CanadaHomePurchase(s.SpecModel):
+        """Canadian fields of a home purchase (a buy_home event's canada). Read by the housing feature; a spec that sets
+        one is refused (country_data_incomplete) until it is filled in."""
+
+        first_time_buyer: bool | None = s.spec_field(
+            None,
+            description="The buyer qualifies as a first-time home buyer (the land transfer tax refunds). Read by the "
             "housing feature.",
         )
 
@@ -113,6 +119,7 @@ def models() -> CASpecModels:
         CanadaCPP,
         PensionSplitElection,
         CanadaHome,
+        CanadaHomePurchase,
         CanadaJob,
         ConvertRrspToRrifEvent,
         HbpWithdrawalEvent,

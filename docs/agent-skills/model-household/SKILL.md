@@ -45,7 +45,7 @@ the results with explicit assumptions. You do not need to read `src/`. Reference
 4. **Fill the spec.** Rates are percents (`4.5`, not `0.045`); flows say `_annual` or `_monthly`;
    debts are positive balances; `growth_pct: economy` follows the economy. Set what the engine would
    otherwise default silently: `mortality` (default immortal), spending `growth_pct` (default 0%),
-   `raise_pct` (default 0%), rent growth (default 5%), `state` (must be a supported code), filing
+   `raise_pct` (default 0%), rent growth (default 5%), `residency: [{state: ..}]` (must be a supported code), filing
    status via `relationships.marriages`. Things that already happened go in the starting state, not
    in events. Watch these, each of which silently changes a long-run answer:
    - **Spending is per person and adds up** across the household: put the whole budget on one

@@ -104,17 +104,20 @@ def _model_jurisdictions(model: Any) -> dict[str, str]:
 
 def _spec_jurisdictions(spec: dict) -> dict[str, str]:
     """A residence without ``country`` is in the spec's default country, or in the country of a region field in its
-    legacy placement (:func:`~life_model.spec.residence.residence_country`); a bare residency pair is a U.S. state."""
-    from .spec.residence import household_default, pair_country, residence_country
+    legacy placement (:func:`~life_model.spec.residence.residence_country`)."""
+    from .spec.residence import household_default, residence_country
 
-    default = household_default(spec.get("meta") or {})
+    meta = spec.get("meta") or {}
+    default = household_default(meta)
+    start = str(meta.get("start") or f"{meta.get('start_year')}-01")
     found: dict[str, str] = {}
     for person in spec.get("people") or []:
         name = person.get("name") or person.get("id") or "a person"
-        found.setdefault(residence_country(person.get("country"), person, default), f"{name}'s residence")
-        for entry in person.get("residency") or []:
-            country = (entry.get("country") or default) if isinstance(entry, dict) else pair_country(default)
-            found.setdefault(country, f"{name}'s residence")
+        places = person.get("residency") or []
+        if not places or str(places[0].get("from") or start) > start:  # in the default country until the first
+            found.setdefault(default, f"{name}'s residence")
+        for entry in places:
+            found.setdefault(residence_country(entry.get("country"), entry, default), f"{name}'s residence")
         for entry in person.get("citizenship") or []:
             code = entry if isinstance(entry, str) else (entry or {}).get("country")
             if code:

@@ -60,7 +60,7 @@ def household(country: str | None = None) -> dict:
             "accounts": [{"kind": "bank", "balance": balance}],
         }
         if country:
-            entry["country"] = country
+            entry["residency"] = [{"country": country}]
         return entry
 
     alex = person("alex", "Alex", "1990-03", 90000, 60000)
@@ -70,7 +70,6 @@ def household(country: str | None = None) -> dict:
         "kind": "home",
         "id": "house",
         "purchase_price": 300000,
-        "down_payment": 60000,
         "mortgage": {"original_amount": 240000, "rate_pct": 5.0, "term_years": 30},
         "value_growth_pct": 2,
         "expenses": {"property_tax_pct": 1.0, "insurance_pct": 0.5},
@@ -86,7 +85,7 @@ def household(country: str | None = None) -> dict:
         "events": [
             {"action": "marry", "person": "alex", "spouse": "sam", "at": {"year": 2027, "month": 6}},
             {"action": "end_rental", "person": "alex", "at": {"year": 2031}, "rental": "flat"},
-            {"action": "buy_home", "person": "alex", "at": {"year": 2031}, "home": home},
+            {"action": "buy_home", "person": "alex", "at": {"year": 2031}, "home": home, "down_payment": 60000},
             {"action": "sell_home", "person": "alex", "at": {"year": 2034}, "home": "house"},
         ],
     }

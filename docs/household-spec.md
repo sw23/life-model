@@ -58,7 +58,7 @@ The account kinds and events every country shares come from the core fragment (`
 
 Region field: `state`. Currency: USD.
 
-- Fields of the neutral models: `meta.default_state`, `people[].state`, `people[].residency`, `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].roth_conversion`, `people[].jobs[].payroll`, `people[].jobs[].sstb`, `estimated_payments`.
+- Fields of the neutral models: `meta.default_state`, `people[].residency[].state`, `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].roth_conversion`, `people[].jobs[].payroll`, `people[].jobs[].sstb`, `estimated_payments`.
 - Account kinds: `401k`, `traditional_ira`, `roth_ira`, `hsa`, `529`, `inherited_pretax`.
 - Public pensions (`people[].public_pensions`): `social_security`.
 - Tax elections (`tax_elections`): `foreign_earned_income_exclusion`, `nonresident_spouse_as_resident`, `married_filing_separately`.
@@ -69,7 +69,7 @@ Region field: `state`. Currency: USD.
 
 Region field: `province`. Currency: CAD.
 
-- Blocks: `canada` of [Home](#home), `canada` of [Job](#job).
+- Blocks: `canada` of [Home](#home), `canada` of [BuyHomeEvent](#buyhomeevent), `canada` of [Job](#job).
 - Public pensions (`people[].public_pensions`): `ca_cpp`.
 - Tax elections (`tax_elections`): `pension_split`.
 - Events: `convert_rrsp_to_rrif`, `hbp_withdrawal`.
@@ -109,7 +109,7 @@ Builds: `LifeModel`.
 | `start` | string (optional) | YYYY-MM | — | `LifeModel.start` | First simulated month (YYYY-MM), in start_year: a model started in October simulates three months of its first year. Defaults to January of start_year. |
 | `seed` | integer (optional) |  | — | `LifeModel.seed` | Random seed (stochastic economy and mortality draws). |
 | `scenario` | string (optional) |  | — | `LifeModel.scenario` | Named economic/regulatory scenario from life_model.config.scenarios (e.g. 'recession'). |
-| `default_state` | string (optional) |  | — | `config.tax.state.default_state` | Two-letter state of residence for people without their own 'state'. Must have a state tax pack (unknown codes are errors, never a silent flat 6%). |
+| `default_state` | string (optional) |  | — | `config.tax.state.default_state` | Two-letter state of residence for people without a residency. Must have a state tax pack (unknown codes are errors, never a silent flat 6%). |
 | `default_country` | string (optional) |  | — |  | ISO 3166-1 alpha-2 code of the country that supplies the household's defaults: the reporting currency and the country of a residence given without one. Defaults to US. An unknown code is an error. 'state' keeps meaning a U.S. state whatever the default. |
 | `reporting_currency` | string (optional) |  | — | `LifeModel.reporting_currency` | ISO 4217 code of the currency the results are reported in. Defaults to the default country's currency (USD). An unknown code is an error. |
 | `accepted_warnings` | list[string] (optional) |  | — |  | Validator warning codes the household keeps on purpose (e.g. [default_child_costs, cash_not_invested]): the validator drops them, so they do not fail --checks strict. Record why with the assumptions you report. Errors cannot be accepted. |
@@ -216,9 +216,7 @@ Builds: `Person`.
 | `birth_day` | integer (optional) |  | — | `Person.birth_day` | Day of the month of birth (needs birth). A person attains an age the day before the birthday: Social Security retirement benefits can start in the first month the person is 62 throughout, the birth month for a birthday on the 1st or 2nd, else the month after (unset: the month after); a birthday on the 1st reaches full retirement age and 70 a month before the birth month, and January 1st takes the previous birth year's full retirement age. |
 | `gender` | `"male"` \\| `"female"` \\| `"other"` |  | `"other"` | `Person.gender` | Gender at birth for the mortality table ('other' blends). |
 | `retirement_age` | number | age | **required** | `Person.retirement_age` | Age at which every job stops. |
-| `state` | string (optional) |  | — | `Person.state` | Two-letter state of residence with a state tax pack, or 'DEFAULT' (the flat default rate, chosen deliberately); defaults to meta.default_state. A state without a pack is an error. |
-| `country` | string (optional) |  | — | `Person.country` | Country of residence in the first month (ISO 3166-1 alpha-2); unset is meta.default_country (the United States unless set), and unset with 'state' is the United States, whose region field is 'state'. Another country's region is given in its own field (see Countries), and a U.S. state with another country is an error. |
-| `residency` | list[list[string, string] \\| [Residence](#residence)] (optional) |  | — | `Person.residency` | Moves: [[YYYY-MM, state], ...] (a U.S. state) or {from: YYYY-MM, country: XX, <region field>: ...} entries (any country's residence entry; see Countries), the residence from each month on (before the first, 'country' and 'state'). A year with a move files part-year state returns: wages by the months worked in each state, other income by residence when received. |
+| `residency` | list[[Residence](#residence)] (optional) |  | — | `Person.residency` | Where the person lives, in order: the residence when the run starts, then each move, such as [{state: CA}, {from: 2027-07, state: NY}]. Before the first 'from' (and without residency) the person lives in meta.default_state or meta.default_country. A year with a move files part-year state returns: wages by the months worked in each state, other income by residence when received. |
 | `prior_residence` | list[[PriorResidence](#priorresidence)] (optional) |  | — | `Person.prior_residence` | Years lived in each country before the run, one entry a country. |
 | `citizenship` | list[string \\| [Citizenship](#citizenship)] (optional) |  | — | `Person.citizenships` | Citizenships: country codes, or {country, kind, from} entries. Unset: a citizen of the first residence country only (the validator warns when the household involves more than one country). |
 | `mortality` | `"immortal"` \\| `"stochastic"` \\| `"fixed_age"` |  | `"immortal"` | `Person.mortality_mode` | How death is decided each year. |
@@ -237,16 +235,15 @@ Builds: `Person`.
 | `contribution_plans` | list[[ContributionPlan](#contributionplan)] (optional) |  | — | `ContributionPlan` | Recurring contributions (person.add_contribution_plan). |
 | `savings_policy` | [SavingsPolicy](#savingspolicy) (optional) |  | — | `SavingsPolicy` | Surplus sweep above a cash floor (person.savings_policy). |
 | `roth_conversion` | [RothConversion](#rothconversion) (optional) |  | — | `RothConversionPolicy` | A standing yearly Roth conversion (person.roth_conversion_policy). |
-| `province` | string (optional) |  | — |  | Region of residence in the first month with country CA: the province code (see Countries). Any of the 13 province and territory codes validates, but a Canadian residence needs a province with a tax pack: Ontario (ON). |
 
 ## Residence
 
-A residence from a month on, in any country: {from: YYYY-MM, country: XX, <region field>: ...} (the object form of people[].residency). The region goes in the country's own field (see Countries); another country's is an error.
+Where a person lives from a month on, in any country: {from: YYYY-MM, country: XX, <region field>: ...}, an item of people[].residency. The region goes in the country's own field (see Countries); another country's is an error.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `from` | string | YYYY-MM | **required** |  | The month the residence starts (YYYY-MM). |
-| `country` | string |  | **required** |  | Country of residence (ISO 3166-1 alpha-2). |
+| `from` | string (optional) | YYYY-MM | — |  | The month the residence starts (YYYY-MM). Only the first residence may leave it out: the person already lives there when the run starts. |
+| `country` | string (optional) |  | — | `Person.country` | Country of residence (ISO 3166-1 alpha-2); unset is meta.default_country (the United States unless set), and unset with 'state' is the United States, whose region field is 'state'. A U.S. state with another country is an error. |
 | `state` | string (optional) |  | — |  | Region of residence with country US: the state code (see Countries). A state with a state tax pack, or 'DEFAULT'; unset is meta.default_state, and a state without a pack is an error. |
 | `province` | string (optional) |  | — |  | Region of residence with country CA: the province code (see Countries). Any of the 13 province and territory codes validates, but a Canadian residence needs a province with a tax pack: Ontario (ON). |
 
@@ -938,7 +935,7 @@ Bills the person owes at the start, in the person's currency: paid with the firs
 
 ## Home
 
-An owned home (optionally with a mortgage).
+An owned home (optionally with a mortgage). One in ``housing`` is owned when the run starts; a ``buy_home`` event buys one, and has what the purchase costs.
 
 Builds: `Home`.
 
@@ -949,14 +946,11 @@ Builds: `Home`.
 | `name` | string |  | `"Home"` | `Home.name` | Name of the house. |
 | `purchase_price` | number | money | **required** | `Home.purchase_price` | Purchase price (the original value PMI is measured against; the market value and cost basis unless current_value / cost_basis are given). |
 | `value_growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `Home.value_yearly_increase` | Yearly appreciation; 'economy' follows home appreciation. |
-| `down_payment` | number | money | `0.0` | `Home.down_payment` | Down payment. |
-| `purchase` | boolean |  | `False` | `Home.purchase` | True: bought at the start (down payment and closing costs are paid from the owner's accounts). False: already owned, no cash changes hands. |
 | `mortgage` | [Mortgage](#mortgage) (optional) |  | — |  | The mortgage, if any. |
 | `expenses` | [HomeExpenses](#homeexpenses) |  | **required** |  | Recurring ownership costs. |
 | `current_value` | number (optional) | money | — | `Home.current_value` | Market value today (defaults to purchase_price). |
 | `cost_basis` | number (optional) | money | — | `Home.cost_basis` | Section 121 cost basis: price plus improvements so far (defaults to purchase_price). |
 | `purchase_year` | integer (optional) | year | — | `Home.purchase_year` | Year purchased: a sale less than two years later gets no Section 121 exclusion (unset for a home owned before the start: the test passes). |
-| `closing_cost_pct` | number (optional) | percent | — | `Home.closing_cost_percent` | Closing costs of a purchase, percent of the price (configured default when unset). |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this home; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the home's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 | `canada` | [CanadaHome](#canadahome) (optional) |  | — |  | Canada (CA) fields of this home. |
@@ -1044,7 +1038,6 @@ Canadian fields of a home (housing[].canada, and a buy_home event's home.canada)
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `first_time_buyer` | boolean (optional) |  | — |  | The buyer qualifies as a first-time home buyer (the land transfer tax refunds). Read by the housing feature. |
 | `municipality` | string (optional) |  | — |  | The municipality the home is in, for a municipal land transfer tax (Toronto's). Read by the housing feature. |
 
 ## Rental
@@ -1531,14 +1524,14 @@ Move: change state (or country) of residence. What happens to the homes is its o
 | `person` | string |  | **required** |  | Person the event applies to. |
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"move"` |  | **required** |  |  |
-| `state` | string (optional) |  | — |  | New two-letter state (applies to the person and their spouse). |
 | `country` | string (optional) |  | — |  | New country of residence (ISO 3166-1 alpha-2; applies to the person and their spouse); unset with 'state' is the United States, unset with another region field meta.default_country. Its region goes in its own field (see Countries). |
 | `new_spending` | [Spending](#spending) (optional) |  | — | `Person.move` | On a move to another country: the mover's new living spending, in the new country's currency (replacing their budget; the spouse's is converted). Unset, the budget is converted at that month's exchange rate (the validator warns) and grows with the new currency's inflation after the move. |
+| `state` | string (optional) |  | — |  | New region of residence with country US: the state code (see Countries). A state with a state tax pack, or 'DEFAULT'; unset is meta.default_state, and a state without a pack is an error. |
 | `province` | string (optional) |  | — |  | New region of residence with country CA: the province code (see Countries). Any of the 13 province and territory codes validates, but a Canadian residence needs a province with a tax pack: Ontario (ON). |
 
 ## BuyHomeEvent
 
-Buy a home: down payment and closing costs are paid from the person's accounts.
+Buy a home: the down payment and closing costs are paid from the household's accounts.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
@@ -1547,8 +1540,11 @@ Buy a home: down payment and closing costs are paid from the person's accounts.
 | `person` | string |  | **required** |  | Person the event applies to. |
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"buy_home"` |  | **required** |  |  |
-| `home` | [Home](#home) |  | **required** |  | The home bought ('purchase' is forced true). |
+| `home` | [Home](#home) |  | **required** |  | The home bought, with the mortgage that pays for the rest of the price. |
+| `down_payment` | number | money | `0.0` | `HomePurchase.down_payment` | Down payment. |
+| `closing_cost_pct` | number (optional) | percent | — | `HomePurchase.closing_cost_pct` | Closing costs, percent of the price (configured default when unset). |
 | `cash_funding` | [HomeCashFunding](#homecashfunding) (optional) |  | — |  | Optional rule that sets the down payment, closing costs and mortgage from bank cash. |
+| `canada` | [CanadaHomePurchase](#canadahomepurchase) (optional) |  | — |  | Canada (CA) fields of this purchase. |
 
 ## HomeCashFunding
 
@@ -1565,6 +1561,14 @@ Size a purchase from available bank cash after protecting cash and paying costs.
 | `term_years` | integer | years | **required** |  | Mortgage amortization in years. |
 | `down_payment_fraction` | number |  | `1.0` |  | Share of available cash to put down after costs and retained cash (0 to 1). |
 | `extra_down_payment` | number | money | `0.0` |  | Cash to add to the chosen share, subject to available funds. |
+
+## CanadaHomePurchase
+
+Canadian fields of a home purchase (a buy_home event's canada). Read by the housing feature; a spec that sets one is refused (country_data_incomplete) until it is filled in.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `first_time_buyer` | boolean (optional) |  | — |  | The buyer qualifies as a first-time home buyer (the land transfer tax refunds). Read by the housing feature. |
 
 ## SellHomeEvent
 

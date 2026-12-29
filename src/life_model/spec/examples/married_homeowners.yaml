@@ -58,7 +58,6 @@ people:
     name: John and Jane's House
     purchase_price: 350000
     value_growth_pct: 5
-    down_payment: 75000
     mortgage:
       original_amount: 275000
       balance: 233873

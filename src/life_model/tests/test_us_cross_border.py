@@ -407,7 +407,7 @@ class TestAZYDMortgagePayoff(unittest.TestCase):
             model=model, property_tax_pct=0.0, insurance_pct=0.0, maintenance_annual=0, maintenance_growth_pct=0.0,
             improvement_annual=0, improvement_growth_pct=0.0, hoa_annual=0, hoa_growth_pct=0.0,
         )  # fmt: skip
-        Home(mia, "ZY House", 1_000_000, 0.0, 200_000, mortgage, expenses, purchase=False)
+        Home(mia, "ZY House", 1_000_000, value_growth_pct=0.0, mortgage=mortgage, expenses=expenses)
         self.assertEqual(mortgage.currency, "ZYD")
         owed = mortgage.principal
         self.assertAlmostEqual(owed, 800_000 - 11 * 800_000 / 360, places=4)
@@ -513,7 +513,7 @@ people:
     age: 64
     birth: 1966-01
     retirement_age: 65
-    state: TX
+    residency: [{state: TX}]
     spending: {amount_annual: 12000, growth_pct: 0}
     accounts:
       - {kind: bank, id: al_bank, company: US Bank, balance: 1000, interest_pct: 0}
@@ -606,7 +606,7 @@ class TestADatedElection(unittest.TestCase):
 
         register_stub_countries(self, fragments=True)
         text = ABROAD_SPEC[: ABROAD_SPEC.index("events:")]
-        text = text.replace("    state: TX\n", "    citizenship: [US]\n    residency: [{from: 2030-01, country: ZY}]\n")
+        text = text.replace("    residency: [{state: TX}]\n", "    citizenship: [US]\n    residency: [{country: ZY}]\n")
         text = text.replace("    accounts:\n", "    jobs: [{company: ZY Works, salary_annual: 50000}]\n    accounts:\n")
         text = text.replace("retirement_age: 65", "retirement_age: 70")
 

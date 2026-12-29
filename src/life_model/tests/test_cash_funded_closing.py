@@ -7,7 +7,7 @@ import unittest
 
 from ..account.bank import BankAccount
 from ..checks import account_residuals, assert_conservation
-from ..housing.home import Home, HomeExpenses
+from ..housing.home import Home, HomeExpenses, HomePurchase
 from ..spec import build_household, spec_from_model
 from ..spec.io import Format, dumps, loads
 from .spec_helpers import fixture_config, minimal, spec_of
@@ -69,7 +69,7 @@ class TestCashFundedClosing(unittest.TestCase):
         built.model.step()
         owner = built.people["alex"]
         home = built.items["new_home"]
-        self.assertEqual(home.down_payment, 130000)
+        self.assertEqual(home.purchase.down_payment, 130000)
         self.assertEqual(home.mortgage.loan_amount, 370000)
         self.assertAlmostEqual(home.mortgage.principal, 370000 - 370000 / 300, places=6)
         self.assertAlmostEqual(owner.usable_bank_balance, 30000 - 370000 / 300, places=6)
@@ -88,7 +88,7 @@ class TestCashFundedClosing(unittest.TestCase):
         (gap,) = model.event_log.of_kind("closing_shortfall")
         self.assertEqual((gap.amount, gap.details["required"], gap.details["available"]), (30000, 100000, 70000))
         home = built.items["new_home"]
-        self.assertEqual((home.down_payment, home.mortgage.loan_amount), (100000, 400000))
+        self.assertEqual((home.purchase.down_payment, home.mortgage.loan_amount), (100000, 400000))
         self.assertEqual((built.items["bank"].balance, built.items["investments"].balance, owner.debt), (0, 100000, 0))
         assert_conservation(model, monthly=True)
         self.assertEqual(account_residuals(model, 2026, month=1), {})
@@ -104,7 +104,7 @@ class TestCashFundedClosing(unittest.TestCase):
         built.model.step()
         (gap,) = built.model.event_log.of_kind("closing_shortfall")
         self.assertEqual(gap.amount, 40000)
-        self.assertEqual(built.items["new_home"].down_payment, 110000)
+        self.assertEqual(built.items["new_home"].purchase.down_payment, 110000)
         debts = built.model.event_log.of_kind("shortfall_debt")
         self.assertAlmostEqual(sum(d.amount for d in debts), 10000, places=2)
         assert_conservation(built.model, monthly=True)
@@ -151,7 +151,7 @@ class TestCashFundedClosing(unittest.TestCase):
         # the closing, reaches the brokerage account (all available cash put down sold $61,614).
         sales = sum(e.amount for e in built.model.event_log.of_kind("forced_sale"))
         self.assertLessEqual(sales, home.mortgage.monthly_payment)
-        self.assertEqual(home.down_payment, 279280)
+        self.assertEqual(home.purchase.down_payment, 279280)
         assert_conservation(built.model, monthly=True)
 
     def test_mortgage_cap_sets_required_cash_even_when_minimum_down_is_lower(self):
@@ -180,12 +180,9 @@ class TestCashFundedClosing(unittest.TestCase):
             name="Home",
             purchase_price=1000.13,
             value_growth_pct=0,
-            down_payment=1000.13,
             mortgage=None,
             expenses=HomeExpenses(built.model),
-            purchase=True,
-            closing_cost_percent=100 * 2.23 / 1000.13,
-            cash_only=True,
+            purchase=HomePurchase(down_payment=1000.13, closing_cost_pct=100 * 2.23 / 1000.13, cash_only=True),
         )
         self.assertEqual((first.balance, second.balance, owner.debt, home.home_value), (0, 0, 0, 1000.13))
         self.assertAlmostEqual(sum(row.amount for row in built.model.ledger if row.sink == "closing costs"), 2.23)
@@ -226,12 +223,9 @@ class TestCashFundedClosing(unittest.TestCase):
                 name="Home",
                 purchase_price=1000,
                 value_growth_pct=0,
-                down_payment=1000,
                 mortgage=None,
                 expenses=HomeExpenses(built.model),
-                purchase=True,
-                closing_cost_percent=10,
-                cash_only=True,
+                purchase=HomePurchase(down_payment=1000, closing_cost_pct=10, cash_only=True),
             )
         # The down payment and the closing costs each leave $1 unpaid, carried as debt rather than dropped.
         self.assertAlmostEqual(owner.debt, 2.0, places=9)
@@ -274,7 +268,7 @@ class TestPurchaseAfterTheBuyersDeath(unittest.TestCase):
                 "rate_pct": 5,
             }
         else:
-            purchase["home"]["down_payment"] = 100000
+            purchase["down_payment"] = 100000
             purchase["home"]["mortgage"] = {"original_amount": 400000, "rate_pct": 5, "term_years": 25}
         data["events"] = [
             purchase,

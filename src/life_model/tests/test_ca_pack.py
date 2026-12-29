@@ -62,8 +62,7 @@ def ca_person(**overrides) -> dict:
         "age": 40,
         "birth": "1986-01",
         "retirement_age": 65,
-        "country": "CA",
-        "province": "ON",
+        "residency": [{"country": "CA", "province": "ON"}],
         "spending": {"amount_annual": 12000, "growth_pct": 2},
         "accounts": [{"kind": "bank", "id": "bank", "company": "Lakeshore Bank", "balance": 20000}],
     }
@@ -125,20 +124,24 @@ class TestTheSpecFragment(unittest.TestCase):
         found = codes(validate_spec(ca_spec()))
         for code in ("unknown_country", "unsupported_country", "wrong_region_field", "unknown_region"):
             self.assertNotIn(code, found)
-        entry = ca_spec(country=None, province=None, residency=[{"from": "2026-01", "country": "CA", "province": "ON"}])
+        entry = ca_spec(residency=[{"from": "2026-01", "country": "CA", "province": "ON"}])
         self.assertNotIn("wrong_region_field", codes(validate_spec(entry)))
 
     def test_state_with_country_ca_names_province(self):
-        findings = validate_spec(ca_spec(province=None, state="ON"))
+        findings = validate_spec(ca_spec(residency=[{"country": "CA", "state": "ON"}]))
         (wrong,) = [f for f in findings if f.code == "wrong_region_field"]
         self.assertIn("'province'", wrong.message)
         self.assertIn("province", wrong.fix)
 
     def test_a_province_without_a_pack_and_a_missing_province_are_errors(self):
-        (no_pack,) = [f for f in validate_spec(ca_spec(province="BC")) if f.code == "unknown_region"]
+        (no_pack,) = [
+            f
+            for f in validate_spec(ca_spec(residency=[{"country": "CA", "province": "BC"}]))
+            if f.code == "unknown_region"
+        ]
         self.assertIn("British Columbia (BC)", no_pack.message)
         self.assertIn("Ontario (ON)", no_pack.message)
-        self.assertIn("missing_region", codes(validate_spec(ca_spec(province=None))))
+        self.assertIn("missing_region", codes(validate_spec(ca_spec(residency=[{"country": "CA"}]))))
 
     def test_the_pensions_election_kinds_and_events_are_registered(self):
         spec = loads(
@@ -255,6 +258,18 @@ class TestCountryDataIncomplete(unittest.TestCase):
         ]
         self.assertEqual(set(incomplete(validate_spec(data))), {"cross_border"})
 
+    def test_canadian_fields_of_a_non_residents_home_purchase_need_cross_border(self):
+        home = {"kind": "home", "id": "flat", "purchase_price": 500000, "expenses": {}}
+        event = {"action": "buy_home", "person": "alex", "at": {"year": 2026}, "home": home, "down_payment": 500000}
+        for block in (
+            {"canada": {"first_time_buyer": True}},
+            {"home": {**home, "canada": {"municipality": "Toronto"}}},
+        ):
+            with self.subTest(block=block):
+                data = minimal()
+                data["events"] = [{**event, **block}]
+                self.assertEqual(set(incomplete(validate_spec(data))), {"cross_border"})
+
     def test_a_home_block_reaches_the_home(self):
         """``housing[].canada`` is delivered to the built home, where the housing feature reads it."""
         from ..countries import item_block
@@ -265,9 +280,8 @@ class TestCountryDataIncomplete(unittest.TestCase):
             "id": "flat",
             "name": "Flat",
             "purchase_price": 500000,
-            "down_payment": 500000,
             "expenses": {"property_tax_pct": 0, "insurance_pct": 0},
-            "canada": {"first_time_buyer": True, "municipality": "Toronto"},
+            "canada": {"municipality": "Toronto"},
         }
         spec = loads(_minimal(person={"housing": [home]}))
         self.assertNotIn("country_data_incomplete", codes(validate_spec(spec)))
@@ -275,9 +289,7 @@ class TestCountryDataIncomplete(unittest.TestCase):
 
         model = build_model(spec, seed=1, check=False)
         flat = next(a for a in model.agents if getattr(a, "spec_id", None) == "flat")
-        self.assertEqual(
-            (item_block(flat, "CA").first_time_buyer, item_block(flat, "CA").municipality), (True, "Toronto")
-        )
+        self.assertEqual(item_block(flat, "CA").municipality, "Toronto")
 
     def test_a_non_resident_with_a_canadian_account_needs_cross_border(self):
         data = minimal()

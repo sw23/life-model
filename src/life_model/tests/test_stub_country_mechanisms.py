@@ -88,7 +88,7 @@ from ..account.pension import Pension
 from ..account.registered import RegisteredAccount
 from ..checks import assert_conservation
 from ..dependents.child import Child
-from ..housing.home import Home, HomeExpenses, Mortgage
+from ..housing.home import Home, HomeExpenses, HomePurchase, Mortgage
 from ..insurance.public_pension import PublicPensionClaim
 from ..jurisdiction import Jurisdiction
 from ..model import EventKind, LifeModel
@@ -516,7 +516,15 @@ class TestFinancedPremium(_FullPacks):
             hoa_annual=0,
             hoa_growth_pct=0.0,
         )
-        Home(person, "ZY House", 500_000, 0.0, 50_000, mortgage, expenses, purchase=True)
+        Home(
+            person,
+            "ZY House",
+            500_000,
+            value_growth_pct=0.0,
+            mortgage=mortgage,
+            expenses=expenses,
+            purchase=HomePurchase(down_payment=50_000),
+        )
         self.assertAlmostEqual(mortgage.principal, 468_000.0, places=6)
         self.assertAlmostEqual(mortgage.monthly_payment, 468_000 / 360, places=6)
         frame = model.ledger.to_frame()

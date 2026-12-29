@@ -104,8 +104,9 @@ class CAPropertyRules(PropertyRulesDefaults):
         raise missing("housing")
 
     def transfer_tax(self, home: Any, price: float) -> "Charge | None":
-        """Ontario land transfer tax, with Toronto's municipal tax and the first-time-buyer refunds (the home's
-        ``housing[].canada`` block: ``first_time_buyer``, ``municipality``; ``countries.item_block(home, "CA")``).
+        """Ontario land transfer tax, with Toronto's municipal tax and the first-time-buyer refunds. The home's ``canada``
+        block has the ``municipality`` (``countries.item_block(home, "CA")``), the purchase's the ``first_time_buyer``
+        (``countries.item_block(home.purchase, "CA")``).
 
         Raises until the ``housing`` feature is filled in."""
         raise missing("housing")

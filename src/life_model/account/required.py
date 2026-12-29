@@ -10,8 +10,12 @@ How much is required is the kind's rule (``rules.required_withdrawals``, a
 account's (:meth:`MinimumPayer.pay_required_withdrawal`). The schedule is the same for every account: figured at the
 year start, paid in monthly twelfths, with the year's total in one event for each person who received any. A run that
 starts mid-year takes the twelfths of the months it simulates: the earlier ones are taken to have been paid.
+
+Where the rule lets an owner take the total of several accounts from any of them (a U.S. owner's traditional IRAs), each
+account still figures its own and pays its own twelfths, and what any of them pays beyond them counts for all.
 """
 
+from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any, Protocol
 
 from ..model import Event, EventKind, snap_money
@@ -45,10 +49,17 @@ class YearlyMinimum:
 
     The account calls :meth:`start_year` at the year start, :meth:`pay_month` each month and :meth:`close_year` at the
     year end, and :meth:`count` for a withdrawal that counts toward the minimum without being part of it.
+
+    ``combined_with`` gives the minimums whose total can be paid from any of their accounts, this one included. Those
+    figured for another owner or in another currency are left out: an account that passes to a spouse during the year
+    keeps the minimum of the owner who died apart from the spouse's own.
     """
 
-    def __init__(self, account: MinimumPayer):
+    def __init__(self, account: MinimumPayer, *, combined_with: "Callable[[], Iterable[YearlyMinimum]] | None" = None):
         self.account = account
+        self._combined_with = combined_with
+        # Whom the year's minimum was figured for.
+        self._owner: Person | None = None
         #: The year's minimum (0 when none is due), for the months of the year simulated.
         self.amount = 0.0
         self._months = 12
@@ -67,6 +78,7 @@ class YearlyMinimum:
         account = self.account
         required = account.rules.required_withdrawals
         model = account.model
+        self._owner = account.person
         self._months = model.months_in_year(model.year)
         amount = 0.0 if required is None else required.amount(account.person, balance, model.year)
         self.amount = amount if self._months == 12 else amount * self._months / 12
@@ -75,27 +87,50 @@ class YearlyMinimum:
         self.taken_early = False
 
     def reduce(self, amount: float) -> None:
-        """Take ``amount`` off the year's minimum: it was met before the monthly payments were set."""
+        """Take ``amount`` off the year's minimum: it was met before the monthly payments were set. Any more than the
+        minimum counts as another withdrawal."""
+        self.other += max(0.0, amount - self.amount)
         self.amount = max(0.0, self.amount - amount)
 
     def count(self, amount: float) -> None:
         """Count another withdrawal of ``amount`` toward the year's minimum."""
         self.other += amount
 
+    def _combined(self) -> "list[YearlyMinimum]":
+        """The minimums whose total can be paid from any of their accounts (this one alone when they are not
+        combined)."""
+        if self._combined_with is None:
+            return [self]
+        currency = self.account.currency
+        others = [
+            m
+            for m in self._combined_with()
+            if m is not self and m._owner is self._owner and m.account.currency == currency
+        ]
+        return [self, *others]
+
+    def total_remaining(self) -> float:
+        """What the total of the combined minimums still lacks (this one's, when they are not combined)."""
+        return max(0.0, sum(m.amount - m.taken - m.other for m in self._combined()))
+
     def remaining(self) -> float:
-        """What the year's minimum still lacks (0 when none is due)."""
-        return max(0.0, self.amount - self.taken - self.other) if self.amount > 0 else 0.0
+        """What the year's minimum still lacks (0 when none is due), at most what the combined total does."""
+        if self.amount <= 0:
+            return 0.0
+        return min(max(0.0, self.amount - self.taken - self.other), self.total_remaining())
 
     def pay_month(self) -> float:
-        """Pay this month's twelfth. Once other withdrawals count toward the minimum, or the rest was paid early, a
-        month pays at most what it still lacks. Returns the amount withdrawn."""
+        """Pay this month's twelfth. Once other withdrawals count toward the minimum, a month pays at most what the
+        (combined) minimum still lacks; once the rest was paid early, nothing. Returns the amount withdrawn."""
         if self.amount <= 0:
             return 0.0
         due = self.amount / self._months
-        if self.other > 0 or self.taken_early:
+        if self.taken_early:
             due = min(due, self.remaining())
-            if due < _DUST:
-                return 0.0
+        elif any(m.other > 0 for m in self._combined()):
+            due = min(due, self.total_remaining())
+        if due < self.amount / self._months and due < _DUST:
+            return 0.0
         return self._pay(due)
 
     def pay_rest(self) -> float:

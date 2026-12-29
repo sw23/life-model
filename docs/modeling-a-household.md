@@ -28,7 +28,7 @@ units are in [units-and-conventions.md](units-and-conventions.md).
 | Statement | Spec |
 |---|---|
 | Statement date | `meta.as_of: 2026-01`; `meta.start_year` is the first simulated year |
-| Ages, state, retirement plans | `people[].age` (age during `start_year`), `state` (a packed state, or `DEFAULT` deliberately), a planned move as `residency: [[YYYY-MM, state]]`, `retirement_age`, `gender`, `mortality`; `relationships.widowed[]` (`person`, `year`) for a spouse who died recently; `prior_residence[]` (`country`, `years`) for earlier years in another country |
+| Ages, state, retirement plans | `people[].age` (age during `start_year`), `residency: [{state: CA}]` (a packed state, or `DEFAULT` deliberately), with a planned move as another item (`{from: YYYY-MM, state: NY}`), `retirement_age`, `gender`, `mortality`; `relationships.widowed[]` (`person`, `year`) for a spouse who died recently; `prior_residence[]` (`country`, `years`) for earlier years in another country |
 | Pay stub / offer letter | `jobs[]`: `company`, `salary_annual`, `bonus_pct`, `raise_pct`; `payroll.withholding` (`w4_default`, or the W-4's entries) when taxes are withheld |
 | Estimated tax vouchers (1040-ES) | `estimated_payments[]`: `person`, then `quarterly` amounts, or `policy: safe_harbor` with last year's tax |
 | Schedule C (a business of one's own) | An item of `jobs[]` with `kind: self_employed`: `business`, `gross_receipts_annual` and `expenses_annual` (or `net_profit_annual`); its SEP or solo 401(k) contribution is a `contribution_plans[]` item with `profit_pct` |
@@ -136,7 +136,10 @@ takes at most the bank's balance and the owner's cash after the year's unpaid ta
 bank's surviving owner funds it. The validator warns (`release_after_run`) when the release falls
 after the run ends.
 
-A `buy_home` event can size the purchase from bank cash with `cash_funding`: the `closing_costs`,
+A home in `housing` is already owned. To buy one, even in the first month, use a `buy_home` event: the `home` with its
+`mortgage`, the `down_payment` and the `closing_cost_pct`.
+
+A `buy_home` event can also size the purchase from bank cash with `cash_funding`: the `closing_costs`,
 a `cash_floor` to keep in the bank, the `minimum_down_payment`, the `mortgage_limit`, and the new
 loan's `rate_pct` (with `rate_compounding: semiannual` for a semiannual quote) and `term_years`.
 The required down payment, the larger of the minimum and the price above the mortgage limit, can
@@ -171,9 +174,9 @@ as an assumption.
 
 ### Residence, citizenship and moves
 
-A person lives in `country` (default `US`) and its region (`state` for the U.S.; another country names its own
-field). `residency` is the residence timeline: U.S. state changes as `[YYYY-MM, state]`, a residence elsewhere as
-`{from: YYYY-MM, country: CC, <region field>: ...}`. `citizenship` lists the person's citizenships (codes, or
+`residency` lists where a person lives, in order: `{country: CC, <region field>: ...}` when the run starts, then
+`{from: YYYY-MM, ...}` for each move. The region field is `state` for the U.S. (`{state: CA}` needs no country); another
+country names its own. Without `residency` the person lives in `meta.default_state`. `citizenship` lists the person's citizenships (codes, or
 `{country, from, kind: citizen | permanent_resident}`); without it a person is a citizen of their first residence
 country, and the validator asks (`citizenship_unspecified`) once a household involves more than one country. Tax
 systems tax by residence and citizenship, so state both for a household with a foreign tie.
