@@ -11,6 +11,7 @@ from ..account.bank import BankAccount
 from ..countries.us.tax.federal import FilingStatus
 from ..debt.student_loan import StudentLoan, StudentLoanRepaymentPlan, StudentLoanType
 from ..dependents.dependent import Dependent
+from ..lifeevents import LifeEvent, LifeEvents
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
@@ -279,7 +280,7 @@ class TestRapSpouses(unittest.TestCase):
     eligible debt, and is at least $10."""
 
     def _couple(self, agi=105_000, separate=False):
-        model = LifeModel(start_year=2027, end_year=2028)
+        model = LifeModel(start_year=2027, end_year=2030)
         family = Family(model)
         couple = [
             Person(family, name, age=30, retirement_age=67, spending=Spending(model, 0)) for name in ("Ann", "Bob")
@@ -386,6 +387,46 @@ class TestRapSpouses(unittest.TestCase):
         whole = 0.10 * model.tax_returns[2027].agi
         for loan, mine in zip(loans, owed, strict=True):
             self.assertAlmostEqual(loan.repayment._year_payment, whole * mine / sum(owed), places=6)
+
+    def test_a_widowed_borrower_s_payment_is_on_their_own_income(self):
+        """34 CFR 685.209(e)(1)(i)(A): for an unmarried borrower only the borrower's income is used. The last return is the
+        couple's, for the year of the death or, after a death in January, for the year before."""
+        for month in (1, 9):
+            with self.subTest(month=month):
+                model, ann, bob = self._couple()
+                ann.agi_history.clear()
+                bob.agi_history.clear()
+                ann.add_child("C", birth_year=2022)
+                loan = _loan(ann, 90_000)
+                for person, pay in ((ann, 60_000), (bob, 90_000)):
+                    salary = Salary(model, base_annual=pay, raise_pct=0)
+                    Job(person, company=person.name, role="Analyst", salary=salary)
+                model.step_year()
+                self.assertAlmostEqual(loan.repayment._year_payment, 15_000 - 600, places=6)
+                while model.month < month:
+                    model.step()
+                bob.die()
+                for _ in range({1: 1, 9: 5}[month]):  # until January's payment
+                    model.step()
+                # 5% of 60,000, less 50 a month for the child.
+                self.assertAlmostEqual(loan.repayment._year_payment, 3_000 - 600, places=6)
+
+    def test_a_widowed_borrower_who_has_married_again(self):
+        model, ann, bob = self._couple()
+        cy = Person(ann.family, "Cy", age=30, retirement_age=67, spending=Spending(model, 0))
+        BankAccount(cy, company="Bank", balance=0, interest_pct=0)
+        loan = _loan(ann, 90_000)
+        for person, pay in ((ann, 60_000), (bob, 90_000), (cy, 25_000)):
+            Job(person, company=person.name, role="Analyst", salary=Salary(model, base_annual=pay, raise_pct=0))
+        LifeEvents(model, [LifeEvent(2029, "Wedding", ann.get_married, cy)])
+        model.step_year()
+        model.step()
+        bob.die()
+        while model.year < 2029:
+            model.step()
+        model.step()
+        # They will file together: 8% of 85,000.
+        self.assertAlmostEqual(loan.repayment._year_payment, 0.08 * 85_000, places=6)
 
     def test_a_widowed_borrower_who_takes_over_the_loan_owes_the_whole_payment(self):
         model, ann, bob = self._couple()

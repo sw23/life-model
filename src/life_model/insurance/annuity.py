@@ -268,7 +268,8 @@ class Annuity(LifeModelAgent):
     has given up its value for the payments and cannot take it back, so it has no line on the balance sheet, like a
     pension, and the insurer pays for as long as the contract says (``insurer_funded``). It is the same whether the
     contract was annuitized in the run or was already paying (``in_payout``). A LUMP_SUM contract is the owner's money
-    paid out over a fixed time, whoever lives: it keeps a reserve, credited interest monthly, until that is paid out.
+    paid out monthly over a fixed time, the life expectancy when the payments begin, whoever lives: it keeps a reserve,
+    credited interest monthly, until that is paid out. After the owner's death the heir gets the rest of the payments.
     """
 
     STATS_OWNED = frozenset({"stat_annuity_balance"})
@@ -326,7 +327,8 @@ class Annuity(LifeModelAgent):
             survivor_pct: JOINT_AND_SURVIVOR only: share of the payment continued to the joint
                 annuitant after the owner dies (e.g. 50.0 for joint-and-50%-survivor).
             basis: An existing contract's cost basis (after-tax money paid in; keyword-only). Defaults
-                to ``balance`` (no gain) for a non-qualified contract.
+                to ``balance`` (no gain) for a non-qualified contract. For a contract in payout, the
+                part its payments have not returned yet.
             purchase_year: Year the contract was bought (the surrender-charge clock and the
                 period-certain guarantee count from it). Defaults to the current year.
             qualified: Held in a qualified plan or IRA (bought with pre-tax money): no basis, every
@@ -344,7 +346,8 @@ class Annuity(LifeModelAgent):
             annuitant_deceased: A LIFE_WITH_PERIOD_CERTAIN contract in payout whose annuitant has died: the owner
                 gets the payments left of the guarantee and no more.
             exclusion_pct: The untaxed share of each payout, fixed when the payments began (until the basis is
-                recovered). Defaults to the basis over the payouts expected.
+                recovered). Defaults to the basis over the payouts expected (from the start of the run, for a contract
+                in payout).
 
         Note:
             The untaxed share of each payout is the basis over the payouts expected
@@ -481,14 +484,18 @@ class Annuity(LifeModelAgent):
         It is what the tax system of the contract's country figures (``TaxSystem.annuity_exclusion_ratio``; the U.S.: the
         Treasury's tables, for one life), else the after-tax basis over the payouts expected on the life table of the
         country each life lives in."""
-        from ..countries import get_country
-
-        system = get_country(self.jurisdiction.country).tax_system
-        prescribed = system.annuity_exclusion_ratio(self) if system is not None and self.monthly_payout else None
+        prescribed = self._prescribed_exclusion_ratio()
         if prescribed is not None:
             return prescribed
         expected_total = (self.monthly_payout or 0.0) * self._expected_payout_months()
         return min(1.0, self.basis / expected_total) if expected_total > 0 else 0.0
+
+    def _prescribed_exclusion_ratio(self) -> float | None:
+        """The untaxed share the tax system of the contract's country figures (None: it prescribes none)."""
+        from ..countries import get_country
+
+        system = get_country(self.jurisdiction.country).tax_system
+        return system.annuity_exclusion_ratio(self) if system is not None and self.monthly_payout else None
 
     def _joint_terms(self) -> dict[str, Any]:
         """The joint annuitant's terms for :func:`calculate_annuity_factor` (none for a single life)."""
@@ -819,8 +826,21 @@ class Annuity(LifeModelAgent):
 
         if self.remaining_period_certain_payments > 0:
             self.remaining_period_certain_payments -= 1
+            if self.remaining_period_certain_payments == 0 and self.annuitant_deceased:
+                self._report_unrecovered_basis()  # the heir's last payment
 
         return payout
+
+    def _report_unrecovered_basis(self) -> None:
+        """The payouts have ended with a life: tell each system taxing the recipient of the basis they did not recover
+        (``TaxSystem.unrecovered_basis``; the U.S. allows it as a deduction, IRC §72(b)(3))."""
+        unrecovered, self.basis = self.basis, 0.0
+        if unrecovered < 0.005:
+            return
+        from ..account.classes import taxing_systems
+
+        for system in taxing_systems(self.person, self.model.year):
+            system.unrecovered_basis(self, unrecovered)
 
     def surrender(self) -> float:
         """Surrender the annuity for cash value (invalid once annuitized)"""
@@ -901,9 +921,16 @@ class Annuity(LifeModelAgent):
         - Accumulation phase: the contract value is paid to the inheritor as a death benefit, its
           gain taxed to them as ordinary income (it would otherwise vanish with the owner).
         - Life only: payments stop.
-        - Life with period certain: the rest of the guarantee is paid to the inheritor, then stops.
+        - Life with period certain: the rest of the guarantee is paid to the inheritor, then stops. Their untaxed share
+          is the one the contract's country prescribes for them (the U.S.: all of it until the basis is recovered,
+          Treas. Reg. §1.72-11(c)), else the annuitant's.
         - Joint and survivor: the joint annuitant receives ``survivor_percent`` of the payment for
           life; at the survivor's own death the contract ends.
+        - Lump sum (a fixed time): the rest of the payments, and the reserve behind them, go to the inheritor on the same
+          terms (Treas. Reg. §1.72-11(c)(2), Example 4: the untaxed share too).
+
+        When the payments end with a life, the basis they did not recover is reported
+        (:meth:`_report_unrecovered_basis`).
         """
         owner = self.person
         if not self.is_active:
@@ -928,6 +955,7 @@ class Annuity(LifeModelAgent):
         if self.payout_type == AnnuityPayoutType.JOINT_AND_SURVIVOR:
             joint = self.joint_annuitant
             if self.survivor_phase or joint is None or joint is owner or joint.is_deceased:
+                self._report_unrecovered_basis()
                 self._close(f"joint-and-survivor annuity ended at {owner.name}'s death")
                 registry.unregister(owner, self)
                 return
@@ -944,7 +972,15 @@ class Annuity(LifeModelAgent):
             and inheritor is not None
         ):
             self.annuitant_deceased = True  # the estate transfer moves it to the inheritor
+            prescribed = self._prescribed_exclusion_ratio()
+            if prescribed is not None:
+                self.exclusion_ratio = prescribed
             return
+        if self.payout_type == AnnuityPayoutType.LUMP_SUM:
+            if inheritor is not None:
+                return  # the estate transfer moves it to the inheritor
+        else:
+            self._report_unrecovered_basis()
         self._close(f"life annuity ended at {owner.name}'s death")
         registry.unregister(owner, self)
 

@@ -79,5 +79,29 @@ class TestLoanAmortization(unittest.TestCase):
             loan.make_payment(100.0, extra_to_principal=-1.0)
 
 
+class TestBalanceOfALoanInProgress(unittest.TestCase):
+    """A payment and the months left give the balance. $300,000 at 6% over 30 years is $1,798.65 a month; with 300 months
+    to go 1,798.65 x (1 - 1.005^-300) / 0.005 = $279,162.83 is owed."""
+
+    def _loan(self, **terms):
+        return CarLoan(_person(LifeModel(start_year=2027, end_year=2027)), rate_pct=6.0, remaining_months=300, **terms)
+
+    def test_an_original_amount_does_not_change_it(self):
+        for original in ({}, {"original_amount": 300_000}):
+            with self.subTest(original=original):
+                loan = self._loan(payment_monthly=1798.65, **original)
+                self.assertAlmostEqual(loan.principal, 279_162.83, delta=0.5)
+                for _ in range(300):
+                    loan.service_month()
+                self.assertEqual(loan.principal, 0)
+
+    def test_the_balance_is_at_most_the_original_amount(self):
+        # 2,500 a month would repay 388,017 in 300 months: more than was borrowed, so the loan is paid off early.
+        self.assertEqual(self._loan(original_amount=300_000, payment_monthly=2500).principal, 300_000)
+
+    def test_a_new_loan(self):
+        self.assertEqual(self._loan(original_amount=300_000).principal, 300_000)
+
+
 if __name__ == "__main__":
     unittest.main()

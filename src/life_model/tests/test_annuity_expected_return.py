@@ -32,6 +32,7 @@ from ..insurance.annuity import (
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import GenderAtBirth, Person, Spending
+from ..people.types import MortalityMode
 from .stub_countries import register_stub_countries, stub_fx_config
 
 CERTAIN = AnnuityPayoutType.LIFE_WITH_PERIOD_CERTAIN
@@ -159,9 +160,30 @@ class TestGuaranteedPayments(unittest.TestCase):
         expected = (100000 - 0.17 * min(100000, guaranteed)) / (150 * annuity.monthly_payout)
         self.assertAlmostEqual(annuity.exclusion_ratio, expected, places=9)
 
-    def test_only_the_guarantee_is_left_to_an_heir(self):
+    def test_an_heir_recovers_the_rest_of_the_investment_first(self):
+        # §1.72-11(c)(2), Example 6: 3,600 for 75 a month at 60, ten years certain. After five years 15.9% of 4,500 has been
+        # untaxed; the heir's payments are untaxed until the rest, 38.46 payments, is recovered.
+        family = Family(LifeModel(start_year=2027, end_year=2040, checks="strict"))
+        dies = {"mortality_mode": MortalityMode.FIXED_AGE, "death_age": 65, "birth": "1966-12"}
+        annuity = _paying(_person(60, family=family, **dies), 75, 3600, payout_type=CERTAIN, payments_left=120)
+        heir = _person(30, family=family)
+        self.assertAlmostEqual(annuity.exclusion_ratio, 3456 / 21780, places=9)
+        for _ in range(60):
+            family.model.step()
+        self.assertIs(annuity.person, heir)
+        self.assertAlmostEqual(annuity.basis, 3600 - 3456 / 21780 * 4500, places=6)
+        taxed = []
+        for _ in range(60):
+            before = annuity.stat_taxable_payouts
+            family.model.step()
+            taxed.append(annuity.stat_taxable_payouts - before)
+        self.assertEqual(taxed[:38], [0.0] * 38)
+        self.assertAlmostEqual(taxed[38], 39 * 75 - (3600 - 3456 / 21780 * 4500), places=6)
+        self.assertEqual(taxed[39:], [75.0] * 21)
+
+    def test_an_heir_who_was_already_paid(self):
         annuity = _paying(_person(), 1000, 30000, payout_type=CERTAIN, payments_left=60, annuitant_deceased=True)
-        self.assertAlmostEqual(annuity.exclusion_ratio, 0.5, places=12)
+        self.assertEqual((annuity.exclusion_ratio, annuity.basis), (1.0, 30000))
 
 
 class TestTheLifeTableThatPrices(unittest.TestCase):

@@ -162,6 +162,13 @@ def _property_tax_in_dollars(home: "Home") -> float:
     return tax * model.fx.annual_average(currency, US_TAX_CURRENCY, model.year)
 
 
+def unrecovered_annuity_basis(person: "Person") -> float:
+    """The year's deduction for an annuity or pension whose payments ended with a life before they returned the after-tax
+    money paid for it (IRC §72(b)(3); Schedule A line 16, not a miscellaneous deduction, §67(b)(10))."""
+    record = us_record(person)
+    return 0.0 if record is None else record.unrecovered_annuity_basis.get(person.model.year, 0.0)
+
+
 def itemized_deductions(
     person: "Person",
     state_income_tax_paid: float = 0.0,
@@ -180,6 +187,8 @@ def itemized_deductions(
     - State and local taxes: property tax (in dollars) plus ``state_income_tax_paid``, capped at the SALT
       limit. ``state_income_tax_paid`` defaults to 0 (property tax only) for callers that do
       not thread state income tax.
+    - The after-tax money an annuity or pension had not paid back when it ended with a life
+      (:func:`unrecovered_annuity_basis`)
     - Unreimbursed medical expenses above the 7.5%-of-AGI floor;
       ``additional_income`` (a prospective 401k withdrawal being sized) raises that floor so
       sized taxes equal settled taxes.
@@ -196,6 +205,7 @@ def itemized_deductions(
     # Mortgage (and home-improvement HELOC) interest actually paid this year, within the
     # acquisition-debt limits (IRC §163(h)(3); a separate return gets half of the limits).
     itemized += qualified_residence_interest(person)
+    itemized += unrecovered_annuity_basis(person)
     salt_paid = state_income_tax_paid
     for home in person.homes:
         salt_paid += _property_tax_in_dollars(home)
@@ -212,8 +222,8 @@ def itemized_deduction_components(
     person: "Person", state_income_tax_paid: float = 0.0, additional_income: float = 0.0
 ) -> dict[str, float]:
     """The non-charity parts of :func:`itemized_deductions` by line, for the tax return record:
-    ``mortgage_interest`` (limited to the acquisition-debt cap), ``salt`` (after the cap) and
-    ``medical`` (above the floor on the person's own AGI). Charity is added per return (it is capped at the return's
+    ``mortgage_interest`` (limited to the acquisition-debt cap), ``salt`` (after the cap), ``medical`` (above the floor
+    on the person's own AGI) and ``unrecovered_annuity_basis``. Charity is added per return (it is capped at the return's
     AGI)."""
     mortgage_interest = qualified_residence_interest(person)
     salt_paid = state_income_tax_paid
@@ -224,6 +234,7 @@ def itemized_deduction_components(
         "mortgage_interest": mortgage_interest,
         "salt": min(salt_paid, cap),
         "medical": medical_expense_deduction_with(person, additional_income),
+        "unrecovered_annuity_basis": unrecovered_annuity_basis(person),
     }
 
 

@@ -1156,6 +1156,7 @@ class Mortgage(Loan):
         self._renewal_baseline = None
         self._renewal_opening_payments = 0
         self.prepayment_privilege = None  # A refinance creates a new loan with a new contract.
+        self.pmi_monthly = None  # The old loan's premium: the new one's is the configured rate of its balance.
         if self.home is not None:
             self.appraised_value = self.home.home_value
         return new_principal

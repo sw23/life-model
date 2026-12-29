@@ -129,6 +129,36 @@ class TestPaysForLife(unittest.TestCase):
                 self.assertEqual(len(_payments(model)), int(months) + 1)
                 self.assertFalse(annuity.is_active)
 
+    def test_the_rest_of_a_fixed_number_of_payments_goes_to_the_heir(self):
+        """The price of these payments has no mortality in it: the reserve is the owner's money, at their death too."""
+        for contract in ({}, {"balance": 0, "payout_monthly": 1000, "in_payout": True, "payments_left": 90}):
+            with self.subTest(contract=contract):
+                model = _model()
+                annuity = _annuity(_person(Family(model), death_age=70), payout_type=LUMP_SUM, basis=90000, **contract)
+                heir = _person(annuity.person.family, "Heir", age=40)
+                months = 0
+                while model.period < 60:
+                    model.step()
+                share, expected = annuity.exclusion_ratio, annuity.remaining_period_certain_payments
+                model.run()
+                months = len(_payments(model))
+                self.assertIs(annuity.person, heir)
+                self.assertEqual(annuity.exclusion_ratio, share)  # Treas. Reg. §1.72-11(c)(2), Example 4
+                self.assertGreater(months, 61)
+                if contract:
+                    self.assertEqual((expected, months), (30, 90))
+                else:
+                    self.assertAlmostEqual(heir.bank_account_balance, sum(_payments(model)), delta=25000)
+                self.assertEqual([e for e in model.ledger.entries if e.kind == FlowKind.FORFEIT], [])
+                self.assertFalse(annuity.is_active)
+
+    def test_without_an_heir_the_reserve_leaves_with_the_owner(self):
+        model = _model(years=8)
+        annuity = _annuity(_person(Family(model), death_age=70), payout_type=LUMP_SUM)
+        model.run()
+        self.assertFalse(annuity.is_active)
+        self.assertGreater(sum(e.amount for e in model.ledger.entries if e.kind == FlowKind.FORFEIT), 100000)
+
 
 class TestBalanceSheet(unittest.TestCase):
     def test_the_value_is_the_insurers_from_annuitization(self):

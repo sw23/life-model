@@ -92,6 +92,23 @@ earned about 0.7%. Three-month Treasury bills averaged 3.4% from 1934 to Novembe
   price. A home bought for $300,000 and worth $500,000, refinanced at $270,000, stops paying $112.50 a month; one that
   has lost value can start to pay it. For a loan refinanced before the run, enter the appraisal as the mortgage's new
   `appraised_value`.
+- **A `pmi_monthly` premium** ends with the loan it was charged on. After a refinance the new loan's premium is the
+  configured rate on its balance: $155.67 a month in place of $300 carried over from the old statement.
+- **A pension's `cola_pct`** counts in its computed lump sum and in an `actuarial` survivor reduction. $24,000 a year from 65
+  with a 2% increase is worth $320,170 at 5%; the lump sum was $270,119. A stated `lump_sum_amount` is unchanged.
+- **An annuity with `payout_type: lump_sum`** passes the payments that are left to the heir at a death. They ended with the
+  owner: of $100,000 paid out from 65, $79,854 was lost at a death at 70.
+- **After-tax money in an annuity or a pension** that a death leaves unreturned is an itemized deduction on the last return
+  (IRC §72(b)(3)). With $86,545 of it left, the last year's tax of $3,904 is now zero.
+- **An heir's guaranteed annuity payments** are untaxed until the rest of the basis is back. They kept the annuitant's
+  untaxed share, so part of the basis was often never returned: $2,172 of $3,600 in one case.
+- **The Repayment Assistance Plan after a spouse's death** counts only the borrower's income. The first January's payment was
+  still set from the couple's last joint return: $854 a month in place of $250 for a borrower who earns $60,000.
+- **A federal student loan** is discharged when the borrower dies. The heir went on paying it. A private loan, or one with
+  no `loan_type`, still passes to the heir.
+- **A loan entered with its original amount, payment and `remaining_months`** but no balance starts at the balance those
+  payments pay off. It started at the original amount: $300,000 in place of $279,163, with 300 payments of $1,798.65
+  left at 6%.
 - **A loan entered with its original amount, balance and `remaining_months`** (and no term, origination or
   `payments_made`) pays the balance off over the months remaining. The payment was figured from the original amount:
   $1,932.90 a month instead of $1,798.65 on $300,000 borrowed at 6%, with $279,163.07 left and 300 months to go. For a

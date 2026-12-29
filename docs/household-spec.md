@@ -738,10 +738,10 @@ Builds: `Pension`.
 | `final_average_years` | integer (optional) | years | — | `Pension.final_average_years` | Final-average-pay window: the highest average of this many consecutive years. |
 | `normal_retirement_age` | number (optional) | age | — | `Pension.normal_retirement_age` | The plan's normal retirement age. |
 | `early_retirement_reduction_pct` | number (optional) | percent | — | `Pension.early_reduction_pct_per_year` | Reduction per year the benefit starts before normal_retirement_age (prorated by month). |
-| `survivor_reduction_pct` | number \\| `"actuarial"` (optional) | percent | — | `Pension.survivor_reduction` | How the survivor election reduces the retiree's own benefit: the plan's percent (10 = a 90% joint-and-survivor factor) or 'actuarial' (equal present value with the spouse's age). Unset: no reduction. |
+| `survivor_reduction_pct` | number \\| `"actuarial"` (optional) | percent | — | `Pension.survivor_reduction` | How the survivor election reduces the retiree's own benefit: the plan's percent (10 = a 90% joint-and-survivor factor) or 'actuarial' (equal present value with the spouse's age, cola_pct included). Unset: no reduction. |
 | `employee_basis` | number | money | `0.0` | `Pension.employee_basis` | After-tax employee contributions, recovered tax-free over the Simplified Method's payments. |
 | `lump_sum_option` | boolean |  | `False` | `Pension.lump_sum` | Take the benefit as a lump sum at the start age. |
-| `lump_sum_amount` | number (optional) | money | — | `Pension.lump_sum_amount` | The plan's stated lump sum (else the present value of the life annuity at lump_sum_rate_pct). |
+| `lump_sum_amount` | number (optional) | money | — | `Pension.lump_sum_amount` | The plan's stated lump sum (else the present value of the life annuity at lump_sum_rate_pct, with cola_pct). A U.S. plan figures its minimum with the IRS's interest rates and mortality table (IRC 417(e)(3)), which the model does not have: enter the plan's figure when you have it. |
 | `lump_sum_rate_pct` | number (optional) | percent | — | `Pension.lump_sum_rate_pct` | Interest rate for the lump sum's present value (configured default when unset). |
 | `rollover_account` | string (optional) |  | — | `Pension.rollover_account` | Id of the owner's traditional_ira the lump sum rolls into (untaxed); else it is paid to the bank and taxed. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this pension; default: the owner's country of residence when it is created. Fixed after. |
@@ -760,7 +760,7 @@ Builds: `Annuity`.
 | `annuity_type` | `"fixed"` \\| `"variable"` \\| `"immediate"` \\| `"deferred"` |  | **required** | `Annuity.annuity_type` | Contract type. |
 | `balance` | number | money | `0.0` | `Annuity.initial_balance` | Contract value. |
 | `interest_pct` | number (optional) | percent (typically > 1) | — | `Annuity.interest_rate` | Crediting rate; defaults to the configured rate. |
-| `payout_type` | `"life_only"` \\| `"life_with_period_certain"` \\| `"joint_and_survivor"` \\| `"lump_sum"` |  | `"life_only"` | `Annuity.payout_type` | Payout option. |
+| `payout_type` | `"life_only"` \\| `"life_with_period_certain"` \\| `"joint_and_survivor"` \\| `"lump_sum"` |  | `"life_only"` | `Annuity.payout_type` | Payout option. 'lump_sum' is not one payment: the contract's value is paid monthly over the owner's life expectancy, and after a death the heir gets the payments that are left. |
 | `payout_start_age` | integer (optional) | age | — | `Annuity.payout_start_age` | Age the contract annuitizes. Unset: an immediate annuity pays now, a deferred one at the configured age, and a fixed or variable one stays in accumulation. |
 | `payout_monthly` | number (optional) | money/month | — | `Annuity.monthly_payout` | Fixed monthly payout (computed when unset). |
 | `period_certain_years` | integer (optional) | years | — | `Annuity.period_certain_years` | Guaranteed years for period certain. |
@@ -768,7 +768,7 @@ Builds: `Annuity`.
 | `surrender_charge_pct` | number (optional) | percent | — | `Annuity.surrender_charge_rate` | Surrender charge rate. |
 | `joint_annuitant` | string (optional) |  | — | `Annuity.joint_annuitant` | Person id of the second life (joint_and_survivor). |
 | `survivor_pct` | number | percent | `100.0` | `Annuity.survivor_percent` | Share continued to the joint annuitant. |
-| `basis` | number (optional) | money | — | `Annuity.basis` | Cost basis of an existing contract (after-tax money paid in; defaults to balance). |
+| `basis` | number (optional) | money | — | `Annuity.basis` | Cost basis of an existing contract (after-tax money paid in; defaults to balance). For a contract already paying, the part its payments have not returned untaxed yet. |
 | `purchase_year` | integer (optional) | year | — | `Annuity.purchase_year` | Year purchased (the surrender-charge clock and period-certain guarantee count from it). |
 | `qualified` | boolean |  | `False` | `Annuity.qualified` | Held in a qualified plan or IRA (pre-tax money): no basis, every payout taxable. |
 | `in_payout` | boolean |  | `False` | `Annuity.in_payout` | Already paying (an existing SPIA): payout_monthly is paid for life by the insurer (no reserve on the balance sheet; balance must be 0). A lump_sum contract pays for payments_left months. |
@@ -881,7 +881,7 @@ Builds: `StudentLoan`.
 | `schedule` | `"contract"` \\| `"statement"` |  | `"contract"` | `Loan.schedule` | Which inputs to trust. 'contract' (default): the original terms define the schedule and the statement must agree (a balance above the original schedule is an error). 'statement': the loan is behind its original schedule (late payments, a deferral, a forbearance) and the statement's balance is right: it amortizes from balance at payment_monthly, else over remaining_months, else at the contract payment of original_amount over the term (paying off after the original maturity); original_amount, term and origination are then kept for the record. Needs balance. |
 | `kind` | `"student"` |  | **required** |  |  |
 | `id` | string (optional) |  | — |  | Optional identifier for this debt, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
-| `loan_type` | `"federal_subsidized"` \\| `"federal_unsubsidized"` \\| `"private"` \\| `"plus"` \\| `"unknown"` |  | `"unknown"` | `StudentLoan.loan_type` | Loan program. 'unknown' (the default, when the statement does not say federal or private): repaid like any loan on the standard plan, interest accrues and capitalizes during deferment (no subsidy), and the repayment_assistance_plan (federal only) is not allowed. The type only matters for deferment and that plan (where a plus loan is a graduate student's, not a parent's). |
+| `loan_type` | `"federal_subsidized"` \\| `"federal_unsubsidized"` \\| `"private"` \\| `"plus"` \\| `"unknown"` |  | `"unknown"` | `StudentLoan.loan_type` | Loan program. 'unknown' (the default, when the statement does not say federal or private): repaid like any loan on the standard plan, interest accrues and capitalizes during deferment (no subsidy), and the repayment_assistance_plan (federal only) is not allowed. The type only matters for deferment, that plan (where a plus loan is a graduate student's, not a parent's) and the borrower's death: a federal loan is then discharged, a private or unknown one is a debt of the estate. |
 | `school` | string |  | `"School"` | `StudentLoan.school_name` | School name. |
 | `in_deferment` | boolean |  | `False` | `StudentLoan.in_deferment` | In deferment (no payments). |
 | `repayment_plan` | `"standard"` \\| `"repayment_assistance_plan"` |  | `"standard"` | `StudentLoan.repayment_plan` | Standard amortization or the income-driven RAP (federal only). The RAP has one payment for all of a person's loans on it; spouses on a joint return share it by their federal student debt. Extra principal is paid with it, to the interest due first. |
@@ -1011,8 +1011,8 @@ Builds: `Mortgage`.
 | `grandfathered_debt` | number (optional) | money | — | `Mortgage.grandfathered_debt` | The part of the balance still under an earlier interest-deduction limit, on a loan refinanced or renewed since. Unset: figured from the month the loan was taken out. |
 | `prepayment_privilege` | [MortgagePrepaymentPrivilege](#mortgageprepaymentprivilege) (optional) |  | — | `Mortgage.prepayment_privilege` | Optional contract cap on lump sums. |
 | `escrow_monthly` | number (optional) | money/month | — | `Mortgage.escrow_monthly` | Escrow included in payment_monthly (subtracted: the home's expenses pay tax and insurance). |
-| `pmi` | boolean |  | `True` | `Mortgage.pmi` | False: the loan carries no private mortgage insurance (already cancelled, lender-paid). |
-| `pmi_monthly` | number (optional) | money/month | — | `Mortgage.pmi_monthly` | The statement's PMI premium (instead of the configured rate times the balance). PMI ends at 80% of the home's original value (by request; see appraised_value), 78% by the original schedule, or the term's midpoint. |
+| `pmi` | boolean |  | `True` | `Mortgage.pmi` | False: the loan carries no private mortgage insurance (already cancelled, lender-paid). A refinance event keeps it false. |
+| `pmi_monthly` | number (optional) | money/month | — | `Mortgage.pmi_monthly` | The statement's PMI premium (instead of the configured rate times the balance). PMI ends at 80% of the home's original value (by request; see appraised_value), 78% by the original schedule, or the term's midpoint. A refinance event ends this premium: the new loan's is the configured rate. |
 | `appraised_value` | number (optional) | money | — | `Mortgage.appraised_value` | What the home was appraised at for this loan, when it refinanced an earlier one: PMI is measured against it instead of purchase_price. A refinance event sets it to the home's value. |
 
 ## OriginalSchedule

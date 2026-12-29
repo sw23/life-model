@@ -6,8 +6,11 @@
 import unittest
 from unittest.mock import Mock
 
+from ..account.bank import BankAccount
 from ..debt.student_loan import StudentLoan, StudentLoanType
-from ..people.person import Person
+from ..model import LifeModel
+from ..people.family import Family
+from ..people.person import Person, Spending
 
 
 class TestStudentLoan(unittest.TestCase):
@@ -330,6 +333,47 @@ class TestStudentLoan(unittest.TestCase):
         self.assertEqual(fed_sub.loan_type, StudentLoanType.FEDERAL_SUBSIDIZED)
         self.assertEqual(fed_unsub.loan_type, StudentLoanType.FEDERAL_UNSUBSIDIZED)
         self.assertEqual(private.loan_type, StudentLoanType.PRIVATE)
+
+
+class TestTheBorrowersDeath(unittest.TestCase):
+    """A federal loan is discharged (20 U.S.C. 1087(a)(1), 34 CFR 685.212(a)). Nothing discharges a private one: it is a
+    debt of the estate."""
+
+    def _after_death(self, **loan):
+        model = LifeModel(start_year=2027, end_year=2028, checks="strict")
+        family = Family(model)
+        ann, bob = (Person(family, name, age=40, retirement_age=70, spending=Spending(model, 0)) for name in "AB")
+        for person in (ann, bob):
+            BankAccount(person, company="Bank", balance=50_000, interest_pct=0)
+        ann.get_married(bob)
+        loan = StudentLoan(ann, rate_pct=6, term_years=10, original_amount=50_000, **loan)
+        model.step()
+        ann.die()
+        paid = len(loan.stat_interest_payment_history)
+        model.run()
+        return ann, bob, loan, len(loan.stat_interest_payment_history) - paid
+
+    def test_a_federal_loan_is_discharged(self):
+        for loan_type in (
+            StudentLoanType.FEDERAL_SUBSIDIZED,
+            StudentLoanType.FEDERAL_UNSUBSIDIZED,
+            StudentLoanType.PLUS,
+        ):
+            for deferred in (False, True):
+                with self.subTest(loan_type=loan_type, deferred=deferred):
+                    _ann, bob, loan, paid = self._after_death(loan_type=loan_type, in_deferment=deferred)
+                    self.assertEqual((loan.principal, loan.deferred_interest, paid), (0, 0, 0))
+                    self.assertEqual(bob.model.tax_returns[2027].agi, 0)
+                    self.assertGreaterEqual(bob.bank_account_balance, 99_000)
+                    messages = [e.message for e in bob.model.event_log.list]
+                    self.assertEqual(sum("discharged at death" in m for m in messages), 1)
+
+    def test_any_other_loan_passes_to_the_heir(self):
+        for loan_type in (StudentLoanType.PRIVATE, StudentLoanType.UNKNOWN):
+            with self.subTest(loan_type=loan_type):
+                _, bob, loan, paid = self._after_death(loan_type=loan_type)
+                self.assertIs(loan.person, bob)
+                self.assertGreaterEqual(paid, 22)
 
 
 if __name__ == "__main__":

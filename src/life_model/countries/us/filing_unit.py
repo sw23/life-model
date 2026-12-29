@@ -420,7 +420,7 @@ class USFilingUnit:
     def itemized_components(self, state_income_tax_paid: float = 0.0) -> dict[str, float]:
         """Itemized deductions by line for the return (state income tax in the head's SALT, charity
         capped at the return's AGI limit). Reporting only: :meth:`_deduction_choice` is the value used."""
-        components = {"mortgage_interest": 0.0, "salt": 0.0, "medical": 0.0}
+        components = {"mortgage_interest": 0.0, "salt": 0.0, "medical": 0.0, "unrecovered_annuity_basis": 0.0}
         for member in self.members:
             for name, amount in person_rules.itemized_deduction_components(member, 0.0).items():
                 if name not in ("salt", "medical"):

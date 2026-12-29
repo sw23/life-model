@@ -1711,6 +1711,8 @@ class Person(LifeModelAgent):
             to inherit it goes untaxed.
           * Pensions with a survivor election continue a reduced stream to a surviving spouse;
             single-life pensions and life-only annuities simply stop; no state estate taxes.
+          * A federal student loan is discharged; every other debt, a private student loan included, passes to the heir
+            with the estate (the law gives a lender a claim on the estate, not on the heir).
           * The deceased's living budget ends with them, except the ``Spending.survivor_pct`` share that joins a
             surviving spouse's budget (:meth:`_pass_spending_to`).
         """
@@ -1751,6 +1753,10 @@ class Person(LifeModelAgent):
         #     generic registry reassignment doesn't move pensions) and before the Benefit sweep in
         #     _remove_from_simulation (which would otherwise delete the survivor's continued stream).
         self._settle_pensions_on_death(spouse)
+
+        # 3d. Debts that end with the borrower (a federal student loan) are discharged, not inherited.
+        for loan in list(self.student_loans):
+            loan.discharge_at_death()
 
         # 4/5. Transfer the estate and adjust the survivor.
         if inheritor is not None:
@@ -1931,8 +1937,7 @@ class Person(LifeModelAgent):
                     )
                 )
             else:
-                pensions.unregister(self, pension)
-                pension.remove()
+                pension.end_at_death()
 
     def _owned_financial_agents(self) -> list["LifeModelAgent"]:
         """All balance-holding accounts (bank, brokerage, IRAs, HSA, 401k) owned by this person."""

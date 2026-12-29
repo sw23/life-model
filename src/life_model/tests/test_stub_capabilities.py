@@ -154,6 +154,18 @@ class TestZZ(unittest.TestCase):
         self.assertEqual(owner, person.unique_id)
         self.assertGreater(taxable, 0)
 
+    def test_basis_that_a_life_contract_did_not_recover_is_reported_to_zz(self):
+        system = self._register()
+        model = _model()
+        person = _person(model)
+        BankAccount(person, company="ZZ Bank", balance=0, interest_pct=0.0, currency="ZZD")
+        Annuity(
+            person, annuity_type=AnnuityType.IMMEDIATE, payout_monthly=1_000, basis=100_000, in_payout=True,
+            exclusion_pct=40, currency="ZZD",
+        ).make_payout()  # fmt: skip
+        person.die()
+        self.assertEqual(system.unrecovered, [(person.unique_id, 100_000 - 400)])
+
     def test_an_annuity_s_untaxed_share_is_its_country_s(self):
         system = self._register()
         for share in (None, 0.25):

@@ -115,12 +115,13 @@ def exclusion_ratio(annuity: Any) -> float | None:
     * **Investment** (§1.72-7(b)): the after-tax money paid in, less the value of a guarantee: a percentage, for the
       guaranteed years to the nearest whole one, of the smaller of the investment and the guaranteed payments. Payments
       guaranteed for a number of years are such a refund feature; the model has no contract that refunds its price.
+    * **After the annuitant's death** the guaranteed payments left are untaxed until they have recovered the rest of the
+      investment (§1.72-11(c)(1)): all of each payment, as long as there is basis.
     """
-    if annuity.annuitant_deceased or annuity.payout_type not in (
-        AnnuityPayoutType.LIFE_ONLY,
-        AnnuityPayoutType.LIFE_WITH_PERIOD_CERTAIN,
-    ):
+    if annuity.payout_type not in (AnnuityPayoutType.LIFE_ONLY, AnnuityPayoutType.LIFE_WITH_PERIOD_CERTAIN):
         return None
+    if annuity.annuitant_deceased:
+        return 1.0
     age = math.floor(annuity.person.age_years_fractional + 0.5)
     payments = 12 * expected_return_multiple(age) * _relative_size(annuity, age)
     guaranteed = annuity.remaining_period_certain_payments

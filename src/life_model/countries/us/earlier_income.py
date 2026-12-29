@@ -15,7 +15,7 @@ education credit's income limit all ask what a year's adjusted gross income was.
   (:func:`estimated_agi`).
 
 The Repayment Assistance Plan also asks whose return it was, and how many dependents it claimed
-(:func:`last_household`).
+(:func:`last_household`), and reads a joint return only while the couple is married (:func:`last_agi_and_household`).
 """
 
 from dataclasses import replace
@@ -28,7 +28,14 @@ if TYPE_CHECKING:
     from ...people.person import Person
     from .filing_unit import USFilingUnit
 
-__all__ = ["agi_by_year", "estimated_agi", "household_of", "last_agi", "last_household"]
+__all__ = [
+    "agi_by_year",
+    "estimated_agi",
+    "household_of",
+    "last_agi",
+    "last_agi_and_household",
+    "last_household",
+]
 
 
 def agi_by_year(person: "Person") -> dict[int, float]:
@@ -47,6 +54,32 @@ def last_agi(person: "Person", year: int) -> float:
     """The AGI of the last year before ``year`` the person filed a return for, else :func:`estimated_agi`."""
     filed = _last_filed(person, year)
     return estimated_agi(person) if filed is None else agi_by_year(person)[filed]
+
+
+def last_agi_and_household(person: "Person", year: int) -> "tuple[float, ReturnHousehold]":
+    """The income the Repayment Assistance Plan measures, and whose it is: :func:`last_agi` and :func:`last_household`.
+
+    A joint return counts the couple's income only while they are married: for an unmarried borrower "only the borrower's
+    income is used" (34 CFR 685.209(e)(1)(i)(A)). When the last return was filed with a spouse who has died since (or is
+    otherwise no longer the borrower's), it is their own income for a year at this month's rate, and their own
+    dependents."""
+    filed = _last_filed(person, year)
+    household = None if filed is None else us_profile(person).return_households.get(filed)
+    if household is None or all(filer is person or filer is person.spouse for filer in household.filers):
+        return last_agi(person, year), last_household(person, year)
+    unit = _own_unit(person)
+    return unit.annual_agi(), household_of(unit)
+
+
+def _own_unit(person: "Person") -> "USFilingUnit":
+    """The return the borrower would file without the former spouse: their own, or with a new spouse."""
+    from .filing_unit import USFilingUnit
+    from .tax.federal import FilingStatus
+
+    unit = _current_unit(person)
+    if unit is not None and all(member is person or member is person.spouse for member in unit.members):
+        return unit
+    return USFilingUnit([person], FilingStatus.SINGLE)
 
 
 def household_of(unit: "USFilingUnit") -> ReturnHousehold:

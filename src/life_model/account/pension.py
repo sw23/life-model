@@ -4,7 +4,7 @@
 # https://github.com/sw23/life-model/blob/main/LICENSE
 import html
 from types import MappingProxyType
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from ..base_classes import Benefit
 from ..jurisdiction import Jurisdiction
@@ -112,13 +112,15 @@ class Pension(Benefit):
             survivor_reduction: How a survivor election (``survivor_percent``) reduces the retiree's
                 own benefit: a percent (the plan's joint-and-survivor factor, e.g. 10 for 90%), or
                 ``"actuarial"`` (equal present value at ``insurance.pension.lump_sum_interest_rate``
-                with the spouse's age). None keeps the full benefit (no reduction).
+                with the spouse's age, the ``cola_pct`` increases included). None keeps the full benefit (no reduction).
             employee_basis: After-tax employee contributions: recovered tax-free by the rule of the pension's
                 country's tax system (the U.S.: over the Simplified Method's number of payments, IRS Pub. 575), then
                 the benefit is fully taxable.
             lump_sum: Take the benefit as a lump sum at the start age instead of an annuity.
-            lump_sum_amount: The plan's stated lump sum (else its present value at
-                ``lump_sum_rate_pct``, default the configured rate, over the owner's life expectancy).
+            lump_sum_amount: The plan's stated lump sum (else the present value of the benefit for life, with its
+                ``cola_pct`` increases, at ``lump_sum_rate_pct``, default the configured rate, on the life table of the
+                country the owner lives in). A U.S. plan pays at least the value on the IRS's mortality table and
+                interest rates (IRC §417(e)(3)), which the model does not hold.
             rollover_account: A traditional IRA or 401(k) the lump sum is rolled into (not taxed);
                 otherwise it is paid to the bank and taxed as a pension distribution.
 
@@ -249,6 +251,12 @@ class Pension(Benefit):
         years_early = round((self.normal_retirement_age - age) * 12) / 12
         return max(0.0, 1 - self.early_reduction_pct_per_year / 100 * years_early)
 
+    def _cola_terms(self) -> dict[str, Any]:
+        """The cost-of-living adjustment's terms for :func:`~life_model.insurance.annuity.calculate_annuity_factor`: the
+        benefit rises after each December's payment (:meth:`on_year_end`). The adjustment is part of the accrued benefit
+        whose present value a lump sum must be worth (IRC §417(e)(3), §411(a)(7))."""
+        return {"cola_percent": self.cola_percent, "payments_before_increase": 13 - self.model.month}
+
     def survivor_factor(self) -> float:
         """The retiree's benefit factor for the survivor election (1 without one)."""
         if not self.survivor_percent or self.survivor_reduction is None:
@@ -263,6 +271,7 @@ class Pension(Benefit):
         rate = self.model.base_config.insurance.pension.lump_sum_interest_rate
         gender = getattr(self.person, "gender", None)
         country = residence_country(self.person)
+        cola = self._cola_terms()
         single = calculate_annuity_factor(
             self.person.age,
             rate,
@@ -270,6 +279,7 @@ class Pension(Benefit):
             gender=gender,
             config=self.model.base_config,
             country=country,
+            **cola,
         )
         joint = calculate_annuity_factor(
             self.person.age,
@@ -282,6 +292,7 @@ class Pension(Benefit):
             survivor_percent=self.survivor_percent,
             country=country,
             joint_country=residence_country(spouse),
+            **cola,
         )
         return single / joint if joint > 0 else 1.0
 
@@ -387,6 +398,7 @@ class Pension(Benefit):
                 gender=getattr(self.person, "gender", None),
                 config=self.model.base_config,
                 country=residence_country(self.person),
+                **self._cola_terms(),
             )
         cause = f"{self.company} pension lump sum"
         if self.rollover_account is not None:
@@ -415,6 +427,18 @@ class Pension(Benefit):
         self.remaining_bases = dict.fromkeys(self.remaining_bases, 0.0)
         self.paid_out = True
         self.stat_pension_income = snap_money(self.stat_pension_income + amount)
+
+    def end_at_death(self) -> None:
+        """The benefit ends with its recipient: tell each system that was recovering the employee's basis what it had left
+        (``TaxSystem.unrecovered_basis``; the U.S. allows it as a deduction, IRC §72(b)(3) and (d)(1)(B)(ii)), and leave
+        the model."""
+        for system in self._taxing_systems() if self.monthly_exclusions else ():
+            unrecovered = self.remaining_bases.get(system.country, 0.0)
+            if unrecovered >= 0.005:
+                system.unrecovered_basis(self, unrecovered)
+        self.remaining_bases = dict.fromkeys(self.remaining_bases, 0.0)
+        self.model.registries.pensions.unregister(self.person, self)
+        self.remove()
 
     def _withhold(self, amount: float, category: str) -> None:
         """The tax the plan's country withholds from a payment of ``amount`` to an owner abroad (a source country's

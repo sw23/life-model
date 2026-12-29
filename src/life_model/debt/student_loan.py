@@ -9,6 +9,7 @@ from enum import Enum
 
 from ..base_classes import Loan
 from ..jurisdiction import Jurisdiction
+from ..ledger import FlowKind
 from ..model import Event
 from ..people.person import Person
 from ..tax.income import IncomeType
@@ -318,6 +319,28 @@ class StudentLoan(Loan):
             Event(
                 f"{self.person.name}'s student loan forgiven: "
                 f"{self.model.format_money(self.forgiven_amount)} after RAP payments"
+            )
+        )
+
+    def discharge_at_death(self) -> None:
+        """The borrower has died: a federal loan is discharged, with its unpaid interest (20 U.S.C. 1087(a)(1), 34 CFR
+        685.212(a)); no income to anyone (IRC §108(f)(5)). A private loan, or one not known to be federal, stays a debt of
+        the estate."""
+        if self.loan_type in _NOT_FEDERAL or self.principal <= 0:
+            return
+        discharged = self.principal
+        self.model.ledger.post(
+            discharged,
+            FlowKind.FORFEIT,
+            to_account=self,
+            source="lender / loan program relief",
+            cause=f"{self.person.name}'s federal student loan discharged at death",
+            agent=self.person,
+        )
+        self.principal = self.deferred_interest = 0.0
+        self.model.event_log.add(
+            Event(
+                f"{self.person.name}'s federal student loan discharged at death: {self.model.format_money(discharged)}"
             )
         )
 
