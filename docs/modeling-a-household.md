@@ -205,6 +205,19 @@ of the model, not a mistake in the spec): move them together with a `move` event
 (`reconcile`, the household goldens) refuse a household with any non-U.S. residence, citizenship or item.
 [countries.md](countries.md) describes the rules in full.
 
+### Accounts left to someone other than a spouse
+
+A surviving spouse takes the 401(k)s, IRAs and HSAs over as their own. Anyone else (a child, a sibling, an unmarried
+partner) receives them as follows. Whoever inherits the rest of the estate counts as if named on each account.
+
+- **The rest of the year's required minimum** is paid to the heir in the month of the death, as the heir's income, if the
+  owner died on or after April 1 of the year after they reached the start age. After an earlier death nothing more is due.
+- **A 401(k) or IRA** then becomes an inherited account. Pre-tax money pays an even slice in each of the ten years after
+  the death; Roth money is paid out, free of tax, by the end of the tenth. The household's bills can draw more at any time.
+- **An HSA** ends. Its value is the heir's ordinary income for the year of the death, without the 20% additional tax, and the
+  money goes to their bank. The law subtracts the owner's own medical bills that the heir pays within a year; the model does
+  not.
+
 ## 2. Validate
 
 ```bash

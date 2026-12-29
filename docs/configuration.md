@@ -587,6 +587,10 @@ tax-free in proportion to the owner's Form 8606 basis (`nondeductible_basis`) ov
 traditional IRAs (the pro-rata rule); after-tax 401(k) money and Roth 401(k) money before 59.5 are taxed
 on their earnings share.
 
+What happens to these accounts when the owner dies is in [Modeling a household](modeling-a-household.md), under "Accounts left
+to someone other than a spouse".
+`estate.inherited_pretax_mode: lump_sum` pays the pre-tax money out in the year of the death instead.
+
 ## Stock compensation
 
 `equity_comp.default_schedule` names the vesting preset a `StockPlan` uses when it is

@@ -62,6 +62,9 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
         Medicare is not an eligible month (§223(b)(7)): for an owner with Medicare, from the month of the Medicare
         eligibility age. The last-month rule (§223(b)(8)) is not modelled: the engine has no testing period.
 
+        At the owner's death a spouse takes the HSA over; left to anyone else it ends, and its value is that person's
+        income for the year (§223(f)(8)).
+
         Args:
             owner: The person who owns this HSA.
             hsa_type: Type of HSA (Individual or Family).

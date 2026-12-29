@@ -19,10 +19,10 @@ legacy names (``person.itemized_deductions(...)``, ``person.withdraw_from_pretax
   return sizes a draw with (:func:`_pretax_draw_sources`) and the early-withdrawal penalty (IRC §72(t)).
 * **HSA medical reimbursement** (:func:`reimburse_medical`, the U.S. health system's ``reimburse_medical``): this
   year's medical costs paid tax-free from HSAs before the waterfall draws anything.
-* **Inherited accounts** (:func:`inherit_deferred`, the U.S. tax system's ``inherit_deferred``): a 401(k) or an IRA
-  passing to someone other than the spouse: the rest of the year's required minimum to the heir, the pre-tax and
+* **Inherited accounts** (:func:`inherit_deferred`, the U.S. tax system's ``inherit_deferred``): a 401(k), an IRA or an
+  HSA passing to someone other than the spouse: the rest of the year's required minimum to the heir, the pre-tax and
   after-tax money under ``estate.inherited_pretax_mode`` (the SECURE Act ten-year account or a lump sum), the Roth money
-  into an inherited Roth account.
+  into an inherited Roth account, and an HSA's value into the heir's income and bank.
 * **The retirement-age event** (:func:`retirement_event_age`, ``Country.retirement_event_age``): the federal
   retirement age, 59.5.
 """
@@ -751,10 +751,12 @@ def inherit_deferred(decedent: "Person", beneficiary: "Person", accounts: "list[
       bucket.
     * Roth money, a Roth IRA's or a 401(k)'s Roth bucket, goes to an
       :class:`~life_model.countries.us.agents.inherited.InheritedRothAccount` in either mode.
+    * An HSA ends, and its value is the beneficiary's income (:func:`_end_hsa`).
 
     What is left of the year's required minimum is paid to the beneficiary at once (:func:`_with_minimums`). Any other
-    account (an HSA, one the decedent had inherited) passes as it is.
+    account (one the decedent had inherited) passes as it is.
     """
+    from .agents.hsa import HealthSavingsAccount
     from .agents.inherited import InheritedRothAccount
     from .agents.job401k import Job401kAccount
     from .agents.roth_ira import RothIRA
@@ -774,12 +776,30 @@ def inherit_deferred(decedent: "Person", beneficiary: "Person", accounts: "list[
             account.balance = account.nondeductible_basis = 0.0
         elif isinstance(account, RothIRA):
             roth.append(Bequest(account, account.empty()))
+        elif isinstance(account, HealthSavingsAccount):
+            _end_hsa(decedent, beneficiary, account)
     pretax = _with_minimums(decedent, beneficiary, pretax)
     distribute_inherited_pretax(decedent, sum(b.amount for b in pretax), beneficiary, pretax)
     for account, amount, *_ in roth:
         if amount > 0:
             inherited = InheritedRothAccount.pass_on(account, beneficiary, decedent, amount)
             _post_bequest(decedent, account, amount, inherited, beneficiary)
+
+
+def _end_hsa(decedent: "Person", beneficiary: "Person", account: Any) -> None:
+    """End the decedent's HSA ``account``, left to someone other than the spouse: its value on the day of the death is the
+    beneficiary's ordinary income for the year (IRC §223(f)(8)(B)(i)), without the 20% additional tax
+    (§223(f)(4)(B)), and the money goes to their bank. (Not modeled: the reduction for the decedent's medical bills that
+    the beneficiary pays within a year, §223(f)(8)(B)(ii)(I).)"""
+    amount = account.withdraw(account.balance)
+    if amount > 0:
+        beneficiary.income.add(IncomeType.PRETAX_DISTRIBUTION, amount, source="hsa", origin=account)
+        arrived = _post_bequest(decedent, account, amount, beneficiary.cash_destination, beneficiary)
+        beneficiary.receive_cash(arrived, source=f"HSA inherited from {decedent.name}", post=False)
+    registries = decedent.model.registries
+    registries.accounts_by_kind.unregister(account)
+    registries.hsa_accounts.unregister(decedent, account)
+    account.remove()
 
 
 def _with_minimums(decedent: "Person", beneficiary: "Person", bequests: "list[Bequest]") -> "list[Bequest]":

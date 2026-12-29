@@ -20,6 +20,7 @@ re-exporting them under their legacy names.
 from typing import TYPE_CHECKING
 
 from ...account.rules import (
+    HEIRS_INCOME,
     INHERITED,
     ROLLOVER,
     AccountKind,
@@ -359,7 +360,8 @@ US_ROTH_IRA = AccountKind(
 US_HSA = AccountKind(
     "hsa",
     "US",
-    AccountRules(room=US_HSA_LIMIT, successor=Successor(spouse=ROLLOVER), currencies=_USD),
+    # At the death a spouse takes the HSA over (IRC §223(f)(8)(A)); for anyone else it ends (§223(f)(8)(B)).
+    AccountRules(room=US_HSA_LIMIT, successor=Successor(spouse=ROLLOVER, others=HEIRS_INCOME), currencies=_USD),
     name="HSA",
     draw_rank=30,
     payroll=US_HSA_PAYROLL,

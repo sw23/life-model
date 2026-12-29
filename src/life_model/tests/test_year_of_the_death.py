@@ -3,11 +3,13 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""What an heir other than the spouse receives in the year of the death: the rest of the
-year's required minimum (Treas. Reg. §1.401(a)(9)-5(c)(1), §1.408-8(e)(4)).
+"""What an heir other than the spouse receives in the year of the death: an HSA's value (IRC §223(f)(8)(B)) and the rest
+of the year's required minimum (Treas. Reg. §1.401(a)(9)-5(c)(1), §1.408-8(e)(4)).
 
 Worked figures, by hand:
 
+* An HSA of 100,000 left to a child with no other income in 2026: 100,000 less the standard deduction of 16,100 is 83,900,
+  taxed 12,400 at 10%, 38,000 at 12% and 33,500 at 22%: 1,240 + 4,560 + 7,370 = 13,170.
 * An owner of 80 with 1,000,000 owes 1,000,000 / 20.2 = 49,504.95 for the year (Uniform Lifetime Table), a twelfth of
   which is 4,125.41. Dying in January, they leave 45,379.54 of it to the heir.
 * The regulation's own example: an owner of 75 dies in 2024 with IRAs that began the year at 100,000 and 50,000. The
@@ -20,6 +22,7 @@ import unittest
 from ..account.bank import BankAccount
 from ..config.financial_config import FinancialConfig
 from ..countries.us.accounts import died_with_minimums_due
+from ..countries.us.agents.hsa import HealthSavingsAccount
 from ..countries.us.agents.job401k import Job401kAccount
 from ..countries.us.agents.traditional_ira import TraditionalIRA
 from ..countries.us.person_rules import withdraw_from_traditional_iras
@@ -78,6 +81,54 @@ def _inherited(model, person):
 def _until(model, month):
     while (model.year, model.month) != (2026, month):
         model.step()
+
+
+class TestAnHSA(unittest.TestCase):
+    def test_is_the_heirs_income_for_the_year_and_no_hsa_after(self):
+        model, kim, pat = _household()
+        HealthSavingsAccount(pat, balance=100_000, growth_pct=0)
+        filed = _return(model, kim)
+        self.assertAlmostEqual(filed.agi, 100_000)
+        self.assertAlmostEqual(filed.other_income_by_source["hsa"], 100_000)
+        self.assertAlmostEqual(filed.federal_tax, 13_170)
+        self.assertEqual(sum(filed.penalties.values()), 0)
+        self.assertEqual(model.registries.hsa_accounts.get_all_items(), [])
+        self.assertFalse(any(isinstance(agent, HealthSavingsAccount) for agent in model.agents))
+        self.assertEqual(model.registries.accounts_by_kind.get_items(HealthSavingsAccount.kind), [])
+        self.assertEqual(model.run().model_frame["HSA Balance"].iloc[-1], 0)
+        self.assertAlmostEqual(kim.bank_account_balance, 100_000 - 13_170)
+
+    def test_gets_no_more_employer_money(self):
+        model, kim, pat = _household(end=2028)
+        HealthSavingsAccount(pat, balance=10_000, employer_contribution_annual=1_000, growth_pct=0)
+        model.run()
+        self.assertAlmostEqual(kim.bank_account_balance, 11_000)  # January's 1,000 came before the death
+
+    def test_leaves_the_heirs_own_alone(self):
+        model, kim, pat = _household()
+        own = HealthSavingsAccount(kim, balance=5_000, growth_pct=0)
+        HealthSavingsAccount(pat, balance=10_000, growth_pct=0)
+        model.run()
+        self.assertEqual((kim.hsas, own.balance), ([own], 5_000))
+
+    def test_an_empty_one_ends_too(self):
+        model, kim, pat = _household()
+        HealthSavingsAccount(pat, balance=0, growth_pct=0)
+        model.run()
+        self.assertEqual((kim.hsas, kim.bank_account_balance), ([], 0))
+
+    def test_a_spouse_takes_it_over_but_not_one_left_to_a_child(self):
+        model, kim, pat = _household()
+        lee = _person(kim.family, "Lee", "1950-01")
+        pat.get_married(lee)
+        taken_over = HealthSavingsAccount(pat, balance=30_000, growth_pct=0)
+        left_to_kim = HealthSavingsAccount(pat, balance=20_000, growth_pct=0)
+        left_to_kim.beneficiary = kim
+        self.assertAlmostEqual(_return(model, kim).agi, 20_000)
+        self.assertEqual(_return(model, lee).agi, 0)
+        self.assertEqual((lee.hsas, taken_over.balance, kim.hsas), ([taken_over], 30_000, []))
+        amounts = [e.amount for e in model.event_log.list if "designated" in (e.cause or "")]
+        self.assertEqual(amounts, [20_000])
 
 
 class TestTheRestOfTheYearsMinimum(unittest.TestCase):
