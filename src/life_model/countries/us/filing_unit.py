@@ -35,6 +35,8 @@ from .income_rules import (
     CAPITAL_LOSS_DEDUCTION_SOURCE,
     US_TAX_CURRENCY,
     early_distributions,
+    federal_deductions_by_month,
+    ledger_fica_wages,
     ledger_ordinary_taxable,
     ledger_preferential_income,
     ledger_retirement_income,
@@ -48,6 +50,7 @@ from .income_rules import (
 from .profile import us_profile, us_record
 from .tax.deductions import additional_standard_deduction, charitable_deduction, salt_cap, senior_deduction
 from .tax.federal import FilingStatus, capital_loss_limit, get_federal_standard_deduction
+from .tax.fica import medicare_tax, social_security_tax
 from .tax.household import (
     SE_DEDUCTION_SOURCE,
     DeductionPlan,
@@ -63,6 +66,7 @@ from .tax.household import (
 )
 from .tax.net_operating_loss import net_operating_loss_deduction
 from .tax.return_record import TaxReturn, build_tax_return
+from .tax.self_employment import self_employment_tax
 from .tax.state import StateHousehold, StateMember, StateTaxDetail
 from .tax.tax import TaxesDue, compute_taxes
 
@@ -484,21 +488,31 @@ class USFilingUnit:
         totals[IncomeType.PRETAX_DISTRIBUTION] += additional_income
         return totals
 
-    @staticmethod
-    def _state_member(member: "Person", year: int, draw: float) -> StateMember:
-        """``member`` as the state packs read them, with their part of a prospective pre-tax ``draw``."""
+    def _state_member(self, member: "Person", year: int, draw: float, business: float) -> StateMember:
+        """``member`` as the state packs read them, with their part of a prospective pre-tax ``draw`` and their
+        ``business`` profit under self-employment tax."""
         income = member.income.totals_by_type()
         early = early_distributions(member)
         if draw > 0:
             income[IncomeType.PRETAX_DISTRIBUTION] = income.get(IncomeType.PRETAX_DISTRIBUTION, 0.0) + draw
             if member.age_years_fractional < federal_retirement_age(member.model.config):
                 early["withdrawal"] = early.get("withdrawal", 0.0) + draw
+        deductions: dict[str, float] = {}
+        for kinds in federal_deductions_by_month(member.income).values():
+            for kind, amount in kinds.items():
+                deductions[kind] = deductions.get(kind, 0.0) + amount
+        wages = max(0.0, ledger_fica_wages(member.income))
+        payroll_tax = social_security_tax(wages, self.config) + medicare_tax(wages, self.filing_status, self.config)
+        if business > 0:
+            payroll_tax += self_employment_tax(business, wages, self.config).total
         return StateMember(
             member.age_in(year),
             ledger_retirement_income(member.income) + draw,
             getattr(member, "birth_year", None),
             income=income,
             early_distributions=early,
+            federal_deductions=deductions,
+            payroll_tax=payroll_tax,
         )
 
     def state_income_tax_due(
@@ -564,11 +578,16 @@ class USFilingUnit:
         counts = dependent_counts(self)
         year = self.members[0].model.year
         draws = self._prospective_withdrawal_allocation(additional_income) if additional_income > 0 else {}
+        agi = self.agi(ordinary_bump + additional_preferential)
         household = StateHousehold(
-            federal_agi=self.agi(ordinary_bump + additional_preferential),
+            federal_agi=agi,
             children=counts["ctc"],
             other_dependents=counts["other"],
-            members=tuple(self._state_member(m, year, draws.get(m.unique_id, 0.0)) for m in self.members),
+            members=tuple(
+                self._state_member(m, year, draws.get(m.unique_id, 0.0), business)
+                for m, business in zip(self.members, se_profits(self), strict=True)
+            ),
+            federal_senior_deduction=senior_deduction(self.members, self.filing_status, agi, year, self.config),
         )
         return regions.state_tax_detail(
             self,

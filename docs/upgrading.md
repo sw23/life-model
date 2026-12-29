@@ -107,6 +107,27 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   investment income, and a couple's limits go by the older spouse.
 - **A withdrawal sized in December** counts toward the state's retirement exclusion while it is sized. In Michigan it was
   sized as if the state taxed it, so a little more was withdrawn than the year needed.
+- **Pay deferred into a 401(k)** is taxed by Pennsylvania, which allows no deduction for it, and is part of the pay its
+  withholding is figured on. On $90,000 of pay with $20,000 deferred the tax was $614 too low.
+- **Federal deductions a state does not allow** are added back to its income: a traditional IRA contribution, half of
+  self-employment tax and a net capital loss in Pennsylvania, New Jersey and Massachusetts (which lets $2,000 of the loss
+  offset interest and dividends), HSA contributions in California and New Jersey, the employer's too in California,
+  and student loan interest in New Jersey. A sole proprietor with $60,000 of profit in Pennsylvania pays $130 more.
+- **A sole proprietor's own retirement plan** is not deducted by Pennsylvania and Massachusetts, nor a SEP IRA by New
+  Jersey, which does allow a solo 401(k). A SEP contribution of $11,152 lowered Pennsylvania's tax by $342.
+- **Massachusetts** has the $6,800 exemption of a head of household, $1,000 for each dependent, $700 for each filer of 65
+  or over, and the deduction of up to $2,000 a person of Social Security and Medicare tax. A head of household with two
+  children and $60,000 of wages pays $2,460 instead of $2,780. Short-term gains are taxed at 8.5%, not 5%, and the
+  exemptions on a separate return no longer reach interest, dividends and gains.
+- **Missouri** taxes qualified dividends, which were left out together with capital gains: $564 on $12,000. Its standard
+  deduction has the federal addition at 65, worth $94 to a single filer.
+- **Arizona** leaves out a quarter of a long-term gain, and subtracts the federal deduction for seniors: $250 less tax on
+  a gain of $40,000, and $150 less for someone of 67 with $60,000 of wages.
+- **Illinois** has its exemption for each dependent, and $1,000 for each filer of 65 or over: a couple with three
+  children pays $423 less. It taxes municipal interest, $446 on $9,000.
+- **A qualifying surviving spouse** no longer gets a couple's state amounts in Arizona, Georgia, Illinois, Massachusetts,
+  Michigan, Missouri, New Jersey and Virginia. With one child and $90,000 of wages, Georgia's tax rises from $3,218 to
+  $3,841. In California they get both personal exemption credits.
 - **A specified service business** (`sstb: true` on a self-employed job: health, law, accounting, consulting and the
   like) loses its qualified business income deduction as taxable income passes the year's threshold ($201,750, or
   $403,500 on a joint return, in 2026), and gets none of it, nor the $400 minimum, above the range. The flag was

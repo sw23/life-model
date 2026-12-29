@@ -156,7 +156,15 @@ def _income_tax_withheld_usd(job: "Job", pay: Pay) -> WithheldTax:
     federal = federal_withholding(pay.regular, policy, w4_status(status), config)
     federal += supplemental_withholding(pay.supplemental, pay.prior_supplemental, config)
     state = owner.state
-    state_tax = state_withholding_monthly(pay.regular, pay.supplemental, status, state, config)
+    state_tax = state_withholding_monthly(
+        pay.regular,
+        pay.supplemental,
+        status,
+        state,
+        config,
+        # A deferral is payroll wages but not taxable wages; everything else is both or neither.
+        deferred=max(0.0, pay.payroll_wages - pay.regular - pay.supplemental),
+    )
     return WithheldTax(
         national=PayrollItem(
             FEDERAL, federal, system="US", sink="IRS: federal income tax", description="federal income tax withheld"
