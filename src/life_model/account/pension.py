@@ -11,7 +11,7 @@ from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..model import snap_money
 from ..people.person import Person
-from ..tax.income import IncomeType
+from ..tax.income import UNTAXED_PENSION_PAYMENTS, IncomeType
 
 #: How a pension's income entries describe the payment (``IncomeEntry.attributes``).
 _PERIODIC = MappingProxyType({"payment": "periodic"})
@@ -416,6 +416,7 @@ class Pension(Benefit):
             # deposit goes to its pre-tax bucket; a rollover is not a contribution against the year's room).
             account = self.rollover_account
             account.deposit(amount)
+            self.person.income.add_memo(UNTAXED_PENSION_PAYMENTS, amount, currency=self.currency)
             self.model.ledger.post(
                 amount,
                 FlowKind.BENEFIT,
@@ -427,6 +428,7 @@ class Pension(Benefit):
         else:
             taxable = max(0.0, amount - self.remaining_basis)
             self.person.income.add(IncomeType.PENSION, taxable, source="pension", origin=self, attributes=_LUMP_SUM)
+            self.person.income.add_memo(UNTAXED_PENSION_PAYMENTS, amount - taxable, currency=self.currency)
             self.person.receive_cash(
                 amount, source=f"{self.company} pension", kind=FlowKind.BENEFIT, cause=cause, currency=self.currency
             )

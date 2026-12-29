@@ -287,7 +287,7 @@ def form_1040_lines(r: "TaxReturn") -> dict[str, float]:
         "3b": r.ordinary_dividends,
         "4a": r.ira_distributions_gross,
         "4b": r.ira_distributions_taxable,
-        "5a": r.pensions_and_annuities,
+        "5a": r.pensions_and_annuities_gross,
         "5b": r.pensions_and_annuities,
         "6a": r.social_security_gross,
         "6b": r.social_security_taxable,

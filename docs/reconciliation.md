@@ -95,7 +95,7 @@ Every `TaxReturn` field maps onto the year's lines, and each credit has its own 
 
 | Item | Lines |
 |---|---|
-| Wages, interest, dividends, IRA / pension / Social Security, capital gains | 1040 lines 1a-7a; Schedules B and D |
+| Wages, interest, dividends, IRA / pension / Social Security, capital gains | 1040 lines 1a-7a (401(k)s on 5a and 5b, with the pensions and annuities); Schedules B and D |
 | Taxable dependent care benefits (FSA over the exclusion) | 1040 line 1e; Form 2441 line 26; W-2 box 10 |
 | Schedule C profit, self-employment tax and its deductible half | Schedule 1 lines 3, 15; Schedule C line 31; Schedule SE lines 2-13; Schedule 2 line 4 (and the Additional Medicare Tax on SE income, Form 8959 Part II) |
 | SEP / solo 401(k) deduction | Schedule 1 line 16 |

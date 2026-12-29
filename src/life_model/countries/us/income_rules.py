@@ -47,6 +47,7 @@ __all__ = [
     "STATE_EXEMPT_TYPES",
     "STUDENT_LOAN_INTEREST_SOURCE",
     "UNTAXED_DISTRIBUTIONS",
+    "UNTAXED_PLAN_DISTRIBUTIONS",
     "US_TAX_CURRENCY",
     "add_deduction",
     "early_distributions",
@@ -91,9 +92,12 @@ CAPITAL_LOSS_CARRYFORWARD_SOURCE = "capital_loss_carryforward"
 #: The source of the student loan interest deduction (Schedule 1 line 21), posted as negative ordinary income.
 STUDENT_LOAN_INTEREST_SOURCE = "student_loan_interest"
 
-#: The ledger memo (:meth:`~life_model.tax.income.IncomeLedger.add_memo`) of what 401(k)s and IRAs paid out untaxed: Roth
-#: money, after-tax contributions and nondeductible basis. The saver's credit counts it (Form 8880 line 4).
+#: The ledger memo (:meth:`~life_model.tax.income.IncomeLedger.add_memo`) of what IRAs paid out untaxed: Roth money
+#: and nondeductible basis (line 4a of Form 1040). The saver's credit counts it (Form 8880 line 4).
 UNTAXED_DISTRIBUTIONS = "untaxed_retirement_distributions"
+
+#: The same for 401(k)s: Roth money and after-tax contributions (line 5a).
+UNTAXED_PLAN_DISTRIBUTIONS = "untaxed_plan_distributions"
 
 #: The ledger memo of the untaxed distributions the saver's credit leaves out (IRC §25B(d)(2)(C)): what inherited accounts
 #: paid out of the owner's after-tax or Roth money, and the nondeductible basis in a Roth conversion.

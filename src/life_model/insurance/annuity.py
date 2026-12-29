@@ -15,7 +15,7 @@ from ..model import Event, EventKind, LifeModel, LifeModelAgent, month_index, pa
 from ..mortality_table import MortalityTable, monthly_hazard, mortality_table_for
 from ..people.person import GenderAtBirth, Person
 from ..situs import assign_situs
-from ..tax.income import IncomeType
+from ..tax.income import UNTAXED_PENSION_PAYMENTS, IncomeType
 
 if TYPE_CHECKING:
     from ..config.financial_config import FinancialConfig
@@ -698,6 +698,7 @@ class Annuity(LifeModelAgent):
         self.basis = max(0.0, self.basis - (net_withdrawal - taxable))
         self.balance -= withdrawal_amount
         self._tax_distribution(taxable)
+        self.person.income.add_memo(UNTAXED_PENSION_PAYMENTS, net_withdrawal - taxable, currency=self.currency)
 
         self.person.receive_cash(
             net_withdrawal, source="annuity withdrawal", kind=FlowKind.WITHDRAWAL, from_account=self
@@ -902,6 +903,7 @@ class Annuity(LifeModelAgent):
         excluded = min(payout * self.exclusion_ratio, self.basis)
         self.basis -= excluded
         taxable_portion = payout - excluded
+        self.person.income.add_memo(UNTAXED_PENSION_PAYMENTS, excluded, currency=self.currency)
         if taxable_portion > 0:
             income_type = IncomeType.PENSION if self.qualified else IncomeType.ORDINARY
             self.person.income.add(income_type, taxable_portion, source="annuity", origin=self)
@@ -950,7 +952,9 @@ class Annuity(LifeModelAgent):
         self.stat_surrender_charges_paid += surrender_charge
 
         # The gain over basis is ordinary income (a loss is not deducted).
-        self._tax_distribution(max(0.0, net_value - self.basis))
+        gain = max(0.0, net_value - self.basis)
+        self._tax_distribution(gain)
+        self.person.income.add_memo(UNTAXED_PENSION_PAYMENTS, net_value - gain, currency=self.currency)
         self.basis = 0.0
         self.person.receive_cash(net_value, source="annuity surrender", kind=FlowKind.WITHDRAWAL, from_account=self)
         self.model.ledger.post(
@@ -1070,6 +1074,7 @@ class Annuity(LifeModelAgent):
                 gain = max(0.0, self.balance - self.basis)
                 if gain > 0:
                     inheritor.income.add(IncomeType.ORDINARY, gain, source="annuity_death_benefit", origin=self)
+                inheritor.income.add_memo(UNTAXED_PENSION_PAYMENTS, self.balance - gain, currency=self.currency)
                 inheritor.receive_cash(
                     self.balance,
                     source=f"{owner.name}'s annuity death benefit",

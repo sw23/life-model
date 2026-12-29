@@ -66,6 +66,12 @@ class IncomeType(Enum):
     SELF_EMPLOYMENT = "self_employment"
 
 
+#: The memo (:meth:`IncomeLedger.add_memo`) of what pensions and annuities paid out that no income entry shows: the
+#: after-tax money coming back in an annuity's payments or a pension's lump sum, and a lump sum rolled over. A tax return
+#: that reports the whole payment beside its taxable part reads it (the U.S.: line 5a of Form 1040).
+UNTAXED_PENSION_PAYMENTS = "untaxed_pension_payments"
+
+
 def legacy_currency() -> str | None:
     """The currency of the registered system whose returns answer to the two-part ``tax_returns`` keys
     (:func:`~life_model.tax_returns.legacy_return_system`: the U.S. dollar), or None without one."""
@@ -190,7 +196,7 @@ class IncomeLedger:
         #: ``"iso_spread"``, the bargain element of incentive stock options exercised and held (a U.S. minimum tax
         #: adjustment), ``"dependent_care_benefits"``, benefits left out of wages (W-2 box 10; the U.S. return adds
         #: back any part over the Form 2441 exclusion), and ``"untaxed_retirement_distributions"``, the untaxed part of
-        #: what retirement accounts paid out (the U.S. saver's credit counts it).
+        #: what IRAs paid out (the U.S. saver's credit counts it), and :data:`UNTAXED_PENSION_PAYMENTS`.
         self.memos: dict[str, float] = {}
         #: What the legacy system's return sees of the entries, when a person's year crosses a border
         #: (:class:`~life_model.countries.us.cross_border.USIncomeView`): called on the entries (in the legacy
@@ -210,9 +216,12 @@ class IncomeLedger:
         """Record that ``entries`` changed outside :meth:`append` (bumps :attr:`version`)."""
         self.version += 1
 
-    def add_memo(self, name: str, amount: float) -> None:
-        """Add ``amount`` to this year's memo ``name`` (:attr:`memos`)."""
+    def add_memo(self, name: str, amount: float, *, currency: str | None = None) -> None:
+        """Add ``amount`` to this year's memo ``name`` (:attr:`memos`), converted from ``currency`` (None: as it is) to
+        the :attr:`legacy_currency` at this month's rate."""
         if amount:
+            if currency is not None and self.legacy_currency not in (None, currency) and self.fx is not None:
+                amount = self.fx.convert(amount, currency, self.legacy_currency)
             self.memos[name] = self.memos.get(name, 0.0) + amount
             self.version += 1
 
