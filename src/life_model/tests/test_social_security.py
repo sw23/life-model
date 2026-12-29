@@ -147,9 +147,11 @@ class TestSocialSecurity(unittest.TestCase):
         self.assertEqual(5052, ss.get_aime())
 
         # Make sure PIA matches the example data
-        self.assertEqual(2263.30, ss.get_pia(2023))
+        self.assertEqual(2263.30, ss.primary_insurance_amount(2023))
+        # A check is in whole dollars: 2,263.30 x 70% = 1,584.31
+        self.assertEqual(2263, ss.get_pia(2023))
         ss.withdrawal_start_age = 62
-        self.assertEqual(1584.31, ss.get_pia(2023))
+        self.assertEqual(1584, ss.get_pia(2023))
 
     def test_get_aime_caseB(self):
         model = LifeModel(start_year=1983)
@@ -177,7 +179,8 @@ class TestSocialSecurity(unittest.TestCase):
         self.assertEqual(10503, ss.get_aime())
 
         # Make sure PIA matches the example data
-        self.assertEqual(3627.10, ss.get_pia(2023))
+        self.assertEqual(3627.10, ss.primary_insurance_amount(2023))
+        self.assertEqual(3627, ss.get_pia(2023))
 
     def test_get_early_delayed_pia(self):
         model = LifeModel(start_year=1983)
@@ -456,8 +459,7 @@ class TestEarningsOverTheWageBase(unittest.TestCase):
     """Earnings count toward benefits up to each year's wage base (20 CFR 404.211(d)(3), 42 U.S.C. 415(e)(1)).
 
     Born 15 June 1962 with $300,000 a year from 1985 to 2023: the 35 highest indexed bases give an AIME of $13,100, a PIA
-    of $3,849.10 at 62 in 2024, and $4,055.70 in 2026 after increases of 2.5% and 2.8%. The engine rounds the AIME to
-    the nearest dollar, not down (42 U.S.C. 415(b)(1)), which can add $1 to it and a dime or two to the PIA.
+    of $3,849.10 at 62 in 2024, and $4,055.70 in 2026 after increases of 2.5% and 2.8%.
     """
 
     HISTORY = tuple((year, 300_000) for year in range(1985, 2024))
@@ -471,9 +473,9 @@ class TestEarningsOverTheWageBase(unittest.TestCase):
         claim = self._claim(list(self.HISTORY))
         amounts = {income.year: income.amount for income in claim.income_history}
         self.assertEqual((amounts[1985], amounts[2015], amounts[2023]), (39600, 118500, 160200))
-        self.assertAlmostEqual(claim.get_aime(), 13100, delta=1)
-        self.assertAlmostEqual(claim.primary_insurance_amount(2024), 3849.1, delta=0.25)
-        self.assertAlmostEqual(claim.primary_insurance_amount(2026), 4055.7, delta=0.25)
+        self.assertEqual(claim.get_aime(), 13100)
+        self.assertEqual(claim.primary_insurance_amount(2024), 3849.1)
+        self.assertEqual(claim.primary_insurance_amount(2026), 4055.7)
 
     def test_a_year_entered_twice_is_capped_once(self):
         claim = self._claim([(2020, 100_000), (2020, 100_000)])
@@ -511,8 +513,8 @@ class TestEarningsOverTheWageBase(unittest.TestCase):
             amounts = {income.year: income.amount for income in claim.income_history}
             self.assertEqual((amounts[1995], amounts[2015]), (61200, 118500))
             # At the base in every year from 1985: through 2025, and from January 2027 with 2026 and its COLA of 3.6% too.
-            self.assertAlmostEqual(claim.primary_insurance_amount(2026), 4071.8, delta=0.25)
-            self.assertAlmostEqual(claim.primary_insurance_amount(2027), 4231.1, delta=0.25)
+            self.assertEqual(claim.primary_insurance_amount(2026), 4071.8)
+            self.assertEqual(claim.primary_insurance_amount(2027), 4231.1)
 
 
 class TestSocialSecurityFollowsTheEconomy(unittest.TestCase):
@@ -551,12 +553,16 @@ class TestSocialSecurityFollowsTheEconomy(unittest.TestCase):
         from ..insurance.social_security import get_avg_wage_index, get_bend_points
 
         economy = self.model.economy
-        last = self.ss.last_bend_points_year
-        bp0, bp1 = self.ss.bend_points[last]
-        year = last + 3
-        ratio = get_avg_wage_index(year - 2, self.model.config, economy=economy) / get_avg_wage_index(
-            last - 2, self.model.config, economy=economy
-        )
-        projected = get_bend_points(year, self.model.config, economy=economy)
-        self.assertAlmostEqual(projected[0], bp0 * ratio, places=6)
-        self.assertAlmostEqual(projected[1], bp1 * ratio, places=6)
+        # 42 U.S.C. 415(a)(1)(B): $180 and $1,085 of 1979 by the index two years before, to the nearest dollar.
+        for year in (self.ss.last_bend_points_year + 1, self.ss.last_bend_points_year + 3):
+            index = get_avg_wage_index(year - 2, self.model.config, economy=economy) / self.ss.avg_wage_index[1977]
+            projected = get_bend_points(year, self.model.config, economy=economy)
+            self.assertEqual(projected, (int(180 * index + 0.5), int(1085 * index + 0.5)))
+
+    def test_bend_points_without_an_economy_grow_from_the_last_published(self):
+        from ..insurance.social_security import get_bend_points
+
+        config = FinancialConfig()
+        self.assertEqual(get_bend_points(2030, config), (1340, 8077))
+        config.apply_scenario("growth", {"social_security": {"long_run_bend_point_increase": 4.0}})
+        self.assertEqual(get_bend_points(2029, config), (1449, 8736))  # x 1.0816: 1,449.34 and 8,736.08

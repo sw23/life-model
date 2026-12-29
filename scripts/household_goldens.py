@@ -1360,7 +1360,7 @@ def rmd(balance: float, age: int) -> float:
 #: benefit the engine's SSA formula pays for the spec's earnings records (that formula is verified
 #: against SSA's own worked examples in test_social_security). Each year's spec is a separate
 #: household (same ages, so different birth years and benefits). Pat's $30,000 is over the wage base in 1978-1981.
-RETIREE_BENEFITS = {2024: 52392.00, 2025: 53654.40, 2026: 55478.40}
+RETIREE_BENEFITS = {2024: 52380.00, 2025: 53640.00, 2026: 55464.00}
 
 
 def households(year: int) -> dict[str, dict]:

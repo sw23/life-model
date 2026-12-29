@@ -250,6 +250,27 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   In Python, `SocialSecurity.months_withheld` is read-only and counts the months in `SocialSecurity.months_charged`.
 - **Wages of the year of a claim** raise the benefit from the next January. They counted at once: a $150,000 job in 2026 raised
   a check claimed that October from $2,039 to $2,133, and a spouse's benefit on that record rose every month.
+- **Delayed credits of the year of a Social Security claim** count from the next January, or from 70. They were paid from the
+  first check: with $3,000 at full retirement age in June 2025, a claim in December 2027 pays $3,380 that month and $3,600
+  from January, cost-of-living adjustments aside. For births before 1943 the credit is the one of the birth year, 6.5% to
+  7.5% a year for 1937 to 1942, not 8%.
+- **A Social Security claim before the 40th credit** starts in the quarter the 40th credit belongs to. It started the next
+  January, reduced for good for all the months since the claim: a claim at 62 by someone insured at 64 pays $833 a month,
+  not $719. Delayed credits need insured months too: someone insured eight months before their claim at 68 gets eight,
+  not sixteen.
+
+  In Python, `SocialSecurity.claim_period` is still the month claimed for, `entitlement_period` is the first month of the
+  own benefit, and `claim_adjustment` takes a month.
+- **The spousal benefit** (`spousal_benefit: true`) counts the person's own delayed credits. Someone with $1,000 of their
+  own at full retirement age who claims at 70, $1,280, is topped up to half the other's $3,000, $1,500. The credits were paid
+  on top, $1,780.
+- **A birth on January 1** (`birth_day: 1`) counts as reaching 60 and 62 in the year before, for the wages a benefit is
+  indexed to, its formula and its first cost-of-living adjustment, as it already did for full retirement age. For one birth
+  year the check is up to $54 higher, for another up to $55 lower.
+- **Social Security rounding** is the law's. A check is in whole dollars, where it was in cents: $1,888, not $1,888.65. Average
+  monthly earnings are cut down to the dollar, not rounded to the nearest, the formula's bend points of later years are
+  whole dollars, and a dime is no longer lost now and then in a cost-of-living adjustment. Most benefits fall by less than
+  $2 a month.
 - **A worker who dies before 62** leaves the benefit the law figures as of the year of the death. It was figured as if
   they had lived to 62: a short record left nothing, and a long one too much, with wages projected to that year. Now one
   credit is enough for each year after that of age 21 and before the death (at least 6), earnings are averaged over those

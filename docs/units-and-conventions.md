@@ -146,7 +146,8 @@ Defaults differ between the spec and the core: the spec's spending `growth_pct` 
   rest of the first year, `age + 1` the year after). An event `at: {age: A}` fires in the month the
   person turns `A` (see [Ages](#ages) below).
 - `retirement_age` may be fractional (`59.5`); every job stops after the paycheck of the month it is
-  reached. Social Security claiming (`claim_age`, 62-70) defaults to the retirement age. A widow(er)'s
+  reached. Social Security claiming (`claim_age`, 62-70) defaults to the retirement age, and a claim before the
+  40th credit waits for the quarter of that credit. A widow(er)'s
   benefit does not wait for that claim: it starts the month after the death, or at 60 (`survivor_claim_age` puts it
   off), if both spouses have a `social_security` entry.
 - Years are inclusive: a run covers `start_year` (from `meta.start`'s month, default January)
@@ -226,7 +227,8 @@ rule counts the months a person has an age throughout: Social Security retiremen
 the first month the person is 62 throughout, the birth month for a birthday on the 1st or 2nd and
 the month after otherwise (the month after when the day is not given), and a person born on the 1st
 reaches full retirement age and 70 in the month before the birth month (born on January 1st: the
-previous birth year's full retirement age).
+previous birth year's full retirement age, and 60 and 62 in the year before, for the wages and the formula of the
+benefit).
 
 | API | Meaning |
 | --- | --- |
@@ -263,7 +265,7 @@ children's ages for the credits. The qualified charitable distribution's 70½ is
 | Investments | Growth at the month's rate (401k, IRAs, HSA, brokerage, 529, trusts, annuities), an allocation's blend drifting with the classes' returns, net of the expense ratio | Allocations rebalance at year end; a DAF's growth, fee and grant; the legacy yearly HSA employer contribution at year start (while employed) |
 | Brokerage dividends | Quarterly (March, June, September, December), or monthly (`accounts.brokerage.dividend_frequency`) | |
 | Bank interest | Monthly | |
-| Social Security, pensions, annuities | One payment a month (from the claim or eligibility month; a spousal benefit once both spouses claim; earnings-test withholding, from the checks after the test, takes whole checks); a pension's lump sum in its start month | Pension COLA and service credit at year end; Social Security's PIA (with COLAs, on the earnings through the year before) is set once a year, and the early reduction again at FRA after months the earnings test charged; the earnings test at year end, or at FRA in that year |
+| Social Security, pensions, annuities | One payment a month (from the claim or eligibility month; Social Security in whole dollars, each benefit cut down; a spousal benefit once both spouses claim; earnings-test withholding, from the checks after the test, takes whole checks); a pension's lump sum in its start month | Pension COLA and service credit at year end; Social Security's PIA (with COLAs, on the earnings through the year before) is set once a year, the early reduction again at FRA after months the earnings test charged, and the delayed credits of the year of the claim count from the next January or from 70; the earnings test at year end, or at FRA in that year |
 | RMDs | A twelfth of the year's RMD; at most what the RMD still lacks after the year's other distributions: from any of the owner's traditional IRAs for an IRA, of pre-tax money from that plan for a 401(k) | The amount is set at year start from the prior year-end balance, less any qualified charitable distribution made then (owner 70½ by exact age); a run that starts mid-year takes the twelfths of the months it simulates |
 | Inherited IRAs (10-year rule) | Growth | The year's even-spread distribution at year start |
 | Healthcare | Medical costs (capped by a health policy's deductible, coinsurance and out-of-pocket maximum over the calendar year), Medicare premiums (from 65), long-term-care costs while in care; disability benefits after the elimination period | LTC: the onset hazard is drawn each month and an episode lasts whole months (a twelfth of the setting's yearly cost each month; with `healthcare.medicaid`, Medicaid pays once countable assets are spent down); the insurance claim is filed at year end, or at death |

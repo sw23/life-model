@@ -2756,8 +2756,8 @@ class SocialSecurity(SpecModel):
     )
     spousal_benefit: bool = spec_field(
         False,
-        description="Pay the spousal benefit once both spouses claim: half the spouse's PIA less the person's own, "
-        "reduced for each month before full retirement age.",
+        description="Pay the spousal benefit once both spouses claim: half the spouse's PIA less the person's own "
+        "(with its delayed credits), reduced for each month before full retirement age.",
         core="SocialSecurity.spousal_benefit",
     )
     fra_from_birth_year: bool = spec_field(

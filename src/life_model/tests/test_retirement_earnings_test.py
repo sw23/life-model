@@ -6,8 +6,8 @@
 """The retirement earnings test (42 U.S.C. 403(b), (f), 402(q)(7); 20 CFR 404.412, 404.415, 404.430-404.435), and the year
 from which earnings count in a benefit (42 U.S.C. 415(f)(2)(D); 20 CFR 404.211(b)(2)).
 
-The expected amounts are worked by hand from each year's published figures, with no price or wage growth after them. The law
-pays whole dollars where the model pays cents: a check the law gives in dollars is compared by its dollars.
+The expected amounts are worked by hand from each year's published figures, with no price or wage growth after them. Every
+check is in whole dollars (42 U.S.C. 415(g)).
 """
 
 import unittest
@@ -87,9 +87,9 @@ class TestGraceYear(unittest.TestCase):
         # December 2026 (3.6%) 2,590 x 75.4167% = 1,953.29.
         claims, checks = _run([_person("a", "1963-06", 63 + 1 / 12, jobs=[_job(120_000, end="2026-06")],
                                        pia_override_monthly=2500)], 2030)  # fmt: skip
-        self.assertEqual(checks["a", 2026, 7], 1885.42)
-        self.assertEqual(_withheld(checks, 1953.29, "a", 2027), 0)
-        self.assertEqual(checks["a", 2030, 7], 1953.29)  # no months to give back at full retirement age
+        self.assertEqual(checks["a", 2026, 7], 1885)
+        self.assertEqual(_withheld(checks, 1953, "a", 2027), 0)
+        self.assertEqual(checks["a", 2030, 7], 1953)  # no months to give back at full retirement age
         self.assertEqual(claims["a"].grace_year, 2026)
 
     def test_months_of_work_are_charged_and_small_pay_is_not_work(self):
@@ -111,11 +111,11 @@ class TestGraceYear(unittest.TestCase):
 
     def test_only_the_first_such_year_has_it(self):
         # Idle from July 2026: the grace year. Work from January to June 2027 is judged by the year's earnings:
-        # (60,000 - 25,560) / 2 = 17,220, from the first check of 1,953.29 on, whether or not they worked in that month.
+        # (60,000 - 25,560) / 2 = 17,220, from the first check of 1,953 on, whether or not they worked in that month.
         jobs = [_job(120_000, end="2026-06"), _job(120_000, start="2027-01", end="2027-06")]
         claims, checks = _run([_person("a", "1963-06", 63 + 1 / 12, jobs=jobs, pia_override_monthly=2500)], 2028)
         self.assertEqual(claims["a"].months_charged, [(2027, m) for m in range(1, 10)])
-        self.assertEqual(_withheld(checks, 1953.29, "a", 2028), 17_220)
+        self.assertEqual(_withheld(checks, 1953, "a", 2028), 17_220)
 
     def test_a_year_without_excess_earnings_uses_it_up(self):
         # Little work in 2026; the job that ends in June 2027 gets the yearly test.
@@ -140,9 +140,9 @@ class TestGraceYear(unittest.TestCase):
         ]
         death = {"action": "die", "person": "a", "at": {"year": 2026, "month": 5}}
         claims, checks = _run(people, 2027, death)
-        self.assertEqual(checks["b", 2026, 12], 2389.2)
+        self.assertEqual(checks["b", 2026, 12], 2389)
         self.assertEqual(claims["b"].months_charged, [(2026, 6), (2026, 7), (2026, 8)])
-        self.assertAlmostEqual(_withheld(checks, checks["b", 2027, 12], "b", 2027), 3 * 2389.2, places=2)
+        self.assertEqual(_withheld(checks, checks["b", 2027, 12], "b", 2027), 3 * 2389)
 
     def test_the_year_of_full_retirement_age_has_the_higher_monthly_amount(self):
         # Full retirement age, 66 and 10 months, in October 2026. A twelfth of $65,160 is $5,430.
@@ -166,17 +166,17 @@ class TestMonthsGivenBack(unittest.TestCase):
         claims, checks = self._worker(24_000, 2023)
         self.assertEqual(claims["a"].months_withheld, 10)
         # 35 months early of the PIA of 2026: 918.
-        self.assertEqual(int(checks["a", 2026, 11]), 918)
+        self.assertEqual(checks["a", 2026, 11], 918)
 
     def test_the_year_of_full_retirement_age(self):
         # Every check from January 2021 to September 2024 is charged: 45 months, so nothing is early.
         claims, checks = self._worker(150_000, 2024)
         self.assertEqual(claims["a"].months_withheld, 45)
-        self.assertEqual(int(checks["a", 2026, 11]), 1140)
+        self.assertEqual(checks["a", 2026, 11], 1140)
 
     def test_no_more_is_withheld_than_the_checks_before_full_retirement_age(self):
         # Born November 1958 (full retirement age July 2025), from January 2022, PIA $1,500 in 2021. For 2025 at most the six
-        # checks before July at the reduced amount: 6 x 1,415 = 8,490 in the law's dollars, not at the raised amount.
+        # checks before July at the reduced amount: 6 x 1,415 = 8,490, not at the raised amount.
         claims, checks = _run([_person("a", "1958-11", 63 + 2 / 12, 2021, jobs=[_job(300_000, end=2025)],
                                        pia_override_monthly=1500)], 2029, start=2021)  # fmt: skip
         pia = claims["a"].primary_insurance_amount
@@ -184,9 +184,9 @@ class TestMonthsGivenBack(unittest.TestCase):
         self.assertEqual(int(reduced), 1415)
         # Every check before July 2025 is due back, so what is paid in the end is the checks from then on, unreduced.
         self.assertEqual(claims["a"].months_withheld, 42)
-        self.assertEqual(checks["a", 2029, 12], pia(2029))
+        self.assertEqual(checks["a", 2029, 12], int(pia(2029)))
         paid = sum(checks.values())
-        self.assertAlmostEqual(paid, 6 * pia(2025) + sum(12 * pia(year) for year in range(2026, 2030)), delta=0.5)
+        self.assertEqual(paid, 6 * int(pia(2025)) + sum(12 * int(pia(year)) for year in range(2026, 2030)))
 
     def test_the_spouses_benefit_gets_its_months_back(self):
         # Blake's pay takes every check from August 2026, the first month of 62 throughout, to full retirement age in
@@ -197,8 +197,8 @@ class TestMonthsGivenBack(unittest.TestCase):
         ]
         claims, checks = _run(people, 2035)
         self.assertEqual(claims["b"].months_withheld, 59)
-        # With the COLA of 2026 (3.6%): half of 3,108.
-        self.assertEqual(checks["b", 2035, 12], 1554)
+        # With the COLA of 2026 (3.6%): 621.60, and half of 3,108 less that, 932.40, each in whole dollars.
+        self.assertEqual(checks["b", 2035, 12], 621 + 932)
 
     def test_a_survivors_months_before_62_are_given_back_at_62(self):
         # Entitled from 60 in July 2026, 84 months before 67. Work to the end of 2027 takes 18 months, given back at 62 in
@@ -220,7 +220,7 @@ class TestEarningsOfTheClaimYear(unittest.TestCase):
     HISTORY = dict.fromkeys(range(1995, 2026), 40_000)
 
     def test_a_job_in_the_claim_year_changes_nothing_until_january(self):
-        # AIME 4,450, PIA 2,251.60 in 2026, 17 months early: 2,038.95, with or without the job.
+        # AIME 4,450, PIA 2,251.60 in 2026, 17 months early: 2,038.95, paid as 2,038, with or without the job.
         spouse = _person("b", "1961-02", 65 + 8 / 12, pia_override_monthly=100, spousal_benefit=True)
         checks = {}
         for salary in (0, 150_000):
@@ -228,7 +228,7 @@ class TestEarningsOfTheClaimYear(unittest.TestCase):
                              earnings_history=self.HISTORY, earnings_test=False)  # fmt: skip
             checks[salary] = _run([worker, spouse], 2027)[1]
         for month in (10, 11, 12):
-            self.assertEqual(checks[150_000]["a", 2026, month], 2038.95)
+            self.assertEqual(checks[150_000]["a", 2026, month], 2038)
             self.assertEqual(checks[150_000]["b", 2026, month], checks[0]["b", 2026, month])
         for pid in "ab":  # one raise a year, in January
             self.assertGreater(checks[150_000][pid, 2027, 1], checks[0][pid, 2027, 1])

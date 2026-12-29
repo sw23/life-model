@@ -1043,6 +1043,24 @@ def _default_fra_table() -> list[list[int]]:
     ]
 
 
+def _default_delayed_credits() -> list[tuple[int, float]]:
+    # vintage: statutory, source: 20 CFR 404.313(b)(2); 42 U.S.C. 402(w)(6). [last birth year, percent a year]; a person
+    # born on January 1 uses the previous year.
+    return [
+        (1916, 1.0),
+        (1924, 3.0),
+        (1926, 3.5),
+        (1928, 4.0),
+        (1930, 4.5),
+        (1932, 5.0),
+        (1934, 5.5),
+        (1936, 6.0),
+        (1938, 6.5),
+        (1940, 7.0),
+        (1942, 7.5),
+    ]
+
+
 def _default_earnings_test() -> dict[int, list[int]]:
     # vintage: 2027, source: SSA OACT "Exempt Amounts Under the Earnings Test" (ssa.gov/oact/cola/rtea.html,
     # web.archive.org capture of 2026-01-01), 2027 from 91 FR 67380 (26 October 2026): [lower, higher] annual exempt amounts.
@@ -1114,6 +1132,11 @@ class SocialSecurityConfig(StrictModel):
     # Claiming refinements (defaulted so configs without them load).
     # Full retirement age by birth year: [first birth year, years, months], ascending.
     full_retirement_age_by_birth_year: list[list[int]] = Field(default_factory=_default_fra_table)
+    # Delayed retirement credits of earlier births: [last birth year, percent a year], ascending. Later births get
+    # ``delayed_retirement_credit``.
+    delayed_retirement_credit_through_birth_year: list[tuple[int, float]] = Field(
+        default_factory=_default_delayed_credits
+    )
     # vintage: statutory, source: 42 U.S.C. 402(b)-(c) (half of the worker's PIA); reduction 25/36 of 1% a
     # month for the first 36 months before FRA and 5/12 of 1% beyond (42 U.S.C. 402(q)(1); SSA OACT
     # "Benefit Reduction for Early Retirement", ssa.gov/oact/quickcalc/earlyretire.html, web.archive.org).
