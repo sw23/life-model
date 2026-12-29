@@ -233,7 +233,9 @@ class TestTheRestOfTheYearsMinimum(unittest.TestCase):
         # 400,000 of the 1,000,000 is after-tax money: 60% of each payment is income.
         model, kim, pat = _household()
         TraditionalIRA(pat, balance=1_000_000, nondeductible_basis=400_000, growth_pct=0)
-        self.assertAlmostEqual(_return(model, kim).ira_distributions_taxable, 0.6 * DUE * 11 / 12)
+        filed = _return(model, kim)
+        self.assertAlmostEqual(filed.ira_distributions_taxable, 0.6 * DUE * 11 / 12)
+        self.assertAlmostEqual(filed.ira_distributions_gross, DUE * 11 / 12)
         (account,) = _inherited(model, kim)
         self.assertAlmostEqual(account.basis, 400_000 - 0.4 * DUE)
 

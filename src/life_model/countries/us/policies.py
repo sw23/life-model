@@ -161,6 +161,7 @@ def convert_to_roth(
     from .agents.job401k import Job401kAccount
     from .agents.roth_ira import RothIRA
     from .agents.traditional_ira import _reduce_ira_basis, ira_basis_ratio
+    from .income_rules import OTHER_UNTAXED_DISTRIBUTIONS
 
     if (amount is None) == (fill_bracket_pct is None):
         raise ValueError("give exactly one of amount or fill_bracket_pct")
@@ -211,6 +212,7 @@ def convert_to_roth(
         nontaxable = converted * (1 - taxable_fraction)
         if nontaxable > 0:
             _reduce_ira_basis(person, nontaxable)
+            person.income.add_memo(OTHER_UNTAXED_DISTRIBUTIONS, nontaxable)
         taxable = converted - nontaxable
         if taxable > 0:
             from ...tax.income import IncomeType

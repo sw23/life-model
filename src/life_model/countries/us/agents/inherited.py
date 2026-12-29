@@ -34,6 +34,7 @@ from ....parts import PartAttribute
 from ....people.person import Person
 from ....tax.income import IncomeType
 from ..accounts import INHERITED_ACCOUNT_YEARS, US_INHERITED_PRETAX, US_INHERITED_ROTH
+from ..income_rules import OTHER_UNTAXED_DISTRIBUTIONS
 from .traditional_ira import Form8606Basis
 
 __all__ = ["InheritedAccount", "InheritedPretaxAccount", "InheritedRothAccount"]
@@ -313,6 +314,7 @@ class InheritedPretaxAccount(InheritedAccount):
             total = sum(account.basis for account in accounts)
             for account in accounts:
                 account.form_8606.recover(nontaxable * account.basis / total, self.model.year)
+            self.person.income.add_memo(OTHER_UNTAXED_DISTRIBUTIONS, nontaxable)
         taxable = withdrawn - nontaxable
         if taxable > 0:
             self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, taxable, source="inherited", origin=self)
@@ -396,7 +398,9 @@ class InheritedRothAccount(InheritedAccount):
 
     def distribute(self, amount: float) -> float:
         """Withdraw up to ``amount``, free of tax. Returns the amount withdrawn (the caller moves and posts the cash)."""
-        return self.withdraw(amount)
+        withdrawn = self.withdraw(amount)
+        self.person.income.add_memo(OTHER_UNTAXED_DISTRIBUTIONS, withdrawn)
+        return withdrawn
 
     def on_year_start(self):
         """Stop once the account has been spent (or the years are over)."""

@@ -33,7 +33,13 @@ from ...ledger import FlowKind
 from ...tax.income import IncomeType
 from ...tax_system import EXEMPT
 from .accounts import US_401K, died_with_minimums_due, federal_retirement_age
-from .income_rules import US_TAX_CURRENCY, ledger_fica_wages, ledger_ordinary_taxable, ledger_preferential_income
+from .income_rules import (
+    OTHER_UNTAXED_DISTRIBUTIONS,
+    US_TAX_CURRENCY,
+    ledger_fica_wages,
+    ledger_ordinary_taxable,
+    ledger_preferential_income,
+)
 from .profile import us_profile, us_record
 from .tax.deductions import (
     booked_in_dollars,
@@ -863,6 +869,7 @@ def _pay_lump_sum(decedent: "Person", beneficiary: "Person", bequests: "list[Beq
         beneficiary.income.add(
             IncomeType.PRETAX_DISTRIBUTION, total * taxable, source="inherited", currency=decedent.currency
         )
+    beneficiary.income.add_memo(OTHER_UNTAXED_DISTRIBUTIONS, total * (1.0 - taxable))
     destination = beneficiary.cash_destination
     arrived = 0.0
     for account, amount, *_ in bequests:

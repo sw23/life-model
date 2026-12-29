@@ -40,6 +40,7 @@ __all__ = [
     "EMPLOYER_HSA_MEMO",
     "NET_INVESTMENT_TYPES",
     "NON_TAXABLE_TYPES",
+    "OTHER_UNTAXED_DISTRIBUTIONS",
     "PREFERENTIAL_TYPES",
     "RETIREMENT_INCOME_TYPES",
     "STATE_EXEMPT_TYPES",
@@ -87,6 +88,10 @@ STUDENT_LOAN_INTEREST_SOURCE = "student_loan_interest"
 #: The ledger memo (:meth:`~life_model.tax.income.IncomeLedger.add_memo`) of what 401(k)s and IRAs paid out untaxed: Roth
 #: money, after-tax contributions and nondeductible basis. The saver's credit counts it (Form 8880 line 4).
 UNTAXED_DISTRIBUTIONS = "untaxed_retirement_distributions"
+
+#: The ledger memo of the untaxed distributions the saver's credit leaves out (IRC §25B(d)(2)(C)): what inherited accounts
+#: paid out of the owner's after-tax or Roth money, and the nondeductible basis in a Roth conversion.
+OTHER_UNTAXED_DISTRIBUTIONS = "other_untaxed_retirement_distributions"
 
 #: Income types that make up net investment income for the §1411 surtax: interest, dividends, and
 #: capital gains. Defined by inclusion rather than by subtracting excluded categories, so a new
