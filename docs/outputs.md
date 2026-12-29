@@ -175,7 +175,7 @@ named by `Currency.unit_name` ("nominal dollars") or by the code ("nominal ZZD")
 | `capital_loss_carryforward_used` | `float` | Prior-year capital-loss carryforward absorbed this year. |
 | `short_term_gains` | `float` | Net short-term gain taxed (after netting). |
 | `long_term_gains` | `float` | Net long-term gain taxed (after netting). |
-| `capital_loss_deduction` | `float` | Net capital loss deducted against ordinary income (up to $3,000). |
+| `capital_loss_deduction` | `float` | Net capital loss deducted against ordinary income (up to $3,000; $1,500 on a separate return). |
 | `capital_gain_or_loss` | `float` | Line 7: net gain, or the deductible loss as a negative number. |
 | `other_income` | `float` | Other income (non-medical HSA draws, 529 earnings, forgiven debt, ...), less a net operating loss deduction. |
 | `other_income_by_source` | `dict` | ``other_income`` by source. |

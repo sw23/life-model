@@ -395,7 +395,9 @@ FIELD_DOCS: dict[str, str] = {
     "capital_loss_carryforward_used": "Prior-year capital-loss carryforward absorbed this year.",
     "short_term_gains": "Net short-term gain taxed (after netting).",
     "long_term_gains": "Net long-term gain taxed (after netting).",
-    "capital_loss_deduction": "Net capital loss deducted against ordinary income (up to $3,000).",
+    "capital_loss_deduction": (
+        "Net capital loss deducted against ordinary income (up to $3,000; $1,500 on a separate return)."
+    ),
     "capital_gain_or_loss": "Line 7: net gain, or the deductible loss as a negative number.",
     "other_income": (
         "Other income (non-medical HSA draws, 529 earnings, forgiven debt, ...), less a net operating loss deduction."
