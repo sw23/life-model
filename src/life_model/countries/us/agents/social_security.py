@@ -388,8 +388,6 @@ class SurvivorBenefit:
         self.claim = claim
         self.deceased = deceased
         self.death_period: tuple[int, int] = (claim.model.year, claim.model.month)
-        #: Months whose benefit the earnings test withheld in full, which stop counting as early at full retirement age.
-        self.months_withheld = 0
         # The deceased's PIA by year (it changes with COLAs only at year boundaries).
         self._pia_by_year: dict[int, float] = {}
 
@@ -410,16 +408,26 @@ class SurvivorBenefit:
         model = self.claim.model
         return (model.year, model.month) >= self.start_period and not self.claim.remarried_early
 
+    @property
+    def months_withheld(self) -> int:
+        """The months the earnings test has charged (:attr:`SocialSecurity.months_charged`) that do not count as early
+        now: from 62 on those before 62, and from the survivor's full retirement age on all of them before it (42 U.S.C.
+        402(q)(1)(B)(ii), (7)(A); 20 CFR 404.412)."""
+        claim, model = self.claim, self.claim.model
+        now = (model.year, model.month)
+        for end in (claim._attained_period(claim.survivor_full_retirement_age), claim._attained_period(62)):
+            if now >= end:
+                return claim.months_charged_in(self.start_period, end)
+        return 0
+
     def reduction_factor(self) -> float:
         """The factor for starting before the survivor's full retirement age: 28.5% off at 60, in equal steps a month
         (42 U.S.C. 402(q)(1); 20 CFR 404.410(c))."""
-        claim, model = self.claim, self.claim.model
-        config = model.config.social_security
+        claim = self.claim
+        config = claim.model.config.social_security
         fra_year, fra_month = claim._attained_period(claim.survivor_full_retirement_age)
         year, month = self.start_period
-        months_early = (fra_year - year) * 12 + fra_month - month
-        if self.months_withheld and (model.year, model.month) >= (fra_year, fra_month):
-            months_early -= self.months_withheld
+        months_early = (fra_year - year) * 12 + fra_month - month - self.months_withheld
         most = round((claim.survivor_full_retirement_age - config.survivor_min_age) * 12)
         return 1 - config.survivor_max_reduction_percent / 100 * max(0, months_early) / most
 
@@ -494,8 +502,10 @@ class SocialSecurity(LifeModelAgent):
                 starts before full retirement age (no delayed credits).
             earnings_test: Withhold benefits before full retirement age when earnings exceed the year's
                 exempt amount ($1 for $2; $1 for $3 in the year of FRA, counting earnings before
-                that month). The excess is withheld from the following months' checks, whole checks
-                first; at full retirement age the reduction is recomputed without the withheld months.
+                that month). The excess is charged to the year's checks from the first on, and in the first year with a
+                month of benefits and little or no work only to the months of work. It is withheld from the checks
+                after the year's end (or after FRA), whole checks first; at full retirement age the reduction is
+                recomputed without the months charged.
             survivor_claim_age: The age to start a widow(er)'s benefit at if a spouse dies (60 or later). By default
                 it starts as soon as it can be paid, the month after the death or at 60, reduced for each month
                 before full retirement age. The own benefit still starts at ``claim_age``; the larger is paid.
@@ -515,10 +525,16 @@ class SocialSecurity(LifeModelAgent):
         self.survivor_claim_age = survivor_claim_age
         #: The year the PIA override's dollars are (the model's first year).
         self._override_year = self.model.start_year
-        #: Benefits still to withhold under the earnings test, and the months fully withheld before FRA.
+        #: Benefits still to withhold under the earnings test.
         self.withholding_due = 0.0
-        self.months_withheld = 0
+        #: The ``(year, month)`` of each benefit the earnings test has charged excess earnings to, in full or in part.
+        self.months_charged: list[tuple[int, int]] = []
+        #: The first year with a month of benefits and little or no work, whose months without work are not charged.
+        self.grace_year: int | None = None
+        # This year, by month: the earnings to date, the benefit before withholding, and the months with a business.
         self._earnings_by_month: dict[int, float] = {}
+        self._benefits_by_month: dict[int, float] = {}
+        self._self_employed_months: set[int] = set()
         self.stat_benefits_withheld = 0.0
 
         entries = []
@@ -656,11 +672,6 @@ class SocialSecurity(LifeModelAgent):
     def is_claiming(self) -> bool:
         """Whether the person's own benefit has started."""
         return (self.model.year, self.model.month) >= self.claim_period
-
-    @property
-    def first_benefit_period(self) -> tuple[int, int]:
-        """``(year, month)`` of the first benefit of either kind: the own claim's, or an earlier survivor benefit's."""
-        return min([self.claim_period, *(b.start_period for b in self.survivor_benefits if b.is_payable)])
 
     def get_indexed_income_history(self) -> list[float]:
         """Computes indexed earnings for a person"""
@@ -813,7 +824,7 @@ class SocialSecurity(LifeModelAgent):
 
     def claim_adjustment(self) -> float:
         """The factor on the PIA for the claim age: the early reduction (less the months the earnings test
-        withheld in full, from full retirement age) or the delayed retirement credits (1.0 at full retirement
+        charged, from full retirement age) or the delayed retirement credits (1.0 at full retirement
         age)."""
         # Apply early/delayed retirement credits
         # https://www.ssa.gov/oact/quickcalc/early_late.html
@@ -825,10 +836,10 @@ class SocialSecurity(LifeModelAgent):
             # Reduce for early withdrawal: the months from the first month of entitlement to full retirement age
             # (42 U.S.C. 402(q); 20 CFR 404.410).
             months_early = months
-            if self.months_withheld and (self.model.year, self.model.month) >= (fra_year, fra_month):
-                # Adjustment of the reduction factor at FRA: months whose benefits the earnings test
-                # withheld in full no longer count as early (42 U.S.C. 402(q)(7)).
-                months_early = max(0.0, months_early - self.months_withheld)
+            if (self.model.year, self.model.month) >= (fra_year, fra_month):
+                # Adjustment of the reduction factor at FRA: the months subject to deductions no longer count as
+                # early, those charged in part too (42 U.S.C. 402(q)(7)(A); 20 CFR 404.412(a)(1)).
+                months_early = max(0, months_early - self.months_withheld)
             reduction_pct = min(months_early, 36) * 0.01 * (5 / 9)
             reduction_pct += max(0, months_early - 36) * 0.01 * (5 / 12)
             return 1 - reduction_pct
@@ -1007,6 +1018,8 @@ class SocialSecurity(LifeModelAgent):
         start = max(self.claim_period, worker.claim_period)
         fra = self._fra_period()
         months_early = max(0, (fra[0] * 12 + fra[1]) - (start[0] * 12 + start[1]))
+        if (year, self.model.month) >= fra:
+            months_early -= self.months_charged_in(start, fra)  # as in ``claim_adjustment``
         return round(excess * spousal_reduction_factor(months_early), 2)
 
     def own_benefit(self) -> float:
@@ -1035,22 +1048,19 @@ class SocialSecurity(LifeModelAgent):
             return
         if self.person.age_years_fractional < self.model.config.social_security.survivor_min_age:
             self._early_spouse = self.person.spouse
-        if self.is_claiming or any(b.is_payable for b in self.survivor_benefits):
-            if self.months_withheld and (self.model.year, self.model.month) == self._fra_period():
+        if (self.model.year, self.model.month) == self._fra_period():
+            self.charge_excess_earnings()
+            if self.months_charged:
                 self._pia_by_year.pop(self.model.year, None)  # the reduction is recomputed at FRA
+        if self.is_claiming or any(b.is_payable for b in self.survivor_benefits):
             benefit = self.monthly_benefit()
+            self._benefits_by_month[self.model.month] = benefit
             if self.withholding_due > 0:
                 withheld = min(benefit, self.withholding_due)
                 if benefit - withheld < 0.005:  # all but a rounding residue of the sums due
                     withheld = benefit
                 self.withholding_due = snap_money(max(0.0, self.withholding_due - withheld))
                 self.stat_benefits_withheld = snap_money(self.stat_benefits_withheld + withheld)
-                if withheld >= benefit and (self.model.year, self.model.month) < self._fra_period():
-                    if self.is_claiming:
-                        self.months_withheld += 1
-                    for survivor_benefit in self.survivor_benefits:
-                        if survivor_benefit.is_payable:
-                            survivor_benefit.months_withheld += 1
                 benefit -= withheld
             if benefit <= 0:
                 return
@@ -1062,53 +1072,76 @@ class SocialSecurity(LifeModelAgent):
     def step(self):
         """Record the year's earnings so far (wages and self-employment) for the earnings test."""
         if self.earnings_test:
-            ledger = self.person.income
-            self._earnings_by_month[self.model.month] = ledger_fica_wages(ledger) + ledger_self_employment_income(
-                ledger
-            )
+            ledger, month = self.person.income, self.model.month
+            self._earnings_by_month[month] = ledger_fica_wages(ledger) + ledger_self_employment_income(ledger)
+            if any(job.self_employed and job._booked_this_month() is not None for job in self.person.jobs):
+                self._self_employed_months.add(month)
 
     def on_year_start(self):
         self._earnings_by_month = {}
+        self._benefits_by_month = {}
+        self._self_employed_months = set()
 
-    def earnings_test_withholding(self) -> float:
-        """The benefits this year's earnings require withholding (0 at or after full retirement age, and
-        in years without benefits)."""
-        if not self.earnings_test or not self._earnings_by_month or self.person.is_deceased:
-            return 0.0
-        year = self.model.year
-        fra_year, fra_month = self._fra_period()
-        claim_year, claim_month = self.first_benefit_period
-        if year > fra_year or year < claim_year:
-            return 0.0
-        lower, higher = earnings_test_exempt_amounts(year, self.model.config, economy=self.model.economy)
+    @property
+    def months_withheld(self) -> int:
+        """The months of the own benefit before full retirement age that the earnings test has charged, in full or in
+        part, which stop counting as early at that age."""
+        return self.months_charged_in(self.claim_period, self._fra_period())
+
+    def months_charged_in(self, start: tuple[int, int], end: tuple[int, int]) -> int:
+        """How many of :attr:`months_charged` are from ``start`` to before ``end`` (``(year, month)``)."""
+        return sum(start <= period < end for period in self.months_charged)
+
+    def _is_work_month(self, month: int, exempt: float) -> bool:
+        """Whether the person worked in ``month`` of this year by the monthly test: for wages over a twelfth of the
+        year's ``exempt`` amount, or in a business of their own whatever it made (20 CFR 404.435(a)(7), (c)-(e))."""
+        earned = self._earnings_by_month.get(month, 0.0) - self._earnings_by_month.get(month - 1, 0.0)
+        return month in self._self_employed_months or earned > exempt / 12 + 0.005
+
+    def charge_excess_earnings(self) -> None:
+        """The year's earnings test, at the year's end or, in the year of full retirement age, on reaching it: charge the
+        excess earnings to the year's benefits before that age, from the first on, and withhold as much from the next
+        checks (42 U.S.C. 403(b), (f); 20 CFR 404.415, 404.430, 404.434).
+
+        In the first year with a month of benefits and little or no work (the grace year), the months without work are
+        not charged (20 CFR 404.435). The run's own years are looked at, not those before it."""
+        if not self.earnings_test or self.person.is_deceased:
+            return
+        year, fra = self.model.year, self._fra_period()
+        benefits = {m: amount for m, amount in self._benefits_by_month.items() if amount > 0 and (year, m) < fra}
+        if not benefits:
+            return
         cfg = self.model.config.social_security.earnings_test
-        months = sorted(self._earnings_by_month)
-        if year == fra_year:
-            before = [m for m in months if m < fra_month]
-            earnings = self._earnings_by_month[before[-1]] if before else 0.0
-            excess, ratio = earnings - higher, cfg.higher_withholding_ratio
-        else:
-            earnings = self._earnings_by_month[months[-1]]
-            excess, ratio = earnings - lower, cfg.lower_withholding_ratio
-        if excess <= 0:
-            return 0.0
-        # No more than the benefits of the year's months before FRA (from the first benefit).
-        first = claim_month if year == claim_year else 1
-        last = fra_month - 1 if year == fra_year else 12
-        months_due = max(0, last - first + 1)
-        cap = months_due * self.monthly_benefit()
-        return min(excess / ratio, cap)
-
-    def on_year_end(self):
-        withholding = self.earnings_test_withholding()
-        if withholding > 0:
-            self.withholding_due += withholding
+        lower, higher = earnings_test_exempt_amounts(year, self.model.config, economy=self.model.economy)
+        exempt, ratio = lower, cfg.lower_withholding_ratio
+        if year == fra[0]:
+            exempt, ratio = higher, cfg.higher_withholding_ratio
+        at_work = {m: amount for m, amount in benefits.items() if self._is_work_month(m, exempt)}
+        if self.grace_year is None and len(at_work) < len(benefits):
+            self.grace_year = year
+        if self.grace_year == year:
+            benefits = at_work
+        # The earnings to the end of the year, or to the month before full retirement age.
+        earnings = self._earnings_by_month[max(m for m in self._earnings_by_month if (year, m) < fra)]
+        excess = max(0.0, earnings - exempt) / ratio
+        withheld = 0.0
+        for month, benefit in sorted(benefits.items()):
+            if excess - withheld < 0.005:
+                break
+            withheld += min(benefit, excess - withheld)
+            self.months_charged.append((year, month))
+        if withheld > 0:
+            self.withholding_due += withheld
             self.model.event_log.add(
                 Event(
-                    f"{self.person.name}'s {self.model.year} earnings exceed the Social Security earnings test: "
-                    f"{self.model.format_money(withholding)} of benefits withheld from the next checks"
+                    f"{self.person.name}'s {year} earnings exceed the Social Security earnings test: "
+                    f"{self.model.format_money(withheld)} of benefits withheld from the next checks"
                 )
             )
+
+    def on_year_end(self):
+        if self.model.year < self._fra_period()[0]:
+            self.charge_excess_earnings()
 
     def _taxable_benefit_portion(self, annual_benefit: float) -> float:
         """Taxable portion of ``annual_benefit`` on this person's own ledger (IRS Pub. 915).

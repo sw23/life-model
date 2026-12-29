@@ -131,6 +131,17 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   - the earnings test applies to it, and remarrying before 60 ends it for as long as that marriage lasts.
 
   In Python, `SocialSecurity.survivor_benefits` replaces `survivor_pia_floor`, and `survivor_floor` is read-only.
+- **The Social Security earnings test in the year of retiring** charges only the months of work. In the first year with a month
+  of benefits and little or no work, a month with wages of at most a twelfth of the exempt amount ($2,040 in 2026) and no
+  business of one's own keeps its check. Someone who left a $120,000 job in June 2026 and claimed $1,885 a month from July
+  lost six checks, and now loses none.
+- **Months the earnings test charged** are all given back at full retirement age. A month that lost part of its check, and one
+  whose amount was collected after that age, counted as early for good. With $24,000 a year in 2021 to 2023 and a benefit
+  of $900 at full retirement age, 10 months are given back, not 6, and the check in 2026 is $918, not $898. The spouse's
+  benefit gets its months back too, and a widow(er)'s also at 62. In the year of full retirement age the test takes no more
+  than the checks before it, at their own amount, and is settled in that month.
+
+  In Python, `SocialSecurity.months_withheld` is read-only and counts the months in `SocialSecurity.months_charged`.
 - **Wages of the year of a claim** raise the benefit from the next January. They counted at once: a $150,000 job in 2026 raised
   a check claimed that October from $2,039 to $2,133, and a spouse's benefit on that record rose every month.
 - **A worker who dies before 62** leaves the benefit the law figures as of the year of the death. It was figured as if

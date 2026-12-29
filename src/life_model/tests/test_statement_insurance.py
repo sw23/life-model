@@ -410,12 +410,12 @@ class TestSocialSecurityStatement(unittest.TestCase):
         self.assertAlmostEqual(ss.withholding_due, 10000, places=6)
         model.step_year()
         self.assertEqual(ss.withholding_due, 0)
-        # Whole checks (70% of the PIA, with the COLA) withheld before FRA, the last one partly.
-        months = int(10000 // ss._pia_by_year[2027])
+        # Charged to 2026's checks of $1,400 (70% of the PIA) in turn: seven in full and $200 of the eighth.
+        months = 8
         self.assertEqual(ss.months_withheld, months)
         while model.year < 2031:
             model.step_year()
-        model.step()  # January 2031: FRA (67); the reduction is recomputed without the withheld months
+        model.step()  # January 2031: FRA (67); the reduction is recomputed without the months charged
         factor = 1 - (36 * 5 / 9 + (60 - months - 36) * 5 / 12) / 100
         self.assertAlmostEqual(ss.get_pia(), round(ss.primary_insurance_amount() * factor, 2), places=2)
 
