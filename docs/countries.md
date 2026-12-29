@@ -604,7 +604,7 @@ wherever its owner lives. A pack declares its kinds as `Country.account_kinds`, 
 |---|---|
 | `room` | The contribution room, one of four models: `AnnualLimit` (a yearly limit with age `CatchUp`s, shared by a `limit_group`: the U.S. 401(k), IRA and HSA), `EarnedIncomeRoom` (a percentage of the prior year's earned income up to a maximum, carried forward: an RRSP), `CumulativeRoom` (accrues each year a residence condition holds, carried forward, a withdrawal restored the next January 1: a TFSA) and `AnnualAndLifetime` (a yearly limit inside a lifetime one: an FHSA, the U.S. 529). |
 | `eligibility(person, year)` | An `Eligibility(eligible, reason)`: whether the owner may contribute now. |
-| `required_withdrawals` | `RequiredWithdrawals(start_age, divisor)`: the balance at the start of the year over the divisor for the age reached (the U.S. RMD table). |
+| `required_withdrawals` | `RequiredWithdrawals(start_age, divisor, spouse_divisor=None)`: the balance at the start of the year over the divisor for the age reached (the U.S. RMD table); `spouse_divisor(person, spouse, year, age)` replaces it for an account the owner's spouse would inherit (the U.S. joint life table). |
 | `conversions`, `successor` | A forced change of kind at an age (an RRSP becoming a RRIF), and what happens at the owner's death (`Successor`: a spousal rollover or successor holder, an inherited account over `distribution_years`). |
 | `currencies` | The currencies the kind may hold (default: its country's). |
 | `ineligible_contribution` | The country's rule for an explicit contribution made while ineligible (a penalty tax, say). |
@@ -979,7 +979,9 @@ Annuity pricing reads the same tables: an annuity's payout, its expected payment
 pension's computed lump sum and actuarial survivor reduction are priced on the table of the country each life lives
 in when the payout is fixed (`calculate_annuity_factor(..., country=, joint_country=)` and
 `calculate_life_expectancy(..., country=)`; no country means the default country). A country without a table prices
-with `q = 0` up to the projection horizon. Pricing reads `OTHER` on the female rates and an unknown gender on the
+with `q = 0` up to the projection horizon. The price is the expected present value of the payments, with the engine's
+own monthly conversions of the interest rate and of `q` (see [units and conventions](units-and-conventions.md)), and
+with an annuity's yearly increase (`cola_pct`). Pricing reads `OTHER` on the female rates and an unknown gender on the
 blend.
 
 ### Death and estate

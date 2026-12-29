@@ -6,8 +6,13 @@
 """Tests for AGI history recording and the Medicare/IRMAA agent."""
 
 import unittest
+from types import SimpleNamespace
 
 from ..account.bank import BankAccount
+from ..config.financial_config import FinancialConfig
+from ..countries.us.agents.medicare import irmaa_thresholds, medicare_lookback_magi, medicare_tier
+from ..countries.us.profile import us_profile
+from ..countries.us.tax.federal import FilingStatus
 from ..healthcare import Medicare
 from ..model import LifeModel
 from ..people.family import Family
@@ -17,8 +22,6 @@ from ..tax.income import IncomeType
 
 def _flat_model(start_year=2026, end_year=2040):
     """A model with zero CPI and zero medical inflation premium so factors are exactly 1.0."""
-    from ..config.financial_config import FinancialConfig
-
     cfg = FinancialConfig()
     cfg.apply_scenario("flat", {"economy": {"inflation": 0.0}, "healthcare": {"medical_inflation_premium": 0.0}})
     return LifeModel(start_year=start_year, end_year=end_year, config=cfg)
@@ -167,39 +170,140 @@ class TestMedicare(unittest.TestCase):
         self.assertAlmostEqual(person.stat_money_spent, expected, places=2)
 
 
-class TestWidowIRMAACliff(unittest.TestCase):
-    """Pins the (intentional) widow IRMAA cliff documented in medicare.py.
+def _tiers_paid(model, person, magi_and_status, year):
+    """The Part B amount for ``year`` with a return of (MAGI, status) two years before it."""
+    magi, status = magi_and_status
+    record = us_profile(person)
+    record.agi_history = {year - 2: magi}
+    record.tax_returns = {} if status is None else {year - 2: SimpleNamespace(filing_status=status.name)}
+    return medicare_tier(person, medicare_lookback_magi(person, year), year).part_b_monthly
 
-    A recent widow(er) files SINGLE while the two-year lookback still holds joint-era AGI, so
-    identical income history is measured against the roughly half-sized single thresholds and
-    premiums jump. Real-world SSA life-changing-event reassessment is not modeled.
-    """
 
-    def test_widow_pays_more_on_identical_joint_era_agi(self):
-        from ..tax.federal import FilingStatus
+class TestSurchargeTable(unittest.TestCase):
+    """CMS, "2026 Medicare Parts A & B Premiums and Deductibles"; 42 USC 1395r(i)(3) and (5); 20 CFR 418.1115."""
 
+    S, J, M = FilingStatus.SINGLE, FilingStatus.MARRIED_FILING_JOINTLY, FilingStatus.MARRIED_FILING_SEPARATELY
+
+    def setUp(self):
+        config = FinancialConfig()
+        config.apply_scenario("rate", {"economy": {"inflation": 2.5}})
+        self.model = LifeModel(start_year=2026, end_year=2032, config=config)
+        self.person = _make_person(self.model, age=70)
+
+    def assert_paid(self, year, rows):
+        for magi, status, expected in rows:
+            with self.subTest(year=year, magi=magi, status=status):
+                self.assertEqual(_tiers_paid(self.model, self.person, (magi, status), year), expected)
+
+    def test_2026_amounts(self):
+        rows = [(50_000, 202.90), (120_000, 284.10), (150_000, 405.80), (190_000, 527.50), (300_000, 649.20)]
+        self.assert_paid(2026, [(magi, self.S, paid) for magi, paid in [*rows, (600_000, 689.90)]])
+
+    def test_every_edge_belongs_to_the_lower_tier_except_the_top_one(self):
+        self.assert_paid(2026, [(109_000, self.S, 202.90), (205_000, self.S, 527.50), (410_000, self.J, 527.50)])
+        self.assert_paid(2026, [(499_999, self.S, 649.20), (500_000, self.S, 689.90)])
+        self.assert_paid(2026, [(749_999, self.J, 649.20), (750_000, self.J, 689.90)])
+        self.assert_paid(2026, [(109_000, self.M, 202.90), (109_001, self.M, 649.20)])
+        self.assert_paid(2026, [(390_999, self.M, 649.20), (391_000, self.M, 689.90)])
+
+    def test_projected_thresholds_are_rounded_to_a_thousand(self):
+        # 109,000 x 1.025 = 111,725 -> 112,000 (224,000 joint); 137,000 x 1.025 = 140,425 -> 140,000 (280,000).
+        self.assert_paid(2027, [(112_000, self.S, 202.90), (112_001, self.S, 284.10)])
+        self.assert_paid(2027, [(140_000, self.S, 284.10), (140_001, self.S, 405.80)])
+        self.assert_paid(2027, [(224_000, self.J, 202.90), (224_001, self.J, 284.10), (280_001, self.J, 405.80)])
+
+    def test_the_top_threshold_stands_still_until_2028(self):
+        self.assert_paid(2027, [(499_999, self.S, 649.20), (500_000, self.S, 689.90), (750_000, self.J, 689.90)])
+        # 2029: 500,000 x 1.025^2 = 525,312 -> 525,000, and one and a half times that on a joint return.
+        self.assert_paid(2029, [(524_999, self.S, 649.20), (525_000, self.S, 689.90)])
+        self.assert_paid(2029, [(787_499, self.J, 649.20), (787_500, self.J, 689.90)])
+
+    def test_separate_returns_take_the_first_threshold_off_the_top_one(self):
+        # 2027: 500,000 - 112,000. 2029: 525,000 less 109,000 x 1.025^3 = 117,381 -> 117,000.
+        self.assert_paid(2027, [(387_999, self.M, 649.20), (388_000, self.M, 689.90)])
+        self.assert_paid(2029, [(407_999, self.M, 649.20), (408_000, self.M, 689.90)])
+
+    def test_a_table_with_fewer_tiers(self):
+        medicare = self.model.config.healthcare.medicare
+        everyone, first = medicare.irmaa_tiers[:2]
+        no_surcharge = medicare.model_copy(update={"irmaa_tiers": [everyone]})
+        # A tier that starts at 0 on a single return has no multiple for a joint one.
+        two = medicare.model_copy(update={"irmaa_tiers": [everyone, first.model_copy(update={"magi_min_single": 0})]})
+        for config, thresholds, paid in ((no_surcharge, [], 202.90), (two, [0], 284.10)):
+            self.model.config.healthcare.medicare = config
+            self.assertEqual(irmaa_thresholds(self.model, self.J), thresholds)
+            self.assertEqual(_tiers_paid(self.model, self.person, (900_000, self.J), 2026), paid)
+
+
+class TestSurchargeFilingStatus(unittest.TestCase):
+    """The thresholds are those of the filing status on the return the income comes from (20 CFR 418.1120(b))."""
+
+    def test_the_return_two_years_back_decides(self):
         model = _flat_model()
-        cfg = model.config.healthcare.medicare
-        # Joint-era AGI: below the MFJ tier-1 threshold, but inside the SINGLE tier-1 band
-        # (above the single tier-1 threshold, below the single tier-2 threshold).
-        joint_agi = (cfg.irmaa_tiers[1].magi_min_single + cfg.irmaa_tiers[2].magi_min_single) / 2
-        self.assertLess(joint_agi, cfg.irmaa_tiers[1].magi_min_married_filing_jointly)
-
         person = _make_person(model, age=70)
-        person.agi_history[model.year - 2] = joint_agi
-        medicare = Medicare(person)
+        rows = {
+            FilingStatus.MARRIED_FILING_JOINTLY: 202.90,
+            FilingStatus.SINGLE: 405.80,
+            FilingStatus.HEAD_OF_HOUSEHOLD: 405.80,
+            FilingStatus.QUALIFYING_SURVIVING_SPOUSE: 405.80,
+            FilingStatus.MARRIED_FILING_SEPARATELY: 649.20,
+        }
+        for now in (FilingStatus.SINGLE, FilingStatus.MARRIED_FILING_JOINTLY):
+            person.filing_status = now
+            for then, expected in rows.items():
+                self.assertEqual(_tiers_paid(model, person, (150_000, then), 2028), expected, (now, then))
 
-        # While married (MFJ thresholds): base premium.
-        person.filing_status = FilingStatus.MARRIED_FILING_JOINTLY
-        base = (cfg.irmaa_tiers[0].part_b_monthly + cfg.part_d_base_monthly_premium) * 12
-        self.assertAlmostEqual(medicare.annual_premium(), base, places=6)
+    def test_without_a_return_the_current_status_decides(self):
+        model = _flat_model()
+        person = _make_person(model, age=70)
+        for now, expected in ((FilingStatus.SINGLE, 405.80), (FilingStatus.MARRIED_FILING_JOINTLY, 202.90)):
+            person.filing_status = now
+            self.assertEqual(_tiers_paid(model, person, (150_000, None), 2028), expected)
 
-        # Newly widowed (SINGLE thresholds, same lookback AGI): tier-1 surcharge applies.
-        person.filing_status = FilingStatus.SINGLE
-        tier1 = cfg.irmaa_tiers[1]
-        surcharged = (tier1.part_b_monthly + cfg.part_d_base_monthly_premium + tier1.part_d_monthly_surcharge) * 12
-        self.assertAlmostEqual(medicare.annual_premium(), surcharged, places=6)
-        self.assertGreater(surcharged, base)
+    def _couple(self, end_year=2032):
+        """A couple of 76 with a 150,000 pension, and prices that rise 2% a year for medical care only."""
+        cfg = FinancialConfig()
+        cfg.apply_scenario("flat", {"economy": {"inflation": 0.0}, "healthcare": {"medical_inflation_premium": 2.0}})
+        model = LifeModel(start_year=2026, end_year=end_year, config=cfg)
+        family = Family(model)
+        people = [
+            Person(family=family, name=n, age=76, retirement_age=60, spending=Spending(model, base_annual=0))
+            for n in ("A", "B")
+        ]
+        for person in people:
+            BankAccount(owner=person, company="Bank", balance=5_000_000, interest_pct=0)
+        return model, *people
+
+    def _premiums(self, model, person, change):
+        """The person's premium by year, with 150,000 of income every year and ``change`` at the end of 2028."""
+        medicare, paid = Medicare(person), {}
+        while model.year <= model.end_year:
+            year = model.year
+            person.income.add(IncomeType.ORDINARY, 150_000)
+            for month in range(12):
+                if year == 2028 and month == 11:
+                    change()
+                model.step()
+            paid[year] = medicare.stat_medical_costs
+        return paid
+
+    def test_a_widow_s_first_two_years_read_the_joint_returns(self):
+        model, a, b = self._couple()
+        a.get_married(b)
+        paid = self._premiums(model, a, b.die)
+        self.assertEqual(us_profile(a).tax_returns[2028].filing_status, "MARRIED_FILING_JOINTLY")
+        self.assertEqual(us_profile(a).tax_returns[2029].filing_status, "SINGLE")
+        # 12 x (202.90 + 34.50), up 2% a year, for the joint returns of 2027 and 2028 (150,000 is under 218,000).
+        self.assertAlmostEqual(paid[2029], 3_023.17, delta=0.06)
+        self.assertAlmostEqual(paid[2030], 3_083.63, delta=0.06)
+        # From 2031 the income is on the survivor's own return: 12 x (405.80 + 34.50 + 37.50).
+        self.assertAlmostEqual(paid[2031], 12 * 477.80 * 1.02**5, delta=0.06)
+
+    def test_a_marriage_waits_two_years_too(self):
+        model, a, b = self._couple()
+        paid = self._premiums(model, a, lambda: a.get_married(b))
+        self.assertAlmostEqual(paid[2029], 12 * 477.80 * 1.02**3, delta=0.06)  # 2027's single return
+        self.assertAlmostEqual(paid[2030], 3_083.63, delta=0.06)  # 2028's joint one
 
 
 if __name__ == "__main__":

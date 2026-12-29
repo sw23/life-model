@@ -9,22 +9,24 @@
 Part B and Part D premiums each year through ``person.spending.add_expense`` so they settle with
 every other bill. The premium tier is selected by IRMAA: the person's modified adjusted gross
 income with a **two-year lookback** (the year's AGI, from
-:func:`~life_model.countries.us.earlier_income.agi_by_year`) is compared against the configured MAGI thresholds for the person's
-filing status.
+:func:`~life_model.countries.us.earlier_income.agi_by_year`) is compared against the configured MAGI thresholds for the
+filing status of the same return (42 USC 1395r(i); 20 CFR 418.1115-1135). A widow(er)'s first two years after the death
+rest on joint returns, so they keep the joint thresholds; a couple's first two years of marriage rest on the single
+returns they filed before it.
 
 Documented simplifications:
 
 * Part A is premium-free (assumes sufficient work history).
 * MAGI is approximated by AGI (no tax-exempt-interest add-back — the model has none).
-* IRMAA thresholds are indexed by CPI (they are CPI-U indexed in law); premiums are indexed by
+* IRMAA thresholds are indexed by CPI from the configured amounts and rounded to $1,000 (:func:`irmaa_thresholds`; the
+  law's index runs from the 2019 amounts, so a projected one can be $1,000 off); premiums are indexed by
   medical inflation (CPI + the configured premium) from the model start year, since the configured
   premiums are start-year dollars like every other config dollar value.
-* The threshold column follows the person's *current* filing status. This produces a real-world
-  IRMAA cliff for recent widow(er)s: after the survivor switches to SINGLE filing, the two-year
-  lookback still holds joint-era AGI, now measured against the (roughly half-sized) single
-  thresholds — premiums can jump on identical income history. SSA's "life-changing event"
-  reassessment (form SSA-44), which can soften this in reality, is not modeled. This behavior is
-  intentional and pinned by a test.
+* A request to use a more recent year is not modeled. After a life-changing event (a spouse's death, a marriage or
+  divorce, less work: 20 CFR 418.1205) a person may ask SSA, on form SSA-44, to read a later year's income, with that
+  year's filing status. SSA grants it only when it lowers the surcharge (418.1201, 418.1215) and never does it unasked,
+  so without a request the return of two years before decides. A person whose income falls at the event may
+  pay less in reality for up to two years.
 * Employer coverage before 65 is not modeled.
 * Coverage is the U.S. health system's (:mod:`life_model.countries.us.health`): Medicare covers a
   person while they live in the U.S. The enrolment is recorded in the U.S. profile (``profile("US").health``),
@@ -33,6 +35,8 @@ Documented simplifications:
   plus the IRMAA surcharge; no plan-specific premiums or drug costs).
 """
 
+import math
+
 from ....healthcare.inflation import medical_inflation_factor
 from ....healthcare.public_coverage import PublicHealthCoverage
 from ....people.person import Person
@@ -40,7 +44,28 @@ from ..earlier_income import agi_by_year, estimated_agi
 from ..profile import us_profile
 from ..tax.federal import FilingStatus
 
-__all__ = ["Medicare", "medicare_annual_premium", "medicare_lookback_magi", "medicare_tier"]
+__all__ = [
+    "Medicare",
+    "irmaa_thresholds",
+    "medicare_annual_premium",
+    "medicare_lookback_magi",
+    "medicare_lookback_status",
+    "medicare_tier",
+]
+
+#: The first year the top tier's threshold follows the CPI.
+# vintage: statutory, source: 42 USC 1395r(i)(5)(C); 20 CFR 418.1115(e)(2)
+TOP_TIER_INDEXED_FROM = 2028
+
+
+def _lookback_year(person: Person, year: int | None) -> int | None:
+    """The year whose return decides the surcharge of ``year`` (the model's by default): two years before it, or the
+    earliest one filed when there is none; None before the first return."""
+    history = agi_by_year(person)
+    if not history:
+        return None
+    two_before = (person.model.year if year is None else year) - 2
+    return two_before if two_before in history else min(history)
 
 
 def medicare_lookback_magi(person: Person, year: int | None = None) -> float:
@@ -50,35 +75,60 @@ def medicare_lookback_magi(person: Person, year: int | None = None) -> float:
     a return is filed, a year's income at the current rate
     (:func:`~life_model.countries.us.earlier_income.estimated_agi`).
     """
-    history = agi_by_year(person)
-    if not history:
-        return estimated_agi(person)
-    lookback_year = (person.model.year if year is None else year) - 2
-    if lookback_year in history:
-        return history[lookback_year]
-    return history[min(history)]
+    lookback_year = _lookback_year(person, year)
+    return estimated_agi(person) if lookback_year is None else agi_by_year(person)[lookback_year]
+
+
+def medicare_lookback_status(person: Person, year: int | None = None) -> FilingStatus:
+    """The filing status on the return :func:`medicare_lookback_magi` reads; before the first return, the one the
+    person files under now."""
+    record = us_profile(person)
+    lookback_year = _lookback_year(person, year)
+    tax_return = None if lookback_year is None else record.tax_returns.get(lookback_year)
+    return record.filing_status if tax_return is None else FilingStatus[tax_return.filing_status]
+
+
+def _indexed(threshold: float, factor: float) -> float:
+    """A threshold times ``factor``, to the nearest $1,000 (42 USC 1395r(i)(5)(B))."""
+    return threshold if factor == 1 else math.floor(round(threshold * factor / 1000, 6) + 0.5) * 1000
+
+
+def irmaa_thresholds(model, status: FilingStatus, year: int | None = None) -> list[float]:
+    """The MAGI each tier after the first starts from in ``year`` for a return of ``status``, one per tier.
+
+    The single amounts follow the CPI from the start year, rounded to $1,000 (the top one from 2028); a joint return's
+    are the configured multiple of them (twice, and one and a half times for the top one). For a separate return only
+    the last two tiers exist: the lower starts from the first single amount, and the top one at the top single amount
+    less the first (42 USC 1395r(i)(3)(C), (5))."""
+    config = model.config.healthcare.medicare
+    tiers = config.irmaa_tiers[1:]
+    if not tiers:
+        return []
+    year = model.year if year is None else year
+    inflation = model.economy.cumulative_inflation
+    cpi, top_cpi = inflation(year), inflation(year) / inflation(min(year, TOP_TIER_INDEXED_FROM - 1))
+    single = [_indexed(tier.magi_min_single, cpi) for tier in tiers[:-1]]
+    single.append(_indexed(tiers[-1].magi_min_single, top_cpi))
+    if status == FilingStatus.MARRIED_FILING_JOINTLY:
+        return [
+            amount * tier.magi_min_married_filing_jointly / tier.magi_min_single if tier.magi_min_single else amount
+            for amount, tier in zip(single, tiers, strict=True)
+        ]
+    if status == FilingStatus.MARRIED_FILING_SEPARATELY and len(tiers) >= 2:
+        moved = (single[-1] - tiers[-1].magi_min_single) - (single[0] - tiers[0].magi_min_single)
+        return [single[0]] * (len(tiers) - 1) + [config.irmaa_mfs_top_threshold + moved]
+    return single
 
 
 def medicare_tier(person: Person, magi: float, year: int | None = None):
-    """The IRMAA tier whose (CPI-indexed) MAGI lower bound this MAGI exceeds."""
-    model = person.model
-    config = model.config.healthcare.medicare
-    mfj = us_profile(person).filing_status == FilingStatus.MARRIED_FILING_JOINTLY
-    cpi = model.economy.cumulative_inflation(model.year if year is None else year)
-    tiers = config.irmaa_tiers
-    if us_profile(person).filing_status == FilingStatus.MARRIED_FILING_SEPARATELY and len(tiers) >= 3:
-        # Separate filers skip the middle tiers (SSA POMS HI 01101.020).
-        if magi <= tiers[1].magi_min_single * cpi:
-            return tiers[0]
-        if magi < config.irmaa_mfs_top_threshold * cpi:
-            return tiers[-2]
+    """The IRMAA tier of this MAGI in ``year``, by the filing status on the return it comes from
+    (:func:`medicare_lookback_status`): the last whose threshold (:func:`irmaa_thresholds`) it exceeds, or, for the top
+    one, reaches."""
+    tiers = person.model.config.healthcare.medicare.irmaa_tiers
+    thresholds = irmaa_thresholds(person.model, medicare_lookback_status(person, year), year)
+    if thresholds and magi >= thresholds[-1]:
         return tiers[-1]
-    selected = tiers[0]
-    for tier in tiers[1:]:
-        threshold = tier.magi_min_married_filing_jointly if mfj else tier.magi_min_single
-        if magi > threshold * cpi:
-            selected = tier
-    return selected
+    return tiers[sum(magi > threshold for threshold in thresholds[:-1])]
 
 
 def medicare_annual_premium(person: Person, year: int | None = None) -> float:

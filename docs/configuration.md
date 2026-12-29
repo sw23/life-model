@@ -369,7 +369,8 @@ $150,000 of prior-year AGI, the $1,000 threshold) and the IRS underpayment rates
 by quarter (later quarters reuse the latest). `tax_years.<year>.premium_tax_credit`
 holds Form 8962's applicable percentage bands, the poverty guideline the year's
 return uses, the 400% cap (none 2021-2025) and the repayment limits (none from
-2026); `qualifying_relative_income_limit` the §152(d)(1)(B) amount.
+2026). Under 100% of the poverty line the credit is allowed only when some of it was paid in
+advance (26 CFR 1.36B-2(b)(6)); `qualifying_relative_income_limit` the §152(d)(1)(B) amount.
 
 ## Year-indexed tax parameters
 
@@ -396,8 +397,8 @@ SSA publishes a year's Social Security amounts in October, before the IRS amount
 Security tables (`social_security.avg_wage_index` through 2025, `cost_of_living_adj` through 2026, `bend_points` and
 `earnings_test.exempt_amounts` through 2027) are kept apart from `tax_years` for that reason, and
 `social_security.wage_base` holds the wage base of the years with no entry: 1951 to 2021, which cap an earnings record,
-and 2027 ($192,300). Years after the last published one grow from it, and a year's `ss_wage_base` replaces its amount
-once there is an entry.
+and 2027 ($192,300). Years after the last published one grow from it (the bend points from 1979's, as the law has it),
+and a year's `ss_wage_base` replaces its amount once there is an entry.
 
 ### Credits, deductions and regimes
 
@@ -407,9 +408,9 @@ The 2024-2026 entries also carry (each stamped with its Rev. Proc., IRS notice o
 |---|---|---|
 | `eitc` | earned income credit: earned income amount, maximum credit, phase-out thresholds (joint and other) for 0-3+ children, the investment income limit | Rev. Proc. §32 table |
 | `dependent_care` | §129 exclusion ($5,000; $7,500 from 2026) and the §21 rate schedule (35%-20%; OBBBA's 50%-35%-20% from 2026) | IRC §21, §129; OBBBA §§70404-70405 |
-| `savers_credit` | §25B AGI ceilings of the 50/20/10% tiers | IRS notices (Notice 2025-67 for 2026) |
-| `ira_phaseouts` | traditional IRA deduction (covered single / joint / spouse covered) and Roth contribution ranges; the MAGI each is read at includes the taxable Social Security benefits, figured in Pub. 590-A Appendix B's order (before the IRA deduction for the deduction, after it for the Roth limit), and the Roth limit's MAGI leaves out the year's conversions to a Roth IRA | IRS notices; Pub. 590-A; IRC §408A(c)(3)(B) |
-| `student_loan_phaseout` | §221 MAGI range (single, joint); the MAGI is the AGI before the deduction with the return's taxable Social Security, plus excluded foreign earned income | Rev. Proc.; Form 1040 instructions (Student Loan Interest Deduction Worksheet) |
+| `savers_credit` | §25B AGI ceilings of the 50/20/10% tiers. The contributions are counted less the distributions of the year and the two before it: 401(k) and IRA withdrawals, Roth ones included, and pensions, but not Roth conversions or inherited accounts. The law also counts distributions after the year end, up to the return's due date; the model figures the return in December and leaves those out, so somebody who saves one year and withdraws early in the next can get a credit the law would refuse | IRS notices (Notice 2025-67 for 2026); Form 8880 line 4 |
+| `ira_phaseouts` | traditional IRA deduction (covered single / joint / spouse covered) and Roth contribution ranges; the MAGI each is read at includes the taxable Social Security benefits, figured in Pub. 590-A Appendix B's order (before the IRA deduction for the deduction, after it for the Roth limit), and the Roth limit's MAGI leaves out the year's conversions to a Roth IRA. A net capital loss lowers these MAGIs, and the student loan's, by at most the $3,000 the return deducts | IRS notices; Pub. 590-A; IRC §408A(c)(3)(B) |
+| `student_loan_phaseout` | §221 MAGI range (single, joint); the MAGI is the AGI before the deduction with the return's taxable Social Security (which this deduction does not lower), plus excluded foreign earned income | Rev. Proc.; Form 1040 instructions (Student Loan Interest Deduction Worksheet); IRC §86(b)(2)(A) |
 | `amt` | exemption, phase-out start and rate (25%; 50% from 2026; also the rate of a separate return's addition to its income once the exemption is gone, §55(d)(2)), 26/28% breakpoint | Rev. Proc.; OBBBA §70107 |
 | `qbi` | §199A thresholds, phase-in widths (75k/150k and the $400 minimum from 2026) | Rev. Proc.; OBBBA §70105 |
 | `kiddie_tax` | §1(g) base amount (Form 8814) | Rev. Proc. |
@@ -582,10 +583,12 @@ conventions rather than published figures, so they carry no `vintage` stamp.
 | Config path | What it sets | Source |
 |---|---|---|
 | `tax.federal.mortgage_interest_debt_limit`, `mortgage_interest_grandfathered_debt_limit`, `mortgage_interest_grandfather_date` | $750,000 acquisition-debt limit; $1,000,000 for debt incurred on or before 2017-12 (months are compared) | IRC §163(h)(3) |
-| `housing.pmi_ltv_threshold`, `housing.pmi_termination_ltv` | PMI cancellation at 80% of the original value (by balance), automatic termination at 78% of the original schedule (and at the term's midpoint) | 12 U.S.C. 4901-4902 |
+| `housing.pmi_ltv_threshold`, `housing.pmi_termination_ltv` | PMI cancellation at 80% of the original value (the price, or the appraisal of a refinance), by balance, automatic termination at 78% of the original schedule (and at the term's midpoint) | 12 U.S.C. 4901-4902 |
 | `social_security.full_retirement_age_by_birth_year` | `[first birth year, years, months]` rows, used with `SocialSecurity(fra_from_birth_year=True)` | SSA OACT NRA table |
-| `social_security.min_early_retirement_age` | 62: benefits start no earlier than the first month the person is 62 throughout (the birth month for a birthday, `Person.birth_day`, on the 1st or 2nd, else the month after; without a day of birth the month after), and the early reduction counts the months from that month to full retirement age; a person born on the 1st attains full retirement age and 70 a month before the birth month, and one born on January 1st takes the previous birth year's full retirement age; delayed credits count the whole months from full retirement age to the first month of entitlement, up to 70 | 20 CFR 404.311, 404.2(c)(4), 404.410, 404.313; POMS RS 00615.003 |
-| `social_security.spousal_benefit_percent` | half of the worker's PIA (reduced 25/36 of 1% a month for 36 months, 5/12 beyond) | 42 U.S.C. 402(b), 402(q) |
+| `social_security.min_early_retirement_age` | 62: benefits start no earlier than the first month the person is 62 throughout (the birth month for a birthday, `Person.birth_day`, on the 1st or 2nd, else the month after; without a day of birth the month after), and the early reduction counts the months from that month to full retirement age; a person born on the 1st attains full retirement age and 70 a month before the birth month, and one born on January 1st takes the previous birth year's full retirement age; delayed credits count the whole months from full retirement age, or from insured status if later, to the first month of entitlement, up to 70; those of the year of the claim are paid from the next January, or from 70 | 20 CFR 404.311, 404.2(c)(4), 404.410, 404.313; POMS RS 00615.003 |
+| `social_security.delayed_retirement_credit`, `delayed_retirement_credit_through_birth_year` | 8% a year; `[last birth year, percent a year]` rows for births before 1943 | 42 U.S.C. 402(w); 20 CFR 404.313 |
+| `social_security.min_eligible_credits` | 40 credits; a benefit, its reduction and delayed credits start no earlier than the first month of the quarter of the last one, a year's credits going to its first quarters | 42 U.S.C. 402(a), 414(a); 20 CFR 404.110, 404.143, 404.145 |
+| `social_security.spousal_benefit_percent` | half of the worker's PIA, less the person's own with their delayed credits (reduced 25/36 of 1% a month for 36 months, 5/12 beyond) | 42 U.S.C. 402(b), (k)(3), 402(q) |
 | `social_security.survivor_min_age`, `survivor_max_reduction_percent`, `survivor_limit_percent` | a widow(er)'s benefit from 60, 28.5% off at 60 in equal monthly steps from full retirement age; after an early claim by the deceased, at most the larger of their benefit and 82.5% of their PIA | 42 U.S.C. 402(e), 402(q)(1); 20 CFR 404.338, 404.410(c) |
 | `social_security.earnings_test` | exempt amounts by year, the projection bases and the $1-for-$2 / $1-for-$3 ratios | SSA OACT rtea.html, rtdet.html |
 | `insurance.pension.simplified_method_single`, `simplified_method_joint` | anticipated payments for recovering an employee's after-tax pension basis | IRS Pub. 575 Tables 1-2 |

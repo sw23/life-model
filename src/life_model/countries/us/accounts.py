@@ -32,6 +32,7 @@ from ...account.rules import (
     Successor,
 )
 from ...config.financial_config import resolve_financial_config as _fin
+from .joint_life_table import YEARS_YOUNGER, joint_life_expectancy
 
 if TYPE_CHECKING:
     from ...config.financial_config import FinancialConfig
@@ -113,11 +114,20 @@ def _distribution_period(age: int, periods: list) -> float:
     return period_by_age[lookup_age]
 
 
+def _rmd_divisor(age: int, spouse_age: "int | None", periods: list) -> float:
+    """The Uniform Lifetime divisor for ``age``, or, when the sole beneficiary is a spouse of ``spouse_age`` (None:
+    they are not) more than ten years younger, their joint life expectancy (Treas. Reg. §1.401(a)(9)-5(c))."""
+    if spouse_age is not None and int(age) - spouse_age > YEARS_YOUNGER:
+        return joint_life_expectancy(age, spouse_age)
+    return _distribution_period(age, periods)
+
+
 def required_min_distrib(
     age: int,
     balance: float,
     config: "FinancialConfig | None" = None,
     start_age: "int | None" = None,
+    spouse_age: "int | None" = None,
 ) -> float:
     """Calculate the required minimum distribution (RMD) for the year.
 
@@ -128,6 +138,8 @@ def required_min_distrib(
         start_age: The age at which RMDs begin. When ``None``, RMDs begin at the first age in the
             distribution-period table. Callers should pass the SECURE 2.0 start
             age via :func:`rmd_start_age`.
+        spouse_age: The age this year of the owner's spouse, when they are the account's sole beneficiary: more
+            than ten years younger, their joint life expectancy replaces the Uniform Lifetime Table's period.
 
     Returns:
         The RMD amount, or 0 before the start age.
@@ -137,14 +149,14 @@ def required_min_distrib(
         start_age = min(int(row[0]) for row in periods)
     if age < start_age:
         return 0
-    return balance / _distribution_period(age, periods)
+    return balance / _rmd_divisor(age, spouse_age, periods)
 
 
 def rmd_start_age(birth_year: int, config: "FinancialConfig | None" = None, year: "int | None" = None) -> int:
     """Age at which required minimum distributions begin (SECURE 2.0).
 
-    The base start age is the year-indexed ``rmd_start_age`` parameter (73 under SECURE 2.0);
-    people born in 1960 or later start at 75.
+    The base start age is the year-indexed ``rmd_start_age`` parameter (73 under SECURE 2.0, and 72 for 2022,
+    the year those born in 1950 reached it); people born in 1960 or later start at 75.
 
     Args:
         birth_year: The account owner's birth year.
@@ -162,16 +174,23 @@ def rmd_start_age(birth_year: int, config: "FinancialConfig | None" = None, year
 def required_rmd_for_year(person, balance: float) -> float:
     """The year's required minimum distribution from ``balance`` (the account's balance at the start
     of the year, i.e. the prior December 31 balance) for ``person``: zero before the year in which
-    they reach their RMD start age (by birth year), else ``balance`` over the Uniform Lifetime
-    divisor for the age they reach this year (:data:`US_RMD`)."""
-    return US_RMD.amount(person, balance, person.model.year)
+    they reach their RMD start age (by birth year), else ``balance`` over the divisor for the age
+    they reach this year (:data:`US_RMD`). A spouse is taken to be the account's beneficiary."""
+    spouse = person.spouse
+    if spouse is not None and spouse.is_deceased:
+        spouse = None
+    return US_RMD.amount(person, balance, person.model.year, spouse=spouse)
 
 
 #: The U.S. required minimum distribution (IRC §401(a)(9)): from the SECURE 2.0 start age by birth year, the balance
-#: at the start of the year over the Uniform Lifetime Table period for the age reached this year.
+#: at the start of the year over the Uniform Lifetime Table period for the age reached this year, or over the joint
+#: life expectancy with a spouse more than ten years younger who is the account's sole beneficiary.
 US_RMD = RequiredWithdrawals(
     start_age=lambda person, year: rmd_start_age(person.birth_year, config=person.model.config, year=year),
     divisor=lambda person, year, age: _distribution_period(age, get_rmd_distribution_periods(person.model.config)),
+    spouse_divisor=lambda person, spouse, year, age: _rmd_divisor(
+        age, spouse.age_in(year), get_rmd_distribution_periods(person.model.config)
+    ),
 )
 
 

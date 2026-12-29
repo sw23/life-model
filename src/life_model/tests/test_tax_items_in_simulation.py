@@ -524,6 +524,30 @@ class TestMonthlyTiming(unittest.TestCase):
         self.assertAlmostEqual(john.fica_wages, 4900)
 
 
+class TestDependentCareLimit(unittest.TestCase):
+    """2025, head of household, wages 52,000: a 20% credit (IRC §21(a)(2))."""
+
+    def _credit(self, *children):
+        model = _model(2025)
+        parent = _person(model)
+        _job(parent, 52000)
+        for index, (birth_year, care) in enumerate(children):
+            Child(parent, f"Child {index}", birth_year=birth_year, cost_annual=0, care_expenses_annual=care)
+        model.step_year()
+        return model.tax_returns[2025].credits_nonrefundable.get("dependent_care_credit", 0.0)
+
+    def test_the_limit_counts_every_child_under_13(self):
+        # §21(c)(2) and the example in Form 2441's instructions, line 3: 6,000 for one of two children counts in full.
+        self.assertAlmostEqual(self._credit((2021, 6000), (2014, 0)), 1200)
+
+    def test_one_child_under_13(self):
+        self.assertAlmostEqual(self._credit((2021, 6000)), 600)
+        self.assertAlmostEqual(self._credit((2021, 6000), (2011, 0)), 600)  # the older one is 14
+
+    def test_no_costs_no_credit(self):
+        self.assertEqual(self._credit((2021, 0), (2014, 0)), 0)
+
+
 class TestTaxYearAges(unittest.TestCase):
     def test_section_63f_uses_the_age_at_the_end_of_the_year(self):
         # Born October 1961: 64 in January 2026, 65 by December 31 -> the $2,050 additional amount.

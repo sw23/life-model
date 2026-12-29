@@ -449,16 +449,23 @@ class AnnualAndLifetime(_Room):
 @dataclass(frozen=True)
 class RequiredWithdrawals:
     """A minimum yearly withdrawal from the age ``start_age(person, year)``: the balance at the start of the year
-    over ``divisor(person, year, age)`` (the U.S. Uniform Lifetime Table), for the age reached this year."""
+    over ``divisor(person, year, age)`` (the U.S. Uniform Lifetime Table), for the age reached this year.
+
+    ``spouse_divisor(person, spouse, year, age)`` replaces it for an account that would pass whole to the owner's
+    spouse (the U.S. Joint and Last Survivor Table); None when the rule makes no difference."""
 
     start_age: Callable[[Any, int], float]
     divisor: Callable[[Any, int, int], float]
+    spouse_divisor: Callable[[Any, Any, int, int], float] | None = None
 
-    def amount(self, person: Any, balance: float, year: int) -> float:
-        """The year's required withdrawal from ``balance`` (0 before the start age)."""
+    def amount(self, person: Any, balance: float, year: int, *, spouse: Any = None) -> float:
+        """The year's required withdrawal from ``balance`` (0 before the start age). ``spouse`` is the owner's spouse
+        when they are the account's sole beneficiary (:func:`~life_model.account.required.spouse_beneficiary`)."""
         age = person.age_in(year)
         if age < self.start_age(person, year):
             return 0
+        if spouse is not None and self.spouse_divisor is not None:
+            return balance / self.spouse_divisor(person, spouse, year, age)
         return balance / self.divisor(person, year, age)
 
 

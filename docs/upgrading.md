@@ -70,6 +70,16 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   student loan that had been deferred or was on an income-driven plan, and a loan paid off early, were refused, or came
   back owing a different amount. They are now written with `schedule: statement`, which may carry fewer
   `payments_made` than the months since `origination`.
+- **Mortgage insurance after a refinance** is measured against the home's value when it was refinanced, not the purchase
+  price. A home bought for $300,000 and worth $500,000, refinanced at $270,000, stops paying $112.50 a month; one that
+  has lost value can start to pay it. For a loan refinanced before the run, enter the appraisal as the mortgage's new
+  `appraised_value`.
+- **A loan entered with its original amount, balance and `remaining_months`** (and no term, origination or
+  `payments_made`) pays the balance off over the months remaining. The payment was figured from the original amount:
+  $1,932.90 a month instead of $1,798.65 on $300,000 borrowed at 6%, with $279,163.07 left and 300 months to go. For a
+  loan paid ahead of its schedule, give the term or `payment_monthly` as well to keep the contract's payment.
+- **A loan's last scheduled payment** also takes a remainder smaller than another payment. A `payment_monthly` rounded
+  down to the cent left one, paid a month after the loan's maturity: $14.58 on $400,000 at 7.125% over 40 years.
 - **A 401(k)'s required minimum distribution** counts the year's other pre-tax withdrawals from the plan, as a
   traditional IRA's already did. A retiree who takes a large withdrawal from a 401(k) no longer has the full minimum paid
   out, and taxed, on top of it. One who only draws for ordinary spending sees little change beyond less of it being
@@ -152,6 +162,17 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
 - **Medicare surcharges and the marketplace's `advance_monthly: estimate`** also use a year's income at the current rate
   in a run's first year. Before, a high earner on Medicare paid the base premium that year, and a marketplace plan got no advance credit. A 529 plan
   no longer keeps tuition back that year for an education credit the household earns too much to claim.
+- **Medicare surcharges after a death or a marriage** use the filing status of the tax return they are based on, the one
+  of two years before. A widow(er)'s first two years were charged on the couple's joint income with the single
+  thresholds: with $150,000 a year, $6,085 in place of $3,023 in 2029 for a death in 2028. A newly married couple keeps
+  the single thresholds for two years. Asking Social Security to use a later year's income is not modeled.
+- **The Medicare surcharge table** has the published 2026 amounts (four were up to 16 cents a month off). The highest
+  tier starts at exactly $500,000 ($750,000 on a joint return), and that threshold stays the same until 2028. The other
+  thresholds of later years are rounded to $1,000.
+- **Required minimum distributions with a spouse more than ten years younger** use the IRS joint life table when the
+  spouse would inherit the account. An owner of 75 with a spouse of 60 and $1,000,000 must take $35,336, not $40,650.
+- **Required minimum distributions in 2022** start at 72, the age in force for those born in 1950. A run that starts in
+  2022 paid them nothing that year: with $1,000,000 it now pays $36,496.
 - **A run that starts mid-year** files its first return on part of a year. Medicare, the marketplace, the Repayment
   Assistance Plan and the 529 plan read that return as a full year's income, where they took the part for the whole. The
   return, its tax and `agi_history` do not change.
@@ -199,11 +220,34 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
     were taxed at 26% or 28%;
   - an advance premium tax credit repaid counts as regular tax, for the minimum tax credit too. A household that owed the
     alternative minimum tax paid it twice: $67,301 of that tax in place of $63,151 after repaying $4,150.
+- **The premium tax credit under the poverty line** is allowed when part of it was paid in advance. A household whose
+  income ended the year below 100% of the line lost the whole credit and repaid the advance: with $13,000 of income in
+  2026 and $600 a month in advance, it now gets $1,200 where it owed $7,200. Without an advance there is still no credit.
+- **The saver's credit** counts contributions less the distributions that Form 8880 lists. Pensions, Roth withdrawals and
+  other untaxed withdrawals now reduce it: a worker of 62 who defers $900 and draws a $6,000 pension gets nothing in place
+  of $450. Roth conversions and inherited accounts no longer do: converting $1,500 leaves a $575 credit where it left
+  nothing. A withdrawal that pays the year's tax is sized with the credit it takes away, where the difference was left
+  as debt.
+- **The student loan interest deduction** no longer lowers the taxable part of Social Security: $8,648 of the benefits is
+  taxed in place of $6,523 for a single retiree with a $24,000 pension, $29,760 of benefits and the full $2,500 deduction.
+- **A capital loss** lowers the income that phases out the student loan interest deduction, the traditional IRA deduction
+  and the Roth IRA limit by at most the $3,000 the return deducts, not by the whole loss: with $93,000 of pay and a
+  $30,000 loss in 2025, $1,667.50 of student loan interest is deducted in place of $2,500. A loss carried from earlier
+  years now counts too.
+- **The child and dependent care credit** counts up to $6,000 of costs with two children under 13, even when only one
+  of them had costs: $1,200 in place of $600 for $6,000 of care at the 20% rate.
 - **A business loss** now lowers later years' tax. What the year's wages and other business income do not absorb is a net
   operating loss, deducted from up to 80% of each later year's taxable income (Schedule 1 line 8a) until it is used up;
   before, it was lost at the year end. A loss also reduces the income that later years' qualified business income
   deduction is figured on, even when wages absorbed the loss itself, so those owners can owe a little more. State tax
   follows the federal income, and the limit on a very large loss in the year it happens (§461(l)) is not modeled.
+- **An annuity with a yearly increase** (`cola_pct`) starts lower than a level one when life-model works out the payout. The
+  increase was free: $200,000 at 65 and 3% started at $1,118 a month with or without it. With a 3% increase it now starts
+  at $816 for a woman, and the payments last about as long as a level annuity's. The untaxed share of each payment counts
+  the increases too, also for a contract that already pays. A stated `payout_monthly` does not change.
+- **Annuity payouts** are worked out with the interest the contract earns and the life table's yearly chance of dying. Each
+  was turned into a monthly rate in a different way. The $1,118 above is now $1,122 without an increase; at 95 the payout
+  rises from $4,990 to $5,537. A pension's computed lump sum and `survivor_reduction_pct: actuarial` use the same prices.
 - **A widow(er)'s Social Security benefit** follows the law. It was fixed at the deceased's benefit at the claim age
   they had planned, and paid only from the survivor's own claim. Now:
   - it starts the month after the death, or at 60, without the survivor's own claim. `survivor_claim_age` puts it off;
@@ -228,6 +272,27 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   In Python, `SocialSecurity.months_withheld` is read-only and counts the months in `SocialSecurity.months_charged`.
 - **Wages of the year of a claim** raise the benefit from the next January. They counted at once: a $150,000 job in 2026 raised
   a check claimed that October from $2,039 to $2,133, and a spouse's benefit on that record rose every month.
+- **Delayed credits of the year of a Social Security claim** count from the next January, or from 70. They were paid from the
+  first check: with $3,000 at full retirement age in June 2025, a claim in December 2027 pays $3,380 that month and $3,600
+  from January, cost-of-living adjustments aside. For births before 1943 the credit is the one of the birth year, 6.5% to
+  7.5% a year for 1937 to 1942, not 8%.
+- **A Social Security claim before the 40th credit** starts in the quarter the 40th credit belongs to. It started the next
+  January, reduced for good for all the months since the claim: a claim at 62 by someone insured at 64 pays $833 a month,
+  not $719. Delayed credits need insured months too: someone insured eight months before their claim at 68 gets eight,
+  not sixteen.
+
+  In Python, `SocialSecurity.claim_period` is still the month claimed for, `entitlement_period` is the first month of the
+  own benefit, and `claim_adjustment` takes a month.
+- **The spousal benefit** (`spousal_benefit: true`) counts the person's own delayed credits. Someone with $1,000 of their
+  own at full retirement age who claims at 70, $1,280, is topped up to half the other's $3,000, $1,500. The credits were paid
+  on top, $1,780.
+- **A birth on January 1** (`birth_day: 1`) counts as reaching 60 and 62 in the year before, for the wages a benefit is
+  indexed to, its formula and its first cost-of-living adjustment, as it already did for full retirement age. For one birth
+  year the check is up to $54 higher, for another up to $55 lower.
+- **Social Security rounding** is the law's. A check is in whole dollars, where it was in cents: $1,888, not $1,888.65. Average
+  monthly earnings are cut down to the dollar, not rounded to the nearest, the formula's bend points of later years are
+  whole dollars, and a dime is no longer lost now and then in a cost-of-living adjustment. Most benefits fall by less than
+  $2 a month.
 - **A worker who dies before 62** leaves the benefit the law figures as of the year of the death. It was figured as if
   they had lived to 62: a short record left nothing, and a long one too much, with wages projected to that year. Now one
   credit is enough for each year after that of age 21 and before the death (at least 6), earnings are averaged over those
