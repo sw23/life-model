@@ -28,7 +28,7 @@ outcome. It is built on the [Mesa](https://github.com/projectmesa/mesa) agent-ba
 - **Insurance and benefits:** Social Security, Medicare, life, long-term care and annuities
 - **Debt and housing:** Mortgages, renting, student loans, car loans and credit cards
 - **Scenarios:** Recessions, high inflation, alternative tax rules, and random markets for Monte Carlo runs
-- **Interfaces:** Web app, command line, Python, an MCP server for AI agents, and a dashboard
+- **Interfaces:** Web app, command line, Python, and an MCP server for AI agents
 
 [What life-model covers][features] has the full list.
 
@@ -91,12 +91,6 @@ In a browser with [WebMCP](https://developer.chrome.com/docs/ai/webmcp), an AI a
 household and its results, explain a year, and make changes that you can undo. What the agent reads goes to its provider.
 [More about the tools](https://github.com/sw23/life-model/blob/main/web/README.md#ai-agents).
 
-### Dashboard
-
-The [web dashboard][dashboard] runs simulations without code. It needs a clone of this repository.
-
-![The web dashboard](https://raw.githubusercontent.com/sw23/life-model/main/img/dashboard.png)
-
 ## Documentation
 
 The full documentation, with the API reference, is at [life-model.readthedocs.io](https://life-model.readthedocs.io/).
@@ -140,7 +134,6 @@ If you use this package in your research, please cite it with the version you ra
 [upgrading]: https://github.com/sw23/life-model/blob/main/docs/upgrading.md
 [household-spec]: https://github.com/sw23/life-model/blob/main/docs/household-spec.md
 [cli]: https://github.com/sw23/life-model/blob/main/docs/cli.md
-[dashboard]: https://github.com/sw23/life-model/blob/main/docs/dashboard.md
 [modeling-a-household]: https://github.com/sw23/life-model/blob/main/docs/modeling-a-household.md
 [units-and-conventions]: https://github.com/sw23/life-model/blob/main/docs/units-and-conventions.md
 [configuration]: https://github.com/sw23/life-model/blob/main/docs/configuration.md

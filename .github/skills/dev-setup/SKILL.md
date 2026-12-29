@@ -31,8 +31,7 @@ $PY -m venv .venv
 If only `life-model` is missing (the venv predates the console script), `.venv/bin/pip install
 -e . --no-deps` adds it; `.venv/bin/python -m life_model` is equivalent.
 
-Dashboard work additionally needs `-r dashboard/requirements-dash.txt`. The MCP server
-needs the `mcp` extra (`pip install -e '.[mcp]'`), docs the `docs` extra.
+The MCP server needs the `mcp` extra (`pip install -e '.[mcp]'`), docs the `docs` extra.
 
 Worktrees can share one venv with `PYTHONPATH=<worktree>/src` (the editable install's `.pth` is
 a plain path, so `PYTHONPATH` wins).
@@ -46,7 +45,6 @@ Run from the repo root (docs-staleness tests read `docs/`).
 .venv/bin/python -m pytest src/life_model/tests -m notebooks                 # ExampleSimulation.ipynb, slow
 .venv/bin/python -m pytest src/life_model/tests/test_bank.py -x              # single file
 .venv/bin/python -m pytest src/life_model/tests/test_household_goldens.py    # hand-worked IRS returns
-.venv/bin/python -m pytest dashboard/tests
 ```
 
 ## Generated docs
@@ -65,14 +63,14 @@ a core constructor:
 
 ```bash
 # ruff is the CI linter (pinned in tox.ini and .pre-commit-config.yaml); line length 120
-.venv/bin/ruff check src/life_model dashboard && .venv/bin/ruff format --check src/life_model dashboard
+.venv/bin/ruff check src/life_model && .venv/bin/ruff format --check src/life_model
 .venv/bin/sphinx-build -W -b html docs <scratchpad>/life-model-docs   # needs the docs extra
 ```
 
 ## CI parity
 
 CI = `.github/workflows/python-tox.yml` → tox `py312`/`py313`/`py314` plus `lint` (ruff), `type`
-(mypy, non-blocking), `notebooks`, `dashboard`, `pre-commit`
+(mypy, non-blocking), `notebooks`, `pre-commit`
 and `build-and-smoke` (builds the wheel, installs it in a clean venv, runs the `life-model` console
 script); `docs.yml` builds Sphinx with `-W`. If tox is unavoidable,
 run it with a fresh interpreter (`.venv/bin/pip install tox && .venv/bin/tox -e py312

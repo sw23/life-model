@@ -16,17 +16,6 @@ updates:
       pip-dependencies:
         patterns:
           - "*"
-  - package-ecosystem: "pip"
-    directory: "/dashboard" # Location of requirements-dash.txt
-    schedule:
-      interval: "weekly"
-    cooldown:
-      default-days: 7
-      semver-major-days: 14
-    groups:
-      dash-dependencies:
-        patterns:
-          - "*"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

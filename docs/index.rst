@@ -150,7 +150,6 @@ If you use life-model in your research, please cite it with the version you ran,
    Configuration and scenarios <configuration>
    Checking the model <reconciliation>
    Backtest example 2020-2025 <backtest-2020-2025>
-   Interactive dashboard <dashboard>
    Claude Code skill <agent-skills/model-household/SKILL>
 
 .. toctree::

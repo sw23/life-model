@@ -956,8 +956,7 @@ class LifeModel(mesa.Model):
         equals Y), so the row for year Y contains year-Y flows and end-of-year-Y balances.
 
         Once the final December has been simulated ``self.running`` is cleared and further calls are
-        no-ops. This lets interactive drivers (SolaraViz's Play loop, which runs while
-        ``self.running``) stop at ``end_year``.
+        no-ops. This lets a driver that steps while ``self.running`` stop at ``end_year``.
         """
         # Don't step past the configured final year.
         if self.is_finished:

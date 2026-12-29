@@ -37,7 +37,7 @@ expected values only on purpose.
   `step` → `post_step`, with `on_year_start` before January and `on_year_end` (tax settlement,
   escalators, resets) after December. Within a stage agents run by `STEP_PRIORITY`, then construction
   order.
-- The dashboard (`dashboard/app.py`) and the spec builder (`spec/builder.py`) construct core objects directly — keep
+- The spec builder (`spec/builder.py`) and users' Python code construct core objects directly — keep
   constructor signatures backward-compatible (new params keyword-only, canonical `owner=` / `*_pct` /
   `*_annual` / `*_monthly` names; renames go through `deprecated_names.py`, never a silent break).
 - A new household input needs a spec field too: add it to `spec/schema.py` with units and a

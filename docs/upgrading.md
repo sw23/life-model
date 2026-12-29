@@ -69,6 +69,11 @@ earned about 0.7%. Three-month Treasury bills averaged 3.4% from 1934 to Novembe
   `economy: {cash_yield_pct: 0, stochastic: {cash_yield_mean_pct: 0}}`.
 - The packaged `boom` scenario pays 5% on cash in 2027-2029 (it was 3%), to stay above the new default.
 
+### The Solara dashboard is removed
+
+The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, with nothing to install.
+`life_model.tools` no longer has a `dashboard` tool.
+
 ### Corrected rules in 0.7.0
 
 - **A home bought at the start of a run** (`purchase: true`, now a `buy_home` event in the first month) is paid for from

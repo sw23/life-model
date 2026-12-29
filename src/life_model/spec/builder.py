@@ -1507,7 +1507,7 @@ def _college_end(account) -> "tuple[int, int] | None":
 def populate_model(model: LifeModel, spec: s.HouseholdSpec, *, check: bool = True) -> BuiltHousehold:
     """Construct ``spec``'s household inside an existing (empty) ``model``.
 
-    For callers that create the model themselves (a ``LifeModel`` subclass such as the dashboard's,
+    For callers that create the model themselves (a ``LifeModel`` subclass,
     or code that changes the economy between creating the model and adding agents). ``meta.start_year``/``end_year``/``seed``/``scenario`` and ``economy`` are *not*
     applied here (see :func:`create_model`).
 

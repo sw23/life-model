@@ -6,7 +6,7 @@
 """The docs that travel with the repo stay true.
 
 * every scenario name used in docs, the README and docstrings resolves via ``list_scenarios()``;
-* docs/configuration.md lists every packaged scenario, and docs/dashboard.md describes the dashboard's real controls;
+* docs/configuration.md lists every packaged scenario;
 * the generated constructor cheat sheet is current, and so are the support matrix and feature tables in
   docs/countries.md;
 * AGENTS.md, llms.txt and the docs link only to files that exist;
@@ -83,15 +83,6 @@ class TestScenarioNames(unittest.TestCase):
         section = configuration.split("## Authoring scenarios", 1)[1].split("\n## ", 1)[0]
         missing = [name for name in list_scenarios() if f"`{name}`" not in section]
         self.assertEqual(missing, [])
-
-    def test_dashboard_doc_claims(self):
-        """docs/dashboard.md describes the dashboard's real controls (no inflation slider exists)."""
-        page = (REPO_ROOT / "docs" / "dashboard.md").read_text(encoding="utf-8")
-        app = (REPO_ROOT / "dashboard" / "app.py").read_text(encoding="utf-8")
-        self.assertNotIn("Inflation", app)
-        self.assertIn("no separate inflation control", page)
-        for control in ("Retirement Age", "Salary", "Bonus", "Children", "Home Price", "Mortgage Rate", "State"):
-            self.assertIn(control, app)
 
 
 class TestGeneratedCheatsheet(unittest.TestCase):
