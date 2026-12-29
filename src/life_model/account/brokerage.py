@@ -3,6 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 import html
+from bisect import insort
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -85,6 +86,16 @@ def keepers_taxing(account) -> tuple:
     return tuple(system for system in keepers if any(system.connections(owner, year) for owner in owners))
 
 
+def acquisition_date(year: int | None, month: int | None, now: tuple[int, int]) -> tuple[int, int]:
+    """``(year, month)`` a lot was acquired, with the defaults for what a statement leaves out: the year of ``now``,
+    the ``(year, month)`` the lot is entered in, and its month, or January for another year."""
+    if year is None:
+        year = now[0]
+    if month is None:
+        month = now[1] if year == now[0] else 1
+    return year, month
+
+
 def _acquired(acquired: "int | str | None") -> "tuple[int | None, int | None]":
     """``(year, month)`` of a lot's ``acquired`` (None for either part means "the default")."""
     if acquired is None:
@@ -102,8 +113,10 @@ class BrokerageAccount(Investment):
     """A taxable brokerage account with FIFO cost-basis tracking.
 
     Every credit to the account creates a :class:`TaxLot`; withdrawals consume lots oldest-first
-    (FIFO, the IRS default when no other method is elected) and post the realized gain to the
-    owner's income ledger, classified long- or short-term by how long the lot was held. Growth
+    (FIFO, the IRS default when no other method is elected: 26 CFR 1.1012-1(c)(1)(i)) and post the
+    realized gain to the owner's income ledger, classified long- or short-term by how long the lot
+    was held. The oldest lot is the one with the earliest year and month of acquisition, in whatever
+    order the lots were given; lots of one month are sold in the order given. Growth
     accrues to lots pro rata by value and is untaxed until a sale — the realization principle.
 
     Specific-identification lot selection is not modeled (it needs a per-sale optimizer), and
@@ -142,7 +155,7 @@ class BrokerageAccount(Investment):
             balance: Current account balance. Seeded as a single lot with basis equal to the
                 balance and acquired in the first simulated month, i.e. an account opened with no
                 embedded gain. Mutually exclusive with ``lots``.
-            lots: The statement's tax lots (:class:`Lot`: value, cost basis, acquired), so embedded
+            lots: The statement's tax lots (:class:`Lot`: value, cost basis, acquired), in any order, so embedded
                 gains and holding periods are what the statement says.
             growth_pct: Expected annual growth rate percentage.
                 Defers to the economy's equity return (or the allocation's blend) when None.
@@ -181,13 +194,14 @@ class BrokerageAccount(Investment):
         #: The security the account holds (None: the account is its own fund); every lot carries it.
         self.security = security
         # Basis is tracked per lot; an opening balance is treated as freshly purchased at cost.
+        #: The tax lots, earliest acquired first: the order a sale takes them in.
         self.lots: list[TaxLot] = []
         if lots is not None:
             for value, basis, year, month in opening:
                 if value > 0:
-                    self.lots.append(self._lot(value, basis, year, month))
+                    self._add_lot(self._lot(value, basis, year, month))
         elif balance > 0:
-            self.lots.append(self._lot(balance, balance))
+            self._add_lot(self._lot(balance, balance))
         self.joint_owner = joint_owner
         self.community_property = community_property
         self.model.registries.brokerage_accounts.register(owner, self)
@@ -206,10 +220,9 @@ class BrokerageAccount(Investment):
     def _lot(self, value: float, cost_basis: float, acquired_year: int | None = None, acquired_month=None) -> TaxLot:
         """A lot acquired now (or in ``acquired_year``: in ``acquired_month``, else January of an
         earlier year / the current month of this year)."""
-        if acquired_year is None:
-            acquired_year = self.model.year
-        if acquired_month is None:
-            acquired_month = self.model.month if acquired_year == self.model.year else 1
+        acquired_year, acquired_month = acquisition_date(
+            acquired_year, acquired_month, (self.model.year, self.model.month)
+        )
         return TaxLot(
             value=value,
             cost_basis=cost_basis,
@@ -217,6 +230,10 @@ class BrokerageAccount(Investment):
             acquired_month=acquired_month,
             security=getattr(self, "security", None),
         )
+
+    def _add_lot(self, lot: TaxLot) -> None:
+        """Put ``lot`` in its place in :attr:`lots`: by year and month acquired, after the lots of the same month."""
+        insort(self.lots, lot, key=lambda held: (held.acquired_year, held.acquired_month))
 
     def _report_basis(self, kind: str, amount: float, cost_basis: float, lots: tuple = (), fraction: float = 0.0):
         """Tell every tax system that keeps its own basis record and taxes the account's owner of a change about to
@@ -341,7 +358,7 @@ class BrokerageAccount(Investment):
             return True
         self._report_basis("acquired", amount, amount)
         self.balance += amount
-        self.lots.append(self._lot(amount, amount))
+        self._add_lot(self._lot(amount, amount))
         return True
 
     def deposit_with_basis(
@@ -361,7 +378,7 @@ class BrokerageAccount(Investment):
             return
         self._report_basis("acquired", amount, cost_basis)
         self.balance += amount
-        self.lots.append(self._lot(amount, cost_basis, acquired_year, acquired_month))
+        self._add_lot(self._lot(amount, cost_basis, acquired_year, acquired_month))
 
     def withdraw(self, amount: float) -> float:
         """Sell ``amount`` of the account, consuming lots FIFO and posting the realized gain.
@@ -492,7 +509,7 @@ class BrokerageAccount(Investment):
             return
         self.lots = []
         if self.balance > 0:
-            self.lots.append(self._lot(self.balance, self.balance, self.model.year - 1, self.model.month))
+            self._add_lot(self._lot(self.balance, self.balance, self.model.year - 1, self.model.month))
 
     def _repr_html_(self):
         desc = "<ul>"

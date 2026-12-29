@@ -527,7 +527,7 @@ Builds: `BrokerageAccount`.
 | `id` | string (optional) |  | — |  | Optional identifier for this account, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `company` | string |  | `"Brokerage"` | `BrokerageAccount.company` | Brokerage name. |
 | `balance` | number (optional) | money | — | `BrokerageAccount.balance` | Balance, seeded as one lot with basis equal to the balance (no embedded gain). Mutually exclusive with lots. |
-| `lots` | list[[TaxLot](#taxlot)] (optional) |  | — | `BrokerageAccount.lots` | Opening tax lots (value, cost basis, acquired year and month). |
+| `lots` | list[[TaxLot](#taxlot)] (optional) |  | — | `BrokerageAccount.lots` | Opening tax lots (value, cost basis, acquired year and month), in any order: a sale takes the earliest acquired first (first in, first out), and lots of one month in the order listed. |
 | `security` | string (optional) |  | — | `BrokerageAccount.security` | The security the account holds (a fund's ticker), carried by its lots: a tax system that pools identical property (Canada's adjusted cost base) pools the person's accounts that name the same security. Unset: the account is its own fund. |
 | `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `BrokerageAccount.growth_pct` | Total annual return; 'economy' follows the equity return (and varies under stochastic runs). |
 | `dividend_yield_pct` | number (optional) | percent | — | `BrokerageAccount.dividend_yield_pct` | Qualified-dividend yield carved out of the total return (the rest is untaxed price growth). Unset: the configured accounts.brokerage.dividend_yield, which is 0 in the packaged defaults (pure price appreciation, no dividends); enter the fund's yield from the statement. |
@@ -548,7 +548,7 @@ One brokerage tax lot.
 | `value` | number | money | **required** |  | Market value at the as-of date. |
 | `cost_basis` | number | money | **required** |  | Cost basis. |
 | `acquired_year` | integer (optional) | year | — |  | Year acquired (long-term once held a year). Defaults to the start year. |
-| `acquired_month` | integer (optional) |  | — |  | Month acquired (defaults to January of an earlier year, else the first simulated month). |
+| `acquired_month` | integer (optional) |  | — |  | Month acquired (defaults to January of an earlier year, else the first simulated month). Lots are sold in order of year and month, so give the month of lots bought in one year. |
 
 ## Job401k
 

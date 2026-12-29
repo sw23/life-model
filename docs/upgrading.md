@@ -61,6 +61,11 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
 - **A home bought at the start of a run** (`purchase: true`, now a `buy_home` event in the first month) is paid for from
   both spouses' accounts. It was bought before the spouse's accounts were set up, and could take the down payment from the
   buyer's retirement account, with tax and a penalty, while the spouse had cash.
+- **Tax lots bought in the same year** are sold oldest first, by the month they were bought. A spec's lots of one year
+  were sold lowest cost first, and `BrokerageAccount(lots=)` sold its lots in the order of the list. Of two $10,000 lots
+  bought in February 2025 for $9,000 and in November 2025 for $6,000, a sale of $8,000 in June 2026 now has a long-term
+  gain of $800; it had a short-term gain of $3,200. Lots of one month are sold in the order listed. A spec lot with
+  `acquired_month` and no `acquired_year` is now taken as bought in that month of the start year; the month was ignored.
 - **Earnings over the Social Security wage base** no longer count toward benefits. An `earnings_history` entry over its
   year's base counted in full, and `assumed_career_start_age` capped every year before 2022 at 2022's $147,000. Both now
   use each year's own base ($61,200 in 1995, $137,700 in 2020), so benefits of high earners are lower: by $1,036 a month

@@ -1138,7 +1138,9 @@ class TaxLot(SpecModel):
         None, description="Year acquired (long-term once held a year). Defaults to the start year.", unit="year"
     )
     acquired_month: Annotated[int, Field(ge=1, le=12)] | None = spec_field(
-        None, description="Month acquired (defaults to January of an earlier year, else the first simulated month)."
+        None,
+        description="Month acquired (defaults to January of an earlier year, else the first simulated month). Lots "
+        "are sold in order of year and month, so give the month of lots bought in one year.",
     )
 
 
@@ -1165,7 +1167,8 @@ class BrokerageAccount(SpecModel):
     )
     lots: list[TaxLot] | None = spec_field(
         None,
-        description="Opening tax lots (value, cost basis, acquired year and month).",
+        description="Opening tax lots (value, cost basis, acquired year and month), in any order: a sale takes the "
+        "earliest acquired first (first in, first out), and lots of one month in the order listed.",
         core="BrokerageAccount.lots",
     )
     security: str | None = spec_field(
