@@ -179,6 +179,8 @@ earned about 0.7%. Three-month Treasury bills averaged 3.4% from 1934 to Novembe
   which allow no deduction for the contributions, do not tax them.
 - **Michigan's retirement subtraction** leaves out accounts inherited from someone other than a spouse. An heir of 64 who
   receives $40,000 a year pays $1,449 in 2026, where they paid nothing.
+- **Capital losses of earlier years** no longer lower the gains Pennsylvania and New Jersey tax: neither state lets a loss
+  be carried to another year. On $30,000 of gains Pennsylvania's tax was $921 too low.
 - **Illinois** has its exemption for each dependent, and $1,000 for each filer of 65 or over: a couple with three
   children pays $423 less. It taxes municipal interest, $446 on $9,000.
 - **A qualifying surviving spouse** no longer gets a couple's state amounts in Arizona, Georgia, Illinois, Massachusetts,

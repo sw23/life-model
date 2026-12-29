@@ -32,6 +32,7 @@ from . import person_rules, regions
 from .accounts import federal_retirement_age
 from .earlier_income import household_of
 from .income_rules import (
+    CAPITAL_LOSS_CARRYFORWARD_SOURCE,
     CAPITAL_LOSS_DEDUCTION_SOURCE,
     US_TAX_CURRENCY,
     early_distributions,
@@ -1071,7 +1072,12 @@ class USFilingUnit:
 
         # Everything nets to a loss. Every capital entry leaves the gain bases — the gains are
         # consumed by the loss and the loss itself is recognized only through the allowance below.
-        self._zero_out_capital_gains(gains_by_member)
+        if raw_net > 0:
+            # Losses of earlier years cancel the year's own net gain.
+            self._reduce_gains(gains_by_member, raw_net)
+            self._zero_out_capital_gains({m.unique_id: self._capital_gain_totals(m) for m in self.members})
+        else:
+            self._zero_out_capital_gains(gains_by_member)
         loss = -net
         offset = min(loss, capital_loss_limit(self.filing_status, self.config))
         if offset > 0:
@@ -1136,7 +1142,7 @@ class USFilingUnit:
                 if available <= 0:
                     continue
                 take = min(remaining, available)
-                member.income.add(income_type, -take, source="capital_loss_carryforward", currency=US_TAX_CURRENCY)
+                member.income.add(income_type, -take, source=CAPITAL_LOSS_CARRYFORWARD_SOURCE, currency=US_TAX_CURRENCY)
                 remaining -= take
 
     def _installment(self, member: "Person", policy, index: int) -> float:

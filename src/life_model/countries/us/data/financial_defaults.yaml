@@ -283,12 +283,13 @@ tax:
       # A conversion to a Roth IRA is not taxed. What the federal return taxes of an HSA's distributions is interest at
       # any age (72 P.S. §7303(a)(6); PA Schedule A line 14).
       # Elective 401(k) deferrals are compensation (61 Pa. Code §101.6). A loss in one class of income reduces no other
-      # class, and the only deductions are for medical and health savings accounts, 529 and ABLE plans and, from 2025,
-      # student loan interest (2025 PA-40 instructions, line 10; Schedule O): not for an IRA, half of self-employment
-      # tax or a self-employed person's own plan (PA Personal Income Tax Guide, Deductions and Credits).
+      # class, and none is carried to another year (PA-40 instructions, "PA Income Classes"). The only deductions are
+      # for medical and health savings accounts, 529 and ABLE plans and, from 2025, student loan interest (2025 PA-40
+      # instructions, line 10; Schedule O): not for an IRA, half of self-employment tax or a self-employed person's own
+      # plan (PA Personal Income Tax Guide, Deductions and Credits).
       PA:
         flat_rate: 3.07
-        federal_deductions_disallowed: [401k_deferral, ira, self_employment_tax, sep_ira, solo_401k, capital_loss]
+        federal_deductions_disallowed: [401k_deferral, ira, self_employment_tax, sep_ira, solo_401k, capital_loss, capital_loss_carryforward]
         retirement_income_taxable: false
         early_distributions_taxed: [withdrawal, annuity]
         ss_taxable: false
@@ -481,7 +482,8 @@ tax:
         # self-employment tax (N.J.A.C. 18:35-1.1(d): no deduction for taxes based on income), student loan interest
         # (line 37b: NJCLASS loans only) and a self-employed person's own plan are not allowed, except a solo 401(k)
         # (Schedule NJ-BUS-1, Part I, adjustment 5). Not modeled: the taxation of the other benefits an employee buys
-        # by salary reduction (health premiums, flexible spending accounts, commuter benefits). HSA contributions were
+        # by salary reduction (health premiums, flexible spending accounts, commuter benefits). A loss is not carried to
+        # another year ("Reporting Losses": "No carryback or carryover of losses is allowed"). HSA contributions were
         # taxed when made, so an HSA's distributions are not income again.
         years:
           # vintage: 2025, source: NJ Division of Taxation 2025 NJ-1040 instructions p.63 (rate schedules), pp.6-7
@@ -505,7 +507,7 @@ tax:
                   married_filing_separately: [[100000, 1.0], [125000, 0.25], [150000, 0.125]]
                   qualifying_surviving_spouse: [[100000, 1.0], [125000, 0.375], [150000, 0.1875]]
             income_limits_on: state_income
-            federal_deductions_disallowed: [ira, hsa, self_employment_tax, sep_ira, student_loan_interest, capital_loss]
+            federal_deductions_disallowed: [ira, hsa, self_employment_tax, sep_ira, student_loan_interest, capital_loss, capital_loss_carryforward]
             hsa_distributions_taxable: false
           # vintage: 2026, source: NJ Division of Taxation 2026 NJ-1040-ES instructions pp.2-3; GIT-1 & 2 (January 2026)
           2026: *nj

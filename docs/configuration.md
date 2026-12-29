@@ -281,6 +281,7 @@ the ones a state adds back:
 | `solo_401k`: a sole proprietor's own 401(k) | PA, MA |
 | `student_loan_interest` | NJ |
 | `capital_loss`: a net capital loss against other income | PA, NJ, MA |
+| `capital_loss_carryforward`: capital losses of earlier years against the year's gains | PA, NJ |
 
 Massachusetts still lets `capital_loss_against_interest_and_dividends`, $2,000,
 offset interest and dividends.
@@ -349,7 +350,8 @@ public pension subtraction, Maryland's 2% capital gain surtax, California's and
 New Jersey's tax on what an HSA earns, New Jersey's on an employer's HSA
 contributions and on benefits other than an HSA bought by salary reduction, and
 Pennsylvania's and New Jersey's rule that a business loss offsets no other
-income.
+income, in its own year or a later one. Pennsylvania sets a CD's early withdrawal
+penalty only against that CD's interest of the year; the model deducts all of it.
 Michigan taxes 401(k) savings that the employer did not match; the model
 subtracts every 401(k) withdrawal as retirement income. Arizona's share of a
 long-term gain is taken of what a short-term loss leaves of it, where the form

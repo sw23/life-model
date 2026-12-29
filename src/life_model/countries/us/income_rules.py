@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from ...tax.income import IncomeLedger
 
 __all__ = [
+    "CAPITAL_LOSS_CARRYFORWARD_SOURCE",
     "CAPITAL_LOSS_DEDUCTION_SOURCE",
     "EMPLOYER_HSA_MEMO",
     "NET_INVESTMENT_TYPES",
@@ -81,6 +82,10 @@ NON_TAXABLE_TYPES = frozenset({IncomeType.TAX_EXEMPT_INTEREST})
 #: The source of the net capital loss deducted against other income (Schedule D line 21), posted as negative ordinary
 #: income.
 CAPITAL_LOSS_DEDUCTION_SOURCE = "capital_loss_deduction"
+
+#: The source of the part of the year's capital gains that losses of earlier years cancel (Schedule D lines 6 and 14),
+#: posted as negative gains.
+CAPITAL_LOSS_CARRYFORWARD_SOURCE = "capital_loss_carryforward"
 
 #: The source of the student loan interest deduction (Schedule 1 line 21), posted as negative ordinary income.
 STUDENT_LOAN_INTEREST_SOURCE = "student_loan_interest"
@@ -270,6 +275,8 @@ def _federal_deductions_in(entry: "IncomeEntry") -> "dict[str, float]":
         if entry.source == "self_employed_plan":
             kind = attributes.get("plan")
         return {kind: -entry.amount} if kind else {}
+    if entry.source == CAPITAL_LOSS_CARRYFORWARD_SOURCE:
+        return {"capital_loss_carryforward": -entry.amount}
     if entry.income_type is not IncomeType.WAGES or "gross" not in attributes:
         return {}
     # The items are in the paycheck's own currency and size; the entry's amount may be converted, or a share of it.

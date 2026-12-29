@@ -741,7 +741,7 @@ class StateCreditPhaseout(StrictModel):
 #: Federal deductions and exclusions a state may not allow (:attr:`StateTaxPack.federal_deductions_disallowed`):
 #: a W-2 job's pre-tax 401(k) deferral, a traditional IRA contribution, the owner's HSA contributions (by payroll or
 #: not) and the employer's, half of self-employment tax, a sole proprietor's own SEP IRA or solo 401(k), student loan
-#: interest, and a net capital loss against other income.
+#: interest, a net capital loss against other income, and the capital losses of earlier years against the year's gains.
 StateDisallowedDeduction = Literal[
     "401k_deferral",
     "ira",
@@ -752,6 +752,7 @@ StateDisallowedDeduction = Literal[
     "solo_401k",
     "student_loan_interest",
     "capital_loss",
+    "capital_loss_carryforward",
 ]
 
 #: Filing-status keys a state pack's brackets may define (missing ones fall back: head of household and
