@@ -295,7 +295,11 @@ class StochasticEconomy(SpecModel):
         None, description="Wage growth volatility.", unit="percent"
     )
     equity_bond_correlation: float | None = spec_field(
-        None, description="Equity/bond correlation (-1..1, unitless).", ge=-1, le=1
+        None,
+        description="Equity/bond correlation of the monthly shocks (-1..1, unitless). The three correlations must "
+        "fit together, the packaged ones left in place included (validator: impossible_correlations).",
+        ge=-1,
+        le=1,
     )
     equity_inflation_correlation: float | None = spec_field(
         None, description="Equity/inflation correlation (-1..1, unitless).", ge=-1, le=1
@@ -999,7 +1003,7 @@ class BankAccount(SpecModel):
     interest_pct: Annotated[float, Field(ge=0, le=1000)] | Literal["economy"] = spec_field(
         "economy",
         description="Annual interest rate (APR, compounded per 'compounding'); 'economy' (the core default) "
-        "follows the economy's cash yield. Interest is taxed as ordinary income.",
+        "earns the economy's cash yield, an effective annual rate (APY). Interest is taxed as ordinary income.",
         unit="percent",
         core="BankAccount.interest_rate",
     )
@@ -1010,8 +1014,8 @@ class BankAccount(SpecModel):
     )
     compounding: Literal["monthly", "annual"] | None = spec_field(
         None,
-        description="How interest_pct compounds: 'monthly' (an APR) or 'annual' (enter an APY). Defaults to the "
-        "configured convention.",
+        description="How a stated interest_pct compounds: 'monthly' (an APR) or 'annual' (enter an APY). Defaults to "
+        "the configured convention. The economy's yield does not use it.",
         core="BankAccount.compounding",
     )
     reserve: bool = spec_field(

@@ -629,7 +629,7 @@ economy:
   wage_growth: 3.0
   equity_return: 7.0   # brokerage / IRA / 529 default return
   bond_return: 3.0
-  cash_yield: 0.0      # bank account default interest
+  cash_yield: 0.0      # effective annual rate; bank account default interest
   home_appreciation: 4.0
 ```
 
@@ -648,6 +648,18 @@ economy:
 - **`stochastic`** — equity, bond, and inflation are drawn as correlated normals
   (the rest independently) from the model's seeded RNG, so runs are reproducible
   under a fixed `seed`. Distribution parameters live under `economy.stochastic`.
+  The three correlations (`equity_bond_correlation`, `equity_inflation_correlation`,
+  `bond_inflation_correlation`) may be anything from -1 to 1 as long as they fit
+  together: with the packaged -0.1 and -0.2 for inflation, the correlation of
+  equity and bonds can be from -0.9548 to 0.9948. A set no three series can have is
+  an error (the validator's `impossible_correlations`). A stress test in which equity
+  and bonds move as one (a correlation of 1) sets the other two as well, to the same
+  value, such as 0.
+  `autocorrelation` (`{equity_return: 0.1}`, default none) makes good and bad months
+  cluster; the volatility is the configured one from the first month on. The
+  correlations are those of the monthly shocks: two series with different
+  autocorrelations `a` and `b` correlate less, by the factor
+  `sqrt((1 - a^2)(1 - b^2)) / (1 - a b)`.
   The packaged `stochastic` scenario (`LifeModel(scenario="stochastic")`,
   `meta.scenario: stochastic` in a household spec, or `--scenario stochastic` on
   the command line) switches the mode on with these default parameters.
@@ -827,7 +839,7 @@ def build(seed):
 
 result = MonteCarlo(build, n=1000, seed=42).run()
 result.success_rate(lambda row: row["Bank Balance"] > 0)  # probability of not running out
-result.percentiles("Bank Balance", [10, 50, 90])  # fan-chart frames
+result.percentiles("Bank Balance", [10, 50, 90])  # fan-chart frames: columns p10, p50, p90 (p97.5 for 97.5)
 result.fan_chart("Bank Balance")  # matplotlib fan chart
 ```
 

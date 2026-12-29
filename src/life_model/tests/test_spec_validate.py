@@ -6,16 +6,19 @@
 """Household validator: every error and warning, on specs and on Python-built models."""
 
 import copy
+import tempfile
 import unittest
+from pathlib import Path
 
 from ..account.bank import BankAccount
+from ..config.scenarios import set_scenario_directory
 from ..housing.apartment import Apartment
 from ..jurisdiction import Jurisdiction
 from ..lifeevents import LifeEvent, LifeEvents
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
-from ..spec import ERROR, WARNING, Finding, build_model, load_example, validate_spec
+from ..spec import ERROR, WARNING, Finding, HouseholdSpec, build_model, load_example, validate_spec
 from ..spec.schema import NYS_KEY
 from ..spec.validate import not_yet_supported_findings
 from ..work.job import Job, Salary
@@ -32,6 +35,75 @@ def _couple() -> dict:
     data["people"][1]["jobs"][0]["id"] = "bo_job"
     data["relationships"] = {"marriages": [{"spouses": ["alex", "bo"]}]}
     return data
+
+
+class TestImpossibleCorrelations(unittest.TestCase):
+    """Three correlations that no series can have are an error, with the packaged ones the spec leaves in place."""
+
+    def _findings(self, economy=None, scenario=None):
+        data = minimal()
+        if economy is not None:
+            data["economy"] = economy
+        if scenario is not None:
+            data["meta"]["scenario"] = scenario
+        return [f for f in validate_spec(data) if f.code == "impossible_correlations"]
+
+    def _scenario_file(self, text: str) -> str:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        Path(directory.name, "stress.yaml").write_text(text, encoding="utf-8")
+        set_scenario_directory(directory.name)
+        self.addCleanup(set_scenario_directory, None)
+        return "stress"
+
+    def test_one_correlation_against_the_packaged_others(self):
+        (finding,) = self._findings({"stochastic": {"equity_bond_correlation": 0.996}}, "stochastic")
+        self.assertEqual((finding.level, finding.path), (ERROR, "economy.stochastic"))
+        self.assertIn("equity_bond_correlation 0.996", finding.message)
+        self.assertIn("equity_inflation_correlation -0.1 (packaged)", finding.message)
+        self.assertIn("bond_inflation_correlation -0.2 (packaged)", finding.message)
+        self.assertIn("from -0.9548 to 0.9948", finding.fix or "")
+
+    def test_sets_that_hold_together_are_accepted(self):
+        for stochastic in (
+            {"equity_bond_correlation": 0.99},
+            {"equity_bond_correlation": 1, "equity_inflation_correlation": 0, "bond_inflation_correlation": 0},
+            {"equity_inflation_correlation": -0.7, "bond_inflation_correlation": -0.7},
+            {"equity_vol_pct": 20},
+        ):
+            with self.subTest(stochastic=stochastic):
+                economy = {"mode": "stochastic", "stochastic": stochastic}
+                self.assertEqual(self._findings(economy), [])
+                data = minimal()
+                data["economy"] = economy
+                build_model(HouseholdSpec.model_validate(data))
+
+    def test_the_build_refuses_it_with_and_without_the_validator(self):
+        data = minimal()
+        data["economy"] = {"stochastic": {"equity_inflation_correlation": -0.75, "bond_inflation_correlation": -0.75}}
+        spec = HouseholdSpec.model_validate(data)
+        for check in (True, False):
+            with self.subTest(check=check), self.assertRaisesRegex(ValueError, "cannot hold together"):
+                build_model(spec, check=check)
+
+    def test_another_currency(self):
+        economy = {"currencies": {"CAD": {"stochastic": {"equity_bond_correlation": -0.96}}}}
+        (finding,) = self._findings(economy)
+        self.assertEqual(finding.path, "economy.currencies.CAD.stochastic")
+
+    def test_the_scenarios_correlations_count(self):
+        name = self._scenario_file("economy: {mode: stochastic, stochastic: {equity_inflation_correlation: 0.9}}\n")
+        self.assertEqual(self._findings(scenario=name), [])
+        (finding,) = self._findings({"stochastic": {"equity_bond_correlation": 0.9}}, name)
+        self.assertEqual(finding.path, "economy.stochastic")
+        self.assertIn("equity_inflation_correlation 0.9,", finding.message.replace(" and", ","))
+
+    def test_an_impossible_scenario(self):
+        name = self._scenario_file("economy: {stochastic: {equity_bond_correlation: 1.0}}\n")
+        (finding,) = self._findings({"stochastic": {"bond_inflation_correlation": -0.1}}, name)
+        self.assertEqual(finding.path, "meta.scenario")  # the scenario cannot be applied, whatever the spec adds
+        name = self._scenario_file("economy: {stochastic: {equity_bond_correlation: 2.0}}\n")
+        self.assertEqual(self._findings(scenario=name), [])  # out of range: the config's own error
 
 
 class TestSpecErrors(unittest.TestCase):

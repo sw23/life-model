@@ -74,6 +74,12 @@ def _run_trial(args) -> dict:
     return trial
 
 
+def percentile_label(percentile: float) -> str:
+    """The name of a percentile's column: ``p10`` for 10 (or 10.0), ``p2.5`` for 2.5. Different percentiles have
+    different names."""
+    return f"p{float(percentile)!r}".removesuffix(".0")
+
+
 class MonteCarloResult:
     """Aggregated results of a Monte Carlo study.
 
@@ -230,10 +236,10 @@ class MonteCarloResult:
         """Per-year percentiles of ``column`` across trials.
 
         Returns a DataFrame indexed by year with one column per requested percentile (named
-        ``p10``, ``p50``, ...), suitable for plotting a fan chart.
+        ``p10``, ``p50``, ``p97.5``, ...: :func:`percentile_label`), suitable for plotting a fan chart.
         """
         data = self._stacked(column)
-        result = {f"p{int(p)}": np.percentile(data, p, axis=0) for p in percentiles}
+        result = {percentile_label(p): np.percentile(data, p, axis=0) for p in percentiles}
         return pd.DataFrame(result, index=pd.Index(self.years, name="Year"))
 
     def mean(self, column: str) -> pd.Series:
@@ -242,7 +248,8 @@ class MonteCarloResult:
         return pd.Series(data.mean(axis=0), index=pd.Index(self.years, name="Year"), name=column)
 
     def fan_chart(self, column: str, percentiles: Sequence[float] = (10, 50, 90), ax=None):
-        """Plot a fan chart of ``column``: the median line with a shaded inter-percentile band.
+        """Plot a fan chart of ``column``: a line at the middle one of ``percentiles`` (the median by default) with
+        a shaded band from the lowest to the highest.
 
         Requires matplotlib. Returns the matplotlib Axes.
         """
@@ -253,10 +260,11 @@ class MonteCarloResult:
         if ax is None:
             _, ax = plt.subplots()
         years = frame.index
-        low, high = f"p{int(pct[0])}", f"p{int(pct[-1])}"
+        low, high = percentile_label(pct[0]), percentile_label(pct[-1])
         ax.fill_between(years, frame[low], frame[high], alpha=0.25, label=f"{low}-{high}")
-        mid = pct[len(pct) // 2]
-        ax.plot(years, frame[f"p{int(mid)}"], label=f"p{int(mid)} (median)")
+        middle = pct[len(pct) // 2]
+        name = percentile_label(middle)
+        ax.plot(years, frame[name], label=f"{name} (median)" if middle == 50 else name)
         ax.set_xlabel("Year")
         ax.set_ylabel(column)
         ax.set_title(f"{column} — {self.num_trials} trials")

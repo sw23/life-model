@@ -36,7 +36,8 @@ from pydantic import BaseModel, ValidationError
 
 from ..config.config_set import ConfigSet
 from ..config.financial_config import FinancialConfig, default_financial_config
-from ..config.models import CostLevels
+from ..config.models import CostLevels, CurrencyEconomyConfig, StochasticEconomyConfig
+from ..correlation import CORRELATION_NAMES, correlation_problem
 from ..countries import (
     CountryRuleMissing,
     RegionFieldError,
@@ -362,6 +363,7 @@ class _SpecChecker:
         self.check_registered_accounts()
         self.check_foreign_accounts()
         self.check_economy_blocks()
+        self.check_correlations()
         self.check_fx_series()
         self.check_markets()
         self.check_currency_coverage()
@@ -1060,6 +1062,50 @@ class _SpecChecker:
                     "list one: the other is 1/rate.",
                     "invalid_fx_pair",
                 )
+
+    def check_correlations(self) -> None:
+        """Each currency's equity, bond and inflation correlations must fit together (``impossible_correlations``, an
+        error: the config refuses the set): the config's values, with the scenario's and then the spec's in their
+        place. A set the scenario already makes impossible is reported at ``meta.scenario``."""
+        base, scenario = self.config.base.economy, self._scenario_economy()
+        blocks: list[tuple[CurrencyEconomyConfig, dict, s.Economy | s.CurrencyEconomy | None, str]]
+        blocks = [(base, scenario, self.spec.economy, "economy")]
+        overlays = scenario.get("currencies") or {}
+        own = (self.spec.economy.currencies if self.spec.economy is not None else None) or {}
+        for code in dict.fromkeys((*base.currencies, *overlays, *own)):
+            current = base.currencies.get(code) or CurrencyEconomyConfig()
+            blocks.append((current, overlays.get(code) or {}, own.get(code), f"economy.currencies.{code}"))
+        for current, overlay, declared, path in blocks:
+            values = {name: getattr(current.stochastic, name) for name in CORRELATION_NAMES}
+            stated = declared.stochastic if declared is not None else None
+            for where, changes in (
+                ("meta.scenario", overlay.get("stochastic") or {}),
+                (f"{path}.stochastic", stated.model_dump(exclude_none=True) if stated is not None else {}),
+            ):
+                changed = {name: changes[name] for name in CORRELATION_NAMES if name in changes}
+                if not changed:
+                    continue
+                if not all(isinstance(value, (int, float)) and -1 <= value <= 1 for value in changed.values()):
+                    break  # out of range in a scenario file: the config refuses it
+                values.update(changed)
+                problem = correlation_problem(
+                    list(values.values()), packaged=StochasticEconomyConfig.packaged_correlations()
+                )
+                if problem is not None:
+                    self.error(where, problem.message, problem.fix, "impossible_correlations")
+                    break
+
+    def _scenario_economy(self) -> dict[str, Any]:
+        """The ``economy`` block of ``meta.scenario`` (empty without a scenario, or for an unknown one, which
+        another check reports)."""
+        if self.spec.meta.scenario is None:
+            return {}
+        from ..config.scenarios import get_scenario
+
+        try:
+            return (get_scenario(self.spec.meta.scenario) or {}).get("economy") or {}
+        except (KeyError, FileNotFoundError):
+            return {}
 
     def check_markets(self) -> None:
         """An asset class that names a market (``equity:US``) needs a registered country; when the

@@ -8,7 +8,10 @@
 import os
 import unittest
 
+import pandas as pd
+
 from ..account.bank import BankAccount
+from ..api import montecarlo_summary
 from ..config.financial_config import FinancialConfig
 from ..model import LifeModel
 from ..montecarlo import MonteCarlo, MonteCarloResult
@@ -69,6 +72,37 @@ class TestMonteCarlo(unittest.TestCase):
         # Percentiles are monotone non-decreasing across the requested levels.
         self.assertTrue((frame["p10"] <= frame["p50"]).all())
         self.assertTrue((frame["p50"] <= frame["p90"]).all())
+
+    def test_a_fractional_percentile_keeps_its_name_and_its_column(self):
+        # Final values 0, 1, ..., 1000: percentile p is 10 p.
+        study = MonteCarloResult([pd.DataFrame({"Year": [2026], "Net Worth": [float(x)]}) for x in range(1001)])
+        frame = study.percentiles("Net Worth", [2, 2.5, 97.5, 99, 99.9, 99.99999, 100.0])
+        self.assertEqual(list(frame.columns), ["p2", "p2.5", "p97.5", "p99", "p99.9", "p99.99999", "p100"])
+        for got, want in zip(frame.iloc[0], [20, 25, 975, 990, 999, 999.9999, 1000], strict=True):
+            self.assertAlmostEqual(got, want)
+
+    def test_the_summary_names_fractional_percentiles(self):
+        study = MonteCarloResult([pd.DataFrame({"Year": [2026], "Net Worth": [float(x)]}) for x in range(1001)])
+        worth = montecarlo_summary(study, percentiles=[2, 2.5, 50.0])["final_net_worth"]
+        self.assertEqual(worth, {"p2": 20.0, "p2.5": 25.0, "p50": 500.0})
+        self.assertEqual(list(montecarlo_summary(study)["final_net_worth"]), ["p10", "p50", "p90"])
+
+    def test_the_fan_chart_names_fractional_percentiles(self):
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+
+        study = MonteCarloResult([pd.DataFrame({"Year": [2026], "Net Worth": [float(x)]}) for x in range(1001)])
+        for percentiles, labels in (
+            ((10, 50, 90), ["p10-p90", "p50 (median)"]),
+            ((2.5, 50, 97.5), ["p2.5-p97.5", "p50 (median)"]),
+            ((2, 2.5), ["p2-p2.5", "p2.5"]),  # no median was asked for
+        ):
+            with self.subTest(percentiles=percentiles):
+                ax = study.fan_chart("Net Worth", percentiles)
+                self.assertEqual([text.get_text() for text in ax.get_legend().get_texts()], labels)
+                plt.close(ax.figure)
 
     def test_success_rate(self):
         result = MonteCarlo(_build_trial, n=25, seed=3, workers=1).run()

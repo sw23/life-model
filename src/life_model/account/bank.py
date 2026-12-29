@@ -22,13 +22,15 @@ COMPOUNDING_PERIODS = {"monthly": 12, "annual": 1}
 class BankAccount(FinancialAccount):
     """A cash account (checking/savings) paying interest.
 
-    ``interest_rate`` is a nominal annual rate (APR, percent) compounded ``compounding`` times a
+    ``interest_pct`` is a nominal annual rate (APR, percent) compounded ``compounding`` times a
     year, so the effective yield (APY) is ``(1 + APR / n) ** n - 1``: a 5% APR compounded monthly
-    yields 5.116%; pass ``compounding="annual"`` when the rate you have is an APY.
+    yields 5.116%; pass ``compounding="annual"`` when the rate you have is an APY. Without one the
+    account earns the economy's cash yield, which is an effective yearly rate whatever ``compounding``
+    says: 4% on 100,000 is 4,000 in a year, as for the cash of an investment account.
 
     Interest accrues monthly in the ``step`` stage before the month's bills are paid (priority -10,
     like investment growth): ``APR / 12`` a month when compounded monthly, ``(1 + APY)^(1/12) - 1``
-    when the rate is an annual-compounding APY. It is posted to the owner's income ledger as ordinary
+    when the rate is an annual-compounding APY, the economy's own monthly rate without a stated rate. It is posted to the owner's income ledger as ordinary
     :attr:`~life_model.tax.income.IncomeType.INTEREST` income (net investment income for the §1411
     surtax), so it is taxed with the year's return. Year-end statistics are taken in
     ``collect_stats``.
@@ -59,9 +61,11 @@ class BankAccount(FinancialAccount):
             company (str): Company at which the bank account belongs.
             type (str, optional): Type of account. Defaults to 'Bank'.
             balance (float, optional): Balance of account. Defaults to 0.
-            interest_pct (float, optional): Nominal annual interest rate (APR, percent). Defers to the economy's cash yield each year if None.
+            interest_pct (float, optional): Nominal annual interest rate (APR, percent). If None, the account earns the economy's cash yield, an
+                effective yearly rate.
             compounding (str, optional): ``"monthly"`` or ``"annual"`` compounding of
-                ``interest_pct``. Defaults to the configured ``accounts.bank.compound_rate`` (monthly).
+                ``interest_pct`` (the economy's yield does not use it). Defaults to the configured
+                ``accounts.bank.compound_rate`` (monthly).
             reserve (bool, optional): An emergency reserve: income is not deposited here
                 and the household waterfall draws it only after every other source (the ``reserve``
                 step). Defaults to False.
@@ -85,7 +89,7 @@ class BankAccount(FinancialAccount):
         self.joint_primary = joint_primary
         bank_config = self.model.base_config.accounts.bank
         # An explicit interest_rate overrides the economy; None defers to the
-        # economy's cash yield, re-read each year.
+        # economy's cash yield, re-read each month.
         self._interest_rate_override = interest_rate
         if compounding is None:
             self.compound_rate = bank_config.compound_rate
@@ -102,7 +106,8 @@ class BankAccount(FinancialAccount):
 
     @property
     def interest_rate(self) -> float:
-        """Annual interest rate (APR, percent): the explicit override if set, else the economy's yield."""
+        """Annual interest rate (percent): the account's own rate if set (an APR, compounded ``compound_rate`` times
+        a year), else the economy's cash yield this year (an effective rate). :attr:`annual_yield` compares the two."""
         if self._interest_rate_override is not None:
             return self._interest_rate_override
         return self.model.economy.cash_yield(self.model.year)
@@ -111,13 +116,22 @@ class BankAccount(FinancialAccount):
     def interest_rate(self, value: float | None) -> None:
         self._interest_rate_override = value
 
+    @property
+    def annual_yield(self) -> float:
+        """What a year at this rate earns (APY, percent)."""
+        if self._interest_rate_override is None or self.compound_rate == 1:
+            return self.interest_rate
+        return compound_interest(100, self.interest_rate, self.compound_rate)
+
     def _repr_html_(self):
         return f"{self.type} account at {html.escape(self.company)} balance: ${self.balance:,}"
 
     @property
     def monthly_interest_rate(self) -> float:
-        """This month's interest rate (percent): a twelfth of the APR when compounded monthly, else the
-        monthly equivalent of the annual rate."""
+        """This month's interest rate (percent): the economy's rate for the month without a rate of the account's
+        own; a twelfth of the APR when compounded monthly; else the monthly equivalent of the annual rate."""
+        if self._interest_rate_override is None:
+            return self.model.economy.monthly_rate("cash_yield")
         if self.compound_rate == 12:
             return self.interest_rate / 12
         return annual_to_monthly(compound_interest(100, self.interest_rate, self.compound_rate))
