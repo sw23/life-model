@@ -288,6 +288,43 @@ class TestRefinance(unittest.TestCase):
         model.step_year()
         self.assertAlmostEqual(qualified_residence_interest(person), mortgage.interest_paid_this_year, places=6)
 
+    def _insured(self, balance, value):
+        """A home bought for 300,000 that is now worth ``value``, with ``balance`` owed at 7%."""
+        mortgage = Mortgage(original_amount=balance, term_years=30, rate_pct=7.0)
+        return _home(_person(_model()), mortgage, price=300000, current_value=value)
+
+    def test_mortgage_insurance_follows_the_refinance_appraisal(self):
+        """12 U.S.C. 4901(12): the original value of a refinance is the appraisal it was approved on."""
+        home = self._insured(270000, value=500000)
+        self.assertAlmostEqual(home.make_monthly_payment() - home.mortgage.monthly_payment, 112.5, places=2)
+        home.mortgage.refinance(6.0, term_years=30)  # 54% of 500,000
+        self.assertEqual(home.original_value, 500000)
+        self.assertFalse(home.pmi_active())
+        self.assertNotIn("pmi", (home.make_monthly_payment(), home.year_payment)[1])
+
+    def test_a_cash_out_is_insured_until_80_percent_of_the_appraisal(self):
+        home = self._insured(270000, value=500000)
+        home.mortgage.refinance(6.0, term_years=30, cash_out=140000)
+        self.assertAlmostEqual(home.loan_to_value, 82.0, places=6)
+        self.assertTrue(home.pmi_active())
+        home.mortgage.principal = 400000
+        self.assertFalse(home.pmi_active())
+
+    def test_a_home_that_lost_value_needs_insurance_after_a_refinance(self):
+        home = self._insured(230000, value=250000)
+        self.assertFalse(home.pmi_active())  # 77% of the price
+        home.mortgage.refinance(6.0, term_years=30)  # 92% of the appraisal
+        self.assertTrue(home.pmi_active())
+
+    def test_a_loan_refinanced_before_the_run_gives_its_appraisal(self):
+        mortgage = Mortgage(original_amount=270000, term_years=30, rate_pct=6.0, appraised_value=400000)
+        home = _home(_person(_model()), mortgage, price=300000, current_value=500000)
+        self.assertEqual(home.original_value, 400000)
+        self.assertFalse(home.pmi_active())
+        # A renewal is not a new loan: it keeps the value the loan was made on.
+        mortgage.renew(rate_pct=5.0)
+        self.assertEqual(home.original_value, 400000)
+
 
 class TestHomeEquityLine(unittest.TestCase):
     def test_improvement_interest_is_deductible_and_the_rest_is_not(self):

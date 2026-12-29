@@ -70,6 +70,10 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   student loan that had been deferred or was on an income-driven plan, and a loan paid off early, were refused, or came
   back owing a different amount. They are now written with `schedule: statement`, which may carry fewer
   `payments_made` than the months since `origination`.
+- **Mortgage insurance after a refinance** is measured against the home's value when it was refinanced, not the purchase
+  price. A home bought for $300,000 and worth $500,000, refinanced at $270,000, stops paying $112.50 a month; one that
+  has lost value can start to pay it. For a loan refinanced before the run, enter the appraisal as the mortgage's new
+  `appraised_value`.
 - **A 401(k)'s required minimum distribution** counts the year's other pre-tax withdrawals from the plan, as a
   traditional IRA's already did. A retiree who takes a large withdrawal from a 401(k) no longer has the full minimum paid
   out, and taxed, on top of it. One who only draws for ordinary spending sees little change beyond less of it being
