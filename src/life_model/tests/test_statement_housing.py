@@ -116,6 +116,27 @@ class TestLoanTerms(unittest.TestCase):
             resolve_loan_terms(rate_pct=6.5, current_balance=470376.60, remaining_months=339, monthly_payment=2500)
         self.assertEqual(caught.exception.field, "monthly_payment")
 
+    def test_the_balance_and_months_left_set_the_payment_when_the_term_is_unknown(self):
+        """300,000 at 6% over 30 years, after 60 payments: the original amount changes nothing about what is left."""
+        statement = {"rate_pct": 6, "current_balance": 279163.07, "remaining_months": 300}
+        for known in ({}, {"original_amount": 300000}, {"original_amount": 300000, "term_months": 360}):
+            with self.subTest(**known):
+                terms = resolve_loan_terms(**statement, **known)
+                self.assertAlmostEqual(terms.monthly_payment, 1798.65, places=2)
+                self.assertEqual((terms.current_balance, terms.remaining_months), (279163.07, 300))
+        self.assertEqual(terms.original_amount, 300000)
+
+    def test_a_prepaid_loan_keeps_its_contract_payment_when_the_term_is_known(self):
+        statement = {"rate_pct": 6, "original_amount": 300000, "current_balance": 240000, "remaining_months": 300}
+        # 240,000 over 300 months; 300,000 over 360 once the payments made give the term.
+        self.assertAlmostEqual(resolve_loan_terms(**statement).monthly_payment, 1546.32, places=2)
+        self.assertAlmostEqual(resolve_loan_terms(**statement, payments_made=60).monthly_payment, 1798.65, places=2)
+
+    def test_a_new_loan_may_give_its_term_as_the_months_left(self):
+        terms = resolve_loan_terms(rate_pct=6, original_amount=300000, remaining_months=360)
+        self.assertAlmostEqual(terms.monthly_payment, 1798.65, places=2)
+        self.assertEqual(terms.current_balance, 300000)
+
     def test_future_origination_is_an_error(self):
         with self.assertRaises(LoanTermsError):
             resolve_loan_terms(rate_pct=5, as_of=(2026, 1), original_amount=1000, term_months=12, origination="2027-01")

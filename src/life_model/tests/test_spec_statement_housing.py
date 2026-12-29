@@ -43,6 +43,18 @@ class TestStatementLoansInTheSpec(unittest.TestCase):
         self.assertAlmostEqual(mortgage.monthly_payment, 3033.93, places=2)
         self.assertAlmostEqual(mortgage.principal, 470376.52, delta=0.5)
 
+    def test_the_original_amount_does_not_change_a_statements_payment(self):
+        statement = {"rate_pct": 6, "balance": 279163.07, "remaining_months": 300, "term_years": None}
+        built = build_model(spec_of(_homeowner(original_amount=300000, **statement)), config=fixture_config())
+        mortgage = built.household.items["house"].mortgage
+        self.assertAlmostEqual(mortgage.monthly_payment, 1798.65, places=2)
+        built.step_year()
+        saved = spec_from_model(built)
+        again = build_model(saved, config=fixture_config()).household.items["house"].mortgage
+        self.assertEqual(again.loan_amount, 300000)
+        for name in ("principal", "monthly_payment", "remaining_months"):
+            self.assertAlmostEqual(getattr(again, name), getattr(mortgage, name), places=6, msg=name)
+
     def test_validator_names_the_inconsistent_field(self):
         data = _homeowner(origination="2024-03", balance=495000)
         findings = validate_spec(data, config=fixture_config())

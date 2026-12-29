@@ -74,6 +74,10 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   price. A home bought for $300,000 and worth $500,000, refinanced at $270,000, stops paying $112.50 a month; one that
   has lost value can start to pay it. For a loan refinanced before the run, enter the appraisal as the mortgage's new
   `appraised_value`.
+- **A loan entered with its original amount, balance and `remaining_months`** (and no term, origination or
+  `payments_made`) pays the balance off over the months remaining. The payment was figured from the original amount:
+  $1,932.90 a month instead of $1,798.65 on $300,000 borrowed at 6%, with $279,163.07 left and 300 months to go. For a
+  loan paid ahead of its schedule, give the term or `payment_monthly` as well to keep the contract's payment.
 - **A 401(k)'s required minimum distribution** counts the year's other pre-tax withdrawals from the plan, as a
   traditional IRA's already did. A retiree who takes a large withdrawal from a 401(k) no longer has the full minimum paid
   out, and taxed, on top of it. One who only draws for ordinary spending sees little change beyond less of it being

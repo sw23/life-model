@@ -814,7 +814,7 @@ Builds: `CarLoan`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `original_amount` | number (optional) | money | — | `Loan.loan_amount` | Amount originally borrowed (may be omitted with balance and remaining_months). |
+| `original_amount` | number (optional) | money | — | `Loan.loan_amount` | Amount originally borrowed (may be omitted with balance and remaining_months, which set the payment unless the term, origination or payments_made is given too). |
 | `balance` | number (optional) | money | — | `Loan.principal` | Current principal (defaults to the original schedule's balance: original_amount for a new loan). |
 | `rate_pct` | number | percent (typically > 1) | **required** | `Loan.yearly_interest_rate` | APR. |
 | `term_years` | integer (optional) | years | — | `Loan.length_years` | Original term in whole years (or term_months). |
@@ -839,7 +839,7 @@ Builds: `StudentLoan`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `original_amount` | number (optional) | money | — | `Loan.loan_amount` | Amount originally borrowed (may be omitted with balance and remaining_months). |
+| `original_amount` | number (optional) | money | — | `Loan.loan_amount` | Amount originally borrowed (may be omitted with balance and remaining_months, which set the payment unless the term, origination or payments_made is given too). |
 | `balance` | number (optional) | money | — | `Loan.principal` | Current principal (defaults to the original schedule's balance: original_amount for a new loan). |
 | `rate_pct` | number | percent (typically > 1) | **required** | `Loan.yearly_interest_rate` | APR. |
 | `term_years` | integer (optional) | years | — | `Loan.length_years` | Original term in whole years (or term_months). |
@@ -963,7 +963,7 @@ Builds: `Mortgage`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `original_amount` | number (optional) | money | — | `Loan.loan_amount` | Amount originally borrowed (may be omitted with balance and remaining_months). |
+| `original_amount` | number (optional) | money | — | `Loan.loan_amount` | Amount originally borrowed (may be omitted with balance and remaining_months, which set the payment unless the term, origination or payments_made is given too). |
 | `balance` | number (optional) | money | — | `Loan.principal` | Current principal (defaults to the original schedule's balance: original_amount for a new loan). |
 | `rate_pct` | number | percent (typically > 1) | **required** | `Loan.yearly_interest_rate` | APR. |
 | `term_years` | integer (optional) | years | — | `Loan.length_years` | Original term in whole years (or term_months). |

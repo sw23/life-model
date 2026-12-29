@@ -1871,7 +1871,8 @@ class _LoanTerms(SpecModel):
 
     original_amount: NonNegativeMoney | None = spec_field(
         None,
-        description="Amount originally borrowed (may be omitted with balance and remaining_months).",
+        description="Amount originally borrowed (may be omitted with balance and remaining_months, which set the "
+        "payment unless the term, origination or payments_made is given too).",
         unit="money",
         core="Loan.loan_amount",
     )
