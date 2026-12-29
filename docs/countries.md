@@ -341,7 +341,7 @@ fills every optional hook. Each hook is asked of a particular system, by the rul
 | `gift_exclusion`, `record_taxable_gift` | Every system taxing the grantor that year, at each gift to an irrevocable trust (`Trust.fund`); `record_taxable_gift` only of a system whose exclusion is not None, with the part of the year's gifts newly above it. In the system's currency; the gifts are converted, each at its month. | None (no gift tax); nothing recorded. |
 | `mortgage_grandfather_month` | Only the system whose grandfathered balance is read, when it is read (`Mortgage.grandfathered_cap_for(cc)`; a system's return reads it through `Mortgage.acquisition_split(cc)`). `Mortgage.grandfathered_caps` lists the caps of the systems taxing the borrower that year. The answer depends on the loan, not on where the borrower lives; `Mortgage.set_grandfathered_cap(cc, value)` overrides it. | None: no grandfathered balance. |
 | `annuity_withdrawal` | Every system taxing the owner that year, at a deferred annuity's withdrawal before it is annuitized; `taxable` is in the annuity's currency. | Nothing recorded. |
-| `annuity_exclusion_ratio` | The annuity contract's country's system, when its payments begin (for a contract already paying, at the start of the run), unless the untaxed share is stated (`exclusion_pct`). A fraction. | None: the basis over the payments expected on the life table that prices the contract. |
+| `annuity_exclusion_ratio` | The annuity contract's country's system, when its payments begin (for a contract already paying, on its terms at `payout_start`, else at the start of the run: `annuity.payout_terms`), unless the untaxed share is stated (`exclusion_pct`). A fraction. | None: the basis over the payments expected on the life table that prices the contract. |
 | `unrecovered_basis` | Every system taxing the recipient that year, when a death (or an heir's last guaranteed payment) ends an annuity's or a pension's payments before they returned its basis; `amount` is in the contract's currency, a pension's the part that system had still to recover. | Nothing recorded. |
 | `adjusted_income` | The student loan's country's system, for the Repayment Assistance Plan's payment. In the system's currency, converted into the loan's at this month's rate; a loan whose country reports None raises a `ValueError` naming it. | None: no such measure. |
 | `return_household` | The same, with `adjusted_income`: whose income that is (a couple on a joint return share the plan's payment by their federal student debt) and the dependents who reduce the payment. | `ReturnHousehold((person,))`: the borrower alone, no dependents. |
@@ -997,8 +997,11 @@ blend.
 The untaxed share of an annuity's payments does not read them for a U.S. contract for one life: the law prescribes
 the Treasury's tables, which do not depend on sex (`countries/us/annuity_tables.py`: the multiples of Treas. Reg.
 §1.72-9, Table V, for monthly payments and the age at the nearest birthday, with the investment reduced for a period
-certain as §1.72-7(b) requires). A contract already paying uses the basis, the age and the guaranteed payments left at
-the start of the run; state the insurer's figure in `exclusion_pct` to keep the one fixed when the payments began.
+certain as §1.72-7(b) requires). A contract already paying is figured at its `payout_start`: the cost, the ages, the
+guarantee and the payment as they were then, and the payments since have returned that share, up to the cost
+(§72(b)(2); the rule for payments that began before 1987, which stay partly untaxed for life, is not modeled). Without a
+`payout_start` it uses the basis, the age and the guaranteed payments left at the start of the run, which gives too high
+a share; the insurer's figure in `exclusion_pct` keeps the one fixed when the payments began.
 The guaranteed payments that go to an heir after the annuitant's death are untaxed until the rest of the basis is
 back (§1.72-11(c)). What a contract for life never returns is a deduction on the last return (§72(b)(3)).
 **A limitation:** for a joint-and-survivor contract, and for any contract of another country whose tax system

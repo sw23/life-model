@@ -1981,6 +1981,8 @@ class _SpecChecker:
     def check_annuities_pensions_and_benefits(self, index: int, p: s.Person, path: str) -> None:
         """Cross-field checks of annuities in payout and pension rollovers, the country checks at
         ``person:pensions``, then disability."""
+        from ..model import parse_year_month
+
         ira_ids = {a.id for a in p.accounts if a.kind == "traditional_ira" and a.id is not None}
         for j, account in enumerate(p.accounts):
             apath = f"{path}.accounts[{j}]"
@@ -2002,6 +2004,30 @@ class _SpecChecker:
                     self.error(
                         f"{apath}.annuitant_deceased",
                         "annuitant_deceased is for a life_with_period_certain annuity in payout.",
+                    )
+            if isinstance(account, s.Annuity) and account.payout_start is not None:
+                year, month = parse_year_month(account.payout_start)
+                if not account.in_payout or account.annuitant_deceased:
+                    self.error(
+                        f"{apath}.payout_start",
+                        "payout_start is for an annuity in payout whose annuitant is alive.",
+                        "For payments that begin later use payout_start_age; for an heir, give the basis that is left.",
+                    )
+                elif (year, month) > (self.start, self.start_month):
+                    self.error(
+                        f"{apath}.payout_start",
+                        f"payout_start {account.payout_start} is after the start of the run.",
+                        "For payments that begin later leave in_payout out and use payout_start_age.",
+                    )
+                elif (year, month) < self._birth(p):
+                    self.error(
+                        f"{apath}.payout_start",
+                        f"payout_start {account.payout_start} is before {p.name} was born.",
+                    )
+                elif account.purchase_year is not None and account.purchase_year > year:
+                    self.error(
+                        f"{apath}.purchase_year",
+                        f"purchase_year {account.purchase_year} is after payout_start {account.payout_start}.",
                     )
             if isinstance(account, s.Annuity) and account.qualified and account.basis:
                 self.error(f"{apath}.basis", "a qualified annuity has no after-tax basis.")

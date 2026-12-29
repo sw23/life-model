@@ -1775,6 +1775,7 @@ class Annuity(SpecModel):
     """An annuity contract."""
 
     CORE_CLASS = "Annuity"
+    _OMIT_WHEN_NONE = ("payout_start",)
 
     kind: Literal["annuity"]
     id: Identifier | None = _id_field("account")
@@ -1836,13 +1837,14 @@ class Annuity(SpecModel):
     basis: NonNegativeMoney | None = spec_field(
         None,
         description="Cost basis of an existing contract (after-tax money paid in; defaults to balance). For a contract "
-        "already paying, the part its payments have not returned untaxed yet.",
+        "already paying: the whole cost with payout_start, else the part its payments have not returned untaxed yet.",
         unit="money",
         core="Annuity.basis",
     )
     purchase_year: Year | None = spec_field(
         None,
-        description="Year purchased (the surrender-charge clock and period-certain guarantee count from it).",
+        description="Year purchased (the surrender-charge clock and, without payout_start, the period-certain guarantee "
+        "count from it). Defaults to the year of payout_start, else the start year.",
         unit="year",
         core="Annuity.purchase_year",
     )
@@ -1860,7 +1862,7 @@ class Annuity(SpecModel):
     payments_left: int | None = spec_field(
         None,
         description="In payout: monthly payments still guaranteed (life_with_period_certain; default: the period "
-        "certain less the years since purchase_year) or still to come (lump_sum; default: the owner's life "
+        "certain less the time since payout_start or purchase_year) or still to come (lump_sum; default: the owner's life "
         "expectancy).",
         unit="months",
         core="Annuity.remaining_period_certain_payments",
@@ -1875,10 +1877,20 @@ class Annuity(SpecModel):
     exclusion_pct: NonNegativePercent | None = spec_field(
         None,
         description="Untaxed share of each payout, fixed when the payments began (until the basis is recovered); "
-        "defaults to the basis over the payouts expected, for a U.S. contract for one life by the Treasury's tables.",
+        "defaults to the basis over the payouts expected from payout_start (without it, from the start of the run), "
+        "for a U.S. contract for one life by the Treasury's tables.",
         unit="percent",
         core="Annuity.exclusion_pct",
         le=100,
+    )
+    payout_start: YearMonth | None = spec_field(
+        None,
+        description="In payout: month of the first payment (the annuity starting date). The untaxed share goes by the "
+        "owner's age, the whole cost (basis) and the guarantee then, and what the payments before the run returned of "
+        "the basis is taken off. Without it, the share is figured as if payments began with the run, which is too "
+        "high for a contract that has paid for years. Not with annuitant_deceased.",
+        unit="YYYY-MM",
+        core="Annuity.payout_start",
     )
     cola_pct: NonNegativePercent = spec_field(
         0.0,

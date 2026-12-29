@@ -114,6 +114,10 @@ earned about 0.7%. Three-month Treasury bills averaged 3.4% from 1934 to Novembe
   owner: of $100,000 paid out from 65, $79,854 was lost at a death at 70.
 - **After-tax money in an annuity or a pension** that a death leaves unreturned is an itemized deduction on the last return
   (IRC §72(b)(3)). With $86,545 of it left, the last year's tax of $3,904 is now zero.
+- **An annuity that was already paying** can say when: `payout_start: YYYY-MM`, the month of its first payment. The untaxed
+  share then goes by the owner's age and the whole cost (`basis`) at that date, as the law has it (IRC §72(b)(1)), and what
+  the earlier payments returned is taken off. A contract bought at 60 for $100,000 that pays $500 a month is 68.9% untaxed
+  ten years later, with $58,678 left to return; without the date every payment is untaxed. Nothing changes without the date.
 - **An heir's guaranteed annuity payments** are untaxed until the rest of the basis is back. They kept the annuitant's
   untaxed share, so part of the basis was often never returned: $2,172 of $3,600 in one case.
 - **The Repayment Assistance Plan after a spouse's death** counts only the borrower's income. The first January's payment was

@@ -14,7 +14,7 @@ tables do not depend on sex, and are for money paid in after June 30, 1986. Join
 import math
 from typing import Any
 
-from ...insurance.annuity import AnnuityPayoutType
+from ...insurance.annuity import AnnuityPayoutType, PayoutTerms
 
 __all__ = [
     "EXPECTED_RETURN_MULTIPLES",
@@ -107,7 +107,7 @@ def refund_feature_percent(age: int, years: int) -> int:
 
 def exclusion_ratio(annuity: Any) -> float | None:
     """The untaxed share of each payment of ``annuity`` when it pays for one life (None otherwise): the investment in the
-    contract over the expected return.
+    contract over the expected return, both as of the annuity starting date (IRC §72(b)(1); ``annuity.payout_terms``).
 
     * **Expected return** (§1.72-5(a)): a year's payments times Table V's multiple at the age at the nearest birthday.
       The multiple is not adjusted, as payments come more often than quarterly ((a)(2)(i)). Yearly increases count for
@@ -122,23 +122,24 @@ def exclusion_ratio(annuity: Any) -> float | None:
         return None
     if annuity.annuitant_deceased:
         return 1.0
-    age = math.floor(annuity.person.age_years_fractional + 0.5)
-    payments = 12 * expected_return_multiple(age) * _relative_size(annuity, age)
-    guaranteed = annuity.remaining_period_certain_payments
+    terms = annuity.payout_terms
+    age = math.floor(terms.age + 0.5)
+    payments = 12 * expected_return_multiple(age) * _relative_size(terms, age)
+    guaranteed = terms.payments_certain
     value = refund_feature_percent(age, math.floor(guaranteed / 12 + 0.5)) / 100
-    investment = annuity.basis - value * min(annuity.basis, annuity.monthly_payout * annuity.payments_in(guaranteed))
-    return min(1.0, investment / (annuity.monthly_payout * payments))
+    investment = terms.basis - value * min(terms.basis, terms.payout * terms.payments_in(guaranteed))
+    return min(1.0, investment / (terms.payout * payments))
 
 
-def _relative_size(annuity: Any, age: int) -> float:
+def _relative_size(terms: PayoutTerms, age: int) -> float:
     """The average payment expected, in units of the first: 1 without yearly increases."""
-    if not annuity.cola_percent:
+    if not terms.cola_percent:
         return 1.0
     end = _LAST_AGE + 1 - _tabulated_age(age)
     total, before = 0.0, 0.0
-    growth, until = 1.0, annuity.payments_before_increase / 12
+    growth, until = 1.0, terms.payments_before_increase / 12
     while before < end:
         lived = temporary_multiple(age, min(until, end))
         total += growth * (lived - temporary_multiple(age, before))
-        before, until, growth = until, until + 1, growth * (1 + annuity.cola_percent / 100)
+        before, until, growth = until, until + 1, growth * (1 + terms.cola_percent / 100)
     return total / temporary_multiple(age, end)
