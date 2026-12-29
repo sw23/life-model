@@ -279,6 +279,8 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   - a spouse who died before claiming leaves their benefit at full retirement age, with the delayed credits earned by then;
   - it rises with every cost-of-living adjustment;
   - it is reduced, by up to 28.5%, when it starts before the survivor's full retirement age;
+  - the deceased's delayed credits are cut down to 10 cents before that reduction: on a $2,440 benefit at full retirement
+    age claimed at 70, a widow(er) starting at 63 gets $2,668 a month, not $2,669;
   - when the deceased had claimed early, it is at most the larger of what they would be getting and 82.5% of their
     benefit at full retirement age;
   - the earnings test applies to it, and remarrying before 60 ends it for as long as that marriage lasts.
