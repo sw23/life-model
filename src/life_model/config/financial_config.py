@@ -471,6 +471,9 @@ class FinancialConfig:
                         entry[field] = cls._deep_merge(entry[field], node)
                     else:
                         entry[field] = node
+                if field == "ss_wage_base" and "social_security" in merged:
+                    # The bases published ahead of the table would otherwise win in their years.
+                    merged["social_security"]["wage_base"] = {}
 
     _deep_merge = staticmethod(deep_merge)
 

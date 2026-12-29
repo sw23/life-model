@@ -616,7 +616,8 @@ social_security:
   # Retirement earnings test before FRA: withhold $1 per $2 over the lower exempt amount ($1 per $3 over the
   # higher one in the year FRA is reached, counting earnings before that month). Past the table: base monthly
   # amount x AWI(year - 2) / AWI(base year), rounded to $10, never lower than the prior year, x 12.
-  # vintage: 2026, source: SSA OACT rtea.html and rtdet.html (web.archive.org captures 2026-01-01)
+  # vintage: 2027, source: SSA OACT rtea.html and rtdet.html (web.archive.org captures 2026-01-01); 2027 from
+  # 91 FR 67380 (26 October 2026)
   earnings_test:
     exempt_amounts:
       2000: [10080, 17000]
@@ -646,6 +647,7 @@ social_security:
       2024: [22320, 59520]
       2025: [23400, 62160]
       2026: [24480, 65160]
+      2027: [25560, 67920]
     lower_base_monthly: 670.0  # 1994 monthly exempt amount
     lower_base_awi_year: 1992
     higher_base_monthly: 2500.0  # 2002 monthly exempt amount
@@ -658,13 +660,12 @@ social_security:
   qc_avg_wage_index_1976: 9226.48
 
   # Configuration for extrapolation beyond available data
-  last_avg_wage_index_year: 2024
-  last_avg_wage_index_increase: 4.84
-  last_cost_of_living_adj_year: 2025
-  last_bend_points_year: 2026
-  # Long-run assumptions applied beyond the published tables. A long-run COLA equal to the last
-  # published value and a 0% bend-point increase keep projected benefits flat past the table.
-  long_run_cost_of_living_adj: 2.8  # percentage; matches the last published (2025) COLA
+  last_avg_wage_index_year: 2025
+  last_avg_wage_index_increase: 4.23
+  last_cost_of_living_adj_year: 2026
+  last_bend_points_year: 2027
+  # Long-run assumptions applied beyond the published tables, for years without a realized economy rate.
+  long_run_cost_of_living_adj: 2.8  # percentage; an assumption, not the last published COLA
   long_run_bend_point_increase: 0.0  # percentage; 0 == freeze bend points at last published year
 
   # Provisional-income taxation of benefits (IRS Pub. 915). Thresholds are statutory and are
@@ -679,6 +680,7 @@ social_security:
 
   # Average Wage Index Series
   # https://www.ssa.gov/OACT/COLA/awiseries.html
+  # vintage: 2025, source: 91 FR 67380 (26 October 2026)
   avg_wage_index:
     1951: 2799.16
     1952: 2973.32
@@ -754,9 +756,11 @@ social_security:
     2022: 63795.13
     2023: 66621.80
     2024: 69846.57
+    2025: 72800.33
 
   # Cost of Living Adjustments (COLA) for each year, as a percentage
   # https://www.ssa.gov/oact/COLA/colaseries.html
+  # vintage: 2026 (effective with December's benefit), source: 91 FR 67380 (26 October 2026)
   cost_of_living_adj:
     1975: 8.0
     1976: 6.4
@@ -809,9 +813,11 @@ social_security:
     2023: 3.2
     2024: 2.5
     2025: 2.8
+    2026: 3.6
 
   # Bend Points used to calculate the Primary Insurance Amount (PIA)
   # https://www.ssa.gov/oact/COLA/bendpoints.html
+  # vintage: 2027, source: 91 FR 67380 (26 October 2026)
   # Format: [first_bend_point, second_bend_point]
   bend_points:
     1979: [180, 1085]
@@ -862,6 +868,13 @@ social_security:
     2024: [1174, 7078]
     2025: [1226, 7391]
     2026: [1286, 7749]
+    2027: [1340, 8077]
+
+  # Contribution and benefit base of the years after the last tax_years entry: SSA publishes a year's base in October,
+  # before the IRS amounts its entry needs. The entry's ss_wage_base replaces it.
+  # vintage: 2027, source: 91 FR 67380 (26 October 2026)
+  wage_base:
+    2027: 192300
 
 accounts:
   hsa:

@@ -36,6 +36,16 @@ country's region field), in place of a model per country. The entries themselves
 - A country pack drops `SpecFragment(residence=)`: its region field comes from `Country.region_field`, and
   `region_help` adds to the field's description.
 
+### Social Security amounts for 2027
+
+The amounts SSA published in October 2026 replace projections: the 2025 average wage index ($72,800.33), the 3.6%
+cost-of-living increase of December 2026, and 2027's wage base ($192,300), bend points ($1,340 and $8,077) and earnings
+test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
+
+- Benefits already being paid in 2026 rise 3.6% for 2027, where they rose by the run's inflation (3% by default).
+- Benefits of people who turn 60 in 2025 or later are up to about 0.6% lower, as wages grew less in 2025 than projected.
+- Pay above $189,900 is taxed, and counts toward benefits, up to the higher wage base.
+
 ### Corrected rules in 0.7.0
 
 - **A loan behind or ahead of its schedule** can be saved part way through a run (`spec_from_model`) and loaded again. A

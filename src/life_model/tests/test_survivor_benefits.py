@@ -21,6 +21,21 @@ from life_model.spec.extract import spec_from_model
 
 START = 2026
 
+#: The Social Security tables the amounts here were worked with: later years are projected at each test's own prices and
+#: wages, whatever SSA has published since.
+TABLES = {
+    "last_avg_wage_index_year": 2024,
+    "last_avg_wage_index_increase": 4.84,
+    "last_cost_of_living_adj_year": 2025,
+    "last_bend_points_year": 2026,
+}
+
+
+def _pin_tables(model):
+    model.config.apply_scenario("tables", {"social_security": TABLES})
+    model.config.scenario = None  # not a named scenario a spec could ask for
+    return model
+
 
 def _person(pid, birth, claim_age, *, pia=None, job=None, **pension):
     year, month = map(int, birth.split("-"))
@@ -67,7 +82,7 @@ def _run(people, end_year, *events, inflation=0, wages=0):
         },
         collect="month",
     )
-    ledger = model.run().ledger
+    ledger = _pin_tables(model).run().ledger
     paid = ledger[ledger["kind"].astype(str) == "benefit"]
     checks = {}
     for year, month, amount, name in zip(paid["year"], paid["month"], paid["amount"], paid["to_name"]):
@@ -185,7 +200,7 @@ class TestDeathBefore62(unittest.TestCase):
         self.assertAlmostEqual(self._paid(worker), 1384.6, delta=1)
 
     def _worker(self):
-        model = LifeModel(start_year=START, end_year=START + 1, seed=1)
+        model = _pin_tables(LifeModel(start_year=START, end_year=START + 1, seed=1))
         return Person(Family(model), "Alex", 49, 67, Spending(model, base_annual=1), birth="1976-03")
 
     def test_a_younger_survivor_gets_the_later_wages_when_they_give_more(self):

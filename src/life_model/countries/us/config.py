@@ -953,8 +953,8 @@ def _default_fra_table() -> list[list[int]]:
 
 
 def _default_earnings_test() -> dict[int, list[int]]:
-    # vintage: 2026, source: SSA OACT "Exempt Amounts Under the Earnings Test" (ssa.gov/oact/cola/rtea.html,
-    # web.archive.org capture of 2026-01-01): [lower, higher] annual exempt amounts.
+    # vintage: 2027, source: SSA OACT "Exempt Amounts Under the Earnings Test" (ssa.gov/oact/cola/rtea.html,
+    # web.archive.org capture of 2026-01-01), 2027 from 91 FR 67380 (26 October 2026): [lower, higher] annual exempt amounts.
     return {
         2000: [10080, 17000], 2001: [10680, 25000], 2002: [11280, 30000], 2003: [11520, 30720],
         2004: [11640, 31080], 2005: [12000, 31800], 2006: [12480, 33240], 2007: [12960, 34440],
@@ -963,6 +963,7 @@ def _default_earnings_test() -> dict[int, list[int]]:
         2016: [15720, 41880], 2017: [16920, 44880], 2018: [17040, 45360], 2019: [17640, 46920],
         2020: [18240, 48600], 2021: [18960, 50520], 2022: [19560, 51960], 2023: [21240, 56520],
         2024: [22320, 59520], 2025: [23400, 62160], 2026: [24480, 65160],
+        2027: [25560, 67920],
     }  # fmt: skip
 
 
@@ -1013,6 +1014,8 @@ class SocialSecurityConfig(StrictModel):
     avg_wage_index: dict[int, float]
     cost_of_living_adj: dict[int, float]
     bend_points: dict[int, list[int]]
+    # Contribution and benefit base of years after the last ``tax_years`` entry (whose ``ss_wage_base`` wins).
+    wage_base: dict[int, int] = Field(default_factory=dict)
 
     # Provisional-income taxation of benefits
     benefit_taxation: SocialSecurityBenefitTaxationConfig
@@ -1628,7 +1631,27 @@ class USConfigModel(BaseFinancialConfigModel, CountryConfigModel):
             params = self.project_tax_params(params, inflation_factor)
         if year > published_years[-1] and params.salt is not None:
             params = params.model_copy(update={"salt": self._statutory_salt(params.salt, published_years[-1], year)})
+        if year > published_years[-1]:
+            wage_base = self._published_wage_base(year, published_years[-1], inflation_factor or 1.0)
+            if wage_base is not None:
+                params = params.model_copy(update={"ss_wage_base": wage_base})
         return params
+
+    def _published_wage_base(self, year: int, last_year: int, inflation_factor: float) -> int | None:
+        """The wage base of a ``year`` after ``last_year``, the table's last, from the bases SSA has published since
+        (``social_security.wage_base``); None without one.
+
+        A year past the latest of them grows from it, to the nearest $300 and never lower (42 U.S.C. 430(a)).
+        ``inflation_factor`` runs from ``last_year``, so the growth since the published base is its share of those
+        years at their average rate: exact when inflation is constant.
+        """
+        published = [y for y in self.social_security.wage_base if last_year < y <= year]
+        if not published:
+            return None
+        latest = max(published)
+        base = self.social_security.wage_base[latest]
+        growth = inflation_factor ** ((year - latest) / (year - last_year))
+        return max(base, round(base * growth / 300) * 300)
 
     def _statutory_salt(self, last: SaltCapYear, last_year: int, year: int) -> SaltCapYear:
         """The SALT cap of a year after the table: the statute's schedule, not inflation
