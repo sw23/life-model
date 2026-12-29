@@ -233,12 +233,19 @@ class USSelfEmployedPlan(EmployerPlan):
         account.balance = snap_money(account.balance + match_in)
 
     def book(self, job: Any, delta: Any) -> None:
-        """The plan deduction (Schedule 1 line 16: the employer part and the pre-tax deferrals)."""
+        """The plan deduction (Schedule 1 line 16: the employer part and the pre-tax deferrals), with the kind of plan
+        in its attributes."""
         if not self.active:
             return
         deductible = delta.match + delta.pretax
         if deductible:
-            job.owner.income.add(IncomeType.ORDINARY, -deductible, source="self_employed_plan", origin=job)
+            job.owner.income.add(
+                IncomeType.ORDINARY,
+                -deductible,
+                source="self_employed_plan",
+                origin=job,
+                attributes={"plan": "solo_401k" if self.solo else "sep_ira"},
+            )
 
     def after_paycheck(self, job: Any) -> None:
         if self.solo:

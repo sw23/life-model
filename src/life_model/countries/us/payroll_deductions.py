@@ -36,6 +36,7 @@ from typing import Any
 
 from ...ledger import FlowKind
 from ...work.employer_plan import PayPart
+from .income_rules import EMPLOYER_HSA_MEMO
 
 __all__ = ["PayrollDeductions", "USPayrollBenefits", "benefits_part"]
 
@@ -213,8 +214,9 @@ class USPayrollBenefits(PayPart):
 
     def book(self, job: Any, delta: Any) -> None:
         """The dependent care benefits left out of wages (the return adds back any part over the Form 2441
-        exclusion)."""
+        exclusion) and the employer's HSA contributions (which some states tax)."""
         job.owner.income.add_memo("dependent_care_benefits", delta.fsa)
+        job.owner.income.add_memo(EMPLOYER_HSA_MEMO, delta.hsa_employer)
 
 
 def benefits_part(job: Any) -> USPayrollBenefits:

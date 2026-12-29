@@ -165,6 +165,8 @@ tax:
     #                early_distributions_taxed lists what a state taxes all the same before 59 1/2
     #   ss_taxable — the federally taxable portion of Social Security benefits (default false;
     #                most states exempt SS entirely)
+    # federal_deductions_disallowed lists what the federal return deducts or leaves out and the state taxes.
+    # surviving_spouse_files_as is the status whose amounts a qualifying surviving spouse gets (default joint).
     # Local/city income taxes (e.g. NYC), state EITCs, and state-specific credits are out of
     # scope, and so are state itemized deductions, New Jersey's and Indiana's property tax deductions,
     # Massachusetts's deduction for gifts, the income levels below which Virginia, Maryland, New Jersey and
@@ -173,6 +175,9 @@ tax:
     packs:
       # California (per tax year, with head of household and exemption credits). The 1% Mental Health Services Tax
       # (R&TC §17043) on taxable income over $1,000,000 (not doubled for joint returns) is folded into the top rows.
+      # California does not recognize health savings accounts (2025 Schedule CA (540) instructions, Part I, Section A
+      # line 1h: the employer's contributions; Section C line 13: the owner's). Not modeled: its tax on what an HSA
+      # earns. A qualifying surviving spouse has two personal exemption credits (Form 540 line 7).
       # The exemption credits ($6 less for each $2,500 of AGI over the threshold, $1,250 separate) are modeled;
       # blind credits are not. A separate return uses the single schedule.
       CA:
@@ -186,6 +191,8 @@ tax:
               head_of_household: [[0, 22173, 1.0], [22174, 52530, 2.0], [52531, 67716, 4.0], [67717, 83805, 6.0], [83806, 98990, 8.0], [98991, 505208, 9.3], [505209, 606251, 10.3], [606252, 1000000, 11.3], [1000001, 1010417, 12.3], [1010418, .inf, 13.3]]
             standard_deduction: {single: 5706, married_filing_jointly: 11412, head_of_household: 11412, married_filing_separately: 5706}
             personal_credit: 153
+            surviving_spouse_personal_credits: 2
+            federal_deductions_disallowed: [hsa, employer_hsa]
             senior_credit: 153
             dependent_credit: 475
             credit_phaseout:
@@ -205,6 +212,8 @@ tax:
               head_of_household: [[0, 22927, 1.0], [22928, 54316, 2.0], [54317, 70018, 4.0], [70019, 86654, 6.0], [86655, 102356, 8.0], [102357, 522385, 9.3], [522386, 626864, 10.3], [626865, 1000000, 11.3], [1000001, 1044771, 12.3], [1044772, .inf, 13.3]]
             standard_deduction: {single: 5900, married_filing_jointly: 11800, head_of_household: 11800, married_filing_separately: 5900}
             personal_credit: 158
+            surviving_spouse_personal_credits: 2
+            federal_deductions_disallowed: [hsa, employer_hsa]
             senior_credit: 158
             dependent_credit: 491
             credit_phaseout:
@@ -256,18 +265,29 @@ tax:
       # PA-40 instructions pp.12-14: IRAs; Form 1099-R codes 1 and 2), in full: the state recovers the owner's own
       # contributions first, and a 401(k) may set an earlier retirement age, neither of which is modeled.
       # A conversion to a Roth IRA is not taxed.
+      # Elective 401(k) deferrals are compensation (61 Pa. Code §101.6). A loss in one class of income reduces no other
+      # class, and the only deductions are for medical and health savings accounts, 529 and ABLE plans and, from 2025,
+      # student loan interest (2025 PA-40 instructions, line 10; Schedule O): not for an IRA, half of self-employment
+      # tax or a self-employed person's own plan (PA Personal Income Tax Guide, Deductions and Credits).
       PA:
         flat_rate: 3.07
+        federal_deductions_disallowed: [401k_deferral, ira, self_employment_tax, sep_ira, solo_401k, capital_loss]
         retirement_income_taxable: false
         early_distributions_taxed: [withdrawal, annuity]
         ss_taxable: false
       # vintage: 2025, source: IL DOR 2025 IL-1040 instructions — flat 4.95% (35 ILCS 5/201);
       # federally taxed retirement income, employer pensions included and at any age, and Social Security are
       # subtracted (IL-1040 Line 5).
-      # The exemption allowance ($2,850 single / $5,700 MFJ, 2025) is modeled as a standard
-      # deduction; its AGI phase-out over $250k/$500k is not modeled.
+      # The exemption allowance ($2,850 a filer, 2025) is modeled as a standard deduction, with $2,850 a dependent
+      # and $1,000 a filer of 65 or over (lines 10a, 10b and 10d); its AGI phase-out over $250k/$500k is not modeled.
+      # A surviving spouse is single (line 10a, "Widowed"). Federally tax-exempt interest is income (line 2), most
+      # Illinois bonds' included and always through a fund (Publication 101).
       IL:
         flat_rate: 4.95
+        dependent_exemption: 2850
+        additional_exemption_65: 1000
+        municipal_interest_taxable: true
+        surviving_spouse_files_as: single
         retirement_income_taxable: false
         ss_taxable: false
         standard_deduction:
@@ -275,8 +295,16 @@ tax:
           married_filing_jointly: 5700
       # vintage: 2025, source: MA DOR (mass.gov "Massachusetts 4% Surtax on Taxable Income") —
       # flat 5% plus 4% surtax on taxable income over $1,083,150 (2025, inflation-indexed),
-      # modeled as two brackets. The personal exemption ($4,400 single / $8,800 MFJ) is modeled
-      # as a standard deduction. The surtax threshold does not double for joint filers.
+      # modeled as two brackets. The surtax threshold does not double for joint filers.
+      # source: 2025 Form 1 instructions — the personal exemption (line 2a: $4,400, $6,800 head of household, $8,800
+      # joint) is modeled as a standard deduction; $1,000 a dependent and $700 a filer of 65 or over (2b, 2c); up to
+      # $2,000 a person of Social Security, Medicare and self-employment tax (line 11); short-term gains at 8.5%
+      # (line 23a); up to $2,000 of a net capital loss against interest and dividends only (Schedule B line 20).
+      # A separate filer's exemptions do not reach interest, dividends and gains (G.L. c. 62 §3(A)(b)); all interest is
+      # taken to be from outside Massachusetts banks. Not allowed: the deductions for an IRA, half of self-employment tax
+      # and a self-employed person's own plan (G.L. c. 62 §2(d)(1)(D), (F), (K)).
+      # A qualifying surviving spouse supports a child at home, so has the head of household's exemption (a widowed
+      # person who did not would have the single one).
       MA:
         brackets:
           single:
@@ -285,6 +313,15 @@ tax:
         standard_deduction:
           single: 4400
           married_filing_jointly: 8800
+          head_of_household: 6800
+        surviving_spouse_files_as: head_of_household
+        dependent_exemption: 1000
+        additional_exemption_65: 700
+        payroll_tax_deduction: 2000
+        short_term_gain_extra_rate: 3.5
+        separate_exemptions_cover_investments: false
+        federal_deductions_disallowed: [ira, self_employment_tax, sep_ira, solo_401k, capital_loss]
+        capital_loss_against_interest_and_dividends: 2000
         retirement_income_taxable: true
         ss_taxable: false
       # ------------------------------------------------------------------------------------------
@@ -322,11 +359,12 @@ tax:
             ss_taxable: false
       GA:
         # The retirement exclusion also covers interest, dividends, capital gains, rents and $5,000 of earned income;
-        # modeled on pre-tax distributions and pensions only.
+        # modeled on pre-tax distributions and pensions only. A surviving spouse has the $12,000 deduction (IT-511).
         years:
           # vintage: 2025, source: Georgia DOR 2025 IT-511 Individual Income Tax Instruction Booklet pp.9, 16-17, 21-22, 48
           2025:
             flat_rate: 5.19
+            surviving_spouse_files_as: single
             standard_deduction: {single: 12000, married_filing_jointly: 24000, head_of_household: 12000, married_filing_separately: 12000}
             dependent_exemption: 4000
             retirement_exclusion:
@@ -336,6 +374,7 @@ tax:
           # Employer's Tax Guide 2026
           2026:
             flat_rate: 4.99
+            surviving_spouse_files_as: single
             standard_deduction: {single: 15000, married_filing_jointly: 30000, head_of_household: 15000, married_filing_separately: 15000}
             dependent_exemption: 5000
             retirement_exclusion:
@@ -368,6 +407,7 @@ tax:
         # From 67, a filer born from 1946 may subtract $20,000 / $40,000 from any income instead, where that is more;
         # for one born from 1953 it is less the exemptions and, except in 2026-2028, taxable Social Security. One born
         # before 1946 subtracts interest, dividends and gains up to a limit, less the retirement subtraction.
+        # A qualifying surviving spouse files as single (MI-1040 line 7).
         # Not modeled: a surviving spouse's choice of the older decedent's birth year, 401(k) savings the employer did
         # not match (taxable), and the higher amounts for work outside Social Security.
         years:
@@ -375,6 +415,7 @@ tax:
           # lines 25, 26 and 28), 18 (Worksheet 2), 19-22; MCL 206.30(9)
           2025:
             flat_rate: 4.25
+            surviving_spouse_files_as: single
             personal_exemption: 5800
             dependent_exemption: 5800
             early_distributions_taxed: [withdrawal, conversion]
@@ -391,6 +432,7 @@ tax:
           # 2025 $14,688 / $29,376 kept).
           2026: &mi_2026
             flat_rate: 4.25
+            surviving_spouse_files_as: single
             personal_exemption: 5900
             dependent_exemption: 5900
             early_distributions_taxed: [withdrawal, conversion]
@@ -414,6 +456,12 @@ tax:
         # is at most $100,000, a share of the pensions to $125,000 and to $150,000, nothing above. What pensions leave
         # of it covers the same filer's other income when wages and business income are at most $3,000 (line 28b,
         # Worksheet D). Not modeled: the exclusion for a disabled filer under 62 and the Special Exclusion.
+        # A qualifying surviving spouse has the joint schedule and the single exclusion (line 28a chart).
+        # A net loss in one category of income reduces no other, and the federal deductions for an IRA, an HSA, half of
+        # self-employment tax (N.J.A.C. 18:35-1.1(d): no deduction for taxes based on income), student loan interest
+        # (line 37b: NJCLASS loans only) and a self-employed person's own plan are not allowed, except a solo 401(k)
+        # (Schedule NJ-BUS-1, Part I, adjustment 5). Not modeled: the taxation of the other benefits an employee buys
+        # by salary reduction (health premiums, flexible spending accounts, commuter benefits).
         years:
           # vintage: 2025, source: NJ Division of Taxation 2025 NJ-1040 instructions p.63 (rate schedules), pp.6-7
           # (exemptions), pp.20-21 (line 28a chart, Worksheet D)
@@ -426,7 +474,7 @@ tax:
             dependent_exemption: 1500
             additional_exemption_65: 1000
             retirement_exclusion:
-              - amount_by_status: {single: 75000, married_filing_jointly: 100000, head_of_household: 75000, married_filing_separately: 50000}
+              - amount_by_status: {single: 75000, married_filing_jointly: 100000, head_of_household: 75000, married_filing_separately: 50000, qualifying_surviving_spouse: 75000}
                 min_age: 62
                 per_return: true
                 other_income_earned_limit: 3000
@@ -434,12 +482,15 @@ tax:
                   single: [[100000, 1.0], [125000, 0.375], [150000, 0.1875]]
                   married_filing_jointly: [[100000, 1.0], [125000, 0.5], [150000, 0.25]]
                   married_filing_separately: [[100000, 1.0], [125000, 0.25], [150000, 0.125]]
+                  qualifying_surviving_spouse: [[100000, 1.0], [125000, 0.375], [150000, 0.1875]]
             income_limits_on: state_income
+            federal_deductions_disallowed: [ira, hsa, self_employment_tax, sep_ira, student_loan_interest, capital_loss]
           # vintage: 2026, source: NJ Division of Taxation 2026 NJ-1040-ES instructions pp.2-3; GIT-1 & 2 (January 2026)
           2026: *nj
       VA:
         # One schedule for every status. The age deduction ($12,000 per filer 65 or older, against any income) is
         # reduced a dollar per dollar of AGI over $50,000 ($75,000 married; Social Security not subtracted here).
+        # A qualifying surviving spouse files as single (Virginia Tax, Filing Status).
         years:
           # vintage: 2025, source: Virginia Tax 2025 Form 760 Instructions p.35 (rates), p.9 (exemptions), p.11 (standard and
           # age deductions)
@@ -447,6 +498,7 @@ tax:
             brackets:
               single: [[0, 3000, 2.0], [3001, 5000, 3.0], [5001, 17000, 5.0], [17001, .inf, 5.75]]
             standard_deduction: {single: 8750, married_filing_jointly: 17500, head_of_household: 8750, married_filing_separately: 8750}
+            surviving_spouse_files_as: single
             personal_exemption: 930
             dependent_exemption: 930
             additional_exemption_65: 800
@@ -458,6 +510,10 @@ tax:
       AZ:
         # Dependent credits instead of exemptions ($100 a child under 17, $25 other dependents; the phase-out over
         # $200,000 / $400,000 is not modeled). Only public pensions have an exclusion ($2,500, not modeled).
+        # A.R.S. 43-1022(22)(c): 25% of a net long-term gain on assets acquired after 2011 is subtracted (Form 140 line
+        # 24; every asset is taken to be, and the gain is what a short-term loss leaves of it). A.R.S. 43-1022(35)
+        # (Laws 2026 ch. 140, from 2025): so is the federal deduction for seniors. A qualifying surviving spouse files as
+        # head of household (Form 140 instructions, box 5).
         years:
           # vintage: 2025, source: Arizona DOR 2025 Form 140 Instructions lines 38, 43, 46, 49; A.R.S. 43-1041, 43-1023
           2025:
@@ -466,6 +522,9 @@ tax:
             additional_exemption_65: 2100
             dependent_credit: 100
             other_dependent_credit: 25
+            long_term_gain_exclusion: 0.25
+            federal_senior_deduction: true
+            surviving_spouse_files_as: head_of_household
           # vintage: 2026, source: Arizona DOR 2026 Form 140ES instructions (2.5%); Laws 2026 ch. 140 (HB 4168) §18 ($125
           # child credit). TODO(verify): the 2026 standard deduction is A.R.S. 43-1041(H)'s federal amount, not yet published by ADOR.
           2026:
@@ -474,6 +533,9 @@ tax:
             additional_exemption_65: 2100
             dependent_credit: 125
             other_dependent_credit: 25
+            long_term_gain_exclusion: 0.25
+            federal_senior_deduction: true
+            surviving_spouse_files_as: head_of_household
       TN:
         # vintage: 2026, source: Tennessee Department of Revenue, Hall Income Tax (repealed for tax years from 2021) and
         # GEN-34 (no income tax on earned income) (read from Internet Archive captures; tn.gov returns 403 to automated fetches)
@@ -499,7 +561,10 @@ tax:
       MO:
         # Missouri's chart applies to each spouse's share of a joint return; the joint rows double the thresholds
         # (exact when each share is past the top threshold). The head-of-household $1,400 exemption is in its
-        # standard deduction. Not modeled: the federal income tax deduction, the public-pension exemption and the
+        # standard deduction, and in a qualifying surviving spouse's, who has the joint deduction and a single person's
+        # chart (lines 14-15). The deduction is the federal one, with its additional amount at 65 (RSMo 143.131.2).
+        # Capital gains are subtracted, qualified dividends are not (MO-A line 18: Form 1040 line 7a). Not modeled: the
+        # federal income tax deduction, the public-pension exemption and the
         # private-pension exemption's income phase-out ($6,000 per person modeled).
         years:
           # vintage: 2025, source: Missouri DOR 2025 Form MO-1040 Instructions (tax chart p.21, lines 14-15, MO-A Parts 1 and 3);
@@ -508,7 +573,9 @@ tax:
             brackets:
               single: [[0, 1313, 0], [1314, 2626, 2.0], [2627, 3939, 2.5], [3940, 5252, 3.0], [5253, 6565, 3.5], [6566, 7878, 4.0], [7879, 9191, 4.5], [9192, .inf, 4.7]]
               married_filing_jointly: [[0, 2626, 0], [2627, 5252, 2.0], [5253, 7878, 2.5], [7879, 10504, 3.0], [10505, 13130, 3.5], [13131, 15756, 4.0], [15757, 18382, 4.5], [18383, .inf, 4.7]]
-            standard_deduction: {single: 15750, married_filing_jointly: 31500, head_of_household: 25025, married_filing_separately: 15750}
+            standard_deduction: {single: 15750, married_filing_jointly: 31500, head_of_household: 25025, married_filing_separately: 15750, qualifying_surviving_spouse: 32900}
+            additional_exemption_65: {single: 2000, married_filing_jointly: 1600, head_of_household: 2000, married_filing_separately: 1600, qualifying_surviving_spouse: 1600}
+            surviving_spouse_files_as: single
             retirement_exclusion: {amount: 6000}
             capital_gains_taxable: false
           # vintage: 2026, source: Missouri DOR Form MO-1040ES 2026 (rev 12-2025) rate chart and lines 5-6; RSMo 143.121, 143.124
@@ -516,7 +583,9 @@ tax:
             brackets:
               single: [[0, 1348, 0], [1349, 2696, 2.0], [2697, 4044, 2.5], [4045, 5392, 3.0], [5393, 6740, 3.5], [6741, 8088, 4.0], [8089, 9436, 4.5], [9437, .inf, 4.7]]
               married_filing_jointly: [[0, 2696, 0], [2697, 5392, 2.0], [5393, 8088, 2.5], [8089, 10784, 3.0], [10785, 13480, 3.5], [13481, 16176, 4.0], [16177, 18872, 4.5], [18873, .inf, 4.7]]
-            standard_deduction: {single: 16100, married_filing_jointly: 32200, head_of_household: 25550, married_filing_separately: 16100}
+            standard_deduction: {single: 16100, married_filing_jointly: 32200, head_of_household: 25550, married_filing_separately: 16100, qualifying_surviving_spouse: 33600}
+            additional_exemption_65: {single: 2050, married_filing_jointly: 1650, head_of_household: 2050, married_filing_separately: 1650, qualifying_surviving_spouse: 1650}
+            surviving_spouse_files_as: single
             retirement_exclusion: {amount: 6000}
             capital_gains_taxable: false
       MD:
