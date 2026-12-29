@@ -215,6 +215,10 @@ partner) receives them as follows. Whoever inherits the rest of the estate count
   owner died on or after April 1 of the year after they reached the start age. After an earlier death nothing more is due.
 - **A 401(k) or IRA** then becomes an inherited account. Pre-tax money pays an even slice in each of the ten years after
   the death; Roth money is paid out, free of tax, by the end of the tenth. The household's bills can draw more at any time.
+  The owner's after-tax money in their 401(k)s and traditional IRAs is one share of the whole (the heir moves the 401(k)s
+  into an inherited IRA), so the same part of each payment is free of tax.
+- **The deduction for estate tax** on inherited retirement money (IRC §691(c)) is not modeled: the heir of an estate that paid
+  federal estate tax owes more income tax in the model than under the law.
 - **An HSA** ends. Its value is the heir's ordinary income for the year of the death, without the 20% additional tax, and the
   money goes to their bank. The law subtracts the owner's own medical bills that the heir pays within a year; the model does
   not.
