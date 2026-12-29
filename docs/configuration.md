@@ -629,7 +629,7 @@ economy:
   wage_growth: 3.0
   equity_return: 7.0   # brokerage / IRA / 529 default return
   bond_return: 3.0
-  cash_yield: 0.0      # bank account default interest
+  cash_yield: 0.0      # effective annual rate; bank account default interest
   home_appreciation: 4.0
 ```
 

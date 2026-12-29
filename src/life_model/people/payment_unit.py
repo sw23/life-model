@@ -460,9 +460,7 @@ class PaymentUnit:
         spouse heads the unit."""
 
         def key(account):
-            periods = account.compound_rate or 1
-            apy = (1 + account.interest_rate / 100 / periods) ** periods - 1
-            return (apy, account.person.name, account.company, account.type, -account.balance)
+            return (account.annual_yield, account.person.name, account.company, account.type, -account.balance)
 
         return sorted((a for a in self._unit_bank_accounts() if not getattr(a, "reserve", False)), key=key)
 

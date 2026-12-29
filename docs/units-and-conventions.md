@@ -43,8 +43,10 @@ month.
   is `APR / 12` and the payment is the standard fully amortizing payment over `term_years * 12`
   months; credit-card interest accrues on the carried balance.
 - **Bank accounts** (`interest_pct`): an APR compounded per `compounding` (default monthly, from
-  `accounts.bank.compound_rate`). If the statement shows an APY, enter it with
-  `compounding: annual`.
+  `accounts.bank.compound_rate`): 4% earns 4.07% in a year. If the statement shows an APY, enter it with
+  `compounding: annual`. An account without a rate of its own (`interest_pct: economy`) earns the economy's
+  cash yield, which is an effective annual rate: 4% earns 4%, as cash in an investment account does,
+  whatever `compounding` says.
 - **Investment growth** (`growth_pct` on brokerage, IRAs, 401k, HSA, 529, trusts; the economy's
   returns): an effective annual rate (APY), applied monthly as `(1 + rate)^(1/12) - 1`, so twelve
   months compound to the annual rate and money grows from the month it arrives.
@@ -215,7 +217,7 @@ simulated month of the year (January). In a household spec, `at: {year: 2030, mo
   money; `real_dollars()` is its alias).
 * Rates are **percent**. Annual rates (`growth_pct=7`, `interest_pct=5`, `economy.equity_return`)
   are annual; the engine applies them monthly. An annual return `R` becomes the monthly rate
-  `(1 + R)^(1/12) - 1`, so twelve months compound back to `R`; a bank APR compounded monthly
+  `(1 + R)^(1/12) - 1`, so twelve months compound back to `R`; a bank's stated APR compounded monthly
   accrues `APR / 12` a month (`compounding="annual"`: the monthly equivalent of the APY).
 * `EconomyModel.rate(name, year)` is a year's rate (the compound of its months);
   `EconomyModel.monthly_rate(name, year, month)` a month's (percent for the month). Path tables
