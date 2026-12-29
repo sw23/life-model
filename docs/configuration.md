@@ -353,10 +353,11 @@ each state's own withholding formula.
 ## Withholding, estimated tax and the premium tax credit
 
 `tax_years.<year>.withholding` holds IRS Pub. 15-T's Worksheet 1A amounts and
-annual percentage method tables (2024-2026; projected years derive the tables
-from the year's brackets and standard deduction, which reproduces the published
-2024 and 2026 tables; the 2025 tables were published before OBBBA's 2025
-standard deduction) and Pub. 15's supplemental rates (22%, 37% over $1,000,000).
+annual percentage method tables (2022-2026, 2022's for earlier years; projected
+years derive the tables from the year's brackets and standard deduction, which
+reproduces the published tables except those of 2025, published before OBBBA's
+2025 standard deduction) and Pub. 15's supplemental rates (22%, 37% over
+$1,000,000).
 `tax.federal.estimated_tax` holds Form 2210's rules (90% / 100% / 110% over
 $150,000 of prior-year AGI, the $1,000 threshold) and the IRS underpayment rates
 by quarter (later quarters reuse the latest). `tax_years.<year>.premium_tax_credit`

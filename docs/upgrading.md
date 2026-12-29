@@ -159,6 +159,9 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   paid the tax of the first, shorter return. In the first year, `safe_harbor` pays the share of `prior_year_tax` for the
   months simulated, both policies spread the year over the installments due from the start on, and the underpayment
   penalty no longer counts installments due before it.
+- **Federal income tax withheld in 2022 and 2023.** A job with a withholding policy has federal income tax withheld in runs
+  that start before 2024, where nothing was withheld and the whole tax fell due the next April. On a salary of $100,000,
+  a single filer has $14,768 withheld in 2022. Years before 2022 use the tables of 2022.
 - **Required minimum distributions after a mid-year start** are those of the months simulated. The monthly payments do not
   change, but a December Roth conversion no longer pays out the earlier months' share first, and strict checks no longer
   report the first year as short.

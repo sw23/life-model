@@ -131,7 +131,7 @@ def derived_withholding_table(config: "FinancialConfig", status: str, *, checkbo
     """The Pub. 15-T annual percentage method table built from the year's brackets and standard deduction
     (how the published tables are made: the standard schedule is the rate schedule shifted up by the
     standard deduction less Step 1g's amount; the Step 2 checkbox schedule is the rate schedule halved,
-    shifted by half the standard deduction). Used for projected years; it reproduces the published 2024-2026
+    shifted by half the standard deduction). Used for projected years; it reproduces the published 2022-2026
     tables (thresholds of the checkbox schedules rounded to the dollar)."""
     from .federal import FilingStatus
 
