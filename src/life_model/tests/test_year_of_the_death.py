@@ -190,6 +190,28 @@ class TestTheRestOfTheYearsMinimum(unittest.TestCase):
                 owner = _person(Family(_model()), "Pat", f"{born}-01")
                 self.assertEqual(died_with_minimums_due(owner, year, month), due)
 
+    def test_the_date_of_those_who_reached_70_and_a_half_before_2020(self):
+        # 26 CFR 1.401(a)(9)-2(b)(2)(ii): born before July 1949, 70 1/2 is the age, reached in 2019 at the latest. Born in
+        # July or later, it is 72, reached in 2021.
+        for born, year, month, due in (
+            ("1949-06", 2022, 1, True),
+            ("1949-07", 2022, 3, False),
+            ("1949-07", 2022, 4, True),
+            ("1949-06", 2020, 3, False),
+            ("1948-07", 2020, 3, False),
+            ("1948-06", 2020, 3, True),
+        ):
+            with self.subTest(born=born, year=year, month=month):
+                owner = _person(Family(_model()), "Pat", born)
+                self.assertEqual(died_with_minimums_due(owner, year, month), due)
+
+    def test_an_owner_of_73_who_dies_in_february_2022(self):
+        # The heir gets the rest of the year's 1,000,000 / 26.5, ten of its twelve months.
+        model, kim, pat = _household(2, born=1949, dies=2022, start=2022, end=2022)
+        TraditionalIRA(pat, balance=1_000_000, growth_pct=0)
+        model.run()
+        self.assertAlmostEqual(_minimums(model, kim), 1_000_000 / 26.5 * 10 / 12)
+
     def test_what_the_owner_took_counts(self):
         # Pat takes 20,000 more in March; the year still pays 49,504.95 in all.
         model, _kim, pat = _household(6)
