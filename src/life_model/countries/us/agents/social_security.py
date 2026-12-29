@@ -300,7 +300,7 @@ class Income(CoveredYear):
         """Compute the indexed amount for a given year
 
         Args:
-            person_age_60_year: The year in which the person attains age 60
+            person_age_60_year: The year in which the person attains age 60 (the day before the birthday)
             config: Per-model config. Defaults to the packaged defaults.
 
         Returns:
@@ -675,16 +675,14 @@ class SocialSecurity(LifeModelAgent):
 
     def get_indexed_income_history(self) -> list[float]:
         """Computes indexed earnings for a person"""
-        age_60_year = self.person.get_year_at_age(60)
-        return [x.get_indexed_amount(age_60_year, self.model.config, self.model.economy) for x in self.income_history]
+        index_year = self._retirement_basis.eligibility_year - 2
+        return [x.get_indexed_amount(index_year, self.model.config, self.model.economy) for x in self.income_history]
 
     @property
     def _retirement_basis(self) -> PiaBasis:
-        """The basis of the person's own benefit: the year of 62, 40 credits and the highest 35 years."""
+        """The basis of the person's own benefit: the year they attain 62, 40 credits and the highest 35 years."""
         config = self.model.config
-        return PiaBasis(
-            self.person.get_year_at_age(62), get_min_eligible_credits(config), get_max_years_of_income(config)
-        )
+        return PiaBasis(self._attained_period(62)[0], get_min_eligible_credits(config), get_max_years_of_income(config))
 
     def _death_basis(self, period: tuple[int, int]) -> PiaBasis:
         """The basis after a death in ``period``, before 62: a credit for each year after that of age 21 and before the
@@ -763,7 +761,7 @@ class SocialSecurity(LifeModelAgent):
         assumed record (1.0 without a statement history)."""
         if not self._statement_history:
             return 1.0
-        year_of_age_62 = self.person.get_year_at_age(62)
+        year_of_age_62 = self._retirement_basis.eligibility_year
         assumed = self._formula_pia(self.get_aime(self.statement_assumed_history()), year_of_age_62)
         if assumed <= 0:
             return 1.0
@@ -899,7 +897,6 @@ class SocialSecurity(LifeModelAgent):
         quarters = sum(credits.values())
         if quarters <= 0 or not US_SOCIAL_SECURITY.eligible(self.person, self.model.year):
             return 0.0
-        person = self.person
         published = year_of_age_62 - 2
 
         def average_wage(year: int) -> float:
@@ -908,9 +905,9 @@ class SocialSecurity(LifeModelAgent):
         position = (
             sum(x.amount / average_wage(min(x.year, published)) for x in history if credits[x.year] > 0) / quarters * 4
         )
-        first = max(1951, person.get_year_at_age(22))
+        first = max(1951, self._attained_period(22)[0])
         entitlement = self.withdrawal_start_year
-        last = min(entitlement, person.get_period_at_age(self.normal_retirement_age)[0]) - 1
+        last = min(entitlement, self._fra_period()[0]) - 1
         years = set(range(first, last + 1)) | {x.year for x in history if x.amount > 0 and x.year < entitlement}
         theoretical = [
             Income(

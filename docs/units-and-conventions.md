@@ -223,7 +223,8 @@ rule counts the months a person has an age throughout: Social Security retiremen
 the first month the person is 62 throughout, the birth month for a birthday on the 1st or 2nd and
 the month after otherwise (the month after when the day is not given), and a person born on the 1st
 reaches full retirement age and 70 in the month before the birth month (born on January 1st: the
-previous birth year's full retirement age).
+previous birth year's full retirement age, and 60 and 62 in the year before, for the wages and the formula of the
+benefit).
 
 | API | Meaning |
 | --- | --- |

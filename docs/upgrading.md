@@ -192,6 +192,9 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   In Python, `SocialSecurity.months_withheld` is read-only and counts the months in `SocialSecurity.months_charged`.
 - **Wages of the year of a claim** raise the benefit from the next January. They counted at once: a $150,000 job in 2026 raised
   a check claimed that October from $2,039 to $2,133, and a spouse's benefit on that record rose every month.
+- **A birth on January 1** (`birth_day: 1`) counts as reaching 60 and 62 in the year before, for the wages a benefit is
+  indexed to, its formula and its first cost-of-living adjustment, as it already did for full retirement age. For one birth
+  year the check is up to $54 higher, for another up to $55 lower.
 - **A worker who dies before 62** leaves the benefit the law figures as of the year of the death. It was figured as if
   they had lived to 62: a short record left nothing, and a long one too much, with wages projected to that year. Now one
   credit is enough for each year after that of age 21 and before the death (at least 6), earnings are averaged over those
