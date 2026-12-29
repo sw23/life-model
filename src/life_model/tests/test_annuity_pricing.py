@@ -96,30 +96,30 @@ class TestPriceOfAnAnnuity(unittest.TestCase):
 
 
 class TestPayoutsOfAContract(unittest.TestCase):
-    """The premium and its interest pay every payment to the horizon, and nothing is left."""
+    """The premium and its interest are worth the 120 payments to the horizon. The annuitant, who lives past it, is paid
+    on."""
 
     def setUp(self):
         register_stub_countries(self)
 
     def _payouts(self, annuity) -> list[float]:
         annuity.model.run()
-        return [
-            e.amount
-            for e in annuity.model.ledger.entries
-            if e.kind == FlowKind.WITHDRAWAL and e.cause == "annuity payout"
+        paid = [
+            e.amount for e in annuity.model.ledger.entries if e.kind == FlowKind.BENEFIT and e.cause == "annuity payout"
         ]
+        self.assertGreater(len(paid), 120)
+        self.assertAlmostEqual(sum(p * V**k for k, p in enumerate(paid[:120])), 100000, places=4)
+        return paid[:120]
 
     def test_a_level_contract(self):
         annuity = _annuity(_annuitant())
         paid = self._payouts(annuity)
-        self.assertEqual(len(paid), 120)
         self.assertAlmostEqual(paid[0], 961.37, places=2)
         self.assertAlmostEqual(paid[-1], paid[0], places=5)
 
-    def test_a_rising_contract_starts_lower_and_lasts_as_long(self):
+    def test_a_rising_contract_starts_lower_and_is_worth_the_same(self):
         annuity = _annuity(_annuitant(), cola_pct=3.0)
         paid = self._payouts(annuity)
-        self.assertEqual(len(paid), 120)
         self.assertAlmostEqual(paid[0], 844.67, places=2)
         self.assertAlmostEqual(paid[12], 844.67 * 1.03, places=2)
         self.assertAlmostEqual(paid[-1], paid[0] * 1.03**9, places=5)
@@ -127,7 +127,6 @@ class TestPayoutsOfAContract(unittest.TestCase):
     def test_a_contract_bought_in_july_rises_first_after_six_payments(self):
         annuity = _annuity(_annuitant("2026-07"), cola_pct=3.0)
         paid = self._payouts(annuity)
-        self.assertEqual(len(paid), 120)
         self.assertAlmostEqual(paid[5], paid[0], places=9)
         self.assertAlmostEqual(paid[6], paid[0] * 1.03, places=9)
         self.assertAlmostEqual(paid[-1], paid[0] * 1.03**10, places=5)

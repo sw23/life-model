@@ -77,7 +77,9 @@ class TestNewStats(unittest.TestCase):
         model = mortality_and_estate(years=12)
         model.run()
         frame = model.datacollector.get_model_vars_dataframe().set_index("Year")
-        self.assertTrue((frame["Annuity Balance"] > 0).all())
+        # Sue's deferred contract until she annuitizes it at 75 (2033); one paying for life has no balance.
+        self.assertTrue((frame.loc[:2032, "Annuity Balance"] > 0).all())
+        self.assertTrue((frame.loc[2033:, "Annuity Balance"] == 0).all())
         self.assertGreater(frame.loc[2026, "Trust Balance"], 0)
 
 

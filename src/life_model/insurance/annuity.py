@@ -262,8 +262,14 @@ def residence_country(person: Any) -> str | None:
 
 
 class Annuity(LifeModelAgent):
-    """An annuity: an accumulation balance credited interest monthly, then (once annuitized) a
-    reserve paying one monthly payout per month and credited interest monthly."""
+    """An annuity: an accumulation balance credited interest monthly, then (once annuitized) one payout a month.
+
+    A contract that pays for life (every payout type but LUMP_SUM) is the insurer's once it is annuitized: the owner
+    has given up its value for the payments and cannot take it back, so it has no line on the balance sheet, like a
+    pension, and the insurer pays for as long as the contract says (``insurer_funded``). It is the same whether the
+    contract was annuitized in the run or was already paying (``in_payout``). A LUMP_SUM contract is the owner's money
+    paid out over a fixed time, whoever lives: it keeps a reserve, credited interest monthly, until that is paid out.
+    """
 
     STATS_OWNED = frozenset({"stat_annuity_balance"})
     # Income, booked before the premiums (0) whose income tests may read it.
@@ -289,6 +295,9 @@ class Annuity(LifeModelAgent):
         qualified: bool = False,
         in_payout: bool = False,
         cola_pct: float = 0.0,
+        payments_left: int | None = None,
+        annuitant_deceased: bool = False,
+        exclusion_pct: float | None = None,
         jurisdiction: "Jurisdiction | str | None" = None,
         currency: str | None = None,
     ):
@@ -326,9 +335,16 @@ class Annuity(LifeModelAgent):
             in_payout: An annuity already paying (an existing SPIA): ``monthly_payout`` is paid for
                 life (and to the joint annuitant / for the rest of the period certain under the payout
                 type) by the insurer; there is no reserve on the balance sheet (an income stream,
-                like a pension). Needs ``payout_monthly``.
+                like a pension). A LUMP_SUM contract pays for ``payments_left`` months. Needs ``payout_monthly``.
             cola_pct: Yearly increase of the payout once in payout (a COLA rider). A computed payout is priced
                 with it, so it starts lower than a level one.
+            payments_left: In payout only: the monthly payments still guaranteed (LIFE_WITH_PERIOD_CERTAIN; default:
+                the period certain less the years since ``purchase_year``) or still to come (LUMP_SUM; default: the
+                owner's life expectancy today).
+            annuitant_deceased: A LIFE_WITH_PERIOD_CERTAIN contract in payout whose annuitant has died: the owner
+                gets the payments left of the guarantee and no more.
+            exclusion_pct: The untaxed share of each payout, fixed when the payments began (until the basis is
+                recovered). Defaults to the basis over the payouts expected.
 
         Note:
             Payout taxation uses a simplified exclusion-ratio model (basis / expected total
@@ -382,7 +398,7 @@ class Annuity(LifeModelAgent):
         self.survivor_percent = survivor_percent
         # Set when the owner dies and payments continue: period-certain payments run out the
         # guarantee; a joint-and-survivor contract pays the survivor share.
-        self.annuitant_deceased = False
+        self.annuitant_deceased = annuitant_deceased
         self.survivor_phase = False
 
         # State tracking
@@ -392,14 +408,21 @@ class Annuity(LifeModelAgent):
         self.purchase_year = self.model.year if purchase_year is None else int(purchase_year)
         if self.purchase_year > self.model.year:
             raise ValueError(f"purchase_year {purchase_year} is after the current year {self.model.year}")
+        #: The payments still certain: the rest of a period certain, or of a LUMP_SUM contract the insurer pays.
         self.remaining_period_certain_payments = 0
-        #: An existing contract in payout: the insurer pays ``monthly_payout`` (no reserve modeled).
+        #: In payout, paid by the insurer: no reserve on the balance sheet.
         self.insurer_funded = in_payout
+        if payments_left is not None and not (in_payout and self._counts_payments):
+            raise ValueError("payments_left is for a period-certain or lump-sum annuity in payout (in_payout=True)")
+        if annuitant_deceased and not (in_payout and payout_type == AnnuityPayoutType.LIFE_WITH_PERIOD_CERTAIN):
+            raise ValueError("annuitant_deceased is for a period-certain annuity in payout (in_payout=True)")
 
-        # Annuitization converts ``balance`` into a reserve that funds payouts and is no longer
-        # a withdrawable/surrenderable asset.
+        # A LUMP_SUM contract's annuitization converts ``balance`` into a reserve that funds its payouts
+        # and is no longer a withdrawable/surrenderable asset.
         self.annuitized_reserve = 0.0
         self.exclusion_ratio = 0.0
+        #: The stated untaxed share of a payout in percent (None: figured when the payouts begin).
+        self.exclusion_pct = exclusion_pct
 
         # Statistics tracking
         self.stat_balance = initial_balance
@@ -413,9 +436,14 @@ class Annuity(LifeModelAgent):
         self.model.registries.annuities.register(person, self)
         self.model.ledger.post_opening(self, initial_balance)
         if in_payout:
-            self._start_existing_payout()
+            self._start_existing_payout(payments_left)
 
-    def _start_existing_payout(self) -> None:
+    @property
+    def _counts_payments(self) -> bool:
+        """Whether some or all of the payments are certain, whoever lives."""
+        return self.payout_type in (AnnuityPayoutType.LIFE_WITH_PERIOD_CERTAIN, AnnuityPayoutType.LUMP_SUM)
+
+    def _start_existing_payout(self, payments_left: int | None) -> None:
         """An annuity already in payout: annuitized at purchase, paying the stated monthly payout."""
         if self.monthly_payout is None or self.monthly_payout <= 0:
             raise ValueError("an annuity in payout (in_payout=True) needs its monthly_payout")
@@ -425,27 +453,47 @@ class Annuity(LifeModelAgent):
         self.annuitization_year = self.purchase_year
         if self.payout_type == AnnuityPayoutType.JOINT_AND_SURVIVOR:
             self.joint_annuitant = self._joint_life()
+        self.remaining_period_certain_payments = (
+            self.default_payments_left() if payments_left is None else int(payments_left)
+        )
+        # Over the payments still expected (Pub. 939 would use the expected return at the annuity starting date,
+        # which an ``exclusion_pct`` from the insurer's statement gives).
+        self.exclusion_ratio = self._starting_exclusion_ratio()
+
+    def default_payments_left(self) -> int:
+        """The payments still certain in a contract in payout that does not state them (``payments_left``)."""
         if self.payout_type == AnnuityPayoutType.LIFE_WITH_PERIOD_CERTAIN:
-            elapsed = 12 * (self.model.year - self.purchase_year)
-            self.remaining_period_certain_payments = max(0, self.period_certain_years * 12 - elapsed)
-        gender = getattr(self.person, "gender", None)
-        joint_kwargs: dict[str, Any] = {}
-        if self.payout_type == AnnuityPayoutType.JOINT_AND_SURVIVOR:
-            joint = self.joint_annuitant
-            joint_kwargs = {
-                "joint_age": joint.age,
-                "joint_gender": getattr(joint, "gender", None),
-                "survivor_percent": self.survivor_percent,
-                "joint_country": residence_country(joint),
-            }
-        # The exclusion ratio over the payments still expected (Pub. 939 would use the expected return
-        # at the annuity starting date; the remaining basis over today's expectation is equivalent for
-        # a contract whose basis is not yet recovered).
-        expected_total = self.monthly_payout * self._expected_payout_months(gender, **joint_kwargs)
-        self.exclusion_ratio = min(1.0, self.basis / expected_total) if expected_total > 0 else 0.0
+            return max(0, 12 * (self.period_certain_years - (self.model.year - self.purchase_year)))
+        if self.payout_type == AnnuityPayoutType.LUMP_SUM:
+            gender, country = getattr(self.person, "gender", None), residence_country(self.person)
+            years = calculate_life_expectancy(self.person.age, gender, self.model.base_config, country=country)
+            return math.ceil(years * 12)
+        return 0
+
+    def _starting_exclusion_ratio(self) -> float:
+        """The untaxed share of each payout: the stated one, else the one the basis gives."""
+        return self.computed_exclusion_ratio() if self.exclusion_pct is None else self.exclusion_pct / 100
+
+    def computed_exclusion_ratio(self) -> float:
+        """The after-tax basis divided by the payouts expected from now on. The rest of each payout, its gains
+        portion, is taxable ordinary income (simplified model)."""
+        expected_total = (self.monthly_payout or 0.0) * self._expected_payout_months()
+        return min(1.0, self.basis / expected_total) if expected_total > 0 else 0.0
+
+    def _joint_terms(self) -> dict[str, Any]:
+        """The joint annuitant's terms for :func:`calculate_annuity_factor` (none for a single life)."""
+        joint = self.joint_annuitant
+        if self.payout_type != AnnuityPayoutType.JOINT_AND_SURVIVOR or joint is None:
+            return {}
+        return {
+            "joint_age": joint.age,
+            "joint_gender": getattr(joint, "gender", None),
+            "survivor_percent": self.survivor_percent,
+            "joint_country": residence_country(joint),
+        }
 
     def collect_stats(self):
-        """Year-end value: the accumulation balance plus the annuitized reserve, while in force."""
+        """Year-end value: the accumulation balance plus a LUMP_SUM contract's reserve, while in force."""
         self.stat_annuity_balance = self.balance + self.annuitized_reserve if self.is_active else 0.0
 
     def _close(self, cause: str) -> None:
@@ -586,7 +634,8 @@ class Annuity(LifeModelAgent):
         return joint
 
     def annuitize(self) -> bool:
-        """Convert the annuity to income payments"""
+        """Convert the annuity to income payments. A contract that pays for life goes to the insurer: its value leaves
+        the household for the payments, as an insurance premium does."""
         if self.is_annuitized or not self.is_active or self.balance <= 0:
             return False
 
@@ -600,16 +649,8 @@ class Annuity(LifeModelAgent):
         self.annuitization_year = self.model.year
 
         gender = getattr(self.person, "gender", None)
-        joint_kwargs: dict[str, Any] = {}
         if self.payout_type == AnnuityPayoutType.JOINT_AND_SURVIVOR:
-            joint = self._joint_life()
-            self.joint_annuitant = joint
-            joint_kwargs = {
-                "joint_age": joint.age,
-                "joint_gender": getattr(joint, "gender", None),
-                "survivor_percent": self.survivor_percent,
-                "joint_country": residence_country(joint),
-            }
+            self.joint_annuitant = self._joint_life()
 
         # Calculate monthly payout if not specified
         if self.monthly_payout is None:
@@ -623,7 +664,7 @@ class Annuity(LifeModelAgent):
                 gender=gender,
                 config=self.model.base_config,
                 country=residence_country(self.person),
-                **joint_kwargs,
+                **self._joint_terms(),
                 **self._increase_terms(),
             )
 
@@ -641,26 +682,28 @@ class Annuity(LifeModelAgent):
         if self.payout_type == AnnuityPayoutType.LIFE_WITH_PERIOD_CERTAIN:
             self.remaining_period_certain_payments = self.period_certain_years * 12
 
-        # Convert the accumulation balance into an annuitized reserve. It is no longer a
-        # withdrawable/surrenderable asset; payouts draw it down and interest still accrues.
-        self.annuitized_reserve = self.balance
-        self.balance = 0.0
-        self.stat_balance = 0.0
-
-        # Exclusion ratio: the after-tax basis divided by the expected total payout. Each payout's
-        # gains portion (1 - exclusion_ratio) is taxable ordinary income (simplified model).
-        expected_months = self._expected_payout_months(gender, **joint_kwargs)
-        expected_total_payout = (self.monthly_payout or 0.0) * expected_months
-        if expected_total_payout > 0:
-            self.exclusion_ratio = min(1.0, self.basis / expected_total_payout)
+        # The value is no longer a withdrawable/surrenderable asset. For payments for life it is the insurer's; for
+        # payments over a fixed time it is a reserve that payouts draw down while interest still accrues.
+        value, self.balance, self.stat_balance = self.balance, 0.0, 0.0
+        if self.payout_type == AnnuityPayoutType.LUMP_SUM:
+            self.annuitized_reserve = value
         else:
-            self.exclusion_ratio = 1.0
+            self.insurer_funded = True
+            self.model.ledger.post(
+                value,
+                FlowKind.PREMIUM,
+                from_account=self,
+                sink="insurer: life annuity",
+                cause="annuitized",
+                agent=self.person,
+            )
+        self.exclusion_ratio = self._starting_exclusion_ratio()
 
         self.model.event_log.add(
             Event(
                 EventKind.ANNUITIZED,
                 person=self.person,
-                amount=self.annuitized_reserve,
+                amount=value,
                 account=self,
                 message=f"{self.person.name} annuitized with "
                 f"{self.model.format_money(self.monthly_payout)}/month payments",
@@ -674,11 +717,23 @@ class Annuity(LifeModelAgent):
         payment (:meth:`on_year_end`), so the first increase follows the payments left in this year."""
         return {"cola_percent": self.cola_percent, "payments_before_increase": 13 - self.model.month}
 
-    def _expected_payout_months(self, gender: GenderAtBirth | None, **joint_kwargs) -> float:
+    @property
+    def _pays_for_life(self) -> bool:
+        """Whether the payments go on for as long as a life lasts, not only for a fixed number of months."""
+        if self.payout_type == AnnuityPayoutType.LIFE_WITH_PERIOD_CERTAIN:
+            return not self.annuitant_deceased
+        return self.payout_type != AnnuityPayoutType.LUMP_SUM
+
+    def _expected_payout_months(self) -> float:
         """Expected number of (full) monthly payouts, used for the exclusion ratio. A COLA rider's increases count
         too, in units of today's payment: the expected return includes the increases the contract provides for
         (Treas. Reg. §1.72-5(a)(5))."""
         country = residence_country(self.person)
+        gender = getattr(self.person, "gender", None)
+        if self.insurer_funded and not self._pays_for_life:
+            before = self._increase_terms()["payments_before_increase"]
+            growth = 1 + self.cola_percent / 100
+            return sum(growth ** ((m + 12 - before) // 12) for m in range(self.remaining_period_certain_payments))
         if self.cola_percent or self.payout_type == AnnuityPayoutType.JOINT_AND_SURVIVOR:
             # The undiscounted factor is the expected number of full payments (over both lives).
             return calculate_annuity_factor(
@@ -689,7 +744,7 @@ class Annuity(LifeModelAgent):
                 gender=gender,
                 config=self.model.base_config,
                 country=country,
-                **joint_kwargs,
+                **self._joint_terms(),
                 **self._increase_terms(),
             )
         life_months = calculate_life_expectancy(self.person.age, gender, self.model.base_config, country=country) * 12
@@ -698,28 +753,22 @@ class Annuity(LifeModelAgent):
         return life_months
 
     def make_payout(self) -> float:
-        """Make one monthly annuity payment, drawing down the annuitized reserve.
+        """Make one monthly annuity payment.
 
-        The gains portion of each payout (per the exclusion ratio) is recorded as ordinary
-        taxable income. Payments stop once the reserve is exhausted (no cash is created from
-        nothing), except for any remaining guaranteed period-certain payments, which are clamped
-        to whatever reserve remains.
+        A contract for life is paid by the insurer until :meth:`settle_owner_death` ends it (after the annuitant's
+        death, until the guaranteed payments are made). A LUMP_SUM contract is paid from its reserve and ends with it.
+        The gains portion of each payout (per the exclusion ratio) is recorded as ordinary taxable income.
         """
         if not self.is_annuitized or not self.is_active:
             return 0.0
 
         if self.annuitized_reserve <= 0 and not self.insurer_funded:
-            # Reserve exhausted: guaranteed payments already accounted for; stop paying.
             self._close("annuity reserve exhausted")
             return 0.0
 
-        if (
-            self.annuitant_deceased
-            and self.payout_type == AnnuityPayoutType.LIFE_WITH_PERIOD_CERTAIN
-            and self.remaining_period_certain_payments <= 0
-        ):
-            # The annuitant died and the guaranteed period has run out: the contract is complete.
-            self._close("period-certain guarantee ended after the annuitant's death")
+        if self.insurer_funded and not self._pays_for_life and self.remaining_period_certain_payments <= 0:
+            # The rest of the guarantee after the annuitant's death, or a fixed number of payments, is all paid.
+            self._close("the last guaranteed annuity payment was made")
             return 0.0
 
         scheduled = self.monthly_payout or 0.0
@@ -757,11 +806,7 @@ class Annuity(LifeModelAgent):
                 payout, source="annuity payout", kind=FlowKind.WITHDRAWAL, from_account=self, cause="annuity payout"
             )
 
-        # Reduce period certain payments if applicable
-        if (
-            self.payout_type == AnnuityPayoutType.LIFE_WITH_PERIOD_CERTAIN
-            and self.remaining_period_certain_payments > 0
-        ):
+        if self.remaining_period_certain_payments > 0:
             self.remaining_period_certain_payments -= 1
 
         return payout

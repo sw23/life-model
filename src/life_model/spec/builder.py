@@ -1001,6 +1001,9 @@ class _Builder:
                 qualified=account.qualified,
                 in_payout=account.in_payout,
                 cola_pct=account.cola_pct,
+                payments_left=account.payments_left,
+                annuitant_deceased=account.annuitant_deceased,
+                exclusion_pct=account.exclusion_pct,
                 **_situs(account),
             )
         if kind == "daf":

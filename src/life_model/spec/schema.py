@@ -1729,8 +1729,31 @@ class Annuity(SpecModel):
     in_payout: bool = spec_field(
         False,
         description="Already paying (an existing SPIA): payout_monthly is paid for life by the insurer (no "
-        "reserve on the balance sheet; balance must be 0).",
+        "reserve on the balance sheet; balance must be 0). A lump_sum contract pays for payments_left months.",
         core="Annuity.in_payout",
+    )
+    payments_left: int | None = spec_field(
+        None,
+        description="In payout: monthly payments still guaranteed (life_with_period_certain; default: the period "
+        "certain less the years since purchase_year) or still to come (lump_sum; default: the owner's life "
+        "expectancy).",
+        unit="months",
+        core="Annuity.remaining_period_certain_payments",
+        ge=0,
+    )
+    annuitant_deceased: bool = spec_field(
+        False,
+        description="A life_with_period_certain contract in payout whose annuitant has died: this person gets the "
+        "payments left of the guarantee and no more.",
+        core="Annuity.annuitant_deceased",
+    )
+    exclusion_pct: NonNegativePercent | None = spec_field(
+        None,
+        description="Untaxed share of each payout, fixed when the payments began (until the basis is recovered); "
+        "defaults to the basis over the payouts expected.",
+        unit="percent",
+        core="Annuity.exclusion_pct",
+        le=100,
     )
     cola_pct: NonNegativePercent = spec_field(
         0.0,

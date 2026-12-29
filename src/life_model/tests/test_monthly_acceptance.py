@@ -144,6 +144,12 @@ ANNUAL_ENGINE_NET_WORTH = {
     "scn_mortality_and_estate": {2026: 4973286.26, 2030: 6434775.25, 2035: 9109242.07, 2045: 16239174.12},
 }
 
+#: What of it was the reserve of annuities paying for life (Bob's from 2026, Sue's from 2033; the same run). Such a
+#: contract has no value on the balance sheet here, so the comparison leaves it out of both.
+ANNUAL_ENGINE_ANNUITY_RESERVES = {
+    "scn_mortality_and_estate": {2026: 286179.19, 2030: 226623.46, 2035: 328179.84, 2045: 168815.43},
+}
+
 #: Allowed relative difference (percent) by horizon: year 1, through year 10, through year 20.
 TOLERANCE_PERCENT = {2026: 1.0, 2030: 2.5, 2035: 2.5, 2045: 3.0}
 
@@ -168,6 +174,7 @@ class TestFixedEconomyMatchesTheAnnualEngine(unittest.TestCase):
             _shift_retirement(model).run()
             frame = model.get_yearly_stat_df(styled=False, extra_columns=["Net Worth"]).set_index("Year")
             for year, annual in ANNUAL_ENGINE_NET_WORTH[name].items():
+                annual -= ANNUAL_ENGINE_ANNUITY_RESERVES.get(name, {}).get(year, 0.0)
                 with self.subTest(household=name, year=year):
                     difference = abs(frame.loc[year, "Net Worth"] - annual) / annual * 100
                     self.assertLess(difference, TOLERANCE_PERCENT[year])

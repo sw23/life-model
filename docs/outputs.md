@@ -75,7 +75,7 @@ involves no country (no people) carries every country's columns. The data collec
 | Fixed Income Balance | `stat_fixed_income_balance` | EXTRA_STATS | FixedIncomeHolding | sum | yes |  |  | CDs, Treasuries, I bonds and bond funds (fixed-income holdings) at year end. |
 | Inherited IRA Balance | `stat_inherited_ira_balance` |  | InheritedPretaxAccount | sum | yes |  | US | Inherited (10-year rule) IRA balances. |
 | Cash Reserve Balance | `stat_cash_reserve_balance` | EXTRA_STATS | CashReserve | sum | yes |  |  | Earmarked cash held until its release date (counted in net worth, not in Bank Balance). |
-| Annuity Balance | `stat_annuity_balance` | EXTRA_STATS | Annuity | sum | yes |  |  | Annuity accumulation balances plus annuitized reserves. |
+| Annuity Balance | `stat_annuity_balance` | EXTRA_STATS | Annuity | sum | yes |  |  | Annuity accumulation balances, plus the reserves of annuities paid over a fixed time (one paying for life has none). |
 | DAF Balance | `stat_daf_balance` | EXTRA_STATS | DonorAdvisedFund | sum | yes |  |  | Donor-advised fund balances (not counted in net worth). |
 | Trust Balance | `stat_trust_balance` | EXTRA_STATS | Trust | sum | yes |  |  | Trust balances (only revocable trusts count in net worth). |
 | Home Value | `stat_home_value` | EXTRA_STATS | Home | sum | yes |  |  | Market value of homes owned at year end. |
@@ -305,7 +305,7 @@ deferrals, withholding and premiums post there; the take-home moves on converted
 | `spending` | Living expenses and one-time expenses. |
 | `housing` | Rent, mortgage payments, property tax, insurance, upkeep, purchase costs. |
 | `debt_service` | Loan payments and the interest charged on debt. |
-| `premium` | Insurance premiums (and whole-life cash value credited from them). |
+| `premium` | Insurance premiums (and whole-life cash value credited from them), and an annuity's value when it is annuitized for life. |
 | `benefit` | Social Security, pensions, insurance payouts, debt relief. |
 | `transfer` | Money moved between household accounts. |
 | `gift` | Charity, trust funding, and gifts received. |
@@ -391,7 +391,7 @@ notebook table (`_repr_html_`) shows the life story; detail kinds are kept but n
 | `home_bought` |  | A home was bought (amount: price; cause: the purchase). |
 | `home_sold` |  | A home was sold (amount: price; details: net_proceeds, taxable_gain). |
 | `policy_lapsed` |  | A life insurance policy lapsed (cause: non-payment, or a loan above the cash value). |
-| `annuitized` |  | An annuity converted to income payments (amount: reserve; details: monthly_payout). |
+| `annuitized` |  | An annuity converted to income payments (amount: the value converted; details: monthly_payout). |
 | `inheritance` |  | Assets passed at a death (estate, designated account, trust payout, inherited IRA done). |
 | `forced_sale` | yes | Detail: the payment waterfall sold brokerage holdings (amount, account, cause; details: surplus when the sale had to leave cash in the bank, as for pretax_withdrawal). |
 | `pretax_withdrawal` | yes | Detail: the waterfall withdrew pre-tax money (amount; details: target = the solver's size, and surplus when the draw had to leave cash in the bank: any smaller draw would have raised the tax by more than it saved, as when crossing the income threshold of a credit lost below it). |

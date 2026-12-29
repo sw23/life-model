@@ -109,7 +109,7 @@ class TestAnnuityAndPension(unittest.TestCase):
         annuity = Annuity(person, annuity_type=AnnuityType.IMMEDIATE, balance=99000, rate_pct=0.0)
         self.assertTrue(annuity.annuitize())
         self.assertAlmostEqual(annuity.monthly_payout, 99000 / ZZ_FACTOR_79, places=6)
-        self.assertAlmostEqual(annuity._expected_payout_months(GenderAtBirth.MALE), 0.99 * 12, places=9)
+        self.assertAlmostEqual(annuity._expected_payout_months(), 0.99 * 12, places=9)
         self.assertEqual(annuity.exclusion_ratio, 1.0)
 
     def test_a_us_annuitant_of_the_same_age_is_priced_on_the_us_table(self):

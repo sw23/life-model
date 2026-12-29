@@ -141,13 +141,13 @@ class TestAnnuityReserveAndTaxation(unittest.TestCase):
         self.assertEqual(self.john.bank_account_balance, bank_before)
 
     def test_annuitized_reserve_drains_and_balance_is_zero(self):
-        """Annuitizing converts the balance to a reserve that drains as payouts are made."""
+        """A contract paid over a fixed time converts its balance to a reserve that drains as payouts are made."""
         annuity = Annuity(
             owner=self.john,
             annuity_type=AnnuityType.IMMEDIATE,
             balance=100000,
             rate_pct=3.0,
-            payout_type=AnnuityPayoutType.LIFE_ONLY,
+            payout_type=AnnuityPayoutType.LUMP_SUM,
         )
         annuity.pre_step()
         # After annuitization the withdrawable balance is gone; value sits in the reserve.
@@ -386,9 +386,9 @@ class TestAnnuityDeathTerms(unittest.TestCase):
         self.assertTrue(owner.is_deceased)
         self.assertIs(annuity.person, heir)
         self.assertEqual(annuity.remaining_period_certain_payments, 0)
-        # Exactly the 60 guaranteed payments, even though reserve was left over.
+        # Exactly the 60 guaranteed payments; the heir has no other claim on the contract.
         self.assertAlmostEqual(annuity.stat_payouts_received, 60 * annuity.monthly_payout, places=4)
-        self.assertGreater(annuity.annuitized_reserve, 0)
+        self.assertEqual(annuity.annuitized_reserve, 0)
 
     def test_accumulation_phase_value_paid_to_heir_with_gain_taxed(self):
         model, owner, heir = self._owner_with_heir(death_age=61, end_year=2027)
@@ -414,7 +414,7 @@ class TestAnnuityReserveConservation(unittest.TestCase):
             annuity_type=AnnuityType.IMMEDIATE,
             balance=250000,
             rate_pct=4.0,
-            payout_type=AnnuityPayoutType.LIFE_ONLY,
+            payout_type=AnnuityPayoutType.LUMP_SUM,
         )
         model.run()
         self.assertAlmostEqual(

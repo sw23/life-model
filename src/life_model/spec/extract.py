@@ -755,7 +755,6 @@ class _Extractor:
 
     def accounts(self, person, job_ids: dict[int, str]) -> list:
         from ..account.cash_reserve import CashReserve
-        from ..insurance.annuity import AnnuityType
 
         out: list = []
         banks = person.bank_accounts
@@ -897,44 +896,7 @@ class _Extractor:
                     **self.situs(pension),
                 )
             )
-        annuity_cfg = self.base.insurance.annuity
-        for annuity in self.model.registries.annuities.get_items(person):
-            deferred = annuity.annuity_type == AnnuityType.DEFERRED
-            if deferred:
-                default_start = annuity_cfg.default_payout_start_age
-            elif annuity.annuity_type == AnnuityType.IMMEDIATE:
-                default_start = person.age
-            else:
-                default_start = None  # FIXED / VARIABLE stay in accumulation
-            out.append(
-                s.Annuity(
-                    kind="annuity",
-                    id=self.item_id(annuity),
-                    annuity_type=annuity.annuity_type.name.lower(),
-                    balance=annuity.balance,
-                    interest_pct=_none_if(annuity.interest_rate, annuity_cfg.default_interest_rate),
-                    payout_type=annuity.payout_type.name.lower(),
-                    payout_start_age=_none_if(annuity.payout_start_age, default_start),
-                    payout_monthly=annuity.monthly_payout,
-                    period_certain_years=_none_if(
-                        annuity.period_certain_years, annuity_cfg.default_period_certain_years
-                    ),
-                    surrender_charge_years=_none_if(
-                        annuity.surrender_charge_years, annuity_cfg.default_surrender_charge_years
-                    ),
-                    surrender_charge_pct=_none_if(
-                        annuity.surrender_charge_rate, annuity_cfg.default_surrender_charge_rate
-                    ),
-                    joint_annuitant=self.pid(annuity.joint_annuitant) if annuity.joint_annuitant is not None else None,
-                    survivor_pct=annuity.survivor_percent,
-                    basis=None if annuity.qualified else _none_if(annuity.basis, annuity.balance),
-                    purchase_year=_none_if(annuity.purchase_year, self.start),
-                    qualified=annuity.qualified,
-                    in_payout=annuity.insurer_funded,
-                    cola_pct=annuity.cola_percent,
-                    **self.situs(annuity),
-                )
-            )
+        out += self.annuities(person)
         for daf in person.donor_advised_funds:
             out.append(
                 s.DonorAdvisedFund(
@@ -960,6 +922,75 @@ class _Extractor:
                     growth_pct=_growth(trust._growth_rate_override),
                     asset_class=trust.asset_class,
                     **self.situs(trust),
+                )
+            )
+        return out
+
+    def annuities(self, person) -> list[s.Annuity]:
+        """The person's annuities in force. One annuitized in the run is written as already paying (``in_payout``, or
+        its reserve as the balance of a ``lump_sum`` contract), and a joint contract with one life left as that
+        person's own."""
+        from ..insurance.annuity import AnnuityPayoutType, AnnuityType
+
+        config = self.base.insurance.annuity
+        out = []
+        for annuity in self.model.registries.annuities.get_items(person):
+            if not annuity.is_active:
+                continue
+            if annuity.annuity_type == AnnuityType.DEFERRED:
+                default_start = config.default_payout_start_age
+            elif annuity.annuity_type == AnnuityType.IMMEDIATE:
+                default_start = person.age
+            else:
+                default_start = None  # FIXED / VARIABLE stay in accumulation
+            balance = annuity.balance + annuity.annuitized_reserve
+            payout_type, payout = annuity.payout_type, annuity.monthly_payout
+            joint, survivor_pct = annuity.joint_annuitant, annuity.survivor_percent
+            if (
+                annuity.insurer_funded
+                and payout_type == AnnuityPayoutType.JOINT_AND_SURVIVOR
+                and (annuity.survivor_phase or joint.is_deceased)
+            ):
+                if annuity.survivor_phase:
+                    payout *= survivor_pct / 100
+                payout_type, joint, survivor_pct = AnnuityPayoutType.LIFE_ONLY, None, 100.0
+            if annuity.insurer_funded and not payout:
+                continue  # nothing more to come (a joint contract with no survivor's share)
+            payments_left, exclusion_pct = None, annuity.exclusion_pct
+            if annuity.insurer_funded:
+                payments_left = _none_if(annuity.remaining_period_certain_payments, annuity.default_payments_left())
+            if annuity.is_annuitized and annuity.basis and exclusion_pct is None:
+                # The untaxed share is fixed when the payments begin: written unless the contract as written gives it.
+                same_terms = payout_type == annuity.payout_type
+                if not (same_terms and annuity.exclusion_ratio == annuity.computed_exclusion_ratio()):
+                    exclusion_pct = annuity.exclusion_ratio * 100
+            out.append(
+                s.Annuity(
+                    kind="annuity",
+                    id=self.item_id(annuity),
+                    annuity_type=annuity.annuity_type.name.lower(),
+                    balance=balance,
+                    interest_pct=_none_if(annuity.interest_rate, config.default_interest_rate),
+                    payout_type=payout_type.name.lower(),
+                    payout_start_age=_none_if(annuity.payout_start_age, default_start),
+                    payout_monthly=payout,
+                    period_certain_years=_none_if(annuity.period_certain_years, config.default_period_certain_years),
+                    surrender_charge_years=_none_if(
+                        annuity.surrender_charge_years, config.default_surrender_charge_years
+                    ),
+                    surrender_charge_pct=_none_if(annuity.surrender_charge_rate, config.default_surrender_charge_rate),
+                    joint_annuitant=self.pid(joint) if joint is not None else None,
+                    survivor_pct=survivor_pct,
+                    basis=None if annuity.qualified else _none_if(annuity.basis, balance),
+                    purchase_year=_none_if(annuity.purchase_year, self.start),
+                    qualified=annuity.qualified,
+                    in_payout=annuity.insurer_funded,
+                    cola_pct=annuity.cola_percent,
+                    payments_left=payments_left,
+                    annuitant_deceased=annuity.annuitant_deceased
+                    and payout_type == AnnuityPayoutType.LIFE_WITH_PERIOD_CERTAIN,
+                    exclusion_pct=exclusion_pct,
+                    **self.situs(annuity),
                 )
             )
         return out
